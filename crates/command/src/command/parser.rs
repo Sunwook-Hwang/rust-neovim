@@ -588,7 +588,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 (*e).forceit = 0;
             }
             if (*e).argt & id(25) as u32 != 0 {
-                reovim_separate_nextcmd(e);
+                reovim_separate_nextcmd(&mut ExCommand::new(&mut *e));
             } else if reovim_cmd_has_expr_args((*e).cmdidx) {
                 let mut p = (*e).arg;
                 while !matches!(*p, 0 | b'|' | b'\n') {

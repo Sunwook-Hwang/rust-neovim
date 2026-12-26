@@ -107,7 +107,10 @@ c!(reovim_upcall_l4e_filetype_maybe_enable, ());
 c!(reovim_upcall_l4e_filetype_plugin_enable, ());
 c!(reovim_upcall_l4e_free_cd_dir, ());
 c!(reovim_upcall_l4e_expr_map_locked, () -> B);
-c!(reovim_upcall_l4e_expand_filename, (*mut Exarg, *mut *mut u8, *mut U) -> N);
+r!(
+    reovim_upcall_l4e_expand_filename,
+    (&mut reovim_state::value::ex_command::ExCommand<'_>) -> Result<(), Option<&'static core::ffi::CStr>>
+);
 c!(reovim_upcall_l4e_cmd_dialog_changed, (V, B));
 c!(reovim_upcall_l4e_ex_new_tab, ());
 c!(reovim_upcall_l4e_cmd_close_terminal, (V) -> B);

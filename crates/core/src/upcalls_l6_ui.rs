@@ -343,11 +343,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_sign_free_all();
         reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
         reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;
-        ex_menutranslate(V);
-        ex_match(V);
-        ex_ownsyntax(V);
-        ex_syntax(V);
-        ex_syntime(V);
         reovim_upcall_l2_buf_has_signs(V) -> B;
         reovim_upcall_l2_get_buffer_signs(V) -> V;
         reovim_upcall_l2_get_shada_parameter(N) -> N;

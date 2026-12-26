@@ -122,6 +122,12 @@ pub fn reovim_upcall_l4e_run_lines(
 pub fn reovim_upcall_l4e_do_exedit(command: &mut ExCommand<'_>, old_window: *mut c_void) {
     ce::edit_command(command, old_window);
 }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_filename(
+    command: &mut ExCommand<'_>,
+) -> Result<(), Option<&'static core::ffi::CStr>> {
+    cfn::reovim_expand_filename(command)
+}
 e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
 e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
@@ -172,7 +178,6 @@ e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -
 e_safe!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
-e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
 e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));
 e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));

@@ -321,7 +321,6 @@ pub mod upcall_exports {
         crate::completion::expand_command_line(xp, column)
     }
     cmp_e_safe!(reovim_upcall_feat_cmp_addstar, (filename: *mut u8, length: usize, current: i32) -> *mut u8, co::reovim_addstar(filename, length, current));
-    cmp_e_safe!(reovim_upcall_feat_cmp_get_list_range, (text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32, co::reovim_get_list_range(text, first, last));
     cmp_e_safe!(reovim_upcall_feat_cmp_putcmdline, (character: i8, shift: bool), co::reovim_putcmdline(&co::command_line::current(), character, shift));
     cmp_e_safe!(
         reovim_upcall_feat_cmp_unputcmdline,
@@ -330,10 +329,9 @@ pub mod upcall_exports {
     );
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_feat_cmp_script_get(
-        command: &mut crate::value::abi_types::Exarg,
-        length: &mut usize,
-    ) -> *mut u8 {
-        cog::c_script_get(command, length)
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    ) -> Option<Vec<u8>> {
+        co::reovim_script_get(command)
     }
     cmp_e_safe!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));
     cmp_e_safe!(reovim_upcall_feat_cmp_get_user_input, (argvars: *const Value, rettv: *mut Value, inputdialog: bool, secret: bool), cog::c_get_user_input(argvars, rettv, inputdialog, secret));

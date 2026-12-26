@@ -185,7 +185,6 @@ entry!("op_yank",entry_op_yank,(oap:*mut c_void,message:bool)->bool,
     super::op_yank(&mut *oap.cast::<OperatorArguments>(),message));
 entry!("do_put",entry_do_put,(regname:i32,reg:Register,dir:i32,count:i32,flags:i32)->(),
     put::do_put(regname,reg.as_ref(),dir,count,flags));
-entry!("ex_display",entry_ex_display,(eap:*mut crate::value::abi_types::Exarg)->(),controller::reovim_ex_display(&*eap));
 entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,{
     let Some((motion,width))=super::register_type(regname) else {return -1;};
     if let (Some(width),Some(output))=(width,reg_width.as_mut()) {*output=width;}

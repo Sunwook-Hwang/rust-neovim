@@ -333,15 +333,12 @@ pub fn do_autocmd_textyankpost(o: &OperatorArguments, register: &YankRegister) {
     let _lock = reovim_base::live_state::TextLock::enter();
     autocommands();
 }
-
-/// # Safety
-/// Ex argument and message/register state obey Native listing and filtering contracts.
-pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
+/// `:display` and `:registers`: the registers that the argument names, or all.
+pub fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
+    let names = command.argument().to_bytes();
+    let wanted = |name: u8| names.is_empty() || contains(names, name);
+    // SAFETY: The inserted text and the names of the buffers are NUL-terminated.
     unsafe {
-        let mut argument = command.arg;
-        if !argument.is_null() && *argument == 0 {
-            argument = ptr::null_mut();
-        }
         message_kind(reovim_base::message_kind::MessageKind::ListCmd);
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         title();
@@ -351,9 +348,7 @@ pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
             }
             let slot = index.checked_sub(1).and_then(Slot::at);
             let name = i32::from(super::name(slot));
-            if !argument.is_null()
-                && !contains(CStr::from_ptr(argument.cast()).to_bytes(), name as u8)
-            {
+            if !wanted(name as u8) {
                 continue;
             }
             let kind = match super::register_type(name) {
@@ -419,8 +414,7 @@ pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
                 ),
             };
             if let Some(text) = text
-                && (argument.is_null()
-                    || contains(CStr::from_ptr(argument.cast()).to_bytes(), name))
+                && wanted(name)
                 && !reovim_base::editor_globals::got_int()
                 && !filter(text)
             {
@@ -429,9 +423,7 @@ pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
             }
         }
         // Preserve the Native '%' filter for the alternate-name row.
-        if (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'%'))
-            && !reovim_base::editor_globals::got_int()
-        {
+        if wanted(b'%') && !reovim_base::editor_globals::got_int() {
             let mut name = ptr::null_mut();
             if alternate_name(&mut name)
                 && let Some(name) = text_of(name)
@@ -443,7 +435,7 @@ pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
         }
         if let Some(search) = crate::search::patterns::state::last_used_pattern()
             && let search = search.as_cstr()
-            && (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'/'))
+            && wanted(b'/')
             && !reovim_base::editor_globals::got_int()
             && !filter(search)
         {
@@ -452,8 +444,7 @@ pub unsafe fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
         }
         super::with_expr_line_cstr(|expr| {
             if let Some(expression) = expr
-                && (argument.is_null()
-                    || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'='))
+                && wanted(b'=')
                 && !reovim_base::editor_globals::got_int()
                 && !filter(expression)
             {

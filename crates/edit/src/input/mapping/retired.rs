@@ -152,7 +152,6 @@ entry! {
     safe get_maphash_list => reovim_get_maphash_list(state: i32, c: i32) -> *mut MapBlock;
     safe get_buf_maphash_list => reovim_get_buf_maphash_list(state: i32, c: i32) -> *mut MapBlock;
     map_mode_to_chars => reovim_map_mode_to_chars(mode: i32, buf: *mut u8) -> ();
-    do_map => reovim_do_map(maptype: i32, arg: *mut u8, mode: i32, is_abbrev: bool) -> i32;
     map_clear_mode => reovim_map_clear_mode(buf: *mut c_void, mode: i32, local: bool,
         abbr: bool) -> ();
     map_to_exists => reovim_map_to_exists(str: *const u8, modechars: *const u8, abbr: bool)
@@ -219,27 +218,6 @@ pub unsafe extern "C" fn check_map(
 /// `lhs` and `rhs` are NUL-terminated strings.
 pub unsafe extern "C" fn add_map(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: bool) {
     unsafe { super::entry::reovim_mapping_add(lhs, rhs, mode, buffer) }
-}
-
-// `:abbreviate`, `:map`, `:unmap`, `:mapclear` and `:abclear` and friends.
-macro_rules! ex_entry {
-    ($($name:ident => $kind:literal;)*) => {$(
-        /// # Safety
-        /// `eap` is the live command of the Ex dispatcher.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(eap: *mut crate::value::abi_types::Exarg) {
-            unsafe {
-                super::entry::reovim_mapping_ex(&*eap, $kind)
-            }
-        }
-    )*};
-}
-ex_entry! {
-    ex_abbreviate => 0;
-    ex_map => 2;
-    ex_unmap => 4;
-    ex_mapclear => 3;
-    ex_abclear => 1;
 }
 
 #[cfg(test)]

@@ -87,13 +87,6 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf 
 pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u8 {
     crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple)
 }
-#[inline]
-fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
-    command
-        .source
-        .get()
-        .is_some_and(|source| source.kind() == reovim_base::line_source::SourceKind::Script)
-}
 #[repr(C)]
 pub struct KeymapEntry {
     pub from: *mut u8,
@@ -846,7 +839,9 @@ pub fn reovim_keymap_unload() {
                 CStr::from_ptr(entry.from.cast()).to_bytes(),
                 None,
             );
-            super::mapping::reovim_do_map(1, command.as_mut_ptr(), 32, false);
+            if let Ok(argument) = CStr::from_bytes_until_nul(&command) {
+                super::mapping::reovim_do_map(1, argument, 32, false);
+            }
         }
         reovim_keymap_ga_clear(&mut *array_ptr);
         drop(c_only_cpo);
@@ -881,19 +876,14 @@ pub fn reovim_keymap_init() -> *mut u8 {
     }
     ptr::null_mut()
 }
-
-/// # Safety
-/// `command` must be a valid `Exarg` pointer for `:loadkeymap`.
-pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
-    if command.is_null() {
+/// `:loadkeymap`: the lines after it, up to the end of the script, are the keymap of the buffer.
+pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
+    let Some(source) = command.source.get().filter(|_| command.reads_script()) else {
+        error(c"E105: Using :loadkeymap not in a sourced file");
         return;
-    }
-    // SAFETY: Caller supplies a valid `Exarg` pointer; `curbuf` and `p_cpo` are live globals.
+    };
+    // SAFETY: The array of the current buffer holds its entries, whose texts it owns.
     unsafe {
-        if !source_getter(&*command.cast::<crate::command::ranges::Exarg>()) {
-            error(c"E105: Using :loadkeymap not in a sourced file");
-            return;
-        }
         reovim_keymap_unload();
         let mut curbuf = curbuf_live_mut();
         curbuf.write(BUF_KMAP_STATE, 0);
@@ -910,14 +900,8 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
         let array_ptr = curbuf.field_ptr(BUF_KMAP_GA);
         let c_only_cpo = reovim_base::option_values::CPOPTIONS
             .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
-        loop {
-            let line =
-                retired::reovim_keymap_line(&mut *command.cast::<crate::value::abi_types::Exarg>());
-            if line.is_null() {
-                break;
-            }
-            let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-            if let Some((from, to)) = parse_keymap_line(line_bytes) {
+        while let Some(line) = source.next_line(0, 0, true) {
+            if let Some((from, to)) = parse_keymap_line(line.to_bytes()) {
                 match validate_keymap_pair(from, to) {
                     Ok(()) => {
                         crate::garray::grow(array_ptr, 1);
@@ -935,7 +919,6 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
                     Err(KeymapPairError::EmptyFrom | KeymapPairError::TooLong) => {}
                 }
             }
-            crate::input::free(line.cast());
         }
         let entries = if (*array_ptr).data.is_null() || (*array_ptr).len <= 0 {
             &[]
@@ -952,7 +935,9 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
                 CStr::from_ptr(entry.from.cast()).to_bytes(),
                 Some(CStr::from_ptr(entry.to.cast()).to_bytes()),
             );
-            super::mapping::reovim_do_map(0, buffer.as_mut_ptr(), 32, false);
+            if let Ok(argument) = CStr::from_bytes_until_nul(&buffer) {
+                super::mapping::reovim_do_map(0, argument, 32, false);
+            }
         }
         drop(c_only_cpo);
         curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) | 2);

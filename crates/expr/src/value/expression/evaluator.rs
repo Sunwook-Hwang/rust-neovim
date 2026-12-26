@@ -1,6 +1,7 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::{EvalArg, FuncExec};
 use crate::value::expression::safe_tv;
 use crate::value::list_items::ListItems;
@@ -691,11 +692,15 @@ fn eval0_of_command<'t>(
     let known = complete || next.is_some_and(|text| text.to_bytes_with_nul()[0] != b'|');
     (complete, known.then_some(next))
 }
+/// Where `rest`, a part of the argument of `command`, starts in it.
+fn offset_in_argument(command: &userfunc::Exarg, rest: Option<&CStr>) -> Option<usize> {
+    rest.map(|rest| rest.as_ptr().addr() - command.arg.addr())
+}
 /// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
 /// is skipped, and notes where the next command starts.
 fn eval_argument(
     e: &EvaluatorFrame,
-    command: &mut userfunc::Exarg,
+    command: &mut ExCommand<'_>,
     start: usize,
     ret: &mut Value,
 ) -> bool {
@@ -703,7 +708,8 @@ fn eval_argument(
     let text = &command_argument(command)[start..];
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
-        command.nextcmd = next_pointer(next);
+        let next = offset_in_argument(command, next);
+        command.set_next_in_arg(next);
     }
     complete
 }

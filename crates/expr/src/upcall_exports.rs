@@ -209,11 +209,15 @@ mod c6b {
         (),
         ev::reset_option_variables()
     );
-    e!("Rust" reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, {
-        let command = &mut reovim_features::ex_command::ExCommand::new(&mut *a.cast());
-        let at = b.offset_from(command.arg) as usize;
-        ev::heredoc(command, at, c).map_or(core::ptr::null_mut(), |lines| lines.into_value().list_ptr())
-    });
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_heredoc(
+        command: &mut reovim_features::ex_command::ExCommand<'_>,
+        at: usize,
+        script: bool,
+    ) -> *mut crate::value::List {
+        ev::heredoc(command, at, script)
+            .map_or(core::ptr::null_mut(), |lines| lines.into_value().list_ptr())
+    }
     e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict());
     e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::set_variable_text(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
     e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));

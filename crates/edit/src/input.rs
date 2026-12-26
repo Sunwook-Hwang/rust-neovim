@@ -95,7 +95,6 @@ pub use crate::foundations::cmdhist_retired::input_hf;
 
 pub(crate) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
 pub(crate) use crate::completion::boundary::reovim_get_cmdline_firstc as first_character;
-pub(crate) use crate::completion::reovim_get_list_range as list_range;
 pub(crate) use crate::value::control::reovim_value_bool_checked as value_number_checked;
 pub(crate) use crate::value::control::reovim_value_number as value_number;
 pub(crate) use crate::value::control::reovim_value_string_buffer as value_string_buffer;
@@ -1314,50 +1313,43 @@ fn run_ex_history(args: ExHistoryArgs) {
         });
     }
 }
-
-/// # Safety
-/// `command` is the running `:history`.
-pub unsafe fn reovim_ex_history(command: &crate::value::abi_types::Exarg) {
+/// `:history [name] [first][, last]`.
+pub fn reovim_ex_history(command: &crate::value::abi_types::Exarg) {
     msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     if input_hf::length() <= 0 {
         message(c"'history' option is zero", 0);
         return;
     }
     // SAFETY: Caller supplies a valid `Exarg` pointer; error globals and cmdline state are live.
-    let args = unsafe {
-        let text = command.arg;
-        let text_cstr = CStr::from_ptr(text.cast());
-        let (kind_first, kind_last, consumed) =
-            match parse_ex_history_target_with(text_cstr.to_bytes(), || {
-                history_type(first_character())
-            }) {
-                ExHistoryTarget::Range {
-                    kind_first,
-                    kind_last,
-                    consumed,
-                } => (kind_first, kind_last, consumed),
-                ExHistoryTarget::InvalidArg => {
-                    argument_error(input_hf::trailing_error(), text_cstr);
-                    return;
-                }
-            };
-        let mut end = text.add(consumed);
-        let mut number_first = 1;
-        let mut number_last = -1;
-        if list_range(&mut end, &mut number_first, &mut number_last) == 0 || *end != 0 {
-            if *end != 0 {
-                argument_error(input_hf::trailing_error(), CStr::from_ptr(end.cast()));
-            } else {
-                argument_error(input_hf::large_value_error(), text_cstr);
+    let argument = command.argument();
+    let (kind_first, kind_last, consumed) =
+        match parse_ex_history_target_with(argument.to_bytes(), || history_type(first_character()))
+        {
+            ExHistoryTarget::Range {
+                kind_first,
+                kind_last,
+                consumed,
+            } => (kind_first, kind_last, consumed),
+            ExHistoryTarget::InvalidArg => {
+                argument_error(input_hf::trailing_error(), argument);
+                return;
             }
-            return;
-        }
-        ExHistoryArgs {
-            kind_first,
-            kind_last,
-            number_first,
-            number_last,
-        }
+        };
+    let numbers = &argument[consumed..];
+    let (range, end) = reovim_base::text::parse_list_range(numbers.to_bytes());
+    if !numbers[end..].is_empty() {
+        argument_error(input_hf::trailing_error(), &numbers[end..]);
+        return;
+    }
+    let Some(range) = range else {
+        argument_error(input_hf::large_value_error(), argument);
+        return;
+    };
+    let args = ExHistoryArgs {
+        kind_first,
+        kind_last,
+        number_first: range.first.unwrap_or(1),
+        number_last: range.last.unwrap_or(-1),
     };
     run_ex_history(args);
 }

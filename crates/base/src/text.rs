@@ -922,6 +922,61 @@ pub unsafe extern "C" fn reovim_text_str2nr(
     }
 }
 
+/// The numbers of `:history a, b` and `:clist a, b`; `None` for one that is not given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListRange {
+    pub first: Option<i32>,
+    pub last: Option<i32>,
+}
+
+/// Reads `[first][, last]` at the start of `text`. The second value is where the text after it
+/// starts. The range is `None` when a number is too large or a comma stands alone.
+pub fn parse_list_range(text: &[u8]) -> (Option<ListRange>, usize) {
+    let skip_white = |at: usize| {
+        at + text[at..]
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count()
+    };
+    // The number at `at` and where it ends; no number when that is `at`.
+    let number = |at: usize| {
+        let (_, len, value, ..) = str2nr_compute(&text[at..], 0, false, true).unwrap_or_default();
+        (
+            at + len,
+            (value <= i64::from(i32::MAX)).then_some(value as i32),
+        )
+    };
+    let mut range = ListRange {
+        first: None,
+        last: None,
+    };
+    let mut at = skip_white(0);
+    if matches!(text.get(at), Some(b'-' | b'0'..=b'9')) {
+        let (end, first) = number(at);
+        if first.is_none() {
+            return (None, end);
+        }
+        range.first = first;
+        at = skip_white(end);
+    }
+    if text.get(at) != Some(&b',') {
+        range.last = range.first;
+        return (Some(range), at);
+    }
+    at = skip_white(at + 1);
+    let (end, last) = number(at);
+    if end > at {
+        at = skip_white(end);
+        if last.is_none() {
+            return (None, at);
+        }
+        range.last = last;
+    } else if range.first.is_none() {
+        return (None, at);
+    }
+    (Some(range), at)
+}
+
 /// Returns the display cell width (low 3 bits) for an ASCII byte in `table`, or `0` outside `[0, 128)`.
 #[inline]
 pub fn byte_cells_in_table(byte: i32, table: &[u8]) -> i32 {
@@ -1644,5 +1699,31 @@ mod striequal_tests {
         let parts: Vec<_> = option_parts(b"/usr/lib,a\\,b").collect();
         assert!(matches!(parts[0], Cow::Borrowed(b"/usr/lib")));
         assert_eq!(parts[1], Cow::<[u8]>::Owned(b"a,b".to_vec()));
+    }
+}
+
+#[cfg(test)]
+mod list_range_tests {
+    use super::{ListRange, parse_list_range};
+
+    #[test]
+    fn list_range_reads_one_or_two_numbers() {
+        let range = |first, last| Some(ListRange { first, last });
+        for (text, read, end) in [
+            (&b""[..], range(None, None), 0),
+            (b" x", range(None, None), 1),
+            (b"3", range(Some(3), Some(3)), 1),
+            (b" -2 x", range(Some(-2), Some(-2)), 4),
+            (b"2 , 5 ", range(Some(2), Some(5)), 6),
+            (b"2,", range(Some(2), None), 2),
+            (b"2,x", range(Some(2), None), 2),
+            (b", 5", range(None, Some(5)), 3),
+            (b", ", None, 2),
+            (b"2147483648 x", None, 10),
+            (b"1, 2147483648 x", None, 14),
+            (b"99999999999999999999", None, 20),
+        ] {
+            assert_eq!(parse_list_range(text), (read, end), "{text:?}");
+        }
     }
 }

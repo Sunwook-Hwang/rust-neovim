@@ -94,10 +94,6 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {
 }
 
 /// What `:execute`, `:echomsg` or `:echoerr` does with its joined values.
-/// Where `rest`, a part of the argument of `command`, starts in it.
-fn offset_in_argument(command: &Exarg, rest: Option<&CStr>) -> Option<usize> {
-    rest.map(|rest| rest.as_ptr().addr() - command.arg.addr())
-}
 fn run_joined(command: &Exarg, text: &CStr) {
     let ptr = text.as_ptr().cast();
     // SAFETY: `text` is NUL-terminated and `command` the live command, on the main thread.

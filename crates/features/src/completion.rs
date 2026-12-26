@@ -8,6 +8,7 @@ use crate::options::{OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::value::TypedPayload;
+use crate::value::ex_command::ExCommand;
 use crate::value::window::host::{
     curbuf_live, curbuf_live_mut, curwin_live, curwin_live_mut, lastwin_live, windows_live_iter,
 };
@@ -2772,31 +2773,6 @@ safe_export!(expand_shell_command, (pattern:&CStr,flags:i32) -> FoundNames, {
     names
 });
 
-safe_export!(reovim_get_list_range, (text:*mut *mut u8,first:*mut i32,last:*mut i32) -> i32, {
-    let mut got_first = false;
-    *text = skipwhite(*text);
-    if **text == b'-' || (**text).is_ascii_digit() {
-        let mut length = 0;
-        let mut number = 0i64;
-        crate::text::reovim_text_str2nr(*text,ptr::null_mut(),&mut length,0,&mut number,ptr::null_mut(),0,false,ptr::null_mut());
-        *text = (*text).add(length as usize);
-        if number > i32::MAX as i64 { return 0; }
-        *first = number as i32; got_first = true;
-    }
-    *text = skipwhite(*text);
-    if **text == b',' {
-        *text = skipwhite((*text).add(1));
-        let mut length = 0;
-        let mut number = 0i64;
-        crate::text::reovim_text_str2nr(*text,ptr::null_mut(),&mut length,0,&mut number,ptr::null_mut(),0,false,ptr::null_mut());
-        if length > 0 {
-            *text = skipwhite((*text).add(length as usize));
-            if number > i32::MAX as i64 { return 0; }
-            *last = number as i32;
-        } else if !got_first { return 0; }
-    } else if got_first { *last = *first; }
-    1
-});
 safe_export!(reovim_putcmdline, (line:&CommandLine,character:i8,shift:bool) -> (), {
     if reovim_base::editor_globals::cmd_silent() { return; }
     if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) {
@@ -3512,33 +3488,30 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
     1
 });
 
-safe_export!(reovim_script_get, (command:&mut crate::value::abi_types::Exarg,length:&mut usize) -> *mut u8, {
-    let text = command.arg;
-    let text_bytes = bytes(text);
+/// The script that `command` gives: its argument, or the lines of its here-document. `None` when
+/// the command is only parsed or the here-document is wrong.
+pub fn reovim_script_get(command: &mut ExCommand<'_>) -> Option<Vec<u8>> {
     let skip = command.skip != 0;
-    if !text_bytes.starts_with(b"<<") || command.source.get().is_none() {
-        *length = text_bytes.len();
-        return if skip { ptr::null_mut() } else { copy_text(text) };
+    let argument = command.arg();
+    if !argument.starts_with(b"<<") || command.source.get().is_none() {
+        return (!skip).then(|| argument.to_vec());
     }
-    let list = crate::options::host::script_heredoc(ptr::from_mut(command).cast(),text.add(2),true);
-    let Some(list_ref) = ListRef::from_ptr(list) else { return ptr::null_mut(); };
-    let mut buf: Vec<u8> = Vec::new();
-    if !skip {
-        let mut temporary = [0u8; 65];
-        for item in list_ref.iter() {
-            let line_text = item.to_cstr_or_empty(&mut temporary);
-            buf.extend_from_slice(bytes(line_text));
-            buf.push(b'\n');
+    let list = crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command, 2, true);
+    // SAFETY: The list is null or owned here.
+    unsafe {
+        let lines = ListRef::from_ptr(list)?;
+        let mut script = Vec::new();
+        if !skip {
+            let mut number = [0u8; 65];
+            for line in lines.iter() {
+                script.extend_from_slice(bytes(line.to_cstr_or_empty(&mut number)));
+                script.push(b'\n');
+            }
         }
+        crate::value::reovim_tv_list_free(list);
+        (!skip).then_some(script)
     }
-    *length = buf.len();
-    crate::value::reovim_tv_list_free(list);
-    if skip {
-        ptr::null_mut()
-    } else {
-        crate::allocation::xmemdupz(buf.as_ptr().cast(), buf.len())
-    }
-});
+}
 /// The completion that belongs to a command line under edit (`xpc` of `CommandLineState`).
 fn state_expansion<'a>(state: *mut c_void) -> &'a Expand {
     // SAFETY: the function that runs the command line keeps the completion in a local variable, and

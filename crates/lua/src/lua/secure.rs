@@ -115,13 +115,9 @@ fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
     success
 }
 
-/// # Safety
-/// Retains Neovim's `ex_trust` C entry point contract.
-#[unsafe(export_name = "ex_trust")]
-pub unsafe extern "C-unwind" fn entry_ex_trust(command: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: Caller supplies a valid `Exarg` pointer whose `arg` is a NUL-terminated C string.
-    let arg = unsafe { CStr::from_ptr((*command).arg.cast()) };
-    match parse_ex_trust_args(arg) {
+/// `:trust`.
+pub fn ex_trust(command: &crate::value::abi_types::Exarg) {
+    match parse_ex_trust_args(command.argument()) {
         Ok((action, path)) => {
             lua_trust(action, path);
         }

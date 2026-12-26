@@ -703,7 +703,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                         cmd.line1 = super::eval_host::cursor_line();
                         cmd.line2 = cmd.line1;
                         // SAFETY: `cmd` points to NUL-terminated `src` and live stack `cstack`.
-                        unsafe { reovim_user_ex_call((&raw mut cmd).cast()) };
+                        super::userfunc::ex_call(&mut unsafe { ExCommand::new(&mut cmd) });
                     }),
                     _ => {
                         let mut tv = super::empty_value();

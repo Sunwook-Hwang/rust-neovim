@@ -2,12 +2,14 @@
 use crate::garray::GArray;
 use crate::hashtab::HashTable;
 use crate::regex::{ExtMatch, Pos};
+use crate::value::ex_command::ExCommand;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::hash::{BuildHasherDefault, Hasher};
 use core::mem;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
+use reovim_command::command::filename;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -160,14 +162,6 @@ pub(crate) mod syn_hf {
     #[inline(always)]
     pub(crate) fn columns() -> i32 {
         crate::value::window::host::columns_val()
-    }
-    #[inline(always)]
-    pub(crate) fn syn_cmdlinep() -> *mut *mut u8 {
-        SYN_CMDLINEP.with(Cell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn set_syn_cmdlinep(value: *mut *mut u8) {
-        SYN_CMDLINEP.with(|c| c.set(value));
     }
     #[inline(always)]
     pub(crate) fn expand_what() -> i32 {
@@ -2808,12 +2802,16 @@ fn c_suffix(line: &core::ffi::CStr, off: usize) -> &core::ffi::CStr {
     core::ffi::CStr::from_bytes_with_nul(&line.to_bytes_with_nul()[off..])
         .expect("suffix of a C string is a C string")
 }
-/// The argument text of an Ex command (`eap->arg`) as a C string. Byte offsets into it map
-/// back to command-line pointers (for `eap->arg` / `eap->nextcmd`) through `ptr_at`.
+/// The argument of a `:syntax` command.
 #[derive(Clone, Copy)]
 struct CmdArg<'a> {
-    base: *mut u8,
     line: &'a core::ffi::CStr,
+    /// Where `line` starts in the argument of the whole command.
+    from: usize,
+    /// Whether the command is only parsed.
+    skip: bool,
+    /// Where the next command starts in the argument of the whole command.
+    next: &'a Cell<Option<usize>>,
 }
 impl<'a> CmdArg<'a> {
     /// The text without its NUL.
@@ -2828,40 +2826,26 @@ impl<'a> CmdArg<'a> {
     fn tail(self, off: usize) -> &'a core::ffi::CStr {
         c_suffix(self.line, off)
     }
-    /// The command-line pointer for offset `off`.
-    fn ptr_at(self, off: usize) -> *mut u8 {
-        self.base.wrapping_add(off)
-    }
-    /// Vim's `check_nextcmd()` from `off`: just past a `|` or newline after blanks, or null.
-    fn check_nextcmd(self, off: usize) -> *mut u8 {
-        let rest = &self.text()[off..];
-        let i = skipwhite_offset(rest);
-        match rest.get(i) {
-            Some(b'|' | b'\n') => self.ptr_at(off + i + 1),
-            _ => ptr::null_mut(),
+    /// The argument that starts at `off` of this one.
+    fn after(self, off: usize) -> Self {
+        Self {
+            line: self.tail(off),
+            from: self.from + off,
+            ..self
         }
     }
-    /// Vim's `find_nextcmd()` from `off`: just past the first `|` or newline, or null.
-    fn find_nextcmd(self, off: usize) -> *mut u8 {
-        self.text()[off..]
-            .iter()
-            .position(|&b| matches!(b, b'|' | b'\n'))
-            .map_or(ptr::null_mut(), |i| self.ptr_at(off + i + 1))
+    /// The next command starts just past a `|` or newline that follows blanks at `off`, as
+    /// `check_nextcmd()` finds it; there is none otherwise.
+    fn set_next_at(self, off: usize) {
+        let end = off + skipwhite_offset(&self.text()[off..]);
+        let next = matches!(self.byte(end), b'|' | b'\n').then_some(self.from + end + 1);
+        self.next.set(next);
     }
-}
-/// Runs `f` with the command's current argument text.
-///
-/// `f` may move `eap->arg` / `eap->nextcmd`, but must not edit or reallocate the command
-/// line while it still reads the `CmdArg`.
-fn with_command_line<R>(
-    args: &mut crate::value::abi_types::Exarg,
-    f: impl FnOnce(&mut crate::value::abi_types::Exarg, CmdArg<'_>) -> R,
-) -> R {
-    let base = command_argument(args);
-    // SAFETY: `eap->arg` points into the NUL-terminated command line the Ex dispatcher keeps
-    // alive and unchanged while the command runs.
-    let line = unsafe { core::ffi::CStr::from_ptr(base.cast()) };
-    f(args, CmdArg { base, line })
+    /// The next command starts just past the first `|` or newline, as `find_nextcmd()` finds it.
+    fn set_next_found(self) {
+        let end = self.text().iter().position(|b| matches!(b, b'|' | b'\n'));
+        self.next.set(end.map(|end| self.from + end + 1));
+    }
 }
 /// Schedules a redraw of `kind` for the current window.
 fn redraw_curwin_later(kind: i32) {
@@ -3416,7 +3400,6 @@ thread_local! {
     static DID_SYNTAX_ONOFF: Cell<bool> = const { Cell::new(false) };
     static REOVIM_SYNTAX_CHANGEDTICK: Cell<i64> = const { Cell::new(0) };
     static LAST_MATCHGROUP: Cell<i32> = const { Cell::new(0) };
-    static SYN_CMDLINEP: Cell<*mut *mut u8> = const { Cell::new(ptr::null_mut()) };
     static EXPAND_WHAT: Cell<i32> = const { Cell::new(0) };
     static REOVIM_SYNTAX_TRY_NEXT_COLUMN: Cell<bool> = const { Cell::new(false) };
     static REOVIM_SYNTAX_STATE: RefCell<SynRuntime> = const {
@@ -3462,36 +3445,31 @@ fn reovim_syntax_subcommand_count() -> usize {
 fn reovim_syntax_subcommand_name(i: usize) -> *mut u8 {
     SYNTAX_SUBCOMMAND_NAMES[i].as_ptr().cast_mut().cast()
 }
-fn reovim_syntax_subcommand_call(
-    i: usize,
-    args: &mut crate::value::abi_types::Exarg,
-    syncing: i32,
-) {
+fn reovim_syntax_subcommand_call(i: usize, line: CmdArg<'_>, syncing: i32) {
     match i {
-        0 => syn_cmd_toggle(args, SynToggleCmd::Case),
-        1 => syn_cmd_clear(args, syncing),
-        2 => syn_cmd_cluster(args, syncing),
-        3 => syn_cmd_toggle(args, SynToggleCmd::Conceal),
-        4 => syn_cmd_onoff(args, c"syntax"),
-        5 => syn_cmd_toggle(args, SynToggleCmd::Foldlevel),
-        6 => syn_cmd_include(args, syncing),
-        7 => syn_cmd_iskeyword(args, syncing),
-        8 => syn_cmd_keyword(args, syncing),
-        9 => syn_cmd_list(args, syncing),
-        10 => syn_cmd_onoff(args, c"manual"),
-        11 => syn_cmd_match(args, syncing),
-        12 => syn_cmd_onoff(args, c"syntax"),
-        13 => syn_cmd_onoff(args, c"nosyntax"),
-        14 => syn_cmd_region(args, syncing),
+        0 => syn_cmd_toggle(line, SynToggleCmd::Case),
+        1 => syn_cmd_clear(line, syncing),
+        2 => syn_cmd_cluster(line),
+        3 => syn_cmd_toggle(line, SynToggleCmd::Conceal),
+        4 => syn_cmd_onoff(line, c"syntax"),
+        5 => syn_cmd_toggle(line, SynToggleCmd::Foldlevel),
+        7 => syn_cmd_iskeyword(line),
+        8 => syn_cmd_keyword(line),
+        9 => syn_cmd_list(line, syncing),
+        10 => syn_cmd_onoff(line, c"manual"),
+        11 => syn_cmd_match(line, syncing),
+        12 => syn_cmd_onoff(line, c"syntax"),
+        13 => syn_cmd_onoff(line, c"nosyntax"),
+        14 => syn_cmd_region(line, syncing),
         15 => {
-            with_command_line(args, |args, line| command_next(args, line.check_nextcmd(0)));
-            if !command_skipped(args) {
+            line.set_next_at(0);
+            if !line.skip {
                 reovim_syntax_init_highlight(true, true);
             }
         }
-        16 => syn_cmd_toggle(args, SynToggleCmd::Spell),
-        17 => syn_cmd_sync(args, syncing),
-        _ => syn_cmd_list(args, syncing),
+        16 => syn_cmd_toggle(line, SynToggleCmd::Spell),
+        17 => syn_cmd_sync(line),
+        _ => syn_cmd_list(line, syncing),
     }
 }
 use crate::highlight_group::boundary::reovim_group_highlight_group_name as reovim_syntax_group_name;
@@ -3807,15 +3785,6 @@ fn skiptowhite_offset(bytes: &[u8]) -> usize {
 fn ends_command(byte: u8) -> bool {
     matches!(byte, 0 | b'|' | b'"' | b'\n')
 }
-fn command_argument(args: &crate::value::abi_types::Exarg) -> *mut u8 {
-    args.arg
-}
-fn command_skipped(args: &crate::value::abi_types::Exarg) -> bool {
-    args.skip != 0
-}
-fn command_next(args: &mut crate::value::abi_types::Exarg, p: *mut u8) {
-    args.nextcmd = p;
-}
 fn parse_syn_conceal_arg(arg: &[u8]) -> Option<Option<i32>> {
     if arg.is_empty() {
         return Some(None);
@@ -3969,41 +3938,36 @@ fn apply_syn_toggle_cmd(
     }
 }
 
-fn syn_cmd_toggle(args: &mut crate::value::abi_types::Exarg, cmd: SynToggleCmd) {
-    with_command_line(args, |args, line| {
-        command_next(args, line.find_nextcmd(0));
-        if command_skipped(args) {
-            return;
-        }
-        match with_window_block(|block| apply_syn_toggle_cmd(cmd, block, line.text())) {
-            SynToggleOutcome::Done { redraw } => {
-                if redraw {
-                    redraw_curwin_later(40);
-                }
-            }
-            SynToggleOutcome::Message(msg, redraw) => {
-                crate::message::msg_cstr(msg, 0);
-                if redraw {
-                    redraw_curwin_later(40);
-                }
-            }
-            SynToggleOutcome::IllegalArg(off) => {
-                syn_hf::error(syn_hf::SynError::IllegalArgument, line.tail(off));
+fn syn_cmd_toggle(line: CmdArg<'_>, cmd: SynToggleCmd) {
+    line.set_next_found();
+    if line.skip {
+        return;
+    }
+    match with_window_block(|block| apply_syn_toggle_cmd(cmd, block, line.text())) {
+        SynToggleOutcome::Done { redraw } => {
+            if redraw {
+                redraw_curwin_later(40);
             }
         }
-    });
+        SynToggleOutcome::Message(msg, redraw) => {
+            crate::message::msg_cstr(msg, 0);
+            if redraw {
+                redraw_curwin_later(40);
+            }
+        }
+        SynToggleOutcome::IllegalArg(off) => {
+            syn_hf::error(syn_hf::SynError::IllegalArgument, line.tail(off));
+        }
+    }
 }
-fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
-    // SAFETY: `args.arg`, `curbuf()`, `curwin()`, and `window_block()` are live on the main thread.
+fn syn_cmd_iskeyword(line: CmdArg<'_>) {
+    if line.skip {
+        return;
+    }
+    let argument = line.tail(skipwhite_offset(line.text()));
+    // SAFETY: `curbuf()`, `curwin()`, and `window_block()` are live on the main thread.
     unsafe {
-        if command_skipped(args) {
-            return;
-        }
-        let arg = command_argument(args);
-        let arg = arg.add(skipwhite_offset(
-            core::ffi::CStr::from_ptr(arg.cast()).to_bytes(),
-        ));
-        if *arg == 0 {
+        if argument.is_empty() {
             syn_hf::puts(c"\n");
             let option = load::<*mut u8>(window_block().cast(), syn_hf::block_isk());
             if option != empty_option() {
@@ -4015,7 +3979,7 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
             }
         } else {
             // Original prefix match accepts any argument beginning with 'clear'.
-            let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+            let arg_bytes = argument.to_bytes();
             let mut curbuf_live =
                 crate::value::window::host::curbuf_live_mut().expect("live curbuf");
             if arg_bytes.len() >= 5 && arg_bytes[..5].eq_ignore_ascii_case(b"clear") {
@@ -4025,7 +3989,10 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
             } else {
                 let saved = curbuf_live.read(buf::CHARTAB);
                 let option = curbuf_live.read(buf::ISKEYWORD);
-                curbuf_live.write(buf::ISKEYWORD, syn_hf::duplicate(arg));
+                curbuf_live.write(
+                    buf::ISKEYWORD,
+                    syn_hf::duplicate(argument.as_ptr().cast_mut().cast()),
+                );
                 let _ = syn_hf::init_chartab(&mut curbuf_live, false);
                 let updated = curbuf_live.read(buf::CHARTAB);
                 *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = updated;
@@ -4062,58 +4029,54 @@ fn next_syn_item_token(bytes: &[u8]) -> Option<(SynItemToken<'_>, usize)> {
     Some((token, next))
 }
 
-fn syn_cmd_clear(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
-    with_command_line(args, |args, line| {
-        command_next(args, line.find_nextcmd(0));
-        if command_skipped(args) || with_window_block(|block| block.topgroup != 0) {
-            return;
-        }
-        if ends_command(line.byte(0)) {
-            if syncing != 0 {
-                syntax_sync_clear();
-            } else {
-                with_window_block(syntax_clear);
-                let is_buf_syn = crate::value::window::host::curwin_live()
-                    .and_then(|w| w.buffer())
-                    .is_some_and(|b| {
-                        window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>()
-                    });
-                if is_buf_syn {
-                    syn_hf::unlet_var(c"b:current_syntax");
-                }
-                syn_hf::unlet_var(c"w:current_syntax");
-            }
+fn syn_cmd_clear(line: CmdArg<'_>, syncing: i32) {
+    line.set_next_found();
+    if line.skip || with_window_block(|block| block.topgroup != 0) {
+        return;
+    }
+    if ends_command(line.byte(0)) {
+        if syncing != 0 {
+            syntax_sync_clear();
         } else {
-            let text = line.text();
-            let mut pos = 0usize;
-            while let Some((token, next_pos)) = next_syn_item_token(&text[pos..]) {
-                match token {
-                    SynItemToken::Cluster(cluster_name) => {
-                        let id = find_cluster_id_slice(block_key(window_block()), cluster_name);
-                        if id == 0 {
-                            syn_hf::error(syn_hf::SynError::NoSuchCluster, line.tail(pos));
-                            break;
-                        }
-                        let cluster_idx = (id - 23000) as usize;
-                        with_store_mut(block_key(window_block()), |store| {
-                            store.clusters[cluster_idx].list = None;
-                        });
-                    }
-                    SynItemToken::Group(group_name) => {
-                        let id = crate::highlight_group::lookup_slice(group_name);
-                        if id == 0 {
-                            syn_hf::error(syn_hf::SynError::NoSuchGroup, line.tail(pos));
-                            break;
-                        }
-                        with_window_block(|block| syn_clear_one(block, id, syncing != 0));
-                    }
-                }
-                pos += next_pos;
+            with_window_block(syntax_clear);
+            let is_buf_syn = crate::value::window::host::curwin_live()
+                .and_then(|w| w.buffer())
+                .is_some_and(|b| window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>());
+            if is_buf_syn {
+                syn_hf::unlet_var(c"b:current_syntax");
             }
+            syn_hf::unlet_var(c"w:current_syntax");
         }
-        reovim_syntax_redraw_buffer(35);
-        with_window_block(syn_stack_free_all);
-    });
+    } else {
+        let text = line.text();
+        let mut pos = 0usize;
+        while let Some((token, next_pos)) = next_syn_item_token(&text[pos..]) {
+            match token {
+                SynItemToken::Cluster(cluster_name) => {
+                    let id = find_cluster_id_slice(block_key(window_block()), cluster_name);
+                    if id == 0 {
+                        syn_hf::error(syn_hf::SynError::NoSuchCluster, line.tail(pos));
+                        break;
+                    }
+                    let cluster_idx = (id - 23000) as usize;
+                    with_store_mut(block_key(window_block()), |store| {
+                        store.clusters[cluster_idx].list = None;
+                    });
+                }
+                SynItemToken::Group(group_name) => {
+                    let id = crate::highlight_group::lookup_slice(group_name);
+                    if id == 0 {
+                        syn_hf::error(syn_hf::SynError::NoSuchGroup, line.tail(pos));
+                        break;
+                    }
+                    with_window_block(|block| syn_clear_one(block, id, syncing != 0));
+                }
+            }
+            pos += next_pos;
+        }
+    }
+    reovim_syntax_redraw_buffer(35);
+    with_window_block(syn_stack_free_all);
 }
 /// The `:syntax sync` settings of a `SynBlock`, copied out for listing.
 #[derive(Clone, Copy)]
@@ -4634,100 +4597,97 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
         );
     }
 }
-fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
+fn syn_cmd_list(line: CmdArg<'_>, syncing: i32) {
     crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-    with_command_line(args, |args, line| {
-        command_next(args, line.find_nextcmd(0));
-        if command_skipped(args) {
-            return;
-        }
-        if !crate::value::window::host::curwin_live().is_some_and(syntax_present) {
-            syn_translated_msg(c"No Syntax items defined for this buffer");
-            return;
-        }
-        if syncing != 0 {
-            let sync = with_window_block(|block| SyncSettings::of(block));
-            if sync.flags & 1 != 0 {
-                syn_hf::puts(c"syncing on C-style comments");
+    line.set_next_found();
+    if line.skip {
+        return;
+    }
+    if !crate::value::window::host::curwin_live().is_some_and(syntax_present) {
+        syn_translated_msg(c"No Syntax items defined for this buffer");
+        return;
+    }
+    if syncing != 0 {
+        let sync = with_window_block(|block| SyncSettings::of(block));
+        if sync.flags & 1 != 0 {
+            syn_hf::puts(c"syncing on C-style comments");
+            syn_print_sync_info(sync, true);
+        } else if sync.flags & 2 != 0 {
+            syn_hf::title(c"\n--- Syntax sync items ---");
+            if sync.minlines > 0 || sync.maxlines > 0 || sync.linebreaks > 0 {
+                syn_hf::puts(c"\nsyncing on items");
                 syn_print_sync_info(sync, true);
-            } else if sync.flags & 2 != 0 {
-                syn_hf::title(c"\n--- Syntax sync items ---");
-                if sync.minlines > 0 || sync.maxlines > 0 || sync.linebreaks > 0 {
-                    syn_hf::puts(c"\nsyncing on items");
-                    syn_print_sync_info(sync, true);
-                }
-                let items = GroupItems::of(block_key(window_block()), true);
-                let mut id = 1;
-                while id <= crate::highlight_group::group_count()
-                    && !reovim_base::editor_globals::got_int()
-                {
-                    syn_list_one(id, &items, true, false);
-                    id += 1;
-                }
-            } else if sync.minlines == 0 {
-                syn_hf::puts(c"no syncing");
-            } else {
-                if sync.minlines == i32::MAX {
-                    syn_hf::puts(c"syncing starts at the first line");
-                } else {
-                    syn_hf::puts(c"syncing starts ");
-                    syn_hf::outnum(sync.minlines);
-                    syn_hf::puts(c" lines before top line");
-                }
-                syn_print_sync_info(sync, false);
             }
-            return;
-        }
-        syn_hf::title(c"\n--- Syntax items ---");
-        let text = line.text();
-        let mut pos = 0usize;
-        let items = GroupItems::of(block_key(window_block()), false);
-        if ends_command(line.byte(0)) {
+            let items = GroupItems::of(block_key(window_block()), true);
             let mut id = 1;
             while id <= crate::highlight_group::group_count()
                 && !reovim_base::editor_globals::got_int()
             {
-                syn_list_one(id, &items, false, false);
+                syn_list_one(id, &items, true, false);
                 id += 1;
             }
-            let cluster_len = with_clusters(block_key(window_block()), |c| c.len() as i32);
-            id = 0;
-            while id < cluster_len && !reovim_base::editor_globals::got_int() {
-                syn_list_cluster(id);
-                id += 1;
-            }
+        } else if sync.minlines == 0 {
+            syn_hf::puts(c"no syncing");
         } else {
-            while !reovim_base::editor_globals::got_int()
-                && let Some((token, next_pos)) = next_syn_item_token(&text[pos..])
-            {
-                match token {
-                    SynItemToken::Cluster(cluster_name) => {
-                        let id = find_cluster_id_slice(block_key(window_block()), cluster_name);
-                        if id == 0 {
-                            syn_hf::error(syn_hf::SynError::NoSuchClusterInList, line.tail(pos));
-                        } else {
-                            syn_list_cluster(id - 23000);
-                        }
-                    }
-                    SynItemToken::Group(group_name) => {
-                        let id = crate::highlight_group::lookup_slice(group_name);
-                        if id == 0 {
-                            syn_hf::error(syn_hf::SynError::NoSuchGroup, line.tail(pos));
-                        } else {
-                            syn_list_one(id, &items, false, true);
-                        }
+            if sync.minlines == i32::MAX {
+                syn_hf::puts(c"syncing starts at the first line");
+            } else {
+                syn_hf::puts(c"syncing starts ");
+                syn_hf::outnum(sync.minlines);
+                syn_hf::puts(c" lines before top line");
+            }
+            syn_print_sync_info(sync, false);
+        }
+        return;
+    }
+    syn_hf::title(c"\n--- Syntax items ---");
+    let text = line.text();
+    let mut pos = 0usize;
+    let items = GroupItems::of(block_key(window_block()), false);
+    if ends_command(line.byte(0)) {
+        let mut id = 1;
+        while id <= crate::highlight_group::group_count() && !reovim_base::editor_globals::got_int()
+        {
+            syn_list_one(id, &items, false, false);
+            id += 1;
+        }
+        let cluster_len = with_clusters(block_key(window_block()), |c| c.len() as i32);
+        id = 0;
+        while id < cluster_len && !reovim_base::editor_globals::got_int() {
+            syn_list_cluster(id);
+            id += 1;
+        }
+    } else {
+        while !reovim_base::editor_globals::got_int()
+            && let Some((token, next_pos)) = next_syn_item_token(&text[pos..])
+        {
+            match token {
+                SynItemToken::Cluster(cluster_name) => {
+                    let id = find_cluster_id_slice(block_key(window_block()), cluster_name);
+                    if id == 0 {
+                        syn_hf::error(syn_hf::SynError::NoSuchClusterInList, line.tail(pos));
+                    } else {
+                        syn_list_cluster(id - 23000);
                     }
                 }
-                pos += next_pos;
+                SynItemToken::Group(group_name) => {
+                    let id = crate::highlight_group::lookup_slice(group_name);
+                    if id == 0 {
+                        syn_hf::error(syn_hf::SynError::NoSuchGroup, line.tail(pos));
+                    } else {
+                        syn_list_one(id, &items, false, true);
+                    }
+                }
             }
+            pos += next_pos;
         }
-        command_next(args, line.check_nextcmd(pos));
-    });
+    }
+    line.set_next_at(pos);
 }
 
-fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CStr) {
-    with_command_line(args, |args, line| command_next(args, line.check_nextcmd(0)));
-    if !command_skipped(args) {
+fn syn_cmd_onoff(line: CmdArg<'_>, name: &core::ffi::CStr) {
+    line.set_next_at(0);
+    if !line.skip {
         syn_hf::set_did_syntax_onoff(true);
         let mut command = [0u8; 100];
         command[..3].copy_from_slice(b"so ");
@@ -4738,9 +4698,13 @@ fn syn_cmd_onoff(args: &mut crate::value::abi_types::Exarg, name: &core::ffi::CS
 }
 fn syn_maybe_enable() {
     if !syn_hf::did_syntax_onoff() {
-        let mut args = crate::value::abi_types::Exarg::new();
-        args.arg = c"".as_ptr().cast_mut().cast();
-        syn_cmd_onoff(&mut args, c"syntax");
+        let line = CmdArg {
+            line: c"",
+            from: 0,
+            skip: false,
+            next: &Cell::new(None),
+        };
+        syn_cmd_onoff(line, c"syntax");
     }
 }
 export!(safe_entry "syn_maybe_enable", entry_syn_maybe_enable, reovim_syn_maybe_enable, syn_maybe_enable,()->());
@@ -4750,32 +4714,45 @@ fn to_nul_terminated(bytes: &[u8]) -> std::ffi::CString {
     std::ffi::CString::new(bytes).expect("slice of a C string has no interior NUL")
 }
 
-fn ex_syntax(args: &mut crate::value::abi_types::Exarg) {
-    syn_hf::set_syn_cmdlinep(args.cmdlinep);
-    with_command_line(args, |args, line| {
-        let name = ascii_alpha_prefix(line.text());
-        if command_skipped(args) {
-            reovim_base::editor_globals::add_emsg_skip(1);
+/// `:syntax`.
+pub fn ex_syntax(command: &mut ExCommand<'_>) {
+    const INCLUDE: usize = 6;
+    let next = Cell::new(None);
+    let skip = command.skip != 0;
+    let line = CmdArg {
+        line: command.arg_cstr(),
+        from: 0,
+        skip,
+        next: &next,
+    };
+    let name = ascii_alpha_prefix(line.text());
+    let subcommand = SYNTAX_SUBCOMMAND_NAMES
+        .iter()
+        .position(|subcommand| subcommand.to_bytes() == name);
+    let rest = name.len() + skipwhite_offset(&line.text()[name.len()..]);
+    if skip {
+        reovim_base::editor_globals::add_emsg_skip(1);
+    }
+    match subcommand {
+        Some(INCLUDE) => {
+            command.advance_arg(rest);
+            syn_cmd_include(command);
         }
-        if let Some(i) = SYNTAX_SUBCOMMAND_NAMES
-            .iter()
-            .position(|subcmd| subcmd.to_bytes() == name)
-        {
-            args.arg = line.ptr_at(name.len() + skipwhite_offset(&line.text()[name.len()..]));
-            reovim_syntax_subcommand_call(i, args, 0);
-        } else {
-            syn_hf::error(
-                syn_hf::SynError::InvalidSubcommand,
-                &to_nul_terminated(name),
-            );
+        Some(subcommand) => {
+            reovim_syntax_subcommand_call(subcommand, line.after(rest), 0);
+            command.set_next_in_arg(next.get());
         }
-        if command_skipped(args) {
-            reovim_base::editor_globals::add_emsg_skip(-1);
-        }
-    });
+        None => syn_hf::error(
+            syn_hf::SynError::InvalidSubcommand,
+            &to_nul_terminated(name),
+        ),
+    }
+    if skip {
+        reovim_base::editor_globals::add_emsg_skip(-1);
+    }
 }
-export!(entry_body "ex_syntax", entry_ex_syntax, reovim_ex_syntax, (args:*mut crate::value::abi_types::Exarg)->(), ex_syntax(&mut *args));
-fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
+/// `:ownsyntax`.
+pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
     // SAFETY: `curwin()`, `curbuf()`, and `window_block()` are live on the main editor thread.
     unsafe {
         if let Some(mut curwin_live) = crate::value::window::host::curwin_live_mut() {
@@ -4809,7 +4786,7 @@ fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
         let fname = curbuf_live.read(buf::FNAME);
         crate::autocmd::dispatch::reovim_autocmd_apply(
             110,
-            command_argument(args),
+            command.argument().as_ptr().cast_mut().cast(),
             fname,
             true,
             curbuf_live.as_ptr(),
@@ -4826,17 +4803,16 @@ fn ex_ownsyntax(args: &mut crate::value::abi_types::Exarg) {
         }
     }
 }
-export!(entry_body "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, (args:*mut crate::value::abi_types::Exarg)->(), ex_ownsyntax(&mut *args));
-fn ex_syntime(args: &mut crate::value::abi_types::Exarg) {
-    with_command_line(args, |_, line| match line.text() {
+/// `:syntime`.
+pub fn ex_syntime(command: &crate::value::abi_types::Exarg) {
+    match command.argument().to_bytes() {
         b"on" => syn_hf::set_syn_time_on(true),
         b"off" => syn_hf::set_syn_time_on(false),
         b"clear" => syntime_clear(),
         b"report" => syntime_report(),
-        _ => syn_hf::error(syn_hf::SynError::InvalidArgument, line.line),
-    });
+        _ => syn_hf::error(syn_hf::SynError::InvalidArgument, command.argument()),
+    }
 }
-export!(entry_body "ex_syntime", entry_ex_syntime, reovim_ex_syntime, (args:*mut crate::value::abi_types::Exarg)->(), ex_syntime(&mut *args));
 fn cmp_syntime_desc(a: u64, b: u64) -> core::cmp::Ordering {
     if a == b {
         core::cmp::Ordering::Equal
@@ -5209,137 +5185,117 @@ fn parse_cluster_op(bytes: &[u8]) -> Option<(usize, ClusterOp)> {
     None
 }
 
-fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
-    with_command_line(args, |args, cmd| {
-        command_next(args, cmd.find_nextcmd(0));
-        if command_skipped(args) {
+fn syn_cmd_cluster(cmd: CmdArg<'_>) {
+    cmd.set_next_found();
+    if cmd.skip {
+        return;
+    }
+    let text = cmd.text();
+    let (name_end, list_start) = get_group_name_bytes(text);
+    let mut found = false;
+    let mut rest = list_start;
+    if let Some(mut off) = list_start {
+        let mut id = with_window_block(|block| syn_check_cluster(block, &text[..name_end]));
+        if id == 0 {
             return;
         }
-        let text = cmd.text();
-        let (name_end, list_start) = get_group_name_bytes(text);
-        let mut found = false;
-        let mut rest = list_start;
-        if let Some(mut off) = list_start {
-            let mut id = with_window_block(|block| syn_check_cluster(block, &text[..name_end]));
-            if id == 0 {
-                return;
-            }
-            id -= 23000;
-            while let Some((len, op)) = parse_cluster_op(&text[off..]) {
-                let mut list: Option<IdList> = None;
-                match get_id_list(cmd.line, off, len, &mut list, command_skipped(args)) {
-                    Ok(end) => off = end,
-                    Err(end) => {
-                        off = end;
-                        syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.tail(off));
-                        break;
-                    }
+        id -= 23000;
+        while let Some((len, op)) = parse_cluster_op(&text[off..]) {
+            let mut list: Option<IdList> = None;
+            match get_id_list(cmd.line, off, len, &mut list, cmd.skip) {
+                Ok(end) => off = end,
+                Err(end) => {
+                    off = end;
+                    syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.tail(off));
+                    break;
                 }
-                if id >= 0
-                    && let Some(ref list_slice) = list
-                {
-                    with_store_mut(block_key(window_block()), |store| {
-                        syn_combine_list_slice(
-                            &mut store.clusters[id as usize].list,
-                            list_slice,
-                            op,
-                        );
-                    });
-                }
-                found = true;
             }
-            rest = Some(off);
-            if found {
-                reovim_syntax_redraw_buffer(35);
-                with_window_block(syn_stack_free_all);
-            }
-        }
-        if !found {
-            syn_hf::plain_error(c"E400: No cluster specified");
-        }
-        if rest.is_none_or(|off| !ends_command(cmd.byte(off))) {
-            syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
-        }
-    });
-}
-fn syn_cmd_include(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
-    // SAFETY: `syn_cmd_include` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let mut arg = command_argument(args);
-        let mut group = 1;
-        command_next(args, syn_hf::find_nextcmd(arg));
-        if command_skipped(args) {
-            return;
-        }
-        if *arg == b'@' {
-            arg = arg.add(1);
-            let arg_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-            let (end_off, next_off) = get_group_name_bytes(arg_bytes);
-            let rest = next_off.map_or(ptr::null_mut(), |off| arg.add(off));
-            if rest.is_null() {
-                syn_hf::plain_error(c"E397: Filename required");
-                return;
-            }
-            group = syn_check_cluster(&mut *window_block(), &arg_bytes[..end_off]);
-            if group == 0 {
-                return;
-            }
-            args.arg = rest;
-        }
-        args.argt |= 0x008 | 0x010;
-        reovim_command::command::filename::reovim_separate_nextcmd(
-            core::ptr::from_mut(args).cast(),
-        );
-        let arg = command_argument(args);
-        let source = *arg == b'<' || *arg == b'$' || syn_hf::path_absolute(arg);
-        if source {
-            let mut error = ptr::null();
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(
-                core::ptr::from_mut(args).cast(),
-                syn_hf::syn_cmdlinep(),
-                &mut error,
-            ) == 0
+            if id >= 0
+                && let Some(ref list_slice) = list
             {
-                if !error.is_null() {
-                    syn_hf::plain_error(core::ffi::CStr::from_ptr(error.cast()));
-                }
-                return;
+                with_store_mut(block_key(window_block()), |store| {
+                    syn_combine_list_slice(&mut store.clusters[id as usize].list, list_slice, op);
+                });
             }
+            found = true;
         }
-        if syn_hf::running_syn_inc_tag() >= 999 {
-            syn_hf::plain_error(c"E847: Too many syntax includes");
+        rest = Some(off);
+        if found {
+            reovim_syntax_redraw_buffer(35);
+            with_window_block(syn_stack_free_all);
+        }
+    }
+    if !found {
+        syn_hf::plain_error(c"E400: No cluster specified");
+    }
+    if rest.is_none_or(|off| !ends_command(cmd.byte(off))) {
+        syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
+    }
+}
+/// `:syntax include [@cluster] file`, with the argument after "include".
+fn syn_cmd_include(command: &mut ExCommand<'_>) {
+    let end = command.arg().iter().position(|b| matches!(b, b'|' | b'\n'));
+    command.set_next_in_arg(end.map(|end| end + 1));
+    if command.skip != 0 {
+        return;
+    }
+    let mut group = 1;
+    if let Some(name) = command.arg().strip_prefix(b"@") {
+        let (end, Some(file)) = get_group_name_bytes(name) else {
+            syn_hf::plain_error(c"E397: Filename required");
+            return;
+        };
+        group = with_window_block(|block| syn_check_cluster(block, &name[..end]));
+        if group == 0 {
             return;
         }
-        let previous_tag = syn_hf::current_syn_inc_tag();
-        let next_tag = syn_hf::running_syn_inc_tag() + 1;
-        syn_hf::set_running_syn_inc_tag(next_tag);
-        syn_hf::set_current_syn_inc_tag(next_tag);
-        let previous_group = (*window_block()).topgroup;
-        (*window_block()).topgroup = group;
-        let status = if source {
+        command.advance_arg(1 + file);
+    }
+    command.set_argt(command.argt | 0x008 | 0x010);
+    filename::reovim_separate_nextcmd(command);
+    // SAFETY: The argument is NUL-terminated.
+    let absolute = unsafe { syn_hf::path_absolute(command.arg_cstr().as_ptr().cast()) };
+    let source = absolute || matches!(command.arg().first(), Some(b'<' | b'$'));
+    if source && let Err(error) = filename::reovim_expand_filename(command) {
+        if let Some(error) = error {
+            syn_hf::plain_error(error);
+        }
+        return;
+    }
+    if syn_hf::running_syn_inc_tag() >= 999 {
+        syn_hf::plain_error(c"E847: Too many syntax includes");
+        return;
+    }
+    let previous_tag = syn_hf::current_syn_inc_tag();
+    let next_tag = syn_hf::running_syn_inc_tag() + 1;
+    syn_hf::set_running_syn_inc_tag(next_tag);
+    syn_hf::set_current_syn_inc_tag(next_tag);
+    let previous_group = with_window_block(|block| core::mem::replace(&mut block.topgroup, group));
+    let file = command.arg_cstr();
+    let name = file.as_ptr().cast_mut().cast();
+    // SAFETY: `name` is NUL-terminated, and the callback ignores its cookie.
+    let status = unsafe {
+        if source {
             reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(
-                command_argument(args),
+                name,
                 false,
                 0,
                 ptr::null_mut(),
             )
         } else {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
-                command_argument(args),
+                name,
                 1,
                 reovim_syntax_source_cb,
                 ptr::null_mut(),
             )
-        };
-        if status == 0 {
-            syn_hf::error(
-                syn_hf::SynError::CantOpenFile,
-                core::ffi::CStr::from_ptr(command_argument(args).cast()),
-            );
         }
-        (*window_block()).topgroup = previous_group;
-        syn_hf::set_current_syn_inc_tag(previous_tag);
+    };
+    if status == 0 {
+        syn_hf::error(syn_hf::SynError::CantOpenFile, file);
     }
+    with_window_block(|block| block.topgroup = previous_group);
+    syn_hf::set_current_syn_inc_tag(previous_tag);
 }
 
 pub struct SynOptions<'a> {
@@ -5676,7 +5632,6 @@ fn get_syn_options(
     at: Option<usize>,
     opt: &mut SynOptions<'_>,
     conceal_char: &mut i32,
-    skip: i32,
 ) -> Option<usize> {
     let mut arg = at?;
     let text = cmd.text();
@@ -5700,7 +5655,7 @@ fn get_syn_options(
                     2 => (11, &mut opt.cont_in_list),
                     _ => (9, &mut opt.next_list),
                 };
-                arg = get_id_list(cmd.line, arg, keylen, list, skip != 0).ok()?;
+                arg = get_id_list(cmd.line, arg, keylen, list, cmd.skip).ok()?;
             }
             11 if tail.get(5) == Some(&b'=') => {
                 *conceal_char = crate::utf8::decode_with_length_slice(&tail[6..]).1;
@@ -5768,79 +5723,77 @@ pub(crate) fn push_unescaped_syn_keyword(input: &[u8], out: &mut Vec<u8>) -> usi
     i
 }
 
-fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
-    with_command_line(args, |args, cmd| {
-        let text = cmd.text();
-        let skip_white = |off: usize| off + skipwhite_offset(&text[off..]);
-        let (end_off, next_off) = get_group_name_bytes(text);
-        let mut rest = next_off;
-        if let Some(start) = next_off {
-            let id = if command_skipped(args) {
-                -1
-            } else {
-                check_group_id(&text[..end_off])
+fn syn_cmd_keyword(cmd: CmdArg<'_>) {
+    let text = cmd.text();
+    let skip_white = |off: usize| off + skipwhite_offset(&text[off..]);
+    let (end_off, next_off) = get_group_name_bytes(text);
+    let mut rest = next_off;
+    if let Some(start) = next_off {
+        let id = if cmd.skip {
+            -1
+        } else {
+            check_group_id(&text[..end_off])
+        };
+        if id != 0 {
+            let mut buffer = Vec::with_capacity(text.len() - start + 1);
+            let mut opt = SynOptions {
+                flags: 0,
+                keyword: true,
+                sync_idx: None,
+                has_cont_list: false,
+                cont_list: None,
+                cont_in_list: None,
+                next_list: None,
             };
-            if id != 0 {
-                let mut buffer = Vec::with_capacity(text.len() - start + 1);
-                let mut opt = SynOptions {
-                    flags: 0,
-                    keyword: true,
-                    sync_idx: None,
-                    has_cont_list: false,
-                    cont_list: None,
-                    cont_in_list: None,
-                    next_list: None,
+            let mut conceal = 0;
+            let mut count = 0;
+            while rest.is_some_and(|off| !ends_command(cmd.byte(off))) {
+                rest = get_syn_options(cmd, rest, &mut opt, &mut conceal);
+                let Some(off) = rest.filter(|&off| !ends_command(cmd.byte(off))) else {
+                    break;
                 };
-                let mut conceal = 0;
-                let mut count = 0;
-                while rest.is_some_and(|off| !ends_command(cmd.byte(off))) {
-                    rest = get_syn_options(cmd, rest, &mut opt, &mut conceal, args.skip);
-                    let Some(off) = rest.filter(|&off| !ends_command(cmd.byte(off))) else {
-                        break;
-                    };
-                    let consumed = push_unescaped_syn_keyword(&text[off..], &mut buffer);
-                    count += 1;
-                    rest = Some(skip_white(off + consumed));
-                }
-                if !command_skipped(args) {
-                    with_window_block(|block| {
-                        syn_incl_toplevel(block, id, &mut opt.flags);
-                        let contained = opt.cont_in_list.as_ref();
-                        let next = opt.next_list.as_ref();
-                        for raw_kw in buffer.split(|&b| b == 0).take(count) {
-                            let res = expand_syn_keyword_optional(
-                                raw_kw,
-                                |tail| syn_hf::advance_slice(tail) as usize,
-                                |kw| {
-                                    add_keyword(block, kw, id, opt.flags, contained, next, conceal);
-                                },
-                            );
-                            match res {
-                                Ok(()) => {}
-                                Err(SynKeywordError::MissingCloseBracket(kw)) => {
-                                    syn_hf::error(
-                                        syn_hf::SynError::MissingBracket,
-                                        &to_nul_terminated(&kw),
-                                    );
-                                    break;
-                                }
-                                Err(SynKeywordError::TrailingChars { prefix, trailing }) => {
-                                    report_keyword_trailing_error(&prefix, &trailing);
-                                    break;
-                                }
+                let consumed = push_unescaped_syn_keyword(&text[off..], &mut buffer);
+                count += 1;
+                rest = Some(skip_white(off + consumed));
+            }
+            if !cmd.skip {
+                with_window_block(|block| {
+                    syn_incl_toplevel(block, id, &mut opt.flags);
+                    let contained = opt.cont_in_list.as_ref();
+                    let next = opt.next_list.as_ref();
+                    for raw_kw in buffer.split(|&b| b == 0).take(count) {
+                        let res = expand_syn_keyword_optional(
+                            raw_kw,
+                            |tail| syn_hf::advance_slice(tail) as usize,
+                            |kw| {
+                                add_keyword(block, kw, id, opt.flags, contained, next, conceal);
+                            },
+                        );
+                        match res {
+                            Ok(()) => {}
+                            Err(SynKeywordError::MissingCloseBracket(kw)) => {
+                                syn_hf::error(
+                                    syn_hf::SynError::MissingBracket,
+                                    &to_nul_terminated(&kw),
+                                );
+                                break;
+                            }
+                            Err(SynKeywordError::TrailingChars { prefix, trailing }) => {
+                                report_keyword_trailing_error(&prefix, &trailing);
+                                break;
                             }
                         }
-                    });
-                }
+                    }
+                });
             }
         }
-        match rest {
-            None => syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line),
-            Some(off) => command_next(args, cmd.check_nextcmd(off)),
-        }
-        reovim_syntax_redraw_buffer(35);
-        with_window_block(syn_stack_free_all);
-    });
+    }
+    match rest {
+        None => syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line),
+        Some(off) => cmd.set_next_at(off),
+    }
+    reovim_syntax_redraw_buffer(35);
+    with_window_block(syn_stack_free_all);
 }
 struct SynRuleMeta {
     id: i32,
@@ -5885,60 +5838,57 @@ fn register_syn_match_pattern(
     syn_stack_free_all(block);
 }
 
-fn syn_cmd_match(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
-    with_command_line(args, |args, cmd| {
-        let (end_off, next_off) = get_group_name_bytes(cmd.text());
-        let mut sync_idx = NONE_IDX;
-        let mut conceal = 0;
-        let mut opt = SynOptions {
-            flags: 0,
-            keyword: false,
-            sync_idx: (syncing != 0).then_some(&mut sync_idx),
-            has_cont_list: true,
-            cont_list: None,
-            cont_in_list: None,
-            next_list: None,
-        };
-        let mut rest = get_syn_options(cmd, next_off, &mut opt, &mut conceal, args.skip);
-        init_syn_patterns();
-        let mut value = SynPattern::default();
-        rest = get_syn_pattern(cmd, rest, &mut value);
-        if crate::regex::had_eol_get() != 0 && opt.flags & 0x800 == 0 {
-            opt.flags |= 8;
-        }
-        rest = get_syn_options(cmd, rest, &mut opt, &mut conceal, args.skip);
-        if let Some(off) = rest {
-            command_next(args, cmd.check_nextcmd(off));
-            if !ends_command(cmd.byte(off)) || command_skipped(args) {
-                rest = None;
-            } else {
-                let id = check_group_id(&cmd.text()[..end_off]);
-                if id != 0 {
-                    with_window_block(|block| {
-                        syn_incl_toplevel(block, id, &mut opt.flags);
-                        let resolved_sync_idx =
-                            opt.sync_idx.as_deref().copied().unwrap_or(NONE_IDX);
-                        register_syn_match_pattern(
-                            block,
-                            value,
-                            SynRuleMeta {
-                                id,
-                                inc_tag: syn_hf::current_syn_inc_tag(),
-                                conceal,
-                                syncing: syncing != 0,
-                            },
-                            resolved_sync_idx,
-                            opt,
-                        );
-                    });
-                    return;
-                }
+fn syn_cmd_match(cmd: CmdArg<'_>, syncing: i32) {
+    let (end_off, next_off) = get_group_name_bytes(cmd.text());
+    let mut sync_idx = NONE_IDX;
+    let mut conceal = 0;
+    let mut opt = SynOptions {
+        flags: 0,
+        keyword: false,
+        sync_idx: (syncing != 0).then_some(&mut sync_idx),
+        has_cont_list: true,
+        cont_list: None,
+        cont_in_list: None,
+        next_list: None,
+    };
+    let mut rest = get_syn_options(cmd, next_off, &mut opt, &mut conceal);
+    init_syn_patterns();
+    let mut value = SynPattern::default();
+    rest = get_syn_pattern(cmd, rest, &mut value);
+    if crate::regex::had_eol_get() != 0 && opt.flags & 0x800 == 0 {
+        opt.flags |= 8;
+    }
+    rest = get_syn_options(cmd, rest, &mut opt, &mut conceal);
+    if let Some(off) = rest {
+        cmd.set_next_at(off);
+        if !ends_command(cmd.byte(off)) || cmd.skip {
+            rest = None;
+        } else {
+            let id = check_group_id(&cmd.text()[..end_off]);
+            if id != 0 {
+                with_window_block(|block| {
+                    syn_incl_toplevel(block, id, &mut opt.flags);
+                    let resolved_sync_idx = opt.sync_idx.as_deref().copied().unwrap_or(NONE_IDX);
+                    register_syn_match_pattern(
+                        block,
+                        value,
+                        SynRuleMeta {
+                            id,
+                            inc_tag: syn_hf::current_syn_inc_tag(),
+                            conceal,
+                            syncing: syncing != 0,
+                        },
+                        resolved_sync_idx,
+                        opt,
+                    );
+                });
+                return;
             }
         }
-        if rest.is_none() {
-            syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
-        }
-    });
+    }
+    if rest.is_none() {
+        syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SynRegionKey {
@@ -6034,126 +5984,124 @@ fn register_syn_region_patterns(
     syn_stack_free_all(block);
 }
 
-fn syn_cmd_region(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
-    with_command_line(args, |args, cmd| {
-        let text = cmd.text();
-        let skip_white = |off: usize| off + skipwhite_offset(&text[off..]);
-        let (end_off, next_off) = get_group_name_bytes(text);
-        let mut rest = next_off;
-        let mut lists: [Vec<(i32, Box<SynPattern>)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        let mut count = 0;
-        let mut group = 0;
-        let mut missing = false;
-        let mut illegal = false;
-        let mut success = false;
-        let mut conceal = 0;
-        init_syn_patterns();
-        let mut opt = SynOptions {
-            flags: 0,
-            keyword: false,
-            sync_idx: None,
-            has_cont_list: true,
-            cont_list: None,
-            cont_in_list: None,
-            next_list: None,
+fn syn_cmd_region(cmd: CmdArg<'_>, syncing: i32) {
+    let text = cmd.text();
+    let skip_white = |off: usize| off + skipwhite_offset(&text[off..]);
+    let (end_off, next_off) = get_group_name_bytes(text);
+    let mut rest = next_off;
+    let mut lists: [Vec<(i32, Box<SynPattern>)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut count = 0;
+    let mut group = 0;
+    let mut missing = false;
+    let mut illegal = false;
+    let mut success = false;
+    let mut conceal = 0;
+    init_syn_patterns();
+    let mut opt = SynOptions {
+        flags: 0,
+        keyword: false,
+        sync_idx: None,
+        has_cont_list: true,
+        cont_list: None,
+        cont_in_list: None,
+        next_list: None,
+    };
+    while rest.is_some_and(|off| !ends_command(cmd.byte(off))) {
+        rest = get_syn_options(cmd, rest, &mut opt, &mut conceal);
+        let Some(off) = rest.filter(|&off| !ends_command(cmd.byte(off))) else {
+            break;
         };
-        while rest.is_some_and(|off| !ends_command(cmd.byte(off))) {
-            rest = get_syn_options(cmd, rest, &mut opt, &mut conceal, args.skip);
-            let Some(off) = rest.filter(|&off| !ends_command(cmd.byte(off))) else {
-                break;
+        let Some((region_key, key_len)) = parse_syn_region_key(&text[off..]) else {
+            break;
+        };
+        if region_key == SynRegionKey::Skip && !lists[1].is_empty() {
+            illegal = true;
+            break;
+        }
+        let eq = skip_white(off + key_len);
+        if cmd.byte(eq) != b'=' {
+            rest = None;
+            syn_hf::error(syn_hf::SynError::MissingEqual, cmd.line);
+            break;
+        }
+        let value_off = skip_white(eq + 1);
+        rest = Some(value_off);
+        if cmd.byte(value_off) == 0 {
+            missing = true;
+            break;
+        }
+        if let Some(list_idx) = region_key.list_index() {
+            let mut pattern = Box::new(SynPattern::default());
+            crate::regex::extmatch_flags_set(if region_key == SynRegionKey::Start {
+                1
+            } else {
+                2
+            });
+            rest = get_syn_pattern(cmd, rest, pattern.as_mut());
+            crate::regex::extmatch_flags_set(0);
+            if region_key == SynRegionKey::End
+                && crate::regex::had_eol_get() != 0
+                && opt.flags & 0x800 == 0
+            {
+                pattern.flags |= 8;
+            }
+            lists[list_idx].push((group, pattern));
+            count += 1;
+        } else {
+            let (name_len, is_none) = parse_matchgroup_token(&text[value_off..]);
+            let skipped = cmd.skip;
+            group = if is_none || skipped {
+                0
+            } else {
+                check_group_id(&text[value_off..value_off + name_len])
             };
-            let Some((region_key, key_len)) = parse_syn_region_key(&text[off..]) else {
-                break;
-            };
-            if region_key == SynRegionKey::Skip && !lists[1].is_empty() {
+            if group == 0 && !skipped && !is_none {
                 illegal = true;
                 break;
             }
-            let eq = skip_white(off + key_len);
-            if cmd.byte(eq) != b'=' {
-                rest = None;
-                syn_hf::error(syn_hf::SynError::MissingEqual, cmd.line);
-                break;
-            }
-            let value_off = skip_white(eq + 1);
-            rest = Some(value_off);
-            if cmd.byte(value_off) == 0 {
-                missing = true;
-                break;
-            }
-            if let Some(list_idx) = region_key.list_index() {
-                let mut pattern = Box::new(SynPattern::default());
-                crate::regex::extmatch_flags_set(if region_key == SynRegionKey::Start {
-                    1
-                } else {
-                    2
+            rest = Some(skip_white(value_off + name_len));
+        }
+    }
+    if illegal || missing {
+        rest = None;
+    }
+    if rest.is_some() && (lists[0].is_empty() || lists[2].is_empty()) {
+        missing = true;
+        rest = None;
+    }
+    if let Some(off) = rest {
+        cmd.set_next_at(off);
+        if !ends_command(cmd.byte(off)) || cmd.skip {
+            rest = None;
+        } else {
+            let id = check_group_id(&text[..end_off]);
+            if id != 0 {
+                with_window_block(|block| {
+                    syn_incl_toplevel(block, id, &mut opt.flags);
+                    register_syn_region_patterns(
+                        block,
+                        &lists,
+                        count,
+                        SynRuleMeta {
+                            id,
+                            inc_tag: syn_hf::current_syn_inc_tag(),
+                            conceal,
+                            syncing: syncing != 0,
+                        },
+                        &opt,
+                    );
                 });
-                rest = get_syn_pattern(cmd, rest, pattern.as_mut());
-                crate::regex::extmatch_flags_set(0);
-                if region_key == SynRegionKey::End
-                    && crate::regex::had_eol_get() != 0
-                    && opt.flags & 0x800 == 0
-                {
-                    pattern.flags |= 8;
-                }
-                lists[list_idx].push((group, pattern));
-                count += 1;
-            } else {
-                let (name_len, is_none) = parse_matchgroup_token(&text[value_off..]);
-                let skipped = command_skipped(args);
-                group = if is_none || skipped {
-                    0
-                } else {
-                    check_group_id(&text[value_off..value_off + name_len])
-                };
-                if group == 0 && !skipped && !is_none {
-                    illegal = true;
-                    break;
-                }
-                rest = Some(skip_white(value_off + name_len));
+                success = true;
             }
         }
-        if illegal || missing {
-            rest = None;
+    }
+    if !success {
+        if missing {
+            syn_hf::error(syn_hf::SynError::NotEnoughRegionArgs, cmd.line);
+        } else if illegal || rest.is_none() {
+            syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
         }
-        if rest.is_some() && (lists[0].is_empty() || lists[2].is_empty()) {
-            missing = true;
-            rest = None;
-        }
-        if let Some(off) = rest {
-            command_next(args, cmd.check_nextcmd(off));
-            if !ends_command(cmd.byte(off)) || command_skipped(args) {
-                rest = None;
-            } else {
-                let id = check_group_id(&text[..end_off]);
-                if id != 0 {
-                    with_window_block(|block| {
-                        syn_incl_toplevel(block, id, &mut opt.flags);
-                        register_syn_region_patterns(
-                            block,
-                            &lists,
-                            count,
-                            SynRuleMeta {
-                                id,
-                                inc_tag: syn_hf::current_syn_inc_tag(),
-                                conceal,
-                                syncing: syncing != 0,
-                            },
-                            &opt,
-                        );
-                    });
-                    success = true;
-                }
-            }
-        }
-        if !success {
-            if missing {
-                syn_hf::error(syn_hf::SynError::NotEnoughRegionArgs, cmd.line);
-            } else if illegal || rest.is_none() {
-                syn_hf::error(syn_hf::SynError::InvalidArgument, cmd.line);
-            }
-        }
-    });
+    }
 }
 fn apply_syn_sync_option(block: &mut SynBlock, arg: SynSyncArg) {
     match arg {
@@ -6168,17 +6116,14 @@ fn apply_syn_sync_option(block: &mut SynBlock, arg: SynSyncArg) {
     }
 }
 
-fn syn_cmd_sync(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
-    with_command_line(args, sync_command);
-}
-fn sync_command(args: &mut crate::value::abi_types::Exarg, line: CmdArg<'_>) {
+fn syn_cmd_sync(line: CmdArg<'_>) {
     let text = line.text();
-    let skipped = command_skipped(args);
+    let skipped = line.skip;
     let mut start = 0;
     let mut illegal = false;
     let mut finished = false;
     if ends_command(line.byte(0)) {
-        syn_cmd_list(args, 1);
+        syn_cmd_list(line, 1);
         return;
     }
     while !ends_command(line.byte(start)) {
@@ -6239,25 +6184,21 @@ fn sync_command(args: &mut crate::value::abi_types::Exarg, line: CmdArg<'_>) {
                 next = pat_end + 1 + skipwhite_offset(&text[pat_end + 1..]);
             }
             Some(SynSyncArg::Match) => {
-                args.arg = line.ptr_at(next);
-                syn_cmd_match(args, 1);
+                syn_cmd_match(line.after(next), 1);
                 finished = true;
                 break;
             }
             Some(SynSyncArg::Region) => {
-                args.arg = line.ptr_at(next);
-                syn_cmd_region(args, 1);
+                syn_cmd_region(line.after(next), 1);
                 finished = true;
                 break;
             }
             Some(SynSyncArg::Clear) => {
-                args.arg = line.ptr_at(next);
-                syn_cmd_clear(args, 1);
+                syn_cmd_clear(line.after(next), 1);
                 finished = true;
                 break;
             }
             None => {
-                args.arg = line.ptr_at(next);
                 illegal = true;
                 finished = true;
                 break;
@@ -6268,7 +6209,7 @@ fn sync_command(args: &mut crate::value::abi_types::Exarg, line: CmdArg<'_>) {
     if illegal {
         syn_hf::error(syn_hf::SynError::IllegalSyncArguments, line.tail(start));
     } else if !finished {
-        command_next(args, line.check_nextcmd(start));
+        line.set_next_at(start);
         reovim_syntax_redraw_buffer(35);
         with_window_block(syn_stack_free_all);
     }

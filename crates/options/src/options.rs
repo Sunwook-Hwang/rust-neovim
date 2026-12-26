@@ -3702,8 +3702,8 @@ export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_obj
 pub const OPTION_INFO_COUNT: usize = OPTION_COUNT;
 /// Borrowed metadata view of one Vim option for zero-Arena Lua table construction.
 pub struct OptionInfoView {
-    pub name: *const u8,
-    pub shortname: *const u8,
+    pub name: &'static CStr,
+    pub shortname: Option<&'static CStr>,
     /// 0 = global, 1 = win, 2 = buf
     pub scope_idx: u8,
     pub global_local: bool,
@@ -3715,51 +3715,45 @@ pub struct OptionInfoView {
     pub last_set_chan: i64,
     /// 0 = nil, 1 = boolean, 2 = number, 3 = string
     pub type_idx: u8,
-    pub default: crate::script::api_object::ApiObject,
+    pub default: &'static reovim_base::option_table::OptionDefault,
     pub allows_duplicates: bool,
 }
-/// # Safety
-/// Iterates all static Vim option descriptors on the main thread without Arena allocation.
-pub unsafe fn for_each_option_info(mut f: impl FnMut(&OptionInfoView)) {
-    // SAFETY: `REOVIM_OPTION_HOST` and its option table are initialized for the editor lifetime.
-    unsafe {
-        for index in 0..OPTION_COUNT {
-            let idx = index as i32;
-            let option = lifecycle::reovim_get_option(idx);
-            let scope_idx = if reovim_option_has_scope(idx, 2) {
-                2
-            } else if reovim_option_has_scope(idx, 1) {
-                1
-            } else {
-                0
-            };
-            let option_flags = lifecycle::reovim_get_option_flags(idx);
-            let context: OptionContext = option.context.get();
-            let type_idx = match lifecycle::reovim_option_get_type(idx) {
-                -1 => 0,
-                0 => 1,
-                1 => 2,
-                _ => 3,
-            };
-            let view = OptionInfoView {
-                name: option.name.as_ptr().cast::<u8>(),
-                shortname: option
-                    .short_name
-                    .map_or(ptr::null(), |name| name.as_ptr().cast()),
-                scope_idx,
-                global_local: global_local_option(idx),
-                commalist: option_flags & OPTION_COMMA != 0,
-                flaglist: option_flags & OPTION_FLAG_LIST != 0,
-                was_set: option_flags & (1 << 3) != 0,
-                last_set_sid: context.id as i64,
-                last_set_linenr: context.line as i64,
-                last_set_chan: context.channel as i64,
-                type_idx,
-                default: reovim_optval_as_object(option.default.get()),
-                allows_duplicates: option_flags & OPTION_NO_DUP == 0,
-            };
-            f(&view);
-        }
+/// Calls `f` for each option in the order of the table.
+pub fn for_each_option_info(mut f: impl FnMut(&OptionInfoView)) {
+    for index in 0..OPTION_COUNT {
+        let idx = index as i32;
+        let option = lifecycle::reovim_get_option(idx);
+        let scope_idx = if reovim_option_has_scope(idx, 2) {
+            2
+        } else if reovim_option_has_scope(idx, 1) {
+            1
+        } else {
+            0
+        };
+        let option_flags = lifecycle::reovim_get_option_flags(idx);
+        let context: OptionContext = option.context.get();
+        let type_idx = match lifecycle::reovim_option_get_type(idx) {
+            -1 => 0,
+            0 => 1,
+            1 => 2,
+            _ => 3,
+        };
+        let view = OptionInfoView {
+            name: option.name,
+            shortname: option.short_name,
+            scope_idx,
+            global_local: global_local_option(idx),
+            commalist: option_flags & OPTION_COMMA != 0,
+            flaglist: option_flags & OPTION_FLAG_LIST != 0,
+            was_set: option_flags & (1 << 3) != 0,
+            last_set_sid: context.id as i64,
+            last_set_linenr: context.line as i64,
+            last_set_chan: context.channel as i64,
+            type_idx,
+            default: &option.default,
+            allows_duplicates: option_flags & OPTION_NO_DUP == 0,
+        };
+        f(&view);
     }
 }
 export!(reovim_optval_default, (index:i32, slot:OptionSlot) -> i32, {
@@ -4425,13 +4419,19 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     }
     1
 });
-option_cb!(extern "C-unwind" ex_set, (command:*mut crate::value::abi_types::Exarg) -> (), {
-    let command = &*command;
-    let index = command.cmdidx;
-    let mut flags = if index == SETLOCAL_COMMAND { 2 } else if index == SETGLOBAL_COMMAND { 1 } else { 0 };
-    if command.forceit != 0 { flags |= 0x20; }
-    reovim_do_set(command.arg,flags);
-});
+/// `:set`, `:setlocal` and `:setglobal`.
+pub fn ex_set(command: &crate::value::abi_types::Exarg) {
+    let mut flags = match command.cmdidx {
+        SETLOCAL_COMMAND => 2,
+        SETGLOBAL_COMMAND => 1,
+        _ => 0,
+    };
+    if command.forceit != 0 {
+        flags |= 0x20;
+    }
+    // SAFETY: The argument ends in a NUL in the writable line of the command.
+    unsafe { reovim_do_set(command.arg, flags) };
+}
 
 export!(reovim_did_set_cedit, (_arguments:&mut OptionSet<'_>) -> *const u8, { store_cedit_key() });
 // Keeps the key of 'cedit'; the text of an error, or null.

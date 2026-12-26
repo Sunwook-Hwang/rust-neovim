@@ -1475,7 +1475,7 @@ pub(crate) fn change_indent(typ: i32, amount: i32, round: i32, changed: bool) {
         retired::native_edit_splice(cursor().line - 1, col, (-delta).max(0), delta.max(0));
     }
 }
-fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
+pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
     // SAFETY: `ex` is a valid mutable `Exarg`; `curwin`/`curbuf` are live.
     unsafe {
         let mut got_tab = false;
@@ -1489,16 +1489,13 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
         let mut indent_only = false;
         let list = crate::cursor::curwin().read(reovim_state::typed_refs::win::LIST);
         *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::LIST) = 0;
-        let mut p = ex.arg;
-        let arg_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let after_indentonly = if let Some(advance) = parse_retab_indentonly(arg_bytes) {
+        let mut tabstops = ex.argument();
+        if let Some(advance) = parse_retab_indentonly(tabstops.to_bytes()) {
             indent_only = true;
-            p = p.add(advance);
-            &arg_bytes[advance..]
-        } else {
-            arg_bytes
-        };
-        if !retired::entry_tabstop_set(p, &mut new_vts) {
+            tabstops = &tabstops[advance..];
+        }
+        let after_indentonly = tabstops.to_bytes();
+        if !retired::entry_tabstop_set(tabstops.as_ptr().cast_mut().cast(), &mut new_vts) {
             return;
         }
         let ts_len = parse_retab_ts_len(after_indentonly);
@@ -1510,7 +1507,7 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
         };
         let mut line = ex.line1;
         while !reovim_base::editor_globals::got_int() && line <= ex.line2 {
-            p = retired::native_edit_line(*host::current_buf(), line);
+            let mut p = retired::native_edit_line(*host::current_buf(), line);
             let mut old_len = retired::native_edit_len(*host::current_buf(), line);
             let mut col = 0;
             let mut vcol = 0i64;

@@ -175,10 +175,12 @@ pub(crate) unsafe fn reovim_execute_cmd_body(
     unsafe {
         let raw = e.as_mut_ptr();
         if (*raw).argt & id(8) as u32 != 0
-            && reovim_expand_filename(raw, (*raw).cmdlinep, error) == 0
+            && let Err(message) = reovim_expand_filename(e)
         {
+            *error = message.map_or(ptr::null(), |message| message.as_ptr().cast());
             return 0;
         }
+        let raw = e.as_mut_ptr();
         if (*raw).argt & id(9) as u32 != 0
             && *(*raw).arg != 0
             && (*raw).addr_count == 0

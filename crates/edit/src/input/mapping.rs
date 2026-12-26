@@ -838,17 +838,33 @@ fn langmap_lookup(entries: &[LanguageEntry], character: i32) -> i32 {
         .binary_search_by_key(&character, |entry| entry.from)
         .map_or(character, |idx| entries[idx].to)
 }
-export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)->i32,h,{
+/// Reads the argument of a mapping command and applies it to the current buffer or to all.
+/// Returns the code of `do_map()`: 1 for a wrong argument, 2 for no such mapping, 5 and 6 for one
+/// that exists. `args` keeps the left side; its texts are freed.
+fn apply_mapping(
+    map_type: i32,
+    argument: &CStr,
+    mode: i32,
+    abbreviation: bool,
+    args: &mut MapArguments,
+) -> i32 {
+    // SAFETY: `args` owns the texts that parsing allocates, and the current buffer is live.
+    unsafe {
+        let result = if str_to_mapargs(argument, map_type == MAPTYPE_UNMAP, args) {
+            reovim_buf_do_map(map_type, args, mode, abbreviation, *host::current_buffer())
+        } else {
+            1
+        };
+        crate::input::free(core::mem::replace(&mut args.rhs, ptr::null_mut()).cast());
+        crate::input::free(core::mem::replace(&mut args.original_rhs, ptr::null_mut()).cast());
+        result
+    }
+}
+/// `do_map()`: applies the mapping command whose argument is `argument`.
+pub fn reovim_do_map(map_type: i32, argument: &CStr, mode: i32, abbreviation: bool) -> i32 {
     let mut args = MapArguments::default();
-    let parsed=reovim_str_to_mapargs(argument,maptype==MAPTYPE_UNMAP,&raw mut args);
-    let result=match parsed {
-        0=>reovim_buf_do_map(maptype,&raw mut args,mode,abbreviation,*host::current_buffer()),
-        1=>1,
-        _=>{debug_assert!(false,"Unknown return code from str_to_mapargs");-1}
-    };
-    crate::input::free(args.rhs.cast());crate::input::free(args.original_rhs.cast());
-    result
-});
+    apply_mapping(map_type, argument, mode, abbreviation, &mut args)
+}
 /// Sets what the argument of the mapping command `command`, whose number is `command_index`,
 /// completes to.
 pub(crate) fn set_context_in_map_cmd(
@@ -1072,23 +1088,36 @@ fn parse_str_to_mapargs(text: &[u8], unmap: bool, backslash: bool) -> Option<Par
     Some(parsed)
 }
 
-export!(reovim_str_to_mapargs,(text:*const u8,unmap:bool,args:*mut MapArguments)->i32,h,{
-    ptr::write_bytes(args,0,1);
-    let backslash= !reovim_base::option_values::CPOPTIONS.has_flag(b'B');
-    let Some(parsed)=parse_str_to_mapargs(CStr::from_ptr(text.cast()).to_bytes(),unmap,backslash) else {
-        return 1;
+/// Parses `text`, the argument of a mapping command, into `args`, which then owns the texts it
+/// points to. Returns false when it is wrong.
+fn str_to_mapargs(text: &CStr, unmap: bool, args: &mut MapArguments) -> bool {
+    *args = MapArguments::default();
+    let backslash = !reovim_base::option_values::CPOPTIONS.has_flag(b'B');
+    let Some(parsed) = parse_str_to_mapargs(text.to_bytes(), unmap, backslash) else {
+        return false;
     };
-    (*args).buffer=parsed.buffer;
-    (*args).expression=parsed.expression;
-    (*args).nowait=parsed.nowait;
-    (*args).script=parsed.script;
-    (*args).silent=parsed.silent;
-    (*args).unique=parsed.unique;
-    let mut lhs=[0u8;MAPHASH_BUCKETS];
+    args.buffer = parsed.buffer;
+    args.expression = parsed.expression;
+    args.nowait = parsed.nowait;
+    args.script = parsed.script;
+    args.silent = parsed.silent;
+    args.unique = parsed.unique;
+    let mut lhs = [0u8; MAPHASH_BUCKETS];
     lhs[..parsed.lhs.len()].copy_from_slice(parsed.lhs);
-    if !reovim_set_maparg_lhs_rhs(lhs.as_ptr(),parsed.lhs.len(),parsed.rhs.as_ptr(),parsed.rhs.len(),LUA_REF_NONE,reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),args) {return 1;}
-    i32::from((*args).lhs_length>MAX_MAP_LHS_LEN)
-});
+    // SAFETY: Both texts are given with their lengths, and `args` is a live record.
+    let set = unsafe {
+        reovim_set_maparg_lhs_rhs(
+            lhs.as_ptr(),
+            parsed.lhs.len(),
+            parsed.rhs.as_ptr(),
+            parsed.rhs.len(),
+            LUA_REF_NONE,
+            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
+            args,
+        )
+    };
+    set && args.lhs_length <= MAX_MAP_LHS_LEN
+}
 fn head(
     buffer: Option<reovim_state::typed_refs::BufferRef>,
     local: bool,
@@ -1902,22 +1931,60 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
         items,
     }
 });
-export!(reovim_do_exmap,(command:&crate::value::abi_types::Exarg,abbreviation:i32)->(),h,{
-    let mut text= command.cmd;
-    let force= command.forceit!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0));
-    let map_type=match *text {b'n'=>MAPTYPE_NOREMAP,b'u'=>MAPTYPE_UNMAP,_=>MAPTYPE_MAP};let mut args = MapArguments::default();
-    let argument= command.arg;
-    let parsed=reovim_str_to_mapargs(argument,map_type==MAPTYPE_UNMAP,&mut args);
-    if parsed==0 {
-        match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*host::current_buffer()) {
-            1=>{(crate::value::typval_retired::reovim_value_message)(host::invalid_argument());},
-            2=>{(crate::value::typval_retired::reovim_value_message)(host::no_mapping()[usize::from(abbreviation!=0)]);},
-            code @ (5|6)=>host::exists_error(code,abbreviation!=0,CStr::from_ptr(args.lhs.as_ptr().cast())),_=>{},
+/// `:map`, `:unmap` and `:abbreviate` in all their forms.
+fn map_command(command: &crate::value::abi_types::Exarg, abbreviation: bool) {
+    let name = command.command_text().to_bytes();
+    let (mode, used) = parse_command_mode(name, command.forceit != 0 || abbreviation);
+    let map_type = match name.get(used) {
+        Some(b'n') => MAPTYPE_NOREMAP,
+        Some(b'u') => MAPTYPE_UNMAP,
+        _ => MAPTYPE_MAP,
+    };
+    let mut args = MapArguments::default();
+    let error = match apply_mapping(map_type, command.argument(), mode, abbreviation, &mut args) {
+        1 => reovim_base::errors::E_INVARG,
+        2 if abbreviation => reovim_base::errors::E_NOABBR,
+        2 => reovim_base::errors::E_NOMAP,
+        code @ (5 | 6) => {
+            let lhs = CStr::from_bytes_until_nul(&args.lhs).unwrap_or(c"");
+            return host::exists_error(code, abbreviation, lhs);
         }
-    } else if parsed==1 {(crate::value::typval_retired::reovim_value_message)(host::invalid_argument());}
-    else {debug_assert!(false,"Unknown str_to_mapargs return code");}
-    crate::input::free(args.rhs.cast());crate::input::free(args.original_rhs.cast());
-});
+        _ => return,
+    };
+    crate::message::emsg_cstr(error);
+}
+pub fn ex_abbreviate(command: &crate::value::abi_types::Exarg) {
+    map_command(command, true);
+}
+pub fn ex_unmap(command: &crate::value::abi_types::Exarg) {
+    map_command(command, false);
+}
+pub fn ex_map(command: &crate::value::abi_types::Exarg) {
+    if reovim_base::editor_globals::secure() != 0 {
+        reovim_base::editor_globals::set_secure(2);
+        crate::message::msg_outtrans_bytes(command.command_text().to_bytes(), 0, false);
+        crate::message::reovim_msg_putchar(i32::from(b'\n'));
+    }
+    map_command(command, false);
+}
+pub fn ex_mapclear(command: &crate::value::abi_types::Exarg) {
+    clear_mappings(command, command.forceit != 0, false);
+}
+pub fn ex_abclear(command: &crate::value::abi_types::Exarg) {
+    clear_mappings(command, true, true);
+}
+/// Removes the mappings of the modes that the name of `command` and `force` tell.
+fn clear_mappings(command: &crate::value::abi_types::Exarg, force: bool, abbreviation: bool) {
+    let argument = command.argument().to_bytes();
+    let local = argument == b"<buffer>";
+    if !local && !argument.is_empty() {
+        crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
+        return;
+    }
+    let (mode, _) = parse_command_mode(command.command_text().to_bytes(), force);
+    // SAFETY: The current buffer is live.
+    unsafe { reovim_map_clear_mode(*host::current_buffer(), mode, local, abbreviation) };
+}
 
 export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     if crate::input::check_secure() {return;}

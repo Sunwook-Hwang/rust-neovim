@@ -5,6 +5,7 @@ use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::TypedPayload;
+use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use crate::value::expression::safe_tv;
@@ -2639,26 +2640,15 @@ fn user_func_error(error: i32, key: &CStr, found_var: bool) {
 }
 
 pub use crate::value::abi_types::Exarg;
-/// `ex_return()` of the retired `eval/userfunc.c`.
-///
-/// # Safety
-/// The argument is the live command or call record that the C function takes.
-#[unsafe(export_name = "ex_return")]
-pub unsafe extern "C-unwind" fn reovim_user_ex_return(
-    command: *mut crate::value::abi_types::Exarg,
-) {
-    // SAFETY: `command` is a valid `Exarg*` on the main editor thread.
-    return_command(unsafe { &mut *command });
-}
 /// `:return`.
-fn return_command(command: &mut Exarg) {
+pub fn ex_return(command: &mut ExCommand<'_>) {
     if get_current_funccal().is_null() {
         safe_tv::emit_error(c"E133: :return not inside a function");
         return;
     }
     let skip = command.skip != 0;
     let _skip_guard = skip.then(EmsgSkipGuard::enter);
-    command.nextcmd = ptr::null_mut();
+    command.set_next_in_arg(None);
     let mut result = empty_value();
     let empty = matches!(
         command_argument(command).to_bytes_with_nul()[0],
@@ -2679,24 +2669,20 @@ fn return_command(command: &mut Exarg) {
                 ptr::null_mut()
             };
             // SAFETY: the command is live; `do_return` takes over the value, if any.
-            returning = unsafe { do_return(command, false, true, value.cast()) };
+            returning = unsafe { do_return(command.as_mut_ptr(), false, true, value.cast()) };
         }
     }
     if returning {
-        command.nextcmd = ptr::null_mut();
+        command.set_next_in_arg(None);
     } else if command.nextcmd.is_null() {
-        command.nextcmd = next_pointer(next_command(command_argument(command)));
+        let next = offset_in_argument(command, next_command(command_argument(command)));
+        command.set_next_in_arg(next);
     }
 }
-/// `ex_delfunction()` of the retired `eval/userfunc.c`.
-///
-/// # Safety
-/// The argument is the live command or call record that the C function takes.
-#[unsafe(export_name = "ex_delfunction")]
-pub unsafe extern "C-unwind" fn reovim_user_ex_delfunction(
-    command: *mut crate::value::abi_types::Exarg,
-) {
-    // SAFETY: `command` is a valid `Exarg*` on the main editor thread.
+/// `:delfunction`.
+pub fn ex_delfunction(command: &mut ExCommand<'_>) {
+    let command = command.as_mut_ptr();
+    // SAFETY: `ExCommand` holds a live record whose texts end in a NUL.
     unsafe {
         let mut cursor = (*command).arg;
         let mut dict = FunctionDict::default();
@@ -2869,27 +2855,22 @@ unsafe fn ex_call_inner(
         failed
     }
 }
-/// `ex_call()` of the retired `eval/userfunc.c`.
-///
-/// # Safety
-/// The argument is the live command or call record that the C function takes.
-#[unsafe(export_name = "ex_call")]
-pub unsafe extern "C-unwind" fn reovim_user_ex_call(command: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: `command` is a valid `Exarg*` on the main editor thread.
+/// `:call` and `:defer`.
+pub fn ex_call(command: &mut ExCommand<'_>) {
+    if command.skip != 0 {
+        let mut result = empty_value();
+        let _skip_guard = EmsgSkipGuard::enter();
+        if eval_argument(&EvaluatorFrame::new(), command, 0, &mut result) {
+            TypvalMut::from_mut(&mut result).clear();
+        }
+        return;
+    }
+    let command = command.as_mut_ptr();
+    // SAFETY: `ExCommand` holds a live record whose texts end in a NUL.
     unsafe {
         let cmd = &mut *command;
         let mut cursor = cmd.arg;
         let mut context = EvalArg::for_command(cmd.skip != 0);
-        if cmd.skip != 0 {
-            let mut result = empty_value();
-            {
-                let _skip_guard = EmsgSkipGuard::enter();
-                if eval_argument(&EvaluatorFrame::new(), cmd, 0, &mut result) {
-                    TypvalMut::from_mut(&mut result).clear();
-                }
-            }
-            return;
-        }
         let mut dict = FunctionDict::default();
         let mut partial = ptr::null_mut();
         let owned = OwnedXString::from_raw(trans_function_name(
@@ -4042,15 +4023,10 @@ fn autoload_tail_candidate<'a, 'b>(
     (tail_start > 0).then(|| (suffix, &source_bytes[tail_start..]))
 }
 
-/// `ex_function()` of the retired `eval/userfunc.c`.
-///
-/// # Safety
-/// The argument is the live command or call record that the C function takes.
-#[unsafe(export_name = "ex_function")]
-pub unsafe extern "C-unwind" fn reovim_user_ex_function(
-    command: *mut crate::value::abi_types::Exarg,
-) {
-    // SAFETY: `command` is a valid `Exarg*` on the main editor thread.
+/// `:function`.
+pub fn ex_function(command: &mut ExCommand<'_>) {
+    let command = command.as_mut_ptr();
+    // SAFETY: `ExCommand` holds a live record whose texts end in a NUL.
     unsafe {
         let cmd = &mut *command;
         if super::eval_host::ends_command(i32::from(*cmd.arg)) {

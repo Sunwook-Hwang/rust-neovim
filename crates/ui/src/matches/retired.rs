@@ -64,4 +64,3 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  }
 }}
 entry!("clear_matches",entry_clear_matches,(wp:*mut c_void)->(),if let Some(mut w)=reovim_state::typed_refs::LiveWindowMut::from_raw(wp){clear_matches(&mut w)});
-entry!("ex_match",entry_ex_match,(eap:*mut Exarg)->(),builtins::ex_match(&mut *eap));

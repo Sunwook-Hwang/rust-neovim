@@ -279,10 +279,6 @@ macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         entry!(@emit [],extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
     };
-    // For the Ex commands: their dispatcher holds functions that may unwind.
-    (command $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(extern "C-unwind",$c,$name,($($arg:$ty),*)->$ret,$body);
-    };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         entry!(extern "C",$c,$name,($($arg:$ty),*)->$ret,$body);
     };
@@ -348,7 +344,6 @@ entry!(safe "ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 entry!(safe "change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent(kind,amount,round,changed));
 entry!("copy_indent",entry_copy_indent,(size:i32,src:*mut u8)->bool,super::reovim_copy_indent(size,src));
-entry!(command "ex_retab",entry_ex_retab,(eap:*mut crate::value::abi_types::Exarg)->(),super::ex_retab(&mut *eap));
 entry!(safe "get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 entry!(safe "get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthisline(get));

@@ -251,22 +251,17 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
             crate::message::emsg_cstr(c"E42: No Errors");
             return;
         }
-        let mut arg = e.arg;
         let plus = e.arg().starts_with(b"+");
-        if plus {
-            arg = arg.add(1);
-        }
-        let (mut first, mut last) = (1, -1);
-        if crate::completion::reovim_get_list_range(&raw mut arg, &raw mut first, &raw mut last)
-            == 0
-            || *arg != 0
-        {
+        let numbers = &e.arg_cstr()[usize::from(plus)..];
+        let (range, end) = reovim_base::text::parse_list_range(numbers.to_bytes());
+        let Some(range) = range.filter(|_| numbers[end..].is_empty()) else {
             crate::message::semsg_fmt(
                 c"E488: Trailing characters: %s",
-                &[crate::message::FormatArg::from_ptr(arg)],
+                &[crate::message::FormatArg::Str(&numbers[end..])],
             );
             return;
-        }
+        };
+        let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
         let l = (*s).current_list_ptr();
         let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
         // The names of all buffers, but not those that are already short.

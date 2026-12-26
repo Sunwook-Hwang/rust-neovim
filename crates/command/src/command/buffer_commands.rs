@@ -602,13 +602,11 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
         }
         let method = match op {
             ScriptHostOp::Execute => {
-                let mut len = 0;
-                let script = crate::completion::reovim_script_get(&mut *e.as_mut_ptr(), &mut len);
-                if script.is_null() {
+                let Some(script) = crate::completion::reovim_script_get(e) else {
                     return;
-                }
+                };
                 let args = crate::value::List::alloc_new(3);
-                args.append_allocated_string(script);
+                args.append_bytes(&script);
                 args.append_number(i64::from(e.line1));
                 args.append_number(i64::from(e.line2));
                 (c"execute", args)

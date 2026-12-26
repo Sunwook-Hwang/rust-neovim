@@ -185,32 +185,36 @@ pub unsafe fn reovim_execute_menu(command: Option<&Exarg>, menu: *mut Menu, mut 
         }
     }
 }
-/// # Safety
-/// Eap/argument/tree/save storage obey ex_emenu and execute_menu contracts.
-pub(crate) unsafe fn reovim_ex_emenu(command: &Exarg) {
-    unsafe {
-        let mut arg = command.arg;
-        let mut index = -1;
-        if *arg != 0 && matches!(*arg.add(1), b' ' | b'\t') {
-            index = match *arg {
-                b'n' => 0,
-                b'v' => 1,
-                b's' => 2,
-                b'o' => 3,
-                b'i' => 4,
-                b'c' => 5,
-                b't' => 6,
-                _ => {
-                    retired::reovim_menu_native_execution_error(1, arg);
-                    return;
-                }
-            };
-            arg = arg.add(2);
-            while matches!(*arg, b' ' | b'\t') {
-                arg = arg.add(1);
+/// `:emenu [mode] path`.
+pub fn ex_emenu(command: &Exarg) {
+    let mut path = command.argument();
+    let mut index = -1;
+    if let [mode, b' ' | b'\t', ..] = path.to_bytes() {
+        index = match mode {
+            b'n' => 0,
+            b'v' => 1,
+            b's' => 2,
+            b'o' => 3,
+            b'i' => 4,
+            b'c' => 5,
+            b't' => 6,
+            _ => {
+                crate::message::semsg_fmt(
+                    reovim_base::errors::E_INVARG2,
+                    &[crate::message::FormatArg::Str(path)],
+                );
+                return;
             }
-        }
-        let menu = reovim_menu_getbyname(core::ffi::CStr::from_ptr(arg.cast()));
+        };
+        let blanks = path.to_bytes()[1..]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        path = &path[1 + blanks..];
+    }
+    // SAFETY: The menu tree is live on the main thread.
+    unsafe {
+        let menu = reovim_menu_getbyname(path);
         if !menu.is_null() {
             reovim_execute_menu(Some(command), menu, index);
         }

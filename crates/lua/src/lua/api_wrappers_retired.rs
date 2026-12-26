@@ -835,16 +835,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
         lua.push_bytes(b"");
 
         reovim_options::options::for_each_option_info(|v| {
-            let name_bytes = if v.name.is_null() {
-                &[][..]
-            } else {
-                core::ffi::CStr::from_ptr(v.name.cast()).to_bytes()
-            };
-            if name_bytes.is_empty() {
-                lua.push_value(empty_idx);
-            } else {
-                lua.push_bytes(name_bytes);
-            }
+            lua.push_cstr(v.name);
             let name_slot = lua.get_top();
             lua.create_table(0, 13);
 
@@ -855,10 +846,9 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
 
             // shortname
             lua.push_value(k_base + 1);
-            if v.shortname.is_null() || *v.shortname == 0 {
-                lua.push_value(empty_idx);
-            } else {
-                lua.push_cstr(core::ffi::CStr::from_ptr(v.shortname.cast()));
+            match v.shortname {
+                Some(name) => lua.push_cstr(name),
+                None => lua.push_value(empty_idx),
             }
             lua.raw_set(-3);
 
@@ -897,21 +887,20 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut Stat
 
             // default
             lua.push_value(k_base + 11);
-            match v.default.kind {
-                0 => lua.push_nil(),
-                1 => lua.push_bool(v.default.data.boolean),
-                2 => lua.push_number(v.default.data.integer as f64),
-                4 => {
-                    let s = v.default.data.string;
-                    if s.size == 0 || s.data.is_null() {
-                        lua.push_value(empty_idx);
-                    } else {
-                        lua.push_bytes(core::slice::from_raw_parts(s.data, s.size));
-                    }
+            match v.default {
+                reovim_base::option_table::OptionDefault::Boolean(value)
+                    if value.tri_state() == -1 =>
+                {
+                    lua.push_nil()
                 }
-                _ => {
-                    let mut def = v.default;
-                    nlua_push_Object(lstate, &mut def, 3);
+                reovim_base::option_table::OptionDefault::Boolean(value) => {
+                    lua.push_bool(value.tri_state() != 0)
+                }
+                reovim_base::option_table::OptionDefault::Number(value) => {
+                    lua.push_number(value.get() as f64)
+                }
+                reovim_base::option_table::OptionDefault::Text { .. } => {
+                    v.default.read_text(|text| lua.push_cstr(text));
                 }
             }
             lua.raw_set(-3);

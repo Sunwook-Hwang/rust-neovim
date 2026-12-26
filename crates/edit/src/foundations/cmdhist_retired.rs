@@ -4,11 +4,11 @@
 //! (checked by `tests/core_retired_state_cmdhist_debugger_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::input::{
-    HistoryEntry, HistoryFunctionData, reovim_add_to_history, reovim_clr_history,
-    reovim_ex_history, reovim_f_histadd, reovim_f_histdel, reovim_f_histget, reovim_f_histnr,
-    reovim_get_history_arg, reovim_hist_char2type, reovim_hist_get_array, reovim_hist_iter,
-    reovim_history_index_pointer, reovim_history_length, reovim_history_number_pointer,
-    reovim_history_set_table, reovim_history_table, reovim_init_history,
+    HistoryEntry, HistoryFunctionData, reovim_add_to_history, reovim_clr_history, reovim_f_histadd,
+    reovim_f_histdel, reovim_f_histget, reovim_f_histnr, reovim_get_history_arg,
+    reovim_hist_char2type, reovim_hist_get_array, reovim_hist_iter, reovim_history_index_pointer,
+    reovim_history_length, reovim_history_number_pointer, reovim_history_set_table,
+    reovim_history_table, reovim_init_history,
 };
 use crate::value::Value;
 use core::cell::Cell;
@@ -178,7 +178,6 @@ entry!("f_histget", entry_f_histget, (argvars: *mut Value, rettv: *mut Value, fp
     reovim_f_histget(argvars, rettv, fptr));
 entry!("f_histnr", entry_f_histnr, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
     reovim_f_histnr(argvars, rettv, fptr));
-entry!("ex_history", entry_ex_history, (eap: *mut crate::value::abi_types::Exarg) -> (), reovim_ex_history(&*eap));
 entry!("hist_iter", entry_hist_iter,
     (iter: *const c_void, kind: u8, zero: bool, hist: *mut HistoryEntry) -> *const c_void,
     reovim_hist_iter(iter, kind, zero, hist));

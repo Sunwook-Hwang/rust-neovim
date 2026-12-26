@@ -358,7 +358,7 @@ pub(super) unsafe fn reovim_do_one_cmd(
                 }
             }
             if e.argt & 0x100 != 0 && e.usefilter == 0 {
-                rest_end = reovim_separate_nextcmd(&mut e);
+                rest_end = reovim_separate_nextcmd(&mut ExCommand::new(&mut e));
             } else if e.cmdidx == id(6) || (12..15).any(|i| e.cmdidx == id(i)) || e.usefilter != 0 {
                 let mut s = e.arg;
                 while *s != 0 {

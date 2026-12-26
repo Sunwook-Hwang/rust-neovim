@@ -303,19 +303,22 @@ fn add_menu_path(
         1
     }
 }
-/// # Safety
-/// Ex scalars/path and live Native services follow ex_menu's original contract.
-pub(crate) unsafe fn reovim_ex_menu(
-    command: *const u8,
-    mut arg: *mut u8,
-    force: bool,
-    address_count: i32,
-    line2: i32,
-) {
+/// `:menu`, `:unmenu` and their forms for modes.
+pub fn ex_menu(command: &crate::value::abi_types::Exarg) {
+    let (address_count, line2) = (command.addr_count, command.line2);
+    // The parsing cuts the text into parts.
+    let mut text = command.argument().to_bytes_with_nul().to_vec();
+    let mut arg = text.as_mut_ptr();
+    // SAFETY: `arg` moves along `text`, which ends in a NUL; the menu tree is live on the main thread.
     unsafe {
         let mut remap = 0;
         let mut unmenu = false;
-        let modes = super::reovim_get_menu_cmd_modes(command, force, &mut remap, &mut unmenu);
+        let modes = super::reovim_get_menu_cmd_modes(
+            command.command_text().as_ptr().cast(),
+            command.forceit != 0,
+            &mut remap,
+            &mut unmenu,
+        );
         let mut silent = false;
         let flags_consumed =
             parse_menu_flags_prefix(crate::options::bytes(arg), &mut remap, &mut silent);

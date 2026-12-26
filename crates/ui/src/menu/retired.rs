@@ -6,12 +6,10 @@
 //! `tests/misc_retired_menu_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::completion::reovim_get_menu_completion;
-use super::execution::{reovim_ex_emenu, reovim_get_menu_mode_flag, reovim_show_popupmenu};
+use super::execution::{reovim_get_menu_mode_flag, reovim_show_popupmenu};
 use super::metadata::reovim_f_menu_info;
 pub(crate) use super::metadata::reovim_menu_get as menu_get;
 use super::ownership::Menu;
-use super::registry::reovim_ex_menu;
-use super::translation::ex_menutranslate_impl;
 pub use super::tree::reovim_menu_find as menu_find;
 pub use super::{
     reovim_get_menu_cmd_modes as get_menu_cmd_modes, reovim_menu_is_menubar as menu_is_menubar,
@@ -119,9 +117,6 @@ impl MenuTreeError<'_> {
         }
     }
 }
-pub(super) fn reovim_menu_native_translation_error() {
-    emsg_cstr(reovim_base::errors::E_INVARG);
-}
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
     kind: i32,
     argument: *const u8,
@@ -187,23 +182,6 @@ pub static reovim_menu_native_constants: [usize; 3] =
 
 // C entry points of the retired file; each calls the Rust kernel with the tables above.
 
-/// `void ex_menu(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_menu(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe {
-        let command = &*eap;
-        reovim_ex_menu(
-            command.cmd,
-            command.arg,
-            command.forceit != 0,
-            command.addr_count,
-            command.line2,
-        )
-    }
-}
 /// `char *get_menu_name(expand_T *xp, int idx)`
 pub fn get_menu_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_menu_completion(idx, true)
@@ -229,23 +207,6 @@ pub fn show_popupmenu() {
         reovim_base::editor_globals::visual_select(),
         reovim_base::editor_globals::finish_op(),
     );
-}
-/// `void ex_emenu(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_emenu(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: the caller upholds the C contract.
-    unsafe { reovim_ex_emenu(&*eap) }
-}
-/// `void ex_menutranslate(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_menutranslate(eap: *mut crate::value::abi_types::Exarg) {
-    // SAFETY: `eap` is a live Ex command argument.
-    unsafe { ex_menutranslate_impl((*eap).arg, reovim_menu_native_translation_error) }
 }
 pub static reovim_menu_execution_host: u8 = 0;
 pub static reovim_menu_popup_host: u8 = 0;

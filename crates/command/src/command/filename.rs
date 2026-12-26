@@ -22,6 +22,7 @@ use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::{
     expand::Expand, option_slot::OptionSlot, option_values::OptionText, options_consts::OptionSet,
 };
+use reovim_features::ex_command::ExCommand;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
 pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
@@ -797,11 +798,11 @@ pub(super) unsafe fn drop_byte(e: &mut Exarg, p: *mut u8) {
     }
 }
 
-/// # Safety
-/// Returns the NUL that ends the line, and with it the next command, or null when it is not known.
-/// Argument is writable; expression and character callbacks borrow live Native state synchronously.
-pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) -> *mut u8 {
-    // SAFETY: `e` is a valid `Exarg*` with a writable NUL-terminated `arg` buffer.
+/// Ends the argument of `command` before the next command, which it finds. Returns the NUL that
+/// ends the line, and with it the next command, or null when it is not known.
+pub fn reovim_separate_nextcmd(command: &mut ExCommand<'_>) -> *mut u8 {
+    let e = command.as_mut_ptr();
+    // SAFETY: `ExCommand` holds a live record whose writable argument ends in a NUL.
     unsafe {
         let e_ref = &mut *e;
         let mut p = skip_grep_pattern(e_ref, !e_ref.arg.is_null() && *e_ref.arg != 0);
@@ -867,15 +868,16 @@ fn should_escape_bang(cmdidx: i32, usefilter: i32) -> bool {
     usefilter != 0 || cmdidx == id(28) || cmdidx == id(29)
 }
 
-/// # Safety
-/// Wildcard and evaluation callbacks retain original option and command-line mutation order.
-pub unsafe extern "C-unwind" fn reovim_expand_filename(
-    e: *mut Exarg,
-    cmdline: *mut *mut u8,
-    error: *mut *const u8,
-) -> i32 {
-    // SAFETY: `e`, `*cmdline`, and `error` are valid pointers on the editor main thread.
+/// Expands `%`, `#`, `<cword>` and the like, and then wildcards, in the argument of `command`, whose
+/// line is replaced. On failure gives the text of the error if there is one; it is empty when the
+/// error was reported already.
+pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<&'static CStr>> {
+    let e = command.as_mut_ptr();
+    // SAFETY: `ExCommand` holds a live record; its line is the one that `cmdlinep` points to, and
+    // replacing it moves every text of the record along. The errors are constants.
     unsafe {
+        let cmdline = (*e).cmdlinep;
+        let mut error = ptr::null();
         let mut p = skip_grep_pattern(&*e, !(*e).arg.is_null() && *(*e).arg != 0);
         let mut wild = super::ex_docmd_retired::path_has_wildcard(p);
         while *p != 0 {
@@ -898,12 +900,12 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 (*e).arg,
                 &mut used,
                 ptr::addr_of_mut!((*e).do_ecmd_lnum),
-                error,
+                &mut error,
                 &mut escaped,
                 true,
             );
-            if !(*error).is_null() {
-                return 0;
+            if !error.is_null() {
+                return Err(Some(CStr::from_ptr(error.cast())));
             }
             if repl.is_null() {
                 p = p.add(used);
@@ -974,15 +976,15 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                     id(34),
                 );
                 let Some(expanded) = expanded else {
-                    return 0;
+                    return Err(None);
                 };
                 let arg_len = CStr::from_ptr((*e).arg.cast()).count_bytes();
                 let expanded = expanded.as_ptr().cast_mut().cast();
                 reovim_replace_cmdline(e, (*e).arg, arg_len, expanded, cmdline);
             }
         }
-        1
     }
+    Ok(())
 }
 /// Selects the buffer-local or global `findfunc` callback slot.
 pub fn reovim_find_callback() -> *mut Callback {

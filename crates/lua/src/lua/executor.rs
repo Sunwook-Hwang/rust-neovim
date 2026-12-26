@@ -12,6 +12,7 @@ use crate::ffi::luajit::{lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunc
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, OwnedLuaState};
 use crate::value::TypedPayload;
+use crate::value::ex_command::ExCommand;
 use crate::value::expression::evaluator::builtin_table::call_function;
 use crate::value::expression::evaluator::userfunc::FuncCallError;
 use core::ffi::CStr;
@@ -330,10 +331,7 @@ fn exec_values(
 /// Takes the value at the top of the stack.
 fn popped_value(lua: LuaStack) -> Value {
     let mut out = Value::new(TypedPayload::Unknown);
-    // SAFETY: `lua` is a live `LuaStack` and `out` is a valid stack-owned `Value`.
-    unsafe {
-        reovim_lua_pop_value(lua, &mut out);
-    }
+    reovim_lua_pop_value(lua, &mut out);
     out
 }
 /// Concatenates `prefix`, `text`, and `suffix` into an owned buffer for Lua evaluation.
@@ -724,7 +722,7 @@ runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,resul
         report(lua, c"Lua callback: %.*s");
         return crate::lua::converter::executor::retired::FCERR_OTHER;
     }
-    reovim_lua_pop_value(lua, result);
+    reovim_lua_pop_value(lua, &mut *result);
     crate::lua::converter::executor::retired::FCERR_NONE
 });
 runtime!(reovim_lua_pop_retval,(_h,state:*mut State,mode:i32,arena:*mut Arena,before:i32,error:*mut ApiError)->ApiObject,{
@@ -1400,52 +1398,38 @@ runtime!(reovim_lua_exec_ga,(h,array:*mut crate::garray::GArray,name:*const u8)-
         false,
         ptr::null_mut());
 });
-runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::abi_types::Exarg)->(),{
+/// `:lua` and `:=`.
+pub fn ex_lua(command: &mut ExCommand<'_>) {
     if entry_trace::is_enabled() {
-        let arg = (*command).arg;
-        let arg_cstr = (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()));
-        entry_trace::record_cstr("ex_lua", arg_cstr);
+        entry_trace::record_cstr("ex_lua", Some(command.arg_cstr()));
     }
-    if *(*command).arg == 0 {
-        if (*command).addr_count > 0 {
-            retired::cmd_source_buffer(&*command, true);
+    if command.arg().is_empty() {
+        if command.addr_count > 0 {
+            retired::cmd_source_buffer(command, true);
         } else {
             crate::message::emsg_cstr(reovim_base::errors::E_ARGREQ);
         }
         return;
     }
-    let mut length = 0;
-    let code = crate::lua::OwnedCAlloc::from_xmalloc(retired::script_get(&mut *command, &mut length));
-    if (*command).skip != 0 || code.is_null() {
+    let Some(script) = retired::script_get(command) else {
         return;
-    }
-    let wrapped = if (*command).cmdidx == crate::lua::converter::executor::retired::CMD_equal
-        || *code.as_ptr() == b'='
-    {
-        let off =
-            usize::from((*command).cmdidx != crate::lua::converter::executor::retired::CMD_equal);
-        let code_slice = core::slice::from_raw_parts(code.as_ptr().add(off), length.saturating_sub(off));
-        Some(build_command(code_slice, b"vim._print(true, ", b")"))
+    };
+    let printed = if command.cmdidx == retired::CMD_equal {
+        Some(&script[..])
     } else {
-        None
+        script.strip_prefix(b"=")
     };
-    let (exec_ptr, exec_len) = match wrapped.as_deref() {
-        Some(buf) => (buf.as_ptr(), buf.len()),
-        None => (code.as_ptr(), length),
+    let script = match printed {
+        Some(printed) => build_command(printed, b"vim._print(true, ", b")"),
+        None => script,
     };
-    reovim_lua_typval_exec(
-        exec_ptr,
-        exec_len,
-        c":lua".as_ptr().cast(),
-        ptr::null_mut(),
-        0,
-        false,
-        ptr::null_mut(),
-    );
-});
-runtime!(reovim_lua_ex_luafile,(h,command:*mut crate::value::abi_types::Exarg)->(),{
-    reovim_lua_exec_file((*command).arg);
-});
+    exec_values(&script, Some(c":lua"), |_| 0, false);
+}
+/// `:luafile`.
+pub fn ex_luafile(command: &crate::value::abi_types::Exarg) {
+    // SAFETY: The path ends in a NUL.
+    unsafe { reovim_lua_exec_file(command.argument().as_ptr().cast()) };
+}
 #[unsafe(no_mangle)]
 pub fn reovim_lua_user_expand(xp: &Expand, result: &mut Value) {
     entry_trace::record("nlua_user_expand", None);
@@ -2416,83 +2400,92 @@ fn lua_definition(reference: i32) -> Option<Vec<u8>> {
     }
 }
 
-runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::abi_types::Exarg)->(),{
-    if retired::u_save(
-        (*command).line1.wrapping_sub(1),
-        (*command).line2.wrapping_add(1),
-    ) == 0
-    {
+/// `:luado`.
+pub fn ex_luado(command: &crate::value::abi_types::Exarg) {
+    let (first, last) = (command.line1, command.line2);
+    if retired::u_save(first.wrapping_sub(1), last.wrapping_add(1)) == 0 {
         crate::message::emsg_cstr(c"cannot save undo information");
         return;
     }
-    let code = (*command).arg;
-    let command_length = crate::garray::string_len(code);
-    let code_slice = if command_length == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(code, command_length)
-    };
-    let output = build_command(code_slice, b"return function(line, linenr) ", b" end");
-    let state = ensure_global_lstate();
-    let lua = LuaStack::from_raw(state);
-    if lua.load_buffer(&output, c":luado") != 0 {
-        reovim_lua_error(state, retired::reovim_lua_translate(c"E5109: Lua: %.*s".as_ptr().cast()));
-        return;
-    }
-    if pcall_lua(lua, 0, 1) != 0 {
-        reovim_lua_error(state, retired::reovim_lua_translate(c"E5110: Lua: %.*s".as_ptr().cast()));
-        return;
-    }
-    let previous = crate::value::window::host::curbuf_live().map(reovim_base::typed_refs::LiveBuffer::raw);
-    let mut line = (*command).line1;
-    while line <= (*command).line2 {
-        let Some(live_buf) = crate::value::window::host::curbuf_live() else {
-            break;
-        };
-        if line > live_buf.line_count() {
-            break;
+    let output = build_command(
+        command.argument().to_bytes(),
+        b"return function(line, linenr) ",
+        b" end",
+    );
+    // SAFETY: The state is the one of the editor, whose stack is left as it was found; the lines of
+    // the current buffer are read and replaced on the main thread.
+    unsafe {
+        let state = ensure_global_lstate();
+        let lua = LuaStack::from_raw(state);
+        if lua.load_buffer(&output, c":luado") != 0 {
+            reovim_lua_error(
+                state,
+                retired::reovim_lua_translate(c"E5109: Lua: %.*s".as_ptr().cast()),
+            );
+            return;
         }
-        let buffer = live_buf.as_ptr();
-        lua.push_value(-1);
-        let old = retired::ml_get_buf(buffer, line);
-        let old_length = retired::ml_get_buf_len(buffer, line);
-        let text = core::ffi::CStr::from_ptr(old.cast());
-        lua.set_up_call(|lua| lua.push_cstr(text));
-        lua.push_number(f64::from(line));
-        if pcall_lua(lua, 2, 1) != 0 {
-            reovim_lua_error(state, retired::reovim_lua_translate(c"E5111: Lua: %.*s".as_ptr().cast()));
-            break;
+        if pcall_lua(lua, 0, 1) != 0 {
+            reovim_lua_error(
+                state,
+                retired::reovim_lua_translate(c"E5110: Lua: %.*s".as_ptr().cast()),
+            );
+            return;
         }
-        let Some(live_buf_after) = crate::value::window::host::curbuf_live() else {
-            break;
-        };
-        if Some(live_buf_after.raw()) != previous || line > live_buf_after.line_count() {
-            break;
-        }
-        if lua.is_string(-1) {
-            let new = lua.bytes_at(-1);
-            let new_length = new.len();
-            let transformed = allocation::reovim_xmallocz(new_length).cast::<u8>();
-            if new_length > 0 {
-                ptr::copy_nonoverlapping(new.as_ptr(), transformed, new_length);
+        let previous =
+            crate::value::window::host::curbuf_live().map(reovim_base::typed_refs::LiveBuffer::raw);
+        let mut line = first;
+        while line <= last {
+            let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+                break;
+            };
+            if line > live_buf.line_count() {
+                break;
             }
-            for index in 0..new_length {
-                if *transformed.add(index) == 0 {
-                    *transformed.add(index) = b'\n';
+            let buffer = live_buf.as_ptr();
+            lua.push_value(-1);
+            let old = retired::ml_get_buf(buffer, line);
+            let old_length = retired::ml_get_buf_len(buffer, line);
+            let text = core::ffi::CStr::from_ptr(old.cast());
+            lua.set_up_call(|lua| lua.push_cstr(text));
+            lua.push_number(f64::from(line));
+            if pcall_lua(lua, 2, 1) != 0 {
+                reovim_lua_error(
+                    state,
+                    retired::reovim_lua_translate(c"E5111: Lua: %.*s".as_ptr().cast()),
+                );
+                break;
+            }
+            let Some(live_buf_after) = crate::value::window::host::curbuf_live() else {
+                break;
+            };
+            if Some(live_buf_after.raw()) != previous || line > live_buf_after.line_count() {
+                break;
+            }
+            if lua.is_string(-1) {
+                let new = lua.bytes_at(-1);
+                let new_length = new.len();
+                let transformed = allocation::reovim_xmallocz(new_length).cast::<u8>();
+                if new_length > 0 {
+                    ptr::copy_nonoverlapping(new.as_ptr(), transformed, new_length);
                 }
+                for index in 0..new_length {
+                    if *transformed.add(index) == 0 {
+                        *transformed.add(index) = b'\n';
+                    }
+                }
+                retired::ml_replace(line, transformed, false);
+                crate::storage::change::inserted_bytes(line, 0, old_length, new_length as i32);
             }
-            retired::ml_replace(line, transformed, false);
-            crate::storage::change::inserted_bytes(line, 0, old_length, new_length as i32);
+            lua.pop(1);
+            line = line.wrapping_add(1);
         }
         lua.pop(1);
-        line = line.wrapping_add(1);
+        crate::cursor::check_cursor(
+            crate::value::window::host::curwin_live().expect("there is a current window"),
+        );
+        retired::redraw_curbuf_later(crate::lua::converter::executor::retired::UPD_NOT_VALID);
     }
-    lua.pop(1);
-    crate::cursor::check_cursor(
-        crate::value::window::host::curwin_live().expect("there is a current window"),
-    );
-    retired::redraw_curbuf_later(crate::lua::converter::executor::retired::UPD_NOT_VALID);
-});
+}
 runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let args = [
@@ -2535,14 +2528,8 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
     }
 });
 fn modifier(index: usize) -> i32 {
-    // SAFETY: `CMDMOD_OFFSETS[index]` is bounds-checked and indexes a valid `i32` field of main-thread `cmdmod`.
-    unsafe {
-        *crate::startup::globals_retired::cmdmod
-            .get()
-            .cast::<core::ffi::c_void>()
-            .byte_add(crate::lua::converter::executor::retired::CMDMOD_OFFSETS[index])
-            .cast::<i32>()
-    }
+    crate::startup::globals_retired::cmdmod
+        .int(crate::lua::converter::executor::retired::CMDMOD_OFFSETS[index])
 }
 runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expression::evaluator::userfunc::Exarg,preview:bool)->i32,{
     entry_trace::record("nlua_do_ucmd", None);

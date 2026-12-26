@@ -183,7 +183,6 @@ pub mod native {
         reovim_upcall_feat_tag_set_tagstack as set_tagstack,
         reovim_upcall_feat_tag_tagname_free as tagname_free,
     };
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename as expand_filename;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;

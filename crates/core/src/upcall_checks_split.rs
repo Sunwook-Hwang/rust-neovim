@@ -178,11 +178,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_wants_mouse
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_get_list_range,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_list_range,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_list_range
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_get_text_locked_msg,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_text_locked_msg,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_text_locked_msg

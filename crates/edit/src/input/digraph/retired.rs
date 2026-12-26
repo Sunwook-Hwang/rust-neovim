@@ -7,7 +7,7 @@
 use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
-use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
+use crate::{garray::GArray, input::HistoryFunctionData, value::Value};
 use core::{cell::Cell, ffi::c_void, ptr};
 
 mod table;
@@ -131,15 +131,6 @@ pub(super) static HEADER_TABLE: [HeaderEntry; 27] = headers! {
     DG_START_OTHER3 c"Other",
 };
 
-pub(super) fn reovim_keymap_line(eap: &mut Exarg) -> *mut u8 {
-    eap.source
-        .get()
-        .and_then(|source| source.next_line(0, 0, true))
-        .map_or(
-            ptr::null_mut(),
-            reovim_base::line_source::SourceLine::into_raw,
-        )
-}
 pub(super) fn reovim_digraph_translate(text: &core::ffi::CStr) -> &core::ffi::CStr {
     text
 }
@@ -178,7 +169,6 @@ entry! {
 entry! {
     body
     digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
-    ex_loadkeymap(eap: *mut crate::value::abi_types::Exarg) -> () => super::reovim_ex_loadkeymap(eap.cast());
     keymap_ga_clear(kmap_ga: *mut GArray) -> () => super::reovim_keymap_ga_clear(&mut *kmap_ga);
 }
 entry! {

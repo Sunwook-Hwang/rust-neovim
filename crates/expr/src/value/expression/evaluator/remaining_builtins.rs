@@ -202,18 +202,15 @@ pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
     ex.arg = command;
     ex.cmdidx = EXPAND_USER_COMMAND;
     ex.argt |= WILD_NOSPACE;
-    let mut error = ptr::null();
+    ex.cmdlinep = &raw mut command;
     let _emsg_guard = EmsgOffGuard::enter(silent);
-    // SAFETY: `ex`, `command`, and `error` are live stack storage; `error`, when non-null, is NUL-terminated.
-    unsafe {
-        if funcs_retired::native::expand_filename((&raw mut ex).cast(), &mut command, &mut error)
-            == 0
-            && !silent
-            && !error.is_null()
-            && *error != 0
-        {
-            safe_tv::emit_error(CStr::from_ptr(error.cast()));
-        }
+    // SAFETY: The texts of `ex` are in the line `command`, which ends in a NUL.
+    let mut line = unsafe { crate::value::ex_command::ExCommand::new(&mut ex) };
+    if let Err(Some(error)) = crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(&mut line)
+        && !silent
+        && !error.is_empty()
+    {
+        safe_tv::emit_error(error);
     }
     ValueMut::from_value(result).set_owned_string(command);
 }

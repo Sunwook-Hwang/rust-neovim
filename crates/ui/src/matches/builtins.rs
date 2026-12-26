@@ -1,7 +1,7 @@
 //! Match Vimscript/Ex entry controllers directly reuse Rust list/value and match logic.
 use super::*;
 use crate::{
-    value::abi_types::Exarg,
+    value::ex_command::ExCommand,
     value::{Dict, List, Value, ValueMut, ValueRef},
 };
 use reovim_base::live_state;
@@ -368,7 +368,8 @@ fn white_len(bytes: &[u8]) -> usize {
         .unwrap_or(bytes.len())
 }
 
-pub(crate) fn ex_match(e: &mut Exarg) {
+/// `:match`, `:2match` and `:3match`.
+pub fn ex_match(e: &mut ExCommand<'_>) {
     if e.line2 > 3 {
         report_match_error(MatchError::InvalidCmd, MatchErrorArg::Plain);
         return;
@@ -382,8 +383,7 @@ pub(crate) fn ex_match(e: &mut Exarg) {
         if e.skip == 0 {
             match_delete(&mut curwin, id, false);
         }
-        let arg = e.arg;
-        let arg_text = CStr::from_ptr(arg.cast());
+        let arg_text = e.arg_cstr();
         let text = arg_text.to_bytes();
         let at = |offset: usize| text.get(offset).copied().unwrap_or(0);
         let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
@@ -403,21 +403,22 @@ pub(crate) fn ex_match(e: &mut Exarg) {
             }
             let delimiter = text[delimiter_at];
             let end = regex::reovim_skip_regexp_ex(
-                arg.add(delimiter_at + 1),
+                text[delimiter_at + 1..].as_ptr().cast_mut(),
                 delimiter as i8 as i32,
                 1,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
             )
-            .offset_from(arg) as usize;
+            .offset_from(text.as_ptr()) as usize;
             if e.skip == 0 {
                 let after = text.get(end + 1..).unwrap_or(&[]);
                 if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {
-                    e.errmsg = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
+                    let message = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
                         trailing_error(),
-                        arg.add(end),
+                        text[end..].as_ptr(),
                     );
+                    e.set_error_ptr(message);
                     return;
                 }
                 if at(end) != delimiter {
@@ -438,7 +439,8 @@ pub(crate) fn ex_match(e: &mut Exarg) {
             }
             end
         };
-        e.nextcmd = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(arg.add(end));
+        let next = text[end..].iter().position(|b| matches!(b, b'|' | b'\n'));
+        e.set_next_in_arg(next.map(|next| end + next + 1));
     }
 }
 

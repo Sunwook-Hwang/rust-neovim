@@ -1588,13 +1588,11 @@ use crate::command::editing::reovim_do_exmode;
 use crate::command::filename::reovim_cmdline_variable;
 use crate::command::filename::reovim_eval_filename;
 use crate::command::filename::reovim_expand_argopt;
-use crate::command::filename::reovim_expand_filename;
 use crate::command::filename::reovim_expand_findfunc;
 use crate::command::filename::reovim_expand_sfile;
 use crate::command::filename::reovim_free_findfunc;
 use crate::command::filename::reovim_ref_findfunc;
 use crate::command::filename::reovim_replace_makeprg;
-use crate::command::filename::reovim_separate_nextcmd;
 use crate::command::filename::reovim_set_findfunc;
 use crate::command::files::reovim_get_pressedreturn;
 use crate::command::files::reovim_set_pressedreturn;
@@ -1706,9 +1704,9 @@ pub use crate::command::display::reovim_update_topline_cursor as update_topline_
 pub use crate::command::editing::reovim_do_exmode as do_exmode;
 pub use crate::command::filename::{
     reovim_cmdline_variable as find_cmdline_var, reovim_eval_filename as eval_vars,
-    reovim_expand_argopt as expand_argopt, reovim_expand_filename as expand_filename,
-    reovim_expand_findfunc as expand_findfunc, reovim_expand_sfile as expand_sfile,
-    reovim_free_findfunc as free_findfunc_option, reovim_ref_findfunc as set_ref_in_findfunc,
+    reovim_expand_argopt as expand_argopt, reovim_expand_findfunc as expand_findfunc,
+    reovim_expand_sfile as expand_sfile, reovim_free_findfunc as free_findfunc_option,
+    reovim_ref_findfunc as set_ref_in_findfunc,
 };
 pub use crate::command::files::{
     reovim_get_pressedreturn as get_pressedreturn, reovim_set_pressedreturn as set_pressedreturn,

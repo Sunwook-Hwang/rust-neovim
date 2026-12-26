@@ -70,14 +70,8 @@ pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*
 #[derive(Debug, PartialEq, Eq)]
 enum MenuTranslateCommand<'a> {
     Clear,
-    MissingTarget {
-        from_end: usize,
-    },
-    Register {
-        from_end: usize,
-        from: &'a [u8],
-        to: &'a [u8],
-    },
+    MissingTarget,
+    Register { from: &'a [u8], to: &'a [u8] },
 }
 
 fn parse_menutranslate_args(arg: &[u8]) -> MenuTranslateCommand<'_> {
@@ -99,10 +93,9 @@ fn parse_menutranslate_args(arg: &[u8]) -> MenuTranslateCommand<'_> {
             .count();
     let to_len = super::menu_skip_part_bytes(&arg[to_start..]);
     if to_len == 0 {
-        MenuTranslateCommand::MissingTarget { from_end }
+        MenuTranslateCommand::MissingTarget
     } else {
         MenuTranslateCommand::Register {
-            from_end,
             from: &arg[..from_end],
             to: &arg[to_start..to_start + to_len],
         }
@@ -130,25 +123,17 @@ fn register_menutranslate_pair(from: &[u8], to: &[u8]) {
     });
 }
 
-/// # Safety
-/// Mutable Ex argument obeys the original Native `:menutranslate` registration contract.
-pub unsafe fn ex_menutranslate_impl(arg: *mut u8, error: fn()) {
-    // SAFETY: Caller passes a valid mutable NUL-terminated Ex argument string.
-    unsafe {
-        match parse_menutranslate_args(bytes(arg)) {
-            MenuTranslateCommand::Clear => {
-                MENU_TRANSLATIONS.with_borrow_mut(MenuTranslationTable::clear);
-                retired::del_menutrans_vars();
-            }
-            MenuTranslateCommand::MissingTarget { from_end } => {
-                *arg.add(from_end) = 0;
-                error();
-            }
-            MenuTranslateCommand::Register { from_end, from, to } => {
-                register_menutranslate_pair(from, to);
-                *arg.add(from_end) = 0;
-            }
+/// `:menutranslate`.
+pub fn ex_menutranslate(command: &crate::value::abi_types::Exarg) {
+    match parse_menutranslate_args(command.argument().to_bytes()) {
+        MenuTranslateCommand::Clear => {
+            MENU_TRANSLATIONS.with_borrow_mut(MenuTranslationTable::clear);
+            retired::del_menutrans_vars();
         }
+        MenuTranslateCommand::MissingTarget => {
+            retired::emsg_cstr(reovim_base::errors::E_INVARG);
+        }
+        MenuTranslateCommand::Register { from, to } => register_menutranslate_pair(from, to),
     }
 }
 
@@ -190,12 +175,11 @@ mod tests {
         );
         assert_eq!(
             parse_menutranslate_args(b"&File"),
-            MenuTranslateCommand::MissingTarget { from_end: 5 }
+            MenuTranslateCommand::MissingTarget
         );
         assert_eq!(
             parse_menutranslate_args(b"&File  \t &Fichier"),
             MenuTranslateCommand::Register {
-                from_end: 5,
                 from: b"&File",
                 to: b"&Fichier",
             }

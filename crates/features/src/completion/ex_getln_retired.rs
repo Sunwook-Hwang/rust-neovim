@@ -17,8 +17,8 @@ use super::{
 pub(crate) use super::{
     reovim_allbuf_locked as c_allbuf_locked, reovim_curbuf_locked as c_curbuf_locked,
     reovim_get_user_input as c_get_user_input, reovim_getcmdline_prompt as c_getcmdline_prompt,
-    reovim_gotocmdline as c_gotocmdline, reovim_script_get as c_script_get,
-    reovim_text_locked as c_text_locked, reovim_text_or_buf_locked as c_text_or_buf_locked,
+    reovim_gotocmdline as c_gotocmdline, reovim_text_locked as c_text_locked,
+    reovim_text_or_buf_locked as c_text_or_buf_locked,
     reovim_ui_ext_cmdline_block_append as c_ui_ext_cmdline_block_append,
 };
 pub use crate::options::reovim_did_set_cedit as did_set_cedit;

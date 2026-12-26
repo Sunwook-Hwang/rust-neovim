@@ -54,7 +54,7 @@ macro_rules! entry_conv {
         }
     };
 }
-entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: *mut Value) -> bool, pop_value);
+entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: &mut Value) -> bool, pop_value);
 entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: *mut Value, flags: i32) -> bool, push_value);
 entry_lua!("nlua_push_String", entry_nlua_push_string, (text: ApiString, flags: i32) -> (), push_string);
 entry_safe!("nlua_push_Integer", entry_nlua_push_integer, (number: i64, flags: i32) -> (), push_integer);

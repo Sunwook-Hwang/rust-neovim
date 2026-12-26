@@ -22,7 +22,6 @@ pub use uf::reovim_upcall_feat_cmp_cmdline_ui_flush as reovim_cmdline_ui_flush;
 pub use uf::reovim_upcall_feat_cmp_compute_cmdrow as reovim_compute_cmdrow;
 pub use uf::reovim_upcall_feat_cmp_curbuf_locked as reovim_curbuf_locked;
 pub use uf::reovim_upcall_feat_cmp_expand_command_line as expand_command_line;
-pub use uf::reovim_upcall_feat_cmp_get_list_range as reovim_get_list_range;
 pub use uf::reovim_upcall_feat_cmp_getcmdline_prompt as reovim_getcmdline_prompt;
 pub use uf::reovim_upcall_feat_cmp_gotocmdline as reovim_gotocmdline;
 pub use uf::reovim_upcall_feat_cmp_putcmdline as reovim_putcmdline;

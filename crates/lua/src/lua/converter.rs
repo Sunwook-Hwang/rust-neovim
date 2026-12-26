@@ -1147,10 +1147,10 @@ const fn value_error_cstr(lua_type: i32) -> &'static core::ffi::CStr {
     }
 }
 
-/// # Safety
-/// `output` must point to a writable `Value`.
-pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
-    // SAFETY: Caller provides a valid writable `*mut Value` on the main editor thread.
+/// Takes the value at the top of the stack into `output`; false when it has no Vim value.
+pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
+    // SAFETY: The items on the work stack are `output` and values inside it, which stay in place while
+    // their container is filled.
     unsafe {
         let mut success = true;
         let initial = lua.get_top();

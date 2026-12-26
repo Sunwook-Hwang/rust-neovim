@@ -122,7 +122,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_filetype_plugin_enable();
     pub safe fn reovim_upcall_l4e_free_cd_dir();
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> B;
-    pub fn reovim_upcall_l4e_expand_filename(a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N;
     pub fn reovim_upcall_l4e_cmd_dialog_changed(a: V, b: B);
     pub safe fn reovim_upcall_l4e_ex_new_tab();
     pub fn reovim_upcall_l4e_cmd_close_terminal(a: V) -> B;
@@ -331,6 +330,10 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// Expands special names and wildcards in the argument of `command`, whose line is replaced.
+    pub safe fn reovim_upcall_l4e_expand_filename(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+    ) -> Result<(), Option<&'static core::ffi::CStr>>;
     /// Runs `:edit` or a command like it; `old_window` was current before it split, or is null.
     pub safe fn reovim_upcall_l4e_do_exedit(
         command: &mut crate::value::ex_command::ExCommand<'_>,
@@ -349,7 +352,13 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_x_iteration_next(state: V, header: &core::ffi::CStr) -> B;
-    pub fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
+    /// Reads the here-document whose marker is at byte `at` of the argument of `command`; null when
+    /// it is wrong. The caller owns the list.
+    pub safe fn reovim_upcall_l4e_v_heredoc(
+        command: &mut crate::value::ex_command::ExCommand<'_>,
+        at: usize,
+        script: B,
+    ) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
     pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
     pub fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
@@ -665,7 +674,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
-        reovim_upcall_l4e_expand_filename(*mut Exarg, *mut *mut u8, *mut U) -> N;
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_get_address(*mut Exarg, *mut *mut u8, N, B, B, N, N, *mut U) -> N;
         reovim_upcall_l4e_parse_address(V, *mut U, B) -> N;
