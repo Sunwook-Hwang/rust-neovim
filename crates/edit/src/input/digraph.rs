@@ -176,18 +176,20 @@ impl DigraphState {
         }
     }
 
-    fn register(&mut self, first: u8, second: u8, result: i32) {
+    /// Only the low byte of a character is kept, as in nvim: a digraph of a character above 0xff is
+    /// never found again, so it is a new one each time.
+    fn register(&mut self, first: i32, second: i32, result: i32) {
         if let Some(entry) = self
             .user
             .iter_mut()
-            .find(|e| e.first == first && e.second == second)
+            .find(|e| i32::from(e.first) == first && i32::from(e.second) == second)
         {
             entry.result = result;
             return;
         }
         self.user.push(Digraph {
-            first,
-            second,
+            first: first as u8,
+            second: second as u8,
             result,
         });
     }
@@ -279,7 +281,7 @@ pub fn reovim_get_digraph(command_line: bool) -> i32 {
     }
 }
 fn register(first: i32, second: i32, result: i32) {
-    DIGRAPH_STATE.with_borrow_mut(|s| s.register(first as u8, second as u8, result));
+    DIGRAPH_STATE.with_borrow_mut(|s| s.register(first, second, result));
 }
 pub fn reovim_check_digraph_chars_valid(first: i32, second: i32) -> bool {
     if second == 0 {
@@ -1186,13 +1188,13 @@ mod tests {
         assert_eq!(state.find_for_char(0x00e6, &defaults), Some((b'a', b'e')));
 
         // User registration overrides default and updates in place on duplicate key.
-        state.register(b'a', b'e', 0x00c6);
+        state.register(i32::from(b'a'), i32::from(b'e'), 0x00c6);
         assert_eq!(state.user.len(), 1);
         assert_eq!(
             state.lookup(b'a' as i32, b'e' as i32, false, &defaults),
             0x00c6
         );
-        state.register(b'a', b'e', 0x00e4);
+        state.register(i32::from(b'a'), i32::from(b'e'), 0x00e4);
         assert_eq!(state.user.len(), 1);
         assert_eq!(
             state.lookup(b'a' as i32, b'e' as i32, false, &defaults),
