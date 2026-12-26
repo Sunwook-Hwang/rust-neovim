@@ -1,11 +1,12 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
+use self::chain::Counted;
 use self::list_items::ListItems;
 use crate::garray::{self, GArray};
 use crate::hashtab::{HashItem, HashTable};
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::Ordering;
 use reovim_base::arena::TabpageId;
 use reovim_base::hash::hash_bytes;
 
@@ -1115,8 +1116,7 @@ impl<'a> ValueMut<'a> {
 pub struct List {
     pub items: ListItems,
     pub copy_list: *mut List,
-    pub used_next: *mut List,
-    pub used_prev: *mut List,
+    pub links: chain::Links<List>,
     pub refs: i32,
     pub copy_id: i32,
     pub lock: i32,
@@ -1127,8 +1127,7 @@ impl Default for List {
         Self {
             items: ListItems::default(),
             copy_list: ptr::null_mut(),
-            used_next: ptr::null_mut(),
-            used_prev: ptr::null_mut(),
+            links: chain::Links::NONE,
             refs: 0,
             copy_id: 0,
             lock: 0,
@@ -1149,8 +1148,7 @@ pub struct Dict {
     pub copy_id: i32,
     pub table: HashTable,
     pub copy_dict: *mut Dict,
-    pub used_next: *mut Dict,
-    pub used_prev: *mut Dict,
+    pub links: chain::Links<Dict>,
     pub watchers: Queue,
     pub lua_ref: i32,
 }
@@ -1187,21 +1185,11 @@ impl List {
     /// Allocates a new live Vimscript `List` on the editor main thread.
     #[inline]
     pub fn alloc_new(len: isize) -> &'static mut Self {
-        let head = GC_FIRST_LIST.load(Ordering::Relaxed);
-        let l = Box::into_raw(Box::new(Self {
+        chain::LISTS.add(Box::new(Self {
             items: ListItems::with_capacity(len),
-            used_next: head,
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::default()
-        }));
-        GC_FIRST_LIST.store(l, Ordering::Relaxed);
-        // SAFETY: the chain of all lists has null or a live list at its head, and `l` is new.
-        unsafe {
-            if let Some(head) = head.as_mut() {
-                head.used_prev = l;
-            }
-            &mut *l
-        }
+        }))
     }
 
     /// Initializes static list storage without registering it for GC freeing.
@@ -1401,6 +1389,22 @@ impl Blob {
 }
 
 impl Dict {
+    /// A dictionary that is not ready for use: its table and its watchers refer to their own place.
+    pub const EMPTY: Self = Self {
+        lock: 0,
+        scope: 0,
+        refs: 0,
+        copy_id: 0,
+        table: HashTable::EMPTY,
+        copy_dict: ptr::null_mut(),
+        links: chain::Links::NONE,
+        watchers: Queue {
+            next: ptr::null_mut(),
+            prev: ptr::null_mut(),
+        },
+        lua_ref: 0,
+    };
+
     /// Returns the number of entries in this dictionary.
     #[inline]
     pub const fn len(&self) -> usize {
@@ -1422,24 +1426,17 @@ impl Dict {
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {
-        // SAFETY: zeroed C-owned allocation, published to GC before caller can create cycles.
-        let dict = unsafe {
-            let d = crate::allocation::xcalloc(1, size_of::<Self>()).cast::<Self>();
-            let head = GC_FIRST_DICT.load(Ordering::Relaxed);
-            if !head.is_null() {
-                (*head).used_prev = d;
-            }
-            (*d).used_next = head;
-            (*d).used_prev = ptr::null_mut();
-            GC_FIRST_DICT.store(d, Ordering::Relaxed);
-            crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*d).table));
-            let q = ptr::addr_of_mut!((*d).watchers);
-            (*q).next = q;
-            (*q).prev = q;
-            (*d).lua_ref = crate::value::typval_retired::LUA_NOREF;
-            &mut *d
+        let dict = chain::DICTS.add(Box::new(Self {
+            refs,
+            lua_ref: crate::value::typval_retired::LUA_NOREF,
+            ..Self::EMPTY
+        }));
+        dict.table.start();
+        let watchers = &raw mut dict.watchers;
+        dict.watchers = Queue {
+            next: watchers,
+            prev: watchers,
         };
-        dict.refs = refs;
         dict
     }
 
@@ -1662,11 +1659,6 @@ impl Dict {
     }
 }
 
-/// Head of list of all dictionaries (retires `eval/gc.c`).
-pub static GC_FIRST_DICT: AtomicPtr<Dict> = AtomicPtr::new(ptr::null_mut());
-
-/// Head of list of all lists (retires `eval/gc.c`).
-pub static GC_FIRST_LIST: AtomicPtr<List> = AtomicPtr::new(ptr::null_mut());
 /// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
 pub const TV_CSTRING: usize = (-2isize) as usize;
 pub const TV_TRANSLATE: usize = (-1isize) as usize;
@@ -1760,46 +1752,47 @@ pub unsafe fn clear_value(tv: *mut Value) {
         value.clear();
     }
 }
-kernel!(list_free_contents, reovim_tv_list_free_contents, (l: *mut List) -> (), {
-    // SAFETY: `l` is a live list that is given up. Each value leaves it before the value is
-    // released, so a release that looks at the list finds only live values.
-    unsafe {
-        while let Some(mut value) = (*l).items.pop_front() { value.clear(); }
-        assert!(!(*l).items.is_watched());
+impl Counted for List {
+    #[inline]
+    fn unreferenced() -> &'static mut Self {
+        Self::alloc_new(0)
     }
-});
-kernel!(list_free_list, reovim_tv_list_free_list, (l: *mut List) -> (), {
-    // SAFETY: unlink the list before releasing its Lua reference and allocation.
-    unsafe {
-        if (*l).used_prev.is_null() { GC_FIRST_LIST.store((*l).used_next, Ordering::Relaxed); }
-        else { (*(*l).used_prev).used_next = (*l).used_next; }
-        if !(*l).used_next.is_null() { (*(*l).used_next).used_prev = (*l).used_prev; }
-        (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*l).lua_ref));
-        drop(Box::from_raw(l));
+
+    #[inline]
+    fn count(&mut self) -> &mut i32 {
+        &mut self.refs
     }
-});
-kernel!(list_free, reovim_tv_list_free, (l: *mut List) -> (), {
-    // SAFETY: GC's free-unreferenced-items guard prevents premature recursive freeing.
-    unsafe {
-        if *host::in_free() { return; }
-        list_free_contents(l); list_free_list(l);
+
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::List(container)
     }
-});
-kernel_abi!(list_unref, reovim_tv_list_unref, (l: *mut List) -> (), {
-    // SAFETY: nullable list, C-equivalent refcount transition before freeing.
-    unsafe {
-        if !l.is_null() {
-            (*l).refs -= 1;
-            if (*l).refs <= 0 { list_free(l); }
+
+    /// Each value leaves the list before it is released, so a release that looks at the list finds
+    /// only live values.
+    fn release_items(&mut self) {
+        while let Some(mut value) = self.items.pop_front() {
+            value.clear();
         }
+        assert!(!self.items.is_watched());
     }
-});
-kernel_abi!(list_reverse, reovim_tv_list_reverse, (l: *mut List) -> (), {
-    // SAFETY: `l` is null or a live list.
-    if let Some(list) = unsafe { l.as_mut() } {
-        list.items.reverse();
+
+    #[inline]
+    fn lua_ref(&mut self) -> &mut i32 {
+        &mut self.lua_ref
     }
-});
+
+    #[inline]
+    fn links(&mut self) -> &mut chain::Links<Self> {
+        &mut self.links
+    }
+
+    #[inline]
+    fn chain() -> &'static chain::Chain<Self> {
+        &chain::LISTS
+    }
+}
+pub use chain::unref as reovim_tv_list_unref;
 
 kernel!(value_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> (), {
     // SAFETY: raw union copying preserves padding/uninitialized inactive bytes and permits self-copy.
@@ -2250,41 +2243,72 @@ kernel!(dict_item_copy, reovim_tv_dict_item_copy, (di: *const DictItem) -> *mut 
         (*di).value.clone_into(&mut (*copy).value); copy
     }
 });
-kernel!(dict_free_dict, reovim_tv_dict_free_dict, (d: *mut Dict) -> (), {
-    // SAFETY: unlink GC links before invoking Lua cleanup and releasing allocation.
-    unsafe {
-        if (*d).used_prev.is_null() { GC_FIRST_DICT.store((*d).used_next, Ordering::Relaxed); }
-        else { (*(*d).used_prev).used_next = (*d).used_next; }
-        if !(*d).used_next.is_null() { (*(*d).used_next).used_prev = (*d).used_prev; }
-        (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*d).lua_ref)); crate::allocation::xfree(d.cast());
+impl Counted for Dict {
+    #[inline]
+    fn unreferenced() -> &'static mut Self {
+        Self::alloc_new(0)
     }
-});
-kernel!(dict_free_contents, reovim_tv_dict_free_contents, (d: *mut Dict) -> (), {
-    // SAFETY: hash lock prevents resizing; unlink items/watchers before recursive cleanup.
-    unsafe {
-        let table = ptr::addr_of_mut!((*d).table);
-        crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
-        each_dict(d, |slot, di| {
-            crate::foundations::hashtab_retired::entry_hash_remove(table, slot); dict_item_free(di); true
-        });
-        let q = ptr::addr_of_mut!((*d).watchers);
-        loop {
-            let w = (*q).next; if w == q { break; }
-            let next = (*w).next; let prev = (*w).prev;
-            (*next).prev = prev; (*prev).next = next;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_free(w.cast::<u8>().sub(host::watcher_offset()).cast());
+
+    #[inline]
+    fn count(&mut self) -> &mut i32 {
+        &mut self.refs
+    }
+
+    #[inline]
+    fn payload(container: *mut Self) -> TypedPayload {
+        TypedPayload::Dict(container)
+    }
+
+    fn release_items(&mut self) {
+        self.table.lock();
+        assert!(self.table.locked > 0);
+        let table = &raw mut self.table;
+        // SAFETY: the lock keeps the slots in place. An item and a watcher are out of the live
+        // dictionary before they are released.
+        unsafe {
+            each_dict(self, |slot, di| {
+                crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
+                dict_item_free(di);
+                true
+            });
+            let q = &raw mut self.watchers;
+            loop {
+                let w = (*q).next;
+                if w == q {
+                    break;
+                }
+                let next = (*w).next;
+                let prev = (*w).prev;
+                (*next).prev = prev;
+                (*prev).next = next;
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_free(
+                    w.cast::<u8>().sub(host::watcher_offset()).cast(),
+                );
+            }
+            (crate::foundations::hashtab_retired::entry_hash_clear)(table);
         }
-        (crate::foundations::hashtab_retired::entry_hash_clear)(table); (*table).locked -= 1;
-        crate::hashtab::reovim_hash_init(table);
+        self.table.start();
     }
-});
+
+    #[inline]
+    fn lua_ref(&mut self) -> &mut i32 {
+        &mut self.lua_ref
+    }
+
+    #[inline]
+    fn links(&mut self) -> &mut chain::Links<Self> {
+        &mut self.links
+    }
+
+    #[inline]
+    fn chain() -> &'static chain::Chain<Self> {
+        &chain::DICTS
+    }
+}
+pub use chain::unref as reovim_tv_dict_unref;
 kernel!(dict_free, reovim_tv_dict_free, (d: *mut Dict) -> (), {
-    // SAFETY: preserves GC's free-unreferenced-items guard.
-    unsafe { if *host::in_free() { return; } dict_free_contents(d); dict_free_dict(d); }
-});
-kernel_abi!(dict_unref, reovim_tv_dict_unref, (d: *mut Dict) -> (), {
-    // SAFETY: nullable dictionary; decrement occurs before the free guard is evaluated.
-    unsafe { if !d.is_null() { (*d).refs -= 1; if (*d).refs <= 0 { dict_free(d); } } }
+    // SAFETY: the caller gives up the live dictionary, so its last reference goes here.
+    unsafe { (*d).refs = 1; chain::unref(d); }
 });
 kernel!(dict_add, reovim_tv_dict_add, (d: *mut Dict, item: *mut DictItem) -> i32, {
     // SAFETY: scope/function-name validation remains a host service before hash mutation.
@@ -2849,8 +2873,8 @@ kernel!(value_free, reovim_tv_free, (tv: *mut Value) -> (), {
             }
             TypedPayload::Text(text) => { crate::allocation::xfree(text.cast()); }
             TypedPayload::Blob(blob) => blob_unref(blob),
-            TypedPayload::List(list) => list_unref(list),
-            TypedPayload::Dict(dict) => dict_unref(dict),
+            TypedPayload::List(list) => chain::unref(list),
+            TypedPayload::Dict(dict) => chain::unref(dict),
             _ => {}
         }
         crate::allocation::xfree(tv.cast());
@@ -2891,6 +2915,7 @@ pub mod headers;
 
 pub mod list;
 
+pub mod chain;
 pub mod dict_walk;
 pub mod list_items;
 pub mod list_walk;

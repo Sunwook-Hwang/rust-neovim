@@ -6,7 +6,7 @@ use super::control::{SortCallback, SortInfo};
 use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr};
+use core::sync::atomic::{AtomicI32, AtomicPtr};
 use reovim_base::SyncCell;
 
 use crate::ffi::libc_ext::qsort;
@@ -21,8 +21,6 @@ unsafe impl Sync for SyncPtr {}
 
 pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
-
-pub static tv_in_free_unref_items: AtomicBool = AtomicBool::new(false);
 
 pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
     SyncCell::new([0; NUMBUFLEN]);
@@ -100,13 +98,12 @@ unsafe extern "C" fn reovim_sort_array(
     }
 }
 
-pub unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
-    // SAFETY: Caller guarantees `ref_ptr` is a valid aligned pointer to a Lua ref slot.
-    unsafe {
-        if *ref_ptr != LUA_NOREF {
-            api_free_luaref(*ref_ptr);
-            *ref_ptr = LUA_NOREF;
-        }
+/// Gives back the reference to a Lua value, if there is one.
+pub(crate) fn clear_lua(reference: &mut i32) {
+    let reference = core::mem::replace(reference, LUA_NOREF);
+    if reference != LUA_NOREF {
+        // SAFETY: the reference is taken out of its place, so it is given back once.
+        unsafe { api_free_luaref(reference) };
     }
 }
 
@@ -244,18 +241,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn empty() -> *const u8 {
         c"".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn gc_list() -> *mut *mut List {
-        GC_FIRST_LIST.as_ptr()
-    }
-    #[inline(always)]
-    pub fn gc_dict() -> *mut *mut Dict {
-        GC_FIRST_DICT.as_ptr()
-    }
-    #[inline(always)]
-    pub fn in_free() -> *const bool {
-        tv_in_free_unref_items.as_ptr().cast_const()
     }
     #[inline(always)]
     pub fn removed() -> *const u8 {

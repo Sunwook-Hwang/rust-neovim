@@ -2079,34 +2079,7 @@ mod vars_safe_tests {
 
     #[test]
     fn dict_helpers_inspect_watchers_and_table_offset() {
-        let mut dict = super::Dict {
-            lock: 0,
-            scope: 0,
-            refs: 0,
-            copy_id: 0,
-            table: super::HashTable {
-                mask: 0,
-                used: 0,
-                filled: 0,
-                changed: 0,
-                locked: 0,
-                array: core::ptr::null_mut(),
-                smallarray: [const {
-                    super::HashItem {
-                        hash: 0,
-                        key: core::ptr::null_mut(),
-                    }
-                }; 16],
-            },
-            copy_dict: core::ptr::null_mut(),
-            used_next: core::ptr::null_mut(),
-            used_prev: core::ptr::null_mut(),
-            watchers: super::Queue {
-                next: core::ptr::null_mut(),
-                prev: core::ptr::null_mut(),
-            },
-            lua_ref: 0,
-        };
+        let mut dict = super::Dict::EMPTY;
         dict.watchers.next = &raw mut dict.watchers;
         dict.watchers.prev = &raw mut dict.watchers;
         assert!(!super::dict_is_watched(&dict));

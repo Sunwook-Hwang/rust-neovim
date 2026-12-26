@@ -1775,9 +1775,8 @@ pub fn reovim_f_reverse(args: &mut [Value], ret: &mut Value) {
         }
         LIST => {
             if !refuse_locked(list_lock_val(&args[0]), b"reverse() argument") {
-                if let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() {
-                    // SAFETY: `args[0]` is a non-locked non-null `LIST`; reverses in-place.
-                    unsafe { list_reverse(l) };
+                if let Some(list) = args[0].as_list_mut() {
+                    list.items.reverse();
                 }
                 copy_temporary(&args[0], ret);
             }

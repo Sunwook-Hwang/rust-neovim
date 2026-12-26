@@ -194,6 +194,26 @@ pub struct HashTable {
 }
 
 impl HashTable {
+    /// A table without slots; see [`Self::start`].
+    pub const EMPTY: Self = Self {
+        mask: 0,
+        used: 0,
+        filled: 0,
+        changed: 0,
+        locked: 0,
+        array: core::ptr::null_mut(),
+        smallarray: [HashItem::EMPTY; 16],
+    };
+
+    /// Makes this an empty table that uses its own 16 slots, and so has to stay where it is. What
+    /// it had before is forgotten, not released.
+    #[inline]
+    pub fn start(&mut self) {
+        *self = Self::EMPTY;
+        self.array = self.smallarray.as_mut_ptr();
+        self.mask = self.smallarray.len() - 1;
+    }
+
     /// Returns `true` when `array` points to the inline `smallarray` buffer.
     #[inline]
     pub fn is_small(&self) -> bool {

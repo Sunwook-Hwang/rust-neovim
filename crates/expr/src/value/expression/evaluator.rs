@@ -1998,7 +1998,7 @@ unsafe fn partial_free(_e: &EvaluatorFrame, partial: *mut Partial) {
             }
         }
         crate::allocation::xfree((*partial).argv.cast());
-        dict_unref((*partial).dict);
+        crate::value::chain::unref((*partial).dict);
         if !(*partial).name.is_null() {
             userfunc::func_unref(CStr::from_ptr((*partial).name.cast()));
             crate::allocation::xfree((*partial).name.cast());

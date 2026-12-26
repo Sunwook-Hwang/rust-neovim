@@ -43,37 +43,6 @@ const fn zero_value(kind: i32) -> Value {
     Value::new(TypedPayload::empty(kind))
 }
 
-const fn zero_dict() -> Dict {
-    Dict {
-        lock: 0,
-        scope: 0,
-        refs: 0,
-        copy_id: 0,
-        table: HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: [const {
-                HashItem {
-                    hash: 0,
-                    key: ptr::null_mut(),
-                }
-            }; 16],
-        },
-        copy_dict: ptr::null_mut(),
-        used_next: ptr::null_mut(),
-        used_prev: ptr::null_mut(),
-        watchers: Queue {
-            next: ptr::null_mut(),
-            prev: ptr::null_mut(),
-        },
-        lua_ref: 0,
-    }
-}
-
 const fn vim_var(name: *const u8, kind: i32, flags: i8) -> VimVar {
     VimVar {
         name: name.cast_mut(),
@@ -90,11 +59,11 @@ thread_local! {
     static GLOBVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static GLOBVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(zero_dict()) };
+        const { core::cell::UnsafeCell::new(Dict::EMPTY) };
     static VIMVARS_VAR: core::cell::UnsafeCell<ScopeItem> =
         const { core::cell::UnsafeCell::new(ScopeItem::EMPTY) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
-        const { core::cell::UnsafeCell::new(zero_dict()) };
+        const { core::cell::UnsafeCell::new(Dict::EMPTY) };
     static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {
         core::cell::UnsafeCell::new(RandomState {
             words: [0; 4],

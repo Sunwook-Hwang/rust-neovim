@@ -1424,7 +1424,7 @@ parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
 parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
     // SAFETY: `event` and `saved` match a prior `get_v_event` call.
     unsafe {
-        dict_free_contents(event);
+        crate::value::chain::Counted::release_items(&mut *event);
         let table = ptr::addr_of_mut!((*event).table);
         if (*saved).saved {
             ptr::copy_nonoverlapping(ptr::addr_of!((*saved).table), table, 1);

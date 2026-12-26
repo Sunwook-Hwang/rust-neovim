@@ -1,51 +1,8 @@
 //! Counted references to containers that are released on drop.
-use super::{Dict, List, TypedPayload, Value, dict_unref, list_unref};
+use super::chain::{Counted, unref};
+use super::{Dict, List, Value};
 use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
-
-/// A container that counts the references to it and is freed with the last one.
-pub trait Counted: 'static {
-    /// Makes an empty container that nothing refers to yet.
-    fn unreferenced() -> &'static mut Self;
-    /// The number of references to this container.
-    fn count(&mut self) -> &mut i32;
-    /// What a value that refers to this container holds.
-    fn payload(container: *mut Self) -> TypedPayload;
-}
-
-impl Counted for Dict {
-    #[inline]
-    fn unreferenced() -> &'static mut Self {
-        Self::alloc_new(0)
-    }
-
-    #[inline]
-    fn count(&mut self) -> &mut i32 {
-        &mut self.refs
-    }
-
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::Dict(container)
-    }
-}
-
-impl Counted for List {
-    #[inline]
-    fn unreferenced() -> &'static mut Self {
-        Self::alloc_new(0)
-    }
-
-    #[inline]
-    fn count(&mut self) -> &mut i32 {
-        &mut self.refs
-    }
-
-    #[inline]
-    fn payload(container: *mut Self) -> TypedPayload {
-        TypedPayload::List(container)
-    }
-}
 
 /// One reference to a live container. Script code may run while it is held: the container stays.
 pub struct Owned<T: Counted>(NonNull<T>);
@@ -80,6 +37,13 @@ impl<T: Counted> Owned<T> {
     #[inline]
     pub fn into_raw(self) -> *mut T {
         core::mem::ManuallyDrop::new(self).0.as_ptr()
+    }
+
+    /// Takes the count back, but leaves a container that nothing refers to any more to its maker.
+    #[inline]
+    pub fn uncount(mut self) {
+        *self.count() -= 1;
+        self.into_raw();
     }
 
     /// The container for a C interface that only borrows it.
@@ -123,13 +87,7 @@ impl<T: Counted> Drop for Owned<T> {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: the handle has a reference to the live container and is gone after this.
-        unsafe {
-            match T::payload(self.0.as_ptr()) {
-                TypedPayload::Dict(dict) => dict_unref(dict),
-                TypedPayload::List(list) => list_unref(list),
-                _ => {}
-            }
-        }
+        unsafe { unref(self.0.as_ptr()) }
     }
 }
 

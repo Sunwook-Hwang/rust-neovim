@@ -84,20 +84,6 @@ fn exestack_shrink_target(len: i32, maxlen: i32, growsize: i32) -> Option<i32> {
     (target < maxlen).then_some(target)
 }
 
-/// Pure Safe Rust intrusive-chain traversal helper (`next` is read before `visit`).
-#[inline]
-fn walk_gc_chain<T>(
-    mut cur: *mut T,
-    next: impl Fn(*mut T) -> *mut T,
-    mut visit: impl FnMut(*mut T),
-) {
-    while !cur.is_null() {
-        let nxt = next(cur);
-        visit(cur);
-        cur = nxt;
-    }
-}
-
 pub(super) fn callback(
     cb: &Callback,
     id: i32,
@@ -313,54 +299,6 @@ pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashS
     abort
 }
 
-fn free_unref_items(id: i32) -> bool {
-    // SAFETY: Runs on the editor main thread with exclusive access to the global GC dict/list chains.
-    unsafe {
-        let mut freed = false;
-        *crate::value::host::in_free().cast_mut() = true;
-        walk_gc_chain(
-            *crate::value::host::gc_dict(),
-            |d| (*d).used_next,
-            |dict| {
-                if is_unreachable_copy_id((*dict).copy_id, id) {
-                    crate::value::reovim_tv_dict_free_contents(dict);
-                    freed = true;
-                }
-            },
-        );
-        walk_gc_chain(
-            *crate::value::host::gc_list(),
-            |l| (*l).used_next,
-            |list| {
-                if is_unreachable_copy_id((*list).copy_id, id) && !(*list).items.is_watched() {
-                    crate::value::reovim_tv_list_free_contents(list);
-                    freed = true;
-                }
-            },
-        );
-        walk_gc_chain(
-            *crate::value::host::gc_dict(),
-            |d| (*d).used_next,
-            |dict| {
-                if is_unreachable_copy_id((*dict).copy_id, id) {
-                    crate::value::reovim_tv_dict_free_dict(dict);
-                }
-            },
-        );
-        walk_gc_chain(
-            *crate::value::host::gc_list(),
-            |l| (*l).used_next,
-            |list| {
-                if is_unreachable_copy_id((*list).copy_id, id) && !(*list).items.is_watched() {
-                    crate::value::reovim_tv_list_free_list(list);
-                }
-            },
-        );
-        *crate::value::host::in_free().cast_mut() = false;
-        freed
-    }
-}
-
 pub fn reovim_gc_globals(id: i32) -> i32 {
     let table = hosts::reovim_gc_global_table();
     // SAFETY: Global variable table is live on the editor main thread.
@@ -534,7 +472,8 @@ fn gc_collect_inner(testing: bool) -> bool {
         abort = crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
     }
     if !abort {
-        let freed = free_unref_items(id);
+        let freed =
+            crate::value::chain::free_unreachable(|copy_id| is_unreachable_copy_id(copy_id, id));
         userfunc::reovim_user_free_unref_funccal(id, i32::from(testing)) || freed
     } else {
         if reovim_base::option_values::VERBOSE.get() > 0 {
@@ -599,10 +538,5 @@ mod tests {
         ] {
             assert!(!reovim_gc_item(&tv, 4, None, None));
         }
-    }
-
-    #[test]
-    fn walk_gc_chain_handles_empty_chain() {
-        walk_gc_chain::<i32>(ptr::null_mut(), |_| unreachable!(), |_| unreachable!());
     }
 }
