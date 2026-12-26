@@ -4,6 +4,7 @@ use super::{
     lines::{LineContinuation, classify_continued_line, reovim_concat_continued_line},
 };
 use crate::{
+    allocation::reovim_xcalloc as xcalloc,
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     value::mbyte::reovim_string_convert_ext,
 };
@@ -33,9 +34,17 @@ fn source_line(set: Option<i32>) -> i32 {
 fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
     // SAFETY: `cookie` is a valid `Cookie` on the main thread.
     unsafe {
-        let mut arr = byte_array(250);
-        let mut have_read = false;
         cookie.state.line.update(|line| line + 1);
+        if cookie.from_memory && cookie.buffer_line >= cookie.lines.len {
+            return ptr::null_mut();
+        }
+        // The room that the first `ga_grow` of an empty array makes.
+        let mut arr = GArray {
+            maxlen: 250,
+            data: xcalloc(1, 250).cast(),
+            ..byte_array(250)
+        };
+        let mut have_read = false;
         loop {
             ga_grow(&mut arr, 120);
             let len = if cookie.from_memory {

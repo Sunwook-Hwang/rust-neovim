@@ -527,6 +527,8 @@ pub fn reovim_arena_free_reuse_blks() {
     }
 }
 /// Releases scrollback, memfiles, and arena reuse blocks under re-entrancy guard.
+#[cold]
+#[inline(never)]
 pub fn reovim_try_to_free_memory() {
     if !ops::try_enter_free() {
         return;
@@ -544,6 +546,10 @@ pub fn reovim_do_outofmem_msg(size: usize) {
     ops::report(size);
 }
 /// Allocates `size` bytes (normalized to at least 1), retrying once after OOM recovery.
+///
+/// Never inline: the allocator of macOS chooses a zone by the address that calls it. With calls from
+/// many places, blocks of one size lie in many chunks, which are given back and taken again all the time.
+#[inline(never)]
 pub fn reovim_try_malloc(size: usize) -> *mut c_void {
     let allocated = normalize_alloc_size(size);
     let mut result = ops::malloc(allocated);

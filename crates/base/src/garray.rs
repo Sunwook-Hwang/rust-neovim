@@ -88,9 +88,15 @@ struct GrowPlan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TooManyItems;
 
-/// Computes the next allocation parameters for a `GArray`, returning `None` when
-/// existing spare capacity already satisfies `needed`. The array counts its items in an `int`: an
-/// array that cannot hold `needed` more of them is out of memory (`Err`), as nvim's is.
+/// Whether a `GArray` has spare capacity for `needed` more items.
+#[inline]
+fn has_room(len: i32, maxlen: i32, needed: usize) -> bool {
+    (len as usize).saturating_add(needed) <= maxlen as usize
+}
+
+/// Computes the next allocation parameters for a `GArray` without room for `needed` more items.
+/// The array counts its items in an `int`: an array that cannot hold `needed` more of them is out
+/// of memory (`Err`), as nvim's is.
 #[inline]
 fn plan_grow(
     len: i32,
@@ -98,22 +104,22 @@ fn plan_grow(
     itemsize: i32,
     growsize: i32,
     needed: usize,
-) -> Result<Option<GrowPlan>, TooManyItems> {
-    if needed <= maxlen.saturating_sub(len).max(0) as usize {
-        return Ok(None);
+) -> Result<GrowPlan, TooManyItems> {
+    const LARGEST: usize = i32::MAX as usize;
+    let used = len as usize;
+    let smallest = used.saturating_add(needed);
+    if smallest > LARGEST {
+        return Err(TooManyItems);
     }
-    let smallest = i32::try_from(needed)
-        .ok()
-        .and_then(|needed| len.checked_add(needed))
-        .ok_or(TooManyItems)?;
-    let new_maxlen = smallest.max(len.saturating_add(growsize.max(len / 2)));
+    let usual = used + growsize.max(len / 2) as usize;
+    let new_maxlen = smallest.max(usual).min(LARGEST) as i32;
     let item_bytes = itemsize as usize;
-    Ok(Some(GrowPlan {
+    Ok(GrowPlan {
         warn_invalid_growsize: growsize < 1,
         new_maxlen,
         old_bytes: item_bytes * maxlen as usize,
         new_bytes: item_bytes * new_maxlen as usize,
-    }))
+    })
 }
 
 /// Clamps `growsize` to at least `1`, returning `(clamped, should_warn)`.
@@ -169,7 +175,7 @@ const fn append_slot_offset(len: i32, item_size: usize) -> usize {
 pub unsafe fn reovim_ga_grow(gap: *mut GArray, n: usize) {
     // SAFETY: gap is live and exclusively mutable.
     let array = unsafe { &mut *gap };
-    if (array.len as usize).saturating_add(n) > array.maxlen as usize {
+    if !has_room(array.len, array.maxlen, n) {
         allocate_room(array, n);
     }
 }
@@ -178,10 +184,8 @@ pub unsafe fn reovim_ga_grow(gap: *mut GArray, n: usize) {
 #[cold]
 #[inline(never)]
 fn allocate_room(array: &mut GArray, n: usize) {
-    let plan = match plan_grow(array.len, array.maxlen, array.itemsize, array.growsize, n) {
-        Ok(None) => return,
-        Ok(Some(plan)) => plan,
-        Err(TooManyItems) => crate::allocation::exit_out_of_memory(),
+    let Ok(plan) = plan_grow(array.len, array.maxlen, array.itemsize, array.growsize, n) else {
+        crate::allocation::exit_out_of_memory()
     };
     if plan.warn_invalid_growsize {
         ops::ga_warn(1, array.growsize as usize, 0);
@@ -364,7 +368,8 @@ mod tests {
                 match next_random() % 4 {
                     0 => {
                         let byte = next_random() as u8;
-                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, 1).unwrap() {
+                        if !has_room(len, maxlen, 1) {
+                            let plan = plan_grow(len, maxlen, 1, growsize, 1).unwrap();
                             assert!(!plan.warn_invalid_growsize);
                             assert_eq!(plan.old_bytes, maxlen as usize);
                             buf.resize(plan.new_bytes, 0);
@@ -376,7 +381,8 @@ mod tests {
                     1 => {
                         let n = (next_random() % 33) as usize;
                         if n > 0 {
-                            if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n).unwrap() {
+                            if !has_room(len, maxlen, n) {
+                                let plan = plan_grow(len, maxlen, 1, growsize, n).unwrap();
                                 buf.resize(plan.new_bytes, 0);
                                 maxlen = plan.new_maxlen;
                             }
@@ -388,7 +394,8 @@ mod tests {
                     }
                     2 => {
                         let n = (next_random() % 40) as usize;
-                        if let Some(plan) = plan_grow(len, maxlen, 1, growsize, n).unwrap() {
+                        if !has_room(len, maxlen, n) {
+                            let plan = plan_grow(len, maxlen, 1, growsize, n).unwrap();
                             buf.resize(plan.new_bytes, 0);
                             maxlen = plan.new_maxlen;
                         }
@@ -442,24 +449,24 @@ mod tests {
 
     #[test]
     fn safe_helpers_plan_grow_clamp_and_join() {
-        assert_eq!(plan_grow(4, 8, 1, 4, 4), Ok(None));
+        assert!(has_room(4, 8, 4) && !has_room(4, 8, 5) && !has_room(4, 8, usize::MAX));
         assert_eq!(
             plan_grow(4, 8, 2, 4, 5),
-            Ok(Some(GrowPlan {
+            Ok(GrowPlan {
                 warn_invalid_growsize: false,
                 new_maxlen: 9,
                 old_bytes: 16,
                 new_bytes: 18,
-            }))
+            })
         );
         assert_eq!(
             plan_grow(20, 20, 4, 0, 1),
-            Ok(Some(GrowPlan {
+            Ok(GrowPlan {
                 warn_invalid_growsize: true,
                 new_maxlen: 30,
                 old_bytes: 80,
                 new_bytes: 120,
-            }))
+            })
         );
         let big = i32::MAX;
         for (len, maxlen, needed) in [
@@ -471,7 +478,7 @@ mod tests {
             assert_eq!(plan_grow(len, maxlen, 1, 80, needed), Err(TooManyItems));
         }
         for (len, needed) in [(big - 1, 1), (1 << 30, (1 << 30) - 1), (big / 4 * 3, 1)] {
-            let plan = plan_grow(len, len, 1, 80, needed).unwrap().unwrap();
+            let plan = plan_grow(len, len, 1, 80, needed).unwrap();
             assert!(plan.new_bytes >= len as usize + needed);
         }
         assert_eq!(clamp_growsize(0), (1, true));
