@@ -69,7 +69,6 @@ unsafe extern "C-unwind" {
         d: N,
         e: N,
     ) -> I;
-    pub safe fn reovim_upcall_l5e_op_free_operatorfunc();
     pub safe fn reovim_upcall_l5e_op_reset_lbr() -> B;
     pub safe fn reovim_upcall_l5e_op_restore_lbr(a: B);
     pub safe fn reovim_upcall_l5e_op_block_prep(
@@ -83,7 +82,6 @@ unsafe extern "C-unwind" {
         lnum: N,
         inclusive: B,
     ) -> BlockSpan;
-    pub safe fn reovim_upcall_l5e_op_set_ref_in_opfunc(a: N) -> B;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: B) -> N;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: N) -> B;
     // B6: last L1-L4 -> L5 marks refs (defined in `reovim_edit::upcall_exports`).
@@ -198,7 +196,6 @@ mod link_test_stubs {
         reovim_upcall_l5e_op_get_region_bytecount(LiveBuffer<'_>, N, N, N, N) -> I;
         reovim_upcall_l5e_op_reset_lbr() -> B;
         reovim_upcall_l5e_op_restore_lbr(B);
-        reovim_upcall_l5e_op_set_ref_in_opfunc(N) -> B;
         reovim_upcall_l5e_op_shift(&mut OperatorArguments, B, N);
         reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
     }

@@ -364,20 +364,10 @@ pub const CLEANUP_B_P_COT: usize = 10240;
 pub const CLEANUP_B_P_CPT: usize = 10256;
 /// `offsetof(buf_T,b_p_cfu)`
 pub const CLEANUP_B_P_CFU: usize = 10280;
-/// `offsetof(buf_T,b_cfu_cb)`
-pub const CLEANUP_B_CFU_CB: usize = 10288;
 /// `offsetof(buf_T,b_p_ofu)`
 pub const CLEANUP_B_P_OFU: usize = 10304;
-/// `offsetof(buf_T,b_ofu_cb)`
-pub const CLEANUP_B_OFU_CB: usize = 10312;
 /// `offsetof(buf_T,b_p_tsrfu)`
 pub const CLEANUP_B_P_TSRFU: usize = 10904;
-/// `offsetof(buf_T,b_tsrfu_cb)`
-pub const CLEANUP_B_TSRFU_CB: usize = 10912;
-/// `offsetof(buf_T,b_p_cpt_cb)`
-pub const CLEANUP_B_P_CPT_CB: usize = 10264;
-/// `offsetof(buf_T,b_p_cpt_count)`
-pub const CLEANUP_B_P_CPT_COUNT: usize = 10272;
 /// `offsetof(buf_T,b_p_gefm)`
 pub const CLEANUP_B_P_GEFM: usize = 10800;
 /// `offsetof(buf_T,b_p_gp)`
@@ -396,12 +386,8 @@ pub const CLEANUP_B_P_TAGS: usize = 10856;
 pub const CLEANUP_B_P_TC: usize = 10864;
 /// `offsetof(buf_T,b_p_tfu)`
 pub const CLEANUP_B_P_TFU: usize = 10328;
-/// `offsetof(buf_T,b_tfu_cb)`
-pub const CLEANUP_B_TFU_CB: usize = 10336;
 /// `offsetof(buf_T,b_p_ffu)`
 pub const CLEANUP_B_P_FFU: usize = 10352;
-/// `offsetof(buf_T,b_ffu_cb)`
-pub const CLEANUP_B_FFU_CB: usize = 10360;
 /// `offsetof(buf_T,b_p_dict)`
 pub const CLEANUP_B_P_DICT: usize = 10880;
 /// `offsetof(buf_T,b_p_dia)`
@@ -466,10 +452,6 @@ pub const EVENT_BUFWIPEOUT: i32 = 18;
 pub const READ_ERROR_FLAG: i32 = 64;
 /// `offsetof(buf_T,b_prompt_text)`
 pub const BUFFER_PROMPT_TEXT: usize = 11176;
-/// `offsetof(buf_T,b_prompt_callback)`
-pub const BUFFER_PROMPT_CALLBACK: usize = 11184;
-/// `offsetof(buf_T,b_prompt_interrupt)`
-pub const BUFFER_PROMPT_INTERRUPT: usize = 11200;
 /// `offsetof(buf_T,b_wininfo.capacity)`
 pub const BUFFER_INFOS_CAPACITY: usize = 296;
 /// `sizeof(fmark_T)`

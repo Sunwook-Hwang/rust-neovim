@@ -88,7 +88,6 @@ upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (name: *const u8) -> bool, cra
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool {
     crate::options::option_retired::c_option_has_type(index, kind)
 }
-upcall_opt_host!(reovim_upcall_opt_or_c_option_set_callback_func, (value: *mut u8, callback: *mut crate::value::Callback) -> i32, crate::options::reovim_option_set_callback_func);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_reset_modifiable")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_reset_modifiable() {
     crate::options::option_retired::c_reset_modifiable()
@@ -175,7 +174,6 @@ upcall_opt_host!(drop_host reovim_upcall_opt_reovim_object_as_optval, (value: cr
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool {
     crate::options::reovim_option_has_scope(index, scope)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_option_set_callback_func, (value: *mut u8, callback: *mut crate::value::Callback) -> i32, crate::options::reovim_option_set_callback_func);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_as_object, (value: OptionValue) -> crate::script::api_object::ApiObject, crate::options::reovim_optval_as_object);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_free, (value: OptionValue), crate::options::reovim_optval_free);
 #[unsafe(no_mangle)]

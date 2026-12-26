@@ -617,16 +617,6 @@ const WININFO_MARK_POS_FIELD: reovim_base::typed_refs::FieldOffset<
         + reovim_base::typed_refs::fmark::POSITION.offset(),
 );
 
-const BUF_PROMPT_CB_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::BufferTag,
-    Callback,
-> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_CALLBACK.offset());
-
-const BUF_PROMPT_INT_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::BufferTag,
-    Callback,
-> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::PROMPT_INTERRUPT.offset());
-
 /// Pure Safe Rust file-identity query returning `(inode, device)` when `path` exists.
 fn stat_file_id(path: &CStr) -> Option<BufferFileId> {
     crate::runtime_rs::uv::fs::stat(path)
@@ -1140,42 +1130,23 @@ fn free_buf_options_live(
     const B_KMAP_GA: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_KMAP_GA);
     const B_S_CAP_PROG: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(super::CLEANUP_B_S_B_CAP_PROG);
-    const B_P_CPT_CB: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_P_CPT_CB);
-    const B_P_CPT_COUNT: FieldOffset<BufferTag, i32> =
-        FieldOffset::new(super::CLEANUP_B_P_CPT_COUNT);
     const B_P_AC: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_AC);
     const B_P_AR: FieldOffset<BufferTag, i32> =
         FieldOffset::new(crate::value::window::CLEANUP_B_P_AR);
     const B_P_FS: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_FS);
     const B_P_UL: FieldOffset<BufferTag, i64> = FieldOffset::new(super::CLEANUP_B_P_UL);
-    type CallbackOptionPair = (
-        FieldOffset<BufferTag, *mut u8>,
-        FieldOffset<BufferTag, Callback>,
-    );
-    const CALLBACK_PAIRS: &[CallbackOptionPair] = &[
-        (
-            FieldOffset::new(super::CLEANUP_B_P_CFU),
-            FieldOffset::new(super::CLEANUP_B_CFU_CB),
-        ),
-        (
-            FieldOffset::new(super::CLEANUP_B_P_OFU),
-            FieldOffset::new(super::CLEANUP_B_OFU_CB),
-        ),
-        (
-            FieldOffset::new(super::CLEANUP_B_P_TSRFU),
-            FieldOffset::new(super::CLEANUP_B_TSRFU_CB),
-        ),
+    const COMPLETE_FUNCTIONS: [FieldOffset<BufferTag, *mut u8>; 3] = [
+        FieldOffset::new(super::CLEANUP_B_P_CFU),
+        FieldOffset::new(super::CLEANUP_B_P_OFU),
+        FieldOffset::new(super::CLEANUP_B_P_TSRFU),
     ];
-    const TAG_FIND_CALLBACK_PAIRS: &[CallbackOptionPair] = &[
-        (
-            FieldOffset::new(super::CLEANUP_B_P_TFU),
-            FieldOffset::new(super::CLEANUP_B_TFU_CB),
-        ),
-        (
-            FieldOffset::new(super::CLEANUP_B_P_FFU),
-            FieldOffset::new(super::CLEANUP_B_FFU_CB),
-        ),
+    const TAG_FIND_FUNCTIONS: [FieldOffset<BufferTag, *mut u8>; 2] = [
+        FieldOffset::new(super::CLEANUP_B_P_TFU),
+        FieldOffset::new(super::CLEANUP_B_P_FFU),
     ];
+    crate::option_callbacks::release_options(reovim_base::buffer_store::BufferNumber::of(
+        live_buf.as_ref(),
+    ));
     // SAFETY: `live_buf` is a live writable `buf_T` on the editor main thread.
     unsafe {
         if free_file {
@@ -1203,21 +1174,14 @@ fn free_buf_options_live(
         for &opt in BUF_STR_OPTS_MID {
             clear_buffer_string(live_buf, opt);
         }
-        for &(str_opt, cb_opt) in CALLBACK_PAIRS {
-            clear_buffer_string(live_buf, str_opt);
-            super::host::free_callback(live_buf, cb_opt);
+        for opt in COMPLETE_FUNCTIONS {
+            clear_buffer_string(live_buf, opt);
         }
-        super::host::clear_complete_callbacks(
-            live_buf.field_ptr(B_P_CPT_CB),
-            live_buf.read(B_P_CPT_COUNT),
-        );
-        live_buf.write(B_P_CPT_COUNT, 0);
         for &opt in BUF_STR_OPTS_GREP {
             clear_buffer_string(live_buf, opt);
         }
-        for &(str_opt, cb_opt) in TAG_FIND_CALLBACK_PAIRS {
-            clear_buffer_string(live_buf, str_opt);
-            super::host::free_callback(live_buf, cb_opt);
+        for opt in TAG_FIND_FUNCTIONS {
+            clear_buffer_string(live_buf, opt);
         }
         for &opt in BUF_STR_OPTS_TAIL {
             clear_buffer_string(live_buf, opt);
@@ -2046,9 +2010,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         live_buf.write(buf::INFOS_ITEMS, ptr::null_mut());
         live_buf.write(buf::INFOS_SIZE, 0);
         live_buf.write(buf::INFOS_CAPACITY, 0);
-        for cb_field in [BUF_PROMPT_CB_FIELD, BUF_PROMPT_INT_FIELD] {
-            super::host::free_callback(&mut live_buf, cb_field);
-        }
+        crate::option_callbacks::release_buffer(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
         let id = live_buf.read(buf::ID).expect("a buffer that is not freed yet");
         if reovim_base::editor_globals::autocmd_busy() != 0 {
             // A loop that stands on this buffer ends here.
@@ -3094,8 +3056,13 @@ pub fn buflist_new<'a>(
                 return None;
             }
         }
-        live_buf.write(BUF_PROMPT_CB_FIELD, super::super::Callback::None);
-        live_buf.write(BUF_PROMPT_INT_FIELD, super::super::Callback::None);
+        for which in [crate::option_callbacks::CallbackUse::Prompt, crate::option_callbacks::CallbackUse::PromptInterrupt] {
+            crate::option_callbacks::set(
+                crate::option_callbacks::CallbackOwner::Buffer(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref())),
+                which,
+                crate::option_callbacks::HeldCallback::NONE,
+            );
+        }
         live_buf.write(buf::PROMPT_TEXT, ptr::null_mut());
         let mut prompt_mark = super::host::default_fmark_value();
         prompt_mark.position.line = 0;
@@ -4835,14 +4802,6 @@ mod buffer_layout_tests {
         assert_eq!(
             super::WININFO_MARK_POS_FIELD.offset(),
             wininfo::MARK.offset() + fmark::POSITION.offset()
-        );
-        assert_eq!(
-            super::BUF_PROMPT_CB_FIELD.offset(),
-            buf::PROMPT_CALLBACK.offset()
-        );
-        assert_eq!(
-            super::BUF_PROMPT_INT_FIELD.offset(),
-            buf::PROMPT_INTERRUPT.offset()
         );
         assert_eq!(
             super::stat_file_id(c"/nonexistent_rvim_buffer_test_path_xyz"),

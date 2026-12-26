@@ -2606,32 +2606,6 @@ pub extern "C-unwind" fn next_copy_id() -> i32 {
         .wrapping_add(2)
 }
 pub use crate::value::abi_types::CallbackReader;
-evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
-    // SAFETY: caller passes a live callback and optional mark stacks.
-    unsafe {
-        gc::callback(&*callback, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
-    }
-});
-evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, reader: *mut CallbackReader, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
-    // SAFETY: visit the callback before the retained self dictionary, preserving early abort.
-    unsafe {
-        if set_ref_in_callback(
-            e,
-            ptr::addr_of_mut!((*reader).callback),
-            copy_id,
-            hash_stack,
-            list_stack,
-        ) {
-            return true;
-        }
-        if (*reader).dict.is_null() {
-            false
-        } else {
-            let tv = Value::new(TypedPayload::Dict((*reader).dict));
-            gc::reovim_gc_item(&tv, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
-        }
-    }
-});
 /// The callback that a Funcref or a function name in a String stands for.
 fn callback_of_name(arg: &Value) -> Option<Callback> {
     let name = arg.as_text()?;

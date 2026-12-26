@@ -45,7 +45,6 @@ check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> &'static VimOption
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (*const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_option_has_type, (i32, i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_or_c_option_set_callback_func, (*mut u8, *mut crate::value::Callback) -> i32);
 check_upcall_opt!(reovim_upcall_opt_or_c_reset_modifiable, ());
 check_upcall_opt!(reovim_upcall_opt_or_c_set_helplang_default, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_1, (bool));
@@ -94,7 +93,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_makefoldset, (*mut c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_makeset, (*mut c_void, i32, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_object_as_optval, (crate::script::api_object::ApiObject, *mut bool) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_reovim_option_set_callback_func, (*mut u8, *mut crate::value::Callback) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_as_object, (OptionValue) -> crate::script::api_object::ApiObject);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_free, (OptionValue));
 check_upcall_opt!(

@@ -151,20 +151,20 @@ pub(crate) fn buffer_option_operations() -> &'static [BufferOptionOperation] {
     &OPERATIONS
 }
 
-/// # Safety
-/// `buffer` is a live `buf_T`.
-pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T*`; `buf::SYNBLOCK` is `offsetof(buf_T, b_s)`.
-    unsafe {
-        match kind {
-            0 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cpt(buffer),
-            1 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cfu(buffer),
-            2 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_ofu(buffer),
-            3 => crate::upcalls_features::reovim_upcall_feat_tag_set_buflocal_tfu_callback(buffer),
-            _ => {
-                let buf = crate::typed_refs::BufferRef::from_raw_unchecked(buffer);
+/// Gives `buffer` what the option of `kind` keeps beside its text.
+pub(crate) fn copy_option_state(kind: i32, buffer: LiveBuffer<'_>) {
+    use crate::option_callbacks::{self, CallbackUse};
+    let number = reovim_base::buffer_store::BufferNumber::of(buffer);
+    match kind {
+        0 => option_callbacks::use_global_complete(number),
+        1 => option_callbacks::use_global(number, CallbackUse::Complete),
+        2 => option_callbacks::use_global(number, CallbackUse::Omni),
+        3 => option_callbacks::use_global(number, CallbackUse::Tag),
+        _ => {
+            // SAFETY: the syntax block of the live buffer is a part of it.
+            unsafe {
                 crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(
-                    buf.field(crate::typed_refs::buf::SYNBLOCK),
+                    buffer.field_ptr(crate::typed_refs::buf::SYNBLOCK).cast(),
                 );
             }
         }

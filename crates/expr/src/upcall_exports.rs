@@ -286,6 +286,10 @@ mod c6b {
         ex::callback_duplicate(from)
     }
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool {
+        ee::gc::mark_callback(callback, copy_id)
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb) {
         ex::callback_release(callback);
     }
@@ -298,7 +302,6 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb> {
         ee::callback_of_value(value)
     }
-    e!(reovim_upcall_l4e_e_cb_set_ref, (a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B, ee::reovim_set_ref_in_callback(a, b, c, d));
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
     e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::check_str_or_nr_val(&*a));
     e!(reovim_upcall_l4e_e_tv_dict_watcher_free, (a: V), ex::reovim_tv_dict_watcher_free(a.cast()));

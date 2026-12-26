@@ -1,5 +1,6 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
 use super::{Entry, List, retired};
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback, TypedPayload, Value};
 use core::{ffi::CStr, ptr};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, buf};
@@ -278,12 +279,14 @@ pub unsafe fn reovim_qf_render_callback(
     unsafe {
         let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
         let mut result = None;
-        let cb: *mut Callback = if !(*l).contents.callback.is_none() {
-            &raw mut (*l).contents.callback
+        // With a reference of its own: the function can set the option.
+        let list = &(*l).contents.callback;
+        let held = if list.is_none() {
+            option_callbacks::callback(CallbackOwner::Global, CallbackUse::QuickfixText)
         } else {
-            retired::qftf_cb_ptr()
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(list).into()
         };
-        if !(*cb).is_none() {
+        if !held.is_none() {
             let mut d = value::owned::OwnedDict::new();
             d.lock = 2;
             d.add_number(b"quickfix", i64::from((*l).contents.kind == 0));
@@ -294,7 +297,7 @@ pub unsafe fn reovim_qf_render_callback(
             let mut ret = retired::empty_value();
             *retired::textlock_ptr() += 1;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                &*cb,
+                &held,
                 &mut [d.as_value(), retired::empty_value()],
                 &mut ret,
             ) {

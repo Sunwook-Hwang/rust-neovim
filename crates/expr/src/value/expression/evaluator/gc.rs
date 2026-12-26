@@ -41,27 +41,6 @@ impl ListStack {
 
 pub type GcHost = u8;
 
-const BUF_CFU_CB: FieldOffset<BufferTag, Callback> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_CFU_CB);
-const BUF_OFU_CB: FieldOffset<BufferTag, Callback> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_OFU_CB);
-const BUF_TSRFU_CB: FieldOffset<BufferTag, Callback> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_TSRFU_CB);
-const BUF_FFU_CB: FieldOffset<BufferTag, Callback> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB);
-const BUF_CPT_CB: FieldOffset<BufferTag, *mut Callback> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_CB);
-const BUF_CPT_COUNT: FieldOffset<BufferTag, i32> =
-    FieldOffset::new(crate::value::window::CLEANUP_B_P_CPT_COUNT);
-const BUFFER_CALLBACK_OFFSETS: [FieldOffset<BufferTag, Callback>; 7] = [
-    FieldOffset::new(buf::PROMPT_CALLBACK.offset()),
-    FieldOffset::new(buf::PROMPT_INTERRUPT.offset()),
-    BUF_CFU_CB,
-    BUF_OFU_CB,
-    BUF_TSRFU_CB,
-    FieldOffset::new(buf::TAGFUNC_CB.offset()),
-    BUF_FFU_CB,
-];
 /// `offsetof(Channel, on_data)`, `on_stderr`
 const CHANNEL_READER_OFFSETS: [usize; 2] = [1856, 1920];
 /// `offsetof(Channel, on_exit)`
@@ -97,6 +76,17 @@ pub(super) fn callback(
         Callback::Lua(_) => std::process::abort(),
         Callback::Native(_) => unreachable!(),
     }
+}
+
+/// Marks what `cb` refers to, for a callback that lives outside of this crate.
+pub(crate) fn mark_callback(cb: &Callback, id: i32) -> bool {
+    callback(cb, id, None, None)
+}
+
+fn mark_callback_reader(reader: &CallbackReader, id: i32) -> bool {
+    mark_callback(&reader.callback, id)
+        || !reader.dict.is_null()
+            && reovim_gc_item(&Value::new(TypedPayload::Dict(reader.dict)), id, None, None)
 }
 
 fn set_ref_in_item_dict(
@@ -340,20 +330,6 @@ fn gc_mark_scope_tv<Tag>(
     reovim_gc_item(&tv, id, None, None)
 }
 
-fn gc_mark_buffer_callbacks(live_buf: LiveBuffer<'_>, id: i32) -> bool {
-    let mut abort = false;
-    for offset in BUFFER_CALLBACK_OFFSETS {
-        abort = abort
-            || callback(
-                super::super::buffer_callback(live_buf, offset),
-                id,
-                None,
-                None,
-            );
-    }
-    abort
-}
-
 fn drain_gc_cursor(mut step: impl FnMut(*const c_void) -> *const c_void) {
     let mut cursor = step(ptr::null());
     while !cursor.is_null() {
@@ -367,12 +343,7 @@ extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
         let id = *ctx.cast::<i32>();
         let channel = channel.cast::<u8>();
         for offset in CHANNEL_READER_OFFSETS {
-            let _ = reovim_set_ref_in_callback_reader(
-                channel.add(offset).cast(),
-                id,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
+            mark_callback_reader(&*channel.add(offset).cast::<CallbackReader>(), id);
         }
         let _ = callback(
             &*channel.add(CHANNEL_EXIT_OFFSET).cast::<Callback>(),
@@ -395,33 +366,8 @@ fn gc_collect_inner(testing: bool) -> bool {
     abort = abort || reovim_gc_scripts(id);
     for live_buf in crate::value::window::host::buffers_live_iter() {
         abort = abort || gc_mark_scope_tv(live_buf, buf::SCOPE_VARIABLE, id);
-        abort = abort || gc_mark_buffer_callbacks(live_buf, id);
-        let cpt = live_buf.read(BUF_CPT_CB);
-        if !abort && !cpt.is_null() {
-            let cpt_count = live_buf.read(BUF_CPT_COUNT);
-            // SAFETY: `cpt` is a non-null array of `cpt_count` completion callbacks on `live_buf`.
-            let cpt_abort = unsafe {
-                crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(
-                    cpt.cast(),
-                    cpt_count,
-                    id,
-                )
-            };
-            abort |= cpt_abort;
-        }
     }
-    if !abort {
-        abort = crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
-    }
-    if !abort {
-        abort = hosts::set_ref_in_opfunc(id);
-    }
-    if !abort {
-        abort = crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id);
-    }
-    if !abort {
-        abort = hosts::set_ref_in_findfunc(id);
-    }
+    abort = abort || crate::option_callbacks::any(|cb| mark_callback(cb, id));
     for live_win in reovim_base::live_state::all_windows() {
         abort = abort || gc_mark_scope_tv(live_win, win::WINVAR, id);
     }

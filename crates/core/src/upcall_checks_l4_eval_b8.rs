@@ -27,7 +27,6 @@ c!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (*mut u8, *mut *mut u8, *mut N) -> *m
 r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
-c!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (N) -> B);
 r!(reovim_upcall_l4e_cmd_exists, (&[u8]) -> N);
 r!(reovim_upcall_l4e_full_command_name, (&[u8]) -> Option<Vec<u8>>);
 c!(reovim_upcall_l4e_cmd_find_cmdline_var, (U, *mut usize) -> isize);
@@ -85,7 +84,6 @@ r!(
 );
 c!("Rust" reovim_upcall_l4e_parse_cmdline, (&mut crate::value::ex_command::ExCommand<'_>, V) -> B);
 c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
-c!(reovim_upcall_l4e_free_findfunc_opt, ());
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
 c!(reovim_upcall_l4e_execute_cmd, (V, V, B) -> N);

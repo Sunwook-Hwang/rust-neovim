@@ -146,7 +146,6 @@ struct QuickfixRuntimeState {
     qf_last_buffer: RefCell<Option<LastBuffer>>,
     qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
     buffer_error_seen: Cell<bool>,
-    qftf_cb: Cell<Callback>,
     qf_render_buf: RefCell<Vec<u8>>,
     render_recursive: Cell<bool>,
     command_recursive: Cell<i32>,
@@ -167,7 +166,6 @@ impl QuickfixRuntimeState {
             qf_last_buffer: RefCell::new(None),
             qf_format_cache: RefCell::new(None),
             buffer_error_seen: Cell::new(false),
-            qftf_cb: Cell::new(empty_callback()),
             qf_render_buf: RefCell::new(Vec::new()),
             render_recursive: Cell::new(false),
             command_recursive: Cell::new(0),
@@ -269,11 +267,6 @@ pub(super) fn buffer_error_seen() -> bool {
 #[inline]
 pub(super) fn set_buffer_error_seen(seen: bool) {
     QF_STATE.with(|s| s.buffer_error_seen.set(seen));
-}
-
-#[inline]
-pub(super) fn qftf_cb_ptr() -> *mut Callback {
-    QF_STATE.with(|s| s.qftf_cb.as_ptr())
 }
 
 #[inline]

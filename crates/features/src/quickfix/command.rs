@@ -274,21 +274,12 @@ pub extern "C" fn reovim_qf_command_busy() {
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
-    // SAFETY: `p_qftf` and `qftf_cb` are initialized main-thread statics.
-    unsafe {
-        if crate::options::reovim_option_set_callback_func(
-            reovim_base::option_values::QUICKFIXTEXTFUNC
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-            retired::qftf_cb_ptr().cast(),
-        ) == 0
-        {
-            c"E474: Invalid argument".as_ptr().cast()
-        } else {
-            ptr::null()
-        }
+    use crate::option_callbacks::{CallbackOwner, CallbackUse, set_named};
+    let text = reovim_base::option_values::QUICKFIXTEXTFUNC.read();
+    if set_named(CallbackOwner::Global, CallbackUse::QuickfixText, &text) {
+        ptr::null()
+    } else {
+        c"E474: Invalid argument".as_ptr().cast()
     }
 }
 

@@ -85,9 +85,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_compl_find_word_start(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l5i_compl_find_word_end(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l5i_compl_set_cpt_callbacks(flags: N) -> N;
-    pub fn reovim_upcall_l5i_compl_set_buflocal_cpt(a: V);
-    pub fn reovim_upcall_l5i_compl_set_buflocal_cfu(a: V);
-    pub fn reovim_upcall_l5i_compl_set_buflocal_ofu(a: V);
     pub safe fn reovim_upcall_l5i_compl_status_sol() -> B;
     pub safe fn reovim_upcall_l5i_compl_len() -> N;
     pub safe fn reovim_upcall_l5i_compl_status_adding() -> B;
@@ -103,10 +100,6 @@ unsafe extern "C-unwind" {
         g: N,
     ) -> N;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: N, b: B);
-    pub safe fn reovim_upcall_l5i_compl_free_stuff();
-    pub fn reovim_upcall_l5i_compl_set_ref_cpt(a: V, b: N, c: N) -> B;
-    pub safe fn reovim_upcall_l5i_compl_set_ref_funcs(a: N) -> B;
-    pub fn reovim_upcall_l5i_compl_clear_cpt(a: V, b: N);
     pub safe fn reovim_upcall_l5i_dig_get_for_char(a: N) -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_list(a: B);
@@ -334,18 +327,12 @@ mod link_test_stubs {
         reovim_upcall_l5i_compl_active() -> B;
         reovim_upcall_l5i_compl_add_infercase(*mut u8, N, B, *mut u8, N, B, N) -> N;
         reovim_upcall_l5i_compl_check_keys(N, B);
-        reovim_upcall_l5i_compl_clear_cpt(V, N);
         reovim_upcall_l5i_compl_ctrl_x_not_default() -> B;
         reovim_upcall_l5i_compl_find_word_end(*mut u8) -> *mut u8;
         reovim_upcall_l5i_compl_find_word_start(*mut u8) -> *mut u8;
         reovim_upcall_l5i_compl_interrupted() -> B;
         reovim_upcall_l5i_compl_len() -> N;
-        reovim_upcall_l5i_compl_set_buflocal_cfu(V);
-        reovim_upcall_l5i_compl_set_buflocal_cpt(V);
-        reovim_upcall_l5i_compl_set_buflocal_ofu(V);
         reovim_upcall_l5i_compl_set_cpt_callbacks(N) -> N;
-        reovim_upcall_l5i_compl_set_ref_cpt(V, N, N) -> B;
-        reovim_upcall_l5i_compl_set_ref_funcs(N) -> B;
         reovim_upcall_l5i_compl_status_adding() -> B;
         reovim_upcall_l5i_compl_status_sol() -> B;
         reovim_upcall_l5i_dig_do(N) -> N;

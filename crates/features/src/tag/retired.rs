@@ -53,7 +53,6 @@ struct TagRuntimeState {
     tag_fnames: RefCell<Vec<Vec<u8>>>,
     preview_tag: RefCell<PreviewTag>,
     tfu_in_use: Cell<bool>,
-    tfu_cb: Cell<Callback>,
 }
 
 impl TagRuntimeState {
@@ -68,7 +67,6 @@ impl TagRuntimeState {
                 number: 0,
             }),
             tfu_in_use: Cell::new(false),
-            tfu_cb: Cell::new(Callback::None),
         }
     }
 }
@@ -179,11 +177,6 @@ impl Drop for TagFuncInUseGuard {
     fn drop(&mut self) {
         TAG_STATE.with(|s| s.tfu_in_use.set(false));
     }
-}
-
-#[inline]
-pub(super) fn tfu_cb_ptr() -> *mut Callback {
-    TAG_STATE.with(|s| s.tfu_cb.as_ptr())
 }
 
 // All 14 non-static C entry points of the retired `tag.c`.

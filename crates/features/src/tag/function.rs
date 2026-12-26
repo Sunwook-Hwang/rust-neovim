@@ -1,14 +1,15 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
 use super::{matches::Collector, search::Search};
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
 use core::ptr;
+use reovim_base::{buffer_store::BufferNumber, typed_refs::FieldOffset};
 use std::ffi::CString;
 
 const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
 }
 const BUFFER_OPTION: usize = 10328;
-pub(super) const BUFFER_CALLBACK: usize = 10336;
 pub(super) const WINDOW_CURSOR: usize = 136;
 fn invalid() {
     crate::message::emsg_cstr(c"E987: Invalid return value from tagfunc");
@@ -90,9 +91,18 @@ fn stack_user_data() -> Option<CString> {
 pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) -> i32 {
     let flags = search.flags;
     unsafe {
-        let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
-        if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
-            || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).is_none()
+        let Some(buffer) = crate::value::window::host::curbuf_live() else {
+            return 0;
+        };
+        // With a reference of its own: the function can set the option.
+        let held = option_callbacks::callback(
+            CallbackOwner::Buffer(BufferNumber::of(buffer)),
+            CallbackUse::Tag,
+        );
+        if buffer
+            .read_cstr_bytes(FieldOffset::new(BUFFER_OPTION))
+            .is_empty()
+            || held.is_none()
         {
             return 0;
         }
@@ -133,12 +143,9 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
             .cast::<Position>();
         let mut returned = empty_value();
         let ret = &raw mut returned;
-        let mut held = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-            &*buffer.add(BUFFER_CALLBACK).cast::<Callback>(),
-        );
         let called =
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut *ret);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut held);
+        drop(held);
         *(*super::retired::curwin_ptr())
             .cast::<u8>()
             .add(WINDOW_CURSOR)

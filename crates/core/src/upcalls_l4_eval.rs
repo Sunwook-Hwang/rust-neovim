@@ -63,7 +63,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
-    pub safe fn reovim_upcall_l4e_free_findfunc_opt();
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
     pub fn reovim_upcall_l4e_execute_cmd(a: V, b: V, c: B) -> N;
     pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
@@ -146,7 +145,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
-    pub fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_free(a: V);
@@ -205,7 +203,6 @@ unsafe extern "C-unwind" {
         c: *mut N,
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
-    pub safe fn reovim_upcall_l4e_cmd_set_ref_in_findfunc(a: N) -> B;
     pub fn reovim_upcall_l4e_cmd_find_cmdline_var(a: U, b: *mut usize) -> isize;
     pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
     pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
@@ -330,6 +327,9 @@ unsafe extern "Rust" {
     /// Adds bytes to a List as lines of a file.
     pub safe fn reovim_upcall_l4e_x_append_lines(list: &mut crate::value::List, bytes: &[u8]);
     pub safe fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb);
+    /// Marks what `callback` refers to for the garbage collection with `copy_id`. Gives whether to
+    /// stop that.
+    pub safe fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool;
     /// Calls `callback` with all of `args` but the last, which has no value.
     pub safe fn reovim_upcall_l4e_e_cb_call(callback: &Cb, args: &mut [Tv], ret: &mut Tv) -> bool;
     pub safe fn reovim_upcall_l4e_e_func_ref(name: &core::ffi::CStr);
@@ -592,6 +592,10 @@ mod link_test_stubs {
         Cb::None
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_mark(_: &Cb, _: i32) -> bool {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_free(_: &mut Cb) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_call(_: &Cb, _: &mut [Tv], _: &mut Tv) -> bool {
@@ -703,7 +707,6 @@ mod link_test_stubs {
         safe:
         reovim_upcall_l4e_cmd_expr_locked() -> B;
         reovim_upcall_l4e_cmd_handle_did_throw();
-        reovim_upcall_l4e_cmd_set_ref_in_findfunc(N) -> B;
         reovim_upcall_l4e_cmd_sleep(i64, B);
         reovim_upcall_l4e_excmd_get_argt(N) -> u32;
         reovim_upcall_l4e_expr_map_locked() -> B;

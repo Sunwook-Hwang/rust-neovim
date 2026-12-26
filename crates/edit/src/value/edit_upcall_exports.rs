@@ -132,11 +132,9 @@ e!(
     (buffer: LiveBuffer<'_>, b: N, c: N, d: N, e: N) -> I,
     op::get_region_bytecount(buffer, b, c, d, e)
 );
-e!(safe reovim_upcall_l5e_op_free_operatorfunc, (), opr::reovim_ops_opfunc_free());
 e!(safe reovim_upcall_l5e_op_reset_lbr, () -> B, op::reset_lbr());
 e!(safe reovim_upcall_l5e_op_restore_lbr, (a: B), op::restore_lbr(a));
 e!(safe reovim_upcall_l5e_op_block_prep, (operator: &OperatorArguments, lnum: N, is_del: B) -> BlockSpan, op::block_prep(operator, lnum, is_del));
 e!(safe reovim_upcall_l5e_op_charwise_block_prep, (start: Position, end: Position, lnum: N, inclusive: B) -> BlockSpan, op::charwise_block_prep(start, end, lnum, inclusive));
-e!(safe reovim_upcall_l5e_op_set_ref_in_opfunc, (a: N) -> B, opr::reovim_ops_opfunc_set_ref(a));
 e!(safe reovim_upcall_l5e_tf_comp_textwidth, (a: B) -> N, tfr::entry_comp_textwidth(a));
 e!(safe reovim_upcall_l5e_tf_has_format_option, (a: N) -> B, tfr::entry_has_format_option(a));

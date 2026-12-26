@@ -29,10 +29,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
     pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;
     pub safe fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool;
-    pub fn reovim_upcall_opt_or_c_option_set_callback_func(
-        value: *mut u8,
-        callback: *mut crate::value::Callback,
-    ) -> i32;
     pub safe fn reovim_upcall_opt_or_c_reset_modifiable();
     pub fn reovim_upcall_opt_or_c_set_helplang_default(language: *const u8);
     pub safe fn reovim_upcall_opt_or_c_set_init_1(clean: bool);
@@ -119,10 +115,6 @@ unsafe extern "C-unwind" {
         error: *mut bool,
     ) -> OptionValue;
     pub safe fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
-    pub fn reovim_upcall_opt_reovim_option_set_callback_func(
-        value: *mut u8,
-        callback: *mut crate::value::Callback,
-    ) -> i32;
     pub fn reovim_upcall_opt_reovim_optval_as_object(
         value: OptionValue,
     ) -> crate::script::api_object::ApiObject;

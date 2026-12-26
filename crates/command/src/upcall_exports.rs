@@ -61,11 +61,6 @@ fn body_leave_try(body: V, pending: V, resume: B) -> B {
 
 // Moved with `command`/`arglist` from the L4 shims in reovim-state (upcall_exports_l4.rs).
 e_safe!(
-    reovim_upcall_l4e_free_findfunc_opt,
-    (),
-    edr::free_findfunc_option()
-);
-e_safe!(
     reovim_upcall_l4e_cmd_autowrite_all,
     (),
     cb::reovim_cmd_autowrite_all()
@@ -229,7 +224,6 @@ e_safe!(
     (),
     cm::ex_docmd_retired::handle_did_throw()
 );
-e_safe!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N {
     clk::reovim_cmd_exists(name)

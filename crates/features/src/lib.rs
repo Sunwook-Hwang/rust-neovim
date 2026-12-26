@@ -28,14 +28,6 @@ pub mod upcall_exports {
     use crate::tag::retired as tr;
     use core::ffi::c_void;
 
-    #[unsafe(export_name = "reovim_upcall_feat_tag_set_ref_in_tagfunc")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(copy_id: i32) -> bool {
-        tag::resources::reovim_tag_option_reference(copy_id)
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_tag_set_buflocal_tfu_callback")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(buf: *mut c_void) {
-        tag::resources::reovim_tag_option_local(buf);
-    }
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tag")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
         tag_name: *mut u8,

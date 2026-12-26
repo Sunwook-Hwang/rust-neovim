@@ -109,9 +109,7 @@ pub type ReceiveMatches<'r> = dyn FnMut(&mut dyn ExactSizeIterator<Item = &[u8]>
 unsafe extern "C-unwind" {
     #[cfg(not(test))]
     #[cfg(not(test))]
-    pub safe fn reovim_upcall_feat_tag_set_ref_in_tagfunc(copy_id: i32) -> bool;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(buf: *mut c_void);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_do_tag(
         tag: *mut u8,
@@ -535,13 +533,6 @@ mod test_stubs {
         _: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch> {
         None
-    }
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(_: i32) -> bool {
-        false
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_buflocal_tfu_callback(
-        _: *mut c_void,
-    ) {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
         _: *mut u8,

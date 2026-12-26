@@ -1760,15 +1760,6 @@ pub fn callback_duplicate(src: &Callback) -> Callback {
     }
 }
 
-/// The callback that `buffer` keeps at `field`.
-pub fn buffer_callback(
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, Callback>,
-) -> &Callback {
-    // SAFETY: a live buffer holds an initialized callback at each callback offset.
-    unsafe { &*buffer.field_ptr(field) }
-}
-
 /// Stores the callback in `tv` as a Funcref or Partial, or `v:null` for other kinds.
 /// The lock of `tv` is kept, as in C.
 pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {

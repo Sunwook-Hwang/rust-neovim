@@ -1620,17 +1620,12 @@ fn is_ex_cmdchar(character: i32) -> bool {
 
 /// Process the 'operatorfunc' option value.
 fn did_set_operatorfunc() -> *const u8 {
-    let operatorfunc = reovim_base::option_values::OPERATORFUNC.read();
-    // SAFETY: Main-thread editor runtime; the option text is held by `operatorfunc`, `opfunc_cb_ptr` is a live global.
-    unsafe {
-        if crate::options::option_retired::c_option_set_callback_func(
-            operatorfunc.as_ptr().cast_mut().cast(),
-            retired::opfunc_cb_ptr(),
-        ) == 0
-        {
-            return reovim_base::errors::E_INVARG.as_ptr().cast();
-        }
+    use reovim_state::option_callbacks::{CallbackOwner, CallbackUse, set_named};
+    let text = reovim_base::option_values::OPERATORFUNC.read();
+    if set_named(CallbackOwner::Global, CallbackUse::Operator, &text) {
         ptr::null()
+    } else {
+        reovim_base::errors::E_INVARG.as_ptr().cast()
     }
 }
 

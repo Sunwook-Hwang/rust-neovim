@@ -31,8 +31,6 @@ pub(super) const EMPTY_STRING: ApiString = ApiString {
     size: 0,
 };
 
-pub(super) const EMPTY_CALLBACK: Callback = Callback::None;
-
 pub(super) const EMPTY_POS: Position = Position {
     line: 0,
     col: 0,
@@ -47,11 +45,6 @@ pub use super::{
     reovim_did_set_thesaurusfunc as did_set_thesaurusfunc,
     reovim_ins_compl_add_infercase as ins_compl_add_infercase,
     reovim_ins_compl_check_keys as ins_compl_check_keys,
-    reovim_set_buflocal_cfu_callback as set_buflocal_cfu_callback,
-    reovim_set_buflocal_cpt_callbacks as set_buflocal_cpt_callbacks,
-    reovim_set_buflocal_ofu_callback as set_buflocal_ofu_callback,
-    reovim_set_ref_in_cpt_callbacks as set_ref_in_cpt_callbacks,
-    reovim_set_ref_in_insexpand_funcs as set_ref_in_insexpand_funcs,
     tail::{
         reovim_compl_status_adding as compl_status_adding,
         reovim_compl_status_sol as compl_status_sol, reovim_ins_compl_active as ins_compl_active,
@@ -205,24 +198,8 @@ pub mod host_retired {
         512
     }
     #[inline(always)]
-    pub fn callback_offsets() -> [usize; 3] {
-        [10288, 10312, 10912]
-    }
-    #[inline(always)]
     pub fn function_offsets() -> [usize; 3] {
         [10280, 10304, 10904]
-    }
-    #[inline(always)]
-    pub fn global_callbacks() -> [*mut Callback; 3] {
-        super::super::compl_state(|s| [s.cfu_cb.get(), s.ofu_cb.get(), s.tsrfu_cb.get()])
-    }
-    #[inline(always)]
-    pub fn buffer_callbacks_offset() -> usize {
-        10264
-    }
-    #[inline(always)]
-    pub fn buffer_callback_count_offset() -> usize {
-        10272
     }
     #[inline(always)]
     pub fn invalid_argument() -> *const u8 {

@@ -3,6 +3,7 @@ use super::{
     arguments::reovim_cmd_check_nextcmd, ex_docmd_retired::filename_native as native,
     ranges::Exarg, substitution::reovim_vimgrep_pattern,
 };
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz},
     message::emsg_cstr,
@@ -14,6 +15,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
 use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::{
@@ -955,14 +957,15 @@ pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<
     }
     Ok(())
 }
-/// Selects the buffer-local or global `findfunc` callback slot.
-pub fn reovim_find_callback() -> *mut Callback {
-    let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-    if !cur.read_cstr_bytes(buf::FIND_FUNCTION).is_empty() {
-        cur.field_ptr(FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB))
+/// The function of 'findfunc': the one of the current buffer, or else the global one.
+fn find_callback() -> HeldCallback {
+    let buffer = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    let owner = if buffer.read_cstr_bytes(buf::FIND_FUNCTION).is_empty() {
+        CallbackOwner::Global
     } else {
-        native::find_callback()
-    }
+        CallbackOwner::Buffer(BufferNumber::of(buffer))
+    };
+    option_callbacks::callback(owner, CallbackUse::Find)
 }
 fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
     // SAFETY: `pattern` is NUL-terminated (callback_call reads argv as a Vimscript string)
@@ -979,10 +982,10 @@ fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
         native::context()
             .cast::<crate::options::OptionContext>()
             .write(option.context.get());
-        let cb = reovim_find_callback();
+        let cb = find_callback();
         let mut result = Value::unknown();
         let status =
-            crate::value::expression::evaluator::callback_call(&*cb, &mut args, &mut result);
+            crate::value::expression::evaluator::callback_call(&cb, &mut args, &mut result);
         *native::context() = saved;
         native::set_textlock(native::textlock() - 1);
         let mut list = None;
@@ -1052,51 +1055,33 @@ pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> *mut u8 {
         .map_or(ptr::null_mut(), crate::value::duplicate_bytes)
 }
 pub(crate) extern "C" fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> *const u8 {
-    // SAFETY: the callback slot belongs to the live buffer; the name is an owned allocation.
-    unsafe {
-        let buf = optset.buffer.as_ref();
-        let cb_slot = buf.field_ptr(FieldOffset::new(crate::value::window::CLEANUP_B_FFU_CB));
-        let status = if optset.flags & id(36) != 0 {
-            native::set_callback(buf.read(buf::FIND_FUNCTION), cb_slot)
-        } else {
-            let status = native::set_callback(
-                reovim_base::option_values::FINDFUNC
-                    .read()
-                    .as_ptr()
-                    .cast_mut()
-                    .cast(),
-                native::find_callback(),
-            );
-            if optset.flags & id(37) == 0 {
-                native::free_callback(cb_slot);
-            }
-            status
-        };
-        if status == 0 {
-            return filename_error_text(13);
+    let buffer = CallbackOwner::Buffer(BufferNumber::of(optset.buffer.as_ref()));
+    let set = if optset.flags & id(36) != 0 {
+        option_callbacks::set_named(buffer, CallbackUse::Find, &optset.text().read())
+    } else {
+        let text = reovim_base::option_values::FINDFUNC.read();
+        let set = option_callbacks::set_named(CallbackOwner::Global, CallbackUse::Find, &text);
+        if optset.flags & id(37) == 0 {
+            option_callbacks::set(buffer, CallbackUse::Find, HeldCallback::NONE);
         }
-        let OptionSlot::Text(option) = optset.variable else {
-            unreachable!("'findfunc' is a text");
-        };
-        let name = super::ex_docmd_retired::get_scriptlocal_funcname(
-            option.read().as_ptr().cast_mut().cast(),
-        );
-        if !name.is_null() {
-            drop(option.replace(OptionText::from_raw(name)));
-        }
-        ptr::null()
+        set
+    };
+    if !set {
+        return filename_error_text(13);
     }
-}
-pub extern "C" fn reovim_free_findfunc() {
-    native::free_callback(native::find_callback());
-}
-pub extern "C" fn reovim_ref_findfunc(copy: i32) -> bool {
-    native::reference(
-        native::find_callback(),
-        copy,
-        ptr::null_mut(),
-        ptr::null_mut(),
-    )
+    let option = optset.text();
+    let text = option.read();
+    // SAFETY: the text is held while its script-local name is built, and that is an allocation of
+    // its own.
+    let name = unsafe {
+        let name =
+            super::ex_docmd_retired::get_scriptlocal_funcname(text.as_ptr().cast_mut().cast());
+        (!name.is_null()).then(|| OptionText::from_raw(name))
+    };
+    if let Some(name) = name {
+        drop(option.replace(name));
+    }
+    ptr::null()
 }
 
 #[cfg(test)]

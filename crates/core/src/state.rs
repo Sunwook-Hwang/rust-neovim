@@ -119,6 +119,7 @@ macro_rules! upcall_link_test_stubs {
 #[cfg(test)]
 pub(crate) use upcall_link_test_stubs;
 
+pub mod option_callbacks;
 mod upcall_checks_l2;
 mod upcall_checks_l2_storage;
 mod upcall_checks_l3;

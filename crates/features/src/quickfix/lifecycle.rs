@@ -146,12 +146,7 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
             {
                 return true;
             }
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-                &raw mut l.callback,
-                id,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            ) {
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_mark(&l.callback, id) {
                 return true;
             }
         }
@@ -185,14 +180,7 @@ pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
     unsafe {
         let s = retired::global_stack_ptr();
         assert!(!s.is_null());
-        if mark_stack_roots(&mut *s, id)
-            || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-                retired::qftf_cb_ptr(),
-                id,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        {
+        if mark_stack_roots(&mut *s, id) {
             return true;
         }
         for w in retired::all_tab_windows() {

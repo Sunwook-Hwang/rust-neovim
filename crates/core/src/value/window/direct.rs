@@ -1424,17 +1424,7 @@ pub mod host_fns {
             crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
         }
     }
-    #[inline]
-    pub(crate) fn free_callback(
-        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, Callback>,
-    ) {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(
-            &mut buf.replace(field, Callback::None),
-        );
-    }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;
-    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt as clear_complete_callbacks;
     #[inline]
     pub(crate) fn clear_buffer_mappings(
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,

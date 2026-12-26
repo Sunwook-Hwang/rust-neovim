@@ -1560,10 +1560,6 @@ pub mod buf {
     pub const UNDOFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_UNDOFILE);
     pub const PROMPT_APPEND: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_PROMPT_APPEND);
-    pub const PROMPT_CALLBACK: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_PROMPT_CALLBACK);
-    pub const PROMPT_INTERRUPT: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_PROMPT_INTERRUPT);
     pub const PROMPT_TEXT: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(window::BUFFER_PROMPT_TEXT);
     pub const SAVING: FieldOffset<BufferTag, bool> = FieldOffset::new(window::BUFFER_SAVING);
@@ -1669,8 +1665,6 @@ pub mod buf {
     pub const COMMENTSTRING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10232);
     /// `offsetof(buf_T, b_p_tfu)` (`char *`)
     pub const TAGFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10328);
-    /// `offsetof(buf_T, b_tfu_cb)` (`Callback`)
-    pub const TAGFUNC_CB: FieldOffset<BufferTag, c_void> = FieldOffset::new(10336);
     /// `offsetof(buf_T, b_p_et)` (`int`)
     pub const EXPANDTAB: FieldOffset<BufferTag, i32> = FieldOffset::new(10388);
     /// `offsetof(buf_T, b_p_fo)` (`char *`)
@@ -2649,14 +2643,6 @@ mod tests {
         assert_eq!(
             buf::PROMPT_APPEND.offset(),
             crate::window_consts::BUFFER_PROMPT_APPEND
-        );
-        assert_eq!(
-            buf::PROMPT_CALLBACK.offset(),
-            crate::window_consts::BUFFER_PROMPT_CALLBACK
-        );
-        assert_eq!(
-            buf::PROMPT_INTERRUPT.offset(),
-            crate::window_consts::BUFFER_PROMPT_INTERRUPT
         );
         assert_eq!(
             buf::PROMPT_TEXT.offset(),

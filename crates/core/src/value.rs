@@ -630,6 +630,11 @@ impl<'a> ValueRef<'a> {
         (self.0 as *const Value).cast_mut()
     }
 
+    #[inline]
+    pub const fn value(self) -> &'a Value {
+        self.0
+    }
+
     /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
     #[inline]
     pub const fn kind(self) -> i32 {

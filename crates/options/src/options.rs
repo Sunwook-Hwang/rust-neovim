@@ -3514,25 +3514,6 @@ option_cb!(reovim_did_set_xhistory, (args:&mut OptionSet<'_>) -> *const u8, {
     else { crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack(args.window.as_ptr(),size); }
     ptr::null()
 });
-export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, {
-
-    if value.is_null() || *value == 0 { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback); return 1; }
-    let mut tv = if *value == b'{' || bytes(value).starts_with(b"function(") || bytes(value).starts_with(b"funcref(") {
-        let Some(tv) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(core::ffi::CStr::from_ptr(value.cast())) else { return 0; };
-        tv
-    } else {
-        crate::value::Value::new(TypedPayload::Text(duplicate_option_text(bytes(value))))
-    };
-    let Some(parsed) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&tv).filter(|parsed| !parsed.is_none()) else {
-        tv.clear();
-        return 0;
-    };
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *callback);
-    callback.write(parsed);
-    tv.clear();
-    1
-});
-
 option_cb!(reovim_did_set_laststatus, (args:&mut OptionSet<'_>) -> *const u8, {
     let old = args.old.number();
     let new = args.number().get();
@@ -4639,7 +4620,9 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
                         8 => *destination.cast::<i64>() = operation.constant,
                         _ => unreachable!(),
                     },
-                    5 => crate::options::retired::reovim_buffer_option_callback(operation.constant as i32, buffer),
+                    5 => if let Some(buffer) = LiveBuffer::from_raw(buffer) {
+                        crate::options::retired::copy_option_state(operation.constant as i32, buffer);
+                    },
                     6 => {
                         if *BUFFER_SWAP_FLAGS & BUFFER_NO_SWAP != 0 {
                             ptr::write_bytes(destination, 0, operation.size);

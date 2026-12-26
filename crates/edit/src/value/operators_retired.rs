@@ -68,7 +68,6 @@ use crate::input::register::{
 use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_msgmore as msgmore;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
-use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 pub(crate) use crate::storage::change::retired::appended_lines_mark;
 pub(crate) use crate::storage::change::retired::changed_bytes;
 use crate::storage::change::retired::changed_lines;
@@ -100,9 +99,7 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_cu
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
-use crate::value::expression::callback_release;
 use crate::value::expression::evaluator::callback_call;
-use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 use crate::value::indent::retired::entry_change_indent as change_indent;
 pub(crate) use crate::value::indent::retired::entry_fix_indent as fix_indent;
 use crate::value::indent::retired::entry_get_expr_indent as get_expr_indent;
@@ -140,6 +137,7 @@ pub(crate) use crate::value::textformat::retired::entry_has_format_option as has
 pub(crate) use crate::value::textformat::retired::entry_op_format as op_format;
 pub(crate) use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
 use reovim_base::text::reovim_text_str2nr as vim_str2nr;
+use reovim_state::option_callbacks::{self, CallbackOwner, CallbackUse};
 
 // Verified offsets and constants (from C build headers).
 const WIN_BUFFER: usize = 8;
@@ -267,21 +265,6 @@ static opchars: [[u8; 3]; 30] = [
     [1, 0, OPF_CHANGE],                   // OP_NR_ADD (Ctrl_A)
     [24, 0, OPF_CHANGE],                  // OP_NR_SUB (Ctrl_X)
 ];
-
-/// Pure Safe Rust default empty `'operatorfunc'` callback.
-pub(super) const fn empty_opfunc_callback() -> Callback {
-    Callback::None
-}
-
-// Thread-local `'operatorfunc'` callback storage (0 `SyncCell`s in `operators_retired.rs`).
-thread_local! {
-    static OPFUNC_CB: UnsafeCell<Callback> = const { UnsafeCell::new(empty_opfunc_callback()) };
-}
-
-#[inline]
-pub(super) fn opfunc_cb_ptr() -> *mut Callback {
-    OPFUNC_CB.with(UnsafeCell::get)
-}
 
 /// Unwind-safe RAII guard that saves and restores `virtual_op` and `finish_op`
 /// across `'operatorfunc'` callback invocation.
@@ -759,12 +742,10 @@ pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
     let mut args = [Value::new(text), Value::unknown()];
     let _guard = OpfuncCallGuard::enter();
     let mut result = Value::unknown();
-    // SAFETY: only the main thread uses the callback of 'operatorfunc', and none of its code runs here.
-    let mut held = crate::value::expression::callback_duplicate(unsafe { &*opfunc_cb_ptr() });
+    let held = option_callbacks::callback(CallbackOwner::Global, CallbackUse::Operator);
     if callback_call(&held, &mut args, &mut result) {
         result.clear();
     }
-    callback_release(&mut held);
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
@@ -783,23 +764,6 @@ pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
 
 pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {
     c == K_COMMAND
-}
-
-pub(crate) fn reovim_ops_opfunc_free() {
-    // SAFETY: Main-thread callback teardown for `'operatorfunc'`.
-    unsafe { callback_release(&mut *opfunc_cb_ptr()) };
-}
-
-pub(crate) fn reovim_ops_opfunc_set_ref(copy_id: i32) -> bool {
-    // SAFETY: Main-thread GC mark pass for `'operatorfunc'`.
-    unsafe {
-        set_ref_in_callback(
-            opfunc_cb_ptr().cast(),
-            copy_id,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    }
 }
 
 pub(crate) use ml_get_buf_len as reovim_ops_buf_line_len;
@@ -871,21 +835,11 @@ pub(super) fn encode_ve_state(f: u32) -> u32 {
 mod operators_retired_safe_tests {
     use super::{
         IndentSource, K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, PosInfoCounts,
-        PosInfoMode, STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, empty_opfunc_callback, encode_ve_state,
-        format_col_pair, format_pos_info_message, format_shift_message_into, opfunc_cb_ptr,
-        opfunc_motion_label, pos_info_dict_entries, reovim_ops_alpha_upper,
-        reovim_ops_is_command_key, reovim_ops_is_lua_key, select_indent_source, str2nr_flags,
+        PosInfoMode, STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, encode_ve_state, format_col_pair,
+        format_pos_info_message, format_shift_message_into, opfunc_motion_label,
+        pos_info_dict_entries, reovim_ops_alpha_upper, reovim_ops_is_command_key,
+        reovim_ops_is_lua_key, select_indent_source, str2nr_flags,
     };
-
-    #[test]
-    fn opfunc_callback_defaults_empty_and_thread_local_slot_is_stable() {
-        let cb = empty_opfunc_callback();
-        assert!(cb.is_none());
-        let p1 = opfunc_cb_ptr();
-        let p2 = opfunc_cb_ptr();
-        assert!(!p1.is_null());
-        assert_eq!(p1, p2);
-    }
 
     #[test]
     fn encode_ve_state_packs_onemore_and_all_bits() {

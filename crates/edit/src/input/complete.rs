@@ -20,9 +20,13 @@ use core::{
 };
 use matches::{MatchFile, MatchId, NewMatch, add_match, clear_matches, menu_of};
 use reovim_base::{
+    buffer_store::BufferNumber,
     expand::Expand,
     menu_items::{MenuItem, MenuItems, Piece},
     registers::{self, Slot},
+};
+use reovim_state::option_callbacks::{
+    self, CallbackOwner, CallbackUse, CompleteEntries, HeldCallback,
 };
 use reovim_state::typed_refs::{
     BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut,
@@ -117,7 +121,6 @@ pub(super) struct CompleteRuntimeState {
     popup_items: RefCell<Option<Rc<MenuItems>>>,
     pub(super) popup_active: Cell<bool>,
     pub(super) orig_extmarks: RefCell<Vec<crate::storage::undo::UndoObject>>,
-    pub(super) cached_cpt_callbacks: RefCell<Vec<Callback>>,
     pub(super) curr_win: Cell<*mut c_void>,
     pub(super) curr_buf: Cell<*mut c_void>,
     pub(super) scan_window: Cell<Option<WindowRef>>,
@@ -131,9 +134,6 @@ pub(super) struct CompleteRuntimeState {
     pub(super) orig_text: StateCell<ApiString>,
     pub(super) adjusted_leader: StateCell<ApiString>,
     expand: Expand,
-    pub(super) cfu_cb: StateCell<Callback>,
-    pub(super) ofu_cb: StateCell<Callback>,
-    pub(super) tsrfu_cb: StateCell<Callback>,
     pub(super) next_state: StateCell<NextState>,
     next_source_buf: RefCell<Vec<u8>>,
     next_source_offset: Cell<usize>,
@@ -185,7 +185,6 @@ impl CompleteRuntimeState {
             popup_items: RefCell::new(None),
             popup_active: Cell::new(false),
             orig_extmarks: RefCell::new(Vec::new()),
-            cached_cpt_callbacks: RefCell::new(Vec::new()),
             curr_win: Cell::new(ptr::null_mut()),
             curr_buf: Cell::new(ptr::null_mut()),
             scan_window: Cell::new(None),
@@ -205,9 +204,6 @@ impl CompleteRuntimeState {
             orig_text: StateCell::new(retired::EMPTY_STRING),
             adjusted_leader: StateCell::new(retired::EMPTY_STRING),
             expand: Expand::empty(),
-            cfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
-            ofu_cb: StateCell::new(retired::EMPTY_CALLBACK),
-            tsrfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
             next_state: StateCell::new(NextState {
                 source_copy: ptr::null_mut(),
                 source: ptr::null_mut(),
@@ -966,21 +962,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_func_cb(index: usize) -> FieldOffset<BufferTag, Callback> {
-        FieldOffset::new(callback_offsets()[index])
-    }
-
-    #[inline]
-    pub(super) fn buf_cpt_cbs() -> FieldOffset<BufferTag, *mut Callback> {
-        FieldOffset::new(buffer_callbacks_offset())
-    }
-
-    #[inline]
-    pub(super) fn buf_cpt_cb_count() -> FieldOffset<BufferTag, i32> {
-        FieldOffset::new(buffer_callback_count_offset())
-    }
-
-    #[inline]
     pub(super) fn buf_infer_case() -> FieldOffset<BufferTag, i32> {
         FieldOffset::new(buffer_infer_case_offset())
     }
@@ -1551,23 +1532,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn xcalloc_callbacks_slice<'a>(count: usize) -> &'a mut [Callback] {
-        if count == 0 {
-            return &mut [];
-        }
-        // SAFETY: `count` zeroed `Callback` entries fit editor allocation limits and remain live until freed.
-        unsafe {
-            let ptr = crate::allocation::xcalloc(count, core::mem::size_of::<Callback>())
-                .cast::<Callback>();
-            if ptr.is_null() {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(ptr, count)
-            }
-        }
-    }
-
-    #[inline]
     pub(super) fn magic_isset() -> bool {
         crate::options::reovim_magic_isset()
     }
@@ -1588,18 +1552,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_cpt_callbacks_slice<'a>(buffer: BufferRef) -> &'a mut [Callback] {
-        let lb = live_ref(buffer);
-        let ptr = lb.read(buf_cpt_cbs());
-        let count = lb.read(buf_cpt_cb_count()).max(0) as usize;
-        if ptr.is_null() || count == 0 {
-            return &mut [];
-        }
-        // SAFETY: `buffer` owns `count` `Callback` entries at `b_cpt_cb` until cleared or reallocated.
-        unsafe { core::slice::from_raw_parts_mut(ptr, count) }
-    }
-
-    #[inline]
     pub(super) fn for_each_list_value(list: *mut List, mut f: impl FnMut(&mut Value) -> bool) {
         let mut at = 0;
         // SAFETY: `list` is null or a live `List` on the main thread. It is read again for each
@@ -1615,55 +1567,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn clear_tv(tv: &mut Value) {
         reovim_features::safe_facade::TypvalMut::from_mut(tv).clear();
-    }
-
-    #[inline]
-    pub(super) fn clear_callback(cb: &mut Callback) {
-        crate::value::expression::callback_release(cb);
-    }
-
-    #[inline]
-    pub(super) fn copy_cb(dst: &mut Callback, src: &Callback) {
-        *dst = crate::value::expression::callback_duplicate(src);
-    }
-
-    #[inline]
-    pub(super) fn set_ref_in_callback(cb: *mut Callback, copy_id: i32) -> bool {
-        if cb.is_null() {
-            return false;
-        }
-        // SAFETY: `cb` is a live `Callback` slot during GC mark pass.
-        unsafe {
-            crate::value::expression::evaluator::reovim_set_ref_in_callback(
-                cb,
-                copy_id,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        }
-    }
-
-    #[inline]
-    pub(super) fn set_ref_in_callbacks(cbs: &mut [Callback], copy_id: i32) -> bool {
-        cbs.iter_mut().any(|cb| set_ref_in_callback(cb, copy_id))
-    }
-
-    #[inline]
-    pub(super) fn set_callback_func(name_cstr: &[u8], dst: *mut Callback) -> i32 {
-        let ptr = if name_cstr.is_empty() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            name_cstr.as_ptr().cast_mut()
-        };
-        // SAFETY: `ptr` is NUL-terminated and `dst` is a writable `Callback` slot.
-        unsafe { crate::options::reovim_option_set_callback_func(ptr, dst) }
-    }
-
-    #[inline]
-    pub(super) fn set_callback_func_bytes(name: &[u8], dst: *mut Callback) -> i32 {
-        with_nul_terminated(name, |cstr| {
-            set_callback_func(cstr.to_bytes_with_nul(), dst)
-        })
     }
 
     pub(super) use crate::value::expression::evaluator::callback_call;
@@ -2823,10 +2726,6 @@ fn ins_compl_update_sequence_numbers() {
     }
 }
 
-fn local_callback(buffer: BufferRef, index: usize) -> *mut Callback {
-    host::live_ref_mut(buffer).field_ptr(host::buf_func_cb(index))
-}
-
 pub(super) fn local_function(buffer: BufferRef, index: usize) -> *mut u8 {
     host::live_ref(buffer).read(host::buf_func_str(index))
 }
@@ -2835,177 +2734,70 @@ fn local_function_bytes<'a>(buffer: BufferRef, index: usize) -> &'a [u8] {
     host::live_ref(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
 
-/// # Safety
-/// If `callbacks` and `*callbacks` are non-null, `*callbacks` must point to `count` initialized `Callback`s allocated via `xcalloc`.
-pub unsafe fn reovim_clear_cpt_callbacks(callbacks: *mut *mut Callback, count: i32) {
-    if callbacks.is_null() {
-        return;
-    }
-    // SAFETY: Caller guarantees `callbacks` is readable/writable and `*callbacks` holds `count` callbacks.
-    unsafe {
-        let arr = *callbacks;
-        if arr.is_null() {
-            return;
-        }
-        let slice = core::slice::from_raw_parts_mut(arr, count.max(0) as usize);
-        for cb in slice {
-            host::clear_callback(cb);
-        }
-        host::xfree(arr.cast());
-        *callbacks = ptr::null_mut();
-    }
-}
-
-fn clear_buffer_cpt_callbacks(lb: &mut LiveBufferMut<'_>) {
-    let ptr = lb.read(host::buf_cpt_cbs());
-    for cb in host::buf_cpt_callbacks_slice(lb.raw()) {
-        host::clear_callback(cb);
-    }
-    host::xfree(ptr.cast());
-    lb.write(host::buf_cpt_cbs(), ptr::null_mut());
-    lb.write(host::buf_cpt_cb_count(), 0);
-}
-
-fn copy_cpt_callbacks(buf_ref: BufferRef, source: &[Callback]) {
-    if source.is_empty() {
-        return;
-    }
-    let mut lb = host::live_ref_mut(buf_ref);
-    clear_buffer_cpt_callbacks(&mut lb);
-    let arr = host::xcalloc_callbacks_slice(source.len());
-    lb.write(host::buf_cpt_cbs(), arr.as_mut_ptr());
-    lb.write(host::buf_cpt_cb_count(), arr.len() as i32);
-    for (dst, cb) in arr.iter_mut().zip(source.iter()) {
-        if !cb.is_none() {
-            host::copy_cb(dst, cb);
-        }
-    }
-}
-
-fn copy_global_to_buflocal_cb(buffer: BufferRef, index: usize) {
-    let mut copy = Callback::None;
-    compl_state(|s| {
-        let cell = match index {
-            0 => &s.cfu_cb,
-            1 => &s.ofu_cb,
-            _ => &s.tsrfu_cb,
-        };
-        let global = cell.take();
-        host::copy_cb(&mut copy, &global);
-        cell.write(global);
-    });
-    let mut old = host::live_ref_mut(buffer).replace(host::buf_func_cb(index), copy);
-    host::clear_callback(&mut old);
-}
-
-/// # Safety
-/// `buffer` must be a valid non-null native `buf_T` pointer.
-pub unsafe fn reovim_set_buflocal_cfu_callback(buffer: *mut c_void) {
-    let Some(buf_ref) = BufferRef::from_raw(buffer) else {
-        return;
+fn set_option_callback(args: &mut crate::options::OptionSet<'_>, which: CallbackUse) -> *const u8 {
+    let buffer = BufferNumber::of(args.buffer.as_ref());
+    let local = args.flags & 2 != 0;
+    let owner = if local {
+        CallbackOwner::Buffer(buffer)
+    } else {
+        CallbackOwner::Global
     };
-    copy_global_to_buflocal_cb(buf_ref, 0);
-}
-
-/// # Safety
-/// `buffer` must be a valid non-null native `buf_T` pointer.
-pub unsafe fn reovim_set_buflocal_ofu_callback(buffer: *mut c_void) {
-    let Some(buf_ref) = BufferRef::from_raw(buffer) else {
-        return;
-    };
-    copy_global_to_buflocal_cb(buf_ref, 1);
-}
-
-/// # Safety
-/// `buffer` must be null or a valid native `buf_T` pointer.
-pub unsafe fn reovim_set_buflocal_cpt_callbacks(buffer: *mut c_void) {
-    let Some(buf_ref) = BufferRef::from_raw(buffer) else {
-        return;
-    };
-    let cached = compl_state(|s| core::mem::take(&mut *s.cached_cpt_callbacks.borrow_mut()));
-    if !cached.is_empty() {
-        copy_cpt_callbacks(buf_ref, &cached);
-    }
-    compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = cached);
-}
-
-fn set_option_callback(args: &mut crate::options::OptionSet<'_>, index: usize) -> *const u8 {
-    let Some(buffer) = BufferRef::from_raw(args.buffer.as_ptr()) else {
+    if !option_callbacks::set_named(owner, which, &args.text().read()) {
         return host::invalid_argument();
-    };
-    let result = if args.flags & 2 != 0 {
-        host::set_callback_func_bytes(args.text().read().to_bytes(), local_callback(buffer, index))
-    } else {
-        let res = host::set_callback_func_bytes(
-            args.text().read().to_bytes(),
-            host::global_callbacks()[index],
-        );
-        if res == 1 && args.flags & 1 == 0 {
-            copy_global_to_buflocal_cb(buffer, index);
-        }
-        res
-    };
-    if result == 0 {
-        host::invalid_argument()
-    } else {
-        ptr::null()
     }
+    if !local && args.flags & 1 == 0 {
+        option_callbacks::use_global(buffer, which);
+    }
+    ptr::null()
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_completefunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    set_option_callback(args, 0)
+    set_option_callback(args, CallbackUse::Complete)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_omnifunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    set_option_callback(args, 1)
+    set_option_callback(args, CallbackUse::Omni)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_thesaurusfunc(args: &mut crate::options::OptionSet<'_>) -> *const u8 {
-    let Some(buffer) = BufferRef::from_raw(args.buffer.as_ptr()) else {
-        return host::invalid_argument();
-    };
-    let flags = args.flags;
-    let result = if flags & 2 != 0 {
-        let local_bytes = local_function_bytes(buffer, 2);
-        host::set_callback_func_bytes(local_bytes, local_callback(buffer, 2))
+    let buffer = CallbackOwner::Buffer(BufferNumber::of(args.buffer.as_ref()));
+    let set = if args.flags & 2 != 0 {
+        option_callbacks::set_named(buffer, CallbackUse::Thesaurus, &args.text().read())
     } else {
-        let global = reovim_base::option_values::THESAURUSFUNC.read();
-        let res = host::set_callback_func_bytes(global.to_bytes(), host::global_callbacks()[2]);
-        if res == 1 && flags & 1 == 0 {
-            let mut old = host::live_ref_mut(buffer).replace(host::buf_func_cb(2), Callback::None);
-            host::clear_callback(&mut old);
+        let text = reovim_base::option_values::THESAURUSFUNC.read();
+        let set = option_callbacks::set_named(CallbackOwner::Global, CallbackUse::Thesaurus, &text);
+        if set && args.flags & 1 == 0 {
+            option_callbacks::set(buffer, CallbackUse::Thesaurus, HeldCallback::NONE);
         }
-        res
+        set
     };
-    if result == 0 {
-        host::invalid_argument()
-    } else {
+    if set {
         ptr::null()
+    } else {
+        host::invalid_argument()
     }
 }
 
-/// Finds the functions of the current buffer's 'complete' again. 0 when one has no name.
+/// Finds the functions of the current buffer's 'complete' again. 0 when there is no buffer.
 pub fn reovim_set_cpt_callbacks(opt_flags: i32) -> i32 {
-    let Some(mut lb) = crate::value::window::host::curbuf_live_mut() else {
+    let Some(buffer) = crate::value::window::host::curbuf_live() else {
         return 0;
     };
-    clear_buffer_cpt_callbacks(&mut lb);
+    let number = BufferNumber::of(buffer);
+    let owner = CallbackOwner::Buffer(number);
+    option_callbacks::set_complete_entries(owner, None);
     let source_count = get_cpt_sources_count();
     if source_count == 0 {
         return 1;
     }
-    let new_arr = host::xcalloc_callbacks_slice(source_count as usize);
-    lb.write(host::buf_cpt_cbs(), new_arr.as_mut_ptr());
-    lb.write(host::buf_cpt_cb_count(), new_arr.len() as i32);
-    let source_bytes = host::live_curbuf()
-        .read_cstr_bytes(host::buf_cpt())
-        .to_vec();
+    let mut entries = vec![HeldCallback::NONE; source_count as usize];
+    let source_bytes = buffer.read_cstr_bytes(host::buf_cpt()).to_vec();
     let mut pos = 0usize;
     let mut index = 0usize;
     let mut text = [0u8; 512];
@@ -3020,44 +2812,22 @@ pub fn reovim_set_cpt_callbacks(opt_flags: i32) -> i32 {
             crate::text::copy_option_part_bytes(&source_bytes[pos..], b",", &mut text);
         pos += consumed;
         if truncate_cpt_func_at_caret(&mut text, length)
-            && index < new_arr.len()
-            && host::set_callback_func(&text[1..=length], &mut new_arr[index]) != 1
+            && let Some(entry) = entries.get_mut(index)
+            && let Ok(name) = CStr::from_bytes_until_nul(&text[1..=length])
         {
-            new_arr[index] = Callback::None;
+            *entry = HeldCallback::named(name).unwrap_or_default();
         }
         index += 1;
     }
+    let entries: CompleteEntries = entries.into();
     if opt_flags & 2 == 0 {
-        replace_cached_cpt_callbacks(new_arr);
+        option_callbacks::set_complete_entries(CallbackOwner::Global, Some(entries.clone()));
+    }
+    // Code in 'complete' can have wiped the buffer out.
+    if number.is_live() {
+        option_callbacks::set_complete_entries(owner, Some(entries));
     }
     1
-}
-
-/// # Safety
-/// If `callbacks` is non-null, it must point to `count` valid `Callback` entries.
-pub unsafe fn reovim_set_ref_in_cpt_callbacks(
-    callbacks: *mut Callback,
-    count: i32,
-    copy_id: i32,
-) -> bool {
-    if callbacks.is_null() || count <= 0 {
-        return false;
-    }
-    // SAFETY: Caller guarantees `callbacks` points to `count` valid mutable `Callback`s.
-    let slice = unsafe { core::slice::from_raw_parts_mut(callbacks, count as usize) };
-    host::set_ref_in_callbacks(slice, copy_id)
-}
-
-pub fn reovim_set_ref_in_insexpand_funcs(copy_id: i32) -> bool {
-    for callback in host::global_callbacks() {
-        if host::set_ref_in_callback(callback, copy_id) {
-            return true;
-        }
-    }
-    let mut cached = compl_state(|s| core::mem::take(&mut *s.cached_cpt_callbacks.borrow_mut()));
-    let found = host::set_ref_in_callbacks(&mut cached, copy_id);
-    compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = cached);
-    found
 }
 
 fn get_complete_funcname_nonempty(kind: i32) -> bool {
@@ -3079,7 +2849,7 @@ fn get_complete_funcname_nonempty(kind: i32) -> bool {
 #[derive(Clone, Copy)]
 pub enum CompleteWith {
     /// The function of the buffer: 'completefunc', 'omnifunc' or 'thesaurusfunc'.
-    Local(usize),
+    Local(CallbackUse),
     /// The global 'thesaurusfunc'.
     Thesaurus,
     /// The function that an entry of 'complete' names.
@@ -3088,40 +2858,31 @@ pub enum CompleteWith {
 
 impl CompleteWith {
     /// The callback with a reference of its own: the function it calls can change the option.
-    fn callback(self) -> Callback {
-        use crate::value::expression::{buffer_callback, callback_duplicate};
+    fn callback(self) -> HeldCallback {
+        let buffer = CallbackOwner::Buffer(BufferNumber::of(host::live_curbuf()));
         match self {
-            Self::Local(index) => callback_duplicate(buffer_callback(
-                host::live_curbuf(),
-                host::buf_func_cb(index),
-            )),
-            Self::Thesaurus => compl_state(|s| {
-                let global = s.tsrfu_cb.take();
-                let held = callback_duplicate(&global);
-                s.tsrfu_cb.write(global);
-                held
-            }),
-            Self::Entry(index) => host::buf_cpt_callbacks_slice(curbuf().raw())
-                .get(index)
-                .map_or(Callback::None, callback_duplicate),
+            Self::Local(which) => option_callbacks::callback(buffer, which),
+            Self::Thesaurus => {
+                option_callbacks::callback(CallbackOwner::Global, CallbackUse::Thesaurus)
+            }
+            Self::Entry(index) => option_callbacks::complete_entries(buffer)
+                .and_then(|entries| entries.get(index).cloned())
+                .unwrap_or_default(),
         }
     }
 }
 
 fn get_insert_callback(kind: i32) -> CompleteWith {
-    let index = match kind {
-        12 => 0,
-        13 => 1,
-        _ => 2,
-    };
-    if index == 2
-        && host::live_curbuf()
-            .read_cstr_bytes(host::buf_func_str(index))
-            .is_empty()
-    {
-        CompleteWith::Thesaurus
-    } else {
-        CompleteWith::Local(index)
+    match kind {
+        12 => CompleteWith::Local(CallbackUse::Complete),
+        13 => CompleteWith::Local(CallbackUse::Omni),
+        _ if host::live_curbuf()
+            .read_cstr_bytes(host::buf_func_str(2))
+            .is_empty() =>
+        {
+            CompleteWith::Thesaurus
+        }
+        _ => CompleteWith::Local(CallbackUse::Thesaurus),
     }
 }
 
@@ -3979,15 +3740,16 @@ fn setup_cpt_sources() {
 
 fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> Option<CompleteWith> {
     match classify_cpt_callback_kind(bytes) {
-        CptCallbackKind::Omni => Some(CompleteWith::Local(1)),
+        CptCallbackKind::Omni => Some(CompleteWith::Local(CallbackUse::Omni)),
         CptCallbackKind::BufferCallback => {
             let index = index.max(0) as usize;
-            host::buf_cpt_callbacks_slice(curbuf().raw())
+            let buffer = CallbackOwner::Buffer(BufferNumber::of(host::live_curbuf()));
+            option_callbacks::complete_entries(buffer)?
                 .get(index)
-                .is_some_and(|cb| !cb.is_none())
+                .is_some_and(|callback| !callback.is_none())
                 .then_some(CompleteWith::Entry(index))
         }
-        CptCallbackKind::CompleteFunc => Some(CompleteWith::Local(0)),
+        CptCallbackKind::CompleteFunc => Some(CompleteWith::Local(CallbackUse::Complete)),
         CptCallbackKind::None => None,
     }
 }
@@ -6022,9 +5784,9 @@ fn expand_by_function(kind: i32, base: ApiString, callback: Option<CompleteWith>
     let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
     let mut result = Value::unknown();
-    let mut held = callback.callback();
+    let held = callback.callback();
     let call_ok = host::callback_call(&held, &mut arguments, &mut result);
-    host::clear_callback(&mut held);
+    drop(held);
     drop(_lock_guard);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
@@ -6687,9 +6449,9 @@ fn get_userdefined_compl_info(
     let saved_lock = host::ComplGlobals::read().text_lock;
     let lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
-    let mut held = callback.callback();
+    let held = callback.callback();
     let start = host::callback_number(&held, &mut arguments) as i32;
-    host::clear_callback(&mut held);
+    drop(held);
     drop(lock_guard);
     host::set_global_i32(host::GlobalI32::InputMode, mode);
     with_cursor_mut(curwin(), |c| *c = position);
@@ -8324,25 +8086,6 @@ fn build_fuzzy_file_glob_pattern(prefix: &[u8]) -> Vec<u8> {
     pattern
 }
 
-fn clear_cached_cpt_callbacks() {
-    let mut old = compl_state(|s| core::mem::take(&mut *s.cached_cpt_callbacks.borrow_mut()));
-    for cb in &mut old {
-        host::clear_callback(cb);
-    }
-}
-
-fn replace_cached_cpt_callbacks(source: &[Callback]) {
-    if source.is_empty() {
-        return;
-    }
-    clear_cached_cpt_callbacks();
-    let next = source
-        .iter()
-        .map(crate::value::expression::callback_duplicate)
-        .collect();
-    compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = next);
-}
-
 /// `'completeslash'` option mode for filename completion path normalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompleteSlashMode {
@@ -9190,9 +8933,6 @@ mod arena_tests {
         assert!(state.leader.get_mut().data.is_null());
         assert!(state.orig_text.get_mut().data.is_null());
         assert!(state.adjusted_leader.get_mut().data.is_null());
-        assert!(state.cfu_cb.get_mut().is_none());
-        assert!(state.ofu_cb.get_mut().is_none());
-        assert!(state.tsrfu_cb.get_mut().is_none());
         assert!(!state.next_state.get_mut().found_all);
     }
 

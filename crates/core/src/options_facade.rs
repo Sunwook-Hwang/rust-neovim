@@ -173,7 +173,6 @@ pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
 pub use up::reovim_upcall_opt_reovim_makeset as reovim_makeset;
 pub use up::reovim_upcall_opt_reovim_object_as_optval as reovim_object_as_optval;
 pub use up::reovim_upcall_opt_reovim_option_has_scope as reovim_option_has_scope;
-pub use up::reovim_upcall_opt_reovim_option_set_callback_func as reovim_option_set_callback_func;
 pub use up::reovim_upcall_opt_reovim_optval_as_object as reovim_optval_as_object;
 pub use up::reovim_upcall_opt_reovim_optval_free as reovim_optval_free;
 pub use up::reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat;
@@ -223,7 +222,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
     pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
     pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;
-    pub use up::reovim_upcall_opt_or_c_option_set_callback_func as c_option_set_callback_func;
     pub use up::reovim_upcall_opt_or_c_reset_modifiable as c_reset_modifiable;
     pub use up::reovim_upcall_opt_or_c_set_helplang_default as c_set_helplang_default;
     pub use up::reovim_upcall_opt_or_c_set_init_1 as c_set_init_1;

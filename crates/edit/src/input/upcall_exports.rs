@@ -168,9 +168,6 @@ e!(reovim_upcall_l5i_compl_find_line_end, (a: *mut u8) -> *mut u8, ic::reovim_fi
 e!(reovim_upcall_l5i_compl_find_word_start, (a: *mut u8) -> *mut u8, ic::reovim_find_word_start(a));
 e!(reovim_upcall_l5i_compl_find_word_end, (a: *mut u8) -> *mut u8, ic::reovim_find_word_end(a));
 e!(safe reovim_upcall_l5i_compl_set_cpt_callbacks, (flags: N) -> N, ic::reovim_set_cpt_callbacks(flags));
-e!(reovim_upcall_l5i_compl_set_buflocal_cpt, (a: V), icr::set_buflocal_cpt_callbacks(a));
-e!(reovim_upcall_l5i_compl_set_buflocal_cfu, (a: V), icr::set_buflocal_cfu_callback(a));
-e!(reovim_upcall_l5i_compl_set_buflocal_ofu, (a: V), icr::set_buflocal_ofu_callback(a));
 e!(safe reovim_upcall_l5i_compl_status_sol, () -> B, icr::compl_status_sol());
 e!(safe reovim_upcall_l5i_compl_len, () -> N, icr::ins_compl_len());
 e!(safe reovim_upcall_l5i_compl_status_adding, () -> B, icr::compl_status_adding());
@@ -178,14 +175,6 @@ e!(safe reovim_upcall_l5i_compl_interrupted, () -> B, icr::ins_compl_interrupted
 e!(safe reovim_upcall_l5i_compl_ctrl_x_not_default, () -> B, icr::ctrl_x_mode_not_default());
 e!(reovim_upcall_l5i_compl_add_infercase, (a: *mut u8, b: N, c: B, d: *mut u8, e: N, f: B, g: N) -> N, icr::ins_compl_add_infercase(a, b, c, d, e, f, g));
 e!(safe reovim_upcall_l5i_compl_check_keys, (a: N, b: B), icr::ins_compl_check_keys(a, b));
-e!(
-    safe reovim_upcall_l5i_compl_free_stuff,
-    (),
-    ic::tail::reovim_free_insexpand_stuff()
-);
-e!(reovim_upcall_l5i_compl_set_ref_cpt, (a: V, b: N, c: N) -> B, icr::set_ref_in_cpt_callbacks(a.cast(), b, c));
-e!(safe reovim_upcall_l5i_compl_set_ref_funcs, (a: N) -> B, icr::set_ref_in_insexpand_funcs(a));
-e!(reovim_upcall_l5i_compl_clear_cpt, (a: V, b: N), ic::reovim_clear_cpt_callbacks(a.cast(), b));
 e!(safe reovim_upcall_l5i_dig_get_for_char, (a: N) -> *mut u8, idr::get_digraph_for_char(a));
 e!(safe reovim_upcall_l5i_dig_keymap_init, () -> *mut u8, idr::keymap_init());
 e!(safe reovim_upcall_l5i_dig_list, (a: B), idr::listdigraphs(a));

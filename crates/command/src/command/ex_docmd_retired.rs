@@ -158,7 +158,6 @@ pub(super) use crate::ex_cmds_table::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUN
 struct ExDocmdRuntimeState {
     quitmore: Cell<i32>,
     ex_pressedreturn: Cell<bool>,
-    ffu_cb: Cell<Callback>,
     filetype_detect: Cell<i32>,
     filetype_plugin: Cell<i32>,
     filetype_indent: Cell<i32>,
@@ -170,7 +169,6 @@ impl ExDocmdRuntimeState {
         Self {
             quitmore: Cell::new(0),
             ex_pressedreturn: Cell::new(false),
-            ffu_cb: Cell::new(empty_callback()),
             filetype_detect: Cell::new(-1), // kNone
             filetype_plugin: Cell::new(-1), // kNone
             filetype_indent: Cell::new(-1), // kNone
@@ -199,11 +197,6 @@ pub(super) fn ex_pressedreturn() -> bool {
 
 pub(super) fn set_ex_pressedreturn(pressed: bool) {
     EX_DOCMD_STATE.with(|s| s.ex_pressedreturn.set(pressed));
-}
-
-#[inline]
-fn ffu_cb_ptr() -> *mut Callback {
-    EX_DOCMD_STATE.with(|s| s.ffu_cb.as_ptr())
 }
 
 #[inline]
@@ -455,7 +448,6 @@ pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
-use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::options::retired::get_fileformat_name;
 pub(super) use crate::profile_retired::func_line_end;
 pub(super) use crate::profile_retired::func_line_exec;
@@ -475,10 +467,8 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-use crate::value::expression::callback_release;
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;
-use crate::value::expression::evaluator::reovim_set_ref_in_callback as set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
 pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
@@ -1254,7 +1244,6 @@ pub(crate) mod directory_native {
 /// Former `FilenameHost` fields, read directly from the Native globals and callbacks they named.
 pub mod filename_native {
     use super::*;
-    use crate::value::Callback as ValueCallback;
     pub(crate) fn ids() -> *const i32 {
         reovim_filename_ids.as_ptr()
     }
@@ -1289,9 +1278,6 @@ pub mod filename_native {
     pub(crate) fn set_textlock(value: i32) {
         crate::startup::globals_retired::textlock.set_int(0, value);
     }
-    pub(crate) fn find_callback() -> *mut ValueCallback {
-        ffu_cb_ptr().cast()
-    }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         super::grep_internal(cmdidx)
     }
@@ -1314,23 +1300,6 @@ pub mod filename_native {
     ) -> i32 {
         // SAFETY: `modify_fname` runs on the editor main thread with valid output pointers.
         unsafe { modify_fname(src, tilde, used, result, owned, length) }
-    }
-    pub(crate) fn set_callback(option: *mut u8, callback: *mut ValueCallback) -> i32 {
-        // SAFETY: `option_set_callback_func` updates an option callback on the editor thread.
-        unsafe { option_set_callback_func(option, callback) }
-    }
-    pub(crate) fn free_callback(callback: *mut ValueCallback) {
-        // SAFETY: `callback` is a live callback slot on the editor main thread.
-        unsafe { callback_release(&mut *callback) }
-    }
-    pub(crate) fn reference(
-        callback: *mut ValueCallback,
-        copy: i32,
-        ht_stack: *mut c_void,
-        list_stack: *mut c_void,
-    ) -> bool {
-        // SAFETY: `set_ref_in_callback` marks GC references on the editor main thread.
-        unsafe { set_ref_in_callback(callback.cast(), copy, ht_stack.cast(), list_stack.cast()) }
     }
 }
 
@@ -1502,8 +1471,6 @@ use crate::command::filename::reovim_eval_filename;
 use crate::command::filename::reovim_expand_argopt;
 use crate::command::filename::reovim_expand_findfunc;
 use crate::command::filename::reovim_expand_sfile;
-use crate::command::filename::reovim_free_findfunc;
-use crate::command::filename::reovim_ref_findfunc;
 use crate::command::filename::reovim_replace_makeprg;
 use crate::command::filename::reovim_set_findfunc;
 use crate::command::files::reovim_get_pressedreturn;
@@ -1606,8 +1573,7 @@ pub use crate::command::editing::reovim_do_exmode as do_exmode;
 pub use crate::command::filename::{
     reovim_cmdline_variable as find_cmdline_var, reovim_eval_filename as eval_vars,
     reovim_expand_argopt as expand_argopt, reovim_expand_findfunc as expand_findfunc,
-    reovim_expand_sfile as expand_sfile, reovim_free_findfunc as free_findfunc_option,
-    reovim_ref_findfunc as set_ref_in_findfunc,
+    reovim_expand_sfile as expand_sfile,
 };
 pub use crate::command::files::{
     reovim_get_pressedreturn as get_pressedreturn, reovim_set_pressedreturn as set_pressedreturn,

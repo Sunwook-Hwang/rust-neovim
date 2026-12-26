@@ -1,7 +1,9 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_marks::BufferMark;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWinInfo, LiveWindow, LiveWindowMut, buf, win,
 };
@@ -636,40 +638,26 @@ pub fn f_bufwinid(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
 pub fn f_bufwinnr(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     buf_win_common(args, result, true);
 }
-fn prompt_callback(
-    args: EvalArgs<'_>,
-    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, c_void>,
-) {
+fn prompt_callback(args: EvalArgs<'_>, which: CallbackUse) {
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
     };
-    // SAFETY: `arg0`/`arg1` are live builtin arguments on the editor main thread; `offset` is a typed `Callback` field in `buf_T`.
-    unsafe {
-        if retired::check_secure() {
-            return;
-        }
-        let Some(mut live_buf) =
-            retired::native_get_buf(arg0, false).and_then(|b| LiveBufferMut::from_raw(b.as_ptr()))
-        else {
-            return;
-        };
-        let Some(callback) =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&*arg1.as_ptr())
-        else {
-            return;
-        };
-        let mut old = live_buf.replace(
-            reovim_base::typed_refs::FieldOffset::new(offset.offset()),
-            callback,
-        );
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut old);
+    if retired::check_secure() {
+        return;
+    }
+    let Some(buffer) = retired::native_get_buf(arg0, false) else {
+        return;
+    };
+    let buffer = BufferNumber::of(buffer);
+    if let Some(callback) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(arg1.value()) {
+        option_callbacks::set(CallbackOwner::Buffer(buffer), which, callback.into());
     }
 }
 pub fn f_prompt_setcallback(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
-    prompt_callback(args, buf::PROMPT_CALLBACK);
+    prompt_callback(args, CallbackUse::Prompt);
 }
 pub fn f_prompt_setinterrupt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
-    prompt_callback(args, buf::PROMPT_INTERRUPT);
+    prompt_callback(args, CallbackUse::PromptInterrupt);
 }
 fn concatenate_bytes(left: &[u8], right: &[u8]) -> *mut u8 {
     let mut combined = Vec::with_capacity(left.len() + right.len());
