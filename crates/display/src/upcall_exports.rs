@@ -161,7 +161,7 @@ e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -
     let win = reovim_base::typed_refs::LiveWindow::from_raw(w).expect("non-null window");
     if *previous != lnum {
         crate::decoration::decor_redraw_reset(win);
-        crate::decoration::reovim_decor_providers_invoke_spell(w, lnum - 1, col, lnum - 1, -1);
+        crate::decoration::providers_invoke_spell(win, lnum - 1, col, lnum - 1, -1);
         crate::decoration::decor_redraw_line(win, lnum - 1);
         *previous = lnum;
     }

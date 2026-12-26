@@ -304,8 +304,7 @@ extern "C" fn run_state_change(_argv: *mut *mut c_void) {
     if let Some(buffer) = BufferNumber::from(buf_handle.unwrap_or(0)).get()
         && !buffer.read(buf::TERMINAL).is_null()
     {
-        // SAFETY: `buffer` is a live buffer on the main thread.
-        unsafe { redraw_buf_line_later(buffer.as_ptr(), buffer.line_count(), false) };
+        redraw_buf_line_later(buffer, buffer.line_count(), false);
     }
 }
 pub(crate) fn reovim_terminal_set_state(term: Terminal, suspended: bool) {

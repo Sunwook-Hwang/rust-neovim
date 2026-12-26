@@ -155,7 +155,7 @@ const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs;
 const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
-c!(reovim_upcall_l6u_sign_describe_text, (*mut u8, *mut u32));
+r!(reovim_upcall_l6u_sign_describe_text, (&mut [u8], &[u32; 2]) -> usize);
 r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
 c!(reovim_upcall_l6u_sign_free_all, ());
 

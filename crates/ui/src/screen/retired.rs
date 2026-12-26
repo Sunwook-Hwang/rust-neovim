@@ -8,11 +8,11 @@
 use super::{
     FoldInfo, Screen, SharedByLines, reovim_comp_col, reovim_compute_foldcolumn,
     reovim_conceal_check_cursor_line, reovim_redraw_all_later, reovim_redraw_buf_later,
-    reovim_redraw_buf_line_later, reovim_redraw_buf_range_later, reovim_redraw_buf_status_later,
-    reovim_redraw_curbuf_later, reovim_redraw_custom_title_later, reovim_redraw_later,
-    reovim_redraw_statuslines, reovim_redraw_win_range_later, reovim_redraw_winline,
-    reovim_set_must_redraw, reovim_status_redraw_all, reovim_status_redraw_buf,
-    reovim_win_redraw_last_status, reovim_win_update_cursorline,
+    reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
+    reovim_redraw_custom_title_later, reovim_redraw_later, reovim_redraw_statuslines,
+    reovim_redraw_win_range_later, reovim_redraw_winline, reovim_set_must_redraw,
+    reovim_status_redraw_all, reovim_status_redraw_buf, reovim_win_redraw_last_status,
+    reovim_win_update_cursorline,
 };
 use crate::decoration::{VirtChunk, VirtText};
 use crate::startup::globals_retired as globals;
@@ -181,8 +181,11 @@ entry!(@emit redraw_buf_later, (buf: *mut c_void, kind: i32), {
         reovim_redraw_buf_later(b, kind);
     }
 });
-entry!(redraw_buf_line_later => reovim_redraw_buf_line_later,
-    (buf: *mut c_void, line: i32, force: bool));
+entry!(@emit redraw_buf_line_later, (buf: Option<reovim_state::typed_refs::LiveBuffer<'_>>, line: i32, force: bool), {
+    if let Some(buf) = buf {
+        super::redraw_buf_line_later(buf, line, force);
+    }
+});
 entry!(@emit redraw_win_range_later, (wp: *mut c_void, first: i32, last: i32), {
     if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
         reovim_redraw_win_range_later(win, first, last);

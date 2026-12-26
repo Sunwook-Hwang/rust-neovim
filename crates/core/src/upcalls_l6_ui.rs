@@ -170,7 +170,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
     pub fn reovim_upcall_l6u_syn_stack_free_all(block: *mut c_void);
-    pub fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32);
     pub safe fn reovim_upcall_l6u_sign_free_all();
     pub safe fn reovim_upcall_l6u_menu_show_popupmenu(
         state: i32,
@@ -200,6 +199,7 @@ unsafe extern "Rust" {
         xp: &reovim_base::expand::Expand,
         idx: i32,
     ) -> *mut u8;
+    pub safe fn reovim_upcall_l6u_sign_describe_text(buffer: &mut [u8], text: &[u32; 2]) -> usize;
     pub safe fn reovim_upcall_l6u_sign_get_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
@@ -233,6 +233,11 @@ mod ui_client_test_stubs {
         _: i32,
     ) -> *mut u8 {
         core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_sign_describe_text(_: &mut [u8], _: &[u32; 2]) -> usize {
+        0
     }
 
     #[unsafe(no_mangle)]
@@ -344,7 +349,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_syn_present(V) -> B;
         reovim_upcall_l6u_syn_maybe_enable();
         reovim_upcall_l6u_syn_stack_free_all(V);
-        reovim_upcall_l6u_sign_describe_text(*mut u8, *mut u32);
         reovim_upcall_l6u_sign_free_all();
         reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
         reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;

@@ -247,13 +247,8 @@ pub fn reovim_redraw_win_range_later(window: WindowRef, start: i32, end: i32) {
 pub fn reovim_redraw_winline(window: WindowRef, line: i32) {
     schedule_range(window, line, line);
 }
-/// # Safety
-/// Buffer and host point to native editor storage.
-pub unsafe extern "C" fn reovim_redraw_buf_line_later(buffer: *mut c_void, line: i32, force: bool) {
-    // SAFETY: Caller supplies a live `buf_T` pointer on the main editor thread.
-    let Some(live_buf) = (unsafe { LiveBuffer::from_raw(buffer) }) else {
-        return;
-    };
+/// Schedules a redraw of `line` in every window showing `live_buf`; with `force` also below its end.
+pub(crate) fn redraw_buf_line_later(live_buf: LiveBuffer<'_>, line: i32, force: bool) {
     let lines = live_buf.line_count();
     let mut win_cur = host::firstwin_live_mut();
     while let Some(mut w) = win_cur {
@@ -1505,7 +1500,7 @@ pub fn reovim_update_screen() -> i32 {
             }
         }
         crate::compositor::reovim_ui_comp_set_screen_valid(true);
-        crate::decoration::reovim_decor_providers_start();
+        crate::decoration::providers_start();
         if crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut()) {
             reovim_base::editor_globals::set_redraw_cmdline(true);
             reovim_base::editor_globals::set_redraw_tabline(true);
@@ -1567,7 +1562,7 @@ pub fn reovim_update_screen() -> i32 {
                     live_buf.write(buf::MOD_TICK_SYN, *DISPLAY_TICK);
                 }
                 if live_buf.read(buf::MOD_TICK_DECOR) < *DISPLAY_TICK {
-                    crate::decoration::reovim_decor_providers_invoke_buf(buf_ptr);
+                    crate::decoration::providers_invoke_buf(live_buf.as_ref());
                     live_buf.write(buf::MOD_TICK_DECOR, *DISPLAY_TICK);
                 }
             }
@@ -1646,7 +1641,7 @@ pub fn reovim_update_screen() -> i32 {
             retired::intro_message(false);
         }
         crate::message::reovim_repeat_message();
-        crate::decoration::reovim_decor_providers_invoke_end();
+        crate::decoration::providers_invoke_end();
         if !crate::ui::reovim_ui_has(0) {
             reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         }
@@ -2731,11 +2726,7 @@ fn restart_statuscolumn(win: &mut LiveWindowMut<'_>, state: &mut UpdateRows) {
     let valid = win.read(win::VALID) & !reovim_base::typed_refs::w_valid::VALID_WCOL;
     win.write(win::VALID, valid);
     crate::decoration::decor_redraw_reset(win.as_ref());
-    let win_ptr = win.as_ptr();
-    // SAFETY: `win_ptr` is a live window on the main editor thread.
-    unsafe {
-        crate::decoration::reovim_decor_providers_invoke_win(win_ptr);
-    }
+    crate::decoration::providers_invoke_win(win.as_ref());
 }
 /// RS-164: window-constant decoration facts for one `win_update`, so each drawn row skips
 /// the virt_lines, sign and conceal_lines queries the buffer has no marks for. A kind that
@@ -3324,7 +3315,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         crate::syntax::reovim_syn_set_timeout(&mut timeout);
         clear_window_extmarks();
         crate::decoration::decor_redraw_reset(win.as_ref());
-        crate::decoration::reovim_decor_providers_invoke_win(win_ptr);
+        crate::decoration::providers_invoke_win(win.as_ref());
         let _render_plan_guard = RenderPlan::begin(win.as_ref(), buf_ref);
         let terminal = buf_ref.read(buf::TERMINAL);
         if !terminal.is_null() && retired::terminal_suspended(terminal) {
@@ -3516,7 +3507,6 @@ impl Screen {
 }
 
 pub(crate) use reovim_default_grid_alloc as default_grid_alloc;
-pub(crate) use reovim_redraw_buf_line_later as redraw_buf_line_later;
 pub(crate) use reovim_redraw_statuslines as redraw_statuslines;
 pub(crate) use reovim_screenclear as screenclear;
 pub(crate) use reovim_setcursor as setcursor;

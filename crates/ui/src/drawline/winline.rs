@@ -891,16 +891,15 @@ pub(super) fn reovim_winline_highlights(
             out.area = true;
         }
         let mut sign_attr = 0;
-        let buffer = live_win.read(win_fields::BUFFER);
         if plan.signs {
-            crate::decoration::reovim_decor_redraw_signs(
-                w,
-                buffer,
+            crate::decoration::decor_redraw_signs(
+                live_win,
+                live_win.buffer().expect("a window has a buffer"),
                 n - 1,
-                line.sign_attributes.as_mut_ptr(),
-                &mut sign_attr,
-                &mut line.sign_cursorline_attribute,
-                &mut line.sign_number_attribute,
+                &mut line.sign_attributes,
+                Some(&mut sign_attr),
+                Some(&mut line.sign_cursorline_attribute),
+                Some(&mut line.sign_number_attribute),
             );
         }
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());

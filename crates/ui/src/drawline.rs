@@ -823,21 +823,19 @@ fn number_attribute(win: LiveWindow<'_>, line: &mut LineVars) -> i32 {
     let mut attr = line.sign_number_attribute;
     if line.virtual_line_count - line.filler_todo < line.virtual_below {
         if line.previous_number_attribute == -1 {
-            // SAFETY: `win` and its buffer are live on the main editor thread.
-            unsafe {
-                crate::decoration::reovim_decor_redraw_signs(
-                    win.as_ptr(),
-                    win.read(win::BUFFER).cast(),
+            if let Some(buffer) = win.buffer() {
+                crate::decoration::decor_redraw_signs(
+                    win,
+                    buffer,
                     line.line - 2,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    &mut line.previous_number_attribute,
+                    &mut [],
+                    None,
+                    None,
+                    Some(&mut line.previous_number_attribute),
                 );
-                if line.previous_number_attribute > 0 {
-                    line.previous_number_attribute =
-                        group_attribute(line.previous_number_attribute);
-                }
+            }
+            if line.previous_number_attribute > 0 {
+                line.previous_number_attribute = group_attribute(line.previous_number_attribute);
             }
         }
         attr = line.previous_number_attribute;
@@ -982,7 +980,6 @@ fn invoke_range_end_coords(
     }
 }
 pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, offset: i32) -> i32 {
-    let win_ptr = win.as_ptr();
     let offset = offset.max(1);
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
@@ -1006,13 +1003,7 @@ pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, of
             i32::MAX
         };
         let (end_row, end_col) = invoke_range_end_coords(line, begin, offset, length, end);
-        crate::decoration::reovim_decor_providers_invoke_range(
-            win_ptr,
-            line - 1,
-            begin,
-            end_row,
-            end_col,
-        );
+        crate::decoration::providers_invoke_range(win.as_live(), line - 1, begin, end_row, end_col);
         crate::cursor::viewport::validate_vcol(win.as_live());
         end
     }
@@ -1024,13 +1015,12 @@ pub(crate) fn reovim_decor_providers_setup(
     column: i32,
     win: WindowRef,
 ) -> i32 {
-    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     let (live_win, off1, off2) = unsafe {
         let live_win = win.as_live();
         let off1 = column_offset(live_win);
         let off2 = column_offset2(live_win);
-        crate::decoration::reovim_decor_providers_invoke_line(win_ptr, line - 1);
+        crate::decoration::providers_invoke_line(live_win, line - 1);
         (live_win, off1, off2)
     };
     crate::cursor::viewport::validate_vcol(live_win);

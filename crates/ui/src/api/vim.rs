@@ -2052,7 +2052,6 @@ fn eval_statusline(
         let Some(buf_live) = win_live.read_linked::<BufferTag>(win::BUFFER) else {
             return helpers::empty_dict();
         };
-        let buf = buf_live.as_ptr();
         let mut line = 0;
         if opts.present & vim_hf::statusline_bits()[1] != 0 {
             line = opts.use_statuscol_lnum as i32;
@@ -2073,14 +2072,14 @@ fn eval_statusline(
         let mut column = crate::statusline::StatusColumn::default();
         if line != 0 {
             let (mut line_id, mut cursor_id, mut number_id) = (0, 0, 0);
-            crate::decoration::reovim_decor_redraw_signs(
-                win,
-                buf,
+            crate::decoration::decor_redraw_signs(
+                win_live,
+                buf_live,
                 line - 1,
-                column.signs.as_mut_ptr(),
-                &mut line_id,
-                &mut cursor_id,
-                &mut number_id,
+                &mut column.signs,
+                Some(&mut line_id),
+                Some(&mut cursor_id),
+                Some(&mut number_id),
             );
             column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
             let mut fold = crate::screen::FoldInfo::default();

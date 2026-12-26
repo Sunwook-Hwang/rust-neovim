@@ -264,14 +264,10 @@ pub unsafe fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut crate:
     unsafe { crate::signs::retired::get_buffer_signs(buf) }
 }
 
-/// # Safety
-/// Describes sign text cells from `text` into `buf`.
+/// Writes the bytes of the sign text cells `text` into `buffer`, with a NUL behind them.
 #[unsafe(export_name = "reovim_upcall_l6u_sign_describe_text")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32) {
-    // SAFETY: caller guarantees `buf` and `text` are valid pointers.
-    unsafe {
-        let _ = crate::signs::abi::reovim_sign_describe_sign_text(buf, text);
-    }
+pub fn reovim_upcall_l6u_sign_describe_text(buffer: &mut [u8], text: &[u32; 2]) -> usize {
+    crate::signs::describe_sign_text_into(buffer, text)
 }
 
 /// Returns the `idx`-th defined sign name for command-line completion.
