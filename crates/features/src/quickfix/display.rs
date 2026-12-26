@@ -269,7 +269,8 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
         }
         let l = (*s).current_list_ptr();
         let (first, last) = resolve_list_range(plus, first, last, (*l).index, (*l).count);
-        crate::value::window::eval_retired::reovim_window_shorten_names();
+        // The names of all buffers, but not those that are already short.
+        crate::fileio::retired::c_shorten_fnames(0);
         let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
         let highlights = [file_hl, sep_hl, line_hl];
         for (i, name) in [c"qfFileName", c"qfSeparator", c"qfLineNr"]
