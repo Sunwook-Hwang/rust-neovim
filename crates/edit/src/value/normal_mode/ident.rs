@@ -601,7 +601,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             }
             let n = command.len();
             command.push(0);
-            crate::input::reovim_init_history();
+            crate::input::history::init();
             let pattern = core::ffi::CStr::from_bytes_until_nul(&command).unwrap_or_default();
             crate::search::patterns::history(pattern, n);
             normal_search(

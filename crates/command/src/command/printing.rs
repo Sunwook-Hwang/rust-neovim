@@ -877,7 +877,7 @@ pub(crate) fn reovim_sub_join_lines(
                     i32::from(crate::options::magic_isset()),
                 );
             }
-            super::ex_cmds_retired::add_to_history(id(13), pat, len, true, 0);
+            crate::search::patterns::history(pattern, len);
         }
     }
 }

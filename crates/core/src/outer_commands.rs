@@ -21,7 +21,7 @@ static HANDLERS: OuterHandlers = OuterHandlers {
     doautoall: reovim_events::autocmd::context::reovim_autocmd_all_buffers,
     emenu: |command| menu::execution::ex_emenu(command),
     finish: runtime::commands::reovim_ex_finish,
-    history: |command| input::reovim_ex_history(command),
+    history: |command| input::history::reovim_ex_history(command),
     intro: |_| version::ex_intro(),
     jumps: |_| reovim_edit::value::marks::reovim_ex_jumps(),
     loadkeymap: |command| digraph::reovim_ex_loadkeymap(command),

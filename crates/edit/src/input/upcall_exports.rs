@@ -132,12 +132,10 @@ e!(
 e!(safe reovim_upcall_l5i_cb_end_batch, (), icb::end_batch_changes());
 e!(safe reovim_upcall_l5i_cb_save, () -> N, icb::reovim_clipboard_save());
 e!(safe reovim_upcall_l5i_cb_restore, (a: N), icb::reovim_clipboard_restore(a));
-e!(reovim_upcall_l5i_h_add, (a: N, b: U, c: usize, d: B, e: N), inp::reovim_add_to_history(a, b, c, d, e));
-e!(safe reovim_upcall_l5i_h_len, () -> N, inp::reovim_history_length());
-e!(safe reovim_upcall_l5i_h_idx_ptr, (a: N) -> *mut N, inp::reovim_history_index_pointer(a));
-e!(safe reovim_upcall_l5i_h_table, (a: N) -> V, inp::reovim_history_table(a).cast());
-e!(safe reovim_upcall_l5i_h_init, (), super::init_history());
-e!(safe reovim_upcall_l5i_h_char2type, (a: N) -> N, inp::reovim_hist_char2type(a));
+e!(safe reovim_upcall_l5i_h_len, () -> N, inp::history::length() as N);
+e!(safe reovim_upcall_l5i_h_newest, (a: N) -> N, inp::history::newest_index(a));
+e!(safe reovim_upcall_l5i_h_init, (), inp::history::init());
+e!(safe reovim_upcall_l5i_h_char2type, (a: N) -> N, inp::history::kind_of_character(a));
 e!(reovim_upcall_l5i_os_input_ready, (a: V) -> B, ios::reovim_os_input_ready(a));
 e!(
     safe reovim_upcall_l5i_os_veryfast_breakcheck,

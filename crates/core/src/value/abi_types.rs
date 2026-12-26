@@ -610,16 +610,6 @@ pub const BUFFER_CHARTAB: usize = reovim_base::typed_refs::buf::CHARTAB.offset()
 pub const W_VALID_CURSOR: usize = reovim_base::typed_refs::win::VALID_CURSOR.offset();
 pub const W_BOTFILL: usize = reovim_base::typed_refs::win::BOTFILL.offset();
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HistoryEntry {
-    pub number: i32,
-    pub string: *mut u8,
-    pub length: usize,
-    pub timestamp: u64,
-    pub additional: *mut c_void,
-}
-
 pub use reovim_base::yank_register::YankRegister;
 
 /// The part of one line that an operator works on: columns of a block, or the text between two

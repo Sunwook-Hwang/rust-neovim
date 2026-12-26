@@ -208,18 +208,16 @@ pub(super) mod host_fns {
     host_forward!(cmdline_special_register(reg: i32, output: *mut *mut u8, allocated: *mut bool, error: bool) -> bool => crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec);
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore as cmdwin_restore_batch;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_cb_save as cmdwin_save_batch;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr as cmdline_history_index;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_add as cmdline_history_add;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type as cmdline_history_type;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_init as cmdline_history_initialize;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_len as cmdline_history_length;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_line as cmdline_history_line;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_newest as cmdline_history_newest;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as cmdline_paste_breakcheck;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste as cmdline_register_paste;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr as cmdline_expression_register;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line as cmdline_expression_line;
-    pub fn cmdline_history_entries(hist_type: i32) -> *mut c_void {
-        crate::upcalls_l5_input::reovim_upcall_l5i_h_table(hist_type).cast()
-    }
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type as cmdline_history_type;
-    pub use crate::upcalls_l5_input::reovim_upcall_l5i_h_init as cmdline_history_initialize;
-    host_forward!(cmdline_history_add(hist_type: i32, text: *const u8, len: usize, mapping: bool, sep: i32) => crate::upcalls_l5_input::reovim_upcall_l5i_h_add);
 
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;

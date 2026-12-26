@@ -20,7 +20,6 @@ pub(crate) use reovim_state::{
 pub mod foundations {
     pub use reovim_state::foundations::*;
 
-    pub mod cmdhist_retired;
     pub mod state_retired;
 }
 

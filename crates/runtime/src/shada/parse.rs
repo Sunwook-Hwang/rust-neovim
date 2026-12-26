@@ -11,6 +11,8 @@ use crate::{
     value::decode::{decode_bytes, msgpack::unpack_typval},
 };
 use core::mem::size_of;
+use reovim_edit::input::history::UnknownFields;
+use std::{ffi::CString, rc::Rc};
 
 #[derive(Default)]
 struct AdditionalBuf {
@@ -109,10 +111,6 @@ fn dup_parts(parts: &[&[u8]]) -> *mut u8 {
 }
 pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
     dup_parts(&[bytes, b"\0"])
-}
-/// A history line as the editor keeps it: the text, its NUL and the separator behind that.
-pub(super) fn dupz_with_sep(bytes: &[u8], sep: u8) -> *mut u8 {
-    dup_parts(&[bytes, &[0, sep]])
 }
 fn dup_api_string(bytes: &[u8]) -> ApiString {
     ApiString {
@@ -256,6 +254,16 @@ impl<'a> Reader<'a> {
 
     fn remaining(&self) -> usize {
         self.bytes.len()
+    }
+
+    fn take_unknown(&mut self) -> Option<Rc<UnknownFields>> {
+        let AdditionalBuf { count, bytes } = core::mem::take(&mut self.extra);
+        (count != 0).then(|| {
+            Rc::new(UnknownFields {
+                count,
+                bytes: bytes.into(),
+            })
+        })
     }
 
     fn take_extra(&mut self) -> Native {
@@ -617,9 +625,9 @@ impl<'a> Reader<'a> {
                 };
                 *h = History {
                     kind,
-                    text: ptr::null_mut(),
-                    bytes: s.into(),
+                    text: CString::new(s).unwrap_or_default().into(),
                     separator,
+                    unknown: None,
                 };
                 return Ok(n as usize - 2 - usize::from(search));
             }
@@ -798,7 +806,10 @@ pub(super) fn reovim_shada_read_next_item(
         out.data = EntryData::default_for_kind(kind as i32);
         let success = reader.body(out, pos);
         if success {
-            out.extra = reader.take_extra();
+            match &mut out.data {
+                EntryData::History(line) => line.unknown = reader.take_unknown(),
+                _ => out.extra = reader.take_extra(),
+            }
             return Status::Success;
         }
         *out = Entry::empty();

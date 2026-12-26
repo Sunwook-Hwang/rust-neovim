@@ -369,7 +369,11 @@ fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
                 out.write_raw(extra_bytes);
             }
             EntryData::History(h) => {
-                pack_history_payload(out, h.kind, &h.bytes, h.separator, extra_count, extra_bytes);
+                let (count, unknown) = h
+                    .unknown
+                    .as_ref()
+                    .map_or((0, &[][..]), |fields| (fields.count, &fields.bytes));
+                pack_history_payload(out, h.kind, h.text.to_bytes(), h.separator, count, unknown);
             }
             EntryData::Register(r) => {
                 pack_register_payload(

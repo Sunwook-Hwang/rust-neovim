@@ -67,10 +67,8 @@ c!(reovim_upcall_l5i_cb_start_batch, ());
 c!(reovim_upcall_l5i_cb_end_batch, ());
 c!(reovim_upcall_l5i_cb_save, () -> N);
 c!(reovim_upcall_l5i_cb_restore, (N));
-c!(reovim_upcall_l5i_h_add, (N, U, usize, B, N));
 c!(reovim_upcall_l5i_h_len, () -> N);
-c!(reovim_upcall_l5i_h_idx_ptr, (N) -> *mut N);
-c!(reovim_upcall_l5i_h_table, (N) -> V);
+c!(reovim_upcall_l5i_h_newest, (N) -> N);
 c!(reovim_upcall_l5i_h_init, ());
 c!(reovim_upcall_l5i_h_char2type, (N) -> N);
 c!(reovim_upcall_l5i_os_input_ready, (V) -> B);
@@ -182,5 +180,7 @@ mod b6 {
     c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
+    c!(reovim_upcall_l5i_h_add, rust (N, &[u8], B, u8) -> ());
+    c!(reovim_upcall_l5i_h_line, rust (N, N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>);
 }
 c!(reovim_upcall_l5i_buf_insert_typeahead, rust (&[u8], i32, usize, bool, bool) -> bool);

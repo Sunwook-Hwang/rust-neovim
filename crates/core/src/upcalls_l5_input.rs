@@ -63,10 +63,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_cb_end_batch();
     pub safe fn reovim_upcall_l5i_cb_save() -> N;
     pub safe fn reovim_upcall_l5i_cb_restore(a: N);
-    pub fn reovim_upcall_l5i_h_add(a: N, b: U, c: usize, d: B, e: N);
     pub safe fn reovim_upcall_l5i_h_len() -> N;
-    pub safe fn reovim_upcall_l5i_h_idx_ptr(a: N) -> *mut N;
-    pub safe fn reovim_upcall_l5i_h_table(a: N) -> V;
+    pub safe fn reovim_upcall_l5i_h_newest(a: N) -> N;
     pub safe fn reovim_upcall_l5i_h_init();
     pub safe fn reovim_upcall_l5i_h_char2type(a: N) -> N;
     pub fn reovim_upcall_l5i_os_input_ready(a: V) -> B;
@@ -227,6 +225,13 @@ unsafe extern "Rust" {
         fuzzy: Option<&core::ffi::CStr>,
         matches: &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames>;
+    /// Adds a line to history `kind`: `in_mapping`, `separator`.
+    pub safe fn reovim_upcall_l5i_h_add(kind: N, text: &[u8], in_mapping: B, separator: u8);
+    /// The line at an index of a history and the character that started the search.
+    pub safe fn reovim_upcall_l5i_h_line(
+        kind: N,
+        index: N,
+    ) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>;
     pub safe fn reovim_upcall_l5i_h_get_history_arg(
         a: &reovim_base::expand::Expand,
         b: N,
@@ -242,6 +247,14 @@ mod link_test_stubs {
         _: Option<&core::ffi::CStr>,
         _: &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_h_add(_: N, _: &[u8], _: B, _: u8) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_h_line(_: N, _: N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)> {
         None
     }
 
@@ -303,12 +316,10 @@ mod link_test_stubs {
         reovim_upcall_l5i_edit_cursor_up_inner(V, N, B);
         reovim_upcall_l5i_edit_get_literal(B) -> N;
         reovim_upcall_l5i_edit_has_event(N) -> B;
-        reovim_upcall_l5i_h_add(N, U, usize, B, N);
         reovim_upcall_l5i_h_char2type(N) -> N;
-        reovim_upcall_l5i_h_idx_ptr(N) -> *mut N;
+        reovim_upcall_l5i_h_newest(N) -> N;
         reovim_upcall_l5i_h_init();
         reovim_upcall_l5i_h_len() -> N;
-        reovim_upcall_l5i_h_table(N) -> V;
         reovim_upcall_l5i_map_add(*mut u8, *mut u8, N, B);
         reovim_upcall_l5i_map_check_abbr(N, *mut u8, N, N) -> B;
         reovim_upcall_l5i_map_clear_mode(V, N, B, B);

@@ -3759,15 +3759,6 @@ safe_export!(reovim_cmdline_paste, (register:i32,literally:bool,remove_carriage_
     true
 });
 
-fn command_history_entry(kind: i32, index: i32) -> *mut c_void {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        crate::options::host::cmdline_history_entries(kind)
-            .cast::<u8>()
-            .add(index as usize * *crate::options::host::cmdline_history_layout())
-            .cast()
-    }
-}
 fn command_prefix_equal(left: &[u8], right: &[u8], length: usize) -> bool {
     let n_left = left.len().min(length);
     let n_right = right.len().min(length);
@@ -3809,19 +3800,17 @@ safe_export!(reovim_command_line_next_histidx, (state:*mut c_void,next_match:boo
     loop {
         let kind=state_load::<i32>(state,15);
         let length=crate::options::host::cmdline_history_length();
-        let latest = *crate::options::host::cmdline_history_index(kind);
+        let latest = crate::options::host::cmdline_history_newest(kind);
         let current=state_field::<i32>(state,13);
         let (next, stop) = advance_history_index(*current, latest, length, state_load(state,14), next_match);
         *current = next;
         if stop { break; }
-        let entry=command_history_entry(kind,*current);
-        let text=load::<*mut u8>(entry,*crate::options::host::cmdline_history_layout().add(1));
-        if text.is_null() { *current=state_load(state,14);break; }
+        let Some((text,_))=crate::options::host::cmdline_history_line(kind,*current) else { *current=state_load(state,14);break; };
         let key=state_load::<i32>(state,3);
         if (key!= *crate::options::host::cmdline_history_keys() && key!= *crate::options::host::cmdline_history_keys().add(1))
             || *current==state_load::<i32>(state,14)
             || command_prefix_equal(
-                bytes(text),
+                text.to_bytes(),
                 bytes(state_load::<*const u8>(state, 16)),
                 state_load::<i32>(state, 17) as usize,
             ) { break; }
@@ -3866,18 +3855,17 @@ safe_export!(reovim_command_line_browse_history, (line:&CommandLine,state:*mut c
     line.clear_text();
     state_expansion(state).context.set(expand::NOTHING);
     let old=state_load::<*mut u8>(state,16);
-    let (text,length)=if index==crate::options::host::cmdline_history_length() { (old,state_load::<i32>(state,17)) }
-        else { let entry=command_history_entry(kind,index);(load::<*mut u8>(entry,*crate::options::host::cmdline_history_layout().add(1)),load::<usize>(entry,*crate::options::host::cmdline_history_layout().add(2)) as i32) };
+    let from_history=if index==crate::options::host::cmdline_history_length() { None } else { crate::options::host::cmdline_history_line(kind,index) };
+    let (text,separator)=from_history.as_ref().map_or((bytes(old),None),|(text,separator)| (text.to_bytes(),Some(*separator)));
     let first=state_load::<i32>(state,2);
-    if kind==1 && text!=old && *text.add(length as usize+1) as i32!=first {
-        let separator = *text.add(length as usize+1);
-        let rewritten = rewrite_search_history_delimiters(bytes(text), separator, first as u8);
+    if let Some(separator)=separator.filter(|&separator| kind==1 && i32::from(separator)!=first) {
+        let rewritten = rewrite_search_history_delimiters(text, separator, first as u8);
         let final_length = rewritten.len() - 1;
         line.set_text(&rewritten[..final_length]);
         line.position.set(final_length as i32);
     } else {
-        line.set_text(bytes(text));
-        line.position.set(length);
+        line.set_text(text);
+        line.position.set(text.len() as i32);
     }
     redraw_command_line(line);
     2
@@ -5757,7 +5745,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
         if line.is_active() {
             let history=state_load::<i32>(state,15);let length=line.length.get();
             if history!=constants[0] && length!=0 && first!=0 && (state_load::<bool>(state,4) || history==constants[1]) {
-                crate::options::host::cmdline_history_add(history,line.text_ptr(),length as usize,true,if history==constants[1] { first } else { 0 });
+                crate::options::host::cmdline_history_add(history,&line.text()[..length as usize],true,if history==constants[1] { first as u8 } else { 0 });
                 if first==b':' as i32 { let text=line.text()[..length as usize].split(|&byte| byte==0).next().and_then(|text| CString::new(text).ok());reovim_base::editor_globals::NEW_LAST_CMDLINE.replace(text); }
             }
             if state_load::<bool>(state,18) { reovim_abandon_cmdline(&line); }
@@ -5862,14 +5850,13 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
     }
     crate::options::host::cmdline_history_initialize();
     if crate::options::host::cmdline_history_length()>0 && history!= *crate::options::host::cmdline_enter_constants() {
-        let mut index = *crate::options::host::cmdline_history_index(history);
+        let newest = crate::options::host::cmdline_history_newest(history);let mut index = newest;
         if index>=0 {
             let mut line=0;
             loop {
                 index+=1;if index==crate::options::host::cmdline_history_length() { index=0; }
-                let text=load::<*mut u8>(command_history_entry(history,index),*crate::options::host::cmdline_history_layout().add(1));
-                if !text.is_null() { crate::options::host::cmdwin_append_line(line,text,0,false);line+=1; }
-                if index== *crate::options::host::cmdline_history_index(history) { break; }
+                if let Some((text,_))=crate::options::host::cmdline_history_line(history,index) { crate::options::host::cmdwin_append_line(line,text.as_ptr().cast_mut().cast(),0,false);line+=1; }
+                if index==newest { break; }
             }
         }
     }

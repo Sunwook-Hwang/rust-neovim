@@ -81,7 +81,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
         let io_buf = core::slice::from_raw_parts_mut(
-            crate::input::input_hf::io_buffer(),
+            crate::startup::globals_retired::IObuff.get().cast(),
             crate::input::IO_CAPACITY,
         );
         let tmpl = if format.is_null() {
@@ -95,7 +95,8 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
             core::ffi::CStr::from_ptr(question.cast()).to_bytes()
         };
         let _ = format_single_str_template_into(io_buf, tmpl, q);
-        let prompt = allocation::reovim_xstrdup(crate::input::input_hf::io_buffer());
+        let prompt =
+            allocation::reovim_xstrdup(crate::startup::globals_retired::IObuff.get().cast());
         let mut answer = 32;
         while !matches!(answer, 121 | 110) {
             answer = reovim_prompt_for_input(prompt, HLF_R, true, ptr::null_mut());

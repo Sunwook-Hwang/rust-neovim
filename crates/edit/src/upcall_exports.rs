@@ -1,5 +1,5 @@
 //! B6 link-time downcall shims for the last L1-L4 -> L5 refs (`normal_mode`, `marks`,
-//! `foundations::{state_retired,cmdhist_retired}`, `input::tui`). Declared in `reovim_state::upcalls_l5_*`.
+//! `foundations::state_retired`, `input::tui`). Declared in `reovim_state::upcalls_l5_*`.
 use crate::value::marks as m;
 use crate::value::marks::retired as mr;
 use crate::value::normal_mode::retired as nmr;
@@ -16,9 +16,9 @@ macro_rules! e {
         }
     };
     // For arguments that only Rust can pass.
-    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
+    (rust $n:ident, ($($a:ident : $t:ty),* $(,)?) $(-> $r:ty)?, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub fn $n($($a: $t),*) -> $r {
+        pub fn $n($($a: $t),*) $(-> $r)? {
             $b
         }
     };
@@ -55,9 +55,21 @@ e!(safe
 );
 e!(
     rust
+    reovim_upcall_l5i_h_add,
+    (kind: N, text: &[u8], in_mapping: B, separator: u8),
+    crate::input::history::add(kind, text, in_mapping, separator)
+);
+e!(
+    rust
+    reovim_upcall_l5i_h_line,
+    (kind: N, index: N) -> Option<(std::rc::Rc<core::ffi::CStr>, u8)>,
+    crate::input::history::line_at(kind, index)
+);
+e!(
+    rust
     reovim_upcall_l5i_h_get_history_arg,
     (xp: &reovim_base::expand::Expand, index: N) -> *mut u8,
-    crate::foundations::cmdhist_retired::entry_get_history_arg(xp, index)
+    crate::input::history::reovim_get_history_arg(xp, index)
 );
 e!(
     reovim_upcall_l5i_tui_input_timeout,

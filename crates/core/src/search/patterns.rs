@@ -4163,17 +4163,8 @@ fn magic(pat: &core::ffi::CStr) -> i32 {
 pub use crate::options::reovim_magic_isset as magic_set;
 /// Adds the first `len` bytes of `pat` to the search history.
 pub fn history(pat: &core::ffi::CStr, len: usize) {
-    let len = len.min(pat.count_bytes());
-    // SAFETY: `pat` holds at least `len` bytes and is only read, on the main thread.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_h_add(
-            1,
-            pat.as_ptr().cast_mut().cast(),
-            len,
-            true,
-            0,
-        );
-    }
+    let text = pat.to_bytes();
+    crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, &text[..len.min(text.len())], true, 0);
 }
 /// The pattern compiled last as a message shows it.
 fn compiled_cstr(compiled: &Option<SharedText>) -> &core::ffi::CStr {

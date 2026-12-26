@@ -2,6 +2,7 @@
 //! all the crates they live in.
 use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
+use reovim_edit::input::history;
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
@@ -72,10 +73,6 @@ unsafe extern "C" {
     fn f_glob2regpat(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_globpath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_hasmapto(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_histadd(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_histdel(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_histget(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_histnr(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_indent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_input(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_inputdialog(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -528,10 +525,10 @@ const fn body(function: Function) -> Body {
         F::Glob2regpat => Raw(f_glob2regpat),
         F::Globpath => Raw(f_globpath),
         F::Hasmapto => Raw(f_hasmapto),
-        F::Histadd => Raw(f_histadd),
-        F::Histdel => Raw(f_histdel),
-        F::Histget => Raw(f_histget),
-        F::Histnr => Raw(f_histnr),
+        F::Histadd => Takes(history::histadd),
+        F::Histdel => Takes(history::histdel),
+        F::Histget => Takes(history::histget),
+        F::Histnr => Takes(history::histnr),
         F::Iconv => Raw(mbyte_retired::f_iconv),
         F::Indent => Raw(f_indent),
         F::Input => Raw(f_input),

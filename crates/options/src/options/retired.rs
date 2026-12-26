@@ -263,9 +263,6 @@ pub(crate) static BUFFER_HELP_INDICES: [i32; 4] = [
 ];
 /// `reovim_command_mouse_release_keys`: K_LEFTRELEASE, K_RIGHTRELEASE
 static COMMAND_MOUSE_RELEASE_KEYS: [i32; 2] = [-12029, -13565];
-/// `reovim_cmdline_history_layout`: sizeof(histentry_T), offsetof(histentry_T,hisstr),
-/// offsetof(histentry_T,hisstrlen)
-static CMDLINE_HISTORY_LAYOUT: [usize; 3] = [40, 8, 16];
 /// `reovim_cmdline_history_keys`: K_UP, K_DOWN, K_S_DOWN, K_PAGEDOWN, K_KPAGEDOWN
 static CMDLINE_HISTORY_KEYS: [i32; 5] = [-30059, -25707, -1533, -20075, -13643];
 /// `reovim_cmdline_delete_keys`: K_DEL, K_KDEL, K_BS
@@ -970,10 +967,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {
         COMMAND_MOUSE_RELEASE_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_history_layout() -> *const usize {
-        CMDLINE_HISTORY_LAYOUT.as_ptr()
     }
     #[inline(always)]
     pub fn cmdline_history_keys() -> *const i32 {

@@ -1,12 +1,13 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
 use crate::value::TypedPayload;
-use crate::{decoration::ApiDict, value::Value, value::abi_types::HistoryEntry};
+use crate::{decoration::ApiDict, value::Value};
 use core::{
     hash::{BuildHasherDefault, Hasher},
     mem,
 };
 use reovim_base::yank_register::{RegisterLine, YankRegister};
+use reovim_edit::input::history::{HistoryLine, HistoryWalk, UnknownFields};
 use reovim_ui::api::helpers::{api_free_dict, api_free_string};
 use std::{collections::HashMap, rc::Rc};
 
@@ -32,15 +33,14 @@ pub(super) struct Mark {
     pub position: [i32; 3],
     pub filename: *mut u8,
 }
-#[repr(C)]
 #[derive(Clone)]
 pub(super) struct History {
     pub kind: u8,
-    /// The line of the editor; null for one from a file, which gets its own when the editor takes it.
-    pub text: *mut u8,
-    /// The text, shared with the list that finds an entry by it.
-    pub bytes: Rc<[u8]>,
+    /// The text, shared with the editor and with the list that finds an entry by it.
+    pub text: Rc<CStr>,
     pub separator: u8,
+    /// The fields that are kept in `Entry::extra` for the other kinds.
+    pub unknown: Option<Rc<UnknownFields>>,
 }
 #[derive(Clone)]
 pub(super) enum RegisterLines {
@@ -130,9 +130,9 @@ impl EntryData {
             3 => Self::Substitution(ptr::null_mut()),
             4 => Self::History(History {
                 kind: 0,
-                text: ptr::null_mut(),
-                bytes: Rc::default(),
+                text: Rc::default(),
                 separator: 0,
+                unknown: None,
             }),
             5 => Self::Register(Register {
                 name: 0,
@@ -241,11 +241,10 @@ impl Drop for Entry {
         // were allocated via `xmalloc`/API helpers and have not been transferred out.
         unsafe {
             match &mut self.data {
-                EntryData::Empty | EntryData::Unknown { .. } => {}
+                EntryData::Empty | EntryData::Unknown { .. } | EntryData::History(_) => {}
                 EntryData::Header(d) => api_free_dict(*d),
                 EntryData::Search(s) => api_free_string(s.pattern),
                 EntryData::Substitution(p) => xfree(p.cast()),
-                EntryData::History(h) => xfree(h.text.cast()),
                 EntryData::Register(_) => {}
                 EntryData::Variable(v) => {
                     xfree(v.name.cast());
@@ -293,7 +292,7 @@ impl Hasher for TextHasher {
 
 struct Slot {
     entry: Entry,
-    key: Rc<[u8]>,
+    key: Rc<CStr>,
     next: Option<usize>,
     prev: Option<usize>,
 }
@@ -307,7 +306,7 @@ pub(super) struct List {
     free: Option<usize>,
     pub(super) limit: usize,
     length: usize,
-    by_text: HashMap<Rc<[u8]>, usize, BuildHasherDefault<TextHasher>>,
+    by_text: HashMap<Rc<CStr>, usize, BuildHasherDefault<TextHasher>>,
 }
 
 impl List {
@@ -330,7 +329,7 @@ impl List {
         self.by_text.clear();
     }
 
-    pub(super) fn get_by_text(&self, key: &[u8]) -> Option<usize> {
+    pub(super) fn get_by_text(&self, key: &CStr) -> Option<usize> {
         self.by_text.get(key).copied()
     }
 
@@ -379,7 +378,7 @@ impl List {
     pub(super) fn insert_after(
         &mut self,
         mut after: Option<usize>,
-        key: Rc<[u8]>,
+        key: Rc<CStr>,
         entry: Entry,
     ) -> Option<Entry> {
         if self.slots.is_empty() {
@@ -451,63 +450,34 @@ impl List {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Merger {
     pub(super) list: List,
     merging: bool,
-    reading: bool,
-    iter: *const c_void,
+    /// The lines of the editor that are not merged yet, after `last`.
+    own: Option<HistoryWalk>,
     last: Entry,
     kind: u8,
 }
-impl Default for Merger {
-    fn default() -> Self {
-        Self {
-            list: List::default(),
-            merging: false,
-            reading: false,
-            iter: ptr::null(),
-            last: Entry::empty(),
-            kind: 0,
-        }
-    }
-}
-fn reovim_shada_hist_iter(
-    it: *const c_void,
-    kind: u8,
-    take: bool,
-    out: &mut Entry,
-) -> *const c_void {
-    // SAFETY: Caller supplies a valid history iterator handle on the main thread.
-    unsafe {
-        let mut h = HistoryEntry {
-            number: 0,
-            string: ptr::null_mut(),
-            length: 0,
-            timestamp: 0,
-            additional: ptr::null_mut(),
-        };
-        let next = reovim_edit::input::reovim_hist_iter(it, kind, take, (&raw mut h).cast());
-        // hist_iter only initializes the string pointer at end of iteration.
-        *out = Entry::empty();
-        if !h.string.is_null() {
-            let bytes = core::slice::from_raw_parts(h.string, h.length).into();
-            *out = Entry {
-                owned: take,
-                timestamp: h.timestamp,
-                extra: h.additional,
+impl Merger {
+    /// Takes the next line of the editor out of its history into `last`; empty after the newest one.
+    fn step(&mut self) {
+        let kind = self.kind;
+        self.last = self
+            .own
+            .as_mut()
+            .and_then(Iterator::next)
+            .map_or_else(Entry::empty, |line| Entry {
+                owned: true,
+                timestamp: line.timestamp,
+                extra: ptr::null_mut(),
                 data: EntryData::History(History {
                     kind,
-                    text: h.string,
-                    bytes,
-                    separator: if kind == 1 {
-                        *h.string.add(h.length + 1)
-                    } else {
-                        0
-                    },
+                    text: line.text,
+                    separator: line.separator,
+                    unknown: line.unknown,
                 }),
-            };
-        }
-        next
+            });
     }
 }
 pub(super) fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: bool) {
@@ -515,16 +485,13 @@ pub(super) fn reovim_shada_hms_insert(p: &mut Merger, entry: Entry, iterate: boo
         while !p.last.is_empty() && p.last.timestamp < entry.timestamp {
             let last = mem::take(&mut p.last);
             reovim_shada_hms_insert(p, last, false);
-            if p.iter.is_null() {
-                break;
-            }
-            p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
+            p.step();
         }
     }
     let EntryData::History(h) = &entry.data else {
         return;
     };
-    let key = Rc::clone(&h.bytes);
+    let key = Rc::clone(&h.text);
     let l = &mut p.list;
     if let Some(idx) = l.get_by_text(&key) {
         let existing_ts = l.entry_at(idx).timestamp;
@@ -549,46 +516,34 @@ pub(super) fn reovim_shada_hms_init(
 ) {
     p.list.init(size);
     p.merging = merge;
-    p.reading = reading;
-    p.iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &mut p.last);
     p.kind = kind;
+    p.own = HistoryWalk::new(kind, reading);
+    p.step();
 }
 pub(super) fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
     while !p.last.is_empty() {
         let last = mem::take(&mut p.last);
         reovim_shada_hms_insert(p, last, false);
-        if p.iter.is_null() {
-            break;
-        }
-        p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
+        p.step();
     }
 }
-pub(super) fn reovim_shada_hms_to_he_array(p: &mut Merger, out: &mut [HistoryEntry]) -> (i32, i32) {
-    let mut n = 0;
-    for slot_idx in p.list.ordered_indices() {
-        let e = p.list.entry_mut(slot_idx);
-        let EntryData::History(ref h) = e.data else {
-            continue;
-        };
-        let text = if h.text.is_null() {
-            super::parse::dupz_with_sep(&h.bytes, h.separator)
-        } else {
-            h.text
-        };
-        let length = h.bytes.len();
-        let extra = e.extra;
-        let timestamp = e.timestamp;
-        e.disarm();
-        out[n] = HistoryEntry {
-            timestamp,
-            number: n as i32 + 1,
-            string: text,
-            length,
-            additional: extra,
-        };
-        n += 1;
+/// The merged lines, the oldest one first, for the history of the editor.
+pub(super) fn merged_lines(p: &mut Merger) -> Vec<HistoryLine> {
+    let mut lines = Vec::with_capacity(p.list.length);
+    for index in p.list.ordered_indices() {
+        let entry = p.list.entry_mut(index);
+        let timestamp = entry.timestamp;
+        if let EntryData::History(line) = &mut entry.data {
+            lines.push(HistoryLine {
+                number: lines.len() as i32 + 1,
+                text: mem::take(&mut line.text),
+                separator: line.separator,
+                timestamp,
+                unknown: line.unknown.take(),
+            });
+        }
     }
-    (n as i32 - 1, n as i32)
+    lines
 }
 pub(super) fn reovim_shada_hms_dealloc(p: &mut Merger) {
     p.list.clear();
@@ -645,17 +600,17 @@ mod tests {
         let mut list = List::default();
         list.init(3);
         assert!(
-            list.insert_after(None, b"b"[..].into(), test_entry(20))
+            list.insert_after(None, c"b".into(), test_entry(20))
                 .is_none()
         );
         let after = list.find_insert_after(10);
         assert!(
-            list.insert_after(after, b"a"[..].into(), test_entry(10))
+            list.insert_after(after, c"a".into(), test_entry(10))
                 .is_none()
         );
         let after = list.find_insert_after(30);
         assert!(
-            list.insert_after(after, b"c"[..].into(), test_entry(30))
+            list.insert_after(after, c"c".into(), test_entry(30))
                 .is_none()
         );
 
@@ -665,15 +620,15 @@ mod tests {
             .map(|i| list.entry_at(i).timestamp)
             .collect();
         assert_eq!(ordered, vec![10, 20, 30]);
-        assert!(list.get_by_text(b"b").is_some());
+        assert!(list.get_by_text(c"b").is_some());
 
         // Inserting a 4th item evicts the oldest ("a", ts=10).
         let after = list.find_insert_after(25);
         let evicted = list
-            .insert_after(after, b"d"[..].into(), test_entry(25))
+            .insert_after(after, c"d".into(), test_entry(25))
             .unwrap();
         assert_eq!(evicted.timestamp, 10);
-        assert!(list.get_by_text(b"a").is_none());
+        assert!(list.get_by_text(c"a").is_none());
         let ordered: Vec<u64> = list
             .ordered_indices()
             .into_iter()

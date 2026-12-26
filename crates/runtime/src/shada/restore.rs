@@ -46,10 +46,7 @@ use reovim_base::{
     registers::{self, Slot},
     yank_register::YankRegister,
 };
-use reovim_edit::input::{
-    register::op_reg_set, reovim_clr_history as clr_history,
-    reovim_hist_get_array as hist_get_array_raw,
-};
+use reovim_edit::input::{history, register::op_reg_set};
 use reovim_edit::value::marks::direct::mark_set_global;
 use reovim_edit::value::marks::mark_set_local;
 use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
@@ -328,19 +325,7 @@ impl Restore {
         if history {
             for (idx, h) in self.histories.iter_mut().enumerate() {
                 reovim_shada_hms_insert_whole_neovim_history(h);
-                // SAFETY: Main-thread history table reset and repopulation from `Merger`.
-                unsafe {
-                    clr_history(idx as i32);
-                    let (mut at, mut count) = (ptr::null_mut(), ptr::null_mut());
-                    let a = hist_get_array_raw(idx as u8, &raw mut at, &raw mut count)
-                        .cast::<crate::value::abi_types::HistoryEntry>();
-                    if !a.is_null() {
-                        let slice = core::slice::from_raw_parts_mut(a, h.list.limit);
-                        let (new_idx, new_count) = reovim_shada_hms_to_he_array(h, slice);
-                        *at = new_idx;
-                        *count = new_count;
-                    }
-                }
+                history::replace(idx, merged_lines(h));
                 reovim_shada_hms_dealloc(h);
             }
         }
