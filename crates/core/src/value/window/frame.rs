@@ -3015,7 +3015,7 @@ fn win_rotate(upwards: bool, mut count: i32) {
     redraw_level_live(None, crate::value::window::UPDATE_INVALID);
 }
 export!(safe reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
-fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveWindow<'_>>) {
+pub fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::win;
     let (Some(mut moved_live), Some(after_ref)) = (moved_live, after_ref) else {
         return;

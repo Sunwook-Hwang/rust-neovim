@@ -593,7 +593,7 @@ pub unsafe extern "C" fn reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_
     find_win_by_nr_or_id_live(val).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 /// Pure Safe Rust lookup of a window by `(winnr, tabnr)` Vimscript arguments.
-fn find_tabwin_live<'a>(
+pub fn find_tabwin_live<'a>(
     w: Option<ValueRef<'_>>,
     t: Option<ValueRef<'_>>,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
@@ -2670,6 +2670,7 @@ pub use frame::{
 pub use frame::reovim_buf_set_changedtick;
 pub use frame::{reovim_win_size_restore, reovim_win_size_save};
 
+pub use frame::{buflist_add, otherfile_buf, win_move_after};
 pub use frame::{reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_close_buffer};
 pub use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 

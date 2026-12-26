@@ -653,7 +653,7 @@ fn value_change(text: Option<&CStr>, last: Option<&mut *mut u8>) -> bool {
 export!(cstr_opt_out_ptr reovim_value_change, value_change);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BufferFileId {
+pub struct BufferFileId {
     inode: u64,
     device: u64,
 }
@@ -714,7 +714,7 @@ export!(live_buf_mut reovim_buf_set_file_id,buf_set_file_id,()->());
 fn buf_same_file_id_live(valid: bool, buf_id: BufferFileId, id: &BufferFileId) -> bool {
     valid && buf_id == *id
 }
-fn otherfile_buf(
+pub fn otherfile_buf(
     b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     filename: Option<&CStr>,
     id: Option<&BufferFileId>,
@@ -2697,7 +2697,7 @@ pub fn reovim_goto_buffer(
         handle_swap_exists(reference);
     }
 }
-fn buflist_add(filename: Option<&CStr>, flags: i32) -> i32 {
+pub fn buflist_add(filename: Option<&CStr>, flags: i32) -> i32 {
     buflist_new_live(filename, None, 0, flags)
         .map_or(0, |b| b.as_ref().number())
 }
