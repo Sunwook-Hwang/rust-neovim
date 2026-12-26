@@ -297,19 +297,18 @@ pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
     // SAFETY: caller supplies terminated input through the decoding boundary.
     unsafe {
         let first = *p;
-        let len = lead_length(first);
-        let value = if first < 0x80 {
-            first.into()
+        let chr = if first < 0x80 {
+            CharInfo {
+                value: first.into(),
+                len: 1,
+            }
         } else {
-            decode(p, len)
+            let len = lead_length(first);
+            let value = decode(p, len);
+            let len = if value < 0 { 1 } else { len as i32 };
+            CharInfo { value, len }
         };
-        StrCharInfo {
-            ptr: p,
-            chr: CharInfo {
-                value,
-                len: if value < 0 { 1 } else { len as i32 },
-            },
-        }
+        StrCharInfo { ptr: p, chr }
     }
 }
 
@@ -499,6 +498,20 @@ fn all_nonspace_printable_ascii_8(w: u64) -> bool {
     let below_bang = w.wrapping_sub(0x2121_2121_2121_2121) & 0x8080_8080_8080_8080;
     let is_del = w.wrapping_add(0x0101_0101_0101_0101) & 0x8080_8080_8080_8080;
     (high | below_bang | is_del) == 0
+}
+
+/// How many bytes at the start of `bytes`, at most 8, are printable ASCII characters of one cell. The
+/// last one is not counted when a byte of a longer character follows, which may compose with it.
+#[inline]
+pub fn printable_ascii_prefix(bytes: &[u8; 9]) -> usize {
+    let [word @ .., _] = bytes;
+    let word = u64::from_le_bytes(*word);
+    // Both sums carry only out of a byte that is marked itself, so the first mark is exact.
+    let below_space = word.wrapping_sub(0x2020_2020_2020_2020);
+    let delete = word.wrapping_add(0x0101_0101_0101_0101);
+    let marks = (word | below_space | delete) & 0x8080_8080_8080_8080;
+    let run = marks.trailing_zeros() as usize / 8;
+    run - usize::from(run > 0 && bytes[run] >= 0x80)
 }
 
 /// Safe slice core for [`scan_printable_ascii_swar`].
@@ -724,6 +737,25 @@ mod tests {
         });
         assert_eq!(overflow_first, 42);
         assert_eq!(stored, b" hello");
+    }
+
+    #[test]
+    fn printable_prefix_counts_what_a_walk_over_the_bytes_counts() {
+        let kinds = [
+            b' ', b'a', b'~', 0, b'\t', 0x1f, 0x7f, 0x80, 0x9f, 0xa0, 0xea, 0xff,
+        ];
+        let simple = |bytes: &[u8]| (b' '..=b'~').contains(&bytes[0]) && bytes[1] < 0x80;
+        for end in 0..9 {
+            for first in kinds {
+                for second in kinds {
+                    let mut bytes = [b'x'; 9];
+                    bytes[end] = first;
+                    bytes[(end + 1).min(8)] = second;
+                    let count = bytes.windows(2).take_while(|pair| simple(pair)).count();
+                    assert_eq!(printable_ascii_prefix(&bytes), count, "{bytes:?}");
+                }
+            }
+        }
     }
 
     #[test]

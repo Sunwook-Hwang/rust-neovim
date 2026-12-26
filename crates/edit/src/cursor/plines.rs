@@ -933,71 +933,54 @@ pub fn vcol(
     // SAFETY: `win` is a live window, `text` is NUL-terminated for `pos.line`, and globals are live.
     unsafe {
         if fast_type {
-            let mut p = text.add(start_byte as usize);
             let mut new_checkpoints: Vec<(i32, i32)> = Vec::new();
-
-            loop {
-                let cur_byte = p.offset_from(text) as i32;
-                if cache_key.is_some() && cur_byte >= next_cp_byte {
+            if cache_key.is_none() {
+                next_cp_byte = i32::MAX;
+            }
+            // Each character is decoded once: the look for composing characters behind one gives the
+            // next one.
+            let crate::render::StrCharInfo { mut ptr, mut chr } =
+                crate::render::char_info(text.add(start_byte as usize));
+            char_size = loop {
+                let cur_byte = ptr.offset_from(text) as i32;
+                if cur_byte >= next_cp_byte {
                     new_checkpoints.push((cur_byte, col));
                     next_cp_byte = cur_byte.saturating_add(VCOL_CHECKPOINT_STRIDE);
                 }
-                let b = *p;
+                let b = *ptr;
                 if b == 0 {
-                    ci = crate::render::char_info(p);
-                    char_size = CharSize { width: 1, head: 0 };
-                    break;
+                    break CharSize { width: 1, head: 0 };
                 }
-                if cur_byte >= end_col {
-                    // Fast exit for printable ASCII not followed by UTF-8 continuation/combining byte.
-                    if (0x20..0x7f).contains(&b) && *p.add(1) < 0x80 {
-                        ci = crate::render::StrCharInfo {
-                            ptr: p,
-                            chr: crate::render::CharInfo {
-                                value: i32::from(b),
-                                len: 1,
-                            },
-                        };
-                        char_size = CharSize { width: 1, head: 0 };
-                    } else {
-                        ci = crate::render::char_info(p);
-                        char_size =
-                            fast_impl(win, ci.ptr, ctx.tabstop, col, ci.chr.value, ci.chr.len);
+                // Printable ASCII with nothing behind it that may compose takes one cell.
+                if (0x20..0x7f).contains(&b) && *ptr.add(1) < 0x80 {
+                    if cur_byte >= end_col {
+                        break CharSize { width: 1, head: 0 };
                     }
-                    break;
-                }
-                // A run of printable ASCII up to the next stop takes a cell for each byte.
-                let stop = if cache_key.is_some() {
-                    end_col.min(next_cp_byte)
-                } else {
-                    end_col
-                };
-                let at = cur_byte as usize;
-                let limit = (stop as usize).min(line_len) - at;
-                let run = crate::render::scan_printable_ascii_swar::<false>(p, limit);
-                if run > 0 {
-                    p = p.add(run);
+                    let run = if cur_byte as usize + 8 <= line_len {
+                        let to_stop = end_col.min(next_cp_byte) - cur_byte;
+                        crate::render::printable_ascii_prefix(&*ptr.cast()).min(to_stop as usize)
+                    } else {
+                        1
+                    };
+                    // A run ends before a byte of ASCII.
+                    ptr = ptr.add(run);
+                    chr.value = i32::from(*ptr);
+                    chr.len = 1;
                     col += run as i32;
                     continue;
                 }
-                let step_ci = crate::render::char_info(p);
-                let step_size = fast_impl(
-                    win,
-                    step_ci.ptr,
-                    ctx.tabstop,
-                    col,
-                    step_ci.chr.value,
-                    step_ci.chr.len,
-                );
-                let next_ci = next(step_ci);
-                if next_ci.ptr.offset_from(text) > end_col as isize {
-                    ci = step_ci;
-                    char_size = step_size;
-                    break;
+                let size = fast_impl(win, ptr, ctx.tabstop, col, chr.value, chr.len);
+                if cur_byte >= end_col {
+                    break size;
                 }
-                p = next_ci.ptr;
-                col = col.wrapping_add(step_size.width);
-            }
+                let after = next(crate::render::StrCharInfo { ptr, chr });
+                if after.ptr.offset_from(text) > end_col as isize {
+                    break size;
+                }
+                (ptr, chr) = (after.ptr, after.chr);
+                col = col.wrapping_add(size.width);
+            };
+            ci = crate::render::StrCharInfo { ptr, chr };
             if !new_checkpoints.is_empty()
                 && let Some(key) = cache_key
             {
