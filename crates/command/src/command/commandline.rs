@@ -316,7 +316,9 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                     line_end.offset_from(next) as usize,
                 ))
             {
-                if !repeating {
+                // After ":silent! while", which has_loop_cmd() does not know, the numbers run ahead
+                // of the kept lines: a line kept then would run again without its condition.
+                if current_line == in_loop.lines.get_mut().len() {
                     in_loop.lines.get_mut().push(StoredLine::new(
                         CStr::from_ptr(next.cast()),
                         *super::ex_docmd_retired::reovim_commandline_source_line(),
