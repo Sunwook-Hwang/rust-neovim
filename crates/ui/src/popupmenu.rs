@@ -969,7 +969,7 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
         return false;
     }
     let command = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
-    let replaced;
+    let (replaced, inserted);
     let (leader, in_fuzzy) = if command {
         replaced = crate::completion::boundary::reovim_cmdline_compl_pattern();
         (
@@ -977,10 +977,9 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
             crate::completion::boundary::reovim_cmdline_compl_is_fuzzy(),
         )
     } else {
-        let leader = crate::input::complete::tail::reovim_ins_compl_leader();
+        inserted = crate::input::complete::tail::reovim_ins_compl_leader();
         (
-            // SAFETY: the leader is null or a C string that stays while a line is drawn.
-            (!leader.is_null()).then(|| unsafe { CStr::from_ptr(leader.cast()) }),
+            inserted.as_deref(),
             crate::input::complete::tail::reovim_get_cot_flags() & FUZZY_FLAG != 0,
         )
     };

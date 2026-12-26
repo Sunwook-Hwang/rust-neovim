@@ -18,14 +18,9 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use core::{ffi::CStr, ffi::c_void, mem, ptr};
-use reovim_base::allocation;
+use core::{ffi::CStr, ffi::c_void, ptr};
 use reovim_base::text::option_parts;
-use reovim_base::{
-    garray::{self, GArray},
-    hlf::HLF_COUNT,
-    text, utf8,
-};
+use reovim_base::{found_names::FoundNames, hlf::HLF_COUNT, text, utf8};
 use std::ffi::CString;
 
 #[allow(non_upper_case_globals)]
@@ -465,60 +460,29 @@ pub(crate) fn find_suggest(
         }
     }
 }
-/// Get up to `maxcount` suggestions for `word` as a list of allocated strings.
-pub(crate) fn suggest_list_of(
-    gap: &mut GArray,
+/// Up to `maxcount` suggestions for `word`.
+pub fn suggest_list_of(
     word: &CStr,
     maxcount: i32,
     need_cap: bool,
     interactive: bool,
-) {
-    // SAFETY: `word` is a NUL-terminated buffer and `gap` is an uninitialized `GArray`.
-    unsafe {
-        let mut sug = SugInfo::default();
-        find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
-
-        // Make room in "gap".
-        let count = sug.ga.len();
-        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, count as i32 + 1);
-        garray::ga_grow(gap, count);
-        for stp in &sug.ga {
-            // The suggested word may replace only part of "word", add the not replaced part.
-            let head = stp.word_bytes();
-            let tail = sug
-                .badline_bytes()
-                .get(stp.orglen.max(0) as usize..)
-                .unwrap_or(&[]);
-            let wlen = stp.wordlen as usize;
-            let wcopy = allocation::xmalloc(wlen + tail.len() + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len().min(wlen));
-            ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len());
-            *wcopy.add(wlen + tail.len()) = 0;
-            *gap.data.cast::<*mut u8>().add(gap.len as usize) = wcopy;
-            gap.len += 1;
-        }
-        suggest_list::find_cleanup(&mut sug);
+) -> FoundNames {
+    let mut sug = SugInfo::default();
+    find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
+    let mut found = FoundNames::with_room(sug.ga.len());
+    for suggestion in &sug.ga {
+        // The suggested word may replace only part of "word", add the not replaced part.
+        let tail = sug
+            .badline_bytes()
+            .get(suggestion.orglen.max(0) as usize..)
+            .unwrap_or(&[]);
+        found.push_with(|text| {
+            text.extend_from_slice(suggestion.word_bytes());
+            text.extend_from_slice(tail);
+        });
     }
-}
-/// # Safety
-/// `gap` is an uninitialized `garray_T` and `word` NUL-terminated text.
-pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_list(
-    gap: *mut GArray,
-    word: *mut u8,
-    maxcount: i32,
-    need_cap: bool,
-    interactive: bool,
-) {
-    // SAFETY: Caller guarantees `gap` is writable and `word` is NUL-terminated.
-    unsafe {
-        suggest_list_of(
-            &mut *gap,
-            CStr::from_ptr(word.cast()),
-            maxcount,
-            need_cap,
-            interactive,
-        );
-    }
+    suggest_list::find_cleanup(&mut sug);
+    found
 }
 
 #[cfg(test)]

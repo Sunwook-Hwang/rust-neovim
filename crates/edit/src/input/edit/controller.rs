@@ -80,27 +80,22 @@ pub fn reovim_insert_do_cindent(state: &InsertState) {
 }
 /// Post-key housekeeping in Insert mode (CursorHold reset, completion cancel, cindent).
 pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
-    // SAFETY: Single-threaded editor runtime; current window and completion state are live.
-    unsafe {
-        if state.character != EVENT_KEY && complete::tail::reovim_ctrl_x_mode_normal() {
-            reovim_base::editor_globals::set_did_cursorhold(false);
-        }
-        if complete::tail::reovim_ins_compl_active()
-            && !complete::tail::reovim_ins_compl_win_active(
-                *crate::input::buffer::buffer_hf::current_window(),
-            )
-        {
-            complete::tail::reovim_ins_compl_cancel();
-        }
-        if reovim_base::editor_globals::arrow_used() {
-            state.inserted_space = 0;
-        }
-        if super::with_edit_state(|s| s.can_cindent)
-            && indent_on()
-            && complete::tail::reovim_ctrl_x_mode_normal()
-        {
-            reovim_insert_do_cindent(state);
-        }
+    if state.character != EVENT_KEY && complete::tail::reovim_ctrl_x_mode_normal() {
+        reovim_base::editor_globals::set_did_cursorhold(false);
+    }
+    if complete::tail::reovim_ins_compl_active()
+        && !complete::tail::reovim_ins_compl_win_active(crate::cursor::curwin())
+    {
+        complete::tail::reovim_ins_compl_cancel();
+    }
+    if reovim_base::editor_globals::arrow_used() {
+        state.inserted_space = 0;
+    }
+    if super::with_edit_state(|s| s.can_cindent)
+        && indent_on()
+        && complete::tail::reovim_ctrl_x_mode_normal()
+    {
+        reovim_insert_do_cindent(state);
     }
 }
 

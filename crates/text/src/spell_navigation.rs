@@ -19,7 +19,7 @@ use core::{ffi::c_void, ptr};
 use reovim_base::Position;
 use reovim_base::hlf::HLF_COUNT;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, win};
-use reovim_base::{garray::GArray, text};
+use reovim_base::{found_names::FoundNames, text};
 
 const HLF_SPB: i32 = 37;
 const HLF_SPR: i32 = 39;
@@ -292,7 +292,7 @@ pub(crate) fn move_to(
     }
     moved
 }
-fn word_start(start: i32) -> i32 {
+pub fn word_start(start: i32) -> i32 {
     // SAFETY: Reads current window/cursor/line on the main editor thread.
     unsafe {
         let window = reovim_base::live_state::current_window().expect("curwin is set");
@@ -321,28 +321,24 @@ fn word_start(start: i32) -> i32 {
         col
     }
 }
-fn expand_cap(col: i32) {
+/// Notes whether the word at `col` needs a capital, for `expand`.
+pub fn expand_cap(col: i32) {
     let window = reovim_base::live_state::current_window().expect("curwin is set");
     let need_cap = needs_cap(window, window.read(win::CURSOR).line, col);
     spell_expand_need_cap.store(need_cap, Ordering::Relaxed);
 }
-fn expand(pattern: &core::ffi::CStr, matches: &mut *mut *mut u8) -> i32 {
-    let mut array = GArray {
-        len: 0,
-        maxlen: 0,
-        itemsize: 0,
-        growsize: 0,
-        data: ptr::null_mut(),
-    };
+/// What the badly spelled word `pattern` could be, for Insert mode completion.
+pub fn expand(pattern: &core::ffi::CStr) -> FoundNames {
     spell_suggest_drive::suggest_list_of(
-        &mut array,
         pattern,
         100,
         spell_expand_need_cap.load(Ordering::Relaxed),
         true,
-    );
-    *matches = array.data.cast();
-    array.len
+    )
+}
+/// Moves the cursor of `window` back to a badly spelled word in its line. Gives the length of that.
+pub fn to_previous_bad_word(window: LiveWindowMut<'_>) -> usize {
+    move_to(window, -1, 0, true, ptr::null_mut())
 }
 /// # Safety
 /// `w` is null or a live window, `attribute` null or writable; main thread only.
@@ -366,20 +362,4 @@ pub unsafe extern "C-unwind" fn reovim_spell_navigation_cap(
 ) -> bool {
     // SAFETY: the caller guarantees it.
     unsafe { LiveWindow::from_raw(w) }.is_some_and(|w| needs_cap(w, n, c))
-}
-pub extern "C-unwind" fn reovim_spell_navigation_word_start(c: i32) -> i32 {
-    word_start(c)
-}
-pub extern "C-unwind" fn reovim_spell_navigation_expand_cap(c: i32) {
-    expand_cap(c);
-}
-/// # Safety
-/// Native supplies NUL-terminated `p` and writable `m`.
-pub unsafe extern "C-unwind" fn reovim_spell_navigation_expand(
-    _n: i32,
-    p: *mut u8,
-    m: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller satisfies the exported spell navigation ABI contract.
-    unsafe { expand(core::ffi::CStr::from_ptr(p.cast()), &mut *m) }
 }

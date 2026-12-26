@@ -4,6 +4,7 @@ use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_tex
 use crate::value::ValueMut;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
+use reovim_base::found_names::FoundNames;
 use reovim_state::typed_refs::{SynBlockTag, buf, synblock, win};
 
 const HLF_COUNT: i32 = 76;
@@ -145,35 +146,15 @@ pub fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
     } else {
         25
     };
-    let mut ga = GArray {
-        len: 0,
-        maxlen: 0,
-        itemsize: 0,
-        growsize: 0,
-        data: ptr::null_mut(),
+    let found = if call {
+        crate::spell::suggest_drive::suggest_list_of(text, max, capital, false)
+    } else {
+        FoundNames::with_room(0)
     };
-    // SAFETY: `text` is a valid NUL-terminated `CStr`; `ga` receives owned string pointers transferred to `ret` list.
-    unsafe {
-        if call {
-            funcs_retired::native::spell_suggest_list(
-                &mut ga,
-                text.as_ptr().cast_mut().cast(),
-                max,
-                capital,
-                false,
-            );
+    if let Some(mut list) = ValueMut::from_value(ret).alloc_list(found.len() as isize) {
+        for word in found.texts() {
+            list.append_bytes(word);
         }
-        if let Some(mut list) = ValueMut::from_value(ret).alloc_list(ga.len as isize) {
-            let items = if ga.len <= 0 || ga.data.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(ga.data.cast::<*mut u8>(), ga.len as usize)
-            };
-            for &item in items {
-                list.append_allocated_string(item);
-            }
-        }
-        garray::reovim_ga_clear(&mut ga);
     }
     cw.write(win::SPELL, saved);
 }

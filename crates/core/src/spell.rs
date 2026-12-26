@@ -12,10 +12,7 @@ pub use reovim_text::spell_models as models;
 pub use reovim_text::spell_navigation as navigation;
 pub mod output {
     use crate::value::abi_types::Exarg;
-    pub use reovim_text::spell_output::{
-        reovim_spell_output_dump, reovim_spell_output_prefixes, reovim_spell_output_word,
-    };
-
+    pub use reovim_text::spell_output::dump_matches;
     pub use reovim_text::spell_output::{
         reovim_spell_output_info_inner as ex_spellinfo,
         reovim_spell_output_replace_inner as ex_spellrepall,

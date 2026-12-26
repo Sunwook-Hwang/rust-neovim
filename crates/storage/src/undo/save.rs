@@ -68,7 +68,7 @@ pub(crate) fn save_common(
     // SAFETY: `buf` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the Native undo save contract.
     unsafe {
         if !reload {
-            if !reovim_undo_allowed(buf.as_ptr()) {
+            if !undo_allowed(buf.as_ref()) {
                 return 0;
             }
             if buf.as_ptr() == current() {

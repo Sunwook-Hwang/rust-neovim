@@ -3,12 +3,8 @@
 //! `insexpand.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::{
-    NextState, Source, reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info,
-    tail::{reovim_f_complete_add, reovim_f_preinserted},
-};
+use super::Source;
 use crate::{
-    decoration::ApiString,
     input::HistoryFunctionData,
     value::{Callback, Value, mbyte::Position},
 };
@@ -26,11 +22,6 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-pub(super) const EMPTY_STRING: ApiString = ApiString {
-    data: ptr::null_mut(),
-    size: 0,
-};
-
 pub(super) const EMPTY_POS: Position = Position {
     line: 0,
     col: 0,
@@ -43,7 +34,6 @@ pub use super::{
     reovim_did_set_completefunc as did_set_completefunc,
     reovim_did_set_omnifunc as did_set_omnifunc,
     reovim_did_set_thesaurusfunc as did_set_thesaurusfunc,
-    reovim_ins_compl_add_infercase as ins_compl_add_infercase,
     reovim_ins_compl_check_keys as ins_compl_check_keys,
     tail::{
         reovim_compl_status_adding as compl_status_adding,
@@ -52,56 +42,6 @@ pub use super::{
         reovim_ins_compl_len as ins_compl_len,
     },
 };
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_complete(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete`.
-    unsafe { reovim_f_complete(argvars, rettv, fptr) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_complete_add(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_add`.
-    unsafe { reovim_f_complete_add(argvars, rettv) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_complete_check(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_check`.
-    unsafe { reovim_f_complete_check(argvars, rettv, fptr) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_complete_info(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_complete_info`.
-    unsafe { reovim_f_complete_info(argvars, rettv, fptr) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_preinserted(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: HistoryFunctionData,
-) {
-    // SAFETY: Caller obeys the VimL builtin C-ABI contract for `f_preinserted`.
-    unsafe { reovim_f_preinserted(rettv) }
-}
 
 pub mod host_retired {
     use super::*;
@@ -155,21 +95,6 @@ pub mod host_retired {
         10256
     }
     #[inline(always)]
-    pub fn buffer_fnum(buf: BufferRef) -> i32 {
-        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `handle` (`b_fnum`) at offset 0.
-        unsafe { *buf.as_ptr().cast::<i32>() }
-    }
-    #[inline(always)]
-    pub fn buffer_changedtick(buf: BufferRef) -> i64 {
-        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `changedtick` at offset 224.
-        unsafe { *buf.as_ptr().byte_add(224).cast::<i64>() }
-    }
-    #[inline(always)]
-    pub fn buffer_chartab(buf: BufferRef) -> [u64; 4] {
-        // SAFETY: `BufferRef` guarantees `buf` is a live `buf_T` with `b_chartab` at offset 5592.
-        unsafe { *buf.as_ptr().byte_add(5592).cast::<[u64; 4]>() }
-    }
-    #[inline(always)]
     pub fn deferred_keys() -> [i32; 3] {
         [-26365, -26877, -26621]
     }
@@ -180,10 +105,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn vertical_keys() -> [i32; 2] {
         [-30059, -25707]
-    }
-    #[inline(always)]
-    pub fn leader() -> *mut ApiString {
-        super::super::compl_state(|s| s.leader.get())
     }
     #[inline(always)]
     pub fn menu_one() -> u32 {
@@ -206,16 +127,8 @@ pub mod host_retired {
         s(c"E474: Invalid argument")
     }
     #[inline(always)]
-    pub fn original() -> *mut ApiString {
-        super::super::compl_state(|s| s.orig_text.get())
-    }
-    #[inline(always)]
     pub fn backspace() -> i32 {
         -25195
-    }
-    #[inline(always)]
-    pub fn adjusted_leader() -> *mut ApiString {
-        super::super::compl_state(|s| s.adjusted_leader.get())
     }
     #[inline(always)]
     pub fn nearest() -> u32 {
@@ -317,10 +230,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn highlights() -> [i32; 4] {
         [6, 26, 76, 18]
-    }
-    #[inline(always)]
-    pub fn next_state() -> *mut NextState {
-        super::super::compl_state(|s| s.next_state.get())
     }
     #[inline(always)]
     pub fn collection_timeouts() -> [u64; 3] {

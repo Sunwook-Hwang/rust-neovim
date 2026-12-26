@@ -100,7 +100,6 @@ pub mod native {
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
     pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
-    pub(crate) use crate::spell::retired::entry_spell_suggest_list as spell_suggest_list;
     pub(crate) use crate::startup::globals_retired::IObuff;
     pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::Rows;

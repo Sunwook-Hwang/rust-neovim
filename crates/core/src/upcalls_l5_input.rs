@@ -81,24 +81,12 @@ unsafe extern "C-unwind" {
     // C6a-4: complete, digraph, prompt, mapping, register, edit, history, buffer/os
     pub safe fn reovim_upcall_l5i_compl_active() -> B;
     pub safe fn reovim_upcall_l5i_compl_ctrl_x_mode() -> N;
-    pub fn reovim_upcall_l5i_compl_find_line_end(a: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l5i_compl_find_word_start(a: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l5i_compl_find_word_end(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l5i_compl_set_cpt_callbacks(flags: N) -> N;
     pub safe fn reovim_upcall_l5i_compl_status_sol() -> B;
     pub safe fn reovim_upcall_l5i_compl_len() -> N;
     pub safe fn reovim_upcall_l5i_compl_status_adding() -> B;
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> B;
     pub safe fn reovim_upcall_l5i_compl_ctrl_x_not_default() -> B;
-    pub fn reovim_upcall_l5i_compl_add_infercase(
-        a: *mut u8,
-        b: N,
-        c: B,
-        d: *mut u8,
-        e: N,
-        f: B,
-        g: N,
-    ) -> N;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: N, b: B);
     pub safe fn reovim_upcall_l5i_dig_get_for_char(a: N) -> *mut u8;
     pub safe fn reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
@@ -173,6 +161,19 @@ unsafe extern "Rust" {
 
 // The command and its argument are lent here, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// How many bytes of `text` are before its first word.
+    pub safe fn reovim_upcall_l5i_compl_find_word_start(text: &[u8]) -> usize;
+    /// Where the word at the start of `text` ends.
+    pub safe fn reovim_upcall_l5i_compl_find_word_end(text: &[u8]) -> usize;
+    /// Adds a match that is found in `filename`, none for the current buffer.
+    pub safe fn reovim_upcall_l5i_compl_add_infercase(
+        text: &[u8],
+        ignore_case: bool,
+        filename: Option<&[u8]>,
+        direction: i32,
+        continuation: bool,
+        score: i32,
+    ) -> i32;
     /// Sets what the argument of the mapping command `command`, whose number is `command_index`,
     /// completes to.
     pub safe fn reovim_upcall_l5i_map_set_context(
@@ -275,6 +276,28 @@ mod link_test_stubs {
     pub fn reovim_upcall_l5i_map_clear_buffer(_: reovim_base::typed_refs::LiveBuffer<'_>, _: B) {}
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_compl_find_word_start(_: &[u8]) -> usize {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_compl_find_word_end(text: &[u8]) -> usize {
+        text.len()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_compl_add_infercase(
+        _: &[u8],
+        _: bool,
+        _: Option<&[u8]>,
+        _: i32,
+        _: bool,
+        _: i32,
+    ) -> i32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_map_expand(
         _: Option<&core::ffi::CStr>,
         _: &mut reovim_base::found_names::NameMatches<'_>,
@@ -325,11 +348,8 @@ mod link_test_stubs {
         reovim_upcall_l5i_cb_save() -> N;
         reovim_upcall_l5i_cb_start_batch();
         reovim_upcall_l5i_compl_active() -> B;
-        reovim_upcall_l5i_compl_add_infercase(*mut u8, N, B, *mut u8, N, B, N) -> N;
         reovim_upcall_l5i_compl_check_keys(N, B);
         reovim_upcall_l5i_compl_ctrl_x_not_default() -> B;
-        reovim_upcall_l5i_compl_find_word_end(*mut u8) -> *mut u8;
-        reovim_upcall_l5i_compl_find_word_start(*mut u8) -> *mut u8;
         reovim_upcall_l5i_compl_interrupted() -> B;
         reovim_upcall_l5i_compl_len() -> N;
         reovim_upcall_l5i_compl_set_cpt_callbacks(N) -> N;

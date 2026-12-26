@@ -440,10 +440,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp(p) {
                                         break 'completion;
                                     }
-                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(p);
+                                    p = p.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
                                 }
-                                p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(
-                                    p,
+                                p = p.add(
+                                    crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(
+                                        core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                                    ),
                                 );
                                 let mut n = p.offset_from(aux) as usize;
                                 let mut continuation = false;
@@ -474,8 +476,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     }
                                     aux = reovim_base::text::reovim_text_skipwhite(line);
                                     already = aux;
-                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(aux);
-                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(p);
+                                    p = aux.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(core::ffi::CStr::from_ptr(aux.cast()).to_bytes()));
+                                    p = p.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
                                     if p > aux {
                                         if *aux != b')' && *retired::io_buffer().add(n - 1) != b'\t'
                                         {
@@ -511,15 +513,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         break 'completion;
                                     }
                                 }
-                                let filename = if current_name == curbuf_ptr_field(buf::FNAME) {
-                                    ptr::null_mut()
-                                } else {
-                                    current_name
-                                };
+                                let filename = (current_name != curbuf_ptr_field(buf::FNAME)
+                                    && !current_name.is_null())
+                                .then(|| core::ffi::CStr::from_ptr(current_name.cast()).to_bytes());
                                 let result =
                                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
-                                        aux,
-                                        n as i32,
+                                        core::slice::from_raw_parts(aux, n),
                                         reovim_base::option_values::IGNORECASE.get(),
                                         filename,
                                         direction,

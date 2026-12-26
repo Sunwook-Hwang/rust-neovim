@@ -819,10 +819,10 @@ pub(crate) fn next_match(
     if query.fuzzy && char_options.0 & crate::value::mbyte::CMP_INTERNAL == 0 {
         return None;
     }
-    let fnum = super::complete::host::buffer_fnum(buf.raw());
-    let changedtick = super::complete::host::buffer_changedtick(buf.raw());
-    let chartab = super::complete::host::buffer_chartab(curbuf.raw());
-    if super::complete::host::buffer_chartab(buf.raw()) != chartab {
+    let fnum = buf.number();
+    let changedtick = buf.read(reovim_base::typed_refs::buf::CHANGEDTICK);
+    let chartab = curbuf.read(reovim_base::typed_refs::buf::CHARTAB);
+    if buf.read(reovim_base::typed_refs::buf::CHARTAB) != chartab {
         return None;
     }
     let line_count = buf.line_count();

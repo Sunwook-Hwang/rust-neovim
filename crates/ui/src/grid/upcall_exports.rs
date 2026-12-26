@@ -133,7 +133,6 @@ upcall_export!(
     (),
     pum::reovim_pum_redraw()
 );
-upcall_export!(reovim_upcall_l6g_pum_set_event_info, (dict: *mut Dict), pum::reovim_pum_set_event_info(dict.as_mut()));
 upcall_export!(reovim_upcall_l6g_pum_make_popup, (path: *const u8, use_mouse_pos: i32), pum::retired::pum_make_popup(path, use_mouse_pos));
 upcall_export!(
     safe reovim_upcall_l6g_dump_pum_width_stats,
@@ -193,4 +192,8 @@ pub fn reovim_upcall_l6g_grid_line_cell(col: i32) -> (u32, i32) {
 #[unsafe(export_name = "reovim_upcall_l6g_grid_line_text")]
 pub fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32 {
     super::controller::grid_line_puts_slice(col, text, true, attr)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_pum_set_event_info")]
+pub fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut Dict>) {
+    pum::reovim_pum_set_event_info(dict);
 }

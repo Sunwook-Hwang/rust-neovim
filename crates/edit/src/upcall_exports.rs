@@ -129,9 +129,9 @@ macro_rules! table_callback {
         });
     };
 }
-table_callback!(did_set_completefunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_completefunc);
-table_callback!(did_set_omnifunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
-table_callback!(did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
+table_callback!(safe did_set_completefunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_completefunc);
+table_callback!(safe did_set_omnifunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
+table_callback!(safe did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
 table_callback!(safe did_set_operatorfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
 table_callback!(f_cindent, (args: *mut Value, ret: *mut Value, data: Data), crate::value::cindent::retired::f_cindent);
 

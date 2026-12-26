@@ -331,12 +331,7 @@ pub fn reovim_builtin_pum_getpos(ret: &mut Value) {
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
     };
-    // SAFETY: `dict` is a freshly allocated `Dict` on the editor main thread.
-    unsafe {
-        crate::value::expression::evaluator::funcs_retired::native::pum_set_event_info(
-            dict.as_ptr(),
-        );
-    }
+    crate::value::expression::evaluator::funcs_retired::native::pum_set_event_info(Some(&mut dict));
 }
 
 pub fn reovim_builtin_swapfilelist(ret: &mut Value) {

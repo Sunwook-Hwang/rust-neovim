@@ -135,27 +135,49 @@ pub fn reovim_ins_compl_col() -> i32 {
 pub fn reovim_ins_compl_len() -> i32 {
     compl_state(|s| s.length.get())
 }
-pub fn reovim_ins_compl_leader() -> *mut u8 {
-    leader_text().data
+/// The leader, or else the text that the completion started with.
+pub fn reovim_ins_compl_leader() -> Option<Rc<CStr>> {
+    leader_text().0
 }
 pub fn reovim_ins_compl_leader_len() -> usize {
-    leader_text().size
+    leader_text().len()
 }
-export_c!(safe reovim_ins_compl_pum_key,(c:i32)->bool,h,{host::popup_visible()&&host::navigation_keys().contains(&c)});
-export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,reovim_state::typed_refs::win::BUFFER.offset()) == s.curr_buf.get())});
-export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).set_number(reovim_ins_compl_add_tv(args,0,false) as i64)});
-export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(){(*result).set_number(1);}});
-export_c!(safe reovim_thesaurus_func_complete,(kind:i32)->bool,h,{kind==266&&(*local_function(crate::cursor::curbuf().raw(),2)!=0||reovim_base::option_values::THESAURUSFUNC.first_byte()!=0)});
-export_c!(safe reovim_save_orig_extmarks,()->(),h,{
-    let row=reovim_base::window_cursor::cursor().line-1;
-    let col=compl_state(|s| s.column.get());
-    let marks = host::extmarks_in(crate::cursor::curbuf().raw(),row,col,col+compl_state(|s| s.length.get()));
+pub fn reovim_ins_compl_pum_key(c: i32) -> bool {
+    host::popup_visible() && host::navigation_keys().contains(&c)
+}
+/// Whether completion runs in `window`, which still shows the buffer that it started in.
+pub fn reovim_ins_compl_win_active(window: LiveWindow<'_>) -> bool {
+    compl_state(|s| s.is_active_in(window.raw(), window.buffer().map(LiveBuffer::raw)))
+}
+pub fn reovim_thesaurus_func_complete(kind: i32) -> bool {
+    kind == 266
+        && (!local_function_bytes(curbuf().raw(), 2).is_empty()
+            || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0)
+}
+pub fn reovim_save_orig_extmarks() {
+    let row = reovim_base::window_cursor::cursor().line - 1;
+    let (col, length) = compl_state(|s| (s.column.get(), s.length.get()));
+    let marks = host::extmarks_in(curbuf().raw(), row, col, col + length);
     compl_state(|s| s.append_orig_extmarks(marks));
-});
-export_c!(safe reovim_restore_orig_extmarks,()->(),h,{
+}
+pub fn reovim_restore_orig_extmarks() {
     let marks = compl_state(CompleteRuntimeState::snapshot_orig_extmarks);
     for info in marks.into_iter().rev() {
         host::apply_extmark(info);
     }
-});
-export_c!(safe reovim_get_next_include_file_completion,(kind:i32)->(),h,{let search_kind=if kind==263&&compl_state(|s| s.continuation.get())&16==0{host::find_define()}else{host::find_any()};let pat=compl_pattern();let pat_slice = if pat.data.is_null() { &[] } else { core::slice::from_raw_parts(pat.data, pat.size) };host::include_search(pat_slice,compl_state(|s| s.direction.get()),search_kind,compl_state(|s| s.autocomplete.get()));});
+}
+pub fn reovim_get_next_include_file_completion(kind: i32) {
+    let (continuation, direction, silent) = compl_state(|s| {
+        (
+            s.continuation.get(),
+            s.direction.get(),
+            s.autocomplete.get(),
+        )
+    });
+    let search_kind = if kind == 263 && continuation & 16 == 0 {
+        host::find_define()
+    } else {
+        host::find_any()
+    };
+    host::include_search(&compl_pattern(), direction, search_kind, silent);
+}

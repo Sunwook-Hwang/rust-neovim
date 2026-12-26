@@ -2429,8 +2429,8 @@ safe_export!(reovim_copy_substring_from_pos, (start:*mut crate::value::mbyte::Po
         }
     }
     let last = crate::options::host::completion_current_line((*end).line);
-    let word_end = crate::options::host::completion_word_end(last.add((*end).col as usize));
-    let last_length = word_end.offset_from(last) as usize;
+    let column = (*end).col as usize;
+    let last_length = column + crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(bytes(last.add(column)));
     let offset = if single { (*end).col as usize } else { 0 };
     text.extend_from_slice(core::slice::from_raw_parts(last.add(offset),last_length-offset));
     let owned = crate::allocation::xmemdupz(text.as_ptr().cast(), text.len());
@@ -2463,8 +2463,7 @@ safe_export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i3
 
     let line = crate::options::host::completion_current_line((*end).line);
     let suffix = line.add((*end).col as usize);
-    let word_end = crate::options::host::completion_word_end(suffix);
-    let suffix_length = word_end.offset_from(suffix) as usize;
+    let suffix_length = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(bytes(suffix));
     let result = crate::options::retired::xmalloc(length as usize+suffix_length+1);
     ptr::copy(pattern,result,length as usize);
     if suffix_length != 0 {

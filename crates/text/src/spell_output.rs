@@ -28,10 +28,7 @@ use crate::{
         reovim_upcall_l6s_redraw_later as redraw_later,
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, win};
 use reovim_base::{allocation, editor_globals, render, unicode, utf8, utf8proc};
 
@@ -68,20 +65,9 @@ fn append_line(n: i32, line_z: &CStr) {
     }
 }
 
-fn add_completion_infercase(word_z: &CStr, len: i32, dir: i32) -> i32 {
-    // SAFETY: Slot 18 (`p_ic`) is an `i32` global and `word_z` is NUL-terminated.
-    unsafe {
-        let ic = reovim_base::live_state::ignorecase();
-        compl_add_infercase(
-            word_z.as_ptr().cast_mut().cast(),
-            len,
-            ic,
-            ptr::null_mut(),
-            dir,
-            false,
-            0,
-        )
-    }
+fn add_completion_infercase(word: &[u8], dir: i32) -> i32 {
+    let ignore_case = reovim_base::live_state::ignorecase();
+    compl_add_infercase(word, ignore_case, None, dir, false, 0)
 }
 
 fn is_compl_interrupted() -> bool {
@@ -230,14 +216,11 @@ fn word_safe(
         } else {
             crate::spell_lookup::cstr_prefix_eq(p_bytes, pat, size)
         };
-        if equal {
-            copy_cstr_buf(&mut out_z, p_bytes);
-            if let Some(dir) = direction
-                && let Ok(word_cstr) = CStr::from_bytes_until_nul(&out_z)
-                && add_completion_infercase(word_cstr, p_bytes.len() as i32, *dir) == 1
-            {
-                *dir = 1;
-            }
+        if equal
+            && let Some(dir) = direction
+            && add_completion_infercase(p_bytes, *dir) == 1
+        {
+            *dir = 1;
         }
         return;
     }
@@ -707,63 +690,9 @@ pub extern "C-unwind" fn reovim_spell_output_ex_dump_force(forceit: bool) {
     ex_dump(forceit);
 }
 
-/// # Safety
-/// Caller passes optional NUL-terminated `p` and optional writable `d`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_dump(p: *mut u8, i: i32, d: *mut i32, f: i32) {
-    // SAFETY: Non-null `p` is NUL-terminated and non-null `d` is valid for `&mut i32`.
-    let (pattern, direction) = unsafe {
-        (
-            (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes()),
-            (!d.is_null()).then(|| &mut *d),
-        )
-    };
-    dump_safe(pattern, i != 0, direction, f);
-}
-
-/// # Safety
-/// Caller passes live `s`, NUL-terminated `w`, optional NUL-terminated `p`, and optional writable `d`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_word(
-    s: *mut Slang,
-    w: *mut u8,
-    p: *mut u8,
-    d: *mut i32,
-    f: i32,
-    b: i32,
-    n: i32,
-) {
-    // SAFETY: `s` is live, `w` and optional `p` are NUL-terminated, and optional `d` is valid.
-    let (lang, input, pattern, direction) = unsafe {
-        (
-            &*s,
-            CStr::from_ptr(w.cast()).to_bytes(),
-            (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes()),
-            (!d.is_null()).then(|| &mut *d),
-        )
-    };
-    word_safe(lang, input, pattern, direction, f, b, n);
-}
-
-/// # Safety
-/// Caller passes live `s`, NUL-terminated `w`, optional NUL-terminated `p`, and optional writable `d`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_prefixes(
-    s: *mut Slang,
-    w: *mut u8,
-    p: *mut u8,
-    d: *mut i32,
-    f: i32,
-    b: i32,
-    n: i32,
-) -> i32 {
-    // SAFETY: `s` is live, `w` and optional `p` are NUL-terminated, and optional `d` is valid.
-    let (lang, input, pattern, direction) = unsafe {
-        (
-            &*s,
-            CStr::from_ptr(w.cast()).to_bytes(),
-            (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes()),
-            (!d.is_null()).then(|| &mut *d),
-        )
-    };
-    prefixes_safe(lang, input, pattern, direction, f, b, n)
+/// Adds the words of the word lists that start with `pattern` to the completion.
+pub fn dump_matches(pattern: &[u8], ignore_case: bool, direction: &mut i32) {
+    dump_safe(Some(pattern), ignore_case, Some(direction), 0);
 }
 
 #[cfg(test)]

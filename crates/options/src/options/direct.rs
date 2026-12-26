@@ -123,15 +123,14 @@ pub(super) mod host_fns {
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
     host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear as cmdline_popup_check_clear;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear as popup_clear;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as popup_undisplay;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as cmdwin_hide_popup;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
-    host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
     host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
     pub use crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd as completion_sign_context;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as no_search_highlight;

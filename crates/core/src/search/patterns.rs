@@ -2827,6 +2827,31 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         submatch + 1
     }
 }
+/// The next match of `pattern` in `buffer` from `position` on, which moves there.
+pub fn search_in_buffer(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    position: &mut crate::value::mbyte::Position,
+    dir: i32,
+    pattern: &[u8],
+    options: i32,
+    pat_use: i32,
+) -> i32 {
+    searchit(
+        SearchQuery {
+            win: None,
+            buf: Some(buffer),
+            dir,
+            pat: pattern,
+            saved_len: pattern.len(),
+            count: 1,
+            options,
+            pat_use,
+        },
+        position,
+        None,
+        None,
+    )
+}
 /// # Safety
 /// Caller passes valid window, buffer, position, pattern, and optional `end_pos` / `SearchArgs` pointers on the main thread.
 #[allow(clippy::too_many_arguments)]

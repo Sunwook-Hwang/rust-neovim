@@ -16,7 +16,7 @@ fn next_undo_direction(redo: bool, vi_compatible: bool, current_undoes: bool) ->
 pub fn undo_do(count: i32, quiet: bool, event: bool) {
     // SAFETY: Current buffer and undo tree are live on the main editor thread.
     unsafe {
-        if !reovim_undo_allowed(current()) {
+        if !undo_allowed(current_live_mut().as_ref()) {
             return;
         }
         retired::set_u_newcount(0);

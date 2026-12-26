@@ -378,10 +378,7 @@ pub use dictionary::{
 pub use language::reovim_spell_language_parse as entry_parse_spelllang;
 pub use lookup::reovim_spell_lookup_check as entry_spell_check;
 pub use suggest_command::reovim_spell_sugcommand as entry_spell_suggest;
-pub use suggest_drive::{
-    reovim_spell_sugdrive_check_sps as entry_spell_check_sps,
-    reovim_spell_sugdrive_list as entry_spell_suggest_list,
-};
+pub use suggest_drive::reovim_spell_sugdrive_check_sps as entry_spell_check_sps;
 
 /// `:mkspell`
 pub fn ex_mkspell(command: &crate::value::abi_types::Exarg) {

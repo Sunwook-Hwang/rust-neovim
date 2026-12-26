@@ -87,7 +87,10 @@ check_upcall_l6g!(
     reovim_upcall_l6g_pum_display,
     rust(Rc<MenuItems>, i32, bool, i32) -> ()
 );
-check_upcall_l6g!(reovim_upcall_l6g_pum_set_event_info, (*mut Dict));
+check_upcall_l6g!(
+    reovim_upcall_l6g_pum_set_event_info,
+    rust(Option<&mut Dict>) -> ()
+);
 check_upcall_l6g!(reovim_upcall_l6g_pum_make_popup, (*const u8, i32));
 check_upcall_l6g!(reovim_upcall_l6g_dump_pum_width_stats, ());
 check_upcall_l6g!(reovim_upcall_l6g_terminal_running, (V) -> bool);

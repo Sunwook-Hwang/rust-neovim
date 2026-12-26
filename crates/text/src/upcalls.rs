@@ -4,6 +4,15 @@ use core::ffi::c_void;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// Adds a match that is found in `filename`, none for the current buffer.
+    pub safe fn reovim_upcall_l5i_compl_add_infercase(
+        text: &[u8],
+        ignore_case: bool,
+        filename: Option<&[u8]>,
+        direction: i32,
+        continuation: bool,
+        score: i32,
+    ) -> i32;
     pub safe fn reovim_autocmd_fire(request: reovim_base::autocmd_event::AutoEvent<'_>) -> bool;
     /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
     pub safe fn reovim_upcall_l4e_alist_exp(
@@ -183,15 +192,6 @@ unsafe extern "C-unwind" {
         single_match: *mut crate::regex_types::Match,
     ) -> *mut u8;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.
-    pub fn reovim_upcall_l5i_compl_add_infercase(
-        a: *mut u8,
-        b: i32,
-        c: bool,
-        d: *mut u8,
-        e: i32,
-        f: bool,
-        g: i32,
-    ) -> i32;
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);

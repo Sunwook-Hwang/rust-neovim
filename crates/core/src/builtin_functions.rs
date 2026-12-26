@@ -3,7 +3,7 @@
 use reovim_command::arglist::retired as arglist;
 use reovim_display::diff::retired as diff_retired;
 use reovim_display::fuzzy;
-use reovim_edit::input::{buffer as getchar, digraph, history, mapping};
+use reovim_edit::input::{buffer as getchar, complete, digraph, history, mapping};
 use reovim_expr::value::builtin;
 use reovim_expr::value::expression;
 use reovim_expr::value::expression::evaluator;
@@ -39,10 +39,6 @@ unsafe extern "C" {
     fn f_assert_true(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_chdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_cindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_complete(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_complete_add(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_complete_check(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_complete_info(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_ctxpop(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_delete(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_executable(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -75,7 +71,6 @@ unsafe extern "C" {
     fn f_lispindent(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_mkdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_pathshorten(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_preinserted(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_readblob(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_readdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_readfile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -456,10 +451,10 @@ const fn body(function: Function) -> Body {
         F::Chdir => Raw(f_chdir),
         F::Cindent => Raw(f_cindent),
         F::CmdcompleteInfo => Plain(completion::cmdcomplete_info),
-        F::Complete => Raw(f_complete),
-        F::CompleteAdd => Raw(f_complete_add),
-        F::CompleteCheck => Raw(f_complete_check),
-        F::CompleteInfo => Raw(f_complete_info),
+        F::Complete => View(complete::complete),
+        F::CompleteAdd => View(complete::complete_add),
+        F::CompleteCheck => Plain(complete::complete_check),
+        F::CompleteInfo => View(complete::complete_info),
         F::Ctxpop => Raw(f_ctxpop),
         F::Delete => Raw(f_delete),
         F::DiffFiller => Raw(diff_retired::f_diff_filler),
@@ -536,7 +531,7 @@ const fn body(function: Function) -> Body {
         F::Matchfuzzypos => Takes(fuzzy::reovim_f_matchfuzzypos),
         F::Mkdir => Raw(f_mkdir),
         F::Pathshorten => Raw(f_pathshorten),
-        F::Preinserted => Raw(f_preinserted),
+        F::Preinserted => Plain(complete::preinserted),
         F::Readblob => Raw(f_readblob),
         F::Readdir => Raw(f_readdir),
         F::Readfile => Raw(f_readfile),

@@ -85,16 +85,18 @@ c!(reovim_upcall_l5i_buf_append_char_redobuff, (N));
 type CV = *const c_void;
 c!(reovim_upcall_l5i_compl_active, () -> B);
 c!(reovim_upcall_l5i_compl_ctrl_x_mode, () -> N);
-c!(reovim_upcall_l5i_compl_find_line_end, (*mut u8) -> *mut u8);
-c!(reovim_upcall_l5i_compl_find_word_start, (*mut u8) -> *mut u8);
-c!(reovim_upcall_l5i_compl_find_word_end, (*mut u8) -> *mut u8);
+c!(reovim_upcall_l5i_compl_find_word_start, rust (&[u8]) -> usize);
+c!(reovim_upcall_l5i_compl_find_word_end, rust (&[u8]) -> usize);
 c!(reovim_upcall_l5i_compl_set_cpt_callbacks, (N) -> N);
 c!(reovim_upcall_l5i_compl_status_sol, () -> B);
 c!(reovim_upcall_l5i_compl_len, () -> N);
 c!(reovim_upcall_l5i_compl_status_adding, () -> B);
 c!(reovim_upcall_l5i_compl_interrupted, () -> B);
 c!(reovim_upcall_l5i_compl_ctrl_x_not_default, () -> B);
-c!(reovim_upcall_l5i_compl_add_infercase, (*mut u8, N, B, *mut u8, N, B, N) -> N);
+c!(
+    reovim_upcall_l5i_compl_add_infercase,
+    rust(&[u8], B, Option<&[u8]>, N, B, N) -> N
+);
 c!(reovim_upcall_l5i_compl_check_keys, (N, B));
 c!(reovim_upcall_l5i_dig_get_for_char, (N) -> *mut u8);
 c!(reovim_upcall_l5i_dig_keymap_init, () -> *mut u8);

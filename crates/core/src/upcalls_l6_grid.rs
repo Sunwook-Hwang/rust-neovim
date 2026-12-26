@@ -16,6 +16,8 @@ type W = *mut GridView;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Puts the place and the size of the popup menu in `dict`, when it is shown.
+    pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut Dict>);
     /// Starts to draw screen line `row` of `win`.
     pub safe fn reovim_upcall_l6g_window_line_start(win: LiveWindow<'_>, row: i32);
     /// The character and the attribute that column `col` of the line in work shows now.
@@ -100,7 +102,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_pum_undisplay(p0: bool);
     pub safe fn reovim_upcall_l6g_pum_ui_flush();
     pub safe fn reovim_upcall_l6g_pum_redraw();
-    pub fn reovim_upcall_l6g_pum_set_event_info(p0: *mut Dict);
     pub fn reovim_upcall_l6g_pum_make_popup(p0: *const u8, p1: i32);
     pub safe fn reovim_upcall_l6g_dump_pum_width_stats();
     pub fn reovim_upcall_l6g_terminal_running(p0: V) -> bool;
@@ -146,6 +147,7 @@ pub use tui_test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod tui_test_stubs {
     use super::*;
+    pub fn reovim_upcall_l6g_pum_set_event_info(_: Option<&mut Dict>) {}
     pub fn reovim_upcall_l6g_window_line_start(_: LiveWindow<'_>, _: i32) {}
     pub fn reovim_upcall_l6g_pum_display(_: Rc<MenuItems>, _: i32, _: bool, _: i32) {}
     pub fn reovim_upcall_l6g_grid_line_cell(_: i32) -> (u32, i32) {
@@ -206,7 +208,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_pum_get_height() -> i32;
         reovim_upcall_l6g_pum_make_popup(*const u8, i32);
         reovim_upcall_l6g_pum_redraw();
-        reovim_upcall_l6g_pum_set_event_info(*mut Dict);
         reovim_upcall_l6g_pum_undisplay(bool);
         reovim_upcall_l6g_pum_visible() -> bool;
         reovim_upcall_l6g_schar_from_buf(*const u8, usize) -> u32;

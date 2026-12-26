@@ -71,17 +71,23 @@ pub(crate) fn syn_id2name_api_string(id: i32) -> crate::decoration::ApiString {
 /// # Safety
 /// Command list and Native command execution services remain live through callbacks.
 pub use super::apply_init_cmdline as reovim_group_syn_init_cmdline_highlight;
+/// The attributes of the highlight group `name`, 0 when there is none.
+pub fn syn_name_attr(name: &[u8]) -> i32 {
+    let id = if name.first() == Some(&b'@') {
+        check_group(name)
+    } else {
+        lookup_slice(name)
+    };
+    if id == 0 {
+        return 0;
+    }
+    syn_ns_id2attr_ref(-1, id, &mut false)
+}
 /// # Safety
 /// Name is Native NUL-terminated text and namespace callbacks obey Native lifetimes.
 pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {
     // SAFETY: Caller supplies valid NUL-terminated `name` text.
-    let id = unsafe { reovim_group_syn_name2id(name) };
-    if id != 0 {
-        let mut optional = false;
-        syn_ns_id2attr_ref(-1, id, &mut optional)
-    } else {
-        0
-    }
+    syn_name_attr(unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_bytes())
 }
 /// # Safety
 /// Name is Native NUL-terminated text; @ lookup can add parent groups.

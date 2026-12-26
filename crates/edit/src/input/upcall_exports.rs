@@ -164,16 +164,12 @@ use super::register::{self as ir, retired as irr};
 type CV = *const c_void;
 e!(safe reovim_upcall_l5i_compl_active, () -> B, icr::ins_compl_active());
 e!(safe reovim_upcall_l5i_compl_ctrl_x_mode, () -> N, ic::current_ctrl_x_mode());
-e!(reovim_upcall_l5i_compl_find_line_end, (a: *mut u8) -> *mut u8, ic::reovim_find_line_end(a));
-e!(reovim_upcall_l5i_compl_find_word_start, (a: *mut u8) -> *mut u8, ic::reovim_find_word_start(a));
-e!(reovim_upcall_l5i_compl_find_word_end, (a: *mut u8) -> *mut u8, ic::reovim_find_word_end(a));
 e!(safe reovim_upcall_l5i_compl_set_cpt_callbacks, (flags: N) -> N, ic::reovim_set_cpt_callbacks(flags));
 e!(safe reovim_upcall_l5i_compl_status_sol, () -> B, icr::compl_status_sol());
 e!(safe reovim_upcall_l5i_compl_len, () -> N, icr::ins_compl_len());
 e!(safe reovim_upcall_l5i_compl_status_adding, () -> B, icr::compl_status_adding());
 e!(safe reovim_upcall_l5i_compl_interrupted, () -> B, icr::ins_compl_interrupted());
 e!(safe reovim_upcall_l5i_compl_ctrl_x_not_default, () -> B, icr::ctrl_x_mode_not_default());
-e!(reovim_upcall_l5i_compl_add_infercase, (a: *mut u8, b: N, c: B, d: *mut u8, e: N, f: B, g: N) -> N, icr::ins_compl_add_infercase(a, b, c, d, e, f, g));
 e!(safe reovim_upcall_l5i_compl_check_keys, (a: N, b: B), icr::ins_compl_check_keys(a, b));
 e!(safe reovim_upcall_l5i_dig_get_for_char, (a: N) -> *mut u8, idr::get_digraph_for_char(a));
 e!(safe reovim_upcall_l5i_dig_keymap_init, () -> *mut u8, idr::keymap_init());
@@ -280,4 +276,23 @@ pub fn reovim_upcall_l5i_buf_insert_typeahead(
     silent: bool,
 ) -> bool {
     ib::insert_typeahead(keys, noremap, offset, not_typed, silent)
+}
+#[unsafe(export_name = "reovim_upcall_l5i_compl_find_word_start")]
+pub fn reovim_upcall_l5i_compl_find_word_start(text: &[u8]) -> usize {
+    ic::find_word_start_bytes(text)
+}
+#[unsafe(export_name = "reovim_upcall_l5i_compl_find_word_end")]
+pub fn reovim_upcall_l5i_compl_find_word_end(text: &[u8]) -> usize {
+    ic::find_word_end_bytes(text)
+}
+#[unsafe(export_name = "reovim_upcall_l5i_compl_add_infercase")]
+pub fn reovim_upcall_l5i_compl_add_infercase(
+    text: &[u8],
+    ignore_case: bool,
+    filename: Option<&[u8]>,
+    direction: i32,
+    continuation: bool,
+    score: i32,
+) -> i32 {
+    ic::ins_compl_add_infercase_bytes(text, ignore_case, filename, direction, continuation, score)
 }

@@ -230,33 +230,26 @@ pub(crate) fn undo_level(b: LiveBuffer<'_>) -> i64 {
     resolve_undo_level(b.read(buf::UNDOLEVELS), global)
 }
 
-/// # Safety
-/// Native permission globals and buffer options are live; errors retain original precedence.
-pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and editor lock globals are initialized.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return false;
-        };
-        let failure = check_undo_allowed_reason(
-            buf.modifiable(),
-            reovim_base::editor_globals::sandbox(),
-            *textlock(),
-            crate::upcalls::reovim_upcall_l4e_expr_map_locked(),
-        );
-        if let Some(reason) = failure {
-            if let Some((msg, internal)) = retired::undo_error_msg(reason.error_id()) {
-                if internal {
-                    reovim_base::upcalls::siemsg(msg);
-                } else {
-                    reovim_base::upcalls::semsg(msg);
-                }
-            }
-            false
+/// Whether the text of `buffer` may change; tells the user why not.
+pub fn undo_allowed(buffer: LiveBuffer<'_>) -> bool {
+    // SAFETY: the counter is an `i32` that only the main thread uses.
+    let textlock = unsafe { *textlock() };
+    let failure = check_undo_allowed_reason(
+        buffer.modifiable(),
+        reovim_base::editor_globals::sandbox(),
+        textlock,
+        crate::upcalls::reovim_upcall_l4e_expr_map_locked(),
+    );
+    if let Some(reason) = failure
+        && let Some((msg, internal)) = retired::undo_error_msg(reason.error_id())
+    {
+        if internal {
+            reovim_base::upcalls::siemsg(msg);
         } else {
-            true
+            reovim_base::upcalls::semsg(msg);
         }
     }
+    failure.is_none()
 }
 
 pub(crate) fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
