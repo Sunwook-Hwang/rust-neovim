@@ -1128,7 +1128,7 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_VTS_ARRAY);
     const B_P_KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(super::CLEANUP_B_P_KEYMAP);
     const B_KMAP_GA: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_KMAP_GA);
-    const B_S_CAP_PROG: FieldOffset<BufferTag, *mut c_void> =
+    const B_S_CAP_PROG: FieldOffset<BufferTag, Option<crate::regex::Program>> =
         FieldOffset::new(super::CLEANUP_B_S_B_CAP_PROG);
     const B_P_AC: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_AC);
     const B_P_AR: FieldOffset<BufferTag, i32> =
@@ -1170,7 +1170,7 @@ fn free_buf_options_live(
         for &opt in BUF_STR_OPTS_SYN {
             clear_buffer_string(live_buf, opt);
         }
-        super::host::free_regex(live_buf, B_S_CAP_PROG);
+        live_buf.replace(B_S_CAP_PROG, None);
         for &opt in BUF_STR_OPTS_MID {
             clear_buffer_string(live_buf, opt);
         }
@@ -1664,51 +1664,36 @@ fn home_replace_alloc(
 }
 
 fn fname_matches_cstr(
-    rm: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
+    matched: &mut crate::regex::Match,
     name_cstr: &CStr,
     ignore_case: bool,
 ) -> bool {
-    use reovim_base::typed_refs::regmatch;
-    if rm.read(regmatch::PROGRAM).is_null() {
+    if matched.prog.is_none() {
         return false;
     }
     let file_ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
-    rm.write(regmatch::IGNORE_CASE, file_ignore_case || ignore_case);
-    if super::host::regex_execute(rm, name_cstr) {
-        return true;
-    }
-    !rm.read(regmatch::PROGRAM).is_null()
-        && with_home_replaced_cstr(None, name_cstr, |home| {
-            super::host::regex_execute(rm, home)
-        }) == Some(true)
+    matched.set_ignorecase(file_ignore_case || ignore_case);
+    matched.is_match(name_cstr)
+        || (matched.prog.is_some()
+            && with_home_replaced_cstr(None, name_cstr, |home| matched.is_match(home))
+                == Some(true))
 }
 
-fn buflist_match(
-    rm: Option<&mut reovim_base::typed_refs::LiveRegMatchMut<'_>>,
-    live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-    ignore_case: bool,
-) -> *mut u8 {
-    let (Some(rm), Some(live_buf)) = (rm, live_buf) else {
-        return ptr::null_mut();
-    };
-    matched_buffer_name(rm, live_buf, ignore_case)
-        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
-}
 /// The name of the buffer that matches: the short one, else the full one.
 fn matched_buffer_name<'b>(
-    rm: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
+    matched: &mut crate::regex::Match,
     buffer: reovim_base::typed_refs::LiveBuffer<'b>,
     ignore_case: bool,
 ) -> Option<&'b CStr> {
-    use reovim_base::typed_refs::{buf, regmatch};
+    use reovim_base::typed_refs::buf;
     if let Some(name) = buffer.read_cstr(buf::SFNAME)
-        && fname_matches_cstr(rm, name, ignore_case)
+        && fname_matches_cstr(matched, name, ignore_case)
     {
         return Some(name);
     }
-    buffer.read_cstr(buf::FULL_NAME).filter(|name| {
-        !rm.read(regmatch::PROGRAM).is_null() && fname_matches_cstr(rm, name, ignore_case)
-    })
+    buffer
+        .read_cstr(buf::FULL_NAME)
+        .filter(|name| fname_matches_cstr(matched, name, ignore_case))
 }
 /// Find the one buffer whose name matches the first `pat_len` bytes of `argument`. An error
 /// message names all of `argument`, like nvim: the rest of the command line is part of it.
@@ -1720,7 +1705,6 @@ pub fn buflist_findpat(
     current_tab_only: bool,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
-    use reovim_base::typed_refs::{LiveRegMatchMut, regmatch};
     let pat_bytes = &argument[..pat_len];
     // SAFETY: Compiles and matches `pat_bytes` against live buffers on the editor main thread.
     unsafe {
@@ -1757,20 +1741,18 @@ pub fn buflist_findpat(
                     } else {
                         &converted_bytes[..]
                     };
-                    let mut storage = [0usize; 64];
-                    let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
-                        .expect("stack regmatch");
-                    let compiled = CStr::from_bytes_until_nul(pat_slice)
-                        .map_or(ptr::null_mut(), super::host::regex_compile);
-                    rm.write(regmatch::PROGRAM, compiled);
+                    let program = CStr::from_bytes_until_nul(pat_slice)
+                        .ok()
+                        .and_then(super::host::regex_compile);
+                    let mut matched = crate::regex::Match::new(program, false);
                     for live_buf in core::iter::successors(super::host::lastbuf_live(), |b| b.prev())
                     {
-                        if rm.read(regmatch::PROGRAM).is_null() {
+                        if matched.prog.is_none() {
                             return -1;
                         }
                         if live_buf.read(buf::LISTED) == listed
                             && (!diffmode || super::host::buffer_diffmode(live_buf))
-                            && !buflist_match(Some(&mut rm), Some(live_buf), false).is_null()
+                            && matched_buffer_name(&mut matched, live_buf, false).is_some()
                         {
                             let visible = !current_tab_only
                                 || super::host::windows_live_iter()
@@ -1784,7 +1766,6 @@ pub fn buflist_findpat(
                             }
                         }
                     }
-                    super::host::free_regex(&mut rm, regmatch::PROGRAM);
                     if found >= 0 {
                         break;
                     }
@@ -4381,28 +4362,19 @@ fn completion_order(ranks: &[i64], current: Option<usize>) -> Vec<usize> {
 
 /// The names of the listed buffers that `pattern` matches.
 pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
-    use reovim_base::typed_refs::{LiveBuffer, LiveRegMatchMut, buf, regmatch, win};
+    use reovim_base::typed_refs::{LiveBuffer, buf, win};
     let only_diff = options & super::COMPLETION_DIFF_FILTER != 0;
     if only_diff && super::host::curwin_live().is_none_or(|w| w.read(win::DIFF) == 0) {
         return None;
     }
     let current = super::host::curbuf_live().map(LiveBuffer::as_ptr);
-    let mut storage = [0usize; 64];
-    // SAFETY: the storage is large enough for an empty regmatch, `pattern` is a C string and the
-    // buffers of the list are live on the main thread.
-    let (fuzzy, mut rm) = unsafe {
-        let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
-            .expect("stack regmatch");
-        let fuzzy = super::host::completion_fuzzy(pattern.as_ptr().cast());
-        if !fuzzy {
-            let program = super::host::regex_compile(strip_leading_caret_cstr(pattern));
-            if program.is_null() {
-                return None;
-            }
-            rm.write(regmatch::PROGRAM, program);
-        }
-        (fuzzy, rm)
-    };
+    // SAFETY: `pattern` is a C string.
+    let fuzzy = unsafe { super::host::completion_fuzzy(pattern.as_ptr().cast()) };
+    let mut matched = crate::regex::Match::default();
+    if !fuzzy {
+        let program = super::host::regex_compile(strip_leading_caret_cstr(pattern))?;
+        matched.prog = Some(program);
+    }
     // SAFETY: the buffer is live.
     let in_diff_mode =
         |buffer: LiveBuffer<'_>| super::host::buffer_diffmode(buffer);
@@ -4428,7 +4400,7 @@ pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
             ranks.push(score);
             name
         } else {
-            let Some(name) = matched_buffer_name(&mut rm, buffer, ignore_case) else {
+            let Some(name) = matched_buffer_name(&mut matched, buffer, ignore_case) else {
                 continue;
             };
             if last_used {
@@ -4444,9 +4416,6 @@ pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
         } else {
             found.push(name.to_bytes());
         }
-    }
-    if !fuzzy {
-        super::host::free_regex(&mut rm, regmatch::PROGRAM);
     }
     if fuzzy || last_used {
         found.arrange(completion_order(&ranks, current_position));

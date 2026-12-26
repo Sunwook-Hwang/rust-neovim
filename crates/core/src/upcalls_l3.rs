@@ -5,22 +5,12 @@
 //! Zero runtime hook tables, zero init-order hazards. Every declaration is type-checked at
 //! compile time in `crate::upcall_checks_l3`.
 
-use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- regex ---
-    pub fn reovim_upcall_l3_vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog;
-    pub fn reovim_upcall_l3_vim_regexec_string(
-        m: *mut Match,
-        line: *const u8,
-        col: i32,
-        nl: bool,
-    ) -> bool;
-    pub fn reovim_upcall_l3_regex_exec(matched: *mut Match, line: *const u8, col: i32) -> bool;
-    pub fn reovim_upcall_l3_regex_free_program(prog: *mut Prog);
     pub fn reovim_upcall_l3_tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool;
 
     // --- search::patterns ---

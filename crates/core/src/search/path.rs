@@ -1,6 +1,6 @@
 //! Include traversal keeps active and visited files in separate Rust collections.
 use super::*;
-use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
+use crate::regex::{Match, Program};
 use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf, win};
 use std::collections::VecDeque;
 /// `IOSIZE`.
@@ -50,23 +50,6 @@ fn strip_trailing_crlf(buf: &mut [u8]) {
         buf[n - 1] = 0;
     }
 }
-const fn empty_match() -> Match {
-    Match {
-        prog: ptr::null_mut(),
-        start: [ptr::null_mut(); 10],
-        end: [ptr::null_mut(); 10],
-        col: 0,
-        ic: false,
-    }
-}
-
-fn path_match(m: &mut Match, line: &core::ffi::CStr, col: i32) -> bool {
-    if m.prog.is_null() {
-        return false;
-    }
-    // SAFETY: `m.prog` is a non-null compiled regex program and `line` is NUL-terminated.
-    unsafe { reovim_vim_regexec_string(m, line.as_ptr().cast_mut().cast(), col, false) }
-}
 /// Pure Safe Rust builder for NUL-terminated path-search regex patterns, optionally
 /// wrapped in `\<...\>` word boundaries and stopping at the first embedded NUL.
 fn build_path_pattern(bytes: &[u8], whole: bool) -> Vec<u8> {
@@ -109,22 +92,23 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             core::slice::from_raw_parts(pattern, len)
         };
         let mut file_line_buf = vec![0u8; LINE_SIZE];
-        let mut matched = empty_match();
-        let mut include = empty_match();
-        let mut define = empty_match();
+        let mut matched = Match::default();
+        let mut include = Match::default();
+        let mut define = Match::default();
         'compile: {
             if kind != 3
                 && kind != 2
                 && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
             {
-                let mut pat = build_path_pattern(pattern, whole);
+                let pattern = build_path_pattern(pattern, whole);
+                let pattern = core::ffi::CStr::from_bytes_until_nul(&pattern).unwrap_or(c"");
                 matched.ic = ignorecase_opt(
-                    core::ffi::CStr::from_bytes_until_nul(&pat).unwrap_or(c""),
+                    pattern,
                     i32::from(reovim_base::option_values::IGNORECASE.get()),
                     i32::from(reovim_base::option_values::SMARTCASE.get()),
                 ) != 0;
-                matched.prog = reovim_vim_regcomp(pat.as_mut_ptr(), i32::from(super::magic_set()));
-                if matched.prog.is_null() {
+                matched.prog = Program::compile(pattern, i32::from(super::magic_set()));
+                if matched.prog.is_none() {
                     break 'compile;
                 }
             }
@@ -134,8 +118,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 inc = include_option.as_ptr().cast_mut().cast();
             }
             if *inc != 0 {
-                include.prog = reovim_vim_regcomp(inc, i32::from(super::magic_set()));
-                if include.prog.is_null() {
+                include.prog = Program::compile(
+                    core::ffi::CStr::from_ptr(inc.cast()),
+                    i32::from(super::magic_set()),
+                );
+                if include.prog.is_none() {
                     break 'compile;
                 }
             }
@@ -145,8 +132,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 def = define_option.as_ptr().cast_mut().cast();
             }
             if kind == 2 && *def != 0 {
-                define.prog = reovim_vim_regcomp(def, i32::from(super::magic_set()));
-                if define.prog.is_null() {
+                define.prog = Program::compile(
+                    core::ffi::CStr::from_ptr(def.cast()),
+                    i32::from(super::magic_set()),
+                );
+                if define.prog.is_none() {
                     break 'compile;
                 }
             }
@@ -171,20 +161,21 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             let mut line =
                 super::state::reovim_search_copy_line(line_number, file_line_buf.as_mut_ptr());
             'lines: loop {
-                if path_match(&mut include, core::ffi::CStr::from_ptr(line.cast()), 0) {
+                if include.find(core::ffi::CStr::from_ptr(line.cast()), 0) {
+                    let (start, end) = include.range(0).unwrap_or_default();
                     let parent = if current_name == curbuf_ptr_field(buf::FNAME) {
                         curbuf_ptr_field(buf::FULL_NAME)
                     } else {
                         current_name
                     };
                     let from = if use_match {
-                        include.start[0]
+                        line.add(start)
                     } else {
-                        include.end[0]
+                        line.add(end)
                     };
                     let mut new_name = super::retired::reovim_path_resolve(
                         core::ffi::CStr::from_ptr(from.cast()),
-                        include.end[0].offset_from(include.start[0]) as usize,
+                        end.wrapping_sub(start),
                         use_match,
                         (!parent.is_null()).then(|| core::ffi::CStr::from_ptr(parent.cast())),
                     );
@@ -260,7 +251,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             } else {
                                 let mut p = from;
                                 let mut n = if use_match {
-                                    include.end[0].offset_from(p) as usize
+                                    line.add(end).offset_from(p) as usize
                                 } else {
                                     while *p != 0
                                         && !crate::regex::reovim_regex_is_file(i32::from(*p))
@@ -274,7 +265,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     n
                                 };
                                 if n == 0 {
-                                    p = include.end[0];
+                                    p = line.add(end);
                                     n = core::ffi::CStr::from_ptr(p.cast()).to_bytes().len();
                                 } else if p > line {
                                     if matches!(*p.sub(1), b'"' | b'<') {
@@ -335,8 +326,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     let mut p = line;
                     loop {
                         let mut defined = false;
-                        if path_match(&mut define, core::ffi::CStr::from_ptr(line.cast()), 0) {
-                            p = define.end[0];
+                        if define.find(core::ffi::CStr::from_ptr(line.cast()), 0) {
+                            p = line.add(define.range(0).unwrap_or_default().1);
                             while *p != 0
                                 && !crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
                                     i32::from(*p),
@@ -348,7 +339,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                         let mut start = ptr::null_mut();
                         let mut hit = false;
-                        if define.prog.is_null() || defined {
+                        if define.prog.is_none() || defined {
                             if defined
                                 || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                             {
@@ -368,13 +359,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 {
                                     hit = false;
                                 }
-                            } else if path_match(
-                                &mut matched,
+                            } else if matched.find(
                                 core::ffi::CStr::from_ptr(line.cast()),
-                                p.offset_from(line) as i32,
+                                p.offset_from(line) as usize,
                             ) {
                                 hit = true;
-                                start = matched.start[0];
+                                start = line.add(matched.range(0).unwrap_or_default().0);
                                 if skip_comments {
                                     if (*line != b'#'
                                         || super::compare_prefix(
@@ -679,7 +669,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 break 'lines;
                             }
                         }
-                        if !define.prog.is_null()
+                        if define.prog.is_some()
                             || action != 5
                             || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                             || *start == 0
@@ -762,9 +752,6 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 super::retired::emit_path_ui(super::retired::PathUiEvent::MsgEnd);
             }
         }
-        crate::regex::entry_vim_regfree(matched.prog);
-        crate::regex::entry_vim_regfree(include.prog);
-        crate::regex::entry_vim_regfree(define.prog);
     }
 }
 
@@ -784,8 +771,8 @@ mod tests {
 
     #[test]
     fn empty_match_is_zero_initialized() {
-        let m = empty_match();
-        assert!(m.prog.is_null());
+        let m = Match::default();
+        assert!(m.prog.is_none());
         assert_eq!(m.col, 0);
         assert!(!m.ic);
         assert!(m.start.iter().all(|p| p.is_null()));

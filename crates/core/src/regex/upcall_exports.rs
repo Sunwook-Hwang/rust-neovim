@@ -4,7 +4,6 @@
 //! by `-Wl,-unexported_symbols_list` (`_reovim_*`) / `--version-script` (`reovim_*`), inlined
 //! directly under fat LTO, and dead-stripped when unused.
 
-use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 
 macro_rules! upcall_export {
@@ -33,26 +32,6 @@ macro_rules! upcall_export {
 }
 
 // --- regex ---
-upcall_export!(
-    reovim_upcall_l3_vim_regcomp,
-    (expr: *const u8, flags: i32) -> *mut Prog,
-    super::reovim_vim_regcomp(expr, flags)
-);
-upcall_export!(
-    reovim_upcall_l3_vim_regexec_string,
-    (m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool,
-    super::reovim_vim_regexec_string(m, line, col, nl)
-);
-upcall_export!(
-    reovim_upcall_l3_regex_exec,
-    (matched: *mut Match, line: *const u8, col: i32) -> bool,
-    super::boundaries::reovim_regex_exec(matched, line, col)
-);
-upcall_export!(
-    reovim_upcall_l3_regex_free_program,
-    (prog: *mut Prog),
-    super::boundaries::reovim_regex_free_program(prog)
-);
 upcall_export!(
     reovim_upcall_l3_tabstop_set,
     (var: *mut u8, array: *mut *mut i32) -> bool,

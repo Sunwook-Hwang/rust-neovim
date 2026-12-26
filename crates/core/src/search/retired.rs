@@ -598,7 +598,6 @@ state_entry_safe!("set_csearch_until", entry_set_csearch_until, reovim_search_se
 state_entry_safe!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
 state_entry_safe!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
 search_entry!("set_last_search_pat", entry_set_last_search_pat, reovim_set_last_search_pat, (s: *const u8, idx: i32, magic: i32, setlast: bool) -> ());
-search_entry!("last_pat_prog", entry_last_pat_prog, reovim_last_pat_prog, (regmatch: *mut crate::regex::MultiMatch) -> ());
 search_entry!("searchit", entry_searchit, reovim_searchit, (win: *mut c_void, buf: *mut c_void, pos: *mut Position, end_pos: *mut Position, dir: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, pat_use: i32, extra_arg: *mut SearchArgs) -> i32);
 state_entry_safe!("set_search_direction", entry_set_search_direction, reovim_search_set_direction, (cdir: i32) -> ());
 search_entry!("do_search", entry_do_search, reovim_do_search, (oap: *mut c_void, dirc: i32, search_delim: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, sia: *mut SearchArgs) -> i32);

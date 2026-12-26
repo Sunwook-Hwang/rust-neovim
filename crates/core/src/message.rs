@@ -3806,22 +3806,20 @@ pub fn iemsg_cstr(text: &core::ffi::CStr) {
 
 /// Whether `:filter` keeps the message `text` from being shown.
 pub fn filtered_cstr(text: &core::ffi::CStr) -> bool {
-    // SAFETY: Main-thread filter regex match state and NUL-terminated `text` uphold Neovim invariants.
-    unsafe {
-        if (*host::filter_match()).prog.is_null() {
-            return false;
-        }
-        let matched = crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
-            host::filter_match(),
-            text.as_ptr().cast(),
-            0,
-            false,
-        );
-        if host::filter_force_val() {
-            matched
-        } else {
-            !matched
-        }
+    // The match is not in the modifiers while it runs: a message from there is not filtered.
+    let Some(mut filter) = host::replace_filter(None) else {
+        return false;
+    };
+    if filter.prog.is_none() {
+        host::replace_filter(Some(filter));
+        return false;
+    }
+    let matched = filter.is_match(text);
+    host::replace_filter(Some(filter));
+    if host::filter_force_val() {
+        matched
+    } else {
+        !matched
     }
 }
 /// Pure Safe Rust formatter for `v:scrollstart` (`"Unknown"` or `"<source> line <lnum>"`).

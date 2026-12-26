@@ -398,15 +398,20 @@ pub mod host_fns {
     pub(crate) fn error_highlight() -> i32 {
         HLF_E
     }
+    /// Puts `matched` in the place of the match of the running `:filter`, and gives that.
     #[inline(always)]
-    pub(crate) fn filter_match() -> *mut crate::value::abi_types::Match {
-        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_regmatch` at `OFF_CMDMOD_FILTER_REGMATCH`.
+    pub(crate) fn replace_filter(
+        matched: Option<Box<crate::regex::Match>>,
+    ) -> Option<Box<crate::regex::Match>> {
+        // SAFETY: `cmdmod` always holds the modifiers of a command, which own this match at
+        // `OFF_CMDMOD_FILTER_REGMATCH`; nobody keeps a borrow of it.
         unsafe {
             super::cmdmod
                 .get()
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_REGMATCH)
-                .cast()
+                .cast::<Option<Box<crate::regex::Match>>>()
+                .replace(matched)
         }
     }
     #[inline(always)]

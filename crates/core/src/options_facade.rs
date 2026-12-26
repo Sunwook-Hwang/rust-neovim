@@ -40,7 +40,6 @@ pub fn restore_cpoptions(blank: reovim_base::option_text::OverriddenOption) {
 
 pub mod host {
     use super::*;
-    pub use crate::upcalls_l3::reovim_upcall_l3_regex_free_program as completion_free_regex;
     #[inline(always)]
     pub fn empty() -> *mut u8 {
         crate::startup::globals_retired::empty_string_option

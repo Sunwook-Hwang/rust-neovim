@@ -188,14 +188,6 @@ pub type LiveFMark<'a> = LiveRef<'a, FMarkTag>;
 /// Borrowed live mutable view of an `fmark_T`.
 pub type LiveFMarkMut<'a> = LiveRefMut<'a, FMarkTag>;
 
-/// Marker tag for Neovim `regmatch_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RegMatchTag;
-/// Borrowed live read-only view of a `regmatch_T`.
-pub type LiveRegMatch<'a> = LiveRef<'a, RegMatchTag>;
-/// Borrowed live mutable view of a `regmatch_T`.
-pub type LiveRegMatchMut<'a> = LiveRefMut<'a, RegMatchTag>;
-
 /// Marker tag for Neovim `FileInfo` (`stat`-derived metadata) pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileInfoTag;
@@ -309,18 +301,6 @@ pub mod fmark {
         FieldOffset::new(window::FMARK_ADDITIONAL);
     /// `offsetof(fmark_T, view)`.
     pub const VIEW: FieldOffset<FMarkTag, crate::MarkView> = FieldOffset::new(24);
-}
-
-/// Typed `regmatch_T` field offsets.
-pub mod regmatch {
-    use super::{FieldOffset, RegMatchTag};
-    use crate::window_consts as window;
-    use core::ffi::c_void;
-
-    pub const PROGRAM: FieldOffset<RegMatchTag, *mut c_void> =
-        FieldOffset::new(window::MATCH_PROGRAM);
-    pub const IGNORE_CASE: FieldOffset<RegMatchTag, bool> =
-        FieldOffset::new(window::MATCH_IGNORE_CASE);
 }
 
 /// Compile-time typed field descriptor pairing a byte offset with its owner tag and value type.

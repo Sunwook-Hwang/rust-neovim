@@ -76,10 +76,6 @@ macro_rules! export_safe_abi {
     };
 }
 #[inline]
-fn curbuf_ptr() -> *mut c_void {
-    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
-}
-#[inline]
 fn curwin_ptr() -> *mut c_void {
     crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
@@ -1078,7 +1074,7 @@ fn is_zero_width(
     if found && let Some(buf) = live_buf {
         let nmatched = loop {
             matched.start[0].col += 1;
-            let place = Place {
+            let place = crate::regex::Place {
                 win: live_win,
                 buf,
                 line: pos.line,
@@ -1921,8 +1917,7 @@ fn update_search_stat(
                 let mut collected: Vec<(Position, Position)> = Vec::new();
                 let cur_win = crate::value::window::host::curwin_live();
                 let cur_live_buf = crate::value::window::host::curbuf_live();
-                // SAFETY: Called on the main thread with live buffer, window, and search pattern state.
-                unsafe {
+                {
                     while !reovim_base::editor_globals::got_int()
                         && searchit_impl::<true>(
                             SearchQuery {
@@ -2202,7 +2197,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     };
     let timed_out = core::cell::Cell::new(timed_out);
     let find = |matched: &mut crate::regex::MultiMatch, line: i32, col: i32| {
-        let place = Place {
+        let place = crate::regex::Place {
             win: live_win,
             buf: buffer,
             line,

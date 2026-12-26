@@ -1002,31 +1002,9 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn regex_compile(pattern: &CStr) -> *mut c_void {
-        // SAFETY: `pattern` is a valid NUL-terminated regex string on the editor main thread.
-        unsafe {
-            let magic = crate::options::reovim_magic_isset();
-            crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(
-                pattern.as_ptr().cast_mut().cast(),
-                if magic { RE_MAGIC } else { 0 },
-            )
-            .cast()
-        }
-    }
-    #[inline]
-    pub(crate) fn regex_execute(
-        matched: &mut reovim_base::typed_refs::LiveRegMatchMut<'_>,
-        name: &CStr,
-    ) -> bool {
-        // SAFETY: `matched` is a live writable `regmatch_T` and `name` is a NUL-terminated `CStr`.
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
-                matched.as_ptr().cast(),
-                name.as_ptr().cast_mut().cast(),
-                0,
-                false,
-            )
-        }
+    pub(crate) fn regex_compile(pattern: &CStr) -> Option<crate::regex::Program> {
+        let magic = crate::options::reovim_magic_isset();
+        crate::regex::Program::compile(pattern, if magic { RE_MAGIC } else { 0 })
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
     #[inline]
@@ -1297,18 +1275,6 @@ pub mod host_fns {
             crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(
                 buf.field_ptr(field).cast(),
             );
-        }
-    }
-    #[inline]
-    pub(crate) fn free_regex<Tag>(
-        owner: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
-        field: reovim_base::typed_refs::FieldOffset<Tag, *mut c_void>,
-    ) {
-        let regex = owner.read(field);
-        owner.write(field, ptr::null_mut());
-        // SAFETY: `regex` is null or an owned `regprog_T*` read from `owner`'s `field`.
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
         }
     }
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;

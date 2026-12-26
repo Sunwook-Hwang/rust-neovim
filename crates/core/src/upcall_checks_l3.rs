@@ -2,7 +2,6 @@
 
 use crate::regex::upcall_exports as defs;
 use crate::upcalls_l3 as decls;
-use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
 
 macro_rules! check_upcall_l3 {
@@ -14,22 +13,6 @@ macro_rules! check_upcall_l3 {
     };
 }
 
-check_upcall_l3!(
-    reovim_upcall_l3_vim_regcomp,
-    unsafe extern "C-unwind" fn(*const u8, i32) -> *mut Prog
-);
-check_upcall_l3!(
-    reovim_upcall_l3_vim_regexec_string,
-    unsafe extern "C-unwind" fn(*mut Match, *const u8, i32, bool) -> bool
-);
-check_upcall_l3!(
-    reovim_upcall_l3_regex_exec,
-    unsafe extern "C-unwind" fn(*mut Match, *const u8, i32) -> bool
-);
-check_upcall_l3!(
-    reovim_upcall_l3_regex_free_program,
-    unsafe extern "C-unwind" fn(*mut Prog)
-);
 check_upcall_l3!(
     reovim_upcall_l3_tabstop_set,
     unsafe extern "C-unwind" fn(*mut u8, *mut *mut i32) -> bool

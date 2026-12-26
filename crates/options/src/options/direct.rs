@@ -239,8 +239,6 @@ pub(super) mod host_fns {
     pub fn cmdpreview_unblock_events() {
         crate::autocmd::dispatch::reovim_autocmd_unblock();
     }
-    host_forward!(call regex_execute(regmatch: *mut c_void, line: *const u8, col: i32) -> i32 => i32::from(crate::upcalls_l3::reovim_upcall_l3_regex_exec( regmatch.cast(), line, col, )));
-    host_forward!(completion_free_regex(prog: *mut crate::value::abi_types::Prog) => crate::upcalls_l3::reovim_upcall_l3_regex_free_program);
     host_forward!(call cmdpreview_rename_buffer(name: *const u8) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()));
     host_forward!(call cmdline_arena_alloc(arena: *mut crate::script::api_object::UiArena, size: usize, align: bool) -> *mut u8 => crate::allocation::reovim_arena_alloc( arena.cast(), size, align, ) .cast());
     host_forward!(call cmdline_arena_finish(arena: *mut crate::script::api_object::UiArena) -> *mut c_void => crate::allocation::reovim_arena_finish(arena.cast()) .cast());

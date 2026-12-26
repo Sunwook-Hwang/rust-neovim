@@ -13,7 +13,6 @@ use reovim_base::{
 // --- L3 (`regex`, `search::patterns`) ---
 
 pub use reovim_text::regex_types::Match;
-pub use reovim_text::regex_types::Prog;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
