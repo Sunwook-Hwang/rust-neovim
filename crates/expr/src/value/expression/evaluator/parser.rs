@@ -2997,6 +2997,7 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
             whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
         let next_sctx = super::retired::hosts::reovim_parser_window_context(window);
         let _lock = EvalLockGuard::enter(sandbox, true, Some(next_sctx));
+        let _drawn = reovim_base::live_state::DrawnExpression::enter(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()));
         let mut tv = OwnedValue::empty();
         let source = CStr::from_ptr(source.cast());
         let evaluated = with_evaluate_context(|context| {
@@ -3019,6 +3020,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
         let source = super::retired::hosts::reovim_parser_window_expression(window, true);
         with_saved_funccal(|| {
             let _lock = EvalLockGuard::enter(sandbox, false, None);
+            let _drawn = reovim_base::live_state::DrawnExpression::enter(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()));
             let mut tv = OwnedValue::empty();
             let source = CStr::from_ptr(source.cast());
             let evaluated = with_evaluate_context(|context| {

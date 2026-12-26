@@ -4,6 +4,7 @@ use super::*;
 use crate::value::TypedPayload;
 use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host, tab_scope};
 use reovim_base::arena::TabpageId;
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::tabpage_store;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveWindow, buf, win};
@@ -76,12 +77,13 @@ impl Scope<'_> {
     }
 }
 
-/// Makes a buffer current without entering it; the previous one is current again on drop.
-struct CurrentBuffer(Option<BufferRef>);
+/// Makes a buffer current without entering it; the previous one is current again on drop. When a
+/// watcher of the variable has wiped that one out, it is the buffer of the current window.
+struct CurrentBuffer(BufferNumber);
 
 impl CurrentBuffer {
     fn switch(target: BufferRef) -> Self {
-        let previous = host::curbuf_live().map(LiveBuffer::raw);
+        let previous = BufferNumber::of_opt(host::curbuf_live());
         host::set_current_buffer(Some(target));
         Self(previous)
     }
@@ -89,7 +91,8 @@ impl CurrentBuffer {
 
 impl Drop for CurrentBuffer {
     fn drop(&mut self) {
-        host::set_current_buffer(self.0);
+        let shown = || host::curwin_live().and_then(LiveWindow::buffer);
+        host::set_current_buffer(self.0.get().or_else(shown).map(LiveBuffer::raw));
     }
 }
 

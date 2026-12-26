@@ -3,7 +3,7 @@
 //! Lower crates used to fetch these through a numbered slot table returning `*mut c_void` and
 //! cast the result at every call site; here each global has one name and one Rust type.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 
 use crate::SyncCell;
@@ -409,6 +409,34 @@ impl TextLock {
 impl Drop for TextLock {
     fn drop(&mut self) {
         add_int(&globals::textlock, -1);
+    }
+}
+
+thread_local! {
+    /// The windows of the expressions that run, the innermost last.
+    static DRAWN_WINDOWS: RefCell<Vec<Option<WindowId>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Lives while the expression of an option runs that says how a window looks, such as
+/// 'statusline' or 'foldexpr'. Whoever asked for it goes on with that window, so it has to stay.
+pub struct DrawnExpression(());
+
+impl DrawnExpression {
+    pub fn enter(window: Option<LiveWindow<'_>>) -> Self {
+        DRAWN_WINDOWS.with_borrow_mut(|windows| windows.push(window.and_then(LiveWindow::id)));
+        Self(())
+    }
+
+    /// Whether such an expression runs for `window`.
+    pub fn runs_for(window: Option<LiveWindow<'_>>) -> bool {
+        let window = window.and_then(LiveWindow::id);
+        window.is_some() && DRAWN_WINDOWS.with_borrow(|windows| windows.contains(&window))
+    }
+}
+
+impl Drop for DrawnExpression {
+    fn drop(&mut self) {
+        DRAWN_WINDOWS.with_borrow_mut(Vec::pop);
     }
 }
 

@@ -2218,6 +2218,7 @@ fn stl_expression(
         if win.as_ptr() != saved_window {
             reovim_base::editor_globals::set_visual_active(false);
         }
+        let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(win));
         value.text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
             out_buf[out_pos..].as_mut_ptr(),
             sandbox,
@@ -2683,7 +2684,9 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         let win_id = WindowRef::from_raw_unchecked(win).as_live().handle() as i64;
         let name = c"g:statusline_winid";
         crate::value::expression::evaluator::vars::set_variable(name, &mut number_value(win_id), false, false);
+        let drawn = reovim_base::live_state::DrawnExpression::enter(LiveWindow::from_raw(win));
         used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(format.add(2), sandbox, false);
+        drop(drawn);
         if used_format.is_null() { used_format = format; }
         crate::value::expression::evaluator::parser::reovim_do_unlet(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
     }
