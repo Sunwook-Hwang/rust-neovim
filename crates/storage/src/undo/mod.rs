@@ -415,14 +415,9 @@ pub unsafe extern "C" fn reovim_undo_block_free(b: *mut c_void) {
     undo_block_free(&mut buf);
 }
 
-/// # Safety
-/// Buffer exclusively owns all undo allocations; block freeing precedes field reset.
-pub unsafe extern "C" fn reovim_undo_clear_and_free(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` exclusively owns all undo allocations.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    clear_undo(&mut buf);
+/// Forgets the undo tree of the buffer.
+pub fn reovim_undo_clear_and_free(buf: &mut LiveBufferMut<'_>) {
+    clear_undo(buf);
 }
 
 /// Drops all that can be undone or redone in the buffer.
@@ -605,14 +600,10 @@ pub extern "C-unwind" fn reovim_undo_sync(force: bool) {
     undo_sync(force);
 }
 
-/// # Safety
-/// Buffer/header save-number counters are initialized Native ints.
-pub unsafe extern "C" fn reovim_undo_save_number(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` with valid undo header links.
+/// The file was written: the current undo state gets the next save number.
+pub fn reovim_undo_save_number(buf: &mut LiveBufferMut<'_>) {
+    // SAFETY: a header of the undo tree of a live buffer lives as long as the tree.
     unsafe {
-        let Some(mut buf) = LiveBufferMut::from_raw(b) else {
-            return;
-        };
         let last = buf.as_ref().read(buf::U_SAVE_NR_LAST).wrapping_add(1);
         buf.write(buf::U_SAVE_NR_LAST, last);
         buf.write(buf::U_SAVE_NR_CUR, last);
@@ -641,13 +632,8 @@ pub(crate) fn reovim_undo_unchanged_branch(mut header: *mut Header) {
     }
 }
 
-/// # Safety
-/// Buffer undo tree and warning flag are initialized.
-pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T*` with an initialized undo tree.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
+/// Every state in the undo tree counts as changed from the file from now on.
+pub fn reovim_undo_unchanged(buf: &mut LiveBufferMut<'_>) {
     reovim_undo_unchanged_branch(buf.as_ref().read(buf::U_OLDHEAD).cast());
     buf.write(buf::WARNED, false);
 }

@@ -2981,7 +2981,7 @@ fn syn_clear_one(block: &mut SynBlock, id: i32, syncing: bool) {
         syn_remove_pattern(block, index);
     }
 }
-fn reset_synblock(mut window: LiveWindowMut<'_>) {
+pub(crate) fn reset_synblock(window: &mut LiveWindowMut<'_>) {
     let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
     let buf_block = window.as_ref().buffer().map_or(ptr::null_mut(), |b| {
         b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>()
@@ -2995,7 +2995,6 @@ fn reset_synblock(mut window: LiveWindowMut<'_>) {
         window.write(win::SYNTAX, buf_block.cast());
     }
 }
-export!(entry_body "reset_synblock", entry_reset_synblock, reovim_reset_synblock, (window:*mut c_void)->(), if let Some(live_win) = LiveWindowMut::from_raw(window) { reset_synblock(live_win); });
 fn add_keyword(
     block: &mut SynBlock,
     name: &[u8],

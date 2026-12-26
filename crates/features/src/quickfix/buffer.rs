@@ -148,7 +148,9 @@ pub(super) fn reovim_qf_buffer_fill(
                     *w.raw().field(reovim_state::typed_refs::win::SKIPCOL) = 0;
                 }
             }
-            retired::u_clearallandblockfree(*crate::value::window::host::current_buf());
+            crate::storage::undo::reovim_undo_clear_and_free(
+                &mut crate::value::window::host::curbuf_live_mut().expect("live curbuf"),
+            );
         }
         if let Some(l) = list.filter(|list| list.with(|l| !l.is_empty())) {
             let mut directory = [0u8; 4096];
@@ -264,7 +266,10 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
         let old = old.filter(EntryKey::is_there);
         let mut save = AutoCommandSave::default();
         if old.is_none() {
-            crate::autocmd::context::aucmd_prepbuf(&raw mut save, b);
+            crate::autocmd::context::aucmd_prepbuf(
+                &mut save,
+                LiveBuffer::from_raw(b).expect("the buffer of the list"),
+            );
         }
         let number = BufferNumber::of_opt(LiveBuffer::from_raw(b));
         reovim_qf_buffer_titles(s);
@@ -273,7 +278,7 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
         }
         if !number.is_live() {
             if old.is_none() {
-                crate::autocmd::context::aucmd_restbuf(&raw mut save);
+                crate::autocmd::context::aucmd_restbuf(&mut save);
             }
             super::stacks::leave();
             return;
@@ -322,7 +327,7 @@ pub(super) fn reovim_qf_buffer_update(s: &Stack, old: Option<EntryKey>) {
             .field(reovim_state::typed_refs::buf::CHANGED) = 0;
         if old.is_none() {
             reovim_qf_buffer_position(s, 0);
-            crate::autocmd::context::aucmd_restbuf(&raw mut save);
+            crate::autocmd::context::aucmd_restbuf(&mut save);
         }
         if properties::find_window(s)
             .is_some_and(|w| old_count < w.read(reovim_state::typed_refs::win::BOTLINE))

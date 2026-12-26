@@ -163,8 +163,9 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
                 super::ex_cmds_retired::no_write_message();
                 return;
             }
-            let held = BufferNumber::of_opt(LiveBuffer::from_raw(buffer));
-            reovim_cmd_dialog_changed(buffer, false);
+            let asked = LiveBuffer::from_raw(buffer).expect("a buffer of the list");
+            let held = BufferNumber::of(asked);
+            reovim_cmd_dialog_changed(asked, false);
             if held.is_live() && super::ex_cmds_retired::bufIsChanged(buffer) {
                 return;
             }
@@ -365,7 +366,7 @@ pub fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
             crate::command::ex_docmd_retired::do_cmdline_cmd(command);
         }
         let invalid = live_window().read(win::ARG_IDX_INVALID);
-        super::ex_docmd_retired::check_arg_idx(cur_window());
+        super::ex_docmd_retired::check_arg_idx(super::ranges::live_window());
         if invalid != live_window().read(win::ARG_IDX_INVALID) {
             crate::command::ex_docmd_retired::maketitle();
         }

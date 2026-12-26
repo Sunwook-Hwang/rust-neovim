@@ -99,10 +99,8 @@ pub(super) fn open(term: &TermData) {
     let Some(mut buffer) = number.get_mut() else {
         return;
     };
-    let raw = buffer.as_ptr();
     let mut aco = AutoCommandSave::default();
-    // SAFETY: `raw` is this live buffer; `aucmd_restbuf` gets the same state below.
-    unsafe { aucmd_prepbuf(&mut aco, raw) };
+    aucmd_prepbuf(&mut aco, buffer.as_ref());
     if term.scrollback.borrow().is_allocated() {
         cells::reovim_terminal_refresh_scrollback(term, &mut buffer);
     } else {
@@ -142,8 +140,7 @@ pub(super) fn open(term: &TermData) {
         );
     }
     crate::autocmd::fire(crate::autocmd::AutoEvent::new(EVENT_TERMOPEN, number));
-    // SAFETY: `aucmd_prepbuf` filled `aco`.
-    unsafe { aucmd_restbuf(&mut aco) };
+    aucmd_restbuf(&mut aco);
     if record::find(term.handle()).is_none() || term.buf_handle.get() == 0 {
         return;
     }

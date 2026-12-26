@@ -133,7 +133,7 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
 }
 fn ft_buffer(
     ft: Option<*const u8>,
-    aco: &mut AcoSave,
+    aco: &mut AutoCommandSave,
     used: &mut bool,
     e: &mut Error,
 ) -> Option<BufferRef> {
@@ -157,10 +157,7 @@ fn ft_buffer(
             return Some(b);
         }
         let id = BufferNumber::of(b.as_live());
-        crate::value::window::eval_retired::reovim_buffer_prep_buffer(
-            ptr::from_mut(aco).cast(),
-            raw_b,
-        );
+        crate::autocmd::context::aucmd_prepbuf(aco, b.as_live());
         *used = true;
         for (index, text) in [
             (vim::vim_hf::scratch_option_ids()[0], c"hide"),
@@ -219,7 +216,7 @@ fn wipe(b: BufferRef) {
         crate::value::window::eval_retired::reovim_window_block(false);
     }
 }
-fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> OwnedObject {
+fn get(name: String, o: &Options, e: &mut Error, aco: &mut AutoCommandSave) -> OwnedObject {
     let Some(mut v) = validate(o, &name, e) else {
         return OwnedObject::default();
     };
@@ -229,9 +226,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> OwnedObje
     unsafe {
         if e.kind != -1 {
             if used {
-                crate::value::window::eval_retired::reovim_buffer_restore_buffer(
-                    ptr::from_mut(aco).cast(),
-                );
+                crate::autocmd::context::aucmd_restbuf(aco);
             }
             if let Some(b) = b {
                 wipe(b);
@@ -245,9 +240,7 @@ fn get(name: String, o: &Options, e: &mut Error, aco: &mut AcoSave) -> OwnedObje
         let value = options::reovim_get_option_value_for(v.index, v.flags, v.scope, v.from, e);
         if let Some(b) = b {
             if used {
-                crate::value::window::eval_retired::reovim_buffer_restore_buffer(
-                    ptr::from_mut(aco).cast(),
-                );
+                crate::autocmd::context::aucmd_restbuf(aco);
             }
             wipe(b);
         }
@@ -325,15 +318,13 @@ fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict
 }
 // `api/options.c` is not compiled under REOVIM_RUST_CORE: its API entry points live here.
 use crate::autocmd::retired::do_filetype_autocmd;
-/// Stack scratch with the size and alignment of C `aco_save_T`.
-#[repr(C, align(8))]
-struct AcoSave([u8; 56]);
+use crate::value::abi_types::AutoCommandSave;
 pub extern "C-unwind" fn entry_nvim_get_option_value(
     name: String,
     o: &Options,
     e: &mut Error,
 ) -> OwnedObject {
-    let mut aco = AcoSave([0u8; 56]);
+    let mut aco = AutoCommandSave::default();
     get(name, o, e, &mut aco)
 }
 pub extern "C-unwind" fn entry_nvim_set_option_value(
@@ -363,7 +354,7 @@ pub extern "C-unwind" fn entry_nvim_get_option_info2(
 #[cfg(test)]
 mod options_api_safe_tests {
     use super::option;
-    use super::{AcoSave, Options, format_option_scope_mismatch, parse_option_scope};
+    use super::{AutoCommandSave, Options, format_option_scope_mismatch, parse_option_scope};
 
     #[test]
     fn parse_option_scope_and_mismatch_formatter() {
@@ -396,7 +387,5 @@ mod options_api_safe_tests {
         assert!(opts.has(option::BIT_BUF));
         assert!(!opts.has(option::BIT_WIN));
         assert!(!opts.has(option::BIT_FILETYPE));
-        assert_eq!(core::mem::size_of::<AcoSave>(), 56);
-        assert_eq!(core::mem::align_of::<AcoSave>(), 8);
     }
 }

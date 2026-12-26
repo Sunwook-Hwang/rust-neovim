@@ -513,7 +513,6 @@ pub(crate) use crate::storage::buffer_retired::do_bufdel;
 pub(crate) use crate::storage::buffer_retired::goto_buffer;
 pub(crate) use crate::storage::buffer_retired::maketitle;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
-use crate::storage::undo::retired::entry_u_write_undo as u_write_undo;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
@@ -958,8 +957,7 @@ pub(super) extern "C-unwind" fn reovim_command_restart_job(
 }
 
 pub(super) fn reovim_command_execution_ask() -> i32 {
-    // SAFETY: Static prompt on the editor main thread.
-    unsafe { ask_yesno(s(c"Backwards range given, OK to swap")) }
+    ask_yesno(c"Backwards range given, OK to swap")
 }
 
 pub(super) fn reovim_commandline_source_name() -> *mut u8 {

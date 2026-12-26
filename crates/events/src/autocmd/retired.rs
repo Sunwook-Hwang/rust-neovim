@@ -13,8 +13,8 @@ use super::{
 use crate::{
     message::{emsg_cstr, msg_putchar},
     script::api_object::{ApiObject, ApiString},
+    value::Callback,
     value::abi_types::Commands,
-    value::{Callback, abi_types::AutoCommandSave},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -720,8 +720,6 @@ entries! {
     au_event_restore(old_ei: *mut u8) -> () = dispatch::reovim_autocmd_restore_event[];
     do_doautocmd(arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32 =
         dispatch::reovim_autocmd_do[];
-    aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void) -> () = context::reovim_autocmd_prepare[];
-    aucmd_restbuf(aco: *mut AutoCommandSave) -> () = context::reovim_autocmd_restore[];
     autocmd_supported(event: *const u8) -> bool = super::reovim_autocmd_supported[NO_HOST];
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =

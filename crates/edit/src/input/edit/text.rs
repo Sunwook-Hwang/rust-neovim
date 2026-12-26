@@ -394,8 +394,7 @@ pub fn reovim_init_prompt(pending_command: i32) {
             crate::storage::change::reovim_change_line_marks(lines, 1, false);
             start.line = current_buffer().line_count();
             current_buffer_mut().write(buf::PROMPT_APPEND, true);
-            // SAFETY: the current buffer is live and owns its undo tree.
-            unsafe { crate::storage::undo::reovim_undo_clear_and_free(curbuf().as_ptr()) };
+            crate::storage::undo::reovim_undo_clear_and_free(&mut current_buffer_mut());
         }
         start.col = prompt_length;
         current_buffer_mut().with_marks(|marks| *marks.position_mut(BufferMark::PROMPT) = start);

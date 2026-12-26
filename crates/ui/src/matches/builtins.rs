@@ -415,8 +415,8 @@ pub fn ex_match(e: &mut ExCommand<'_>) {
                 let after = text.get(end + 1..).unwrap_or(&[]);
                 if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {
                     let message = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
-                        trailing_error(),
-                        text[end..].as_ptr(),
+                        c"E488: Trailing characters: %s",
+                        CStr::from_bytes_until_nul(&arg_text.to_bytes_with_nul()[end..]).ok(),
                     );
                     e.set_error_ptr(message);
                     return;

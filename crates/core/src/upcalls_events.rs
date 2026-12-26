@@ -12,6 +12,7 @@ use crate::value::{
 use core::ffi::c_void;
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::LiveBuffer;
 
 #[cfg(not(test))]
 unsafe extern "Rust" {
@@ -83,8 +84,10 @@ unsafe extern "C-unwind" {
         do_msg: bool,
         did_something: *mut bool,
     ) -> i32;
-    pub fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: *mut AutoCommandSave, buf: *mut c_void);
-    pub fn reovim_upcall_ev_ac_aucmd_restbuf(aco: *mut AutoCommandSave);
+    /// Makes `buf` the current buffer, in a window that shows it or in a temporary one.
+    pub safe fn reovim_upcall_ev_ac_aucmd_prepbuf(aco: &mut AutoCommandSave, buf: LiveBuffer<'_>);
+    /// Goes back to what [`reovim_upcall_ev_ac_aucmd_prepbuf`] left.
+    pub safe fn reovim_upcall_ev_ac_aucmd_restbuf(aco: &mut AutoCommandSave);
     pub fn reovim_upcall_ev_ac_aucmd_defer(
         event: i32,
         fname: *mut u8,
@@ -331,8 +334,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;
         reovim_upcall_ev_ac_do_doautocmd(*mut u8, bool, *mut bool) -> i32;
-        reovim_upcall_ev_ac_aucmd_prepbuf(*mut AutoCommandSave, *mut c_void);
-        reovim_upcall_ev_ac_aucmd_restbuf(*mut AutoCommandSave);
         reovim_upcall_ev_ac_aucmd_defer(i32, *mut u8, *mut u8, i32, *mut c_void, *mut c_void, *mut ApiObject);
         reovim_upcall_ev_ac_has_autocmd(i32, *mut u8, *mut c_void) -> bool;
         reovim_upcall_ev_ac_autocmd_supported(*const u8) -> bool;
@@ -379,6 +380,8 @@ mod test_stubs {
 
     stub_zero! {
         safe:
+        reovim_upcall_ev_ac_aucmd_prepbuf(&mut AutoCommandSave, LiveBuffer<'_>);
+        reovim_upcall_ev_ac_aucmd_restbuf(&mut AutoCommandSave);
         reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;
         reovim_upcall_ev_ac_has_event(i32) -> bool;
         reovim_upcall_ev_ch_init();

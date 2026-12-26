@@ -24,7 +24,9 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::typed_refs::{LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo};
+use reovim_base::typed_refs::{
+    FieldOffset, LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo,
+};
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
 #[repr(C)]
@@ -344,13 +346,11 @@ pub(crate) fn reovim_buffer_history_view(
 ) {
     let mark: LiveFMark<'_> = info.as_ref().sub_ref(wininfo::MARK);
     let pos = mark.read(fmark::POSITION);
-    let view_slot = mark
-        .field_ptr(fmark::VIEW)
-        .cast::<crate::value::abi_types::MarkView>();
-    // SAFETY: `info` and `live_win` are live editor objects on the main thread; `view_slot` is `info.w_mark.view`.
-    unsafe {
-        *view_slot = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win.as_ptr(), pos);
-    }
+    let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win, pos);
+    info.write(
+        FieldOffset::new(wininfo::MARK.offset() + fmark::VIEW.offset()),
+        view,
+    );
 }
 pub use didset_window_options as reovim_buffer_didset_options;
 /// Input source for [`reovim_buffer_iconv_native`].
@@ -417,8 +417,6 @@ pub(crate) fn reovim_buffer_resolve_shortcut(name: &core::ffi::CStr) -> *mut u8 
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf as reovim_buffer_get_line;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len as reovim_buffer_get_line_len;
-pub use aucmd_prepbuf as reovim_buffer_prep_buffer;
-pub use aucmd_restbuf as reovim_buffer_restore_buffer;
 pub(crate) use check_arg_idx as reovim_buffer_check_arg_index;
 pub(crate) fn reovim_buffer_read_file(
     full: Option<&core::ffi::CStr>,
@@ -479,15 +477,13 @@ pub(crate) extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
         crate::message::emsg_cstr(c"E83: Cannot allocate buffer, using other one...");
     }
 }
-pub unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a live `buf_T*`.
-    unsafe { autowrite(buffer, false) }
+pub fn reovim_buffer_autowrite(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
+    autowrite(buffer, false)
 }
 pub use crate::upcalls_l6_ui::ui_has_messages as reovim_buffer_messages_ui;
 pub use terminal_running as reovim_buffer_terminal_running;
 pub(crate) fn reovim_buffer_list_format_time(text: &mut [u8], used: i64) {
-    // SAFETY: `text` provides `text.len()` writable bytes for `undo_fmt_time`.
-    unsafe { undo_fmt_time(text.as_mut_ptr(), text.len(), used) }
+    reovim_storage::undo::report::format_time_slice(text, used)
 }
 pub(crate) fn reovim_write_busy_message(
     live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -604,9 +600,7 @@ pub(crate) use crate::upcalls_l2::{
     reovim_upcall_l2_msg_add_fileformat as msg_add_fileformat,
     reovim_upcall_l2_vim_rename as vim_rename, reovim_upcall_l2_vim_tempname as vim_tempname,
 };
-pub use crate::upcalls_l2_storage::{
-    reovim_upcall_l2s_ml_recover as ml_recover, reovim_upcall_l2s_undo_fmt_time as undo_fmt_time,
-};
+pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover;
 pub use crate::upcalls_l3::reovim_upcall_l3_parse_spelllang as parse_spelllang;
 pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_unlink as alist_unlink, reovim_upcall_l4e_autowrite as autowrite,
@@ -646,14 +640,6 @@ pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave as reovim_api_indirect_reovim_window_try_leave,
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
-pub unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
-    // SAFETY: Caller passes valid `aco_save_T*` and `buf_T*` pointers on the main thread.
-    unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
-}
-pub unsafe extern "C" fn aucmd_restbuf(a0: *mut c_void) {
-    // SAFETY: Caller passes a live `aco_save_T*` initialized by `aucmd_prepbuf`.
-    unsafe { crate::autocmd::retired::aucmd_restbuf(a0.cast()) }
-}
 pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
     // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }

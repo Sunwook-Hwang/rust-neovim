@@ -59,9 +59,12 @@ check_upcall_ev!(reovim_upcall_ev_ac_autocmd_register, (i64, i32, *const u8, i32
 check_upcall_ev!(reovim_upcall_ev_ac_do_doautocmd, (*mut u8, bool, *mut bool) -> i32);
 check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_prepbuf,
-    (*mut AutoCommandSave, *mut c_void)
+    (
+        &mut AutoCommandSave,
+        reovim_base::typed_refs::LiveBuffer<'_>
+    )
 );
-check_upcall_ev!(reovim_upcall_ev_ac_aucmd_restbuf, (*mut AutoCommandSave));
+check_upcall_ev!(reovim_upcall_ev_ac_aucmd_restbuf, (&mut AutoCommandSave));
 check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_defer,
     (

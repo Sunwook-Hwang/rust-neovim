@@ -3976,7 +3976,7 @@ export!(reovim_switch_option_context, (state:*mut c_void, scope:i32, from:*mut c
         }
         2 => {
             if from == *crate::value::window::host::current_buf() { return false; }
-            crate::autocmd::context::reovim_autocmd_prepare(state.cast(),from);
+            crate::autocmd::context::reovim_autocmd_prepare(&mut *state.cast(),reovim_base::typed_refs::LiveBuffer::from_raw(from).expect("a buffer"));
             true
         }
         _ => unreachable!(),
@@ -3986,7 +3986,7 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), {
     match scope {
         0 => {},
         1 => crate::value::window::restore_win_noblock(&mut *state.cast(),true),
-        2 => crate::autocmd::context::reovim_autocmd_restore(state.cast()),
+        2 => crate::autocmd::context::reovim_autocmd_restore(&mut *state.cast()),
         _ => {},
     }
 });

@@ -239,8 +239,6 @@ pub(super) mod host_fns {
     pub fn cmdpreview_unblock_events() {
         crate::autocmd::dispatch::reovim_autocmd_unblock();
     }
-    host_forward!(call cmdpreview_prepare_buffer(state: *mut c_void, buf: *mut c_void) => crate::autocmd::context::reovim_autocmd_prepare( state.cast(), buf, ));
-    host_forward!(call cmdpreview_restore_buffer(state: *mut c_void) => crate::autocmd::context::reovim_autocmd_restore( state.cast(), ));
     host_forward!(call regex_execute(regmatch: *mut c_void, line: *const u8, col: i32) -> i32 => i32::from(crate::upcalls_l3::reovim_upcall_l3_regex_exec( regmatch.cast(), line, col, )));
     host_forward!(completion_free_regex(prog: *mut crate::value::abi_types::Prog) => crate::upcalls_l3::reovim_upcall_l3_regex_free_program);
     host_forward!(call cmdpreview_rename_buffer(name: *const u8) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()));

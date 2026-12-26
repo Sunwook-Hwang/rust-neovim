@@ -113,9 +113,9 @@ const _: unsafe extern "C-unwind" fn() =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight;
 const _: unsafe extern "C-unwind" fn() =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_expand_highlight;
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
+const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock;
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
+const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock;
 const _: unsafe extern "C-unwind" fn(*mut c_void) =
     reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear;

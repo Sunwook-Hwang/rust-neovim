@@ -17,7 +17,7 @@ use core::{
     mem::size_of,
 };
 use reovim_base::arena::TabpageId;
-use reovim_base::typed_refs::{BufferRef, LiveWindow};
+use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow};
 use std::sync::OnceLock;
 
 const DIFF_INTERNAL: i32 = 0x200;
@@ -211,8 +211,8 @@ pub fn diff_buf_adjust(window: LiveWindow<'_>) {
     }
 }
 
-pub unsafe extern "C" fn diff_buf_add(buf: *mut c_void) {
-    if !BufferRef::from_raw(buf).is_some_and(super::reovim_diff_buf_add) {
+pub fn diff_buf_add(buffer: LiveBuffer<'_>) {
+    if !super::reovim_diff_buf_add(buffer.raw()) {
         diff_file_error(4);
     }
 }

@@ -107,8 +107,9 @@ fn unstash_directories(id: u64) {
     }
 }
 
-fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
-    // SAFETY: Main thread; `buf` is a live `buf_T` and `save` is a valid `AutoCommandSave`.
+fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
+    let buf = target.as_ptr();
+    // SAFETY: Main thread; `buf` is a live `buf_T`.
     unsafe {
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let current_buffer = super::CURRENT_BUFFER.cast_mut();
@@ -200,7 +201,7 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
         }
         *current_buffer = buf;
         save.new_window = *field::<i32>(*current, WINDOW[0]);
-        save.buffer = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
+        save.buffer = BufferNumber::of(target);
         save.visual = reovim_base::editor_globals::visual_active();
         if !same {
             reovim_base::editor_globals::set_visual_active(false);
@@ -208,7 +209,17 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
     }
 }
 fn restore(save: &mut AutoCommandSave) {
-    // SAFETY: Main thread; `save` was initialized by a matching `prepare` call.
+    // An empty state takes its place, so that going back a second time does nothing.
+    let save = core::mem::take(save);
+    let temporary_is_used = || {
+        let slot = usize::try_from(save.window_index).ok();
+        slot.and_then(|slot| windows_slots().get(slot))
+            .is_some_and(|slot| slot.used)
+    };
+    if save.window_handle == 0 || (save.window_index >= 0 && !temporary_is_used()) {
+        return;
+    }
+    // SAFETY: Main thread; `save` names no window, or the temporary one that is in use.
     unsafe {
         let current = crate::autocmd::registration::WINDOW.cast_mut();
         let buffer = super::CURRENT_BUFFER.cast_mut();
@@ -339,7 +350,7 @@ fn all(command: &crate::value::abi_types::Exarg) {
         while let Some(live_buf) = cur_buf {
             let buf = live_buf.as_ptr();
             if live_buf.is_loaded() && buf != *super::CURRENT_BUFFER {
-                prepare(&mut save, buf);
+                prepare(&mut save, live_buf);
                 let id = BufferNumber::of(live_buf);
                 result = dispatch::reovim_autocmd_do(arg, false, &mut did);
                 if modelines && did {
@@ -452,8 +463,9 @@ fn deferred(argv: *mut *mut c_void) {
             }
             event.set_keys_readonly();
             let mut save = AutoCommandSave::default();
-            let target = BufferNumber::of_opt(LiveBuffer::from_raw(buf));
-            prepare(&mut save, buf);
+            let buffer = LiveBuffer::from_raw(buf).expect("a live buffer");
+            let target = BufferNumber::of(buffer);
+            prepare(&mut save, buffer);
             let request = AutoEvent::new((*ev).event, target)
                 .named(groups::opt_cstr((*ev).filename))
                 .file(groups::opt_cstr((*ev).io));
@@ -474,16 +486,9 @@ fn deferred(argv: *mut *mut c_void) {
         reovim_base::array_host::free(ev.cast());
     }
 }
-macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
- #[allow(clippy::too_many_arguments)]pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
 pub fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
     is_window(win)
 }
-export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(&mut *save,buf)});
-export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(&mut *save)});
 pub fn reovim_autocmd_all_buffers(command: &crate::value::abi_types::Exarg) {
     all(command);
 }
@@ -533,7 +538,7 @@ crate::foundations::layout!(
     }
 );
 
-pub fn aucmd_prepbuf(save: &mut AutoCommandSave, buf: *mut c_void) {
+pub fn aucmd_prepbuf(save: &mut AutoCommandSave, buf: LiveBuffer<'_>) {
     prepare(save, buf);
 }
 

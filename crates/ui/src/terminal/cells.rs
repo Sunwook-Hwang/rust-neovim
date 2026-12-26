@@ -528,19 +528,16 @@ pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
     });
 }
 fn adjust_marks(buf: &LiveBufferMut<'_>, count: i32) {
-    // SAFETY: `buf` is a live buffer on the main thread.
-    unsafe {
-        mark_adjust_buf(
-            buf.as_ptr(),
-            1,
-            count,
-            i32::MAX,
-            -count,
-            true,
-            K_MARK_ADJUST_TERM,
-            K_EXTMARK_UNDO,
-        );
-    }
+    mark_adjust_buf(
+        buf.as_ref(),
+        1,
+        count,
+        i32::MAX,
+        -count,
+        true,
+        K_MARK_ADJUST_TERM,
+        K_EXTMARK_UNDO,
+    );
 }
 pub fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
     if let Some(term) = record::find(term)

@@ -11,7 +11,9 @@ use crate::value::operators as op;
 use crate::value::operators::retired as opr;
 use crate::value::textformat::retired as tfr;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowRef};
+use reovim_state::typed_refs::{
+    BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
+};
 use reovim_state::value::DictMut;
 type B = bool;
 type N = i32;
@@ -69,20 +71,20 @@ by_value!(reovim_upcall_l5e_m_move_to, (mark: Option<Mark>, flags: N) -> N, m::m
 e!(safe reovim_upcall_l5e_m_free_all, (), mr::entry_free_all_marks());
 e!(safe reovim_upcall_l5e_m_adjust, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_adjust_nofold, (a: N, b: N, c: N, d: N, e: N), crate::value::marks::reovim_mark_adjust_nofold(a, b, c, d, e));
-e!(reovim_upcall_l5e_m_adjust_buf, (a: V, b: N, c: N, d: N, e: N, f: B, g: N, h: N), mr::entry_mark_adjust_buf(a, b, c, d, e, f, g, h));
+e!(safe reovim_upcall_l5e_m_adjust_buf, (a: LiveBuffer<'_>, b: N, c: N, d: N, e: N, f: B, g: N, h: N), m::reovim_mark_adjust_buf(a, b, c, d, e, f, g, h));
 e!(safe reovim_upcall_l5e_m_col_adjust, (a: N, b: N, c: N, d: N, e: N), mr::entry_mark_col_adjust(a, b, c, d, e));
 e!(safe reovim_upcall_l5e_m_setpcmark, (), m::direct::setpcmark());
 e!(safe reovim_upcall_l5e_m_checkpcmark, (), crate::value::marks::reovim_checkpcmark());
 e!(safe reovim_upcall_l5e_m_setmark, (a: N) -> N, crate::value::marks::reovim_setmark(a));
 e!(reovim_upcall_l5e_m_setmark_pos, (a: N, b: *mut Position, c: N, d: *mut MarkView) -> N, mr::entry_setmark_pos(a, b, c, d));
-e!(reovim_upcall_l5e_m_set_last_cursor, (a: V), m::direct::set_last_cursor(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a).as_live().raw()));
+e!(safe reovim_upcall_l5e_m_set_last_cursor, (a: LiveWindow<'_>), m::direct::set_last_cursor(a.raw()));
 e!(raw reovim_upcall_l5e_m_free_fmark, (a: Mark), m::direct::free_fmark(a));
 e!(reovim_upcall_l5e_m_clear_fmark, (a: *mut Mark, b: u64), m::reovim_clear_fmark(&mut *a, b));
-e!(reovim_upcall_l5e_m_clrallmarks, (a: V, b: u64), m::reovim_clrallmarks(reovim_state::typed_refs::BufferRef::from_raw_unchecked(a).as_live().raw(), b));
+e!(safe reovim_upcall_l5e_m_clrallmarks, (a: LiveBuffer<'_>, b: u64), m::reovim_clrallmarks(a.raw(), b));
 e!(reovim_upcall_l5e_m_cleanup_jumplist, (a: V, b: B), m::direct::cleanup_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(a).as_live().raw(), b));
-e!(reovim_upcall_l5e_m_fmarks_check_names, (a: V), m::reovim_fmarks_check_names(reovim_state::typed_refs::BufferRef::from_raw_unchecked(a).as_live().raw()));
-e!(reovim_upcall_l5e_m_view_restore, (a: *mut Mark), mr::entry_mark_view_restore(a));
-e!(reovim_upcall_l5e_m_view_make, (a: CV, b: Position) -> MarkView, mr::entry_mark_view_make(a, b));
+e!(safe reovim_upcall_l5e_m_fmarks_check_names, (a: LiveBuffer<'_>), m::reovim_fmarks_check_names(a.raw()));
+e!(safe reovim_upcall_l5e_m_view_restore, (a: Option<&Mark>), m::reovim_mark_view_restore(a));
+e!(safe reovim_upcall_l5e_m_view_make, (a: LiveWindow<'_>, b: Position) -> MarkView, m::mark_view_make_live(a, b));
 e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm_getname(&*a, b));
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));

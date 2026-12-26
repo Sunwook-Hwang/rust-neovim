@@ -309,15 +309,14 @@ pub(crate) fn columns() -> i32 {
 pub(crate) fn rows() -> i32 {
     crate::startup::globals_retired::Rows.int(0)
 }
-fn nav_errmsg(kind: NavErrMsg, arg: *const u8) -> *mut u8 {
+fn nav_errmsg(kind: NavErrMsg, arg: &CStr) -> *mut u8 {
     let fmt = match kind {
         NavErrMsg::InvalidRange => return c"E16: Invalid range".as_ptr().cast_mut().cast(),
         NavErrMsg::InvalidArg => c"E475: Invalid argument: %s",
         NavErrMsg::InvalidValue => c"E475: Invalid value for argument %s",
         NavErrMsg::TrailingChars => c"E488: Trailing characters: %s",
     };
-    // SAFETY: `fmt` is a static NUL-terminated format string and `arg` is a valid NUL-terminated Exarg argument.
-    unsafe { reovim_ex_errmsg(fmt.as_ptr().cast(), arg) }
+    reovim_ex_errmsg(fmt, Some(arg))
 }
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_navigation_ids[i]
@@ -352,7 +351,8 @@ fn current_tab() -> i32 {
 }
 pub(crate) fn reovim_ex_do_buffer(e: &mut ExCommand<'_>) {
     if !e.arg().is_empty() {
-        e.set_error_ptr(nav_errmsg(NavErrMsg::TrailingChars, e.arg));
+        let message = nav_errmsg(NavErrMsg::TrailingChars, e.argument());
+        e.set_error_ptr(message);
     } else if e.addr_count == 0 {
         buffer(e, 0, 1, false);
     } else {
@@ -532,7 +532,8 @@ fn reovim_ex_tab_argument(e: &mut ExCommand<'_>) -> i32 {
     match outcome {
         TabArgOutcome::Ok(number) => number,
         TabArgOutcome::Err { kind, number } => {
-            e.set_error_ptr(nav_errmsg(kind, e.arg));
+            let message = nav_errmsg(kind, e.argument());
+            e.set_error_ptr(message);
             number
         }
     }
@@ -561,11 +562,8 @@ pub(crate) fn reovim_ex_tabnext(e: &mut ExCommand<'_>) {
             }
         }
         TabNextAction::Err(kind) => {
-            let err_arg = match kind {
-                NavErrMsg::InvalidRange => ptr::null(),
-                _ => e.arg,
-            };
-            e.set_error_ptr(nav_errmsg(kind, err_arg));
+            let message = nav_errmsg(kind, e.argument());
+            e.set_error_ptr(message);
         }
     }
 }

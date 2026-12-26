@@ -74,7 +74,8 @@ const EXPAND_NOTHING: i32 = 0;
 
 /// # Safety
 /// Native global state and prompt services are live; prompt callbacks may reenter.
-pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
+pub fn reovim_ask_yesno(question: &core::ffi::CStr) -> i32 {
+    // SAFETY: the mode and the I/O buffer are the editor's own, `prompt` is freed below.
     unsafe {
         let mode = crate::input::state::state_hf::mode().cast_mut();
         let saved = *mode;
@@ -89,11 +90,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
         } else {
             core::ffi::CStr::from_ptr(format.cast()).to_bytes()
         };
-        let q = if question.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(question.cast()).to_bytes()
-        };
+        let q = question.to_bytes();
         let _ = format_single_str_template_into(io_buf, tmpl, q);
         let prompt =
             allocation::reovim_xstrdup(crate::startup::globals_retired::IObuff.get().cast());

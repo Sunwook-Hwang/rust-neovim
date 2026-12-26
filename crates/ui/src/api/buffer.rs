@@ -770,7 +770,7 @@ pub(crate) fn set_lines(
                 let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
                 if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
                     value::marks::reovim_mark_adjust_buf(
-                        raw_b,
+                        b,
                         start as i32,
                         end as i32 - 1,
                         if end > start {
@@ -907,7 +907,7 @@ fn set_text(
         } else if let Some(extra) = mutate_after_undo(b.raw(), sr, er + 1, &lines, e) {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
             value::marks::reovim_mark_adjust_buf(
-                raw_b,
+                b,
                 sr as i32,
                 er as i32 - 1,
                 crate::api::helpers::helpers_hf::max_line() as i32,
@@ -1137,7 +1137,7 @@ fn set_name(id: i32, name: String, e: &mut Error) {
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 reovim_base::option_values::AUTOCHDIR.set(false);
             }
-            aucmd_prepbuf(&mut scratch, b.as_ptr());
+            aucmd_prepbuf(&mut scratch, b);
             let ret =
                 write_commands::reovim_write_rename(core::ffi::CStr::from_ptr(name.data.cast()));
             aucmd_restbuf(&mut scratch);
@@ -1281,16 +1281,14 @@ struct BufCallGuard<'a> {
 impl<'a> BufCallGuard<'a> {
     fn enter(b: LiveBuffer<'_>, frame: &'a mut BufCallFrame) -> Self {
         helpers::try_enter(&mut frame.saved);
-        // SAFETY: `frame.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
-        unsafe { aucmd_prepbuf(&mut frame.scratch, b.as_ptr()) };
+        aucmd_prepbuf(&mut frame.scratch, b);
         Self {
             frame,
             restored: false,
         }
     }
     fn restore(&mut self, err: &mut Error) {
-        // SAFETY: `self.frame.scratch` was initialized by `aucmd_prepbuf` in `enter`.
-        unsafe { aucmd_restbuf(&mut self.frame.scratch) };
+        aucmd_restbuf(&mut self.frame.scratch);
         helpers::try_leave(&self.frame.saved, err);
     }
     fn finish(mut self, err: &mut Error) {

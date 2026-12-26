@@ -176,11 +176,11 @@ pub fn reovim_ex_diffgetput(e: &mut ExCommand<'_>) {
         if e.addr_count == 0 {
             include_neighbor(e);
         }
-        let mut save = MaybeUninit::<AutoCommandSave>::uninit();
+        let mut save = AutoCommandSave::default();
         if e.cmdidx != commands.get {
-            let target = current_diff(|diff| diff.buffers[other])
-                .map_or(core::ptr::null_mut(), |buffer| buffer.as_ptr());
-            context::reovim_autocmd_prepare(save.as_mut_ptr(), target);
+            let target =
+                current_diff(|diff| diff.buffers[other]).expect("the buffer is in the diff");
+            context::reovim_autocmd_prepare(&mut save, target.as_live());
         }
         let (from, to) = if e.cmdidx == commands.get {
             (other, current)
@@ -205,7 +205,7 @@ pub fn reovim_ex_diffgetput(e: &mut ExCommand<'_>) {
             if reovim_base::editor_globals::key_typed() {
                 undo::reovim_undo_sync(false);
             }
-            context::reovim_autocmd_restore(save.as_mut_ptr());
+            context::reovim_autocmd_restore(&mut save);
         }
         finish();
     }

@@ -3,7 +3,7 @@ use super::cursor;
 use crate::value::expression::evaluator::AutoCommandSave;
 use core::{ffi::c_void, ptr};
 use reovim_base::live_state;
-use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
+use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
 
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
@@ -14,21 +14,15 @@ pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
 const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] =
     [FieldOffset::new(TICKS[0]), FieldOffset::new(TICKS[1])];
 /// Execute `f` inside a `reovim_autocmd_prepare` / `reovim_autocmd_restore` scope.
-fn with_autocmd_save(buf: reovim_state::typed_refs::BufferRef, f: impl FnOnce()) {
+fn with_autocmd_save(buf: LiveBuffer<'_>, f: impl FnOnce()) {
     struct Guard<'a>(&'a mut AutoCommandSave);
     impl Drop for Guard<'_> {
         fn drop(&mut self) {
-            // SAFETY: Paired with `reovim_autocmd_prepare` on the same pinned `AutoCommandSave`.
-            unsafe {
-                crate::autocmd::context::reovim_autocmd_restore(core::ptr::from_mut(self.0).cast());
-            }
+            crate::autocmd::context::reovim_autocmd_restore(self.0);
         }
     }
     let mut saved = AutoCommandSave::default();
-    // SAFETY: `buf` is a live `BufferRef`; `saved` stays pinned on this stack frame.
-    unsafe {
-        crate::autocmd::context::reovim_autocmd_prepare((&raw mut saved).cast(), buf.as_ptr());
-    }
+    crate::autocmd::context::reovim_autocmd_prepare(&mut saved, buf);
     let _guard = Guard(&mut saved);
     f();
 }
@@ -78,7 +72,7 @@ pub fn reovim_ins_redraw(ready: bool) {
             }
             let (saved_tick, changed_tick, buf_ref) = {
                 let b = live_state::current_buffer().expect("live curbuf");
-                (b.read(tick_field), b.read(buf::CHANGEDTICK), b.raw())
+                (b.read(tick_field), b.read(buf::CHANGEDTICK), b)
             };
             if saved_tick != changed_tick {
                 with_autocmd_save(buf_ref, || {

@@ -9,7 +9,8 @@ use crate::input::state as ist;
 use crate::value::abi_types::OperatorArguments;
 use crate::value::normal_mode as nm;
 use crate::value::normal_mode::retired as nmr;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use reovim_base::typed_refs::LiveBuffer;
 use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
 type B = bool;
 type N = i32;
@@ -81,7 +82,7 @@ e!(
     nm::showcmd::reovim_clear_showcmd()
 );
 e!(safe reovim_upcall_l5i_nm_add_to_showcmd, (a: N) -> B, nm::showcmd::reovim_add_to_showcmd(a));
-e!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: V) -> B, nm::state::reovim_check_text_or_curbuf_locked(a.cast::<crate::input::buffer::OperatorArguments>().as_mut()));
+e!(safe reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (a: Option<&mut OperatorArguments>) -> B, nm::state::reovim_check_text_or_curbuf_locked(a));
 e!(safe reovim_upcall_l5i_nm_do_nv_ident, (a: N, b: N), nm::ident::reovim_do_nv_ident(a, b));
 e!(safe reovim_upcall_l5i_nm_cursor_line_len, () -> N, nmr::get_cursor_line_len());
 e!(safe reovim_upcall_l5i_buf_beep_flush, (), ibr::beep_flush());
@@ -182,7 +183,10 @@ e!(safe reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(safe reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
 e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));
 e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
-e!(reovim_upcall_l5i_prompt_ask_yesno, (a: U) -> N, ipr::ask_yesno(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_prompt_ask_yesno(question: &CStr) -> N {
+    crate::input::prompt::reovim_ask_yesno(question)
+}
 e!(safe reovim_upcall_l5i_prompt_get_keystroke, (a: V) -> N, ip::reovim_get_keystroke(a));
 /// Sets what the argument of the mapping command `command` completes to.
 #[unsafe(no_mangle)]
@@ -254,8 +258,8 @@ e!(safe
     ier::entry_replace_push_nul()
 );
 e!(reovim_upcall_l5i_edit_buf_prompt_text, (a: CV) -> *mut u8, ier::entry_buf_prompt_text(a));
-e!(reovim_upcall_l5i_edit_cursor_down_inner, (a: V, b: N, c: B), ie::motion::move_down(LiveWindowMut::from_raw(a).expect("live window"), b, c));
-e!(reovim_upcall_l5i_edit_cursor_up_inner, (a: V, b: N, c: B), ie::motion::move_up(LiveWindowMut::from_raw(a).expect("live window"), b, c));
+e!(safe reovim_upcall_l5i_edit_cursor_down_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_down(a, b, c));
+e!(safe reovim_upcall_l5i_edit_cursor_up_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_up(a, b, c));
 e!(reovim_upcall_l5i_buf_open_scriptin, (a: *mut u8) -> B, ib::reovim_open_scriptin(core::ffi::CStr::from_ptr(a.cast())));
 e!(
     safe reovim_upcall_l5i_buf_close_all_scripts,

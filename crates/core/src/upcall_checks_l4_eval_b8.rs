@@ -45,7 +45,10 @@ c!(reovim_upcall_l4e_cmd_body_end, (V));
 r!(reovim_upcall_l4e_alist_exp, (&core::ffi::CStr, B) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_alist_add, (&core::ffi::CStr, B));
 c!(reovim_upcall_l4e_alist_unlink, (V));
-c!(reovim_upcall_l4e_check_arg_idx, (V));
+c!(
+    reovim_upcall_l4e_check_arg_idx,
+    (reovim_base::typed_refs::LiveWindow<'_>)
+);
 c!(reovim_upcall_l4e_expand_sfile, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_get_pressedreturn, () -> B);
 c!(reovim_upcall_l4e_set_pressedreturn, (B));
@@ -67,7 +70,7 @@ r!(
     reovim_upcall_l4e_do_exedit,
     (&mut reovim_state::value::ex_command::ExCommand<'_>, V)
 );
-c!(reovim_upcall_l4e_ex_errmsg, (U, U) -> *mut u8);
+r!(reovim_upcall_l4e_ex_errmsg, (&core::ffi::CStr, Option<&core::ffi::CStr>) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_set_no_hlsearch, (B));
@@ -100,7 +103,7 @@ r!(
     reovim_upcall_l4e_ex_cd,
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
 );
-c!(reovim_upcall_l4e_cmd_can_abandon, (V, B) -> B);
+c!(reovim_upcall_l4e_cmd_can_abandon, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> B);
 c!("Rust" reovim_upcall_l4e_do_ecmd, (N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N);
 c!(
     reovim_upcall_l4e_filter_append_redir,
@@ -120,9 +123,12 @@ r!(
     reovim_upcall_l4e_expand_filename,
     (&mut reovim_state::value::ex_command::ExCommand<'_>) -> Result<(), Option<&'static core::ffi::CStr>>
 );
-c!(reovim_upcall_l4e_cmd_dialog_changed, (V, B));
+c!(
+    reovim_upcall_l4e_cmd_dialog_changed,
+    (reovim_base::typed_refs::LiveBuffer<'_>, B)
+);
 c!(reovim_upcall_l4e_ex_new_tab, ());
-c!(reovim_upcall_l4e_cmd_close_terminal, (V) -> B);
-c!(reovim_upcall_l4e_autowrite, (V, B) -> N);
+c!(reovim_upcall_l4e_cmd_close_terminal, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
+c!(reovim_upcall_l4e_autowrite, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> N);
 c!(reovim_upcall_l4e_get_local_additions, ());
 c!(reovim_upcall_l4e_setting_eval, (*mut u8, B, B) -> *mut u8);

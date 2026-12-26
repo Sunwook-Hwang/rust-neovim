@@ -361,7 +361,7 @@ mod link_test_stubs {
         reovim_upcall_l8_shada_read_string(S, N);
         reovim_upcall_l3_match_clear_matches(V);
         reovim_upcall_l3_reset_expand_highlight();
-        reovim_upcall_l3_reset_synblock(V);
+        reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
         reovim_upcall_l3_syn_can_spell(V, N, N) -> B;
         reovim_upcall_l3_syn_get_foldlevel(V, N) -> N;
         reovim_upcall_l3_syntax_clear(V);

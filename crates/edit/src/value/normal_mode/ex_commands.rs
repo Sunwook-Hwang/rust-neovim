@@ -132,7 +132,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
             )
         {
             crate::value::window::eval_retired::reovim_buffer_autowrite(
-                *crate::value::normal_mode::host::current_buf(),
+                crate::value::window::host::curbuf_live().expect("live curbuf"),
             );
         }
         crate::value::normal_mode::retired::setpcmark();

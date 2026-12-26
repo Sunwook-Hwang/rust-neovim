@@ -179,7 +179,7 @@ syn_upcall!(
     (),
     crate::syntax::reovim_reset_expand_highlight()
 );
-syn_upcall!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window));
+syn_upcall!(safe reovim_upcall_l3_reset_synblock, (window: &mut reovim_state::typed_refs::LiveWindowMut<'_>), crate::syntax::reset_synblock(window));
 syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast()));
 /// Sets what the argument of `:echohl` completes to.
 #[unsafe(no_mangle)]

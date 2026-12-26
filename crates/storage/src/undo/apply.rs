@@ -217,7 +217,7 @@ pub fn undo_apply(undo: bool, event: bool) {
         }
         (*header).extmarks = extmarks;
         if (*header).flags & 4 != 0 {
-            retired::update_unload(buf.as_ptr(), true);
+            retired::update_unload(&mut buf, true);
         }
         set_cursor(new_cursor);
         retired::check_cursor_lnum(crate::change::curwin());
@@ -229,7 +229,7 @@ pub fn undo_apply(undo: bool, event: bool) {
         if old_flags & 1 != 0 {
             retired::changed(buf.as_ptr());
         } else {
-            retired::change_unchanged(buf.as_ptr(), false, true);
+            retired::change_unchanged(buf.as_ref(), false, true);
         }
         if event {
             retired::update_tick(buf.as_ptr());

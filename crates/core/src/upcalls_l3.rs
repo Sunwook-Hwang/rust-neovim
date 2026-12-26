@@ -7,6 +7,7 @@
 
 use crate::value::abi_types::{Match, Prog};
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -65,7 +66,7 @@ unsafe extern "C-unwind" {
     // --- syntax ---
     pub fn reovim_upcall_l3_syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
     pub safe fn reovim_upcall_l3_reset_expand_highlight();
-    pub fn reovim_upcall_l3_reset_synblock(window: *mut c_void);
+    pub safe fn reovim_upcall_l3_reset_synblock(window: &mut LiveWindowMut<'_>);
     pub fn reovim_upcall_l3_syntax_clear(block: *mut c_void);
 
     // --- quickfix ---

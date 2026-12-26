@@ -1,7 +1,8 @@
 //! Link-time downcalls from L1–L4 into L5 (`value::normal_mode` and `input`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::OperatorArguments;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use reovim_base::typed_refs::LiveWindowMut;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -32,7 +33,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_normal_cmd(operator: &mut OperatorArguments, b: B);
     pub safe fn reovim_upcall_l5i_nm_clear_showcmd();
     pub safe fn reovim_upcall_l5i_nm_add_to_showcmd(a: N) -> B;
-    pub fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(a: V) -> B;
+    pub safe fn reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
+        a: Option<&mut OperatorArguments>,
+    ) -> B;
     pub safe fn reovim_upcall_l5i_nm_do_nv_ident(a: N, b: N);
     pub safe fn reovim_upcall_l5i_nm_cursor_line_len() -> N;
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
@@ -95,7 +98,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
     pub fn reovim_upcall_l5i_dig_keymap_ga_clear(a: V);
     pub fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
-    pub fn reovim_upcall_l5i_prompt_ask_yesno(a: U) -> N;
     pub fn reovim_upcall_l5i_prompt_get_keystroke(a: V) -> N;
     pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
     pub safe fn reovim_upcall_l5i_map_langmap_init();
@@ -128,8 +130,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
-    pub fn reovim_upcall_l5i_edit_cursor_down_inner(a: V, b: N, c: B);
-    pub fn reovim_upcall_l5i_edit_cursor_up_inner(a: V, b: N, c: B);
+    pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
+    pub safe fn reovim_upcall_l5i_edit_cursor_up_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub fn reovim_upcall_l5i_buf_open_scriptin(a: *mut u8) -> B;
     pub safe fn reovim_upcall_l5i_buf_close_all_scripts();
     pub safe fn reovim_upcall_l5i_os_input_start();
@@ -145,6 +147,8 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Asks the question until the answer is `y` or `n`.
+    pub safe fn reovim_upcall_l5i_prompt_ask_yesno(a: &CStr) -> N;
     /// Reads a line of [`crate::key_lines::CommandKeys`]; none when it is not complete.
     pub safe fn reovim_upcall_l5i_buf_command_key_line()
     -> Option<reovim_base::line_source::SourceLine>;
@@ -230,6 +234,10 @@ pub fn reovim_upcall_l5i_buf_command_key_line() -> Option<reovim_base::line_sour
 }
 #[cfg(test)]
 pub fn reovim_upcall_l5i_dig_put(_: &[u8]) {}
+#[cfg(test)]
+pub fn reovim_upcall_l5i_prompt_ask_yesno(_: &CStr) -> i32 {
+    0
+}
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
@@ -363,8 +371,8 @@ mod link_test_stubs {
         reovim_upcall_l5i_dig_list(B);
         reovim_upcall_l5i_edit_beginline(N);
         reovim_upcall_l5i_edit_buf_prompt_text(CV) -> *mut u8;
-        reovim_upcall_l5i_edit_cursor_down_inner(V, N, B);
-        reovim_upcall_l5i_edit_cursor_up_inner(V, N, B);
+        reovim_upcall_l5i_edit_cursor_down_inner(&mut LiveWindowMut<'_>, N, B);
+        reovim_upcall_l5i_edit_cursor_up_inner(&mut LiveWindowMut<'_>, N, B);
         reovim_upcall_l5i_edit_get_literal(B) -> N;
         reovim_upcall_l5i_edit_has_event(N) -> B;
         reovim_upcall_l5i_h_char2type(N) -> N;
@@ -375,7 +383,7 @@ mod link_test_stubs {
         reovim_upcall_l5i_map_put_escstr(V, U, N) -> N;
         reovim_upcall_l5i_nm_add_to_showcmd(N) -> B;
         reovim_upcall_l5i_nm_check_scrollbind(N, N);
-        reovim_upcall_l5i_nm_check_text_or_curbuf_locked(V) -> B;
+        reovim_upcall_l5i_nm_check_text_or_curbuf_locked(Option<&mut OperatorArguments>) -> B;
         reovim_upcall_l5i_nm_clear_showcmd();
         reovim_upcall_l5i_nm_do_check_scrollbind(B);
         reovim_upcall_l5i_nm_do_nv_ident(N, N);
@@ -400,7 +408,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_os_line_breakcheck();
         reovim_upcall_l5i_os_stop();
         reovim_upcall_l5i_os_veryfast_breakcheck();
-        reovim_upcall_l5i_prompt_ask_yesno(U) -> N;
         reovim_upcall_l5i_prompt_for_input(*mut u8, N, B, *mut B) -> N;
         reovim_upcall_l5i_prompt_get_keystroke(V) -> N;
         reovim_upcall_l5i_reg_cmdline_paste(N, B, B) -> B;

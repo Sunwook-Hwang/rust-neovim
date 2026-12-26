@@ -225,7 +225,6 @@ c_entry!("mark_get_visual", entry_mark_get_visual, (buf: *mut c_void, name: i32)
 c_entry!("pos_to_mark", entry_pos_to_mark, (buf: *mut c_void, fmp: *mut Mark, pos: Position) -> *mut Mark, hand_out(Some(super::mark_at(LiveBuffer::from_raw(buf).map_or(0, LiveBuffer::number), pos)), fmp.as_mut()));
 c_entry!("mark_move_to", entry_mark_move_to, (fm: *mut Mark, flags: i32) -> i32, super::reovim_mark_move_to(fm, flags));
 c_entry!("mark_view_restore", entry_mark_view_restore, (fm: *mut Mark) -> (), super::reovim_mark_view_restore(fm.as_ref()));
-c_entry!("mark_view_make", entry_mark_view_make, (wp: *const c_void, pos: Position) -> View, super::reovim_mark_view_make(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp.cast_mut()), pos));
 c_entry!("getnextmark", entry_getnextmark, (startpos: *mut Position, dir: i32, begin_line: i32) -> *mut Mark, hand_out(startpos.as_ref().and_then(|start| super::reovim_getnextmark(*start, dir, begin_line != 0)), None));
 c_entry!("fmarks_check_names", entry_fmarks_check_names, (buf: *mut c_void) -> (), super::reovim_fmarks_check_names(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)));
 c_entry!("mark_check", entry_mark_check, (fm: *mut Mark, errormsg: *mut *const u8) -> bool, super::reovim_mark_check(fm, errormsg));
@@ -234,7 +233,6 @@ c_entry!("clrallmarks", entry_clrallmarks, (buf: *mut c_void, timestamp: u64) ->
 c_entry!("fm_getname", entry_fm_getname, (fmark: *mut Mark, lead_len: i32) -> *mut u8, super::reovim_fm_getname(&*fmark, lead_len));
 c_entry!("mark_adjust", entry_mark_adjust, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust(line1, line2, amount, amount_after, op));
 c_entry!("mark_adjust_nofold", entry_mark_adjust_nofold, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust_nofold(line1, line2, amount, amount_after, op));
-c_entry!("mark_adjust_buf", entry_mark_adjust_buf, (buf: *mut c_void, line1: i32, line2: i32, amount: i32, amount_after: i32, adjust_folds: bool, mode: i32, op: i32) -> (), super::reovim_mark_adjust_buf(buf, line1, line2, amount, amount_after, adjust_folds, mode, op));
 c_entry!("mark_col_adjust", entry_mark_col_adjust, (lnum: i32, mincol: i32, lnum_amount: i32, col_amount: i32, spaces_removed: i32) -> (), safe super::reovim_mark_col_adjust(lnum, mincol, lnum_amount, col_amount, spaces_removed));
 
 /// RS-041: `do_join` moves the marks of every joined line in one walk of the mark tables.

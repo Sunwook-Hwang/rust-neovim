@@ -135,8 +135,7 @@ fn close_unused<'a>(
     let is_changed = host::is_buffer_changed;
     if !buf_hide(Some(buffer)) && buffer.read(buf::WINDOWS) <= 1 && is_changed(buffer) {
         let (id, number) = (window.id(), BufferNumber::of(buffer));
-        // SAFETY: the buffer is live, it is that of an open window.
-        unsafe { reovim_cmd_autowrite(buffer.as_ptr(), false) };
+        reovim_cmd_autowrite(buffer, false);
         if window_here(id).is_none() || !number.is_live() {
             return starting_window();
         }

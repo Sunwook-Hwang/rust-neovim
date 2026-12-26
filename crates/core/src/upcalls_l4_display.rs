@@ -2,6 +2,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBuffer;
 
 type V = *mut c_void;
 type N = i32;
@@ -9,7 +10,7 @@ type B = bool;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l4d_diff_buf_add(buf: V);
+    pub safe fn reovim_upcall_l4d_diff_buf_add(buf: LiveBuffer<'_>);
     pub fn reovim_upcall_l4d_diff_invalidate(buf: V);
     pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
     pub safe fn reovim_upcall_l4d_diff_internal() -> N;
@@ -139,7 +140,7 @@ mod link_test_stubs {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_l2_diff_mode_buf(reovim_base::typed_refs::LiveBuffer<'_>) -> B;
-        reovim_upcall_l2_diff_buf_delete(V, N);
+        reovim_upcall_l2_diff_buf_delete(LiveBuffer<'_>, N);
         reovim_upcall_l2_diff_buf_adjust(reovim_base::typed_refs::LiveWindow<'_>);
         reovim_upcall_l2_diffanchors_changed(B) -> N;
         reovim_upcall_l2_diffopt_changed() -> N;
@@ -147,7 +148,7 @@ mod link_test_stubs {
         reovim_upcall_l2_diffopt_closeoff() -> B;
         reovim_upcall_l2_diffopt_hiddenoff() -> B;
         reovim_upcall_l2_diff_xdiff_out(N, N, N, N, V) -> N;
-        reovim_upcall_l4d_diff_buf_add(V);
+        reovim_upcall_l4d_diff_buf_add(LiveBuffer<'_>);
         reovim_upcall_l4d_diff_invalidate(V);
         reovim_upcall_l4d_diff_win_options(V, B);
         reovim_upcall_l4d_diff_internal() -> N;

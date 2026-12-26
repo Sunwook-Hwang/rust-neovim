@@ -30,7 +30,7 @@ fn line_operator(register: i32, line1: i32, line2: i32, operation: i32) -> Opera
     }
 }
 
-use crate::storage::undo::retired::entry_u_write_undo as write;
+use crate::storage::undo::file::reovim_undo_write_file as write;
 
 #[derive(Debug, PartialEq, Eq)]
 enum OperationError<'a> {
@@ -808,7 +808,7 @@ fn run_undo_file_op(e: &mut ExCommand<'_>, op: UndoFileOp) {
     unsafe {
         super::ex_docmd_retired::u_compute_hash(buf_ptr, hash.as_mut_ptr());
         match op {
-            UndoFileOp::Write => write(e.arg, e.forceit != 0, buf_ptr, hash.as_mut_ptr()),
+            UndoFileOp::Write => write(Some(e.argument()), e.forceit != 0, curbuf_live(), &hash),
             UndoFileOp::Read => {
                 super::ex_docmd_retired::u_read_undo(e.arg, hash.as_ptr(), ptr::null());
             }

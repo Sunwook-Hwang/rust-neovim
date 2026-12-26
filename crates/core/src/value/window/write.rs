@@ -729,10 +729,10 @@ fn buf_write_do_autocmds(
                 if did_command {
                     if was_changed
                         && !super::host::curbuf_live().is_some_and(super::host::is_buffer_changed)
-                        && let Some(cur) = super::host::curbuf_live()
+                        && let Some(mut cur) = super::host::curbuf_live_mut()
                     {
-                        super::host::write_undo_unchanged(cur.as_ptr());
-                        super::host::write_undo_save_number(cur.as_ptr());
+                        super::host::write_undo_unchanged(&mut cur);
+                        super::host::write_undo_save_number(&mut cur);
                     }
                 } else if overwriting && super::host::curbuf_live().is_some_and(bt_nofilename_live)
                 {
@@ -801,7 +801,7 @@ fn buf_write_do_autocmds(
                     return 1;
                 };
                 if overwriting {
-                    super::host::memline_timestamp(live_buf.as_ref());
+                    super::host::memline_timestamp(&mut live_buf);
                     let flags = live_buf.read(buf::FLAGS);
                     live_buf.write(
                         buf::FLAGS,
@@ -2002,16 +2002,16 @@ pub fn buf_write(
                 && (overwriting
                     || reovim_base::option_values::CPOPTIONS.has_flag(b'+'))
             {
-                super::host::unchanged_buffer_full(buffer, true, false);
+                super::host::unchanged_buffer_full(live_buf.as_ref(), true, false);
                 let tick = live_buf.as_ref().changedtick();
                 if live_buf.read(buf::LAST_TICK).wrapping_add(1) == tick {
                     live_buf.write(buf::LAST_TICK, tick);
                 }
-                super::host::write_undo_unchanged(buffer);
-                super::host::write_undo_save_number(buffer);
+                super::host::write_undo_unchanged(&mut live_buf);
+                super::host::write_undo_save_number(&mut live_buf);
             }
             if overwriting {
-                super::host::memline_timestamp(live_buf.as_ref());
+                super::host::memline_timestamp(&mut live_buf);
                 let flags = live_buf.read(buf::FLAGS);
                 live_buf.write(
                     buf::FLAGS,
@@ -2120,9 +2120,9 @@ pub fn buf_write(
         }
         reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         if status == 1 && undo_file {
-            let mut hash = super::host::write_hash_finish(&mut hash_context);
+            let hash = super::host::write_hash_finish(&mut hash_context);
             if let Some(live_buf) = LiveBuffer::from_raw(buffer) {
-                super::host::write_undo(live_buf, &mut hash);
+                super::host::write_undo(live_buf, &hash);
             }
         }
         if !super::host::write_should_abort(status) {

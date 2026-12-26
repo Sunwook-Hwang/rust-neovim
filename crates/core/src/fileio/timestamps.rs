@@ -364,7 +364,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             {
                 let mut hash = [0; 32];
                 reovim_undo_hash(b, hash.as_mut_ptr());
-                reovim_undo_write_file(ptr::null(), false, b, hash.as_mut_ptr());
+                reovim_undo_write_file(None, false, live_b.as_ref(), &hash);
             }
         }
         if saved.is_live() && result != 0 {

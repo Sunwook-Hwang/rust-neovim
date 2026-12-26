@@ -27,7 +27,6 @@ unsafe extern "C-unwind" {
     // --- change ---
     pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
-    pub fn reovim_upcall_l2s_change_unchanged(b: *mut c_void, format: bool, always: bool);
     pub fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
     pub fn reovim_upcall_l2s_changed_lines(
         buf: *mut c_void,
@@ -75,9 +74,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_storage_open_file(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_storage_all(mode: i32, delete: bool);
     pub fn reovim_upcall_l2s_storage_set_flags(b: *mut c_void);
-    pub fn reovim_upcall_l2s_storage_set_name(b: *mut c_void);
-    pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, delete: i32);
-    pub fn reovim_upcall_l2s_storage_update_header(b: *mut c_void, what: i32);
+    pub safe fn reovim_upcall_l2s_storage_set_name(b: &mut LiveBufferMut<'_>);
+    pub safe fn reovim_upcall_l2s_storage_close(b: &mut LiveBufferMut<'_>, delete: bool);
+    pub safe fn reovim_upcall_l2s_storage_update_header(b: &mut LiveBufferMut<'_>, what: i32);
     pub fn reovim_upcall_l2s_storage_preserve(b: *mut c_void, fsync: bool);
     pub fn reovim_upcall_l2s_storage_percent_name(
         directory: *mut u8,
@@ -97,25 +96,15 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_undo_current_changed() -> bool;
     pub safe fn reovim_upcall_l2s_undo_sync(force: bool);
     pub fn reovim_upcall_l2s_undo_clear(b: *mut c_void);
-    pub fn reovim_upcall_l2s_undo_clear_and_free(b: *mut c_void);
-    pub fn reovim_upcall_l2s_undo_unchanged(b: *mut c_void);
-    pub fn reovim_upcall_l2s_undo_save_number(b: *mut c_void);
     pub fn reovim_upcall_l2s_undo_block_free(b: *mut c_void);
     pub fn reovim_upcall_l2s_undo_hash(b: *mut c_void, hash: *mut u8);
     pub fn reovim_upcall_l2s_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8);
-    pub fn reovim_upcall_l2s_undo_write_file(
-        name: *const u8,
-        force: bool,
-        b: *mut c_void,
-        hash: *mut u8,
-    );
     pub fn reovim_upcall_l2s_u_undo_and_forget(count: i32, event: bool) -> bool;
     pub fn reovim_upcall_l2s_buf_is_changed(b: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2s_undo_fmt_time(out: *mut u8, capacity: usize, stamp: i64);
     pub safe fn reovim_upcall_l2s_u_save(top: i32, bot: i32) -> i32;
     pub safe fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;
-    pub fn reovim_upcall_l2s_update_unload(b: *mut c_void, reload: bool);
-    pub fn reovim_upcall_l2s_update_free(b: *mut c_void);
+    pub safe fn reovim_upcall_l2s_update_unload(b: &mut LiveBufferMut<'_>, reload: bool);
+    pub safe fn reovim_upcall_l2s_update_free(b: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.

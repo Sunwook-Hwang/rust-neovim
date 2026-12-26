@@ -8,7 +8,7 @@ use crate::garray::GArray;
 use crate::value::List;
 use crate::value::abi_types::Exarg;
 use core::ffi::{c_char, c_void};
-use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -56,7 +56,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_diff_mode_buf(
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     ) -> bool;
-    pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, valid: i32);
+    pub safe fn reovim_upcall_l2_diff_buf_delete(buffer: LiveBuffer<'_>, valid: i32);
     pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
     pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
     pub safe fn reovim_upcall_l2_diffopt_changed() -> i32;

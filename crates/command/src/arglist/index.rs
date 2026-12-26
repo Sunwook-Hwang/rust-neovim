@@ -36,10 +36,8 @@ pub(crate) fn reovim_arglist_editing_index_default(window: LiveWindow<'_>) -> bo
         .is_some_and(|args| is_editing_argument(window, &args))
 }
 
-pub(crate) fn reovim_arglist_check_index_default(window: *mut c_void) {
-    if let Some(window) = LiveWindow::find(window) {
-        check_index(window);
-    }
+pub(crate) fn reovim_arglist_check_index_default(window: LiveWindow<'_>) {
+    check_index(window);
 }
 
 fn check_index(window: LiveWindow<'_>) {

@@ -70,7 +70,6 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_change_save_format(
     super::change::change_save_format(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_change_line_marks, (line: i32, count: i32, delete: bool), super::change::reovim_change_line_marks(line, count, delete));
-upcall_export!(reovim_upcall_l2s_change_unchanged, (b: *mut c_void, format: bool, always: bool), super::change::reovim_change_unchanged(b, format, always));
 upcall_export!(reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::change::notify::reovim_change_modified(buffer));
 upcall_export!(reovim_upcall_l2s_changed_lines, (buf: *mut c_void, lnum: i32, col: i32, lnume: i32, xtra: i32, do_buf_event: bool), super::change::retired::changed_lines(buf, lnum, col, lnume, xtra, do_buf_event));
 upcall_export!(safe reovim_upcall_l2s_appended_lines_mark, (lnum: i32, count: i32), super::change::retired::appended_lines_mark(lnum, count));
@@ -122,9 +121,9 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
 }
 upcall_export!(safe reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
 upcall_export!(reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));
-upcall_export!(reovim_upcall_l2s_storage_set_name, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_name(b));
-upcall_export!(reovim_upcall_l2s_storage_close, (b: *mut c_void, delete: i32), super::memline::lifecycle::reovim_storage_close(b, delete));
-upcall_export!(reovim_upcall_l2s_storage_update_header, (b: *mut c_void, what: i32), super::memline::lifecycle::reovim_storage_update_header(b, what));
+upcall_export!(safe reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
+upcall_export!(safe reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
+upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));
 upcall_export!(
     reovim_upcall_l2s_storage_preserve,
     (b: *mut c_void, fsync: bool),
@@ -153,18 +152,13 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
 upcall_export!(safe reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());
 upcall_export!(safe reovim_upcall_l2s_undo_sync, (force: bool), super::undo::reovim_undo_sync(force));
 upcall_export!(reovim_upcall_l2s_undo_clear, (b: *mut c_void), super::undo::reovim_undo_clear(b));
-upcall_export!(reovim_upcall_l2s_undo_clear_and_free, (b: *mut c_void), super::undo::reovim_undo_clear_and_free(b));
-upcall_export!(reovim_upcall_l2s_undo_unchanged, (b: *mut c_void), super::undo::reovim_undo_unchanged(b));
-upcall_export!(reovim_upcall_l2s_undo_save_number, (b: *mut c_void), super::undo::reovim_undo_save_number(b));
 upcall_export!(reovim_upcall_l2s_undo_block_free, (b: *mut c_void), super::undo::reovim_undo_block_free(b));
 upcall_export!(reovim_upcall_l2s_undo_hash, (b: *mut c_void, hash: *mut u8), super::undo::metadata::reovim_undo_hash(b, hash));
 upcall_export!(reovim_upcall_l2s_undo_read_file, (name: *mut u8, hash: *const u8, original: *const u8), super::undo::file::reovim_undo_read_file(name, hash, original));
-upcall_export!(reovim_upcall_l2s_undo_write_file, (name: *const u8, force: bool, b: *mut c_void, hash: *mut u8), super::undo::file::reovim_undo_write_file(name, force, b, hash));
 upcall_export!(reovim_upcall_l2s_u_undo_and_forget, (count: i32, event: bool) -> bool, super::undo::retired::entry_u_undo_and_forget(count, event));
 upcall_export!(reovim_upcall_l2s_buf_is_changed, (b: *mut c_void) -> bool, super::undo::retired::entry_bufIsChanged(b));
-upcall_export!(reovim_upcall_l2s_undo_fmt_time, (out: *mut u8, capacity: usize, stamp: i64), super::undo::retired::entry_undo_fmt_time(out, capacity, stamp));
 upcall_export!(safe reovim_upcall_l2s_u_save, (top: i32, bot: i32) -> i32, super::undo::retired::entry_u_save(top, bot));
 upcall_export!(safe reovim_upcall_l2s_u_savesub, (line: i32) -> i32, super::undo::retired::entry_u_savesub(line));
-upcall_export!(reovim_upcall_l2s_update_unload, (b: *mut c_void, reload: bool), super::updates::reovim_update_unload(b, reload));
-upcall_export!(reovim_upcall_l2s_update_free, (b: *mut c_void), super::updates::reovim_update_free(b));
+upcall_export!(safe reovim_upcall_l2s_update_unload, (b: &mut LiveBufferMut<'_>, reload: bool), super::updates::unload_live(b, reload));
+upcall_export!(safe reovim_upcall_l2s_update_free, (b: &mut LiveBufferMut<'_>), super::updates::free_live(b));
 upcall_export!(safe reovim_upcall_l2s_attach_listener, (buf: i32, cb: UpdateCallbacks) -> bool, super::updates::attach_listener(buf, cb));

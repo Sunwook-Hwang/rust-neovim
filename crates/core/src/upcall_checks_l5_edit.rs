@@ -5,7 +5,7 @@ use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorA
 use crate::value::marks::upcall_exports as defs;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_base::typed_refs::{BufferRef, LiveBuffer, WindowRef};
+use reovim_base::typed_refs::{BufferRef, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -35,20 +35,32 @@ r!(reovim_upcall_l5e_op_starts_open_comment, (&CStr) -> bool);
 c!(reovim_upcall_l5e_m_free_all, ());
 c!(reovim_upcall_l5e_m_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_adjust_nofold, (N, N, N, N, N));
-c!(reovim_upcall_l5e_m_adjust_buf, (V, N, N, N, N, B, N, N));
+c!(
+    reovim_upcall_l5e_m_adjust_buf,
+    (reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N, B, N, N)
+);
 c!(reovim_upcall_l5e_m_col_adjust, (N, N, N, N, N));
 c!(reovim_upcall_l5e_m_setpcmark, ());
 c!(reovim_upcall_l5e_m_checkpcmark, ());
 c!(reovim_upcall_l5e_m_setmark, (N) -> N);
 c!(reovim_upcall_l5e_m_setmark_pos, (N, *mut Position, N, *mut MarkView) -> N);
-c!(reovim_upcall_l5e_m_set_last_cursor, (V));
+c!(
+    reovim_upcall_l5e_m_set_last_cursor,
+    (reovim_base::typed_refs::LiveWindow<'_>)
+);
 c!(reovim_upcall_l5e_m_free_fmark, (Mark));
 c!(reovim_upcall_l5e_m_clear_fmark, (*mut Mark, u64));
-c!(reovim_upcall_l5e_m_clrallmarks, (V, u64));
+c!(
+    reovim_upcall_l5e_m_clrallmarks,
+    (reovim_base::typed_refs::LiveBuffer<'_>, u64)
+);
 c!(reovim_upcall_l5e_m_cleanup_jumplist, (V, B));
-c!(reovim_upcall_l5e_m_fmarks_check_names, (V));
-c!(reovim_upcall_l5e_m_view_restore, (*mut Mark));
-c!(reovim_upcall_l5e_m_view_make, (CV, Position) -> MarkView);
+c!(
+    reovim_upcall_l5e_m_fmarks_check_names,
+    (reovim_base::typed_refs::LiveBuffer<'_>)
+);
+c!(reovim_upcall_l5e_m_view_restore, (Option<&Mark>));
+c!(reovim_upcall_l5e_m_view_make, (reovim_base::typed_refs::LiveWindow<'_>, Position) -> MarkView);
 c!(reovim_upcall_l5e_m_fm_getname, (*mut Mark, N) -> *mut u8);
 c!(reovim_upcall_l5e_m_mb_adjustpos, (V, *mut Position));
 c!(reovim_upcall_l5e_m_forget_file, (V, N));
@@ -87,7 +99,7 @@ c!(reovim_upcall_l5e_ci_in_cinkeys, (N, N, B) -> B);
 c!(reovim_upcall_l5e_op_do_join, (usize, B, B, B, B) -> N);
 c!(reovim_upcall_l5e_op_delete, (&mut OperatorArguments) -> N);
 c!(reovim_upcall_l5e_op_shift, (&mut OperatorArguments, B, N));
-c!(reovim_upcall_l5e_op_get_region_bytecount, (LiveBuffer<'_>, N, N, N, N) -> I);
+c!(reovim_upcall_l5e_op_get_region_bytecount, (reovim_base::typed_refs::LiveBuffer<'_>, N, N, N, N) -> I);
 c!(reovim_upcall_l5e_op_reset_lbr, () -> B);
 c!(reovim_upcall_l5e_op_restore_lbr, (B));
 c!(

@@ -112,7 +112,7 @@ pub unsafe fn reovim_do_ecmd(
                     .read(buf::TERMINAL)
                     .is_null()
             {
-                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
+                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::live_window());
                 crate::command::ex_docmd_retired::maketitle();
                 result = 1;
                 break 'edit;
@@ -386,7 +386,7 @@ pub unsafe fn reovim_do_ecmd(
                 .write(buf::DID_FILETYPE, false);
             if !other && !old_buffer {
                 crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(
-                    super::ranges::cur_window(),
+                    super::ranges::live_window(),
                 );
                 if new_line == -1 || new_line == 0 {
                     let position = cursor();
@@ -411,7 +411,9 @@ pub unsafe fn reovim_do_ecmd(
                     {
                         break 'edit;
                     }
-                    crate::storage::undo::reovim_undo_unchanged(super::ranges::cur_buffer());
+                    crate::storage::undo::reovim_undo_unchanged(
+                        &mut crate::value::window::host::curbuf_live_mut().expect("live curbuf"),
+                    );
                     super::ex_cmds_retired::buf_freeall(
                         crate::value::window::host::curbuf_live_mut(),
                         id(7),
@@ -442,7 +444,7 @@ pub unsafe fn reovim_do_ecmd(
                 let cur_buf = BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
                 cur_buf.write(buf::FLAGS, cur_buf.read(buf::FLAGS) & !8);
             }
-            crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
+            crate::command::ex_docmd_retired::check_arg_idx(super::ranges::live_window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
                 for window in crate::command::ranges::live_buffer().windows() {
@@ -482,7 +484,7 @@ pub unsafe fn reovim_do_ecmd(
                         );
                     }
                 }
-                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
+                crate::command::ex_docmd_retired::check_arg_idx(super::ranges::live_window());
                 let current = *cursor();
                 if current.line != position.line
                     || current.col != position.col
@@ -503,7 +505,9 @@ pub unsafe fn reovim_do_ecmd(
                 crate::command::ex_docmd_retired::maketitle();
             }
             if crate::command::ranges::live_window().read(win::DIFF) != 0 {
-                super::ex_cmds_retired::diff_buf_add(super::ranges::cur_buffer());
+                super::ex_cmds_retired::diff_buf_add(
+                    crate::value::window::host::curbuf_live().expect("live curbuf"),
+                );
                 super::ex_cmds_retired::diff_invalidate(super::ranges::cur_buffer());
             }
             if got_options

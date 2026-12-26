@@ -39,7 +39,10 @@ macro_rules! c_l2 {
 
 // Moved L2 diff upcalls.
 c_l2!(reovim_upcall_l2_diff_mode_buf, (reovim_base::typed_refs::LiveBuffer<'_>) -> B);
-c_l2!(reovim_upcall_l2_diff_buf_delete, (V, N));
+c_l2!(
+    reovim_upcall_l2_diff_buf_delete,
+    (reovim_base::typed_refs::LiveBuffer<'_>, N)
+);
 c_l2!(
     reovim_upcall_l2_diff_buf_adjust,
     (reovim_base::typed_refs::LiveWindow<'_>)
@@ -55,7 +58,10 @@ const _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
     defs::reovim_upcall_l2_diff_xdiff_out;
 
 // L4 display (`diff`) upcalls.
-c!(reovim_upcall_l4d_diff_buf_add, (V));
+c!(
+    reovim_upcall_l4d_diff_buf_add,
+    (reovim_base::typed_refs::LiveBuffer<'_>)
+);
 c!(reovim_upcall_l4d_diff_invalidate, (V));
 c!(reovim_upcall_l4d_diff_win_options, (V, B));
 c!(reovim_upcall_l4d_diff_internal, () -> N);

@@ -357,12 +357,11 @@ fn edit_buffer(
     let is_help = entry.kind == ENTRY_KIND_HELP;
     let is_loclist_stack = stack.kind == StackKind::Location;
 
-    let (curbuf_ptr, win_arg, need_switch, prev_switchable) = if is_help {
-        let curbuf_ptr = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+    let (win_arg, need_switch, prev_switchable) = if is_help {
         let win_arg = window::host::curwin_live()
             .filter(|w| previous_handle == w.handle())
             .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        (curbuf_ptr, win_arg, false, None)
+        (win_arg, false, None)
     } else {
         let need_switch = force == 0
             && window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0)
@@ -382,18 +381,15 @@ fn edit_buffer(
                         .is_none_or(|b| !b.has_type(BufferTypeKind::Quickfix))
             })
             .map(LiveWindow::as_ptr);
-        (
-            ptr::null_mut(),
-            ptr::null_mut(),
-            need_switch,
-            prev_switchable,
-        )
+        (ptr::null_mut(), need_switch, prev_switchable)
     };
 
     // SAFETY: Buffer/window handles and FFI editing callbacks operate on live main-thread state.
     let (early_abort, winfixbuf_err, result) = unsafe {
         if is_help {
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(curbuf_ptr, force != 0) {
+            if window::host::curbuf_live().is_some_and(|buffer| {
+                !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(buffer, force != 0)
+            }) {
                 reovim_buffer_current_no_write();
                 (true, false, 0)
             } else {

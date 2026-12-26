@@ -126,21 +126,16 @@ use super::ranges::cur_window as window;
 fn confirmed() -> bool {
     reovim_base::option_values::CONFIRM.get() || modifier_flags() & id(0) != 0
 }
-/// # Safety
-/// Native buffer remains live until a write callback; buffer references track deletion.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, force: bool) -> i32 {
+/// Writes the buffer when 'autowrite' says so: 1 when it is written.
+pub(crate) fn reovim_cmd_autowrite(live_b: LiveBuffer<'_>, force: bool) -> i32 {
     use crate::value::window::{WriteName, host};
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
+    let b = live_b.as_ptr();
+    // SAFETY: `live_b` is a live `buf_T` on the editor main thread.
     unsafe {
-        let Some(live_b) = LiveBuffer::from_raw(b) else {
-            return 0;
-        };
         if (!reovim_base::option_values::AUTOWRITE.get()
             && !reovim_base::option_values::AUTOWRITEALL.get())
             || !reovim_base::option_values::WRITE.get()
-            || super::ex_cmds_retired::bt_dontwrite(reovim_base::typed_refs::LiveBuffer::from_raw(
-                b,
-            ))
+            || super::ex_cmds_retired::bt_dontwrite(Some(live_b))
             || (!force && live_b.read(buf::READONLY) != 0)
             || live_b.read(buf::FULL_NAME).is_null()
         {
@@ -208,7 +203,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
         if !force
             && host::is_buffer_changed(live_b)
             && (flags & 2 != 0 || live_b.read(buf::WINDOWS) <= 1)
-            && (flags & 1 == 0 || reovim_cmd_autowrite(b, force) == 0)
+            && (flags & 1 == 0 || reovim_cmd_autowrite(live_b, force) == 0)
         {
             if confirmed() && reovim_base::option_values::WRITE.get() {
                 let count = if flags & 8 != 0 {
@@ -219,7 +214,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
                 if !held.is_live() {
                     return false;
                 }
-                reovim_cmd_dialog_changed(b, count > 1);
+                reovim_cmd_dialog_changed(live_b, count > 1);
                 if !held.is_live() {
                     return false;
                 }
@@ -235,16 +230,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
         false
     }
 }
-/// # Safety
-/// Dialog callbacks follow the original Native buffer lifetime and overwrite contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void, all: bool) {
+/// Asks whether to save the changes of the buffer, and does what the user says.
+pub(crate) fn reovim_cmd_dialog_changed(live_b: LiveBuffer<'_>, all: bool) {
     use crate::value::window::{WriteName, host};
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread; buffer refs guard reentry.
+    let b = live_b.as_ptr();
+    // SAFETY: `live_b` is a live `buf_T` on the editor main thread; buffer numbers guard reentry.
     unsafe {
         let mut text = [0u8; 1000];
         // A "yes" to one overwrite question holds for the buffers after it.
         let mut force = false;
-        let live_b = LiveBuffer::from_raw(b).expect("dialog_changed buf non-null");
         let name = (!live_b.read(buf::FNAME).is_null()).then(|| live_b.read_cstr_bytes(buf::FNAME));
         format_dialog_message_slice(&mut text, b"Save changes to \"", name, b"\"?");
         let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
@@ -275,7 +269,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
                     live_mut.write(buf::SFNAME, ptr::null_mut());
                 }
             }
-            3 => crate::storage::change::reovim_change_unchanged(b, true, false),
+            3 => crate::storage::change::reovim_change_unchanged(live_b, true, false),
             5 => {
                 let mut cur = host::firstbuf_live();
                 while let Some(live_p) = cur {
@@ -300,20 +294,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
             }
             6 => {
                 for live_p in host::buffers_live_iter() {
-                    crate::storage::change::reovim_change_unchanged(live_p.as_ptr(), true, false);
+                    crate::storage::change::reovim_change_unchanged(live_p, true, false);
                 }
             }
             _ => {}
         }
     }
 }
-/// # Safety
-/// The terminal name is borrowed for the duration of the Native dialog.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void) -> bool {
-    // SAFETY: Caller supplies a live `buf_T*` with null or NUL-terminated `b_fname`.
-    let Some(live_b) = (unsafe { LiveBuffer::from_raw(b) }) else {
-        return false;
-    };
+/// Asks whether the terminal may be closed.
+pub(crate) fn reovim_cmd_close_terminal(live_b: LiveBuffer<'_>) -> bool {
     let label = if live_b.read(buf::FNAME).is_null() {
         b"?".as_slice()
     } else {
@@ -324,20 +313,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void)
     let prompt = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
     buffer_dialog(false, prompt) == 2
 }
-/// # Safety
-/// Buffer and Native write callbacks obey abandonment contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_can_abandon(b: *mut c_void, force: bool) -> bool {
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    unsafe {
-        let Some(live_b) = LiveBuffer::from_raw(b) else {
-            return true;
-        };
-        super::ex_cmds_retired::buf_hide(reovim_base::typed_refs::LiveBuffer::from_raw(b))
-            || !crate::value::window::host::is_buffer_changed(live_b)
-            || live_b.read(buf::WINDOWS) > 1
-            || reovim_cmd_autowrite(b, force) == 1
-            || force
-    }
+/// Whether the buffer may be left without its changes being lost.
+pub(crate) fn reovim_cmd_can_abandon(buffer: LiveBuffer<'_>, force: bool) -> bool {
+    super::ex_cmds_retired::buf_hide(Some(buffer))
+        || !crate::value::window::host::is_buffer_changed(buffer)
+        || buffer.read(buf::WINDOWS) > 1
+        || reovim_cmd_autowrite(buffer, force) == 1
+        || force
 }
 /// Append `number` to `numbers` if not already present (preserves first-seen order).
 fn push_unique_buf_nr(numbers: &mut Vec<i32>, number: i32) {
@@ -960,9 +942,9 @@ pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
                         fire_syntax(live_b);
                     } else {
                         let mut aco = crate::value::abi_types::AutoCommandSave::default();
-                        crate::autocmd::context::reovim_autocmd_prepare(&raw mut aco, b_ptr);
+                        crate::autocmd::context::reovim_autocmd_prepare(&mut aco, live_b);
                         fire_syntax(live_b);
-                        crate::autocmd::context::reovim_autocmd_restore(&raw mut aco);
+                        crate::autocmd::context::reovim_autocmd_restore(&mut aco);
                     }
                     following = host::firstbuf_live();
                 }

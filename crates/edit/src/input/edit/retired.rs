@@ -111,9 +111,7 @@ entry!("free_last_insert",entry_free_last_insert,()->(),safe super::reovim_free_
 entry!("beginline",entry_beginline,(flags:i32)->(),safe motion::reovim_beginline(flags));
 entry!("oneright",entry_oneright,()->i32,safe i32::from(motion::reovim_oneright()));
 entry!("oneleft",entry_oneleft,()->i32,safe i32::from(motion::reovim_oneleft()));
-entry!("cursor_up_inner",entry_cursor_up_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::move_up(LiveWindowMut::from_raw(wp).expect("live window"),n,skip_conceal));
 entry!("cursor_up",entry_cursor_up,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_up(n,upd_topline)));
-entry!("cursor_down_inner",entry_cursor_down_inner,(wp:*mut c_void,n:i32,skip_conceal:bool)->(),motion::move_down(LiveWindowMut::from_raw(wp).expect("live window"),n,skip_conceal));
 entry!("cursor_down",entry_cursor_down,(n:i32,upd_topline:bool)->i32,safe i32::from(motion::reovim_cursor_down(n,upd_topline)));
 entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,safe i32::from(text::reovim_stuff_inserted(c,count,no_esc!=0)));
 entry!("get_last_insert",entry_get_last_insert,()->ApiString,safe super::reovim_get_last_insert());

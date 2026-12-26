@@ -111,7 +111,10 @@ pub(crate) fn load(name: &CStr, start: *mut u8, now: &mut [u8]) -> *mut c_void {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::LOCKED) += 1;
             let mut saved = AutoCommandSave::default();
-            context::reovim_autocmd_prepare(&raw mut saved, b);
+            context::reovim_autocmd_prepare(
+                &mut saved,
+                LiveBuffer::from_raw(b).expect("a new buffer"),
+            );
             window::setfname(
                 crate::value::window::host::curbuf_live_mut(),
                 Some(name),
@@ -151,7 +154,7 @@ pub(crate) fn load(name: &CStr, start: *mut u8, now: &mut [u8]) -> *mut c_void {
                     b = *crate::value::window::host::current_buf();
                 }
             }
-            context::reovim_autocmd_restore(&raw mut saved);
+            context::reovim_autocmd_restore(&mut saved);
             if let Some(to_wipe) = to_wipe.get() {
                 dispatch::reovim_autocmd_block();
                 wipe(to_wipe.as_ptr(), ptr::null_mut());

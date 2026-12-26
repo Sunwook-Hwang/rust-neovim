@@ -317,8 +317,9 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                         )
                         .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
                         if reovim_base::editor_globals::JOP_FLAGS.get() & VIEW_FLAG != 0 {
-                            let mut mark = saved.mark();
-                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(&raw mut mark);
+                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(Some(
+                                &saved.mark(),
+                            ));
                         }
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
                             crate::value::window::host::curwin(),

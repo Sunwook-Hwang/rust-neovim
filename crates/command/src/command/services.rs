@@ -97,17 +97,9 @@ pub fn run_command(text: &CStr) -> i32 {
 pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
     super::commandline::run_lines(Some(text), None, flags)
 }
-/// # Safety
-/// Message/argument are terminated; the returned error buffer is shared Native storage.
-pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) -> *mut u8 {
-    // SAFETY: Caller provides NUL-terminated `message` and optional NUL-terminated `arg`.
-    let (fmt_bytes, arg_bytes) = unsafe {
-        (
-            CStr::from_ptr(message.cast()).to_bytes(),
-            (!arg.is_null()).then(|| CStr::from_ptr(arg.cast()).to_bytes()),
-        )
-    };
-    format_error_buffer(fmt_bytes, arg_bytes)
+/// `message` with `arg` in place of its `%s`, in the buffer for error texts.
+pub fn reovim_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> *mut u8 {
+    format_error_buffer(message.to_bytes(), arg.map(CStr::to_bytes))
 }
 /// `format` with `arg` in it, cut like any other error message.
 pub(super) fn error_with_arg(format: &[u8], arg: &[u8]) -> super::parser::CommandError {

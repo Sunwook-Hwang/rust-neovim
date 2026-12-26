@@ -310,8 +310,8 @@ pub mod fmark {
         FieldOffset::new(window::FMARK_POSITION);
     pub const ADDITIONAL: FieldOffset<FMarkTag, *mut c_void> =
         FieldOffset::new(window::FMARK_ADDITIONAL);
-    /// `offsetof(fmark_T, view)` (`MarkView` — 8 bytes).
-    pub const VIEW: FieldOffset<FMarkTag, c_void> = FieldOffset::new(24);
+    /// `offsetof(fmark_T, view)`.
+    pub const VIEW: FieldOffset<FMarkTag, crate::MarkView> = FieldOffset::new(24);
 }
 
 /// Typed `regmatch_T` field offsets.

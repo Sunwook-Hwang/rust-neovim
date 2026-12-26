@@ -174,16 +174,12 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
     }
 }
 
-/// # Safety
 /// Buffer and format snapshots are live; changedtick callback runs after state/header/UI updates.
-pub unsafe extern "C-unwind" fn reovim_change_unchanged(
-    b: *mut c_void,
-    format: bool,
-    always: bool,
-) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` on the main editor thread.
+pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: bool) {
+    let b = buffer.as_ptr();
+    // SAFETY: `buffer` is a live `buf_T` on the main editor thread.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let buf_ref = buffer.raw();
         if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
             buf_ref.write(buf::CHANGED, 0);
             buf_ref.write(buf::CHANGED_INVALID, true);

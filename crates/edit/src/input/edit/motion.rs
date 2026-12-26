@@ -217,14 +217,14 @@ pub(crate) fn line_below(
 }
 
 /// Moves the cursor of `window` up; the column stays as it is.
-pub(crate) fn move_up(mut window: LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
+pub(crate) fn move_up(window: &mut LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
     let pos = window.as_ref().cursor();
     let line = line_above(window.as_ref(), pos.line, count, skip_conceal);
     window.set_cursor(Position { line, ..pos });
 }
 
 /// Moves the cursor of `window` down; the column stays as it is.
-pub(crate) fn move_down(mut window: LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
+pub(crate) fn move_down(window: &mut LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
     let pos = window.as_ref().cursor();
     let line = line_below(window.as_ref(), pos.line, count, skip_conceal);
     window.set_cursor(Position { line, ..pos });

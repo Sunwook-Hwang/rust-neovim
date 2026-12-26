@@ -701,8 +701,8 @@ pub struct Replacement {
 pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =
     SyncCell::new([core::ptr::null(); 8]);
 
+/// What to go back to after a buffer was entered for its autocommands; by default nothing.
 #[repr(C)]
-#[derive(Default)]
 pub struct AutoCommandSave {
     pub window_index: i32,
     pub window_handle: i32,
@@ -710,16 +710,26 @@ pub struct AutoCommandSave {
     pub previous_window: i32,
     pub buffer: reovim_base::buffer_store::BufferNumber,
     /// Id of the `globaldir` and `tp_localdir` stashed while the autocommand window runs
-    /// (`reovim_events` keeps the strings). Callers pass this struct as raw,
-    /// reusable `aco_save_T` scratch, so it holds plain data only.
+    /// (`reovim_events` keeps the strings).
     pub directories: u64,
     pub visual: bool,
     pub prompt: i32,
 }
-
-// Callers hand in `aco_save_T`-sized scratch (`CobAco`, option/terminal state).
-const _: () = assert!(core::mem::size_of::<AutoCommandSave>() <= 56);
-const _: () = assert!(core::mem::align_of::<AutoCommandSave>() == 8);
+impl Default for AutoCommandSave {
+    fn default() -> Self {
+        Self {
+            // No temporary window, and no window has the handle 0.
+            window_index: -1,
+            window_handle: 0,
+            new_window: 0,
+            previous_window: 0,
+            buffer: Default::default(),
+            directories: 0,
+            visual: false,
+            prompt: 0,
+        }
+    }
+}
 
 #[repr(C)]
 pub struct CallbackReader {

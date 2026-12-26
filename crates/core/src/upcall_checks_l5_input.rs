@@ -36,7 +36,7 @@ c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());
 c!(reovim_upcall_l5i_nm_normal_cmd, (&mut OperatorArguments, B));
 c!(reovim_upcall_l5i_nm_clear_showcmd, ());
 c!(reovim_upcall_l5i_nm_add_to_showcmd, (N) -> B);
-c!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (V) -> B);
+c!(reovim_upcall_l5i_nm_check_text_or_curbuf_locked, (Option<&mut OperatorArguments>) -> B);
 c!(reovim_upcall_l5i_nm_do_nv_ident, (N, N));
 c!(reovim_upcall_l5i_nm_cursor_line_len, () -> N);
 c!(reovim_upcall_l5i_buf_beep_flush, ());
@@ -106,7 +106,7 @@ c!(reovim_upcall_l5i_dig_do, (N) -> N);
 c!(reovim_upcall_l5i_dig_get, (B) -> N);
 c!(reovim_upcall_l5i_dig_keymap_ga_clear, (V));
 c!(reovim_upcall_l5i_prompt_for_input, (*mut u8, N, B, *mut B) -> N);
-c!(reovim_upcall_l5i_prompt_ask_yesno, (U) -> N);
+c!(reovim_upcall_l5i_prompt_ask_yesno, rust (&core::ffi::CStr) -> N);
 c!(reovim_upcall_l5i_prompt_get_keystroke, (V) -> N);
 c!(reovim_upcall_l5i_map_set_context, rust (&reovim_base::expand::Expand, &core::ffi::CStr, &core::ffi::CStr, B, B, B, N) -> ());
 c!(
@@ -164,8 +164,14 @@ c!(reovim_upcall_l5i_edit_prompt_text, () -> *mut u8);
 c!(reovim_upcall_l5i_edit_replace_push, (*mut u8, usize));
 c!(reovim_upcall_l5i_edit_replace_push_nul, ());
 c!(reovim_upcall_l5i_edit_buf_prompt_text, (CV) -> *mut u8);
-c!(reovim_upcall_l5i_edit_cursor_down_inner, (V, N, B));
-c!(reovim_upcall_l5i_edit_cursor_up_inner, (V, N, B));
+c!(
+    reovim_upcall_l5i_edit_cursor_down_inner,
+    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
+);
+c!(
+    reovim_upcall_l5i_edit_cursor_up_inner,
+    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)
+);
 c!(reovim_upcall_l5i_buf_open_scriptin, (*mut u8) -> B);
 c!(reovim_upcall_l5i_buf_close_all_scripts, ());
 c!(reovim_upcall_l5i_os_input_start, ());

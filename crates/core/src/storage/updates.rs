@@ -294,7 +294,7 @@ pub unsafe extern "C-unwind" fn reovim_update_unregister(b: *mut c_void, channel
     }
 }
 
-fn free_live(buf: &mut LiveBufferMut<'_>) {
+pub(crate) fn free_live(buf: &mut LiveBufferMut<'_>) {
     let key = buf.as_ptr() as usize;
     let removed = BUFFER_UPDATES.with_borrow_mut(|map| map.remove(&key));
     buf.write(buf::UPDATE_CHANNELS_SIZE, 0);
@@ -303,15 +303,6 @@ fn free_live(buf: &mut LiveBufferMut<'_>) {
         for cb in updates.callbacks {
             free_callback(cb);
         }
-    }
-}
-
-/// # Safety
-/// Native buffer owns its vectors and Lua refs; vector sizes are reacquired after each reference release.
-pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` being torn down on the main thread.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
-        free_live(&mut buf);
     }
 }
 
@@ -378,7 +369,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
         .is_some_and(|mut buf| register_live(&mut buf, channel, cb, send))
 }
 
-fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
+pub(crate) fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
     let mut ch_idx = 0;
     while let Some(channel) = get_channel(buf.as_ref(), ch_idx) {
         send_end_live(buf.as_ref(), channel);
@@ -429,15 +420,6 @@ fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
         i += 1;
     }
     mutate_updates(buf, false, |entry| entry.callbacks.truncate(j));
-}
-
-/// # Safety
-/// Buffer survives unload callbacks; compacted items are reloaded after Lua, preserving Native reload selection.
-pub unsafe extern "C-unwind" fn reovim_update_unload(b: *mut c_void, reload: bool) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` surviving unload callbacks.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
-        unload_live(&mut buf, reload);
-    }
 }
 
 fn notify(buf: &mut LiveBufferMut<'_>, mode: NotifyMode, values: &[i64], send_tick: bool) {
@@ -700,12 +682,10 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
     attached
 }
 
-pub use reovim_update_free as buf_free_callbacks;
 pub use reovim_update_free_callback as buffer_update_callbacks_free;
 pub use reovim_update_register as buf_updates_register;
 pub use reovim_update_splice as buf_updates_send_splice;
 pub use reovim_update_tick as buf_updates_changedtick;
-pub use reovim_update_unload as buf_updates_unload;
 pub use reovim_update_unregister as buf_updates_unregister;
 
 /// # Safety

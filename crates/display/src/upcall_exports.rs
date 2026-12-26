@@ -4,6 +4,7 @@
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
 use core::ffi::c_void;
+use reovim_base::typed_refs::LiveBuffer;
 
 type V = *mut c_void;
 type CV = *const c_void;
@@ -41,7 +42,7 @@ macro_rules! e {
 
 // Moved L2 diff upcall exports (originally in fileio/upcall_exports.rs + upcall_exports_l2.rs).
 e!(safe reovim_upcall_l2_diff_mode_buf, (buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> B, crate::diff::reovim_diff_mode_buf(buffer.raw()));
-e!(safe reovim_upcall_l2_diff_buf_delete, (buffer: V, valid: N), if let Some(buffer) = reovim_base::typed_refs::BufferRef::from_raw(buffer) { crate::diff::reovim_diff_buf_delete(buffer, valid) });
+e!(safe reovim_upcall_l2_diff_buf_delete, (buffer: LiveBuffer<'_>, valid: N), crate::diff::reovim_diff_buf_delete(buffer.raw(), valid));
 e!(safe reovim_upcall_l2_diff_buf_adjust, (window: reovim_state::typed_refs::LiveWindow<'_>), crate::diff::retired::diff_buf_adjust(window));
 e!(safe reovim_upcall_l2_diffanchors_changed, (buflocal: B) -> N, crate::diff::retired::diffanchors_changed(buflocal));
 e!(safe reovim_upcall_l2_diffopt_changed, () -> N, crate::diff::retired::diffopt_changed());
@@ -51,7 +52,7 @@ e!(safe reovim_upcall_l2_diffopt_hiddenoff, () -> B, crate::diff::retired::diffo
 e!(reovim_upcall_l2_diff_xdiff_out, (sa: N, ca: N, sb: N, cb: N, priv_: V) -> N, crate::diff::hunk::reovim_xdiff_out(sa, ca, sb, cb, priv_));
 
 // L4 display (`diff`) upcall exports.
-e!(reovim_upcall_l4d_diff_buf_add, (buf: V), crate::diff::retired::diff_buf_add(buf));
+e!(safe reovim_upcall_l4d_diff_buf_add, (buf: LiveBuffer<'_>), crate::diff::retired::diff_buf_add(buf));
 e!(safe reovim_upcall_l4d_diff_invalidate, (buf: V), crate::diff::retired::diff_invalidate(buf));
 e!(reovim_upcall_l4d_diff_win_options, (wp: V, addbuf: B), crate::diff::windows::diff_win_options(wp, addbuf));
 e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());

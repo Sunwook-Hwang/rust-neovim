@@ -4,7 +4,9 @@ use crate::value::DictMut;
 use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_char, c_void};
-use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, LiveWindowMut, WindowRef};
+use reovim_base::typed_refs::{
+    BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
+};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -16,21 +18,30 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_m_free_all();
     pub safe fn reovim_upcall_l5e_m_adjust(a: N, b: N, c: N, d: N, e: N);
     pub safe fn reovim_upcall_l5e_m_adjust_nofold(a: N, b: N, c: N, d: N, e: N);
-    pub fn reovim_upcall_l5e_m_adjust_buf(a: V, b: N, c: N, d: N, e: N, f: B, g: N, h: N);
+    pub safe fn reovim_upcall_l5e_m_adjust_buf(
+        a: LiveBuffer<'_>,
+        b: N,
+        c: N,
+        d: N,
+        e: N,
+        f: B,
+        g: N,
+        h: N,
+    );
     pub safe fn reovim_upcall_l5e_m_col_adjust(a: N, b: N, c: N, d: N, e: N);
     /// Implemented by the safe `marks::reovim_setpcmark()`.
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_l5e_m_checkpcmark();
     pub safe fn reovim_upcall_l5e_m_setmark(a: N) -> N;
     pub fn reovim_upcall_l5e_m_setmark_pos(a: N, b: *mut Position, c: N, d: *mut MarkView) -> N;
-    pub fn reovim_upcall_l5e_m_set_last_cursor(a: V);
+    pub safe fn reovim_upcall_l5e_m_set_last_cursor(a: LiveWindow<'_>);
     pub fn reovim_upcall_l5e_m_free_fmark(a: Mark);
     pub fn reovim_upcall_l5e_m_clear_fmark(a: *mut Mark, b: u64);
-    pub fn reovim_upcall_l5e_m_clrallmarks(a: V, b: u64);
+    pub safe fn reovim_upcall_l5e_m_clrallmarks(a: LiveBuffer<'_>, b: u64);
     pub fn reovim_upcall_l5e_m_cleanup_jumplist(a: V, b: B);
-    pub fn reovim_upcall_l5e_m_fmarks_check_names(a: V);
-    pub fn reovim_upcall_l5e_m_view_restore(a: *mut Mark);
-    pub fn reovim_upcall_l5e_m_view_make(a: CV, b: Position) -> MarkView;
+    pub safe fn reovim_upcall_l5e_m_fmarks_check_names(a: LiveBuffer<'_>);
+    pub safe fn reovim_upcall_l5e_m_view_restore(a: Option<&Mark>);
+    pub safe fn reovim_upcall_l5e_m_view_make(a: LiveWindow<'_>, b: Position) -> MarkView;
     pub fn reovim_upcall_l5e_m_fm_getname(a: *mut Mark, b: N) -> *mut u8;
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
@@ -170,25 +181,25 @@ mod link_test_stubs {
         reovim_upcall_l5e_i_native_message_arg(U, U);
         reovim_upcall_l5e_i_set_indent(N, N) -> B;
         reovim_upcall_l5e_m_adjust(N, N, N, N, N);
-        reovim_upcall_l5e_m_adjust_buf(V, N, N, N, N, B, N, N);
+        reovim_upcall_l5e_m_adjust_buf(LiveBuffer<'_>, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
         reovim_upcall_l5e_m_checkpcmark();
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
         reovim_upcall_l5e_m_clear_fmark(*mut Mark, u64);
-        reovim_upcall_l5e_m_clrallmarks(V, u64);
+        reovim_upcall_l5e_m_clrallmarks(LiveBuffer<'_>, u64);
         reovim_upcall_l5e_m_fm_getname(*mut Mark, N) -> *mut u8;
-        reovim_upcall_l5e_m_fmarks_check_names(V);
+        reovim_upcall_l5e_m_fmarks_check_names(LiveBuffer<'_>);
         reovim_upcall_l5e_m_forget_file(V, N);
         reovim_upcall_l5e_m_free_fmark(Mark);
         reovim_upcall_l5e_m_get_buf_local_marks(V, V);
         reovim_upcall_l5e_m_get_global_marks(V);
         reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);
-        reovim_upcall_l5e_m_set_last_cursor(V);
+        reovim_upcall_l5e_m_set_last_cursor(LiveWindow<'_>);
         reovim_upcall_l5e_m_setmark(N) -> N;
         reovim_upcall_l5e_m_setmark_pos(N, *mut Position, N, *mut MarkView) -> N;
-        reovim_upcall_l5e_m_view_make(CV, Position) -> MarkView;
-        reovim_upcall_l5e_m_view_restore(*mut Mark);
+        reovim_upcall_l5e_m_view_make(LiveWindow<'_>, Position) -> MarkView;
+        reovim_upcall_l5e_m_view_restore(Option<&Mark>);
         reovim_upcall_l5e_op_block_prep(&OperatorArguments, N, B) -> BlockSpan;
         reovim_upcall_l5e_op_charwise_block_prep(Position, Position, N, B) -> BlockSpan;
         reovim_upcall_l5e_op_delete(&mut OperatorArguments) -> N;

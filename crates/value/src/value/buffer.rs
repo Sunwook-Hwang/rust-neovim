@@ -1,6 +1,7 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
+use crate::value::abi_types::AutoCommandSave;
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
@@ -10,26 +11,13 @@ use reovim_base::typed_refs::{
 pub mod retired;
 pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
 
-/// 8-byte-aligned 56-byte autocmd save storage embedded in `CobState`.
-#[repr(C)]
-pub(super) struct CobAco([u64; 7]);
-
-/// Typed layout matching C `cob_T` (`sizeof(cob_T) == 72`).
-#[repr(C)]
+/// What to go back to after a function that works on another buffer.
 struct CobState {
     window: Option<LiveWindow<'static>>,
-    aco: CobAco,
+    aco: AutoCommandSave,
     using: i32,
     visual: i32,
 }
-
-const _: () = {
-    assert!(core::mem::size_of::<CobState>() == retired::COB_SIZE);
-    assert!(core::mem::offset_of!(CobState, window) == 0);
-    assert!(core::mem::offset_of!(CobState, aco) == 8);
-    assert!(core::mem::offset_of!(CobState, using) == 64);
-    assert!(core::mem::offset_of!(CobState, visual) == 68);
-};
 
 fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     let arg = arg?;
@@ -85,7 +73,7 @@ impl OtherBufferGuard {
         let prev_win = crate::value::window::host::curwin_live();
         let mut cob = CobState {
             window: prev_win,
-            aco: CobAco([0; 7]),
+            aco: AutoCommandSave::default(),
             using: 0,
             visual: i32::from(reovim_base::editor_globals::visual_active()),
         };
@@ -97,7 +85,7 @@ impl OtherBufferGuard {
                 crate::value::window::host::set_current_win_and_buf(cw);
             }
             if cw.buffer() != Some(target) {
-                retired::native_prep(&mut cob.aco, target);
+                crate::autocmd::context::aucmd_prepbuf(&mut cob.aco, target);
                 cob.using = 1;
             }
         }
@@ -108,7 +96,7 @@ impl OtherBufferGuard {
 impl Drop for OtherBufferGuard {
     fn drop(&mut self) {
         if self.cob.using != 0 {
-            retired::native_restore(&mut self.cob.aco);
+            crate::autocmd::context::aucmd_restbuf(&mut self.cob.aco);
         } else if let Some(prev_win) = self.cob.window {
             if prev_win.buffer().is_some() {
                 crate::value::window::host::set_current_win_and_buf(prev_win);
@@ -868,7 +856,7 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                 0,
                 true,
             );
-            retired::native_clear_undo(live_buf.as_ref());
+            retired::native_clear_undo(&mut live_buf);
         }
         crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
         live_buf.write(

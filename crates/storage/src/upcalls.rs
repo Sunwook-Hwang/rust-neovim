@@ -223,7 +223,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
-    pub fn reovim_upcall_l2s_update_unload(buf: *mut c_void, reload: bool);
+    pub safe fn reovim_upcall_l2s_update_unload(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        reload: bool,
+    );
     pub fn reovim_upcall_l4d_em_splice_cols(
         buf: *mut c_void,
         start_row: i32,

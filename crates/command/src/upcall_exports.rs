@@ -10,7 +10,8 @@ use crate::command::{
     write_commands as cwr,
 };
 use crate::value::abi_types::{Exarg, Replacement};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 use reovim_features::ex_command::ExCommand;
 type B = bool;
 type N = i32;
@@ -95,7 +96,7 @@ pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
     ar::add_startup_file(name, use_curbuf);
 }
 e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a));
-e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
+e_safe!(reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
 e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
 e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
 e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
@@ -133,7 +134,10 @@ pub fn reovim_upcall_l4e_expand_filename(
 ) -> Result<(), Option<&'static core::ffi::CStr>> {
     cfn::reovim_expand_filename(command)
 }
-e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> *mut u8 {
+    csv::reovim_ex_errmsg(message, arg)
+}
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
 e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
 e_safe!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
@@ -194,7 +198,7 @@ e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclis
 pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
     crate::command::directories::reovim_ex_cd(command);
 }
-e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
+e_safe!(reovim_upcall_l4e_cmd_can_abandon, (a: LiveBuffer<'_>, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
 e!("Rust" reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
@@ -205,9 +209,9 @@ e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -
 e_safe!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
-e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
-e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));
-e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));
+e_safe!(reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));
+e_safe!(reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reovim_cmd_close_terminal(a));
+e_safe!(reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
 e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c));
 
 e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));

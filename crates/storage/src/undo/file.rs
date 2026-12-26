@@ -219,17 +219,17 @@ unsafe fn cstr_opt<'a>(text: *const u8) -> Option<&'a CStr> {
     (!text.is_null()).then(|| unsafe { CStr::from_ptr(text.cast()) })
 }
 
-/// # Safety
-/// Buffer and digest are live. File services preserve Native FILE/descriptor contracts.
-pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_void, hash: *mut u8) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`, `hash` points to 32 readable bytes, and
-    // `name` is null or NUL-terminated.
+/// `:wundo {name}`, or with no name what 'undofile' writes next to the file: `hash` is that of the
+/// text on disk.
+pub fn reovim_undo_write_file(
+    given: Option<&CStr>,
+    force: bool,
+    buf: LiveBuffer<'_>,
+    hash: &[u8; 32],
+) {
+    // SAFETY: the names, the undo tree and the lines are those of a live buffer.
     unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let original = cstr_opt(buf.read(buf::FULL_NAME).cast_const());
-        let given = cstr_opt(name);
+        let original = buf.read_cstr(buf::FULL_NAME);
         let chosen = match given {
             Some(_) => None,
             None => original.and_then(|original| metadata::file_name(original, false)),
@@ -244,11 +244,11 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
         'write: {
             let perm = sanitize_undo_perm(original.map_or(0o600, retired::os_getperm));
             if retired::os_path_exists(filename) {
-                if name.is_null() || !force {
+                if given.is_none() || !force {
                     let fd = retired::os_open(filename.as_ptr().cast(), retired::READ_FLAGS, 0);
                     if fd < 0 {
-                        if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                            message(Message::CannotReadExisting(filename), name.is_null());
+                        if given.is_some() || reovim_base::live_state::verbose() > 0 {
+                            message(Message::CannotReadExisting(filename), given.is_none());
                         }
                         break 'write;
                     }
@@ -256,8 +256,8 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     let len = crate::filesystem_descriptors::read_eintr_slice(fd, &mut magic);
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
-                        if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                            message(Message::NotAnUndoFile(filename), name.is_null());
+                        if given.is_some() || reovim_base::live_state::verbose() > 0 {
+                            message(Message::NotAnUndoFile(filename), given.is_none());
                         }
                         break 'write;
                     }
@@ -290,11 +290,10 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 break 'write;
             }
             undo_sync(true);
-            let mut info = io::BufferInfo::new(b, fp);
-            let hash_arr: &[u8; 32] = &*hash.cast::<[u8; 32]>();
+            let mut info = io::BufferInfo::new(buf.as_ptr(), fp);
             let mut write_ok = false;
             'encode: {
-                if !codec::serialize_buffer(&mut info, buf, hash_arr) {
+                if !codec::serialize_buffer(&mut info, buf, hash) {
                     break 'encode;
                 }
                 let written = visit_headers(buf, |header| {

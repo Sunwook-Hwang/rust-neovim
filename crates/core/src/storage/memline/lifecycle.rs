@@ -201,14 +201,14 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
 }
 /// Typed header update selector for block 0 (`ml_upd_block0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HeaderUpdateKind {
+pub(crate) enum HeaderUpdateKind {
     HeaderName,
     DirectoryFlag,
 }
 
 impl HeaderUpdateKind {
     #[inline]
-    pub(super) const fn from_raw(what: i32) -> Self {
+    pub(crate) const fn from_raw(what: i32) -> Self {
         if what == 0 {
             Self::HeaderName
         } else {
@@ -250,7 +250,7 @@ fn is_swap_forbidden() -> bool {
     crate::value::window::host::command_flags_val() & 0x2000 != 0
 }
 
-fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateKind) {
+pub(crate) fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateKind) {
     let Some(id) = get_block(buf_mut, 0, 1) else {
         return;
     };
@@ -272,15 +272,6 @@ fn update_header(buf_mut: &mut LiveBufferMut<'_>, what: HeaderUpdateKind) {
         super::native::storage_error(super::native::StorageError::Block0Missing);
     }
     put_block(buf_mut, id, true, false);
-}
-
-/// # Safety
-/// `b` is null or a live buffer that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_update_header(b: *mut c_void, what: i32) {
-    // SAFETY: Caller passes a live `buf_T` or null.
-    if let Some(mut buf_mut) = unsafe { LiveBufferMut::from_raw(b) } {
-        update_header(&mut buf_mut, HeaderUpdateKind::from_raw(what));
-    }
 }
 
 fn fileformat(buf_ref: LiveBuffer<'_>) -> i32 {
@@ -480,7 +471,7 @@ pub(crate) fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
 }
 
 /// Renames the swap file after the buffer. What [`open_file`] says about `buf_mut` holds here too.
-fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
+pub(crate) fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
     if !has_open_swap_file(buf_mut) {
         if reovim_base::option_values::UPDATECOUNT.get() != 0 && !is_swap_forbidden() {
             open_file(buf_mut);
@@ -543,14 +534,7 @@ fn set_name(buf_mut: &mut LiveBufferMut<'_>) {
     }
 }
 
-/// # Safety
-/// `b` is a live buffer that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T` on the main thread.
-    set_name(&mut unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer"));
-}
-
-pub(super) fn close(buf_mut: &mut LiveBufferMut<'_>, delete: bool) {
+pub(crate) fn close(buf_mut: &mut LiveBufferMut<'_>, delete: bool) {
     if lines_mut(buf_mut).file.is_none() {
         return;
     }
@@ -563,42 +547,32 @@ pub(super) fn close(buf_mut: &mut LiveBufferMut<'_>, delete: bool) {
     }
 }
 
-/// # Safety
-/// `b` is a live buffer that is not borrowed and whose text nothing uses, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32) {
-    // SAFETY: Caller passes a live writable `buf_T` owning its memline.
-    let mut buf_mut = unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer");
-    close(&mut buf_mut, delete != 0);
-}
 pub fn reovim_storage_all(mode: i32, delete: bool) {
     let sweep = BufferSweepMode::from_raw(mode, delete);
     // An error message can wait for a key, and a buffer can be wiped out meanwhile.
     let buffers: Vec<BufferNumber> = crate::value::window::host::buffers_live_iter()
         .map(BufferNumber::of)
         .collect();
-    // SAFETY: Called on the main thread; each buffer is looked up when it is its turn.
-    unsafe {
-        for buf_ref in buffers.into_iter().filter_map(BufferNumber::get) {
-            let b = buf_ref.as_ptr();
-            match sweep {
-                BufferSweepMode::OpenFiles => {
-                    if buf_ref.read(buf::READONLY) == 0 || buf_ref.read(buf::CHANGED) != 0 {
-                        open_file(&mut buf_ref.raw().as_live_mut());
-                    }
+    for number in buffers {
+        let Some(mut buffer) = number.get_mut() else {
+            continue;
+        };
+        match sweep {
+            BufferSweepMode::OpenFiles => {
+                if buffer.read(buf::READONLY) == 0 || buffer.read(buf::CHANGED) != 0 {
+                    open_file(&mut buffer);
                 }
-                BufferSweepMode::CloseAll { delete } => reovim_storage_close(b, i32::from(delete)),
-                BufferSweepMode::CloseUnmodified => {
-                    if !crate::value::window::host::is_buffer_changed(buf_ref) {
-                        reovim_storage_close(b, 1);
-                    }
+            }
+            BufferSweepMode::CloseAll { delete } => close(&mut buffer, delete),
+            BufferSweepMode::CloseUnmodified => {
+                if !crate::value::window::host::is_buffer_changed(buffer.as_ref()) {
+                    close(&mut buffer, true);
                 }
-            };
-        }
-        if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
-            super::native::spell_delete_wordlist();
+            }
         }
     }
     if matches!(sweep, BufferSweepMode::CloseAll { .. }) {
+        super::native::spell_delete_wordlist();
         super::native::vim_deltempdir();
     }
 }

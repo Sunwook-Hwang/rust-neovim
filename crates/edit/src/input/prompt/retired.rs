@@ -3,7 +3,7 @@
 //! now live here. Every pointer names the same object or function as the original C
 //! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
-use super::{reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
+use super::{reovim_get_keystroke, reovim_prompt_for_input};
 use core::ffi::c_void;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
@@ -20,12 +20,6 @@ unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for `tests/input_retired_input_verify.py`.
 pub static reovim_input_native_callbacks: [NativeCallback; 1] =
     [NativeCallback(reovim_input_native_translation as *const ())];
-
-/// `ask_yesno()` of the retired file.
-///
-/// # Safety
-/// `str` is a NUL-terminated prompt; native global state and prompt services are live.
-pub use super::reovim_ask_yesno as ask_yesno;
 
 /// `get_keystroke()` of the retired file.
 ///

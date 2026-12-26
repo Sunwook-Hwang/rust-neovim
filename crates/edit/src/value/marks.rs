@@ -2235,10 +2235,8 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
 }
 
 #[allow(clippy::too_many_arguments)]
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_adjust_buf(
-    b: *mut c_void,
+pub fn reovim_mark_adjust_buf(
+    b: LiveBuffer<'_>,
     first: i32,
     last: i32,
     amount: i32,
@@ -2247,9 +2245,7 @@ pub unsafe fn reovim_mark_adjust_buf(
     mode: i32,
     op: i32,
 ) {
-    let Some(live_b) = BufferRef::from_raw(b).map(buf_live_mut) else {
-        return;
-    };
+    let live_b = buf_live_mut(b.raw());
     mark_adjust_live_buf(
         live_b,
         MarkAdjustParams {
@@ -2397,7 +2393,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     }
 }
 
-fn mark_view_make_live(w: LiveWindow<'_>, p: Position) -> View {
+pub(crate) fn mark_view_make_live(w: LiveWindow<'_>, p: Position) -> View {
     View {
         top_offset: p.line.wrapping_sub(w.read(win::TOPLINE)),
         skipcol: w.read(win::SKIPCOL),

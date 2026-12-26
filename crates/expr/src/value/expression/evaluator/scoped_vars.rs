@@ -102,16 +102,14 @@ struct AutocmdBuffer(AutoCommandSave);
 impl AutocmdBuffer {
     fn enter(target: LiveBuffer<'_>) -> Self {
         let mut saved = AutoCommandSave::default();
-        // SAFETY: `target` is a live buffer and `saved` receives the state `drop` restores.
-        unsafe { eval_host::prepare_buffer(&mut saved, target.as_ptr()) };
+        eval_host::prepare_buffer(&mut saved, target);
         Self(saved)
     }
 }
 
 impl Drop for AutocmdBuffer {
     fn drop(&mut self) {
-        // SAFETY: `self.0` was filled by `prepare_buffer` in `enter` and is restored once.
-        unsafe { eval_host::restore_buffer(&mut self.0) };
+        eval_host::restore_buffer(&mut self.0);
     }
 }
 

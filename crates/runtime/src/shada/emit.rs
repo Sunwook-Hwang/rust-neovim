@@ -310,142 +310,138 @@ fn write_records(
     removable: &mut HashSet<usize>,
     part: &mut [u8],
 ) -> i32 {
-    // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
-    unsafe {
-        reovim_base::live_state::for_each_window_mut(|win| set_last_cursor(win.as_ptr()));
-        reovim_shada_find_removable_bufs(removable, part);
-        if !header(out, o.limit) {
-            return 2;
-        }
-        if has_shada_parameter(b'%') {
-            let (timestamp, items) = reovim_shada_get_buflist(removable);
-            let mut e = Entry {
-                owned: false,
-                timestamp,
-                extra: ptr::null_mut(),
-                data: EntryData::Buffers(items),
-            };
-            let status = reovim_shada_pack_entry(out, &mut e, 0);
-            if status == 2 {
-                return 2;
-            }
-        }
-        if o.vars && !write_variables(w, out, o.limit) {
-            return 2;
-        }
-        if o.files > 0 {
-            w.jumps_size = reovim_shada_init_jumps(&mut w.jumps, removable);
-        }
-        if o.history[1] {
-            let highlight =
-                !reovim_base::editor_globals::no_hlsearch() && !has_shada_parameter(b'h');
-            let used = search_was_last_used();
-            reovim_shada_add_search_pattern(&mut w.search, false, used, highlight);
-            reovim_shada_add_search_pattern(&mut w.substitute, true, used, highlight);
-            let r = Replacement::current();
-            if !r.text.is_null() {
-                w.replacement = Entry {
-                    timestamp: r.timestamp,
-                    owned: false,
-                    extra: r.extra,
-                    data: EntryData::Substitution(r.text),
-                };
-            }
-        }
-        if o.global_marks {
-            capture_globals(w, removable, part);
-        }
-        if o.reg_lines != 0 {
-            reovim_shada_initialize_registers(&mut w.registers, o.reg_lines);
-        }
-        if o.files > 0 {
-            for live_b in crate::value::window::host::buffers_live_iter() {
-                if !reovim_shada_ignore_buf(Some(live_b), removable) {
-                    capture_file(w, live_b);
-                }
-            }
-        }
-        let mut result = 0;
-        if let Some(reader) = reader {
-            let flags = compute_read_when_writing_flags(o);
-            result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
-        }
-        let pos = crate::value::window::host::curwin_live().map_or([0; 3], |win| {
-            let p = win.read(win::CURSOR);
-            [p.line, p.col, p.extra]
-        });
-        if o.global_marks
-            && let Some(curbuf) = curbuf_live()
-            && !reovim_shada_ignore_buf(Some(curbuf), removable)
-            && pos[0] != 0
-        {
-            let e = Entry {
-                owned: false,
-                timestamp: now_timestamp(),
-                extra: ptr::null_mut(),
-                data: EntryData::GlobalMark(Mark {
-                    name: b'0',
-                    position: pos,
-                    filename: curbuf.read(buf::FULL_NAME),
-                }),
-            };
-            replace_numbered_mark(&mut w.numbered, 0, e);
-        }
-        for entries in [
-            &mut w.globals[..],
-            &mut w.numbered[..],
-            &mut w.registers[..],
-            &mut w.jumps[..w.jumps_size],
-            core::slice::from_mut(&mut w.search),
-            core::slice::from_mut(&mut w.substitute),
-            core::slice::from_mut(&mut w.replacement),
-        ] {
-            if !pack_entries(out, entries, o.limit) {
-                return 2;
-            }
-        }
-        let files = &mut w.files.files;
-        let mut ages: Vec<FileAge> = files
-            .iter()
-            .enumerate()
-            .map(|(index, file)| FileAge {
-                timestamp: file.timestamp,
-                index,
-            })
-            .collect();
-        sort_file_ages(&mut ages);
-        for age in ages.iter().take(o.files) {
-            let f = &mut files[age.index];
-            if !pack_entries(out, &mut f.marks, o.limit)
-                || !pack_entries(out, &mut f.changes[..f.count], o.limit)
-            {
-                return 2;
-            }
-            for extra_entry in &mut f.extra {
-                if reovim_shada_pack_entry(out, extra_entry, 0) == 2 {
-                    return 2;
-                }
-            }
-            f.extra.clear();
-        }
-        for (idx, &enabled) in o.history.iter().enumerate() {
-            if enabled {
-                let history = &mut w.histories[idx];
-                reovim_shada_hms_insert_whole_neovim_history(history);
-                for slot_idx in history.list.ordered_indices() {
-                    let entry = history.list.entry_mut(slot_idx);
-                    if reovim_shada_pack_entry(out, entry, o.limit) == 2 {
-                        return 2;
-                    }
-                    *entry = Entry::empty();
-                }
-                if result == 2 {
-                    return 2;
-                }
-            }
-        }
-        result
+    reovim_base::live_state::for_each_window_mut(|win| set_last_cursor(win.as_ref()));
+    reovim_shada_find_removable_bufs(removable, part);
+    if !header(out, o.limit) {
+        return 2;
     }
+    if has_shada_parameter(b'%') {
+        let (timestamp, items) = reovim_shada_get_buflist(removable);
+        let mut e = Entry {
+            owned: false,
+            timestamp,
+            extra: ptr::null_mut(),
+            data: EntryData::Buffers(items),
+        };
+        let status = reovim_shada_pack_entry(out, &mut e, 0);
+        if status == 2 {
+            return 2;
+        }
+    }
+    if o.vars && !write_variables(w, out, o.limit) {
+        return 2;
+    }
+    if o.files > 0 {
+        w.jumps_size = reovim_shada_init_jumps(&mut w.jumps, removable);
+    }
+    if o.history[1] {
+        let highlight = !reovim_base::editor_globals::no_hlsearch() && !has_shada_parameter(b'h');
+        let used = search_was_last_used();
+        reovim_shada_add_search_pattern(&mut w.search, false, used, highlight);
+        reovim_shada_add_search_pattern(&mut w.substitute, true, used, highlight);
+        let r = Replacement::current();
+        if !r.text.is_null() {
+            w.replacement = Entry {
+                timestamp: r.timestamp,
+                owned: false,
+                extra: r.extra,
+                data: EntryData::Substitution(r.text),
+            };
+        }
+    }
+    if o.global_marks {
+        capture_globals(w, removable, part);
+    }
+    if o.reg_lines != 0 {
+        reovim_shada_initialize_registers(&mut w.registers, o.reg_lines);
+    }
+    if o.files > 0 {
+        for live_b in crate::value::window::host::buffers_live_iter() {
+            if !reovim_shada_ignore_buf(Some(live_b), removable) {
+                capture_file(w, live_b);
+            }
+        }
+    }
+    let mut result = 0;
+    if let Some(reader) = reader {
+        let flags = compute_read_when_writing_flags(o);
+        result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
+    }
+    let pos = crate::value::window::host::curwin_live().map_or([0; 3], |win| {
+        let p = win.read(win::CURSOR);
+        [p.line, p.col, p.extra]
+    });
+    if o.global_marks
+        && let Some(curbuf) = curbuf_live()
+        && !reovim_shada_ignore_buf(Some(curbuf), removable)
+        && pos[0] != 0
+    {
+        let e = Entry {
+            owned: false,
+            timestamp: now_timestamp(),
+            extra: ptr::null_mut(),
+            data: EntryData::GlobalMark(Mark {
+                name: b'0',
+                position: pos,
+                filename: curbuf.read(buf::FULL_NAME),
+            }),
+        };
+        replace_numbered_mark(&mut w.numbered, 0, e);
+    }
+    for entries in [
+        &mut w.globals[..],
+        &mut w.numbered[..],
+        &mut w.registers[..],
+        &mut w.jumps[..w.jumps_size],
+        core::slice::from_mut(&mut w.search),
+        core::slice::from_mut(&mut w.substitute),
+        core::slice::from_mut(&mut w.replacement),
+    ] {
+        if !pack_entries(out, entries, o.limit) {
+            return 2;
+        }
+    }
+    let files = &mut w.files.files;
+    let mut ages: Vec<FileAge> = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| FileAge {
+            timestamp: file.timestamp,
+            index,
+        })
+        .collect();
+    sort_file_ages(&mut ages);
+    for age in ages.iter().take(o.files) {
+        let f = &mut files[age.index];
+        if !pack_entries(out, &mut f.marks, o.limit)
+            || !pack_entries(out, &mut f.changes[..f.count], o.limit)
+        {
+            return 2;
+        }
+        for extra_entry in &mut f.extra {
+            if reovim_shada_pack_entry(out, extra_entry, 0) == 2 {
+                return 2;
+            }
+        }
+        f.extra.clear();
+    }
+    for (idx, &enabled) in o.history.iter().enumerate() {
+        if enabled {
+            let history = &mut w.histories[idx];
+            reovim_shada_hms_insert_whole_neovim_history(history);
+            for slot_idx in history.list.ordered_indices() {
+                let entry = history.list.entry_mut(slot_idx);
+                if reovim_shada_pack_entry(out, entry, o.limit) == 2 {
+                    return 2;
+                }
+                *entry = Entry::empty();
+            }
+            if result == 2 {
+                return 2;
+            }
+        }
+    }
+    result
 }
 pub(super) fn reovim_shada_write(
     writer: &mut File,

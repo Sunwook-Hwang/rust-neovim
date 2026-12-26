@@ -322,11 +322,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             && curbuf_live().read(buf::WINDOWS) == 1
             && !super::ex_cmds_retired::buf_hide(Some(curbuf_live()))
             && crate::value::window::host::is_buffer_changed(curbuf_live())
-            && reovim_cmd_autowrite(curbuf_live().as_ptr(), force) == 0
+            && reovim_cmd_autowrite(curbuf_live(), force) == 0
         {
             if reovim_base::option_values::CONFIRM.get() && reovim_base::option_values::WRITE.get()
             {
-                reovim_cmd_dialog_changed(curbuf_live().as_ptr(), false);
+                reovim_cmd_dialog_changed(curbuf_live(), false);
             }
             if crate::value::window::host::is_buffer_changed(curbuf_live()) {
                 reovim_base::editor_globals::adjust_no_wait_return(-1);

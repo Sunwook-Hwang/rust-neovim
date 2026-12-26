@@ -17,6 +17,7 @@ mod upcall_exports {
     use core::ffi::c_void;
     use reovim_base::autocmd_event::AutoEvent;
     use reovim_base::buffer_store::BufferNumber;
+    use reovim_base::typed_refs::LiveBuffer;
 
     macro_rules! ac_export {
         (safe $up:ident, $target:path, ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
@@ -78,8 +79,8 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_do_autocmd_event, ar::do_autocmd_event, (event: i32, pat: *const u8, once: bool, nested: i32, cmd: *const u8, del: bool, group: i32) -> i32);
     ac_export!(reovim_upcall_ev_ac_autocmd_register, ar::autocmd_register, (id: i64, event: i32, pat: *const u8, patlen: i32, group: i32, once: bool, nested: bool, desc: *const u8, handler_cmd: *const u8, handler_fn: *mut Callback) -> i32);
     ac_export!(reovim_upcall_ev_ac_do_doautocmd, ar::do_doautocmd, (arg_start: *mut u8, do_msg: bool, did_something: *mut bool) -> i32);
-    ac_export!(reovim_upcall_ev_ac_aucmd_prepbuf, ar::aucmd_prepbuf, (aco: *mut AutoCommandSave, buf: *mut c_void));
-    ac_export!(reovim_upcall_ev_ac_aucmd_restbuf, ar::aucmd_restbuf, (aco: *mut AutoCommandSave));
+    ac_export!(safe reovim_upcall_ev_ac_aucmd_prepbuf, crate::autocmd::context::aucmd_prepbuf, (aco: &mut AutoCommandSave, buf: LiveBuffer<'_>));
+    ac_export!(safe reovim_upcall_ev_ac_aucmd_restbuf, crate::autocmd::context::aucmd_restbuf, (aco: &mut AutoCommandSave));
     ac_export!(reovim_upcall_ev_ac_aucmd_defer, ar::aucmd_defer, (event: i32, fname: *mut u8, fname_io: *mut u8, group: i32, buf: *mut c_void, eap: *mut c_void, data: *mut ApiObject));
     #[unsafe(no_mangle)]
     pub fn reovim_autocmd_fire(request: AutoEvent<'_>) -> bool {

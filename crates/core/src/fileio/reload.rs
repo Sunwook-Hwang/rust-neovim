@@ -35,7 +35,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         let target = BufferNumber::of(live_buf);
         let old_ro = live_buf.read(bf::READONLY);
         let mut context = AutoCommandSave::default();
-        context::reovim_autocmd_prepare(&mut context, buf);
+        context::reovim_autocmd_prepare(&mut context, live_buf);
         let mut ea = Exarg::new();
         if !options {
             super::encoding::prep_exarg(&mut ea, live_buf);
@@ -128,13 +128,15 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                     super::read_support::move_lines(backup_live, live_buf);
                 }
             } else if is_current {
-                change::reovim_change_unchanged(buf, true, true);
+                change::reovim_change_unchanged(live_buf, true, true);
                 if flags & 0x20 == 0 {
-                    undo::reovim_undo_clear_and_free(buf);
+                    undo::reovim_undo_clear_and_free(
+                        &mut target.get_mut().expect("the current buffer"),
+                    );
                 } else {
-                    undo::reovim_undo_unchanged(*current);
+                    undo::reovim_undo_unchanged(&mut target.get_mut().expect("the current buffer"));
                 }
-                updates::reovim_update_unload(*current, true);
+                updates::unload_live(&mut target.get_mut().expect("the current buffer"), true);
                 if let Some(mut cur_b) = LiveBufferMut::from_raw(*current) {
                     cur_b.write(bf::MOD_SET, true);
                 }

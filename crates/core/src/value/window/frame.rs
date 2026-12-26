@@ -1925,11 +1925,11 @@ fn win_fix_cursor(normal: bool) {
     let mut probe = saved_cursor;
     probe.line = w.read(win::TOPLINE);
     w.write(win::CURSOR, probe);
-    super::host::cursor_down(w.as_ref(), scrolloff);
+    super::host::cursor_down(&mut w, scrolloff);
     let top = w.read(win::CURSOR).line;
     probe.line = w.read(win::BOTLINE) - 1;
     w.write(win::CURSOR, probe);
-    super::host::cursor_up(w.as_ref(), scrolloff);
+    super::host::cursor_up(&mut w, scrolloff);
     let bottom = w.read(win::CURSOR).line;
     w.write(win::CURSOR, saved_cursor);
     let target = compute_fix_cursor_target(
@@ -1993,9 +1993,9 @@ fn win_fix_scroll(resize: bool) {
                 probe.line = w.read(win::BOTLINE) - 1;
                 w.write(win::CURSOR, probe);
                 if difference > 0 {
-                    super::host::cursor_down(w.as_ref(), difference);
+                    super::host::cursor_down(&mut w, difference);
                 } else {
-                    super::host::cursor_up(w.as_ref(), -difference);
+                    super::host::cursor_up(&mut w, -difference);
                 }
                 w.write(win::FRACTION, super::FRACTION_MULT);
                 scroll_to_fraction_live(&mut w, previous_height);
@@ -3652,7 +3652,7 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
     // SAFETY: `w` is a live writable `win_T` on the editor main thread.
     unsafe {
         if w.as_ref().buffer().is_some() {
-            super::host::reset_syntax(w.as_ptr());
+            super::host::reset_syntax(&mut w);
         }
         if let Some(mut b) = w.linked_mut::<BufferTag>(win::BUFFER)
             && b.as_ref().has_type(BufferTypeKind::Quickfix)
@@ -4510,7 +4510,10 @@ pub fn close_others(message: i32, force: i32) {
                 window = next;
                 continue;
             }
-            let abandon = super::host::can_abandon(live_win.read(win::BUFFER), force != 0);
+            let abandon = live_win
+                .as_ref()
+                .buffer()
+                .is_none_or(|buffer| super::host::can_abandon(buffer, force != 0));
             if !reovim_base::live_state::current_tab()
                 .is_some_and(|ct| super::tabpage_win_valid(ct, w_ref))
             {

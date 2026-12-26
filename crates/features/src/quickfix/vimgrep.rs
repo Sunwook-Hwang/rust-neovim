@@ -636,7 +636,7 @@ fn files(
                         *target = Some(to_nul_vec(cstr_bytes(&now)));
                     }
                     let mut saved = AutoCommandSave::default();
-                    context::reovim_autocmd_prepare(&raw mut saved, buf_mut.as_ptr());
+                    context::reovim_autocmd_prepare(&mut saved, buf_mut.as_ref());
                     let filetype = buf_mut.read_cstr(buf::FILETYPE).map(CStr::to_owned);
                     crate::autocmd::fire(
                         crate::autocmd::AutoEvent::new(
@@ -648,7 +648,7 @@ fn files(
                         .forced(),
                     );
                     window::reovim_do_modelines(ML_ALL);
-                    context::reovim_autocmd_restore(&raw mut saved);
+                    context::reovim_autocmd_restore(&mut saved);
                 }
             }
         }

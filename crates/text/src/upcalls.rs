@@ -53,7 +53,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_storage_open_file(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
-    pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, del: i32);
+    pub safe fn reovim_upcall_l2s_storage_close(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        delete: bool,
+    );
     pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
     pub fn reovim_upcall_l3_vim_regcomp(

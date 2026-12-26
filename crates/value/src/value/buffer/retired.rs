@@ -20,7 +20,6 @@ pub(super) use crate::upcalls_l2_storage::{
 use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_changed_lines as changed_lines,
     reovim_upcall_l2s_ml_delete_current as ml_delete_flags,
-    reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
@@ -36,8 +35,6 @@ use crate::upcalls_l4_eval::{
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).
 const ML_DEL_MESSAGE: i32 = 1;
 const EXTMARK_NO_UNDO: i32 = 2;
-/// `sizeof(cob_T)`, verified against `CobState` in `super`.
-pub(super) const COB_SIZE: usize = 72;
 
 // Static C callbacks of the retired file, ported.
 pub(super) fn native_find_nr(n: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
@@ -59,14 +56,6 @@ pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> b
     let bt = b.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
     let has_terminal = !b.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
     buftype_has_no_filename(bt, has_terminal)
-}
-pub(super) fn native_prep(a: &mut super::CobAco, b: reovim_base::typed_refs::LiveBuffer<'_>) {
-    // SAFETY: `a` is 8-byte-aligned 56-byte autocmd save storage and `b` is a live `buf_T`.
-    unsafe { crate::autocmd::context::aucmd_prepbuf((a as *mut super::CobAco).cast(), b.as_ptr()) }
-}
-pub(super) fn native_restore(a: &mut super::CobAco) {
-    // SAFETY: `a` is autocmd save storage previously initialized by `native_prep`.
-    unsafe { crate::autocmd::context::aucmd_restbuf((a as *mut super::CobAco).cast()) }
 }
 pub(super) fn native_buf_arg(
     a: super::ValueRef<'_>,
@@ -198,9 +187,8 @@ pub(super) fn native_changed_lines(
     // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
     unsafe { changed_lines(buffer.as_ptr(), line, col, end, extra, deleted) }
 }
-pub(super) fn native_clear_undo(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
-    // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
-    unsafe { u_clearallandblockfree(buffer.as_ptr()) }
+pub(super) fn native_clear_undo(buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
+    crate::storage::undo::reovim_undo_clear_and_free(buffer);
 }
 
 /// A callback address; immutable and process-lifetime.
@@ -209,12 +197,10 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for the retirement test.
-pub static reovim_buffer_native_callbacks: [NativeCallback; 26] = [
+pub static reovim_buffer_native_callbacks: [NativeCallback; 24] = [
     NativeCallback(native_find_nr as *const ()),
     NativeCallback(native_find_name as *const ()),
     NativeCallback(native_nofilename as *const ()),
-    NativeCallback(native_prep as *const ()),
-    NativeCallback(native_restore as *const ()),
     NativeCallback(native_buf_arg as *const ()),
     NativeCallback(native_get_buf as *const ()),
     NativeCallback(native_get_arg as *const ()),

@@ -61,10 +61,6 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(i32, i32, bool)
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_change_unchanged,
-    unsafe extern "C-unwind" fn(*mut c_void, bool, bool)
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_change_modified,
     unsafe extern "C-unwind" fn(*mut c_void)
 );
@@ -163,15 +159,15 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_set_name,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_close,
-    unsafe extern "C-unwind" fn(*mut c_void, i32)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_update_header,
-    unsafe extern "C-unwind" fn(*mut c_void, i32)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>, i32)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_preserve,
@@ -215,18 +211,6 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(*mut c_void)
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_undo_clear_and_free,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_undo_unchanged,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_undo_save_number,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_undo_block_free,
     unsafe extern "C-unwind" fn(*mut c_void)
 );
@@ -239,20 +223,12 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(*mut u8, *const u8, *const u8)
 );
 check_upcall_l2s!(
-    reovim_upcall_l2s_undo_write_file,
-    unsafe extern "C-unwind" fn(*const u8, bool, *mut c_void, *mut u8)
-);
-check_upcall_l2s!(
     reovim_upcall_l2s_u_undo_and_forget,
     unsafe extern "C-unwind" fn(i32, bool) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buf_is_changed,
     unsafe extern "C-unwind" fn(*mut c_void) -> bool
-);
-check_upcall_l2s!(
-    reovim_upcall_l2s_undo_fmt_time,
-    unsafe extern "C-unwind" fn(*mut u8, usize, i64)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_u_save,
@@ -264,11 +240,11 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_update_unload,
-    unsafe extern "C-unwind" fn(*mut c_void, bool)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_update_free,
-    unsafe extern "C-unwind" fn(*mut c_void)
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_attach_listener,

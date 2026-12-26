@@ -19,7 +19,7 @@ use core::{
 };
 use reovim_base::arena::BufferId;
 use reovim_base::live_state;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
 use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
 
@@ -118,14 +118,12 @@ pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {
 }
 pub(crate) fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
-    unsafe {
-        if b.is_null() {
-            return;
-        }
-        storage_close(b, 1);
-        if let Some(id) = LiveBuffer::from_raw(b).and_then(|buffer| buffer.read(buf::ID)) {
-            id.free();
-        }
+    let Some(mut buffer) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+        return;
+    };
+    storage_close(&mut buffer, true);
+    if let Some(id) = buffer.read(buf::ID) {
+        id.free();
     }
 }
 pub(crate) fn clear_suggestion(slang: &mut Slang) {

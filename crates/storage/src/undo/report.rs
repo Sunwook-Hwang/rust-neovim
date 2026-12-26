@@ -48,7 +48,7 @@ fn pad_cstr_with_spaces(buf: &mut [u8], target_len: usize) {
     }
 }
 
-fn format_time_slice(dst: &mut [u8], stamp: i64) {
+pub fn format_time_slice(dst: &mut [u8], stamp: i64) {
     if dst.is_empty() {
         return;
     }
@@ -63,17 +63,6 @@ fn format_time_slice(dst: &mut [u8], stamp: i64) {
     if retired::calendar(dst, stamp, format) == 0 {
         dst[0] = 0;
     }
-}
-
-/// # Safety
-/// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
-pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
-    if capacity == 0 {
-        return;
-    }
-    // SAFETY: Caller guarantees `out` points to `capacity > 0` writable bytes.
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, capacity) };
-    format_time_slice(dst, stamp);
 }
 
 pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
