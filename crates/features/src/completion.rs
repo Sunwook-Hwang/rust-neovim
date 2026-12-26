@@ -1449,7 +1449,7 @@ safe_export!(reovim_cmdline_pum_create, (line:&CommandLine,xp:&Expand,found:Rc<F
     // The items point into the names, which the menu keeps.
     CMDLINE_PUM.set(Some((found,items)));
     let mut position = xp.start().unwrap_or(0);
-    if show_tail { position += tail_start(&line.text()[position..],no_select); }
+    if show_tail { position += tail_start(line.text().get(position..).unwrap_or_default(),no_select); }
     let position = position as i32;
     *state.column = if crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && (*crate::value::window::host::cmdline_win()).is_null() { position }
         else { reovim_cmd_screencol(line,position) };
@@ -1717,7 +1717,7 @@ pub fn expand_command_line(xp: &Expand, column: usize) -> Result<FoundNames, i32
     let Some(pattern) = xp.pattern().filter(|_| current != expand::NOTHING) else {
         return Err(expand::NOTHING);
     };
-    let length = column - xp.start().unwrap_or(0);
+    let length = column.saturating_sub(xp.start().unwrap_or(0));
     xp.pattern_length.set(length);
     let options = 0x10
         | 0x40
@@ -2810,7 +2810,8 @@ safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32
     let mut maximum = i32::MAX;
     if reovim_base::editor_globals::key_typed() { maximum = (*crate::value::window::host::columns()).wrapping_mul(*crate::value::window::host::rows()); if maximum < 0 { maximum = i32::MAX; } }
     let mut index = 0;
-    while index < length {
+    // The colouring of the line that was drawn may have put a shorter one in place.
+    while index < length && line.position.get() < line.length.get() {
         let position = line.position.get();
         let text = line.text_ptr().add(position as usize);
         let cells = if reovim_base::editor_globals::cmdline_star() > 0 { 1 } else { crate::options::retired::ptr2cells(text) };
@@ -4047,10 +4048,12 @@ safe_export!(reovim_nextwild, (xp:&Expand,mode:i32,options:i32,escape:bool) -> i
     let current=xp.context.get();
     if current==crate::options::EXPAND_UNSUCCESSFUL { crate::options::host::completion_beep_flush();return 1; }
     if current==expand::NOTHING { return 0; }
-    let start=xp.start().unwrap_or(0) as i32;
-    let position=line.position.get();
-    assert!(position>=start);
-    xp.pattern_length.set(position as usize-start as usize);
+    // Script code that runs from here on may put another, shorter line in place of this one, and may
+    // have done so since an earlier match was found.
+    let start=xp.start().unwrap_or(0);
+    let position=line.position.get() as usize;
+    let typed_length=position.saturating_sub(start);
+    xp.pattern_length.set(typed_length);
     if triggered && current==crate::options::COMPLETION_COMMAND_CONTEXT && xp.pattern_length.get()==0 { return 0; }
     if !reovim_base::editor_globals::cmd_silent() && !triggered && !navigating && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(3) {
         crate::message::msg_puts_bytes(b"...");crate::options::host::completion_ui_flush();
@@ -4058,7 +4061,7 @@ safe_export!(reovim_nextwild, (xp:&Expand,mode:i32,options:i32,escape:bool) -> i
     let selected=if navigating { expand_one(xp,c"",None,0,mode) }
         else {
             // The text up to the cursor or its first NUL.
-            let typed=line.text()[start as usize..position as usize].split(|&byte| byte==0).next().unwrap_or_default().to_vec();
+            let typed=line.text().get(start..position).unwrap_or_default().split(|&byte| byte==0).next().unwrap_or_default().to_vec();
             let original=CString::new(typed.as_slice()).expect("cut at the first NUL");
             let starred=if reovim_cmdline_fuzzy_completion_supported(xp) || current==expand::PATTERN_IN_BUF { None }
                 else { Some(starred(&typed,current)) };
@@ -4067,8 +4070,8 @@ safe_export!(reovim_nextwild, (xp:&Expand,mode:i32,options:i32,escape:bool) -> i
             expand_one(xp,&pattern,Some(original),flags,mode).filter(|result| {
                 // The longest match is not taken when it is shorter than what comes before a wildcard.
                 let line=line.text();
-                let typed=&line[start as usize..(start as usize+xp.pattern_length.get()).min(line.len())];
-                mode!=7 || result.count_bytes()>=typed.iter().position(|b| matches!(b,b'*' | b'?')).unwrap_or(typed.len())
+                let mut typed=line.iter().skip(start).take(typed_length);
+                mode!=7 || result.count_bytes()>=typed.position(|b| matches!(b,b'*' | b'?')).unwrap_or(typed_length)
             })
         };
     if !navigating {
@@ -4076,15 +4079,11 @@ safe_export!(reovim_nextwild, (xp:&Expand,mode:i32,options:i32,escape:bool) -> i
         retired::with_original_line(|original| *original=text.split(|&byte| byte==0).next().and_then(|text| CString::new(text).ok()));
     }
     if let Some(selected)=selected.as_deref().filter(|_| !reovim_base::editor_globals::got_int() && options & 0x4000==0) {
-        let difference=selected.count_bytes() as i32-xp.pattern_length.get() as i32;
-        let old_length=line.length.get();
-        if old_length+difference+4>line.capacity() {
-            line.grow(old_length+difference+4);
+        let new_length=line.length.get()+selected.count_bytes() as i32-xp.pattern_length.get() as i32;
+        if new_length+4>line.capacity() {
+            line.grow(new_length+4);
         }
-        let position=line.position.get();
-        assert!(position<=line.length.get());
-        line.replace_range(start..position,selected.to_bytes());
-        line.position.set(line.position.get() + difference);
+        line.put_match(start,xp.pattern_length.get(),selected.to_bytes());
     }
     redraw_command_line(line);reovim_cursorcmd(line);
     if xp.context.get()== *crate::options::host::completion_special_contexts().add(7) && selected.is_none() { return 0; }

@@ -153,6 +153,34 @@ impl CommandLine {
         self.length.set(new as i32 - 1);
     }
 
+    /// Puts the match `with` in place of the `typed` bytes from `start` on; the cursor and the text
+    /// after it move along. Script code that ran since the match was looked for may have put another
+    /// line here. That line gets as much longer or shorter as the match is than the typed text, and
+    /// the match covers what it has from `start` on.
+    pub(super) fn put_match(&self, start: usize, typed: usize, with: &[u8]) {
+        let position = usize::try_from(self.position.get()).unwrap_or(0);
+        if position == start + typed {
+            self.replace_range(start as i32..position as i32, with);
+            self.position.set((start + with.len()) as i32);
+            return;
+        }
+        let mut line = self.text().to_vec();
+        let moved = (position + with.len()).checked_sub(typed);
+        let (Some(moved), Some(rest)) = (moved, line.get(position..).map(<[u8]>::to_vec)) else {
+            return;
+        };
+        let length = moved + rest.len();
+        line.resize(length.max(start + with.len()), 0);
+        line[moved..length].copy_from_slice(&rest);
+        line[start..start + with.len()].copy_from_slice(with);
+        line.truncate(length);
+        // What neither the line nor the match fills ends the line.
+        let filled = line.iter().position(|&byte| byte == 0);
+        line.truncate(filled.unwrap_or(length));
+        self.replace_range(0..self.length.get(), &line);
+        self.position.set(moved.min(line.len()) as i32);
+    }
+
     /// A copy of the text as an allocated C string; null when there is none.
     pub(super) fn text_as_c_string(&self) -> *mut u8 {
         if self.is_active() {
