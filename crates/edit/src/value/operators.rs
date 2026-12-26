@@ -1388,7 +1388,8 @@ fn scan_case_run(
         }
         let nc = other_case(op_type, c);
         if nc != c {
-            if c >= 0x80 || nc >= 0x80 {
+            // Also an ASCII character in more bytes than it needs: only its first byte changes.
+            if line[end] >= 0x80 || nc >= 0x80 {
                 break;
             }
             match changed.last_mut() {
