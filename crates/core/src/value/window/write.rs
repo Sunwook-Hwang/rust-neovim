@@ -2129,7 +2129,7 @@ pub fn buf_write(
             if let Some(live_buf) = LiveBuffer::from_raw(buffer) {
                 buf_write_do_post_autocmds(
                     live_buf,
-                    (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
+                    (!nameless).then(|| CStr::from_ptr(filename.cast())),
                     args.cast::<crate::value::abi_types::Exarg>().as_ref(),
                     append,
                     filtering,
