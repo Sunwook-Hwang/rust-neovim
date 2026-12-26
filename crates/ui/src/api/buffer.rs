@@ -1143,13 +1143,7 @@ fn mark_name(name_bytes: Option<&[u8]>, e: &mut Error) -> Option<u8> {
     match name_bytes {
         Some(&[ch]) => Some(ch),
         other => {
-            helpers::invalid_cstr(
-                e,
-                c"mark name (must be a single char)",
-                other.map(helpers::truncate_at_nul),
-                0,
-                true,
-            );
+            helpers::invalid_cstr(e, c"mark name (must be a single char)", other, 0, true);
             None
         }
     }

@@ -310,7 +310,9 @@ fn append_quoted(out: &mut Vec<u8>, name: &[u8]) {
         out.push(b'\'');
     }
 }
+/// nvim prints `name` and `text` with `%s`, so a text ends at its first NUL.
 fn format_invalid_error(name: &[u8], text: Option<&[u8]>, n: i64, quote: bool) -> Vec<u8> {
+    let text = text.map(truncate_at_nul);
     let number = if text.is_none() {
         Some(n.to_string())
     } else {
@@ -343,6 +345,7 @@ fn format_invalid_error(name: &[u8], text: Option<&[u8]>, n: i64, quote: bool) -
 }
 
 fn format_expected_error(name: &[u8], want: &[u8], got: Option<&[u8]>) -> Vec<u8> {
+    let got = got.map(truncate_at_nul);
     let mut out =
         Vec::with_capacity(8 + quoted_len(name) + 11 + want.len() + got.map_or(0, |g| 6 + g.len()));
     out.extend_from_slice(b"Invalid ");
@@ -1888,6 +1891,10 @@ mod tests {
         assert_eq!(
             super::format_invalid_error(b"mode", Some(b"xyz"), 0, true),
             b"Invalid 'mode': 'xyz'"
+        );
+        assert_eq!(
+            super::format_invalid_error(b"mode", Some(b"x\0yz"), 0, true),
+            b"Invalid 'mode': 'x'"
         );
         assert_eq!(
             super::format_invalid_error(b"mode", Some(b""), 0, true),
