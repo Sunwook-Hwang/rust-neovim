@@ -1,8 +1,6 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
-use crate::{
-    garray::GArray,
-    value::{self, Callback, TypedPayload, Value, mbyte::Position},
-};
+use super::{matches::Collector, search::Search};
+use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
 use core::ptr;
 use std::ffi::CString;
 
@@ -47,8 +45,8 @@ impl TagFieldKey {
         }
     }
 }
-/// Pure Safe Rust builder for a NUL-terminated internal tag record from tagfunc fields.
-fn build_tag_record(
+/// The line of a tags file that says what a tagfunc returned.
+fn build_tag_line(
     name: &[u8],
     filename: &[u8],
     cmd: &[u8],
@@ -57,9 +55,8 @@ fn build_tag_record(
 ) -> Vec<u8> {
     let has_extra = kind.is_some() || !extras.is_empty();
     let mut buf = Vec::with_capacity(
-        2 + name.len() + 1 + filename.len() + 1 + cmd.len() + if has_extra { 2 } else { 0 } + 1,
+        name.len() + 1 + filename.len() + 1 + cmd.len() + if has_extra { 2 } else { 0 },
     );
-    buf.extend_from_slice(&[3, 2]);
     buf.extend_from_slice(name);
     buf.push(b'\t');
     buf.extend_from_slice(filename);
@@ -78,7 +75,6 @@ fn build_tag_record(
             buf.extend_from_slice(val);
         }
     }
-    buf.push(0);
     buf
 }
 /// The user data of the tag that `:tag` would go to, or of the last one behind it.
@@ -91,13 +87,8 @@ fn stack_user_data() -> Option<CString> {
 
 /// # Safety
 /// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
-pub(crate) fn reovim_tag_function(
-    pat: *mut u8,
-    ga: *mut GArray,
-    count: *mut i32,
-    flags: i32,
-    filename: *mut u8,
-) -> i32 {
+pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) -> i32 {
+    let flags = search.flags;
     unsafe {
         let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
         if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
@@ -107,7 +98,9 @@ pub(crate) fn reovim_tag_function(
         }
         let mut args = [empty_value(); 4];
         let mut flags_string = [0u8; 4];
-        args[0].set_payload(TypedPayload::Text(pat));
+        args[0].set_payload(TypedPayload::Text(
+            search.pattern.as_ptr().cast_mut().cast(),
+        ));
         args[1].kind = 2;
         let mut dict = value::owned::OwnedDict::new();
         dict.lock = 2;
@@ -116,11 +109,8 @@ pub(crate) fn reovim_tag_function(
         {
             dict.add_text(b"user_data", Some(&data));
         }
-        if !filename.is_null() {
-            dict.add_text(
-                b"buf_ffname",
-                Some(core::ffi::CStr::from_ptr(filename.cast())),
-            );
+        if let Some(filename) = search.filename {
+            dict.add_text(b"buf_ffname", Some(filename));
         }
         args[2] = dict.as_value();
         args[3].kind = 0;
@@ -173,8 +163,6 @@ pub(crate) fn reovim_tag_function(
             return 0;
         }
         let names_only = flags & 2 != 0;
-        let mut total = 0;
-        let result = 1;
         for tv in &*(*ret).list_ptr() {
             if tv.kind != 5 {
                 invalid();
@@ -203,31 +191,22 @@ pub(crate) fn reovim_tag_function(
                 invalid();
                 break;
             };
-            let record;
             if names_only {
-                let size = name.len() + 1;
-                record = crate::allocation::xmalloc(size).cast::<u8>();
-                ptr::copy_nonoverlapping(name.as_ptr(), record, name.len());
-                *record.add(name.len()) = 0;
+                found.push_name(name);
             } else {
-                let built = build_tag_record(name, fname, cmd, fields[3], &extras);
-                record = crate::allocation::xmalloc(built.len()).cast::<u8>();
-                ptr::copy_nonoverlapping(built.as_ptr(), record, built.len());
+                // The bucket of a match in another file with the same case.
+                let line = build_tag_line(name, fname, cmd, fields[3], &extras);
+                found.push_line(2, b"", &line);
             }
-            crate::garray::reovim_ga_grow(ga, 1);
-            *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
-            (*ga).len += 1;
-            total += 1;
         }
         value::clear_value(ret);
-        *count = total;
-        result
+        1
     }
 }
 
 #[cfg(test)]
 mod tag_field_key_tests {
-    use super::{TagFieldKey, build_tag_record};
+    use super::{TagFieldKey, build_tag_line};
 
     #[test]
     fn classifies_known_and_extra_tag_keys() {
@@ -246,14 +225,14 @@ mod tag_field_key_tests {
     }
 
     #[test]
-    fn build_tag_record_formats_basic_and_extra_fields() {
+    fn build_tag_line_formats_basic_and_extra_fields() {
         assert_eq!(
-            build_tag_record(b"foo", b"a.c", b"/^foo/", None, &[]),
-            b"\x03\x02foo\ta.c\t/^foo/\0"
+            build_tag_line(b"foo", b"a.c", b"/^foo/", None, &[]),
+            b"foo\ta.c\t/^foo/"
         );
         assert_eq!(
-            build_tag_record(b"foo", b"a.c", b"42", Some(b"f"), &[(b"line", b"42")]),
-            b"\x03\x02foo\ta.c\t42;\"\tf\tline:42\0"
+            build_tag_line(b"foo", b"a.c", b"42", Some(b"f"), &[(b"line", b"42")]),
+            b"foo\ta.c\t42;\"\tf\tline:42"
         );
     }
 }

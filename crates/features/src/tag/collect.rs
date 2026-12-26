@@ -1,9 +1,9 @@
-//! Packed tag records and file scanning share the same Rust state owner.
+//! Reads the tags files and collects the lines that match.
 use super::{
-    Pointers,
-    stream::{MatchArgs, SearchInfo, State},
+    matching::Candidate,
+    stream::{MatchArgs, SearchInfo, State, cstr_bytes},
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::CStr, ptr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TagFileError {
     FormatError,
@@ -117,42 +117,6 @@ fn format_searching_tags(dst: &mut [u8], filename: Option<&[u8]>) -> usize {
     pos
 }
 
-/// Pure Safe Rust formatter matching C `snprintf(dst, dst.len(), "%06d", rank)`.
-fn format_help_rank(dst: &mut [u8], rank: i32) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
-    let max_len = dst.len() - 1;
-    let mut tmp = [0u8; 16];
-    let mut start = tmp.len();
-    let mut mag = i64::from(rank).unsigned_abs();
-    loop {
-        start -= 1;
-        tmp[start] = b'0' + (mag % 10) as u8;
-        mag /= 10;
-        if mag == 0 {
-            break;
-        }
-    }
-    let digits = &tmp[start..];
-    let neg = rank < 0;
-    let total_width = (digits.len() + usize::from(neg)).max(6);
-    let zeros = total_width - digits.len() - usize::from(neg);
-    let mut pos = 0usize;
-    if neg && pos < max_len {
-        dst[pos] = b'-';
-        pos += 1;
-    }
-    let z_take = zeros.min(max_len - pos);
-    dst[pos..pos + z_take].fill(b'0');
-    pos += z_take;
-    let d_take = digits.len().min(max_len - pos);
-    dst[pos..pos + d_take].copy_from_slice(&digits[..d_take]);
-    pos += d_take;
-    dst[pos] = 0;
-    pos
-}
-
 /// Pure Safe Rust bucket selector for tag match priority (`0..16`).
 #[inline]
 fn tag_match_bucket(static_tag: bool, current: bool, ic_mismatch: bool, regexp: bool) -> usize {
@@ -180,117 +144,50 @@ fn searching(filename: Option<&[u8]>) {
     crate::message::smsg_bytes(0, &dst[..n]);
     crate::message::reovim_verbose_leave();
 }
-fn add(s: &mut State, t: &mut Pointers, a: &mut MatchArgs, buffer_file: *mut u8, hash: &mut usize) {
-    // SAFETY: Caller passes valid `Pointers`, optional `buffer_file`, and `frame` on the main thread.
-    unsafe {
-        let current = super::files::reovim_tag_current_file(
-            t.filename,
-            t.filename_end,
-            s.filename.as_mut_ptr(),
-            buffer_file,
-        ) != 0;
-        let static_tag = super::static_tag(t);
-        let bucket = tag_match_bucket(
-            static_tag,
-            current,
-            s.pattern.matched.ic && !a.exact_case,
-            a.regexp,
-        );
-        let record;
-        // The bytes of the record before its first NUL: its key in the table.
-        let key_len;
-        if s.help_only {
-            let name = core::slice::from_raw_parts(t.name, t.name_end.offset_from(t.name) as usize);
-            let len = name.len();
-            let size = len + 15;
-            record = crate::regex::alloc(size).cast::<u8>();
-            ptr::copy_nonoverlapping(t.name, record, len);
-            *record.add(len) = b'@';
-            let lang = s.language.as_ptr();
-            let lang_len = crate::text::length(lang);
-            ptr::copy_nonoverlapping(lang, record.add(len + 1), lang_len + 1);
-            key_len = len + 1 + lang_len;
-            let offset = if a.regexp { a.offset } else { 0 };
-            let rank =
-                reovim_base::help_subject::match_rank(name, offset, !a.exact_case) + s.priority;
-            let rank_dst = core::slice::from_raw_parts_mut(record.add(len + 4), size - (len + 4));
-            format_help_rank(rank_dst, rank);
-        } else if s.flags & 2 != 0 {
-            if s.search_pattern {
-                let command = t.command;
-                let mut end = command;
-                if *end == b'/' {
-                    while *end != 0 && *end != b'\r' && *end != b'\n' && *end != b'$' {
-                        end = end.add(1);
-                    }
-                }
-                let size = end.offset_from(command);
-                if size > 2 {
-                    let len = (size - 2) as usize;
-                    record = crate::regex::alloc(len + 2).cast();
-                    ptr::copy_nonoverlapping(command.add(2), record, len);
-                    *record.add(len) = 0;
-                    key_len = len;
-                } else {
-                    record = ptr::null_mut();
-                    key_len = 0;
-                }
-                s.search_pattern = false;
-            } else {
-                let len = t.name_end.offset_from(t.name) as usize;
-                record = crate::regex::alloc(len + 2).cast();
-                ptr::copy_nonoverlapping(t.name, record, len);
-                *record.add(len) = 0;
-                key_len = len;
-                if *super::retired::state_ptr() & 16 != 0 {
-                    s.search_pattern = reovim_base::option_values::SHOWFULLTAG.get();
-                }
-            }
+/// Adds the tag of the line just read to the matches, unless they have it.
+fn add(s: &mut State, t: &Candidate, a: &MatchArgs, buffer_file: Option<&CStr>) {
+    let line = cstr_bytes(&s.line);
+    let filename = cstr_bytes(&s.filename);
+    let command = &line[t.command..];
+    let current =
+        super::files::is_current_file(&line[t.name_end + 1..t.filename_end], filename, buffer_file);
+    let other_case = s.pattern.matched.ic && !a.exact_case;
+    let static_tag = super::is_static_tag_command(command);
+    let bucket = tag_match_bucket(static_tag, current, other_case, a.regexp) as u8;
+    let name = &line[..t.name_end];
+    if s.help_only {
+        let offset = if a.regexp { a.offset } else { 0 };
+        let rank = reovim_base::help_subject::match_rank(name, offset, !a.exact_case) + s.priority;
+        s.found.add_name(bucket, rank, &[name, b"@", &s.language]);
+    } else if s.flags & 2 == 0 {
+        if crate::paths::native::backslash_filenames() {
+            let mut filename = filename.to_vec();
+            super::files::adjust_slashes(&mut filename);
+            s.found.add_line(bucket, &filename, line);
         } else {
-            let prefix = crate::text::length(s.filename.as_ptr());
-            let line_len = crate::text::length(s.line.as_ptr());
-            let len = prefix + line_len + 3;
-            record = crate::regex::alloc(len + 2).cast::<u8>();
-            *record = (bucket + 1) as u8;
-            ptr::copy_nonoverlapping(s.filename.as_ptr(), record.add(1), prefix + 1);
-            if crate::paths::native::backslash_filenames() {
-                super::files::adjust_slashes(record.add(1));
-            }
-            *record.add(prefix + 1) = 2;
-            ptr::copy_nonoverlapping(s.line.as_ptr(), record.add(prefix + 2), line_len + 1);
-            key_len = prefix + 2 + line_len;
+            s.found.add_line(bucket, filename, line);
         }
-        if !record.is_null() {
-            debug_assert_eq!(key_len, crate::text::length(record));
-            *hash = crate::reovim_hash_hash_len(record, key_len);
-            let table = &raw mut s.tables[bucket];
-            let item = crate::hashtab::reovim_hash_lookup_host(
-                (*table).array,
-                (*table).mask,
-                record,
-                key_len,
-                *hash,
-            );
-            if (*item).key.is_null() || (*item).key == crate::hashtab::removed() {
-                crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash);
-                let array = &raw mut s.arrays[bucket];
-                if (*array).len >= (*array).maxlen {
-                    crate::garray::reovim_ga_grow(array, 1);
-                }
-                *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
-                (*array).len += 1;
-                s.count += 1;
-            } else {
-                crate::regex::free(record.cast());
-            }
+    } else if s.search_pattern {
+        // The search pattern of the tag, without its `/^`.
+        let end = |byte: &u8| matches!(byte, b'\r' | b'\n' | b'$');
+        if command.starts_with(b"/")
+            && let len = command.iter().position(end).unwrap_or(command.len())
+            && len > 2
+        {
+            s.found.add_name(bucket, 0, &[&command[2..len]]);
+        }
+        s.search_pattern = false;
+    } else {
+        s.found.add_name(bucket, 0, &[name]);
+        if reovim_base::live_state::mode_state() & 16 != 0 {
+            s.search_pattern = reovim_base::option_values::SHOWFULLTAG.get();
         }
     }
 }
-fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
+fn all(s: &mut State, a: &mut MatchArgs, buffer_file: Option<&CStr>) {
     {
-        let mut tag = Pointers::default();
+        let mut tag = Candidate::default();
         let mut info = SearchInfo::default();
-        let mut hash = 0;
         loop {
             if s.state == 2 || s.state == 3 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
@@ -306,7 +203,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
                 s.stop = true;
                 break;
             }
-            if s.minimum == 300 && s.count >= 300 {
+            if s.minimum == 300 && s.found.len() >= 300 {
                 s.stop = true;
                 break;
             }
@@ -346,19 +243,19 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8) {
                 break;
             }
             if result == 2 {
-                format_error(0, Some(super::stream::cstr_bytes(&s.filename)));
+                format_error(0, Some(cstr_bytes(&s.filename)));
                 let offset = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
                 position_error(offset);
                 s.stop = true;
                 return;
             }
-            if super::matching::reovim_tag_match_candidate(s, &raw mut tag, a) {
-                add(s, &mut tag, a, buffer_file, &mut hash);
+            if super::matching::reovim_tag_match_candidate(s, &tag, a) {
+                add(s, &tag, a, buffer_file);
             }
         }
     }
 }
-pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8) {
+pub(super) fn reovim_tag_in_file(s: &mut State, buffer_file: Option<&CStr>) {
     let mut args = MatchArgs::for_flags(s.flags);
     s.conversion.kind = 0;
     s.sorted = 0;
@@ -369,12 +266,12 @@ pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8
     {
         return;
     }
-    s.file = super::stream::open_tag_reader(super::stream::cstr_bytes(&s.filename));
+    s.file = super::stream::open_tag_reader(cstr_bytes(&s.filename));
     if s.file.is_none() {
         return;
     }
     if reovim_base::option_values::VERBOSE.get() >= 5 {
-        searching(Some(super::stream::cstr_bytes(&s.filename)));
+        searching(Some(cstr_bytes(&s.filename)));
     }
     s.opened = true;
     s.state = 0;
@@ -393,19 +290,18 @@ pub(crate) fn reovim_tag_in_file(s: &mut State, flags: i32, buffer_file: *mut u8
         }
     }
     if args.sort_error {
-        format_error(1, Some(super::stream::cstr_bytes(&s.filename)));
+        format_error(1, Some(cstr_bytes(&s.filename)));
     }
-    if s.count >= s.minimum {
+    if s.found.len() >= s.minimum as usize {
         s.stop = true;
     }
-    let _ = flags;
 }
 
 #[cfg(test)]
 mod tag_collect_format_tests {
     use super::{
-        TagFileError, format_help_rank, format_position_error, format_searching_tags,
-        format_tag_file_error, tag_match_bucket,
+        TagFileError, format_position_error, format_searching_tags, format_tag_file_error,
+        tag_match_bucket,
     };
 
     #[test]
@@ -425,20 +321,12 @@ mod tag_collect_format_tests {
     }
 
     #[test]
-    fn format_searching_tags_help_rank_and_bucket_match_c_behavior() {
+    fn format_searching_tags_and_bucket_match_c_behavior() {
         let mut buf = [0xffu8; 40];
         let n = format_searching_tags(&mut buf, Some(b"tags"));
         assert_eq!(&buf[..n + 1], b"Searching tags file tags\0");
         let n = format_searching_tags(&mut buf, None);
         assert_eq!(&buf[..n + 1], b"Searching tags file [NULL]\0");
-
-        let mut rbuf = [0xffu8; 11];
-        let n = format_help_rank(&mut rbuf, 42);
-        assert_eq!(&rbuf[..n + 1], b"000042\0");
-        let n = format_help_rank(&mut rbuf, -7);
-        assert_eq!(&rbuf[..n + 1], b"-00007\0");
-        let n = format_help_rank(&mut rbuf, 1234567);
-        assert_eq!(&rbuf[..n + 1], b"1234567\0");
 
         assert_eq!(tag_match_bucket(true, true, false, false), 0);
         assert_eq!(tag_match_bucket(false, true, false, false), 1);

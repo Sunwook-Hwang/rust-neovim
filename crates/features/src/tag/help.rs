@@ -1,5 +1,5 @@
 //! The tags that a `:help` subject matches.
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use reovim_base::help_subject::{escape_subject, lengths_without_languages, non_english_language};
 use std::ffi::CString;
 
@@ -17,37 +17,23 @@ impl HelpTags {
     pub fn find(subject: &[u8], keep_language: bool) -> Self {
         let mut pattern = escape_subject(subject);
         pattern.truncate(PATTERN_MAX);
-        pattern.push(0);
         let flags = FLAGS | if keep_language { KEEP_LANGUAGE } else { 0 };
-        let (mut count, mut names) = (0, core::ptr::null_mut());
-        super::search::reovim_tag_find(
-            pattern.as_mut_ptr(),
-            &mut count,
-            &mut names,
+        let pattern = CString::new(pattern).expect("no subject has a NUL");
+        let found = super::search::find(&super::search::Search {
+            pattern: &pattern,
             flags,
-            i32::MAX,
-            core::ptr::null_mut(),
-        );
-        // SAFETY: the search hands over null or an array of `count` records, each a name and, as a
-        // second string, its rank. They are copied before the array is freed.
-        let mut tags: Vec<(CString, CString)> = unsafe {
-            let records = if names.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(names, count as usize)
-            };
-            let copy = |&record: &*mut u8| {
-                let name = CStr::from_ptr(record.cast::<c_char>());
-                let rank = CStr::from_ptr(record.add(name.count_bytes() + 1).cast::<c_char>());
-                (rank.to_owned(), name.to_owned())
-            };
-            let tags = records.iter().map(copy).collect();
-            crate::paths::retired::entry_free_wild(count, names);
-            tags
-        };
+            minimum: i32::MAX,
+            filename: None,
+        })
+        .unwrap_or_default();
+        // The ranks are compared as text, as Nvim does.
+        let mut tags: Vec<(String, &CStr)> = found
+            .help_names()
+            .map(|(rank, name)| (format!("{rank:06}"), name))
+            .collect();
         tags.sort();
         tags.truncate(super::search::MANY as usize);
-        Self(tags.into_iter().map(|(_, name)| name).collect())
+        Self(tags.into_iter().map(|(_, name)| name.to_owned()).collect())
     }
 
     pub fn names(&self) -> impl ExactSizeIterator<Item = &CStr> {

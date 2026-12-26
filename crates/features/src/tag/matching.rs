@@ -1,9 +1,16 @@
-//! Match selection shares the stream state; packed match arrays retain their owners.
+//! Decides which lines of a tags file match.
 use super::{
-    Pointers,
+    shorten_to_taglength,
     stream::{MatchArgs, SearchInfo, State},
 };
-use core::{mem, ptr};
+
+/// The places of the parts of the line that is looked at.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Candidate {
+    pub name_end: usize,
+    pub filename_end: usize,
+    pub command: usize,
+}
 
 fn compare_c_prefix(a: &[u8], b: &[u8], n: usize) -> core::cmp::Ordering {
     let a_len = a
@@ -20,15 +27,6 @@ fn compare_c_prefix(a: &[u8], b: &[u8], n: usize) -> core::cmp::Ordering {
 }
 
 #[inline]
-fn clamp_tag_length(n: i32, taglength: i64) -> i32 {
-    if taglength != 0 && i64::from(n) > taglength {
-        taglength as i32
-    } else {
-        n
-    }
-}
-
-#[inline]
 fn initial_sort_char(first_byte: u8, fold: bool) -> i32 {
     if fold {
         let c = first_byte as i8 as i32;
@@ -42,196 +40,142 @@ fn initial_sort_char(first_byte: u8, fold: bool) -> i32 {
     }
 }
 
-fn unpack_tag_record_in_place(record: &mut [u8]) {
-    if let Some((first, rest)) = record.split_first_mut() {
-        *first = first.wrapping_sub(1);
-        for byte in rest {
-            if *byte == 2 {
-                *byte = 0;
-            }
-        }
-    }
-}
-
 #[inline]
 fn folded(a: &[u8], b: &[u8]) -> i32 {
     crate::text_unicode::utf_casecmp(a, b)
 }
-pub(crate) fn reovim_tag_parse_candidate(
+/// The place of the next TAB of `line` from `start` on, before its NUL.
+fn next_tab(line: &[u8], start: usize) -> Option<usize> {
+    let at = start + memchr::memchr2(b'\t', 0, &line[start..])?;
+    (line[at] == b'\t').then_some(at)
+}
+
+/// Looks at the line just read: 1 for a candidate, whose places go to `t`, 2 for a line with a
+/// format error, 3 when the search in this file ends and 4 for the next line.
+pub(super) fn reovim_tag_parse_candidate(
     s: &mut State,
-    t: &mut Pointers,
+    t: &mut Candidate,
     a: &mut MatchArgs,
     i: &mut SearchInfo,
 ) -> i32 {
-    // SAFETY: `s.line` and `s.pattern` buffers are live main-thread tag buffers.
-    unsafe {
-        let line_ptr = s.line.as_mut_ptr();
-        let status;
-        if s.pattern.head_len != 0 {
-            *t = Pointers::default();
-            t.name = line_ptr;
-            t.name_end = crate::text_unicode::entry_vim_strchr(line_ptr, i32::from(b'\t'));
-            if t.name_end.is_null() {
-                return 2;
-            }
-            let raw_name_len = t.name_end.offset_from(t.name) as i32;
-            let mut n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
-            if s.flags & 4 != 0 && s.pattern.head_len < n {
-                n = s.pattern.head_len;
-            } else if s.state == 1 && s.pattern.head_len != n {
-                return 4;
-            }
-            let name_slice = core::slice::from_raw_parts(t.name, n as usize);
-            let head_slice =
-                core::slice::from_raw_parts(s.pattern.head, s.pattern.head_len as usize);
-            let head_prefix = &head_slice[..head_slice.len().min(n as usize)];
-            if s.state == 2 {
-                let c = initial_sort_char(*t.name, a.sorted_case);
-                if c < i.low_char || c > i.high_char {
-                    a.sort_error = true;
-                }
-                let mut cmp = if a.sorted_case {
-                    super::compare_ascii_nocase(name_slice, head_slice, n as usize)
-                } else {
-                    compare_c_prefix(name_slice, head_slice, n as usize) as i32
-                };
-                if cmp == 0 {
-                    cmp = n.cmp(&s.pattern.head_len) as i32;
-                }
-                if cmp == 0 {
-                    s.state = 3;
-                    i.matched = i.current;
-                    return 4;
-                }
-                if cmp < 0 {
-                    i.current = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
-                    if i.current < i.high {
-                        i.low = i.current;
-                        i.low_char = initial_sort_char(*t.name, a.sorted_case);
-                        return 4;
-                    }
-                }
-                if cmp > 0 && i.current != i.high {
-                    i.high = i.current;
-                    i.high_char = initial_sort_char(*t.name, a.sorted_case);
-                    return 4;
-                }
-                return 3;
-            } else if s.state == 3 {
-                if folded(name_slice, head_prefix) != 0 {
-                    s.state = 4;
-                } else {
-                    i.current = i.used;
-                }
-                return 4;
-            } else if s.state == 4 {
-                if folded(name_slice, head_prefix) != 0 {
-                    return if s.file.as_ref().map_or(0, super::stream::TagReader::tell) > i.matched
-                    {
-                        3
-                    } else {
-                        4
-                    };
-                }
-            } else if folded(name_slice, head_prefix) != 0 {
-                return 4;
-            }
-            t.filename = t.name_end.add(1);
-            t.filename_end = crate::text_unicode::entry_vim_strchr(t.filename, i32::from(b'\t'));
-            if t.filename_end.is_null() {
-                status = 0;
-            } else {
-                t.command = t.filename_end.add(1);
-                status = 1;
-            }
-        } else {
-            status = super::parse_line(line_ptr, t);
+    let Some(name_end) = next_tab(&s.line, 0) else {
+        return 2;
+    };
+    t.name_end = name_end;
+    if s.pattern.head_len != 0 {
+        let mut n = shorten_to_taglength(name_end);
+        if s.flags & 4 != 0 && s.pattern.head_len < n {
+            n = s.pattern.head_len;
+        } else if s.state == 1 && s.pattern.head_len != n {
+            return 4;
         }
-        if status == 0 { 2 } else { 1 }
+        let first = s.line[0];
+        let name = &s.line[..n];
+        let head = s.pattern.head();
+        let head_prefix = &head[..head.len().min(n)];
+        if s.state == 2 {
+            let c = initial_sort_char(first, a.sorted_case);
+            if c < i.low_char || c > i.high_char {
+                a.sort_error = true;
+            }
+            let mut cmp = if a.sorted_case {
+                super::compare_ascii_nocase(name, head, n)
+            } else {
+                compare_c_prefix(name, head, n) as i32
+            };
+            if cmp == 0 {
+                cmp = n.cmp(&s.pattern.head_len) as i32;
+            }
+            if cmp == 0 {
+                s.state = 3;
+                i.matched = i.current;
+                return 4;
+            }
+            if cmp < 0 {
+                i.current = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
+                if i.current < i.high {
+                    i.low = i.current;
+                    i.low_char = c;
+                    return 4;
+                }
+            }
+            if cmp > 0 && i.current != i.high {
+                i.high = i.current;
+                i.high_char = c;
+                return 4;
+            }
+            return 3;
+        } else if s.state == 3 {
+            if folded(name, head_prefix) != 0 {
+                s.state = 4;
+            } else {
+                i.current = i.used;
+            }
+            return 4;
+        } else if s.state == 4 {
+            if folded(name, head_prefix) != 0 {
+                let place = s.file.as_ref().map_or(0, super::stream::TagReader::tell);
+                return if place > i.matched { 3 } else { 4 };
+            }
+        } else if folded(name, head_prefix) != 0 {
+            return 4;
+        }
     }
+    let Some(filename_end) = next_tab(&s.line, name_end + 1) else {
+        return 2;
+    };
+    t.filename_end = filename_end;
+    t.command = filename_end + 1;
+    // Only a line of which the head was compared can do without a command.
+    if s.pattern.head_len == 0 && s.line[t.command] == 0 {
+        return 2;
+    }
+    1
 }
-pub(crate) fn reovim_tag_match_candidate(
-    s: &mut State,
-    t: *mut Pointers,
-    a: &mut MatchArgs,
-) -> bool {
-    // SAFETY: Caller guarantees `t` and tag name/pattern buffers are valid.
-    unsafe {
-        let raw_name_len = (*t).name_end.offset_from((*t).name) as i32;
-        let n = clamp_tag_length(raw_name_len, reovim_base::option_values::TAGLENGTH.get());
-        let mut matched = false;
-        if s.pattern.len == n {
-            let name_slice = core::slice::from_raw_parts((*t).name, n as usize);
-            let pat_slice = core::slice::from_raw_parts(s.pattern.pattern, n as usize);
-            if s.pattern.matched.ic {
-                matched = folded(name_slice, pat_slice) == 0;
-                if matched {
-                    a.exact_case = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
-                }
-            } else {
-                matched = compare_c_prefix(name_slice, pat_slice, n as usize).is_eq();
-            }
-        }
-        a.regexp = false;
-        if !matched && !s.pattern.matched.prog.is_null() {
-            let saved = *(*t).name_end;
-            *(*t).name_end = 0;
-            matched = crate::regex::boundaries::reovim_regex_exec(
-                &raw mut s.pattern.matched,
-                (*t).name,
-                0,
-            );
+
+/// The first place where the regular expression matches the name of the line.
+fn name_match(s: &mut State) -> Option<usize> {
+    let line = s.line.as_ptr();
+    // SAFETY: the program is the one of the pattern, the line has a NUL behind the name, and the
+    // match is a place in it.
+    let found = unsafe {
+        crate::regex::boundaries::reovim_regex_exec(&raw mut s.pattern.matched, line.cast_mut(), 0)
+    };
+    found.then(|| s.pattern.matched.start[0].addr() - line.addr())
+}
+
+pub(super) fn reovim_tag_match_candidate(s: &mut State, t: &Candidate, a: &mut MatchArgs) -> bool {
+    let n = shorten_to_taglength(t.name_end);
+    let mut matched = false;
+    if s.pattern.len == n {
+        let name = &s.line[..n];
+        let pattern = &s.pattern.text[..n];
+        if s.pattern.matched.ic {
+            matched = folded(name, pattern) == 0;
             if matched {
-                a.offset = s.pattern.matched.start[0].offset_from((*t).name) as i32;
-                if s.pattern.matched.ic {
-                    s.pattern.matched.ic = false;
-                    a.exact_case = crate::regex::boundaries::reovim_regex_exec(
-                        &raw mut s.pattern.matched,
-                        (*t).name,
-                        0,
-                    );
-                    s.pattern.matched.ic = true;
-                }
+                a.exact_case = compare_c_prefix(name, pattern, n).is_eq();
             }
-            *(*t).name_end = saved;
-            a.regexp = true;
-        }
-        matched
-    }
-}
-pub(crate) fn reovim_tag_copy_matches(s: &mut State, out: *mut *mut *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `out` is valid and match records are NUL-terminated.
-    unsafe {
-        let names = s.flags & 2 != 0;
-        let results = if s.count > 0 {
-            crate::regex::alloc(s.count as usize * mem::size_of::<*mut u8>()).cast::<*mut u8>()
         } else {
-            ptr::null_mut()
-        };
-        s.count = 0;
-        for bucket in 0..16 {
-            let mut index = 0;
-            while index < s.arrays[bucket].len {
-                let record = *s.arrays[bucket].data.cast::<*mut u8>().add(index as usize);
-                if results.is_null() {
-                    crate::regex::free(record.cast());
-                } else {
-                    if !names {
-                        let rest_len = super::length(record.add(1));
-                        let slice = core::slice::from_raw_parts_mut(record, rest_len + 1);
-                        unpack_tag_record_in_place(slice);
-                    }
-                    *results.add(s.count as usize) = record;
-                    s.count += 1;
-                }
-                index += 1;
-            }
-            crate::garray::clear(&raw mut s.arrays[bucket]);
-            crate::hashtab::reovim_hash_clear(&raw mut s.tables[bucket]);
+            matched = compare_c_prefix(name, pattern, n).is_eq();
         }
-        *out = results;
-        s.count
     }
+    a.regexp = false;
+    if !matched && !s.pattern.matched.prog.is_null() {
+        s.line[t.name_end] = 0;
+        let found = name_match(s);
+        if let Some(offset) = found {
+            matched = true;
+            a.offset = offset as i32;
+            if s.pattern.matched.ic {
+                s.pattern.matched.ic = false;
+                a.exact_case = name_match(s).is_some();
+                s.pattern.matched.ic = true;
+            }
+        }
+        s.line[t.name_end] = b'\t';
+        a.regexp = true;
+    }
+    matched
 }
 
 #[cfg(test)]
@@ -248,13 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn clamp_tag_length_applies_positive_limit_only() {
-        assert_eq!(clamp_tag_length(10, 0), 10);
-        assert_eq!(clamp_tag_length(10, 6), 6);
-        assert_eq!(clamp_tag_length(4, 6), 4);
-    }
-
-    #[test]
     fn initial_sort_char_folds_ascii_lowercase_when_enabled() {
         assert_eq!(initial_sort_char(b'a', true), i32::from(b'A'));
         assert_eq!(initial_sort_char(b'z', true), i32::from(b'Z'));
@@ -262,12 +199,5 @@ mod tests {
         assert_eq!(initial_sort_char(b'a', false), i32::from(b'a'));
         assert_eq!(initial_sort_char(0xFF, false), 255);
         assert_eq!(initial_sort_char(0xFF, true), -1);
-    }
-
-    #[test]
-    fn unpack_tag_record_in_place_decrements_header_and_replaces_stx_with_nul() {
-        let mut buf = vec![5u8, b'a', 2, b'b', 2, b'c'];
-        unpack_tag_record_in_place(&mut buf);
-        assert_eq!(buf, vec![4u8, b'a', 0, b'b', 0, b'c']);
     }
 }

@@ -1323,11 +1323,6 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_ffname() -> FieldOffset<BufferTag, *mut u8> {
-        FieldOffset::new(buffer_filename_offset())
-    }
-
-    #[inline]
     pub(super) fn buf_local_ac() -> FieldOffset<BufferTag, i32> {
         FieldOffset::new(local_autocomplete_offset())
     }
@@ -2317,28 +2312,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn read_dictionary_line(reader: &mut DictionaryReader, buffer: &mut [u8]) -> bool {
         super::read_dictionary_line_from(&mut reader.0, buffer)
-    }
-
-    #[inline]
-    pub(super) fn find_tags(
-        pat: ApiString,
-        count: &mut i32,
-        matches: &mut *mut *mut u8,
-        flags: i32,
-        mincount: i32,
-        buf_fname: *mut u8,
-    ) -> i32 {
-        let pat_ptr = if pat.data.is_null() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            pat.data
-        };
-        // SAFETY: `pat_ptr` and `buf_fname` (if non-null) are NUL-terminated; `count`/`matches` are out-refs.
-        unsafe {
-            super::retired::host_retired::find_tags(
-                pat_ptr, count, matches, flags, mincount, buf_fname,
-            )
-        }
     }
 
     #[inline]
@@ -6995,27 +6968,21 @@ fn get_next_tag_completion() {
     let new_ic = host::case_insensitive_bytes(api_bytes(pat)) != 0;
     let old_ic = reovim_base::option_values::IGNORECASE.replace(new_ic);
     reovim_base::editor_globals::set_g_tag_at_cursor(1);
-    let mut count = 0;
-    let mut matches = ptr::null_mut();
     let flags = host::tag_flags()[0]
         | if compl_state(|s| s.mode.get()) != 0 {
             host::tag_flags()[1]
         } else {
             0
         };
-    let filename = host::live_curbuf().read(host::buf_ffname());
-    if host::find_tags(
-        pat,
-        &mut count,
-        &mut matches,
-        flags,
-        host::tag_flags()[2],
-        filename,
-    ) == 1
-        && count > 0
-    {
-        let wm = host::WildMatches::from_raw(matches, count);
-        add_wild_matches(wm.iter(), CompleteSlashMode::Default, new_ic);
+    let found = host::with_nul_terminated(api_bytes(pat), |pattern| {
+        crate::upcalls_features::reovim_upcall_feat_tag_complete_tags(
+            pattern,
+            flags,
+            host::tag_flags()[2],
+        )
+    });
+    if let Some(names) = found {
+        add_wild_matches(names.texts(), CompleteSlashMode::Default, new_ic);
     }
     reovim_base::editor_globals::set_g_tag_at_cursor(0);
     reovim_base::option_values::IGNORECASE.set(old_ic);

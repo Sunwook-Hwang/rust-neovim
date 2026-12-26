@@ -44,22 +44,21 @@ pub mod upcall_exports {
         forceit: i32,
         verbose: bool,
     ) {
-        tr::do_tag(tag_name, kind, count, forceit, verbose);
+        // SAFETY: the callers give the NUL-terminated argument of a command, which outlives it.
+        let tag_name = unsafe { core::ffi::CStr::from_ptr(tag_name.cast()) };
+        tag::controller::reovim_tag_control(tag_name, kind, count, forceit, verbose);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_freematch")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {
         tag::files::reovim_tag_free_match();
     }
-    #[unsafe(export_name = "reovim_upcall_feat_tag_find_tags")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_find_tags(
-        pat: *mut u8,
-        num_matches: *mut i32,
-        matchesp: *mut *mut *mut u8,
+    #[unsafe(export_name = "reovim_upcall_feat_tag_complete_tags")]
+    pub fn reovim_upcall_feat_tag_complete_tags(
+        pattern: &core::ffi::CStr,
         flags: i32,
-        mincount: i32,
-        buf_ffname: *mut u8,
-    ) -> i32 {
-        tr::find_tags(pat, num_matches, matchesp, flags, mincount, buf_ffname)
+        minimum: i32,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        tag::results::complete_tags(pattern, flags, minimum)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagfname")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
@@ -81,12 +80,12 @@ pub mod upcall_exports {
         tag::results::expand_tags(names, pattern)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tags")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
+    pub fn reovim_upcall_feat_tag_get_tags(
         list: &mut crate::value::List,
-        pat: *mut u8,
-        buf_fname: *mut u8,
-    ) -> i32 {
-        tr::get_tags(list, pat, buf_fname)
+        pattern: &core::ffi::CStr,
+        filename: Option<&core::ffi::CStr>,
+    ) {
+        tag::results::reovim_tag_get_results(list, pattern, filename);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagstack")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(

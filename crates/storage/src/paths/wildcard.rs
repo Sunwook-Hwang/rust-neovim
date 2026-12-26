@@ -110,19 +110,6 @@ pub(super) fn without_backslashes(pattern: &CStr) -> Vec<u8> {
     text
 }
 
-pub unsafe extern "C" fn reovim_path_free_wild(count: i32, files: *mut *mut u8) {
-    // SAFETY: Caller passes an owned `files[..count]` array of heap strings allocated by xmalloc.
-    unsafe {
-        if count <= 0 || files.is_null() {
-            return;
-        }
-        for i in (0..count as usize).rev() {
-            reovim_xfree((*files.add(i)).cast());
-        }
-        reovim_xfree(files.cast());
-    }
-}
-
 /// What the command or, after a `=`, the expression in the backticks of `pattern` gives.
 fn backtick_output(pattern: &[u8], expand: i32) -> Option<Vec<u8>> {
     let mut command = pattern.get(1..pattern.len().checked_sub(1)?)?.to_vec();

@@ -5350,7 +5350,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn ui_ext_messages() -> bool {
+    pub fn ui_ext_messages() -> bool {
         read_global(ui_ext().wrapping_add(4))
     }
 

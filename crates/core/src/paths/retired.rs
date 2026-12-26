@@ -119,8 +119,6 @@ directory::reovim_path_directory_end(
     PLATFORM,
     reovim_base::live_state::arabic_shaping(),
 ));
-entry!("FreeWild", entry_free_wild, (count: i32, files: *mut *mut u8) -> (),
-    native::free_wild(count, files));
 entry!("simplify_filename", entry_simplify_filename, (filename: *mut u8) -> usize,
     identity::reovim_path_simplify(filename, PLATFORM, ptr::null()));
 entry!("path_has_drive_letter", entry_path_has_drive_letter,

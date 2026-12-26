@@ -173,8 +173,6 @@ pub fn has_listed_suffix(name: &[u8], option: &[u8]) -> bool {
     super::compare::has_listed_suffix(name, option, PLATFORM)
 }
 
-pub use super::wildcard::reovim_path_free_wild as free_wild;
-
 pub use super::compare::reovim_path_with_extension as path_with_extension;
 
 pub fn is_separator(byte: u8) -> bool {

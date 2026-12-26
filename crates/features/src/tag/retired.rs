@@ -2,10 +2,7 @@
 //! file-scope statics previously owned by `tag.c`.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{
-    controller::reovim_tag_control, files::NameState, resources::reovim_tag_option_set,
-    results::reovim_tag_get_results, search::reovim_tag_find,
-};
+use super::{controller::reovim_tag_control, files::NameState, resources::reovim_tag_option_set};
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
 };
@@ -195,28 +192,6 @@ pub(super) fn tfu_cb_ptr() -> *mut Callback {
 #[unsafe(export_name = "did_set_tagfunc")]
 pub extern "C-unwind" fn did_set_tagfunc(args: &mut OptionSet<'_>) -> *const u8 {
     reovim_tag_option_set(args)
-}
-
-/// `void do_tag(char *tag, int type, int count, int forceit, bool verbose)`
-pub(crate) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool) {
-    reovim_tag_control(tag, kind, count, forceit, verbose);
-}
-
-/// `int find_tags(char *pat, int *num_matches, char ***matchesp, int flags, int mincount, char *buf_ffname)`
-pub(crate) fn find_tags(
-    pat: *mut u8,
-    num_matches: *mut i32,
-    matchesp: *mut *mut *mut u8,
-    flags: i32,
-    mincount: i32,
-    buf_ffname: *mut u8,
-) -> i32 {
-    reovim_tag_find(pat, num_matches, matchesp, flags, mincount, buf_ffname)
-}
-
-/// `int get_tags(list_T *list, char *pat, char *buf_fname)`
-pub(crate) fn get_tags(list: &mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
-    reovim_tag_get_results(list, pat, buf_fname)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Tag jumps compose canonical window/search controllers and retain recursive state rules.
-use super::Pointers;
+use super::{TagLine, matches::TagMatch};
 use crate::value::mbyte::Position;
 use core::{
     ffi::{CStr, c_void},
@@ -51,7 +51,7 @@ fn format_tag_guess_pattern(dst: &mut [u8], name: &[u8], fallback: bool) -> usiz
 
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
-pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) -> i32 {
+pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool) -> i32 {
     unsafe {
         if reovim_base::editor_globals::postponed_split() == 0
             && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
@@ -60,42 +60,30 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
         }
         let old_typed = reovim_base::editor_globals::key_typed();
         let preview = reovim_base::editor_globals::g_do_tagpreview();
-        let len = super::packed_len(source) + 1;
-        let line = crate::regex::alloc(len).cast::<u8>();
-        ptr::copy(source, line, len);
-        let pattern = crate::regex::alloc(LINE_SIZE).cast::<u8>();
-        let mut owned_filename = ptr::null_mut();
         let mut full = ptr::null_mut();
         let mut ret = 0;
-        let mut t = Pointers::default();
         'work: {
-            if super::parse_match(line, &mut t) == 0 {
+            let Some(tag) = TagLine::parse(found.line) else {
                 break 'work;
+            };
+            let command = tag.command_and_rest();
+            let line_end = command.iter().position(|b| matches!(b, b'\r' | b'\n'));
+            let command = &command[..line_end.unwrap_or(command.len()).min(LINE_SIZE - 1)];
+            // The search writes its patterns here too.
+            let mut pattern_buffer = [0u8; LINE_SIZE];
+            pattern_buffer[..command.len()].copy_from_slice(command);
+            let mut length = command.len();
+            let command = CStr::from_bytes_until_nul(&pattern_buffer).unwrap_or(c"");
+            if let Some(end) = super::extra_fields_at(command, 0) {
+                pattern_buffer[end] = 0;
+                length = end;
             }
-            *t.filename_end = 0;
-            let mut end = pattern;
-            let mut text = t.command;
-            while !matches!(*text, 0 | b'\r' | b'\n') {
-                *end = *text;
-                end = end.add(1);
-                text = text.add(1);
-                if end.offset_from(pattern) as usize + 1 >= LINE_SIZE {
-                    break;
-                }
-            }
-            *end = 0;
-            let mut extra = pattern;
-            if super::extra(&mut extra) == 1 {
-                end = extra;
-                *end = 0;
-            }
-            let mut filename = super::files::expand(
-                CStr::from_ptr(t.filename.cast()),
-                CStr::from_ptr(t.tag_filename.cast()),
-                true,
-            );
-            owned_filename = filename;
-            if !crate::filesystem::os_path_exists(CStr::from_ptr(filename.cast()))
+            let pattern = pattern_buffer.as_mut_ptr();
+            let end = pattern.add(length);
+            let owned_filename =
+                super::files::expand(tag.filename(), found.tags_file.to_bytes(), true);
+            let mut filename = owned_filename.as_ptr().cast_mut().cast::<u8>();
+            if !crate::filesystem::os_path_exists(&owned_filename)
                 && !crate::autocmd::execution::reovim_autocmd_has_match(
                     BUFREAD_EVENT,
                     filename,
@@ -104,8 +92,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 )
             {
                 ret = 99;
-                let fname_bytes = core::ffi::CStr::from_ptr(filename.cast()).to_bytes();
-                super::retired::set_nofile_fname(fname_bytes);
+                super::retired::set_nofile_fname(owned_filename.to_bytes());
                 break 'work;
             }
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
@@ -186,7 +173,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 } else {
                     *slot::<bool>(
                         *crate::value::window::host::current_buf(),
-                        super::files::BUFFER_HELP,
+                        reovim_base::options_consts::BUFFER_HELP,
                     )
                 });
             }
@@ -241,7 +228,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         *crate::value::window::host::current_win(),
                         super::function::WINDOW_CURSOR,
                     ))
-                    .line = if t.line > 0 { t.line - 1 } else { 0 };
+                    .line = if tag.line > 0 { tag.line - 1 } else { 0 };
                     if search(
                         i32::from(*pattern),
                         pattern.add(1),
@@ -261,9 +248,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                         ) == 0
                         {
                             found = 2;
-                            super::static_tag(&t);
-                            let name_len = t.name_end.offset_from(t.name).max(0) as usize;
-                            let name_bytes = core::slice::from_raw_parts(t.name, name_len);
+                            let name_bytes = tag.name();
                             let pat_buf = core::slice::from_raw_parts_mut(pattern, LINE_SIZE);
                             len = format_tag_guess_pattern(pat_buf, name_bytes, false);
                             if search(47, pattern, len, flags) == 0 {
@@ -332,7 +317,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 if ret == 1 {
                     if *slot::<bool>(
                         *crate::value::window::host::current_buf(),
-                        super::files::BUFFER_HELP,
+                        reovim_base::options_consts::BUFFER_HELP,
                     ) {
                         let line = (*slot::<Position>(
                             *crate::value::window::host::current_win(),
@@ -375,9 +360,6 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
             }
         }
         reovim_base::editor_globals::set_g_do_tagpreview(0);
-        crate::regex::free(line.cast());
-        crate::regex::free(pattern.cast());
-        crate::regex::free(owned_filename.cast());
         crate::regex::free(full.cast());
         ret
     }

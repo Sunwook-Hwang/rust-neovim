@@ -29,10 +29,6 @@ check_upcall_feat!(
     (*mut u8, i32, i32, i32, bool)
 );
 check_upcall_feat!(reovim_upcall_feat_tag_freematch, ());
-check_upcall_feat!(
-    reovim_upcall_feat_tag_find_tags,
-    (*mut u8, *mut i32, *mut *mut *mut u8, i32, i32, *mut u8) -> i32
-);
 check_upcall_feat!(reovim_upcall_feat_tag_get_tagfname, (*mut c_void, i32, *mut u8) -> i32);
 check_upcall_feat!(reovim_upcall_feat_tag_tagname_free, (*mut c_void));
 const _: () = {
@@ -41,10 +37,16 @@ const _: () = {
     let _: fn(bool, &core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames> =
         defs::reovim_upcall_feat_tag_expand_tags;
 };
-check_upcall_feat!(
-    reovim_upcall_feat_tag_get_tags,
-    (&mut reovim_state::value::List, *mut u8, *mut u8) -> i32
-);
+const _: () = {
+    let _: fn(&core::ffi::CStr, i32, i32) -> Option<reovim_base::found_names::FoundNames> =
+        decls::reovim_upcall_feat_tag_complete_tags;
+    let _: fn(&core::ffi::CStr, i32, i32) -> Option<reovim_base::found_names::FoundNames> =
+        defs::reovim_upcall_feat_tag_complete_tags;
+    let _: fn(&mut reovim_state::value::List, &core::ffi::CStr, Option<&core::ffi::CStr>) =
+        decls::reovim_upcall_feat_tag_get_tags;
+    let _: fn(&mut reovim_state::value::List, &core::ffi::CStr, Option<&core::ffi::CStr>) =
+        defs::reovim_upcall_feat_tag_get_tags;
+};
 check_upcall_feat!(
     reovim_upcall_feat_tag_get_tagstack,
     (*mut c_void, &mut reovim_state::value::Dict)

@@ -1,7 +1,6 @@
 //! Tag search state and stream controllers retain Native FILE/conversion ownership.
-use super::Pattern;
-use crate::{garray::GArray, hashtab::HashTable};
-use core::{ffi::c_void, mem, ptr};
+use super::{Pattern, matches::Collector};
+use core::{ffi::c_void, ptr};
 
 #[repr(C)]
 pub struct Conversion {
@@ -58,7 +57,7 @@ impl MatchArgs {
     }
 }
 
-pub struct State {
+pub(super) struct State {
     pub state: i32,
     pub stop: bool,
     pub pattern: Pattern,
@@ -73,42 +72,20 @@ pub struct State {
     pub minimum: i32,
     pub linear: bool,
     pub conversion: Conversion,
-    pub language: [u8; 3],
+    pub language: [u8; 2],
     pub priority: i32,
     pub language_find: Option<[u8; 2]>,
     pub text: bool,
-    pub count: i32,
-    pub arrays: [GArray; 16],
-    pub tables: [HashTable; 16],
+    pub found: Collector,
 }
 
 impl State {
-    /// Creates an initialized tag search state with owned `filename`, `line`, and `pattern`.
-    /// Caller must call `init_tables()` once `State` is pinned at its stack location before hashing.
-    pub(crate) fn new(pattern: *mut u8, pattern_len: i32, flags: i32, minimum: i32) -> Self {
-        let arrays = core::array::from_fn(|_| GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: mem::size_of::<*mut u8>() as i32,
-            growsize: 100,
-            data: ptr::null_mut(),
-        });
-        let tables = core::array::from_fn(|_| HashTable {
-            mask: 0,
-            used: 0,
-            filled: 0,
-            changed: 0,
-            locked: 0,
-            array: ptr::null_mut(),
-            smallarray: core::array::from_fn(|_| crate::hashtab::HashItem {
-                hash: 0,
-                key: ptr::null_mut(),
-            }),
-        });
+    /// The state before the first tags file is read.
+    pub(crate) fn new(pattern: &CStr, flags: i32, minimum: i32) -> Self {
         Self {
             state: 0,
             stop: false,
-            pattern: Pattern::new(pattern, pattern_len),
+            pattern: Pattern::new(pattern),
             line: vec![0u8; LINE_SIZE],
             filename: vec![0u8; MAX_PATH + 1],
             file: None,
@@ -120,40 +97,15 @@ impl State {
             minimum,
             linear: false,
             conversion: Conversion::default(),
-            language: [0; 3],
+            language: [0; 2],
             priority: 0,
             language_find: None,
             text: false,
-            count: 0,
-            arrays,
-            tables,
-        }
-    }
-
-    /// Initializes the self-referential embedded `HashTable` arrays at `self`'s final address.
-    pub(crate) fn init_tables(&mut self) {
-        // SAFETY: `self.tables[i]` is valid and will not move while hashes are inserted.
-        unsafe {
-            for table in &mut self.tables {
-                crate::hashtab::reovim_hash_init(table);
-            }
+            found: Collector::default(),
         }
     }
 }
 
-impl Drop for State {
-    fn drop(&mut self) {
-        if !self.pattern.matched.prog.is_null() {
-            // SAFETY: `self.pattern.matched.prog` was allocated by `super::prepare` and is freed once.
-            unsafe {
-                crate::regex::boundaries::reovim_regex_free_program(self.pattern.matched.prog);
-            }
-            self.pattern.matched.prog = ptr::null_mut();
-        }
-    }
-}
-
-pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: usize = 512;
 use std::ffi::CStr;
@@ -272,17 +224,13 @@ impl TagReader {
 pub(super) fn open_tag_reader(filename: &[u8]) -> Option<TagReader> {
     TagReader::open(filename)
 }
-/// Pure Safe Rust help-file language extraction (`tags-xx` -> `[b'x', b'x', 0]`, else `b"en\0"`).
+/// Pure Safe Rust help-file language extraction (`tags-xx` -> `xx`, else `en`).
 #[inline]
-pub(crate) fn extract_help_lang_bytes(filename: &[u8], is_text: bool) -> [u8; 3] {
+pub(crate) fn extract_help_lang_bytes(filename: &[u8], is_text: bool) -> [u8; 2] {
     if !is_text && filename.len() > 3 && filename[filename.len() - 3] == b'-' {
-        [
-            filename[filename.len() - 2],
-            filename[filename.len() - 1],
-            0,
-        ]
+        [filename[filename.len() - 2], filename[filename.len() - 1]]
     } else {
-        *b"en\0"
+        *b"en"
     }
 }
 
@@ -370,14 +318,14 @@ fn is_blank_line_bytes(line: &[u8]) -> bool {
     matches!(first, None | Some(0 | b'\r' | b'\n'))
 }
 
-pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
+pub(super) fn reovim_tag_help_init(s: &mut State) -> bool {
     let name_bytes = if s.text {
         &[][..]
     } else {
         cstr_bytes(&s.filename)
     };
     s.language = extract_help_lang_bytes(name_bytes, s.text);
-    let lang = [s.language[0], s.language[1]];
+    let lang = s.language;
     let wanted = s.language_find;
     if let Some(wanted_bytes) = wanted
         && !lang.eq_ignore_ascii_case(&wanted_bytes)
@@ -396,7 +344,7 @@ pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
     s.priority = compute_help_lang_priority(&lang, helplang, buf_name);
     true
 }
-pub(crate) fn reovim_tag_stream_start(
+pub(super) fn reovim_tag_stream_start(
     s: &mut State,
     sort_case: &mut bool,
     info: &mut SearchInfo,
@@ -469,7 +417,7 @@ pub(crate) fn reovim_tag_stream_start(
         true
     }
 }
-pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
+pub(super) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     let Some(file) = s.file.as_mut() else {
         return 2;
     };
@@ -523,7 +471,7 @@ pub(crate) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     }
     1
 }
-pub(crate) fn reovim_tag_convert_line(s: &mut State) {
+pub(super) fn reovim_tag_convert_line(s: &mut State) {
     // SAFETY: `s.conversion` and NUL-terminated `s.line` are valid on the editor main thread.
     unsafe {
         let result = crate::value::mbyte::reovim_string_convert_ext(
@@ -569,9 +517,9 @@ mod tag_stream_safe_tests {
 
     #[test]
     fn help_lang_extraction_and_priority_match_vim_rules() {
-        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", false), b"ja\0");
-        assert_eq!(&extract_help_lang_bytes(b"/doc/tags", false), b"en\0");
-        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", true), b"en\0");
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", false), b"ja");
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags", false), b"en");
+        assert_eq!(&extract_help_lang_bytes(b"/doc/tags-ja", true), b"en");
 
         assert_eq!(
             compute_help_lang_priority(b"ja", b"ko,ja", Some(b"help.jax")),

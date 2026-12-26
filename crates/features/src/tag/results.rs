@@ -1,17 +1,8 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
-use super::Pointers;
-use crate::value::{self, Dict, List};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use super::{TagLine, search::Search};
+use crate::value::{Dict, List};
+use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
-
-pub(super) fn has_bounded_c_prefix(haystack: &[u8], needle: &[u8], n: usize) -> bool {
-    let h = &haystack[..haystack.len().min(n)];
-    let p = &needle[..needle.len().min(n)];
-    h == p
-}
 
 fn tag_expand_flags(names: bool, has_slash: bool) -> i32 {
     4 | 32 | 256 | if names { 2 } else { 0 } | if has_slash { 0 } else { 8 }
@@ -116,141 +107,87 @@ fn duplicate(field: Option<&[u8]>) {
 /// The tags that `pattern` matches; the kind and the file of each too, unless only `names`.
 pub(crate) fn expand_tags(names: bool, pattern: &CStr) -> Option<FoundNames> {
     let slash = pattern.to_bytes().starts_with(b"/");
-    let subject = &pattern.to_bytes_with_nul()[usize::from(slash)..];
-    let mut count = 0;
-    let mut records = ptr::null_mut();
-    // SAFETY: the current buffer is live; the search gives `count` allocated records, which are
-    // C strings that nothing else uses, and `parse_match` finds its places inside the record.
-    unsafe {
-        let filename =
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::retired::curbuf_ptr())
-                .read(reovim_state::typed_refs::buf::FULL_NAME);
-        let status = super::search::reovim_tag_find(
-            subject.as_ptr().cast_mut(),
-            &raw mut count,
-            &raw mut records,
-            tag_expand_flags(names, slash),
-            super::search::MANY,
-            filename,
-        );
-        let mut found = FoundNames::with_room(count as usize);
-        for index in 0..count as usize {
-            let record = *records.add(index);
-            if names || status != 1 {
-                found.push_text(CStr::from_ptr(record.cast()));
-                continue;
-            }
-            let mut tag = Pointers::default();
-            super::parse_match(record, &mut tag);
-            let part = |start: *mut u8, end: *mut u8| {
-                core::slice::from_raw_parts(start, end.offset_from(start) as usize)
-            };
-            let kind = (!tag.kind.is_null()).then(|| *tag.kind);
-            let (name, file) = (
-                part(tag.name, tag.name_end),
-                part(tag.filename, tag.filename_end),
-            );
-            found.push_with(|text| push_listed_tag(name, kind, file, text));
-        }
-        crate::paths::retired::entry_free_wild(count, records);
-        (status != 0).then_some(found)
+    let subject = if slash { &pattern[1..] } else { pattern };
+    let filename = super::current_file();
+    let found = super::search::find(&Search {
+        pattern: subject,
+        flags: tag_expand_flags(names, slash),
+        minimum: super::search::MANY,
+        filename: filename.as_deref(),
+    })?;
+    if names {
+        return Some(found.into_names());
     }
+    let mut shown = FoundNames::with_room(found.len());
+    for tag in found.iter().filter_map(|found| TagLine::parse(found.line)) {
+        let kind = tag.kind().map(|kind| kind.first().copied().unwrap_or(0));
+        shown.push_with(|text| push_listed_tag(tag.name(), kind, tag.filename(), text));
+    }
+    Some(shown)
 }
-fn field(d: &mut Dict, key: &[u8], start: *const u8, end: *const u8) -> bool {
+
+/// The names of the tags that the pattern of a completion in Insert mode matches.
+pub(crate) fn complete_tags(pattern: &CStr, flags: i32, minimum: i32) -> Option<FoundNames> {
+    let filename = super::current_file();
+    let found = super::search::find(&Search {
+        pattern,
+        flags,
+        minimum,
+        filename: filename.as_deref(),
+    })?;
+    Some(found.into_names())
+}
+
+/// Adds a field unless there is one of that name. A part without an end of its own goes to the end
+/// of the line, which is not a part of it.
+fn field(d: &mut Dict, key: &[u8], text: &[u8]) {
     if d.find_item(key).is_some() {
         if reovim_base::option_values::VERBOSE.get() > 0 {
             duplicate(Some(key));
         }
-        return false;
+        return;
     }
-    // SAFETY: Caller guarantees `start..end` is readable.
-    let text = unsafe {
-        if start.is_null() {
-            &[]
-        } else if end.is_null() {
-            trim_trailing_crlf(core::slice::from_raw_parts(
-                start,
-                crate::text::length(start),
-            ))
-        } else {
-            core::slice::from_raw_parts(start, end.offset_from(start) as usize)
-        }
-    };
-    d.add_bytes(key, &text[..text.len().min(super::files::MAX_PATH - 1)])
+    d.add_bytes(key, &text[..text.len().min(super::files::MAX_PATH - 1)]);
 }
-pub(crate) fn reovim_tag_get_results(list: &mut List, pat: *mut u8, filename: *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `list`, `pat`, `filename`, and `frame` follow tag search contracts.
-    unsafe {
-        let mut count: i32 = 0;
-        let mut matches: *mut *mut u8 = ptr::null_mut();
-        let mut result = super::search::reovim_tag_find(
-            pat,
-            &raw mut count,
-            &raw mut matches,
-            4 | 8,
-            i32::MAX,
-            filename,
+
+/// Adds a dictionary to `list` for each tag that `pattern` matches.
+pub(crate) fn reovim_tag_get_results(list: &mut List, pattern: &CStr, filename: Option<&CStr>) {
+    let Some(found) = super::search::find(&Search {
+        pattern,
+        flags: 4 | 8,
+        minimum: i32::MAX,
+        filename,
+    }) else {
+        return;
+    };
+    for found in found.iter() {
+        let Some(tag) = TagLine::parse(found.line) else {
+            continue;
+        };
+        if tag.name().starts_with(b"!_TAG_") {
+            continue;
+        }
+        let full = super::files::full_filename(&tag, found.tags_file);
+        let d = Dict::alloc_new(0);
+        field(d, b"name", tag.name());
+        field(d, b"filename", trim_trailing_crlf(full.to_bytes()));
+        field(
+            d,
+            b"cmd",
+            tag.command()
+                .unwrap_or_else(|| trim_trailing_crlf(tag.command_and_rest())),
         );
-        if result != 1 || count <= 0 {
-            return result;
+        field(d, b"kind", tag.kind().unwrap_or_default());
+        d.add_number(b"static", i64::from(tag.is_static()));
+        if let Some(start) = tag.fields_start() {
+            let kind = tag.kind.as_ref();
+            let kind = kind.map(|kind| (kind.start - start, kind.end - start));
+            let tail = &found.line.to_bytes()[start..];
+            for extra in parse_extension_fields(tail, kind, reovim_base::utf8::byte_length_slice) {
+                field(d, extra.key, extra.value);
+            }
         }
-        let mut t = Pointers::default();
-        for i in 0..count {
-            let record = *matches.add(i as usize);
-            if super::parse_match(record, &mut t) == 0 {
-                crate::regex::free(record.cast());
-                continue;
-            }
-            let static_tag = super::static_tag(&t);
-            if core::ffi::CStr::from_ptr(t.name.cast())
-                .to_bytes()
-                .starts_with(b"!_TAG_")
-            {
-                crate::regex::free(record.cast());
-                continue;
-            }
-            let d = Dict::alloc_new(0);
-            let full = super::files::reovim_tag_full_filename(&t);
-            let kind_end = match t.kind.is_null() {
-                true => ptr::null(),
-                false => t.kind_end,
-            };
-            if !field(d, b"name", t.name, t.name_end)
-                || !field(d, b"filename", full, ptr::null())
-                || !field(d, b"cmd", t.command, t.command_end)
-                || !field(d, b"kind", t.kind, kind_end)
-                || !d.add_number(b"static", i64::from(static_tag))
-            {
-                result = 0;
-            }
-            crate::regex::free(full.cast());
-            if !t.command_end.is_null() {
-                let tail_ptr = t.command_end.add(3);
-                let tail_len = crate::text::length(tail_ptr);
-                let tail = core::slice::from_raw_parts(tail_ptr, tail_len);
-                let kind_span = if !t.kind.is_null() && t.kind >= tail_ptr && t.kind_end >= t.kind {
-                    let ks = t.kind.offset_from(tail_ptr) as usize;
-                    let ke = t.kind_end.offset_from(tail_ptr) as usize;
-                    Some((ks, ke))
-                } else {
-                    None
-                };
-                let ext_fields = parse_extension_fields(tail, kind_span, |slice| {
-                    crate::utf8::reovim_utf_ptr2len(slice.as_ptr()) as usize
-                });
-                for ext in ext_fields {
-                    let val_start = ext.value.as_ptr();
-                    let val_end = val_start.add(ext.value.len());
-                    if !field(d, ext.key, val_start, val_end) {
-                        result = 0;
-                    }
-                }
-            }
-            list.append_dict(d);
-            crate::regex::free(record.cast());
-        }
-        crate::regex::free(matches.cast());
-        result
+        list.append_dict(d);
     }
 }
 pub(crate) fn reovim_tag_length_advance(length: i32) {
@@ -265,14 +202,6 @@ pub(crate) fn reovim_tag_length_advance(length: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn has_bounded_c_prefix_matches_strncmp_semantics() {
-        assert!(has_bounded_c_prefix(b"file:foo", b"file:", 5));
-        assert!(!has_bounded_c_prefix(b"fil", b"file:", 5));
-        assert!(has_bounded_c_prefix(b"fil", b"fil", 5));
-        assert!(has_bounded_c_prefix(b"kind:f", b"kind:", 5));
-    }
 
     #[test]
     fn tag_expand_flags_sets_expected_bitmask() {

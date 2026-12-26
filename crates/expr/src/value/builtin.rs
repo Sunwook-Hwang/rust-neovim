@@ -219,14 +219,9 @@ pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
     };
-    // SAFETY: `list`, `pattern`, and `filename` are valid main-thread pointers for `get_tags`.
-    unsafe {
-        crate::value::expression::evaluator::funcs_retired::native::get_tags(
-            &mut *list.as_ptr(),
-            pattern.as_ptr().cast_mut().cast(),
-            filename.map_or(ptr::null_mut(), |f| f.as_ptr().cast_mut().cast()),
-        );
-    }
+    // SAFETY: the list is the one just made, and nothing else borrows it.
+    let list = unsafe { &mut *list.as_ptr() };
+    crate::value::expression::evaluator::funcs_retired::native::get_tags(list, pattern, filename);
 }
 
 fn mode_bytes(raw: &[u8; 4], full: bool) -> &[u8] {

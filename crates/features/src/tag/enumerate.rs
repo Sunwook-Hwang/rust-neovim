@@ -18,10 +18,10 @@ unsafe extern "C" fn found_cb(
             let src = CStr::from_ptr((*names.add(i as usize)).cast()).to_bytes();
             let mut copy = Vec::with_capacity(src.len() + 1);
             copy.extend_from_slice(src);
-            copy.push(0);
             if crate::paths::native::backslash_filenames() {
-                super::files::adjust_slashes(copy.as_mut_ptr());
+                super::files::adjust_slashes(&mut copy);
             }
+            copy.push(0);
             super::retired::simplify_filename(copy.as_mut_ptr());
             let new_len = CStr::from_ptr(copy.as_ptr().cast()).to_bytes().len();
             copy.truncate(new_len + 1);
@@ -103,7 +103,8 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
                 let tail = crate::paths::path_tail(buf);
                 ptr::copy_nonoverlapping(c"tags".as_ptr().cast::<u8>(), tail, 5);
                 if crate::paths::native::backslash_filenames() {
-                    super::files::adjust_slashes(buf);
+                    let len = CStr::from_ptr(buf.cast()).count_bytes();
+                    super::files::adjust_slashes(core::slice::from_raw_parts_mut(buf, len));
                 }
                 super::retired::simplify_filename(buf);
                 let buf_bytes = CStr::from_ptr(buf.cast()).to_bytes();

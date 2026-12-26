@@ -82,6 +82,18 @@ unsafe extern "Rust" {
         names: bool,
         pattern: &core::ffi::CStr,
     ) -> Option<reovim_base::found_names::FoundNames>;
+    /// The names of the tags that `pattern` matches, for a completion in Insert mode.
+    pub safe fn reovim_upcall_feat_tag_complete_tags(
+        pattern: &core::ffi::CStr,
+        flags: i32,
+        minimum: i32,
+    ) -> Option<reovim_base::found_names::FoundNames>;
+    /// Adds a dictionary to `list` for each tag that `pattern` matches.
+    pub safe fn reovim_upcall_feat_tag_get_tags(
+        list: &mut crate::value::List,
+        pattern: &core::ffi::CStr,
+        filename: Option<&core::ffi::CStr>,
+    );
     /// Finds the names of `func` that match.
     pub safe fn reovim_upcall_feat_cmp_expand_generic(
         pattern: &core::ffi::CStr,
@@ -111,24 +123,9 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_freematch();
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_find_tags(
-        pat: *mut u8,
-        num_matches: *mut i32,
-        matchesp: *mut *mut *mut u8,
-        flags: i32,
-        mincount: i32,
-        buf_ffname: *mut u8,
-    ) -> i32;
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_get_tagfname(tnp: *mut c_void, first: i32, buf: *mut u8) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_get_tags(
-        list: &mut crate::value::List,
-        pat: *mut u8,
-        buf_fname: *mut u8,
-    ) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_get_tagstack(wp: *mut c_void, retdict: &mut crate::value::Dict);
     #[cfg(not(test))]
@@ -463,6 +460,19 @@ mod test_stubs {
     ) -> Option<reovim_base::found_names::FoundNames> {
         None
     }
+    pub fn reovim_upcall_feat_tag_complete_tags(
+        _: &core::ffi::CStr,
+        _: i32,
+        _: i32,
+    ) -> Option<reovim_base::found_names::FoundNames> {
+        None
+    }
+    pub fn reovim_upcall_feat_tag_get_tags(
+        _: &mut crate::value::List,
+        _: &core::ffi::CStr,
+        _: Option<&core::ffi::CStr>,
+    ) {
+    }
     pub fn reovim_upcall_feat_cmp_set_text_context(
         _xp: &reovim_base::expand::Expand,
         _text: &core::ffi::CStr,
@@ -547,16 +557,6 @@ mod test_stubs {
     ) {
     }
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_find_tags(
-        _: *mut u8,
-        _: *mut i32,
-        _: *mut *mut *mut u8,
-        _: i32,
-        _: i32,
-        _: *mut u8,
-    ) -> i32 {
-        0
-    }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
         _: *mut c_void,
         _: i32,
@@ -565,13 +565,6 @@ mod test_stubs {
         0
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(_: *mut c_void) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tags(
-        _: &mut crate::value::List,
-        _: *mut u8,
-        _: *mut u8,
-    ) -> i32 {
-        0
-    }
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
         _: *mut c_void,
         _: &mut crate::value::Dict,
