@@ -2,7 +2,7 @@
 use super::{current_args, index::check_indices, may_change, retired};
 use crate::fileio::patterns::file_pattern;
 use crate::options::reovim_magic_isset;
-use crate::regex::CompiledRegex;
+use crate::regex::Match;
 use crate::value::window::host;
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
@@ -102,7 +102,7 @@ fn delete_matching(patterns: &FoundNames) {
             break;
         }
         let Some(mut regex) = file_pattern(name, None)
-            .and_then(|pattern| CompiledRegex::compile(&pattern, i32::from(reovim_magic_isset())))
+            .and_then(|pattern| Match::compile(&pattern, i32::from(reovim_magic_isset())))
         else {
             break;
         };

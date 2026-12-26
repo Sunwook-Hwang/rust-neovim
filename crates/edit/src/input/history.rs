@@ -653,7 +653,7 @@ fn delete_matching(kind: HistoryKind, pattern: &CStr) -> bool {
     if length() == 0 || pattern.is_empty() || with_ring(kind, |ring| ring.newest.is_none()) {
         return false;
     }
-    let Some(mut regex) = crate::regex::CompiledRegex::compile(pattern, 3) else {
+    let Some(mut regex) = crate::regex::Match::compile(pattern, 3) else {
         return false;
     };
     let lines: Vec<Rc<CStr>> = with_ring(kind, |ring| {

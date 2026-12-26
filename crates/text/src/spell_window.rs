@@ -1,6 +1,8 @@
 //! Typed view of the spell state in a `synblock_T`: the block of a buffer, or the block a window
 //! owns after `:ownsyntax`.
-use crate::{regex_types::Prog, spell_dictionary::partition_midword_bytes, spell_models::Language};
+use crate::{
+    regex_engine::Program, spell_dictionary::partition_midword_bytes, spell_models::Language,
+};
 use core::ffi::c_void;
 use reovim_base::{
     allocation::{reovim_xmemdupz, xfree},
@@ -9,6 +11,13 @@ use reovim_base::{
         FieldOffset, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
     },
 };
+
+/// The compiled `'spellcapcheck'`, owned by the block. The blocks are zeroed when they are made.
+pub const CAP_PROGRAM: FieldOffset<SynBlockTag, Option<Program>> =
+    FieldOffset::new(reovim_base::window_consts::SYNTAX_CAP_PROGRAM);
+const CAP_PROGRAM_SLOT: FieldOffset<SynBlockTag, usize> =
+    FieldOffset::new(reovim_base::window_consts::SYNTAX_CAP_PROGRAM);
+const _: () = assert!(size_of::<Option<Program>>() == size_of::<usize>());
 
 /// Spell state of one live syntax block.
 pub struct SpellBlock<'a>(LiveSynBlock<'a>);
@@ -49,8 +58,12 @@ impl<'a> SpellBlock<'a> {
     }
 
     fn write<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) {
+        core::mem::forget(self.replace(field, value));
+    }
+
+    fn replace<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) -> T {
         // SAFETY: the block is live, and all code that writes it runs on the main thread.
-        unsafe { self.0.raw().write(field, value) }
+        unsafe { self.0.field_ptr(field).replace(value) }
     }
 
     /// `'spelllang'`.
@@ -73,16 +86,19 @@ impl<'a> SpellBlock<'a> {
         self.0.read_cstr_bytes(synblock::CAP_PATTERN)
     }
 
-    /// The compiled `'spellcapcheck'`; null when the option is empty.
-    pub fn cap_program(&self) -> *mut Prog {
-        self.0.read(synblock::CAP_PROGRAM).cast()
+    /// Whether `'spellcapcheck'` has a compiled pattern.
+    pub fn has_cap_program(&self) -> bool {
+        self.0.read(CAP_PROGRAM_SLOT) != 0
     }
 
-    /// Stores `program` and returns the one it replaces, which the caller frees or keeps using.
-    pub fn replace_cap_program(&mut self, program: *mut Prog) -> *mut Prog {
-        let old = self.cap_program();
-        self.write(synblock::CAP_PROGRAM, program.cast());
-        old
+    /// Takes the compiled `'spellcapcheck'` out for a match; it goes back with
+    /// [`Self::set_cap_program`].
+    pub fn take_cap_program(&mut self) -> Option<Program> {
+        self.replace(CAP_PROGRAM, None)
+    }
+
+    pub fn set_cap_program(&mut self, program: Option<Program>) {
+        drop(self.replace(CAP_PROGRAM, program));
     }
 
     /// Whether `'spelllang'` has "cjk".

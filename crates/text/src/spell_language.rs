@@ -2,6 +2,7 @@
 #[cfg(not(unix))]
 use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
 use crate::{
+    regex_engine::Program,
     spell_affix::{FormatArg, smsg_fmt},
     spell_characters::{self as characters, is_valid_language},
     spell_dictionary as dictionary,
@@ -11,8 +12,6 @@ use crate::{
     spell_window::SpellBlock,
     upcalls::{
         reovim_autocmd_fire, reovim_upcall_l3_expand_env as expand_env,
-        reovim_upcall_l3_regex_free_program as regex_free_program,
-        reovim_upcall_l3_vim_regcomp as vim_regcomp,
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
         reovim_upcall_l4e_do_in_runtimepath as do_in_runtimepath,
         reovim_upcall_l6s_redraw_later as redraw_later,
@@ -30,6 +29,7 @@ use reovim_base::{
     text,
     typed_refs::{LiveBuffer, LiveWindow, buf, win},
 };
+use std::ffi::CString;
 
 const UPD_NOT_VALID: i32 = 40;
 /// Accept the words of all regions; also what `match_region_code` returns for an unknown region.
@@ -627,18 +627,15 @@ fn option() -> Option<&'static CStr> {
 
 /// Compiles `'spellcapcheck'` of `block`; keeps the old program when the pattern is not valid.
 fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
-    let mut program = ptr::null_mut();
+    let mut program = None;
     if !block.cap_pattern().is_empty() {
-        let mut pattern = [b"^", block.cap_pattern(), b"\0"].concat();
-        // SAFETY: `pattern` is NUL-terminated.
-        program = unsafe { vim_regcomp(pattern.as_mut_ptr(), RE_MAGIC) };
-        if program.is_null() {
+        let pattern = CString::new([b"^", block.cap_pattern()].concat()).ok();
+        program = pattern.and_then(|pattern| Program::compile(&pattern, RE_MAGIC));
+        if program.is_none() {
             return Some(c"E474: Invalid argument");
         }
     }
-    let old = block.replace_cap_program(program);
-    // SAFETY: the block owned `old`, which is null or came from `vim_regcomp`.
-    unsafe { regex_free_program(old) };
+    block.set_cap_program(program);
     None
 }
 

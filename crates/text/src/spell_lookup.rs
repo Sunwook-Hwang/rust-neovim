@@ -623,7 +623,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
             }
             if !cap.is_null()
                 && *cap == 0
-                && !block.cap_program().is_null()
+                && block.has_cap_program()
                 && !characters::upper(utf8::reovim_utf_ptr2char(input))
             {
                 wrong_caps = m.mi_fend.offset_from(input) as usize;
@@ -681,15 +681,15 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
                     return number;
                 }
             } else if !word_nmw(input, w) {
-                let prog = block.cap_program();
-                if !cap.is_null() && !prog.is_null() {
-                    let mut matched = crate::regex_types::Match::for_prog(prog, false);
-                    let result =
-                        crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, input, 0);
-                    block.replace_cap_program(matched.prog);
-                    if result {
-                        *cap = matched.end[0].offset_from(input) as i32;
+                if !cap.is_null() && block.has_cap_program() {
+                    let mut matched =
+                        crate::regex_types::Match::new(block.take_cap_program(), false);
+                    if matched.is_match_at(input)
+                        && let Some((_, end)) = matched.range(0)
+                    {
+                        *cap = end as i32;
                     }
+                    block.set_cap_program(matched.prog);
                 }
                 return advance(input).offset_from(input) as usize;
             } else if m.mi_end == input {

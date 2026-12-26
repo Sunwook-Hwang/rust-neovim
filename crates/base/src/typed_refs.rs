@@ -255,9 +255,6 @@ pub mod synblock {
         FieldOffset::new(window::SYNTAX_MIDWORDS_MULTIBYTE);
     pub const CAP_PATTERN: FieldOffset<SynBlockTag, *mut u8> =
         FieldOffset::new(window::SYNTAX_CAP_PATTERN);
-    /// `regprog_T *b_cap_prog`: the owner of the type is the regex engine.
-    pub const CAP_PROGRAM: FieldOffset<SynBlockTag, *mut core::ffi::c_void> =
-        FieldOffset::new(window::SYNTAX_CAP_PROGRAM);
     pub const SPELL_FILE: FieldOffset<SynBlockTag, *mut u8> =
         FieldOffset::new(window::SYNTAX_SPELL_FILE);
     pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =

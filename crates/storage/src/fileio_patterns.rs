@@ -1,12 +1,6 @@
 //! Translate filename wildcards and match the full, short or tail name.
-use crate::upcalls::{
-    reovim_upcall_l2_path_regexec_ic, reovim_upcall_l3_regex_free_program,
-    reovim_upcall_l3_vim_regcomp,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr, slice,
-};
+use crate::upcalls::{PathPattern, reovim_upcall_l2_path_pattern};
+use core::{ffi::CStr, ptr, slice};
 use reovim_base::{
     allocation::reovim_xstrdup,
     paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
@@ -305,32 +299,27 @@ pub unsafe fn matches_list(
                     return false;
                 };
                 pat.push(0);
+                let compiled = CStr::from_bytes_until_nul(&pat)
+                    .ok()
+                    .and_then(|pat| reovim_upcall_l2_path_pattern(pat, 1))
+                    .map(|prog| CompiledProg {
+                        prog,
+                        dirs: has_dirs,
+                    });
                 let hit = if entry.failed {
-                    let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
-                    !prog.is_null()
-                        && CompiledProg {
-                            prog,
-                            dirs: has_dirs,
-                        }
-                        .matches(full, short, tail)
-                        .0
+                    compiled.is_some_and(|mut compiled| compiled.matches(full, short, tail).0)
                 } else {
-                    let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
                     entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
-                    if prog.is_null() {
+                    if let Some(mut compiled) = compiled {
+                        entry.pending = next_offset;
+                        let (hit, replaced) = compiled.matches(full, short, tail);
+                        entry.progs.push(compiled);
+                        entry.single_call |= replaced;
+                        hit
+                    } else {
                         entry.failed = true;
                         entry.pending = offset;
                         false
-                    } else {
-                        entry.progs.push(CompiledProg {
-                            prog,
-                            dirs: has_dirs,
-                        });
-                        entry.pending = next_offset;
-                        let last = entry.progs.last_mut().unwrap();
-                        let (hit, replaced) = last.matches(full, short, tail);
-                        entry.single_call |= replaced;
-                        hit
                     }
                 };
                 offset = next_offset;
@@ -344,7 +333,7 @@ pub unsafe fn matches_list(
 }
 
 struct CompiledProg {
-    prog: *mut c_void,
+    prog: Box<dyn PathPattern>,
     dirs: bool,
 }
 
@@ -352,33 +341,15 @@ impl CompiledProg {
     /// Matches this compiled pattern against the full/short path (`dirs == true`) or tail.
     /// Returns `(matched, program_replaced)`.
     fn matches(&mut self, full: Option<&CStr>, short: Option<&CStr>, tail: &CStr) -> (bool, bool) {
-        if self.prog.is_null() {
-            return (false, false);
-        }
-        let before = self.prog;
         let ic = reovim_base::option_values::FILEIGNORECASE.get();
-        // SAFETY: `self.prog` is owned by `CompiledProg`; path args are valid `&CStr`s.
-        let matched = unsafe {
-            let exec = |prog: &mut *mut c_void, s: &CStr| {
-                reovim_upcall_l2_path_regexec_ic(prog, ic, s.as_ptr().cast_mut().cast())
-            };
-            if self.dirs {
-                full.is_some_and(|f| exec(&mut self.prog, f))
-                    || (!self.prog.is_null() && short.is_some_and(|s| exec(&mut self.prog, s)))
-            } else {
-                exec(&mut self.prog, tail)
-            }
+        let replaced = self.prog.replaced();
+        let mut exec = |text: &CStr| self.prog.matches(text, ic);
+        let matched = if self.dirs {
+            full.is_some_and(&mut exec) || short.is_some_and(exec)
+        } else {
+            exec(tail)
         };
-        (matched, self.prog != before)
-    }
-}
-
-impl Drop for CompiledProg {
-    fn drop(&mut self) {
-        if !self.prog.is_null() {
-            // SAFETY: `self.prog` was compiled by `reovim_upcall_l3_vim_regcomp` and is owned by `CompiledProg`.
-            unsafe { reovim_upcall_l3_regex_free_program(self.prog) };
-        }
+        (matched, self.prog.replaced() != replaced)
     }
 }
 

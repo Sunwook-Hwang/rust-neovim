@@ -58,7 +58,7 @@ impl BufferText {
 #[repr(C)]
 pub struct SearchArgs {
     pub stop_line: i32,
-    pub time: *mut u64,
+    pub time: Option<u64>,
     pub timed_out: i32,
     pub wrapped: i32,
 }
@@ -309,18 +309,6 @@ fn pat_has_uppercase_bytes(
         }
     }
     false
-}
-
-const fn empty_multi_match() -> crate::regex::MultiMatch {
-    const ZERO_POS: crate::regex::Pos = crate::regex::Pos { line: 0, col: 0 };
-    crate::regex::MultiMatch {
-        prog: ptr::null_mut(),
-        start: [ZERO_POS; 10],
-        end: [ZERO_POS; 10],
-        col: 0,
-        ic: 0,
-        maxcol: 0,
-    }
 }
 
 fn first_submatch_ref(rp: &crate::regex::MultiMatch) -> i32 {
@@ -652,9 +640,8 @@ fn search_regcomp(
         i32::from(reovim_base::option_values::SMARTCASE.get()),
     );
     matched.maxcol = 0;
-    // SAFETY: `text` is NUL-terminated and only read.
-    matched.prog = unsafe { crate::regex::reovim_vim_regcomp(text.as_c_ptr(), i32::from(magic)) };
-    (!matched.prog.is_null()).then_some(text)
+    matched.prog = crate::regex::Program::compile(text.as_cstr(), i32::from(magic));
+    matched.prog.is_some().then_some(text)
 }
 /// Compiles the pattern of a command on lines, as [`search_regcomp`] does.
 pub fn compile_line_pattern(
@@ -709,24 +696,18 @@ pub unsafe fn reovim_search_regcomp(
     }
     1
 }
-fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
+/// Compiles the pattern of the last search or substitution into `matched`.
+pub fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
     let last_idx = retired::last_index().load(core::sync::atomic::Ordering::Relaxed);
     if retired::read_slot(retired::PatternSlot::from_index(last_idx), |pat| {
         pat.text.is_none()
     }) {
-        matched.prog = ptr::null_mut();
+        matched.prog = None;
         return;
     }
     reovim_base::editor_globals::add_emsg_off(1);
     search_regcomp(PatternText::whole(&[]), 0, last_idx, 0x400, matched);
     reovim_base::editor_globals::add_emsg_off(-1);
-}
-/// # Safety
-/// `matched` must be a valid writable `MultiMatch` pointer on the editor main thread.
-pub unsafe fn reovim_last_pat_prog(matched: *mut crate::regex::MultiMatch) {
-    // SAFETY: Caller passes a valid `MultiMatch` pointer on the main thread.
-    let matched_ref = unsafe { &mut *matched };
-    last_pat_prog(matched_ref);
 }
 fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -> bool) -> i32 {
     let mut in_string = false;
@@ -1063,7 +1044,7 @@ fn is_zero_width(
             last.bytes()
         }
     };
-    let mut matched = empty_multi_match();
+    let mut matched = crate::regex::MultiMatch::new(None, 0);
     if search_regcomp(PatternText::whole(pat_bytes), 0, 0, 0x400, &mut matched).is_none() {
         return -1;
     }
@@ -1094,42 +1075,34 @@ fn is_zero_width(
         None,
         None,
     ) != 0;
-    // SAFETY: Called on the main thread with valid buffer, window, and compiled `matched`.
-    unsafe {
-        if found {
-            let nmatched;
-            loop {
-                matched.start[0].col += 1;
-                let count = crate::regex::reovim_vim_regexec_multi(
-                    &mut matched,
-                    curwin_ptr(),
-                    curbuf_ptr(),
-                    pos.line,
-                    matched.start[0].col,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-                if count != 0
-                    || matched.prog.is_null()
-                    || !(if direction == 1 {
-                        matched.start[0].col < pos.col
-                    } else {
-                        matched.start[0].col > pos.col
-                    })
-                {
-                    nmatched = count;
-                    break;
-                }
+    if found && let Some(buf) = live_buf {
+        let nmatched = loop {
+            matched.start[0].col += 1;
+            let place = Place {
+                win: live_win,
+                buf,
+                line: pos.line,
+                col: matched.start[0].col,
+            };
+            let count = matched.find(place, None).lines;
+            if count != 0
+                || matched.prog.is_none()
+                || !(if direction == 1 {
+                    matched.start[0].col < pos.col
+                } else {
+                    matched.start[0].col > pos.col
+                })
+            {
+                break count;
             }
-            if reovim_base::editor_globals::called_emsg() == errors {
-                result = i32::from(
-                    nmatched != 0
-                        && matched.start[0].line == matched.end[0].line
-                        && matched.start[0].col == matched.end[0].col,
-                );
-            }
+        };
+        if reovim_base::editor_globals::called_emsg() == errors {
+            result = i32::from(
+                nmatched != 0
+                    && matched.start[0].line == matched.end[0].line
+                    && matched.start[0].col == matched.end[0].col,
+            );
         }
-        crate::regex::entry_vim_regfree(matched.prog);
     }
     result
 }
@@ -1942,7 +1915,7 @@ fn update_search_stat(
                 } else {
                     0
                 };
-                let mut reusable = empty_multi_match();
+                let mut reusable = crate::regex::MultiMatch::new(None, 0);
                 let mut indexable =
                     is_indexable_pattern(pat_bytes) && order(entry.cache.last) == (0, 0, 0);
                 let mut collected: Vec<(Position, Position)> = Vec::new();
@@ -1997,7 +1970,6 @@ fn update_search_stat(
                             break;
                         }
                     }
-                    crate::regex::entry_vim_regfree(reusable.prog);
                 }
                 if reovim_base::editor_globals::got_int() {
                     entry.cache.stat.current = -1;
@@ -2114,18 +2086,6 @@ fn show_pat_in_path(
     }
 }
 
-#[inline]
-fn clone_multi_match(src: &crate::regex::MultiMatch) -> crate::regex::MultiMatch {
-    crate::regex::MultiMatch {
-        prog: src.prog,
-        start: src.start,
-        end: src.end,
-        col: src.col,
-        ic: src.ic,
-        maxcol: src.maxcol,
-    }
-}
-
 struct SearchQuery<'a> {
     win: Option<reovim_base::typed_refs::LiveWindow<'a>>,
     buf: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
@@ -2207,9 +2167,8 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     pos: &mut crate::value::mbyte::Position,
     mut end_pos: Option<&mut crate::value::mbyte::Position>,
     mut extra: Option<&mut SearchArgs>,
-    mut reusable: Option<&mut crate::regex::MultiMatch>,
+    reusable: Option<&mut crate::regex::MultiMatch>,
 ) -> i32 {
-    use crate::regex::reovim_vim_regexec_multi;
     let SearchQuery {
         win: live_win,
         buf: live_buf,
@@ -2228,34 +2187,33 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     if COUNT_ONLY {
         extra = None;
     }
-    let win = live_win.map_or(ptr::null_mut(), |w| w.as_ptr());
-    let buf = live_buf.map_or(ptr::null_mut(), |b| b.as_ptr());
+    let Some(buffer) = live_buf else {
+        return 0;
+    };
+    let buf = buffer.as_ptr();
     let lines = || live_buf.map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES));
     let errors = reovim_base::editor_globals::called_emsg();
-    let mut local = empty_multi_match();
+    let mut local = crate::regex::MultiMatch::new(None, 0);
     let is_reusable = reusable.is_some();
-    let use_caller_slot = COUNT_ONLY && is_reusable;
-    let matched = if use_caller_slot {
-        // The internal count loop owns this private stack slot;no caller snapshot is needed.
-        reusable.as_deref_mut().expect("checked is_some")
-    } else {
-        if let Some(r) = reusable.as_deref() {
-            // Native compiled callers publish their match state only at transaction return.
-            local = clone_multi_match(r);
-        }
-        &mut local
+    let matched = reusable.unwrap_or(&mut local);
+    let (stop, deadline, timed_out) = match extra.as_deref() {
+        None => (0, None, false),
+        Some(e) => (e.stop_line, e.time, e.timed_out != 0),
     };
-    let (stop, tm, has_extra, mut timed_out_val) = match extra.as_deref() {
-        None => (0, ptr::null_mut(), false, 0),
-        Some(e) => (e.stop_line, e.time, true, e.timed_out),
-    };
-    let timed_out: *mut i32 = if has_extra {
-        &raw mut timed_out_val
-    } else {
-        ptr::null_mut()
+    let timed_out = core::cell::Cell::new(timed_out);
+    let find = |matched: &mut crate::regex::MultiMatch, line: i32, col: i32| {
+        let place = Place {
+            win: live_win,
+            buf: buffer,
+            line,
+            col,
+        };
+        let found = matched.find(place, deadline);
+        timed_out.set(timed_out.get() || found.timed_out);
+        found.lines
     };
     let mut wrapped_hit = false;
-    // SAFETY: Caller / FFI boundary provides valid window/buffer handles, `tm` pointer, and pattern state on the main thread.
+    // SAFETY: Caller / FFI boundary provides valid window/buffer handles, and pattern state on the main thread.
     unsafe {
         // `n` and `\/` pass an empty pattern: a remembered one, as `search_regcomp` reads it.
         let remembered = || {
@@ -2263,7 +2221,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 .then(|| retired::pattern_slot(named_slot(pat_use)))
         };
 
-        if matched.prog.is_null()
+        if matched.prog.is_none()
             && search_regcomp(
                 PatternText {
                     saved_len,
@@ -2280,9 +2238,6 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 search_error(SearchErrorKind::InvalidString(compiled_cstr(
                     &retired::compiled(),
                 )));
-            }
-            if !COUNT_ONLY && let Some(r) = reusable {
-                *r = clone_multi_match(&local);
             }
             return 0;
         }
@@ -2314,7 +2269,6 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             compiled_cstr(&retired::compiled()),
                         ));
                     }
-                    crate::regex::entry_vim_regfree(matched.prog);
                     return 0;
                 }
                 IndexLookup::Found {
@@ -2337,17 +2291,16 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         ep.extra = 0;
                     }
                     retired::set_match_span(0, me.col);
-                    crate::regex::entry_vim_regfree(matched.prog);
                     return 1;
                 }
             }
         }
 
         let from_end = retired::cpo_contains(b'c');
-        let aborted = |timed_out_flag: i32| {
+        let aborted = |timed_out: bool| {
             reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::called_emsg() > errors
-                || timed_out_flag != 0
+                || timed_out
         };
         let mut submatch = 0;
         let mut first_match = true;
@@ -2361,10 +2314,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         let mut near_lines: u32 = 8;
         let parallel_last;
         let mut parallel_pat = if !COUNT_ONLY
-            && (tm.is_null() || *tm.cast::<u64>() == 0)
-            && !matched.prog.is_null()
+            && deadline.unwrap_or(0) == 0
+            && matched.prog.is_some()
             && (pat_use == 0 || pat_use == 2)
-            && crate::regex::entry_re_multiline(matched.prog) == 0
+            && !matched.is_multiline()
         {
             parallel_last = remembered();
             let raw_bytes = parallel_last.as_ref().map_or(pat, Pattern::bytes);
@@ -2431,9 +2384,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                     {
                         break;
                     }
-                    if !tm.is_null()
-                        && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*tm)
-                    {
+                    if deadline.is_some_and(|deadline| {
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(deadline)
+                    }) {
                         break;
                     }
                     let col = if first_line && options & 0x1000 != 0 {
@@ -2446,7 +2399,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             return None;
                         }
                         fast_filter.as_ref().and_then(|f| {
-                            if !f.matches_prog(matched.prog) {
+                            if !f.is_for(matched) {
                                 return None;
                             }
                             let (needle, ignore_case) = f.must_contain_literal()?;
@@ -2472,19 +2425,19 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             (lo, line_number)
                         };
                         if r_hi.saturating_sub(r_lo) >= 1024 {
-                            let deadline = if !tm.is_null() && *tm != 0 {
-                                let now_ns = crate::os_time::reovim_os_hrtime();
-                                let limit_ns = *tm;
-                                if limit_ns <= now_ns {
-                                    break 'lines;
-                                }
-                                Some(
-                                    std::time::Instant::now()
-                                        + std::time::Duration::from_nanos(limit_ns - now_ns),
-                                )
-                            } else {
-                                None
-                            };
+                            let deadline =
+                                if let Some(limit_ns) = deadline.filter(|&limit| limit != 0) {
+                                    let now_ns = crate::os_time::reovim_os_hrtime();
+                                    if limit_ns <= now_ns {
+                                        break 'lines;
+                                    }
+                                    Some(
+                                        std::time::Instant::now()
+                                            + std::time::Duration::from_nanos(limit_ns - now_ns),
+                                    )
+                                } else {
+                                    None
+                                };
                             let Some(mut live) =
                                 reovim_base::typed_refs::LiveBufferMut::from_raw(buf)
                             else {
@@ -2511,7 +2464,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         }
                     }
                     if let Some(ref filter) = fast_filter {
-                        if filter.matches_prog(matched.prog) {
+                        if filter.is_for(matched) {
                             let raw_line =
                                 crate::storage::memline::native::ml_get_buf(buf, line_number);
                             let raw_len =
@@ -2531,18 +2484,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         }
                     }
                     SEARCH_REGEXEC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let mut nmatched = reovim_vim_regexec_multi(
-                        matched,
-                        win,
-                        buf,
-                        line_number,
-                        col,
-                        tm,
-                        timed_out,
-                    );
-                    if matched.prog.is_null()
+                    let mut nmatched = find(matched, line_number, col);
+                    if matched.prog.is_none()
                         || reovim_base::editor_globals::called_emsg() > errors
-                        || (!timed_out.is_null() && *timed_out != 0)
+                        || timed_out.get()
                     {
                         break;
                     }
@@ -2596,20 +2541,12 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                     ok = false;
                                     break;
                                 }
-                                nmatched = reovim_vim_regexec_multi(
-                                    matched,
-                                    win,
-                                    buf,
-                                    line_number,
-                                    col,
-                                    tm,
-                                    timed_out,
-                                );
+                                nmatched = find(matched, line_number, col);
                                 if nmatched == 0 {
                                     ok = false;
                                     break;
                                 }
-                                if matched.prog.is_null() {
+                                if matched.prog.is_none() {
                                     break;
                                 }
                                 matchpos = matched.start[0];
@@ -2673,19 +2610,17 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 };
                                 let ended = buf_col_is_end(live_buf, match_lnum, line_count, col);
                                 if !ended {
-                                    nmatched = reovim_vim_regexec_multi(
-                                        matched, win, buf, match_lnum, col, tm, timed_out,
-                                    );
+                                    nmatched = find(matched, match_lnum, col);
                                 }
                                 if ended || nmatched == 0 {
-                                    if !tm.is_null()
-                                        && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*tm)
-                                    {
+                                    if deadline.is_some_and(|deadline| {
+                                        crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(deadline)
+                                    }) {
                                         ok = false;
                                     }
                                     break;
                                 }
-                                if matched.prog.is_null() {
+                                if matched.prog.is_none() {
                                     break;
                                 }
                             }
@@ -2766,11 +2701,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                     first_line = false;
                 }
                 first_line = false;
-                let timed_out_now = !timed_out.is_null() && *timed_out != 0;
-                if matched.prog.is_null()
+                if matched.prog.is_none()
                     || !reovim_base::option_values::WRAPSCAN.get()
                     || stop != 0
-                    || aborted(i32::from(timed_out_now))
+                    || aborted(timed_out.get())
                     || break_loop
                     || found
                     || round != 0
@@ -2783,8 +2717,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 }
                 wrapped_hit = true;
             }
-            let timed_out_now = !timed_out.is_null() && *timed_out != 0;
-            if aborted(i32::from(timed_out_now)) || break_loop {
+            if aborted(timed_out.get()) || break_loop {
                 break;
             }
             count -= 1;
@@ -2793,15 +2726,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             }
         }
         if let Some(e) = extra {
-            e.timed_out = timed_out_val;
+            e.timed_out = i32::from(timed_out.get());
             if wrapped_hit {
                 e.wrapped = 1;
             }
-        }
-        if !is_reusable {
-            crate::regex::entry_vim_regfree(matched.prog);
-        } else if !COUNT_ONLY && let Some(r) = reusable {
-            *r = clone_multi_match(&local);
         }
         if !found {
             if reovim_base::editor_globals::got_int() {
@@ -4819,8 +4747,8 @@ mod tests {
 
     #[test]
     fn empty_multi_match_initializes_null_and_zero_positions() {
-        let m = super::empty_multi_match();
-        assert!(m.prog.is_null());
+        let m = super::crate::regex::MultiMatch::new(None, 0);
+        assert!(m.prog.is_none());
         assert_eq!(m.col, 0);
         assert_eq!(m.ic, 0);
         assert_eq!(m.maxcol, 0);
@@ -5252,8 +5180,7 @@ mod tests {
     #[test]
     fn path_line_crlf_trim_and_error_formatting_are_pure_safe_rust() {
         use super::{
-            SearchErrorKind, clone_multi_match, empty_multi_match, ends_with_backslash,
-            format_search_error_bytes, trim_path_line_crlf,
+            SearchErrorKind, ends_with_backslash, format_search_error_bytes, trim_path_line_crlf,
         };
 
         let mut line = *b"foo\\bar\r\n\0\0\0";
@@ -5304,14 +5231,5 @@ mod tests {
             &mut scratch,
             &mut buf
         ));
-
-        let mut src = empty_multi_match();
-        src.col = 7;
-        src.ic = 1;
-        src.start[0].line = 3;
-        let cloned = clone_multi_match(&src);
-        assert_eq!(cloned.col, 7);
-        assert_eq!(cloned.ic, 1);
-        assert_eq!(cloned.start[0].line, 3);
     }
 }

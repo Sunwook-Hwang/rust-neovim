@@ -269,24 +269,34 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
     unsafe { crate::value::mbyte::reovim_mb_strcmp_ic(ic, a, b) }
 }
 
-/// Executes a compiled regex with explicit `ic` flag for `reovim-storage`. `*prog` is replaced
-/// when execution falls back to the other engine, which releases the program it held.
-#[unsafe(export_name = "reovim_upcall_l2_path_regexec_ic")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
-    prog: *mut *mut c_void,
-    ic: bool,
-    line: *mut u8,
-) -> bool {
-    // SAFETY: Caller passes the slot of a compiled `Prog` and a NUL-terminated subject string.
-    unsafe {
-        let mut m: crate::value::abi_types::Match = core::mem::zeroed();
-        m.ic = ic;
-        m.prog = (*prog).cast();
-        let matched =
-            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(&mut m, line, 0, false);
-        *prog = m.prog.cast();
-        matched
+struct CompiledPath {
+    compiled: crate::regex::Program,
+    matched: crate::regex::Match,
+}
+
+impl reovim_storage::upcalls::PathPattern for CompiledPath {
+    fn matches(&mut self, text: &core::ffi::CStr, ignore_case: bool) -> bool {
+        self.matched.ic = ignore_case;
+        self.matched.is_match(text)
     }
+
+    fn replaced(&self) -> bool {
+        self.matched
+            .prog
+            .as_ref()
+            .is_none_or(|prog| !prog.is(&self.compiled))
+    }
+}
+
+/// Compiles a pattern for `reovim-storage`; `None` after its error message.
+#[unsafe(export_name = "reovim_upcall_l2_path_pattern")]
+pub fn reovim_upcall_l2_path_pattern(
+    pattern: &core::ffi::CStr,
+    flags: i32,
+) -> Option<Box<dyn reovim_storage::upcalls::PathPattern>> {
+    let compiled = crate::regex::Program::compile(pattern, flags)?;
+    let matched = crate::regex::Match::new(Some(compiled.clone()), false);
+    Some(Box::new(CompiledPath { compiled, matched }))
 }
 
 /// Returns pointer to `STATE_HOST` for `reovim-storage::paths::file_search`.

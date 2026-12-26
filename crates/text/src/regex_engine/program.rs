@@ -1,9 +1,11 @@
 //! A compiled pattern: what both engines share and the code of the engine that compiled it.
 
 use super::{State, nfa::FirstBytes};
-use crate::regex_types::Prog;
 use core::cell::Cell;
-use std::{ffi::CString, rc::Rc};
+use std::{
+    ffi::{CStr, CString},
+    rc::Rc,
+};
 
 pub(crate) struct Compiled {
     pub flags: u32,
@@ -74,8 +76,21 @@ impl Program {
         Rc::strong_count(&self.0) == 1
     }
 
-    /// Gives this owner away as a handle, which `reovim_regex_free_program` takes back.
-    pub(crate) fn into_handle(self) -> *mut Prog {
-        Rc::into_raw(self.0).cast_mut().cast()
+    /// Vim's `vim_regcomp()`: `None` when the pattern does not compile (the error message has been
+    /// given).
+    pub fn compile(pattern: &CStr, flags: i32) -> Option<Self> {
+        super::vim_regcomp(pattern, flags)
+    }
+
+    /// Whether the pattern can match across lines.
+    #[inline]
+    pub fn is_multiline(&self) -> bool {
+        self.0.flags & 4 != 0
+    }
+
+    /// Whether both own the same compiled pattern.
+    #[inline]
+    pub fn is(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }

@@ -37,13 +37,10 @@ pub(super) fn reovim_path_uniquefy(
         else {
             return;
         };
-        let mut prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
-            regex_pattern.as_ptr().cast_mut().cast(),
-            3,
-        );
-        if prog.is_null() {
+        let Some(mut prog) = crate::upcalls::reovim_upcall_l2_path_pattern(&regex_pattern, 3)
+        else {
             return;
-        }
+        };
         let mut cwd_buf = vec![0u8; MAXPATHL];
         let cwd = os_dirname(&mut cwd_buf).unwrap_or_else(|why| why);
         let dirs = expand_option(
@@ -79,14 +76,9 @@ pub(super) fn reovim_path_uniquefy(
             }
             let cutoff = cutoff_offset(paths[i].as_bytes(), &dirs, platform, arabic);
             if recursive_pattern && let Some(cut_off) = cutoff {
-                let matched = !prog.is_null()
-                    && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                        &mut prog,
-                        true,
-                        paths[i].as_mut_ptr().add(cut_off),
-                    );
                 let cand = CStr::from_bytes_until_nul(&paths[i].as_bytes_with_nul()[cut_off..])
                     .expect("CBytes suffix is NUL-terminated");
+                let matched = prog.matches(cand, true);
                 if matched && is_unique_suffix(cand, &paths, i, platform, &mut cmp_eq) {
                     let shortened = paths[i].as_bytes()[cut_off..].to_vec();
                     paths[i] = CBytes::from_bytes(&shortened);
@@ -101,15 +93,10 @@ pub(super) fn reovim_path_uniquefy(
                     ) as usize
                 }) {
                     let name_off = sep + 1;
-                    let matched = !prog.is_null()
-                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                            &mut prog,
-                            true,
-                            paths[i].as_mut_ptr().add(name_off),
-                        );
                     let cand =
                         CStr::from_bytes_until_nul(&paths[i].as_bytes_with_nul()[name_off..])
                             .expect("CBytes suffix is NUL-terminated");
+                    let matched = prog.matches(cand, true);
                     if matched
                         && is_unique_suffix(cand, &paths, i, platform, &mut cmp_eq)
                         && cutoff.is_some_and(|c| name_off >= c)
@@ -160,7 +147,6 @@ pub(super) fn reovim_path_uniquefy(
             sort = true;
             path_breakcheck();
         }
-        crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
         *found = FoundNames::with_room(paths.len());
         for path in &paths {
             found.push(path.as_bytes());

@@ -10,11 +10,22 @@ use core::ffi::c_void;
 use reovim_base::array_host::GArray;
 use reovim_base::typed_refs::LiveBufferMut;
 
+/// A compiled pattern that paths are compared with.
+pub trait PathPattern {
+    fn matches(&mut self, text: &core::ffi::CStr, ignore_case: bool) -> bool;
+    /// Whether a match went over to the other engine, which has a program of its own.
+    fn replaced(&self) -> bool;
+}
+
 /// Gets the name of each entry of a directory, and answers whether to go on.
 pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_path_pattern(
+        pattern: &core::ffi::CStr,
+        flags: i32,
+    ) -> Option<Box<dyn PathPattern>>;
     pub safe fn reovim_autocmd_fire(request: reovim_base::autocmd_event::AutoEvent<'_>) -> bool;
     pub safe fn reovim_upcall_l3_sugcmd_msg_puts(text: &[u8]);
     pub safe fn reovim_upcall_l2_undo_msg_ext_set_kind(
@@ -164,8 +175,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
-    pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
-    pub fn reovim_upcall_l3_regex_free_program(prog: *mut c_void);
     // PR A4k (`paths` core 9 modules)
     pub fn reovim_upcall_l4e_e_eval_to_string(a: *mut c_void, b: bool, c: bool) -> *mut c_void;
     pub fn reovim_upcall_l4e_eval_filename(
@@ -189,11 +198,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
-    pub fn reovim_upcall_l2_path_regexec_ic(
-        prog: *mut *mut c_void,
-        ic: bool,
-        line: *mut u8,
-    ) -> bool;
     // PR A4l (`paths/file_search` 5 submodules)
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;

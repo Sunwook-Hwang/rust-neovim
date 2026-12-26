@@ -243,7 +243,7 @@ impl Expansion<'_> {
                 None
             };
             let mut prog = if simple_glob.is_some() {
-                ptr::null_mut()
+                None
             } else {
                 let limit = buf.add(end).offset_from(component) as usize;
                 let component = CStr::from_ptr(component.cast());
@@ -252,12 +252,12 @@ impl Expansion<'_> {
                 };
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                 reovim_base::editor_globals::adjust_emsg_silent(silent);
-                let p = crate::upcalls::reovim_upcall_l3_vim_regcomp(
-                    pat.as_ptr().cast_mut().cast(),
+                let p = crate::upcalls::reovim_upcall_l2_path_pattern(
+                    &pat,
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
                 reovim_base::editor_globals::adjust_emsg_silent(-(silent));
-                if p.is_null() && self.flags & NOTWILD == 0 {
+                if p.is_none() && self.flags & NOTWILD == 0 {
                     return 0;
                 }
                 p
@@ -291,7 +291,7 @@ impl Expansion<'_> {
                     if let Some(m) = glob.matches(name_bytes, ic) {
                         m
                     } else {
-                        if prog.is_null() && !lazy_prog_failed {
+                        if prog.is_none() && !lazy_prog_failed {
                             let simple = CStr::from_bytes_until_nul(&simple_buf).ok();
                             let pat = simple.and_then(|simple| {
                                 crate::fileio_patterns::file_pattern(simple, Some(size))
@@ -299,26 +299,22 @@ impl Expansion<'_> {
                             if let Some(pat) = pat {
                                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
                                 reovim_base::editor_globals::adjust_emsg_silent(silent);
-                                prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
-                                    pat.as_ptr().cast_mut().cast(),
+                                prog = crate::upcalls::reovim_upcall_l2_path_pattern(
+                                    &pat,
                                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                                 );
                                 reovim_base::editor_globals::adjust_emsg_silent(-(silent));
                             }
-                            if prog.is_null() {
+                            if prog.is_none() {
                                 lazy_prog_failed = true;
                             }
                         }
-                        !prog.is_null()
-                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                                &mut prog, ic, component,
-                            )
+                        prog.as_mut()
+                            .is_some_and(|prog| prog.matches(CStr::from_ptr(component.cast()), ic))
                     }
                 } else {
-                    !prog.is_null()
-                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                            &mut prog, ic, component,
-                        )
+                    prog.as_mut()
+                        .is_some_and(|prog| prog.matches(CStr::from_ptr(component.cast()), ic))
                 };
                 if !matched
                     && (self.flags & NOTWILD == 0
@@ -431,9 +427,6 @@ impl Expansion<'_> {
                         handle_entry(name.to_bytes(), None);
                     }
                 }
-            }
-            if !prog.is_null() {
-                crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
             let count = self.found.len() - before;
             if count > 0 && !reovim_base::editor_globals::got_int() {

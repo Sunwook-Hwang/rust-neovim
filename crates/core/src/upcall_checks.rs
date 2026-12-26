@@ -592,14 +592,10 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_virtual_width;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8, i32) -> i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_virtual_width;
-    let _: unsafe extern "C-unwind" fn(
-        *mut c_void,
-        *mut reovim_text::regex_types::Match,
-    ) -> *mut u8 = reovim_text::upcalls::reovim_upcall_l3_regex_sub_eval_expr;
-    let _: unsafe extern "C-unwind" fn(
-        *mut c_void,
-        *mut reovim_text::regex_types::Match,
-    ) -> *mut u8 = reovim_expr::upcall_exports::reovim_upcall_l3_regex_sub_eval_expr;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_sub_eval_expr;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
+        reovim_expr::upcall_exports::reovim_upcall_l3_regex_sub_eval_expr;
     // PR A3r (`spell_output`)
     let _: unsafe extern "C-unwind" fn(i32, *mut u8, usize, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_append_current;

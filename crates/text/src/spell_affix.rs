@@ -1,7 +1,7 @@
 //! Affix (.aff) file reader for building spell files.
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::{
-    regex_engine::CompiledRegex,
+    regex_engine::Match,
     spell_characters as characters,
     spell_file_read::decode_cluster_slice,
     spell_models::{RepEntry, SpellInfo},
@@ -99,7 +99,7 @@ pub struct AffEntry {
     pub add: Option<Vec<u8>>,
     pub flags: Option<Vec<u8>>,
     pub cond: Option<Vec<u8>>,
-    pub prog: Cell<Option<CompiledRegex>>,
+    pub prog: Cell<Option<Match>>,
     pub compforbid: u8,
     pub comppermit: u8,
 }
@@ -1148,7 +1148,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                         let cond_bytes = CStr::from_ptr(items[4].cast()).to_bytes();
                         e.cond = Some(cond_bytes.to_vec());
                         format_affix_condition(&mut buf, is_prefix, cond_bytes);
-                        let compiled = CompiledRegex::compile(
+                        let compiled = Match::compile(
                             CStr::from_bytes_until_nul(&buf).expect("NUL-terminated condition"),
                             1 + 2 + 4,
                         );
@@ -1207,7 +1207,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                                                 .to_vec();
                                             format_affix_condition(&mut buf, true, &new_cond);
                                             e.cond = Some(new_cond);
-                                            e.prog.set(CompiledRegex::compile(
+                                            e.prog.set(Match::compile(
                                                 CStr::from_bytes_until_nul(&buf)
                                                     .expect("NUL-terminated condition"),
                                                 1 + 2,

@@ -5384,7 +5384,7 @@ fn get_id_list(
                     pattern_buf.extend_from_slice(b"$\0");
                     let pattern = core::ffi::CStr::from_bytes_with_nul(&pattern_buf)
                         .expect("a pattern taken from a C string has no NUL");
-                    let Some(mut regex) = crate::regex::CompiledRegex::compile(pattern, 1) else {
+                    let Some(mut regex) = crate::regex::Match::compile(pattern, 1) else {
                         failed = true;
                         break;
                     };

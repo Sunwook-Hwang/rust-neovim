@@ -1,6 +1,6 @@
 //! Binary spell sections and tries keep the Native stream and dictionary ownership contracts.
 use crate::{
-    regex_engine::CompiledRegex,
+    regex_engine::Match,
     spell_affix::{FormatArg, semsg_fmt, smsg_fmt},
     spell_characters::{Table, did_set_spelltab, spelltab},
     spell_dictionary as dictionary,
@@ -336,7 +336,7 @@ fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
             b[z as usize + 1] = 0;
             *slot = CStr::from_bytes_until_nul(&b)
                 .ok()
-                .and_then(|pat| CompiledRegex::compile(pat, 3))
+                .and_then(|pat| Match::compile(pat, 3))
                 .map(core::cell::RefCell::new);
         }
     }
@@ -635,7 +635,7 @@ fn compound(r: &mut Reader, slang: &mut Slang, len: i32) -> i32 {
     };
     slang.sl_compprog = CStr::from_bytes_until_nul(&pat)
         .ok()
-        .and_then(|pat| CompiledRegex::compile(pat, 7));
+        .and_then(|pat| Match::compile(pat, 7));
     if slang.sl_compprog.is_none() { FORM } else { 0 }
 }
 

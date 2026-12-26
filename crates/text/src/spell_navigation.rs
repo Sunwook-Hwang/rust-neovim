@@ -46,7 +46,7 @@ pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {
         let mut block = SpellBlock::of_window(w);
-        if block.cap_program().is_null() {
+        if !block.has_cap_program() {
             return false;
         }
         let mut result = false;
@@ -78,8 +78,7 @@ pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
             end = col;
         }
         if end > 0 {
-            let mut prog = block.cap_program();
-            let endpoint = input.add(end as usize);
+            let mut matched = crate::regex_types::Match::new(block.take_cap_program(), false);
             let line_bytes = core::slice::from_raw_parts(input, end as usize);
             let mut pos = end as usize;
             loop {
@@ -88,16 +87,16 @@ pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
                 if pos == 0 || characters::reovim_spell_isword_nmw(p, w.as_ptr()) {
                     break;
                 }
-                let mut matched = crate::regex_types::Match::for_prog(prog, false);
-                let hit = crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, p, 0)
-                    && matched.end[0] == endpoint;
-                prog = matched.prog;
-                if hit {
+                if matched.is_match_at(p)
+                    && matched
+                        .range(0)
+                        .is_some_and(|(_, length)| pos + length == end as usize)
+                {
                     result = true;
                     break;
                 }
             }
-            block.replace_cap_program(prog);
+            block.set_cap_program(matched.prog);
         }
         result
     }

@@ -57,12 +57,7 @@ unsafe extern "C-unwind" {
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
         delete: bool,
     );
-    pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
-    pub fn reovim_upcall_l3_vim_regcomp(
-        expr: *const u8,
-        flags: i32,
-    ) -> *mut crate::regex_types::Prog;
     pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
@@ -189,10 +184,8 @@ unsafe extern "C-unwind" {
         text: *const u8,
         col: i32,
     ) -> i32;
-    pub fn reovim_upcall_l3_regex_sub_eval_expr(
-        expr: *mut c_void,
-        single_match: *mut crate::regex_types::Match,
-    ) -> *mut u8;
+    pub fn reovim_upcall_l3_regex_sub_eval_expr(expr: *mut c_void, found: *const c_void)
+    -> *mut u8;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.
     pub safe fn reovim_upcall_l5i_os_line_breakcheck();
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;

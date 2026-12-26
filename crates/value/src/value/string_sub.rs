@@ -1,5 +1,5 @@
 //! `do_string_sub()`: substitution in a text of its own, for `substitute()` and file name modifiers.
-use crate::regex::{CompiledRegex, Replacement};
+use crate::regex::{Match, Replacement};
 use core::ffi::CStr;
 use reovim_base::option_values::{CPOPTIONS, IGNORECASE};
 use std::borrow::Cow;
@@ -16,7 +16,7 @@ pub fn do_string_sub<'t>(
     all: bool,
 ) -> Cow<'t, [u8]> {
     let blank_cpo = CPOPTIONS.blank();
-    let replaced = CompiledRegex::compile(pattern, RE_MAGIC_STRING).and_then(|mut regex| {
+    let replaced = Match::compile(pattern, RE_MAGIC_STRING).and_then(|mut regex| {
         regex.set_ignorecase(IGNORECASE.get());
         regex.substitute(text, new, all)
     });

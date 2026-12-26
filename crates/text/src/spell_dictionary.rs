@@ -712,7 +712,7 @@ mod spell_safe_helper_tests {
         assert!(slang.sl_comprules.is_none());
 
         let m = crate::regex_types::Match::default();
-        assert!(m.prog.is_null());
+        assert!(m.prog.is_none());
         assert!(!m.ic);
     }
 }

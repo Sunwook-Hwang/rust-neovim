@@ -66,8 +66,21 @@ pub struct SubOptions {
 
 /// The match the engine state points at, whose groups a replacement quotes.
 enum Quoted<'m> {
-    Text(&'m Match, &'m CStr),
+    Text(TextMatch<'m>),
     Lines(&'m MultiMatch),
+}
+
+/// A match and the text it is in.
+pub struct TextMatch<'m> {
+    found: &'m Match,
+    text: &'m CStr,
+}
+
+impl TextMatch<'_> {
+    /// Capture group `n`, `None` when it did not take part in the match.
+    pub fn group(&self, n: usize) -> Option<&[u8]> {
+        self.found.group(n, self.text.to_bytes())
+    }
 }
 
 /// A group reaches past the end of its text.
@@ -140,16 +153,14 @@ impl Quoted<'_> {
     /// Appends group `n`. The lines of a match in a buffer are joined with CR.
     fn append(&self, n: usize, writer: &mut Writer<'_>) -> Result<(), Damaged> {
         match self {
-            Self::Text(m, text) => {
-                let (start, end) = (m.start[n], m.end[n]);
-                if start.is_null() || end.is_null() {
+            Self::Text(TextMatch { found, text }) => {
+                let Some((from, end)) = found.range(n) else {
                     return Ok(());
-                }
+                };
                 // A group that ends before it starts runs into the end of the text, as in nvim.
-                let len = group_len(start.addr(), end.addr(), || usize::MAX);
+                let len = group_len(from, end, || usize::MAX);
                 // So does one that ends inside a character: `k` matches the first byte of U+212A with
                 // 'ignorecase' and regexpengine=1. The rest of the text is measured only then.
-                let from = start.addr() - text.as_ptr().addr();
                 let rest = text.to_bytes().get(from..).unwrap_or_default();
                 let text = match rest.get(len) {
                     Some(byte) if byte & 0xc0 != 0x80 => &rest[..len],
@@ -333,20 +344,30 @@ pub enum Matched<'m> {
     },
 }
 
+/// A callback value of the evaluator.
+#[derive(Clone, Copy)]
+pub struct Callback<'a>(*mut c_void, core::marker::PhantomData<&'a ()>);
+
+impl Callback<'_> {
+    /// # Safety
+    /// `value` is a live value while this is used.
+    pub const unsafe fn new(value: *mut c_void) -> Self {
+        Self(value, core::marker::PhantomData)
+    }
+}
+
 /// What goes in place of a match.
 #[derive(Clone, Copy)]
 pub enum Replacement<'a> {
     /// A template, or an expression after `\=`.
     Source(&'a CStr),
     /// A callback value of the evaluator, for `substitute()`.
-    Callback(*mut c_void),
+    Callback(Callback<'a>),
 }
 
-/// Appends the replacement for `matched` to `out`. `false` after an error.
-/// # Safety
-/// `matched` holds its last match, in a text or buffer that is still the same, and its live
-/// program. A callback is a live value.
-pub unsafe fn append_replacement(
+/// Appends the replacement for `matched`, which holds its last match, to `out`. `false` after an
+/// error, and for a match that was not in this text.
+pub fn append_replacement(
     matched: Matched<'_>,
     replacement: Replacement<'_>,
     options: SubOptions,
@@ -361,13 +382,22 @@ pub unsafe fn append_replacement(
     };
     let quoted = match matched {
         Matched::Text(found, text) => {
+            let length = text.count_bytes();
+            let inside = |n| {
+                found
+                    .range(n)
+                    .is_none_or(|(from, to)| from <= length && to <= length)
+            };
+            if !(0..10).all(inside) {
+                return false;
+            }
             super::rex_set(super::Rex {
                 single: found,
                 maxline: 0,
                 linebreak: true,
                 ..state
             });
-            Quoted::Text(found, text)
+            Quoted::Text(TextMatch { found, text })
         }
         Matched::Lines {
             found,
@@ -405,10 +435,14 @@ pub unsafe fn append_replacement(
                 super::siemsg_str("E43: Damaged match string");
             }
         }
-        Replacement::Callback(value) => append_evaluated(
-            // SAFETY: The caller passes a live callback; the match is in the engine state.
-            || unsafe {
-                crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(value, super::rex_get().single)
+        Replacement::Callback(Callback(value, _)) => append_evaluated(
+            || {
+                let found = match &quoted {
+                    Quoted::Text(found) => ptr::from_ref(found).cast(),
+                    Quoted::Lines(_) => return ptr::null_mut(),
+                };
+                // SAFETY: the callback is live, and `found` is a `TextMatch`.
+                unsafe { crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(value, found) }
             },
             options.escape,
             out,

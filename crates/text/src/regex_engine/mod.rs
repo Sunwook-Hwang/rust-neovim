@@ -18,7 +18,7 @@ use reovim_base::globals_retired::{
 };
 mod bt;
 mod compiled;
-pub use compiled::{CompiledRegex, SharedRegex};
+pub use compiled::SharedRegex;
 mod nfa;
 pub(crate) mod program;
 mod substitute;
@@ -37,7 +37,9 @@ use reovim_base::{
     libc_ext::{malloc, strchr, strnlen},
     text::stored_text,
     text_scan::LiteralScan,
-    text_unicode, unicode, utf8,
+    text_unicode,
+    typed_refs::{LiveBuffer, LiveWindow},
+    unicode, utf8,
 };
 use std::{borrow::Cow, ffi::CString, rc::Rc};
 
@@ -51,7 +53,7 @@ pub fn dump_regcomp_stats_if_requested() {
         let _ = std::fs::write(path, count.to_string());
     }
 }
-pub use substitute::{Matched, Replacement, SubOptions, append_replacement};
+pub use substitute::{Callback, Matched, Replacement, SubOptions, TextMatch, append_replacement};
 
 pub(crate) use crate::upcalls::reovim_upcall_l2s_ml_get_buf as get_line;
 pub(crate) use crate::upcalls::reovim_upcall_l3_mb_islower as is_lower;
@@ -333,18 +335,62 @@ pub struct ParseState {
     pub prev_start: i32,
     pub groups: i32,
 }
+pub use crate::regex_types::Match;
 use crate::regex_types::group_len;
-pub use crate::regex_types::{Match, Prog};
 pub use program::Program;
 use program::{BtProgram, Code, Compiled, NfaProgram};
-#[repr(C)]
+/// A pattern and the last match of it in the lines of a buffer.
 pub struct MultiMatch {
-    pub prog: *mut Prog,
+    pub prog: Option<Program>,
     pub start: [Pos; 10],
     pub end: [Pos; 10],
     pub col: i32,
     pub ic: i32,
     pub maxcol: i32,
+}
+
+impl MultiMatch {
+    pub const fn new(prog: Option<Program>, ic: i32) -> Self {
+        Self {
+            prog,
+            start: [Pos { line: 0, col: 0 }; 10],
+            end: [Pos { line: 0, col: 0 }; 10],
+            col: 0,
+            ic,
+            maxcol: 0,
+        }
+    }
+
+    /// Whether there is a pattern, and it can match across lines.
+    #[inline]
+    pub fn is_multiline(&self) -> bool {
+        self.prog.as_ref().is_some_and(Program::is_multiline)
+    }
+
+    /// Vim's `vim_regexec_multi()`: looks for the pattern in the text that starts at `place`. The
+    /// lines of the result are relative to it. Matching ends when the clock passes `deadline`.
+    #[inline]
+    pub fn find(&mut self, place: Place<'_>, deadline: Option<u64>) -> Found {
+        vim_regexec_multi(self, place, deadline)
+    }
+}
+
+/// Where a search in a buffer starts.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    /// The window whose cursor and Visual area the pattern can ask for.
+    pub win: Option<LiveWindow<'a>>,
+    pub buf: LiveBuffer<'a>,
+    pub line: i32,
+    pub col: i32,
+}
+
+/// What a search in a buffer gave.
+#[derive(Clone, Copy, Default)]
+pub struct Found {
+    /// The number of lines the match touches, 0 without a match.
+    pub lines: i32,
+    pub timed_out: bool,
 }
 /// The `\z(...\)` groups a syntax start pattern captured, shared by the syntax
 /// states that matched it and read back by `\z1`..`\z9` in its end pattern.
@@ -3092,7 +3138,7 @@ kernel!(cstrchr,(s:*const u8,c:i32)->*mut u8, {
     })
     .map_or(ptr::null_mut(), |idx| s.add(idx).cast_mut())
 });
-kernel!(init_regexec_string,(program:&Compiled,m:*mut Match,linebreak:bool)->(), {
+safe_kernel!(init_regexec_string,(program:&Compiled,m:&mut Match,linebreak:bool)->(), {
     let r = rex();
     (*r).single = m;
     (*r).multi = ptr::null_mut();
@@ -3100,24 +3146,24 @@ kernel!(init_regexec_string,(program:&Compiled,m:*mut Match,linebreak:bool)->(),
     (*r).linebreak = linebreak;
     (*r).buf = reovim_base::live_state::current_buffer_ptr();
     (*r).win = ptr::null_mut();
-    (*r).ic = (*m).ic;
+    (*r).ic = m.ic;
     (*r).icombine = false;
     (*r).nobreak = program.re_flags & 16 != 0;
     (*r).maxcol = 0;
 });
-kernel!(init_regexec_multi,(program:&Compiled,m:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,n:i32)->(), {
+safe_kernel!(init_regexec_multi,(program:&Compiled,m:&mut MultiMatch,place:Place<'_>)->(), {
     let r = rex();
     (*r).single = ptr::null_mut();
     (*r).multi = m;
-    (*r).buf = buf;
-    (*r).win = win;
-    (*r).first = n;
-    (*r).maxline = *buf.cast::<u8>().add(buffer_line_count()).cast::<i32>() - n;
+    (*r).buf = place.buf.as_ptr();
+    (*r).win = place.win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    (*r).first = place.line;
+    (*r).maxline = place.buf.line_count().wrapping_sub(place.line);
     (*r).linebreak = false;
-    (*r).ic = (*m).ic != 0;
+    (*r).ic = m.ic != 0;
     (*r).icombine = false;
     (*r).nobreak = program.re_flags & 16 != 0;
-    (*r).maxcol = (*m).maxcol;
+    (*r).maxcol = m.maxcol;
 });
 pub(crate) fn regcomp_start_bytes(s: &[u8], flags: i32) {
     initchr(s);
@@ -5349,7 +5395,7 @@ fn parse_regex_engine_directive(expr: &[u8]) -> RegexEngineDirective {
     }
 }
 
-fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
+fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
@@ -5372,28 +5418,19 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
                     (*rex()).backref = nfa.backref;
                 }
             };
-        let mut expr = expr_arg;
+        let mut expr = pattern.as_ptr().cast::<u8>();
+        let pat_bytes = pattern.to_bytes();
         let options = compile_options_key();
         let extmatch = extmatch_flags_get();
-        let can_cache = !expr_arg.is_null() && extmatch == 0 && verbose_level() == 0;
-        let mut pat_bytes: &[u8] = &[];
+        let can_cache = extmatch == 0 && verbose_level() == 0;
         if can_cache {
-            let pat_len = garray::string_len(expr_arg);
-            pat_bytes = core::slice::from_raw_parts(expr_arg, pat_len);
             if let Some((cached_prog, had_eol)) = cache::lookup(pat_bytes, flags, options) {
                 sync_warm_hit(cached_prog.compiled(), flags, options, had_eol);
-                return cached_prog.into_handle();
+                return Some(cached_prog);
             }
         }
         compiler_engine_set(options.engine);
-        let expr_bytes = if can_cache {
-            pat_bytes
-        } else if expr.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(expr, garray::string_len(expr))
-        };
-        match parse_regex_engine_directive(expr_bytes) {
+        match parse_regex_engine_directive(pat_bytes) {
             RegexEngineDirective::None => {}
             RegexEngineDirective::Select { engine, advance } => {
                 compiler_engine_set(engine);
@@ -5420,12 +5457,10 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
             && reovim_base::editor_globals::called_emsg() == errors
         {
             compiler_engine_set(1);
-            report_re_switch((!expr.is_null()).then(|| core::ffi::CStr::from_ptr(expr.cast())));
+            report_re_switch(Some(CStr::from_ptr(expr.cast())));
             code = bt::bt_regcomp(expr.cast_mut(), flags);
         }
-        let Some((prog_flags, code)) = code else {
-            return ptr::null_mut();
-        };
+        let (prog_flags, code) = code?;
         let prog = Program::new(Compiled {
             flags: prog_flags,
             engine_number: compiler_engine_get(),
@@ -5436,7 +5471,7 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         if can_cache && re_has_z_get() == 0 && !regex_program_embeds_state() {
             cache::insert(pat_bytes, flags, options, prog.clone(), had_eol_get());
         }
-        prog.into_handle()
+        Some(prog)
     }
 }
 /// The pattern to compile again for the old engine when an execution of `prog` gave `result`:
@@ -5447,150 +5482,110 @@ fn pattern_to_retry(prog: &Compiled, result: i32) -> Option<&CString> {
         _ => None,
     }
 }
-fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool {
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        let Some(prog) = (*m).prog.cast::<Compiled>().as_ref() else {
-            return false;
-        };
-        if prog.in_use.replace(true) {
-            recursive_error();
-            return false;
-        }
-        let _rex_guard = RexGuard::enter();
-        let r = rex();
-        (*r).startp = ptr::null_mut();
-        (*r).endp = ptr::null_mut();
-        (*r).startpos = ptr::null_mut();
-        (*r).endpos = ptr::null_mut();
-        let mut result = execute_string(prog, m, line, col, nl);
-        prog.in_use.set(false);
-        if let Some(pattern) = pattern_to_retry(prog, result) {
-            let option = reovim_base::option_values::REGEXPENGINE.get();
-            let flags = prog.re_flags;
-            let pattern = pattern.clone();
-            reovim_base::option_values::REGEXPENGINE.set(1);
-            let previous = core::mem::replace(&mut (*m).prog, ptr::null_mut());
-            report_re_switch(Some(&pattern));
-            (*m).prog = vim_regcomp(pattern.as_ptr().cast(), flags);
-            // Not before: owners see by the address that the program was replaced.
-            boundaries::reovim_regex_free_program(previous);
-            if let Some(prog) = (*m).prog.cast::<Compiled>().as_ref() {
-                prog.in_use.set(true);
-                result = execute_string(prog, m, line, col, nl);
-                prog.in_use.set(false);
-            }
-            reovim_base::option_values::REGEXPENGINE.set(option);
-        }
-        result > 0
+/// # Safety
+/// `line` is NUL-terminated and `col` is in it.
+unsafe fn vim_regexec_string(m: &mut Match, line: *const u8, col: i32, nl: bool) -> bool {
+    // The program is not in `m` during the match, which the engine writes to.
+    let Some(prog) = m.prog.take() else {
+        return false;
+    };
+    let compiled = prog.compiled();
+    if compiled.in_use.replace(true) {
+        m.prog = Some(prog);
+        recursive_error();
+        return false;
     }
+    let _rex_guard = RexGuard::enter();
+    m.text = line.addr();
+    let mut result = execute_string(compiled, m, line, col, nl);
+    compiled.in_use.set(false);
+    let Some(pattern) = pattern_to_retry(compiled, result) else {
+        m.prog = Some(prog);
+        return result > 0;
+    };
+    let option = reovim_base::option_values::REGEXPENGINE.get();
+    reovim_base::option_values::REGEXPENGINE.set(1);
+    report_re_switch(Some(pattern));
+    m.prog = vim_regcomp(pattern, compiled.re_flags);
+    if let Some(prog) = m.prog.take() {
+        prog.compiled().in_use.set(true);
+        result = execute_string(prog.compiled(), m, line, col, nl);
+        prog.compiled().in_use.set(false);
+        m.prog = Some(prog);
+    }
+    reovim_base::option_values::REGEXPENGINE.set(option);
+    result > 0
 }
 #[inline]
-fn execute_string(prog: &Compiled, m: *mut Match, line: *const u8, col: i32, nl: bool) -> i32 {
-    // SAFETY: Caller passes a valid match with its program and a NUL-terminated text.
-    unsafe {
-        init_regexec_string(prog, m, nl);
-        execute(prog, line.cast_mut(), col, ptr::null_mut(), ptr::null_mut())
-    }
+fn execute_string(prog: &Compiled, m: &mut Match, line: *const u8, col: i32, nl: bool) -> i32 {
+    init_regexec_string(prog, m, nl);
+    execute(prog, line.cast_mut(), col, None).lines
 }
 /// Runs the engine of `prog` on the match that `rex()` is set up for.
 #[inline]
-fn execute(prog: &Compiled, input: *mut u8, col: i32, time: *mut u64, timeout: *mut i32) -> i32 {
-    match &prog.code {
+fn execute(prog: &Compiled, input: *mut u8, col: i32, deadline: Option<u64>) -> Found {
+    let mut deadline = deadline;
+    let mut timed_out = 0;
+    let time = deadline.as_mut().map_or(ptr::null_mut(), ptr::from_mut);
+    let lines = match &prog.code {
         // SAFETY: `rex()` holds the match, and `input` is its text or null for a buffer.
-        Code::Nfa(nfa) => unsafe { nfa_regexec_both(prog, nfa, input, col, time, timeout) },
-        Code::Bt(bt) => bt::bt_regexec_both(prog, bt, input, col, time, timeout),
+        Code::Nfa(nfa) => unsafe {
+            nfa_regexec_both(prog, nfa, input, col, time, &raw mut timed_out)
+        },
+        Code::Bt(bt) => bt::bt_regexec_both(prog, bt, input, col, time, &raw mut timed_out),
+    };
+    Found {
+        lines,
+        timed_out: timed_out != 0,
     }
 }
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn execute_multi(
     prog: &Compiled,
-    m: *mut MultiMatch,
-    win: *mut c_void,
-    buf: *mut c_void,
-    line_number: i32,
-    col: i32,
-    time: *mut u64,
-    timeout: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes a valid multi-match struct with its program.
-    unsafe {
-        init_regexec_multi(prog, m, win, buf, line_number);
-        execute(prog, ptr::null_mut(), col, time, timeout)
+    m: &mut MultiMatch,
+    place: Place<'_>,
+    deadline: Option<u64>,
+) -> Found {
+    init_regexec_multi(prog, m, place);
+    if place.col > 0 && place.col > line_len(0) {
+        return Found::default();
     }
+    execute(prog, ptr::null_mut(), place.col.max(0), deadline)
 }
-#[allow(clippy::too_many_arguments)]
-fn vim_regexec_multi(
-    m: *mut MultiMatch,
-    win: *mut c_void,
-    buf: *mut c_void,
-    line: i32,
-    col: i32,
-    time: *mut u64,
-    timeout: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes a valid multi-match struct with its program.
-    unsafe {
-        let Some(prog) = (*m).prog.cast::<Compiled>().as_ref() else {
-            return 0;
-        };
-        if prog.in_use.replace(true) {
-            recursive_error();
-            return 0;
-        }
-        let _rex_guard = RexGuard::enter();
-        let mut result = execute_multi(prog, m, win, buf, line, col, time, timeout);
-        prog.in_use.set(false);
-        if let Some(pattern) = pattern_to_retry(prog, result) {
-            let option = reovim_base::option_values::REGEXPENGINE.get();
-            let previous = (*m).prog;
-            let pattern = pattern.clone();
-            reovim_base::option_values::REGEXPENGINE.set(1);
-            report_re_switch(Some(&pattern));
-            extmatch_flags_set(3);
-            let retry = vim_regcomp(pattern.as_ptr().cast(), prog.re_flags);
-            extmatch_flags_set(0);
-            if let Some(prog) = retry.cast::<Compiled>().as_ref() {
-                (*m).prog = retry;
-                boundaries::reovim_regex_free_program(previous);
-                prog.in_use.set(true);
-                result = execute_multi(prog, m, win, buf, line, col, time, timeout);
-                prog.in_use.set(false);
-            }
-            reovim_base::option_values::REGEXPENGINE.set(option);
-        }
-        result.max(0)
+fn vim_regexec_multi(m: &mut MultiMatch, place: Place<'_>, deadline: Option<u64>) -> Found {
+    let Some(prog) = m.prog.take() else {
+        return Found::default();
+    };
+    let compiled = prog.compiled();
+    if compiled.in_use.replace(true) {
+        m.prog = Some(prog);
+        recursive_error();
+        return Found::default();
     }
-}
-/// # Safety
-/// Compiler expression and shared host state follow the pinned editor contract.
-pub unsafe extern "C" fn reovim_vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog {
-    vim_regcomp(expr, flags)
-}
-/// # Safety
-/// Match, terminated input and host state follow the pinned editor contract.
-pub unsafe extern "C" fn reovim_vim_regexec_string(
-    m: *mut Match,
-    line: *const u8,
-    col: i32,
-    nl: bool,
-) -> bool {
-    vim_regexec_string(m, line, col, nl)
-}
-/// # Safety
-/// Match, buffer, window and optional timeout state follow the pinned editor contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_vim_regexec_multi(
-    m: *mut MultiMatch,
-    win: *mut c_void,
-    buf: *mut c_void,
-    line: i32,
-    col: i32,
-    time: *mut u64,
-    timeout: *mut i32,
-) -> i32 {
-    vim_regexec_multi(m, win, buf, line, col, time, timeout)
+    let _rex_guard = RexGuard::enter();
+    let mut result = execute_multi(compiled, m, place, deadline);
+    compiled.in_use.set(false);
+    if let Some(pattern) = pattern_to_retry(compiled, result.lines) {
+        let option = reovim_base::option_values::REGEXPENGINE.get();
+        reovim_base::option_values::REGEXPENGINE.set(1);
+        report_re_switch(Some(pattern));
+        extmatch_flags_set(3);
+        let retry = vim_regcomp(pattern, compiled.re_flags);
+        extmatch_flags_set(0);
+        if let Some(retry) = retry {
+            retry.compiled().in_use.set(true);
+            result = execute_multi(retry.compiled(), m, place, deadline);
+            retry.compiled().in_use.set(false);
+            m.prog = Some(retry);
+        } else {
+            m.prog = Some(prog);
+        }
+        reovim_base::option_values::REGEXPENGINE.set(option);
+    } else {
+        m.prog = Some(prog);
+    }
+    result.lines = result.lines.max(0);
+    result
 }
 fn submatch_line(n: i32) -> *mut u8 {
     getline_ptr(n, true)
@@ -6112,12 +6107,6 @@ pub(crate) fn escape_backslash_bytes(src: &[u8], arabic: bool) -> Vec<u8> {
 }
 
 /// # Safety
-/// Retains Neovim's C `re_multiline` entry point contract.
-pub unsafe extern "C" fn entry_re_multiline(prog: *const Prog) -> i32 {
-    // SAFETY: caller supplies a valid compiled regex `Prog` pointer.
-    unsafe { boundaries::reovim_regex_multiline(prog) }
-}
-/// # Safety
 /// Retains Neovim's C `skip_regexp` entry point contract.
 pub unsafe extern "C" fn entry_skip_regexp(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
     // SAFETY: caller supplies a NUL-terminated `startp` string.
@@ -6129,34 +6118,9 @@ pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magi
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { skip_regexp_err(startp, delim, magic) }
 }
-/// # Safety
-/// Retains Neovim's C `vim_regfree` entry point contract.
-pub unsafe extern "C" fn entry_vim_regfree(prog: *mut Prog) {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { boundaries::reovim_regex_free_program(prog) }
-}
 pub extern "C" fn entry_free_regexp_stuff() {
     boundaries::reovim_regex_free_scratch();
 }
-/// # Safety
-/// Retains Neovim's C `vim_regexec_prog` entry point contract.
-pub unsafe extern "C" fn entry_vim_regexec_prog(
-    prog: *mut *mut Prog,
-    ignore_case: bool,
-    line: *const u8,
-    col: i32,
-) -> bool {
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { boundaries::reovim_regex_exec_program(prog, ignore_case, line, col) }
-}
-/// # Safety
-/// Retains Neovim's C `vim_regexec` entry point contract.
-pub unsafe extern "C" fn entry_vim_regexec(rmp: *mut Match, line: *const u8, col: i32) -> bool {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { boundaries::reovim_regex_exec(rmp, line, col) }
-}
-
 /// SIMD-accelerated per-line pre-filter extracted from a compiled `NfaProgram`.
 ///
 /// When `SearchFastFilter::from_multi_match` returns `Some`, a buffer line slice `&line[col..len]`
@@ -6164,7 +6128,7 @@ pub unsafe extern "C" fn entry_vim_regexec(rmp: *mut Match, line: *const u8, col
 /// to `reovim_vim_regexec_multi`, preserving every Vim match semantic bit-for-bit.
 #[derive(Clone)]
 pub struct SearchFastFilter {
-    prog: *mut Prog,
+    prog: Program,
     first: u8,
     tail: Box<[u8]>,
     ic: bool,
@@ -6180,7 +6144,7 @@ impl SearchFastFilter {
     #[inline]
     #[allow(clippy::too_many_arguments)]
     fn from_nfa_fields(
-        prog: *mut Prog,
+        prog: Program,
         anchored: i32,
         first: i32,
         flags: u32,
@@ -6274,42 +6238,33 @@ impl SearchFastFilter {
         (out, len as u8)
     }
 
-    /// Extract a fast pre-filter from `matched` if `matched.prog` is a compatible `NfaProgram`.
-    ///
-    /// # Safety
-    /// `h` and `matched` must be valid for the current regex execution, and `matched.prog`
-    /// must remain alive while the returned filter is used.
-    #[inline]
-    pub unsafe fn from_multi_match(matched: &MultiMatch) -> Option<Self> {
-        // SAFETY: caller guarantees `h` and `matched` are valid and `matched.prog` is live.
-        unsafe {
-            let prog = matched.prog;
-            let compiled = prog.cast::<Compiled>().as_ref()?;
-            let Code::Nfa(nfa) = &compiled.code else {
-                return None;
-            };
-            let text = nfa
-                .text
-                .as_deref()
-                .map_or(&[][..], core::ffi::CStr::to_bytes);
-            let (must_lit, must_lit_len) = Self::extract_nfa_prefix_literal(nfa.start.as_ref());
-            Self::from_nfa_fields(
-                prog,
-                i32::from(nfa.anchored),
-                nfa.first,
-                compiled.flags,
-                matched.ic != 0,
-                text,
-                !text.is_empty() && text.is_ascii(),
-                must_lit,
-                must_lit_len,
-            )
-        }
+    pub fn from_multi_match(matched: &MultiMatch) -> Option<Self> {
+        let prog = matched.prog.as_ref()?;
+        let compiled = prog.compiled();
+        let Code::Nfa(nfa) = &compiled.code else {
+            return None;
+        };
+        let text = nfa.text.as_deref().map_or(&[][..], CStr::to_bytes);
+        // SAFETY: the start state is null or one of the states of the program.
+        let (must_lit, must_lit_len) =
+            Self::extract_nfa_prefix_literal(unsafe { nfa.start.as_ref() });
+        Self::from_nfa_fields(
+            prog.clone(),
+            i32::from(nfa.anchored),
+            nfa.first,
+            compiled.flags,
+            matched.ic != 0,
+            text,
+            !text.is_empty() && text.is_ascii(),
+            must_lit,
+            must_lit_len,
+        )
     }
 
+    /// Whether the filter was made for the program that `matched` has now.
     #[inline(always)]
-    pub fn matches_prog(&self, prog: *mut Prog) -> bool {
-        self.prog == prog
+    pub fn is_for(&self, matched: &MultiMatch) -> bool {
+        matched.prog.as_ref().is_some_and(|prog| self.prog.is(prog))
     }
 
     /// Returns `(needle, ignore_case)` guaranteed by the compiled `NfaProgram` to appear on any
@@ -6435,7 +6390,7 @@ mod rs071_simd_ic_tests {
     fn search_fast_filter_ic_and_exact() {
         let tail = b"oobar";
         let f = SearchFastFilter::from_nfa_fields(
-            ptr::null_mut(),
+            crate::regex_cache::tests::program(),
             0,
             i32::from(b'f'),
             0,
@@ -6455,7 +6410,7 @@ mod rs071_simd_ic_tests {
         let mut lit = [0u8; 64];
         lit[..8].copy_from_slice(b"_foo_bar");
         let f_nonalpha = SearchFastFilter::from_nfa_fields(
-            ptr::null_mut(),
+            crate::regex_cache::tests::program(),
             0,
             i32::from(b'_'),
             0,

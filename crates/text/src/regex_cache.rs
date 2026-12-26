@@ -218,12 +218,12 @@ pub fn drain_unreferenced() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::regex_engine::program::{BtProgram, Code, Compiled};
     use core::cell::Cell;
 
-    fn program() -> Program {
+    pub(crate) fn program() -> Program {
         Program::new(Compiled {
             flags: 0,
             engine_number: 0,

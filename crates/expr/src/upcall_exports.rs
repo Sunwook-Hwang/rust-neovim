@@ -405,19 +405,19 @@ pub extern "C-unwind" fn reovim_upcall_l3_regex_is_file(c: i32) -> bool {
 }
 
 /// # Safety
-/// Evaluates a substitute funcref/partial `expr` with submatches from `single_match`, returning an
+/// Evaluates a substitute funcref/partial `expr` with the groups of `found`, a `TextMatch`, returning an
 /// owned NUL-terminated string (or null).
 #[unsafe(export_name = "reovim_upcall_l3_regex_sub_eval_expr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
     expr: *mut c_void,
-    single_match: *mut reovim_text::regex_types::Match,
+    found: *const c_void,
 ) -> *mut u8 {
     use crate::value::{List, TypedPayload, Value};
     thread_local! {
-        static ACTIVE_SINGLE_MATCH: core::cell::Cell<*mut reovim_text::regex_types::Match> =
-            const { core::cell::Cell::new(core::ptr::null_mut()) };
+        static ACTIVE_SINGLE_MATCH: core::cell::Cell<*const c_void> =
+            const { core::cell::Cell::new(core::ptr::null()) };
     }
-    struct ActiveMatchGuard(*mut reovim_text::regex_types::Match);
+    struct ActiveMatchGuard(*const c_void);
     impl Drop for ActiveMatchGuard {
         fn drop(&mut self) {
             ACTIVE_SINGLE_MATCH.set(self.0);
@@ -438,22 +438,22 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
                 return skip;
             }
             let list = (*argv.offset(skip as isize)).list_ptr();
-            let m = ACTIVE_SINGLE_MATCH.get();
+            let found = &*ACTIVE_SINGLE_MATCH
+                .get()
+                .cast::<crate::regex::TextMatch<'_>>();
             for i in 0..10 {
-                let text_len = |s: *const u8| core::ffi::CStr::from_ptr(s.cast()).count_bytes();
-                let s = match (*m).group_len(i, text_len) {
-                    Some(len) => crate::allocation::xmemdupz((*m).start[i].cast(), len),
-                    None => core::ptr::null_mut(),
-                };
+                let s = found.group(i).map_or(core::ptr::null_mut(), |text| {
+                    crate::allocation::xmemdupz(text.as_ptr().cast(), text.len())
+                });
                 (*list).append_owned(Value::new(TypedPayload::Text(s)));
             }
             skip + 1
         }
     }
 
-    // SAFETY: caller guarantees `expr` is a valid `*mut Value` and `single_match` is a live `Match`.
+    // SAFETY: caller guarantees `expr` is a valid `*mut Value` and `found` is a live `TextMatch`.
     unsafe {
-        let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(single_match));
+        let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(found));
         let expr = expr.cast::<Value>();
         let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
         matched.lock = 2;
