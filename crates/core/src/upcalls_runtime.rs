@@ -55,16 +55,16 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
     pub safe fn reovim_upcall_rt_search_path_validate();
     pub safe fn reovim_upcall_rt_rtp_generation() -> u64;
-    pub fn reovim_upcall_rt_runtime_inspect(arena: Option<&mut Arena>) -> Array;
-    pub fn reovim_upcall_rt_runtime_get_named(
+    pub safe fn reovim_upcall_rt_runtime_inspect(arena: Option<&mut Arena>) -> Array;
+    pub safe fn reovim_upcall_rt_runtime_get_named(
         lua: bool,
-        patterns: Array,
+        patterns: &Array,
         all: bool,
         arena: Option<&mut Arena>,
     ) -> Array;
-    pub fn reovim_upcall_rt_runtime_get_named_thread(
+    pub safe fn reovim_upcall_rt_runtime_get_named_thread(
         lua: bool,
-        patterns: Array,
+        patterns: &Array,
         all: bool,
     ) -> Array;
     pub fn reovim_upcall_rt_did_set_runtimepackpath(args: *mut c_void) -> *const u8;
@@ -147,8 +147,8 @@ mod test_stubs {
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
         reovim_upcall_rt_runtime_inspect(Option<&mut Arena>) -> Array;
-        reovim_upcall_rt_runtime_get_named(bool, Array, bool, Option<&mut Arena>) -> Array;
-        reovim_upcall_rt_runtime_get_named_thread(bool, Array, bool) -> Array;
+        reovim_upcall_rt_runtime_get_named(bool, &Array, bool, Option<&mut Arena>) -> Array;
+        reovim_upcall_rt_runtime_get_named_thread(bool, &Array, bool) -> Array;
         reovim_upcall_rt_did_set_runtimepackpath(*mut c_void) -> *const u8;
         reovim_upcall_rt_find_script_by_name(*const u8) -> i32;
     }

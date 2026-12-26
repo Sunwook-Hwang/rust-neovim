@@ -5,7 +5,6 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{ColorName, Group};
-use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict;
 use crate::{
     decoration::ApiString, startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
@@ -3464,8 +3463,7 @@ pub(super) mod host_fns {
         a0: Option<&mut crate::allocation::Arena>,
         a1: usize,
     ) -> crate::decoration::ApiDict {
-        // SAFETY: allocates `a1` empty pairs in the borrowed arena.
-        unsafe { reovim_api_direct_arena_dict(a0, a1) }
+        crate::script::api_build::arena_dict_of(a0, a1, &[])
     }
     #[inline(always)]
     pub(crate) fn background_index() -> i32 {

@@ -318,8 +318,8 @@ fn run_lua<R>(
         } else {
             take(Err(CStr::from_ptr(error.message.cast())))
         };
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(result);
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
+        crate::script::api_own::free_value(result);
+        crate::script::api_own::clear_error(&mut error);
         taken
     }
 }

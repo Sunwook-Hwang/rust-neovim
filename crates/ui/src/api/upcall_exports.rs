@@ -17,6 +17,7 @@ use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
+use reovim_state::typed_refs::LiveBuffer;
 macro_rules! upcall_export {
     ($name:ident, safe, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
@@ -42,12 +43,12 @@ macro_rules! upcall_export {
         }
     };
 }
-upcall_export!(reovim_upcall_l6a_reovim_api_buffer_collect_native, (b: *mut c_void, n: usize, start: i32, idx: i32, replace: bool, a: *mut Array, state: *mut c_void, arena: *mut Arena), super::buffer::collect(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b), n, start, idx, replace, a.as_mut(), state, arena));
+upcall_export!(reovim_upcall_l6a_reovim_api_buffer_collect_native, safe, (b: LiveBuffer<'_>, n: usize, start: i32, arena: Option<&mut Arena>) -> Array, super::buffer::collect(b, n, start, arena));
 upcall_export!(reovim_upcall_l6a_call_script_ref, (engine: ScriptEngine, id: i32, count: i32, args: *mut Value, result: *mut Value), super::converter::call_script_ref(engine, id, if count > 0 && !args.is_null() { core::slice::from_raw_parts_mut(args, count as usize) } else { &mut [] }, result.as_mut()));
 upcall_export!(reovim_upcall_l6a_entry_object_to_vim, (o: Object, tv: *mut Value, _err: *mut Error), { let mut o = o; super::converter::object_to_vim(&mut o, &mut *tv, false) });
 upcall_export!(reovim_upcall_l6a_reovim_api_object_to_vim_native, (o: Object, tv: *mut Value, _err: *mut Error), { let mut o = o; super::converter::object_to_vim(&mut o, &mut *tv, false) });
 upcall_export!(reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native, (o: *mut Object, tv: *mut Value, take: bool, _err: *mut Error), super::converter::object_to_vim(&mut *o, &mut *tv, take));
-upcall_export!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object, super::converter::vim_to_object(&mut *tv, arena.as_mut(), reuse));
+upcall_export!(reovim_upcall_l6a_reovim_api_vim_to_object_native, safe, (tv: &mut Value, arena: Option<&mut Arena>, reuse: bool) -> Object, super::converter::vim_to_object(tv, arena, reuse));
 upcall_export!(reovim_upcall_l6a_reovim_api_dispatch_native, (name: *const u8, n: usize, err: *mut Error) -> Handler, super::dispatch::reovim_api_dispatch_native(name, n, err));
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
 upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));
@@ -59,30 +60,11 @@ upcall_export!(reovim_upcall_l6a_handle_nvim_paste, safe, () -> Option<Dispatch>
 upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, safe, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));
 upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::dispatch_retired::KeyDict_highlight_cterm>(), values, &mut *err));
-upcall_export!(reovim_upcall_l6a_api_clear_error, safe, (err: &mut Error), super::helpers::api_clear_error(err));
-upcall_export!(reovim_upcall_l6a_api_free_object, (o: Object), super::helpers::api_free_object(o));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());
-upcall_export!(reovim_upcall_l6a_entry_cstr_as_string, (p: *const u8) -> String, super::helpers::entry_cstr_as_string(p));
 upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
-upcall_export!(reovim_upcall_l6a_reovim_api_api_clear_error_native, safe, (err: &mut Error), super::helpers::reovim_api_api_clear_error_native(err));
-upcall_export!(reovim_upcall_l6a_reovim_api_api_free_dict_native, (d: Dict), super::helpers::reovim_api_api_free_dict_native(d));
-upcall_export!(reovim_upcall_l6a_reovim_api_api_free_object_native, (o: Object), super::helpers::reovim_api_api_free_object_native(o));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());
-upcall_export!(reovim_upcall_l6a_reovim_api_copy_array_native, safe, (a: Array, arena: Option<&mut Arena>) -> Array, super::helpers::reovim_api_copy_array_native(a, arena));
-upcall_export!(reovim_upcall_l6a_reovim_api_copy_object_native, safe, (o: Object, arena: Option<&mut Arena>) -> Object, super::helpers::reovim_api_copy_object_native(o, arena));
-upcall_export!(reovim_upcall_l6a_reovim_api_cstr_as_string, (p: *const u8) -> String, super::helpers::reovim_api_cstr_as_string(p));
-upcall_export!(reovim_upcall_l6a_reovim_api_string_to_array_native, safe, (s: String, crlf: bool, arena: Option<&mut Arena>) -> Array, super::helpers::reovim_api_string_to_array_native(s, crlf, arena));
-upcall_export!(reovim_upcall_l6a_entry_copy_object, safe, (o: Object, arena: Option<&mut Arena>) -> Object, super::helpers::entry_copy_object(o, arena));
-upcall_export!(reovim_upcall_l6a_arena_string, safe, (arena: Option<&mut Arena>, s: String) -> String, super::helpers::arena_string(arena, s));
-upcall_export!(reovim_upcall_l6a_reovim_api_arena_dict, safe, (arena: Option<&mut Arena>, n: usize) -> Dict, super::helpers::reovim_api_arena_dict(arena, n));
 upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(id, e));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_clear_error, safe, (value: &mut Error), super::incoming::reovim_api_direct_api_clear_error(value));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (value: Array), super::incoming::reovim_api_direct_api_free_array(value));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_object, (value: Object), super::incoming::reovim_api_direct_api_free_object(value));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_string, (value: String), super::incoming::reovim_api_direct_api_free_string(value));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, safe, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_array, safe, (arena: Option<&mut Arena>, size: usize) -> Array, super::incoming::reovim_api_direct_arena_array(arena, size));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_dict, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_direct_arena_dict(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach, (id: u64, detach: bool, error: *mut Error), super::incoming::reovim_api_direct_nvim__chan_set_detach(id, detach, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_command, (command: String, error: *mut Error), super::incoming::reovim_api_direct_nvim_command(command, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (listed: bool, scratch: bool, error: *mut Error) -> i32, super::incoming::reovim_api_direct_nvim_create_buf(listed, scratch, error));
@@ -108,7 +90,6 @@ upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline, (
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, safe, (arena: Option<&mut Arena>, text: String) -> String, super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error, (error: *mut Error, text: *const u8), super::incoming::reovim_api_indirect_reovim_option_api_error(error, text));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_option_arena_dict(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name, (error: *mut Error, name: *const u8), super::incoming::reovim_api_indirect_reovim_option_invalid_option_name(error, name));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object, (tv: *mut Value, out: *mut c_void), super::incoming::reovim_api_indirect_reovim_parser_list_object(tv, out));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object, (text: *const u8, out: *mut c_void), super::incoming::reovim_api_indirect_reovim_parser_string_object(text, out));

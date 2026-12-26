@@ -269,9 +269,7 @@ pub mod vim_hf {
 }
 
 use crate::screen::load as read;
-pub(crate) use crate::script::api_object::{
-    append, boolean, borrowed, dictionary, integer, string,
-};
+pub(crate) use crate::script::api_object::{boolean, borrowed, dictionary, integer, string};
 fn cstr_literal(s: &'static CStr) -> String {
     String {
         data: s.as_ptr().cast_mut().cast(),
@@ -286,8 +284,8 @@ fn invalid_integer(err: &mut Error, name: &'static CStr, n: i64) {
 }
 /// Non-erroring global variable lookup (zero allocations on miss).
 pub fn try_get_var(name: String, mut arena: Option<&mut Arena>) -> Option<Object> {
-    let mut err = helpers::OwnedError::new();
-    let mut variables = Scope::Global.variables(err.as_mut())?;
+    let mut err = helpers::OwnedError::default();
+    let mut variables = Scope::Global.variables(err.slot())?;
     if let Some(found) = variables.get(&name, arena.as_deref_mut()) {
         return Some(found);
     }
@@ -305,7 +303,7 @@ fn autoloaded_variables<'a>(name: &String) -> Option<Variables<'a>> {
     if !sourced || crate::ex_eval::reovim_aborting() {
         return None;
     }
-    Scope::Global.variables(helpers::OwnedError::new().as_mut())
+    Scope::Global.variables(helpers::OwnedError::default().slot())
 }
 
 fn get_var(name: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
@@ -1158,8 +1156,7 @@ pub unsafe fn for_each_runtime_path(
     helpers::try_leave(&saved, unsafe { &mut *err });
 }
 fn runtime_inspect(arena: Option<&mut Arena>) -> Array {
-    // SAFETY: the search path is read on the main thread into the borrowed arena.
-    unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
+    crate::runtime::named::reovim_runtime_inspect(arena)
 }
 fn lib_dir() -> String {
     // SAFETY: `reovim_get_lib_dir` returns a valid NUL-terminated path string.
@@ -1176,10 +1173,7 @@ fn runtime_named(
         validation(err, b"'do_source' used in fast callback");
         return helpers::empty_array();
     }
-    // SAFETY: `patterns` and `arena` are valid ABI values on the main editor thread.
-    let out = unsafe {
-        crate::runtime::named::reovim_runtime_get_named(opts.is_lua, patterns, all, arena)
-    };
+    let out = crate::runtime::named::reovim_runtime_get_named(opts.is_lua, &patterns, all, arena);
     if opts.do_source {
         for item in helpers::array_items(&out) {
             let Some(ApiValue::String(path)) = ApiValue::decode(item) else {
@@ -2882,13 +2876,13 @@ mod vim_api_safe_tests {
         };
         assert_eq!(super::strwidth(None, &mut err), 0);
         assert_eq!(err.kind, 1);
-        super::helpers::clear_error_ref(&mut err);
+        super::helpers::clear_error(&mut err);
 
         assert!(super::valid_mark_bytes(Some(b"A"), &mut err));
         assert_eq!(err.kind, -1);
 
         assert!(!super::valid_mark_bytes(None, &mut err));
         assert_eq!(err.kind, 1);
-        super::helpers::clear_error_ref(&mut err);
+        super::helpers::clear_error(&mut err);
     }
 }

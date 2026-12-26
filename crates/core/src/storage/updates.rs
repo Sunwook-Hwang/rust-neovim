@@ -7,11 +7,10 @@ use crate::script::{
 };
 pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
 use crate::{
-    allocation,
     decoration::{ApiArray, ApiData, ApiObject},
     upcalls as executor,
 };
-use core::{cell::RefCell, ffi::c_void, mem, ptr};
+use core::{cell::RefCell, ffi::c_void, ptr};
 pub use reovim_base::Vector;
 use reovim_base::{
     buffer_store::BufferNumber,
@@ -260,32 +259,12 @@ fn send_rpc_event(channel: u64, name: &core::ffi::CStr, items: &mut [ApiObject])
 }
 
 fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut ApiArena) -> ApiArray {
-    let mut data = ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
-    if n != 0 {
-        data.capacity = n;
-        let arena_ptr = arena.as_mut_ptr();
-        // SAFETY: `b` is a live `buf_T` and `arena_ptr` points to an exclusively borrowed `Arena`.
-        unsafe {
-            data.items =
-                allocation::reovim_arena_alloc(arena_ptr, n * mem::size_of::<ApiObject>(), true)
-                    .cast();
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_buffer_collect_native(
-                b.as_ptr(),
-                n,
-                line,
-                0,
-                true,
-                &mut data,
-                ptr::null_mut(),
-                arena_ptr,
-            );
-        }
-    }
-    data
+    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_buffer_collect_native(
+        b,
+        n,
+        line,
+        Some(arena.arena_mut()),
+    )
 }
 
 fn free_callback(cb: Callbacks) {

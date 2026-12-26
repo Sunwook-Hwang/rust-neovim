@@ -311,8 +311,8 @@ impl Drop for SwitchWinGuard {
 
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
-    let mut err = OwnedError::new();
-    if let Some(w) = helpers::find_window_live(id, err.as_mut()) {
+    let mut err = OwnedError::default();
+    if let Some(w) = helpers::find_window_live(id, err.slot()) {
         reovim_features::reovim_upcall_feat_fold_update(w.as_ptr(), 1, last);
     }
 }
@@ -349,8 +349,8 @@ fn get_cursor(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
 /// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
 #[cfg(not(test))]
 pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
-    let mut err = OwnedError::new();
-    let Some(w) = helpers::find_window_live(id, err.as_mut()) else {
+    let mut err = OwnedError::default();
+    let Some(w) = helpers::find_window_live(id, err.slot()) else {
         return Err(err.take_message("Invalid window id"));
     };
     let pos = w.read(win_fields::CURSOR);
@@ -444,8 +444,8 @@ fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
 pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Object> {
-    let mut err = OwnedError::new();
-    Scope::Window(id).variables(err.as_mut())?.get(&n, a)
+    let mut err = OwnedError::default();
+    Scope::Window(id).variables(err.slot())?.get(&n, a)
 }
 
 fn win_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -498,11 +498,11 @@ fn get_number(id: i32, e: &mut Error) -> i64 {
     helpers::find_window_live(id, e).map_or(0, |w| window_number_in_tab(w.raw()))
 }
 fn valid<const TAB: bool>(id: i32) -> bool {
-    let mut err = OwnedError::new();
+    let mut err = OwnedError::default();
     if TAB {
-        helpers::find_tab_live(id, err.as_mut()).is_some()
+        helpers::find_tab_live(id, err.slot()).is_some()
     } else {
-        helpers::find_window_live(id, err.as_mut()).is_some()
+        helpers::find_window_live(id, err.slot()).is_some()
     }
 }
 fn is_valid(id: i32) -> bool {
@@ -650,8 +650,8 @@ impl<'a> WinCallGuard<'a> {
 impl Drop for WinCallGuard<'_> {
     fn drop(&mut self) {
         if !self.restored {
-            let mut ignore_err = OwnedError::new();
-            self.restore(ignore_err.as_mut());
+            let mut ignore_err = OwnedError::default();
+            self.restore(ignore_err.slot());
         }
     }
 }
@@ -856,7 +856,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         return 0;
     };
     let Some(live_tp) = tref.listed_in_place() else {
-        helpers::clear_error_ref(e);
+        helpers::clear_error(e);
         error(e, b"Tabpage was closed immediately");
         return 0;
     };
@@ -872,7 +872,7 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
         }
     }
     let Some(live_tp) = live_tp.listed_in_place() else {
-        helpers::clear_error_ref(e);
+        helpers::clear_error(e);
         error(e, b"Tabpage was closed immediately");
         return 0;
     };
@@ -967,28 +967,28 @@ pub fn win_call<T>(
     win_id: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
-    let mut err = OwnedError::new();
-    let Some(w) = helpers::find_window_live(win_id, err.as_mut()) else {
-        return Err(api_error_message(err.as_mut()));
+    let mut err = OwnedError::default();
+    let Some(w) = helpers::find_window_live(win_id, err.slot()) else {
+        return Err(api_error_message(err.slot()));
     };
     let t = window::win_find_tabpage(w.raw());
 
     let mut frame = WinCallFrame::new();
     let (guard, entered) = WinCallGuard::enter(w, t, &mut frame);
     let result = if entered { Some(f()) } else { None };
-    guard.finish(err.as_mut());
+    guard.finish(err.slot());
 
     match result {
         Some(Ok(val)) => {
             if err.has_error() {
-                Err(api_error_message(err.as_mut()))
+                Err(api_error_message(err.slot()))
             } else {
                 Ok(val)
             }
         }
         Some(Err(e)) => Err(e),
         None => Err(if err.has_error() {
-            api_error_message(err.as_mut())
+            api_error_message(err.slot())
         } else {
             "nvim_win_call: failed to enter window context".to_owned()
         }),
@@ -1227,7 +1227,7 @@ mod window_api_safe_tests {
         assert_eq!(resolve_window_number(entries, win3), Some(2));
         assert_eq!(resolve_window_number(entries, win4), None);
 
-        let mut err = OwnedError::new();
+        let mut err = OwnedError::default();
         assert!(!err.has_error());
         assert_eq!(err.take_message("fallback"), "fallback");
     }

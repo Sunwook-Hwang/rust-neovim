@@ -382,7 +382,7 @@ pub(crate) mod host {
     pub(crate) use super::retired::host_retired::*;
     use super::*;
 
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object as free_object;
+    pub(crate) use crate::script::api_own::free_value;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value as dict_to_value;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer as find_buffer;
     #[inline]
@@ -2234,7 +2234,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
             };
             text = alloc_xmalloc_cstr_prefix(raw);
         }
-        host::free_object(result);
+        host::free_value(result);
         if error.kind!= -1 {host::report_lua_error(CStr::from_ptr(error.message.cast()));host::clear_error(&mut error);}
     } else {text=host::eval_string(CStr::from_bytes_until_nul(&expression_buf).unwrap_or(c""),false,false);}
     reovim_base::editor_globals::add_expr_map_lock(-1);

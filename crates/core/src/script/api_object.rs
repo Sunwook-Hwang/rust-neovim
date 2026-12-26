@@ -1,8 +1,10 @@
 //! [`Object`] <-> API `Object` (`ApiObject`) at the Lua and RPC edges.
 
-use core::{mem, ptr};
+use core::ptr;
 use std::borrow::Cow;
 
+use super::api_build::{Slots, arena_bytes};
+use super::api_value::{ApiValue, array_items, dict_pairs, string_bytes};
 use super::{Object, ScriptEngine, ScriptFn};
 use crate::allocation::{self, Arena};
 
@@ -34,6 +36,21 @@ pub struct ApiObject {
 pub struct ApiError {
     pub kind: i32,
     pub message: *mut u8,
+}
+impl From<ApiArray> for ApiObject {
+    fn from(array: ApiArray) -> Self {
+        super::api_build::array(array)
+    }
+}
+impl From<ApiDict> for ApiObject {
+    fn from(dict: ApiDict) -> Self {
+        dictionary(dict)
+    }
+}
+impl From<ApiString> for ApiObject {
+    fn from(text: ApiString) -> Self {
+        string(text)
+    }
 }
 pub use reovim_base::api_string::ApiString;
 #[repr(C)]
@@ -99,35 +116,6 @@ impl ApiArena {
         &mut self.0
     }
 
-    fn alloc<T>(&mut self, count: usize) -> *mut T {
-        if count == 0 {
-            return ptr::null_mut();
-        }
-        // SAFETY: the arena hands out aligned, uninitialised memory valid until drop.
-        unsafe {
-            allocation::reovim_arena_alloc(&mut self.0, count * mem::size_of::<T>(), true).cast()
-        }
-    }
-
-    fn alloc_init<T, S>(&mut self, src: &[S], mut build: impl FnMut(&mut Self, &S) -> T) -> *mut T {
-        let out = self.alloc::<T>(src.len());
-        for (i, item) in src.iter().enumerate() {
-            let value = build(self, item);
-            // SAFETY: `out` has `src.len()` uninitialized `T` slots.
-            unsafe { out.add(i).write(value) };
-        }
-        out
-    }
-
-    fn string(&mut self, s: &[u8]) -> ApiString {
-        // SAFETY: `&mut self.0` is a valid live `Arena` and `s` is readable for `s.len()` bytes.
-        let data = unsafe { allocation::reovim_arena_memdupz(&mut self.0, s.as_ptr(), s.len()) };
-        ApiString {
-            data,
-            size: s.len(),
-        }
-    }
-
     /// Borrowing conversion: `Fn` values keep their refs (the API object does not own
     /// them), as `nlua_pushref` and kind-7 arguments expect.
     pub fn object(&mut self, o: &Object) -> ApiObject {
@@ -160,7 +148,7 @@ impl ApiArena {
             Object::Str(s) => ApiObject {
                 kind: STRING,
                 data: ApiData {
-                    string: self.string(&encode(s)),
+                    string: arena_bytes(Some(&mut self.0), &encode(s)),
                 },
             },
             Object::Array(items) => ApiObject {
@@ -170,20 +158,14 @@ impl ApiArena {
                 },
             },
             Object::Dict(pairs) => {
-                let items = self.alloc_init(pairs, |arena, (k, v)| ApiPair {
-                    key: arena.string(&encode(k)),
-                    value: arena.object_with_strings(v, encode),
-                });
-                ApiObject {
-                    kind: DICT,
-                    data: ApiData {
-                        dict: ApiDict {
-                            size: pairs.len(),
-                            capacity: pairs.len(),
-                            items,
-                        },
-                    },
+                let mut dict = Slots::pairs(Some(&mut self.0), pairs.len());
+                for (key, value) in pairs {
+                    dict.push(ApiPair {
+                        key: arena_bytes(Some(&mut self.0), &encode(key)),
+                        value: self.object_with_strings(value, encode),
+                    });
                 }
+                dictionary(dict.into_dict())
             }
             Object::Fn(f) => script_ref_object(f.engine(), f.id()),
         }
@@ -198,12 +180,11 @@ impl ApiArena {
         items: &[Object],
         encode: fn(&str) -> Cow<'_, [u8]>,
     ) -> ApiArray {
-        let out = self.alloc_init(items, |arena, item| arena.object_with_strings(item, encode));
-        ApiArray {
-            size: items.len(),
-            capacity: items.len(),
-            items: out,
+        let mut array = Slots::objects(Some(&mut self.0), items.len());
+        for item in items {
+            array.push(self.object_with_strings(item, encode));
         }
+        array.into_array()
     }
 }
 
@@ -233,101 +214,67 @@ pub fn script_ref_object(engine: ScriptEngine, id: i32) -> ApiObject {
     }
 }
 
+/// The engine and id that the integer of a [`SCRIPT_REF`] object packs.
+pub(super) fn unpack_script_ref(packed: i64) -> Option<(ScriptEngine, i32)> {
+    let engine = match packed >> 32 {
+        0 => ScriptEngine::Lua,
+        2 => ScriptEngine::Native,
+        _ => return None,
+    };
+    Some((engine, packed as u32 as i32))
+}
+
 /// Decode a [`SCRIPT_REF`] or kind-7 object into `(engine, id)` without taking ownership.
 pub fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
-    // SAFETY: the union member read matches `kind`.
-    unsafe {
-        match o.kind {
-            LUA_REF => Some((ScriptEngine::Lua, o.data.lua_ref)),
-            SCRIPT_REF => {
-                let packed = o.data.integer;
-                let engine = match packed >> 32 {
-                    0 => ScriptEngine::Lua,
-                    2 => ScriptEngine::Native,
-                    _ => return None,
-                };
-                Some((engine, packed as u32 as i32))
-            }
-            _ => None,
-        }
+    match ApiValue::decode(o)? {
+        ApiValue::LuaRef(id) => Some((ScriptEngine::Lua, id)),
+        ApiValue::ScriptRef(parts) => parts,
+        _ => None,
     }
 }
 
 /// Copying conversion. Strings are decoded lossily; handles become integers; callables
 /// take a new reference.
-///
-/// # Safety
-/// `o` is a well-formed API object.
-pub unsafe fn from_api(o: &ApiObject) -> Object {
-    // SAFETY: the API object is valid by the caller's contract.
-    unsafe { from_api_with_strings(o, |bytes| String::from_utf8_lossy(bytes).into_owned()) }
+pub fn from_api(o: &ApiObject) -> Object {
+    from_api_with_strings(o, |bytes| String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// Like [`from_api`], with the caller's decoding for strings and dictionary keys.
-///
-/// # Safety
-/// `o` is a well-formed API object.
-pub unsafe fn from_api_with_strings(o: &ApiObject, decode: fn(&[u8]) -> String) -> Object {
-    // SAFETY: each union read matches `kind`; containers hold `size` valid items.
-    unsafe {
-        match o.kind {
-            NIL => Object::Nil,
-            BOOLEAN => Object::Bool(o.data.boolean),
-            INTEGER | BUFFER..=TABPAGE => Object::Int(o.data.integer),
-            FLOAT => Object::Float(o.data.floating),
-            STRING => Object::Str(decode(api_str(&o.data.string))),
-            ARRAY => {
-                let a = o.data.array;
-                let items = if a.size == 0 || a.items.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(a.items, a.size)
-                };
-                Object::Array(
-                    items
-                        .iter()
-                        .map(|item| from_api_with_strings(item, decode))
-                        .collect(),
-                )
-            }
-            DICT => {
-                let d = o.data.dict;
-                let pairs = if d.size == 0 || d.items.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(d.items, d.size)
-                };
-                Object::Dict(
-                    pairs
-                        .iter()
-                        .map(|pair| {
-                            (
-                                decode(api_str(&pair.key)),
-                                from_api_with_strings(&pair.value, decode),
-                            )
-                        })
-                        .collect(),
-                )
-            }
-            _ => match script_ref_parts(o) {
-                Some((engine, id)) => Object::Fn(ScriptFn {
-                    engine,
-                    id: super::copy_ref(engine, id),
-                }),
-                None => Object::Nil,
-            },
-        }
+pub fn from_api_with_strings(o: &ApiObject, decode: fn(&[u8]) -> String) -> Object {
+    let callable = |engine, id| {
+        Object::Fn(ScriptFn {
+            engine,
+            id: super::copy_ref(engine, id),
+        })
+    };
+    match ApiValue::decode(o) {
+        Some(ApiValue::Boolean(b)) => Object::Bool(b),
+        Some(
+            ApiValue::Integer(n) | ApiValue::Buffer(n) | ApiValue::Window(n) | ApiValue::Tabpage(n),
+        ) => Object::Int(n),
+        Some(ApiValue::Float(f)) => Object::Float(f),
+        Some(ApiValue::String(s)) => Object::Str(decode(string_bytes(s))),
+        Some(ApiValue::Array(a)) => Object::Array(
+            array_items(a)
+                .iter()
+                .map(|item| from_api_with_strings(item, decode))
+                .collect(),
+        ),
+        Some(ApiValue::Dict(d)) => Object::Dict(
+            dict_pairs(d)
+                .iter()
+                .map(|pair| {
+                    (
+                        decode(string_bytes(&pair.key)),
+                        from_api_with_strings(&pair.value, decode),
+                    )
+                })
+                .collect(),
+        ),
+        Some(ApiValue::LuaRef(id)) => callable(ScriptEngine::Lua, id),
+        Some(ApiValue::ScriptRef(Some((engine, id)))) => callable(engine, id),
+        Some(ApiValue::Nil | ApiValue::ScriptRef(None)) | None => Object::Nil,
     }
-}
-
-/// # Safety
-/// `s` points at `s.size` readable bytes when `s.size > 0` and `s.data` is non-null.
-unsafe fn api_str(s: &ApiString) -> &[u8] {
-    if s.size == 0 || s.data.is_null() {
-        return &[];
-    }
-    // SAFETY: an API string points at `size` readable bytes.
-    unsafe { core::slice::from_raw_parts(s.data, s.size) }
 }
 
 #[cfg(not(test))]
@@ -370,7 +317,7 @@ pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::Script
                     .to_string_lossy()
                     .into_owned()
             };
-            crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error(&mut err);
+            crate::script::api_own::clear_error(&mut err);
             return Err(ScriptError::new(message));
         }
         Ok(from_api(&result))
@@ -425,23 +372,4 @@ pub fn dictionary(d: ApiDict) -> ApiObject {
         kind: 6,
         data: ApiData { dict: d },
     }
-}
-pub unsafe fn append(a: &mut ApiArray, o: ApiObject) {
-    assert!(a.size < a.capacity);
-    // SAFETY: caller guarantees `a.items` has room for `a.capacity` slots.
-    unsafe { a.items.add(a.size).write(o) };
-    a.size += 1;
-}
-pub unsafe fn put(d: &mut ApiDict, key: &'static core::ffi::CStr, o: ApiObject) {
-    assert!(d.size < d.capacity);
-    let pair = ApiPair {
-        key: ApiString {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.count_bytes(),
-        },
-        value: o,
-    };
-    // SAFETY: caller guarantees `d.items` has room for `d.capacity` slots.
-    unsafe { d.items.add(d.size).write(pair) };
-    d.size += 1;
 }

@@ -1,10 +1,7 @@
 //! API ownership, keysets, error state and borrowed editor handles.
 pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
 pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
-use super::{
-    builder::Slots,
-    keyset::{KeyDict, KeySlot, KeyValue},
-};
+use super::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
@@ -133,90 +130,24 @@ pub mod helpers_hf {
     }
 }
 
-pub(crate) const fn nil() -> Object {
-    Object {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    }
-}
+pub(crate) use crate::script::api_build::{
+    Slots, alloc_nul_bytes, arena_array_of, arena_bytes, arena_dict_of, arena_ptr, array,
+    empty_array, lines_of, nil, pair, with_scratch_arena,
+};
 pub(crate) use crate::script::api_object::{
     boolean, borrowed, dictionary, empty_dict, empty_string, integer, string,
 };
-pub(crate) fn empty_array() -> Array {
-    Array {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-/// Item view of an API `Array` received from a C/Lua/RPC caller.
-pub(crate) fn array_items(arr: &Array) -> &[Object] {
-    if arr.size == 0 || arr.items.is_null() {
-        return &[];
-    }
-    // SAFETY: An API `Array` is either empty or owns `size` initialized `Object`s at `items`.
-    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
-}
-/// Byte view of an API `String` received from a C/Lua/RPC caller.
-pub(crate) fn string_bytes(s: &String) -> &[u8] {
-    if s.size == 0 || s.data.is_null() {
-        return &[];
-    }
-    // SAFETY: An API `String` is either empty or borrows `size` readable bytes at `data`.
-    unsafe { core::slice::from_raw_parts(s.data, s.size) }
-}
-/// Pair view of an API `Dict` received from a C/Lua/RPC caller.
-pub(crate) fn dict_pairs(d: &Dict) -> &[Pair] {
-    if d.size == 0 || d.items.is_null() {
-        return &[];
-    }
-    // SAFETY: An API `Dict` is either empty or owns `size` initialized pairs at `items`.
-    unsafe { core::slice::from_raw_parts(d.items, d.size) }
-}
+pub(crate) use crate::script::api_own::{
+    OwnedError, OwnedObject, copy_items, copy_pairs, copy_value, set_error, take_error_message,
+};
+pub use crate::script::api_own::{clear_error, free_value};
+pub(crate) use crate::script::api_value::{
+    ApiObjectKind, array_items, dict_pairs, string_bytes, string_contents, text_bytes,
+    text_or_null, truncate_at_nul,
+};
 pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-}
-/// Pure Safe Rust slice truncation at the first NUL byte.
-pub(crate) fn truncate_at_nul(bytes: &[u8]) -> &[u8] {
-    match bytes.iter().position(|&b| b == 0) {
-        Some(idx) => &bytes[..idx],
-        None => bytes,
-    }
-}
-/// The bytes of an API `String` up to its first NUL: what nvim's `%s` prints of it in an error.
-pub(crate) fn text_bytes(s: &String) -> &[u8] {
-    truncate_at_nul(string_bytes(s))
-}
-/// [`text_bytes`], or `None` for a null `String`, which nvim prints as "(null)".
-pub(crate) fn text_or_null(s: &String) -> Option<&[u8]> {
-    (!s.data.is_null()).then(|| text_bytes(s))
-}
-pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string::String {
-    let msg = if !err.message.is_null() {
-        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        fallback.to_owned()
-    };
-    clear_error_ref(err);
-    msg
-}
-
-/// Allocates a NUL-terminated heap copy of `bytes` using the editor's canonical allocator.
-pub(crate) fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes.as_ptr()` is valid for reading `bytes.len()` bytes; `reovim_xmemdupz`
-    // allocates a fresh NUL-terminated copy.
-    unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
-pub(crate) fn set_error(err: &mut Error, kind: i32, message: &[u8]) {
-    assert_ne!(kind, -1);
-    let n = message.len().min(1024 * 1024 - 1);
-    err.message = alloc_nul_bytes(&message[..n]);
-    err.kind = kind;
 }
 pub(crate) fn set_exception(err: &mut Error, message: &[u8]) {
     set_error(err, 0, message);
@@ -389,61 +320,6 @@ fn format_exception_error(name: &[u8], line: i32, value: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Strongly-typed Neovim API `ObjectType` discriminant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ApiObjectKind {
-    Nil,
-    Boolean,
-    Integer,
-    Float,
-    String,
-    Array,
-    Dict,
-    LuaRef,
-    Buffer,
-    Window,
-    Tabpage,
-    ScriptRef,
-}
-
-impl ApiObjectKind {
-    #[inline]
-    pub(crate) const fn from_raw(kind: i32) -> Option<Self> {
-        match kind {
-            0 => Some(Self::Nil),
-            1 => Some(Self::Boolean),
-            2 => Some(Self::Integer),
-            3 => Some(Self::Float),
-            4 => Some(Self::String),
-            5 => Some(Self::Array),
-            6 => Some(Self::Dict),
-            7 => Some(Self::LuaRef),
-            8 => Some(Self::Buffer),
-            9 => Some(Self::Window),
-            10 => Some(Self::Tabpage),
-            crate::script::api_object::SCRIPT_REF => Some(Self::ScriptRef),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn type_name(self) -> &'static CStr {
-        match self {
-            Self::Nil => c"nil",
-            Self::Boolean => c"Boolean",
-            Self::Integer => c"Integer",
-            Self::Float => c"Float",
-            Self::String => c"String",
-            Self::Array => c"Array",
-            Self::Dict => c"Dict",
-            Self::LuaRef | Self::ScriptRef => c"Function",
-            Self::Buffer => c"Buffer",
-            Self::Window => c"Window",
-            Self::Tabpage => c"Tabpage",
-        }
-    }
-}
-
 /// Strongly-typed Neovim API handle domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HandleKind {
@@ -611,15 +487,6 @@ fn format_mark_error(deleting: bool, mark_char: u8) -> Vec<u8> {
     out
 }
 
-/// The contents of the strings among `items`: all of them once [`check_strings`] accepted the array.
-pub(crate) fn string_contents(items: &[Object]) -> impl Iterator<Item = &[u8]> {
-    items
-        .iter()
-        .filter_map(|item| match ApiValue::decode(item) {
-            Some(ApiValue::String(text)) => Some(string_bytes(text)),
-            _ => None,
-        })
-}
 pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut Error) -> bool {
     for item in array_items(&arr) {
         if let Err(out) = check_string_item_kind(item.kind, name) {
@@ -637,134 +504,6 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
     }
     true
 }
-/// An API error that is released with its owner, for calls whose error is not reported.
-pub(super) struct OwnedError(Error);
-
-impl OwnedError {
-    pub(super) fn new() -> Self {
-        Self(Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        })
-    }
-
-    pub(super) fn as_mut(&mut self) -> &mut Error {
-        &mut self.0
-    }
-
-    pub(super) fn has_error(&self) -> bool {
-        self.0.kind != -1
-    }
-
-    pub(super) fn take_message(&mut self, fallback: &str) -> std::string::String {
-        take_error_message(&mut self.0, fallback)
-    }
-}
-
-impl Drop for OwnedError {
-    fn drop(&mut self) {
-        clear_error_ref(&mut self.0);
-    }
-}
-/// Neovim's `arena_array` entry point: a null `arena` is `None`, the editor heap.
-pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> Array {
-    Array {
-        size: 0,
-        capacity: n,
-        items: arena_zeroed_objects(arena, n),
-    }
-}
-/// The C ABI form of an optional arena borrow: null selects the editor heap.
-pub(crate) fn arena_ptr(arena: Option<&mut Arena>) -> *mut Arena {
-    arena.map_or(ptr::null_mut(), ptr::from_mut)
-}
-/// Allocates uninitialized storage for `count` `T` values in `arena` (or the editor heap when
-/// `None`).
-fn arena_alloc_uninit<T>(arena: Option<&mut Arena>, count: usize) -> &mut [mem::MaybeUninit<T>] {
-    let byte_len = count
-        .checked_mul(mem::size_of::<T>())
-        .expect("arena allocation byte length overflow");
-    let align = mem::align_of::<T>() > 1;
-    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; `reovim_arena_alloc`
-    // always returns a non-null pointer (aligned when `align` is true) for `count` `T` slots.
-    unsafe {
-        let raw = allocation::reovim_arena_alloc(arena_ptr(arena), byte_len, align)
-            .cast::<mem::MaybeUninit<T>>();
-        core::slice::from_raw_parts_mut(raw, count)
-    }
-}
-/// Allocates `capacity` zero-initialized `Object` slots in `arena` (the editor heap when `None`).
-pub(super) fn arena_zeroed_objects(arena: Option<&mut Arena>, capacity: usize) -> *mut Object {
-    let slots = arena_alloc_uninit::<Object>(arena, capacity);
-    slots.fill(mem::MaybeUninit::zeroed());
-    slots.as_mut_ptr().cast::<Object>()
-}
-/// Allocates an `Array` in `arena` (the editor heap when `None`) holding a copy of `items`.
-pub(crate) fn arena_array_of(arena: Option<&mut Arena>, items: &[Object]) -> Array {
-    let slots = arena_alloc_uninit::<Object>(arena, items.len());
-    slots.write_copy_of_slice(items);
-    Array {
-        size: items.len(),
-        capacity: items.len(),
-        items: slots.as_mut_ptr().cast::<Object>(),
-    }
-}
-/// Runs `f` with a fresh arena, then frees everything allocated in it: objects built in the
-/// arena must be consumed (e.g. sent as a UI event) before `f` returns.
-pub(crate) fn with_scratch_arena(f: impl FnOnce(&mut Arena)) {
-    let mut arena = Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
-    f(&mut arena);
-    // SAFETY: `arena` only holds blocks from the arena allocator and is finished exactly once.
-    unsafe { allocation::reovim_arena_mem_free(allocation::reovim_arena_finish(&mut arena)) };
-}
-/// A dictionary pair whose key borrows `key`'s bytes: the key must outlive the `Dict` holding it
-/// (a literal or an editor-owned name), and the `Dict` must not be freed with `api_free_dict`.
-pub(crate) const fn pair(key: &CStr, value: Object) -> Pair {
-    Pair {
-        key: String {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.count_bytes(),
-        },
-        value,
-    }
-}
-/// Allocates a `Dict` in `arena` (the editor heap when `None`) with room for `capacity` pairs,
-/// holding a copy of `pairs`.
-pub(crate) fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[Pair]) -> Dict {
-    assert!(pairs.len() <= capacity);
-    let slots = arena_alloc_uninit::<Pair>(arena, capacity);
-    slots[..pairs.len()].write_copy_of_slice(pairs);
-    slots[pairs.len()..].fill(mem::MaybeUninit::zeroed());
-    Dict {
-        size: pairs.len(),
-        capacity,
-        items: slots.as_mut_ptr().cast::<Pair>(),
-    }
-}
-/// Copies `bytes` into `arena` (the editor heap when `None`) as a NUL-terminated `String`.
-pub(crate) fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        return String {
-            data: if arena.is_none() {
-                alloc_nul_bytes(b"")
-            } else {
-                c"".as_ptr().cast_mut().cast()
-            },
-            size: 0,
-        };
-    }
-    let slots = arena_alloc_uninit::<u8>(arena, bytes.len() + 1);
-    slots[..bytes.len()].write_copy_of_slice(bytes);
-    slots[bytes.len()].write(0);
-    String {
-        data: slots.as_mut_ptr().cast::<u8>(),
-        size: bytes.len(),
-    }
-}
 /// Neovim's `arena_dict` entry point.
 pub extern "C" fn arena_dict(arena: Option<&mut Arena>, n: usize) -> Dict {
     arena_dict_of(arena, n, &[])
@@ -772,13 +511,6 @@ pub extern "C" fn arena_dict(arena: Option<&mut Arena>, n: usize) -> Dict {
 /// Neovim's `arena_string` entry point.
 pub extern "C" fn arena_string(arena: Option<&mut Arena>, s: String) -> String {
     arena_bytes(arena, string_bytes(&s))
-}
-fn copy_string_in(s: &String, arena: Option<&mut Arena>) -> String {
-    if s.data.is_null() {
-        empty_string()
-    } else {
-        arena_bytes(arena, string_bytes(s))
-    }
 }
 fn cbuf_slice(bytes: &[u8]) -> String {
     String {
@@ -800,32 +532,6 @@ pub unsafe extern "C" fn cstr(p: *const u8) -> String {
 pub(crate) fn string_cstr(s: &String) -> *mut u8 {
     alloc_nul_bytes(text_bytes(s))
 }
-fn split_line_spans(bytes: &[u8], crlf: bool, mut push_span: impl FnMut((usize, usize))) {
-    let mut i = 0;
-    while i < bytes.len() {
-        let start = i;
-        let rel = if crlf {
-            bytes[i..].iter().position(|&b| matches!(b, b'\n' | b'\r'))
-        } else {
-            bytes[i..].iter().position(|&b| b == b'\n')
-        };
-        i = match rel {
-            Some(off) => i + off,
-            None => bytes.len(),
-        };
-        push_span((start, i - start));
-        if i < bytes.len() {
-            if crlf && bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-                i += 1;
-            }
-            i += 1;
-            if i == bytes.len() {
-                push_span((i, 0));
-            }
-        }
-    }
-}
-
 fn normalize_line_index(line_count: i64, mut index: i64, end: bool) -> (i64, bool) {
     assert!(line_count > 0);
     let max = line_count + i64::from(end) - 1;
@@ -858,81 +564,9 @@ fn normalize_col_range(line_len: i64, mut start: i64, mut end: i64) -> Option<(u
     Some((start as usize, (end - start) as usize))
 }
 
-/// Inline-first collector for byte `(start, len)` line spans, spilling to `Vec` above 16 lines.
-struct LineSpans {
-    inline: [(usize, usize); 16],
-    len: usize,
-    heap: Option<Vec<(usize, usize)>>,
-}
-
-impl LineSpans {
-    fn collect(input: &[u8], crlf: bool) -> Self {
-        let mut spans = Self {
-            inline: [(0, 0); 16],
-            len: 0,
-            heap: None,
-        };
-        split_line_spans(input, crlf, |span| spans.push(span));
-        spans
-    }
-
-    fn push(&mut self, span: (usize, usize)) {
-        if let Some(vec) = &mut self.heap {
-            vec.push(span);
-        } else if self.len < self.inline.len() {
-            self.inline[self.len] = span;
-            self.len += 1;
-        } else {
-            let mut vec = Vec::with_capacity(self.inline.len() * 2);
-            vec.extend_from_slice(&self.inline);
-            vec.push(span);
-            self.heap = Some(vec);
-        }
-    }
-
-    fn as_slice(&self) -> &[(usize, usize)] {
-        match &self.heap {
-            Some(vec) => vec.as_slice(),
-            None => &self.inline[..self.len],
-        }
-    }
-}
-
-/// Replaces embedded NUL bytes with `\n` in-place when converting raw buffer bytes to API lines.
-fn replace_nul_with_newline(bytes: &mut [u8]) {
-    for b in bytes {
-        if *b == 0 {
-            *b = b'\n';
-        }
-    }
-}
-
 /// Neovim's `string_to_array` entry point.
 pub extern "C" fn lines(s: String, crlf: bool, arena: Option<&mut Arena>) -> Array {
     lines_of(string_bytes(&s), crlf, arena)
-}
-/// Splits `input` into lines (embedded NULs become `'\n'`) as an `Array` of strings in `arena`
-/// (the editor heap when `None`).
-pub(crate) fn lines_of(input: &[u8], crlf: bool, mut arena: Option<&mut Arena>) -> Array {
-    let collected = LineSpans::collect(input, crlf);
-    let items: Vec<Object> = collected
-        .as_slice()
-        .iter()
-        .map(|&(start, n)| {
-            if start == input.len() {
-                return string(empty_string());
-            }
-            let line = &input[start..start + n];
-            if line.contains(&0) {
-                let mut owned = line.to_vec();
-                replace_nul_with_newline(&mut owned);
-                string(arena_bytes(arena.as_deref_mut(), &owned))
-            } else {
-                string(arena_bytes(arena.as_deref_mut(), line))
-            }
-        })
-        .collect();
-    arena_array_of(arena, &items)
 }
 pub(crate) fn normalize(buf: BufferRef, index: i64, end: bool, oob: &mut bool) -> i64 {
     // SAFETY: `buf` is a live `buf_T` pointer.
@@ -963,165 +597,6 @@ pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Er
         }
     }
 }
-/// Something an API value owns besides its plain data.
-enum Owned {
-    /// A block of the editor heap: the bytes of a string or key, or the items of a container.
-    Heap(*mut c_void),
-    LuaRef(i32),
-    ScriptRef(crate::script::ScriptEngine, i32),
-}
-/// Shows `visit` everything `o` owns; the children of a container come before its own items.
-fn each_owned(o: &Object, visit: &mut impl FnMut(Owned)) {
-    match ApiValue::decode(o) {
-        Some(ApiValue::String(s)) => visit(Owned::Heap(s.data.cast())),
-        Some(ApiValue::Array(a)) => {
-            for item in array_items(a) {
-                each_owned(item, visit);
-            }
-            visit(Owned::Heap(a.items.cast()));
-        }
-        Some(ApiValue::Dict(d)) => {
-            for pair in dict_pairs(d) {
-                visit(Owned::Heap(pair.key.data.cast()));
-                each_owned(&pair.value, visit);
-            }
-            visit(Owned::Heap(d.items.cast()));
-        }
-        Some(ApiValue::LuaRef(r)) => visit(Owned::LuaRef(r)),
-        Some(ApiValue::ScriptRef(Some((engine, id)))) => visit(Owned::ScriptRef(engine, id)),
-        Some(
-            ApiValue::Nil
-            | ApiValue::Boolean(_)
-            | ApiValue::Integer(_)
-            | ApiValue::Float(_)
-            | ApiValue::Buffer(_)
-            | ApiValue::Window(_)
-            | ApiValue::Tabpage(_)
-            | ApiValue::ScriptRef(None),
-        ) => {}
-        None => std::process::abort(),
-    }
-}
-/// An API value on the editor heap with one owner: its memory and references go when it drops.
-pub(crate) struct OwnedObject(Object);
-impl OwnedObject {
-    /// # Safety
-    /// `o` and everything in it is on the editor heap, and nobody else frees it.
-    pub(crate) unsafe fn from_raw(o: Object) -> Self {
-        Self(o)
-    }
-    /// The API form of `value`, copied to the editor heap.
-    pub(crate) fn of(value: &mut Value) -> Self {
-        Self(super::converter::vim_to_object(value, None, false))
-    }
-    pub(crate) fn get(&self) -> &Object {
-        &self.0
-    }
-}
-impl Drop for OwnedObject {
-    fn drop(&mut self) {
-        each_owned(&self.0, &mut |owned| match owned {
-            // SAFETY: `from_raw` was given the only owner of these heap blocks.
-            Owned::Heap(block) => unsafe { allocation::reovim_xfree(block) },
-            reference => release_reference(&reference),
-        });
-    }
-}
-/// Gives back a Lua or script reference; heap blocks stay.
-fn release_reference(owned: &Owned) {
-    match *owned {
-        Owned::Heap(_) => {}
-        Owned::LuaRef(r) => crate::upcalls::reovim_lua_free_ref(r),
-        Owned::ScriptRef(engine, id) => crate::script::free_ref(engine, id),
-    }
-}
-pub(crate) fn array(a: Array) -> Object {
-    Object {
-        kind: 5,
-        data: ApiData { array: a },
-    }
-}
-/// # Safety
-/// Retains Neovim's `api_free_object` C entry point contract (`o` and its nested heap allocations are caller-owned).
-pub unsafe extern "C" fn free_object(o: Object) {
-    // SAFETY: the caller hands over the only owner of `o`.
-    drop(unsafe { OwnedObject::from_raw(o) });
-}
-/// # Safety
-/// Retains Neovim's `api_free_array` C entry point contract (`a.items` owns `a.size` initialized `Object`s).
-pub unsafe extern "C" fn free_array(a: Array) {
-    // SAFETY: the caller hands over the only owner of `a`.
-    drop(unsafe { OwnedObject::from_raw(array(a)) });
-}
-/// # Safety
-/// Retains Neovim's `api_free_dict` C entry point contract (`d.items` owns `d.size` initialized `Pair`s).
-pub unsafe extern "C" fn free_dict(d: Dict) {
-    // SAFETY: the caller hands over the only owner of `d`.
-    drop(unsafe { OwnedObject::from_raw(dictionary(d)) });
-}
-pub(crate) fn clear_error_ref(e: &mut Error) {
-    if e.kind != -1 {
-        // SAFETY: `e.message` is heap-allocated or null when `e.kind != -1`.
-        unsafe { allocation::reovim_xfree(e.message.cast()) };
-        e.message = ptr::null_mut();
-        e.kind = -1;
-    }
-}
-/// Neovim's `api_clear_error` entry point.
-pub extern "C" fn clear_error(e: &mut Error) {
-    clear_error_ref(e);
-}
-/// A copy of `o` in `arena` (the editor heap when `None`), with its own Lua and script references.
-pub(crate) fn copy_value(o: &Object, arena: Option<&mut Arena>) -> Object {
-    match ApiValue::decode(o) {
-        Some(ApiValue::String(s)) => string(copy_string_in(s, arena)),
-        Some(ApiValue::Array(a)) => array(copy_items(a, arena)),
-        Some(ApiValue::Dict(d)) => dictionary(copy_pairs(d, arena)),
-        Some(ApiValue::LuaRef(r)) => Object {
-            kind: 7,
-            data: ApiData {
-                lua_ref: crate::upcalls::reovim_lua_copy_ref(r),
-            },
-        },
-        Some(ApiValue::ScriptRef(Some((engine, id)))) => {
-            crate::script::api_object::script_ref_object(
-                engine,
-                crate::script::copy_ref(engine, id),
-            )
-        }
-        Some(
-            ApiValue::Nil
-            | ApiValue::Boolean(_)
-            | ApiValue::Integer(_)
-            | ApiValue::Float(_)
-            | ApiValue::Buffer(_)
-            | ApiValue::Window(_)
-            | ApiValue::Tabpage(_)
-            | ApiValue::ScriptRef(None),
-        ) => *o,
-        None => std::process::abort(),
-    }
-}
-pub(crate) fn copy_items(a: &Array, mut arena: Option<&mut Arena>) -> Array {
-    let mut copies = Slots::objects(arena.as_deref_mut(), a.size);
-    for item in array_items(a) {
-        copies.push(copy_value(item, arena.as_deref_mut()));
-    }
-    copies.into_array()
-}
-pub(crate) fn copy_pairs(d: &Dict, mut arena: Option<&mut Arena>) -> Dict {
-    let mut copies = Slots::pairs(arena.as_deref_mut(), d.size);
-    for pair in dict_pairs(d) {
-        // nvim cuts the key of a copied pair at its first NUL (`cstr_as_string`).
-        let mut key = copy_string_in(&pair.key, arena.as_deref_mut());
-        key.size = text_bytes(&key).len();
-        copies.push(Pair {
-            key,
-            value: copy_value(&pair.value, arena.as_deref_mut()),
-        });
-    }
-    copies.into_dict()
-}
 /// Neovim's `copy_object` entry point.
 pub extern "C" fn copy_object(o: Object, arena: Option<&mut Arena>) -> Object {
     copy_value(&o, arena)
@@ -1136,7 +611,7 @@ pub extern "C" fn copy_dict(d: Dict, arena: Option<&mut Arena>) -> Dict {
 }
 /// Neovim's `api_luarefs_free_object` entry point: only the references in `o` are given back.
 pub extern "C" fn luarefs_object(o: Object) {
-    each_owned(&o, &mut |owned| release_reference(&owned));
+    crate::script::api_own::release_references(&o);
 }
 /// Neovim's `api_luarefs_free_dict` entry point.
 pub extern "C" fn luarefs_dict(d: Dict) {
@@ -1682,24 +1157,17 @@ pub use entry_find_buffer_by_handle as reovim_api_find_buffer_by_handle;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
 pub use entry_find_window_by_handle as reovim_api_find_window_by_handle;
-/// # Safety
-/// String owns a canonical Native heap allocation or NULL.
-pub unsafe extern "C" fn reovim_api_api_free_string(s: String) {
-    // SAFETY: Caller transfers ownership of a canonical heap-allocated string or NULL.
-    unsafe {
-        allocation::reovim_xfree(s.data.cast());
-    }
-}
+pub use free_value as reovim_api_api_free_string;
 
 pub use lines as reovim_api_string_to_array_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub use free_object as reovim_api_api_free_object_native;
+pub use free_value as reovim_api_api_free_object_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub use free_dict as reovim_api_api_free_dict_native;
+pub use free_value as reovim_api_api_free_dict_native;
 
 pub use clear_error as reovim_api_api_clear_error_native;
 
@@ -1719,7 +1187,7 @@ static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ap
 use crate::ffi::libc_ext::vsnprintf;
 
 pub use copy_object as entry_copy_object;
-pub use free_array as entry_api_free_array;
+pub use free_value as entry_api_free_array;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
 pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
@@ -1761,28 +1229,13 @@ pub unsafe extern "C-unwind" fn entry_api_set_error(
 }
 
 pub use clear_error as api_clear_error;
-pub use free_dict as api_free_dict;
-pub use free_object as api_free_object;
+pub use free_value as api_free_dict;
+pub use free_value as api_free_object;
 pub use reovim_api_api_free_string as api_free_string;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn split_line_spans_handles_lf_crlf_and_trailing_newline() {
-        let mut lf = Vec::new();
-        split_line_spans(b"a\nbb\n", false, |s| lf.push(s));
-        assert_eq!(lf, vec![(0, 1), (2, 2), (5, 0)]);
-
-        let mut crlf = Vec::new();
-        split_line_spans(b"a\r\nbb\rc", true, |s| crlf.push(s));
-        assert_eq!(crlf, vec![(0, 1), (3, 2), (6, 1)]);
-
-        let mut empty = Vec::new();
-        split_line_spans(b"", false, |s| empty.push(s));
-        assert!(empty.is_empty());
-    }
 
     #[test]
     fn normalize_line_index_clamps_and_flags_oob() {
@@ -2026,21 +1479,6 @@ mod tests {
     }
 
     #[test]
-    fn line_spans_handles_inline_and_heap_spill() {
-        let empty = LineSpans::collect(b"", false);
-        assert!(empty.as_slice().is_empty());
-
-        let small = LineSpans::collect(b"a\r\nb\nc", true);
-        assert_eq!(small.as_slice(), &[(0, 1), (3, 1), (5, 1)]);
-
-        let input = b"0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16";
-        let spilled = LineSpans::collect(input, false);
-        assert_eq!(spilled.as_slice().len(), 17);
-        assert_eq!(spilled.as_slice()[0], (0, 1));
-        assert_eq!(spilled.as_slice()[16], (38, 2));
-    }
-
-    #[test]
     fn decode_bool_value_and_empty_message_are_pure() {
         assert_eq!(
             decode_bool_value(Some(ApiValue::Boolean(true)), false),
@@ -2126,21 +1564,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_nul_with_newline_rewrites_embedded_nuls_only() {
-        let mut empty = [];
-        replace_nul_with_newline(&mut empty);
-        assert!(empty.is_empty());
-
-        let mut buf = *b"ab\0cd\0";
-        replace_nul_with_newline(&mut buf);
-        assert_eq!(&buf, b"ab\ncd\n");
-
-        let mut clean = *b"hello";
-        replace_nul_with_newline(&mut clean);
-        assert_eq!(&clean, b"hello");
-    }
-
-    #[test]
     fn nil_is_const_zeroed_kind_zero() {
         const NIL_OBJ: Object = nil();
         assert_eq!(NIL_OBJ.kind, 0);
@@ -2148,7 +1571,7 @@ mod tests {
 
     #[test]
     fn copy_string_in_preserves_null_and_empty_arena_strings() {
-        let copied_null = copy_string_in(&empty_string(), None);
+        let copied_null = crate::script::api_build::copy_string_in(&empty_string(), None);
         assert!(copied_null.data.is_null());
         assert_eq!(copied_null.size, 0);
 
@@ -2161,7 +1584,8 @@ mod tests {
             data: c"".as_ptr().cast_mut().cast(),
             size: 0,
         };
-        let copied_empty = copy_string_in(&empty_non_null, Some(&mut arena));
+        let copied_empty =
+            crate::script::api_build::copy_string_in(&empty_non_null, Some(&mut arena));
         assert!(!copied_empty.data.is_null());
         assert_eq!(copied_empty.size, 0);
     }

@@ -30,7 +30,7 @@ pub mod host_tables {
 pub mod api;
 pub mod compositor;
 pub mod drawline;
-mod event_args;
+use crate::script::api_value as event_args;
 pub mod grid;
 pub mod matches;
 pub mod menu;

@@ -94,6 +94,8 @@ pub mod native {
     pub(crate) use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
     pub(crate) use crate::paths::retired::entry_vim_full_name as vim_FullName;
     pub(crate) use crate::profile_retired::{profile_end, profile_start};
+    pub(crate) use crate::script::api_own::clear_error as reovim_api_api_clear_error_native;
+    pub(crate) use crate::script::api_own::free_value as reovim_api_api_free_object_native;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
@@ -128,8 +130,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_restore_lbr as restore_lbr;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_using_script as using_script;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as vgetc;
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native;
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed as reovim_api_indirect_reovim_evaluator_input_feed;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable as reovim_api_indirect_reovim_job_set_variable;

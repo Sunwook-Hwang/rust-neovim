@@ -126,7 +126,7 @@ pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
         ui_call_cmdline_hide(line.level.get() as i64, abort);
     }
 }
-safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
+safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();crate::script::api_own::free_value(slot.read());slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
 /// The text that the completion of the command line replaced.
 pub(crate) fn reovim_cmdline_compl_pattern() -> Option<Rc<CString>> {
     command_line::with_current(published_expansion)

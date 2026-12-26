@@ -43,16 +43,15 @@ use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_gvars as shada_encode_gv
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_jumps as shada_encode_jumps;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_regs as shada_encode_regs;
 
+use crate::script::{
+    api_build::lines_of,
+    api_own::{clear_error, copy_items, copy_value, free_value},
+    api_value::string_bytes,
+};
 use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_api_clear_error_native as ctx_clear_error,
-    reovim_upcall_l6a_reovim_api_copy_array_native as ctx_copy_array,
-    reovim_upcall_l6a_reovim_api_copy_object_native as ctx_copy_object,
-    reovim_upcall_l6a_reovim_api_direct_api_free_array as ctx_free_array,
-    reovim_upcall_l6a_reovim_api_direct_api_free_string as ctx_free_string,
     reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error as ctx_error,
     reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute as ctx_execute,
     reovim_upcall_l6a_reovim_api_object_to_vim_native as ctx_object_to_vim,
-    reovim_upcall_l6a_reovim_api_string_to_array_native as ctx_string_to_array,
 };
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as ctx_read_shada;
 
@@ -102,11 +101,11 @@ fn is_saveable_func_name(name: &[u8], script_only: bool) -> bool {
 fn free_context_fields(ctx: &mut Context) {
     // SAFETY: Each `Context` field owns its encoded API string or function array.
     unsafe {
-        ctx_free_string(ctx.regs);
-        ctx_free_string(ctx.jumps);
-        ctx_free_string(ctx.bufs);
-        ctx_free_string(ctx.gvars);
-        ctx_free_array(ctx.funcs);
+        free_value(ctx.regs);
+        free_value(ctx.jumps);
+        free_value(ctx.bufs);
+        free_value(ctx.gvars);
+        free_value(ctx.funcs);
     }
 }
 
@@ -175,7 +174,7 @@ fn save_functions(ctx: &mut Context, script_only: bool) {
                 };
                 array.size += 1;
             }
-            ctx_clear_error(&mut error);
+            clear_error(&mut error);
         }
     }
 }
@@ -376,7 +375,7 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
                 value: ApiObject {
                     kind: 5,
                     data: ApiData {
-                        array: ctx_string_to_array(*text, false, arena.as_mut()),
+                        array: lines_of(string_bytes(text), false, arena.as_mut()),
                     },
                 },
             };
@@ -389,7 +388,7 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
             value: ApiObject {
                 kind: 5,
                 data: ApiData {
-                    array: ctx_copy_array(ctx_ref.funcs, arena.as_mut()),
+                    array: copy_items(&ctx_ref.funcs, arena.as_mut()),
                 },
             },
         };
@@ -444,7 +443,7 @@ pub unsafe extern "C" fn ctx_from_dict(
                 }
                 b"funcs" => {
                     flags |= 32;
-                    ctx_ref.funcs = ctx_copy_object(item.value, None).data.array;
+                    ctx_ref.funcs = copy_value(&item.value, None).data.array;
                 }
                 _ => {}
             }

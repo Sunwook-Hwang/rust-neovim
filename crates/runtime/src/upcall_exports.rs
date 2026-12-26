@@ -120,9 +120,9 @@ e!(
     rt::cache::reovim_runtime_search_path_validate()
 );
 e!(safe reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation());
-e!(reovim_upcall_rt_runtime_inspect, (arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_inspect(arena));
-e!(reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: Array, all: bool, arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
-e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
+e!(safe reovim_upcall_rt_runtime_inspect, (arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_inspect(arena));
+e!(safe reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: &Array, all: bool, arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
+e!(safe reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: &Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
 e!(reovim_upcall_rt_did_set_runtimepackpath, (_args: *mut c_void) -> *const u8, rt::cache::reovim_did_set_runtimepackpath());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_cmd_source_buffer(command: &Exarg, ex_lua: bool) {

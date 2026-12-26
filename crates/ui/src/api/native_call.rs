@@ -55,8 +55,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     let out = if err.kind != -1 {
         Err(take_error_message(&mut err, "API call failed"))
     } else {
-        // SAFETY: a successful call returns a well-formed object.
-        Ok(unsafe { from_api(&result) })
+        Ok(from_api(&result))
     };
     if handler.allocated {
         // SAFETY: the handler says the result is heap-owned by the caller.

@@ -8,8 +8,8 @@
     clippy::missing_safety_doc
 )]
 
+pub(super) use crate::script::api_own::free_value;
 pub(super) use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_direct_api_free_object as reovim_api_direct_api_free_object,
     reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach as reovim_api_direct_nvim__chan_set_detach,
     reovim_upcall_l6a_reovim_api_direct_nvim_command as reovim_api_direct_nvim_command,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect as reovim_api_direct_remote_ui_connect,
@@ -833,7 +833,7 @@ pub(super) fn reovim_ui_command_lua(
                 (!err.message.is_null()).then(|| CStr::from_ptr(err.message.cast()).to_owned());
             Err(msg)
         };
-        crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error(&mut err);
+        crate::script::api_own::clear_error(&mut err);
         result
     }
 }

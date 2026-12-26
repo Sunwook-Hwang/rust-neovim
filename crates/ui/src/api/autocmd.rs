@@ -1110,7 +1110,7 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
     }
     let mut err = no_error();
     let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
-        helpers::clear_error_ref(&mut err);
+        helpers::clear_error(&mut err);
         return false;
     };
     let _ = apply_autocmds_group_safe(diag_ev, None, AUGROUP_ALL, Some(b), None);

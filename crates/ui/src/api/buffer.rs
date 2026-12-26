@@ -211,30 +211,26 @@ fn detach(c: u64, id: i32, e: &mut Error) -> bool {
 }
 enum LineSink<'a> {
     Lua(ptr::NonNull<c_void>),
-    Array(&'a mut Array),
+    Array(helpers::Slots<Object>),
     Single(&'a mut String),
 }
 
-impl<'a> LineSink<'a> {
-    fn for_output(state: *mut c_void, out: &'a mut Array) -> Self {
-        match ptr::NonNull::new(state) {
-            Some(state_ptr) => Self::Lua(state_ptr),
-            None => Self::Array(out),
-        }
+impl LineSink<'_> {
+    /// Room for `size` lines: a new table in the Lua state `state`, or an array when it is null.
+    fn with_room(state: *mut c_void, size: usize, arena: Option<&mut Arena>) -> Self {
+        let Some(state) = ptr::NonNull::new(state) else {
+            return Self::Array(helpers::Slots::objects(arena, size));
+        };
+        // SAFETY: `state` is the live Lua state of the caller.
+        unsafe { crate::ffi::luajit::lua_createtable(state.as_ptr().cast(), size as i32, 0) };
+        Self::Lua(state)
     }
-}
 
-fn init_lines(sink: &mut LineSink<'_>, size: usize, arena: *mut Arena) {
-    // SAFETY: `LineSink` holds either a live Lua state or an arena-allocated `Array` slot.
-    unsafe {
-        match sink {
-            LineSink::Lua(state) => {
-                crate::ffi::luajit::lua_createtable(state.as_ptr().cast(), size as i32, 0);
-            }
-            LineSink::Array(a) => {
-                **a = helpers::arena_array(arena.as_mut(), size);
-            }
-            LineSink::Single(_) => {}
+    /// The lines of an array sink; the others gave theirs to their owner.
+    fn into_array(self) -> Array {
+        match self {
+            Self::Array(lines) => lines.into_array(),
+            Self::Lua(_) | Self::Single(_) => helpers::empty_array(),
         }
     }
 }
@@ -356,13 +352,7 @@ fn push_line(
             copied
         };
         match sink {
-            LineSink::Array(a) => {
-                assert!(!a.items.is_null() && a.size < a.capacity);
-                let slot = a.size;
-                let slots = core::slice::from_raw_parts_mut(a.items, a.capacity);
-                slots[slot] = helpers::string(text);
-                a.size = slot + 1;
-            }
+            LineSink::Array(lines) => lines.push(helpers::string(text)),
             LineSink::Single(out) => {
                 **out = text;
             }
@@ -377,7 +367,7 @@ fn collect_into(
     start: i32,
     idx: i32,
     replace: bool,
-    mut sink: Option<&mut LineSink<'_>>,
+    sink: &mut LineSink<'_>,
     arena: *mut Arena,
 ) {
     let raw_b = b.as_ptr();
@@ -387,40 +377,33 @@ fn collect_into(
         if crate::storage::large_file::is_active(live) {
             memline::reovim_ml_flush(raw_b, false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
-                if let Some(sink) = sink.as_deref_mut() {
-                    push_line(sink, s, len, idx + i as i32, replace, arena);
-                }
+                push_line(sink, s, len, idx + i as i32, replace, arena);
             }) {
                 return;
             }
         }
         for i in 0..n {
             memline::with_buf_line_cstr(live, start + i as i32, |line| {
-                if let Some(sink) = sink.as_deref_mut() {
-                    let len = line.len() - 1;
-                    push_line(sink, line.as_ptr(), len, idx + i as i32, replace, arena);
-                }
+                let len = line.len() - 1;
+                push_line(sink, line.as_ptr(), len, idx + i as i32, replace, arena);
             });
         }
     }
 }
 
-pub fn collect(
-    b: BufferRef,
-    n: usize,
-    start: i32,
-    idx: i32,
-    replace: bool,
-    a: Option<&mut Array>,
-    state: *mut c_void,
-    arena: *mut Arena,
-) {
-    let mut sink = if let Some(state_ptr) = ptr::NonNull::new(state) {
-        Some(LineSink::Lua(state_ptr))
-    } else {
-        a.map(LineSink::Array)
-    };
-    collect_into(b, n, start, idx, replace, sink.as_mut(), arena);
+/// `n` lines of `b` from line `start` on, as strings in `arena`; a line break in a line is a NUL.
+pub fn collect(b: LiveBuffer<'_>, n: usize, start: i32, mut arena: Option<&mut Arena>) -> Array {
+    let mut sink = LineSink::with_room(ptr::null_mut(), n, arena.as_deref_mut());
+    collect_into(
+        b.raw(),
+        n,
+        start,
+        0,
+        true,
+        &mut sink,
+        helpers::arena_ptr(arena),
+    );
+    sink.into_array()
 }
 #[inline]
 pub fn lines_range(
@@ -456,14 +439,13 @@ pub(crate) fn get_lines(
     state: *mut c_void,
     e: &mut Error,
 ) -> Array {
-    let mut out = helpers::empty_array();
     let Some((b, start, size)) = lines_range(id, start, end, strict, e) else {
-        return out;
+        return helpers::empty_array();
     };
-    let mut sink = LineSink::for_output(state, &mut out);
-    init_lines(&mut sink, size, arena);
-    collect_into(b, size, start, 0, c != (1u64 << 63), Some(&mut sink), arena);
-    out
+    // SAFETY: `arena` is null or the live arena of the API call.
+    let mut sink = LineSink::with_room(state, size, unsafe { arena.as_mut() });
+    collect_into(b, size, start, 0, c != (1u64 << 63), &mut sink, arena);
+    sink.into_array()
 }
 
 fn get_text(
@@ -478,35 +460,34 @@ fn get_text(
     state: *mut c_void,
     e: &mut Error,
 ) -> Array {
-    let mut out = helpers::empty_array();
     let Some(b) = helpers::find_buffer_live(id, e) else {
-        return out;
+        return helpers::empty_array();
     };
     if !b.is_loaded() {
-        return out;
+        return helpers::empty_array();
     }
     let mut oob = false;
     let sr = helpers::normalize(b.raw(), sr, false, &mut oob);
     let er = helpers::normalize(b.raw(), er, false, &mut oob);
     if oob {
         invalid(e, b"Index out of bounds");
-        return out;
+        return helpers::empty_array();
     }
     if sr > er {
         invalid(e, b"'start' is higher than 'end'");
-        return out;
+        return helpers::empty_array();
     }
     let size = (er - sr + 1) as usize;
     let replace = c != (1u64 << 63);
-    let mut sink = LineSink::for_output(state, &mut out);
-    init_lines(&mut sink, size, arena);
+    // SAFETY: `arena` is null or the live arena of the API call.
+    let mut sink = LineSink::with_room(state, size, unsafe { arena.as_mut() });
     if sr == er {
         let line = helpers::text(b.raw(), sr, sc, ec, e);
         if e.kind != -1 {
             return helpers::empty_array();
         }
         push_line(&mut sink, line.data, line.size, 0, replace, arena);
-        return out;
+        return sink.into_array();
     }
     let first = helpers::text(
         b.raw(),
@@ -526,7 +507,7 @@ fn get_text(
             sr as i32 + 1,
             1,
             replace,
-            Some(&mut sink),
+            &mut sink,
             arena,
         );
     }
@@ -542,7 +523,7 @@ fn get_text(
         replace,
         arena,
     );
-    out
+    sink.into_array()
 }
 fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
     let mut pos = win.read(win_fields::CURSOR);
@@ -1028,8 +1009,8 @@ fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
 }
 /// Non-erroring buffer variable lookup (zero allocations on miss).
 pub fn try_get_var(id: i32, name: String, arena: Option<&mut Arena>) -> Option<Object> {
-    let mut err = helpers::OwnedError::new();
-    Scope::Buffer(id).variables(err.as_mut())?.get(&name, arena)
+    let mut err = helpers::OwnedError::default();
+    Scope::Buffer(id).variables(err.slot())?.get(&name, arena)
 }
 
 fn get_var(id: i32, name: String, arena: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -1117,13 +1098,13 @@ fn set_name(id: i32, name: String, e: &mut Error) {
 fn is_loaded(id: i32) -> bool {
     let mut stub = empty_error();
     let b = helpers::find_buffer_live(id, &mut stub);
-    helpers::clear_error_ref(&mut stub);
+    helpers::clear_error(&mut stub);
     b.is_some_and(LiveBuffer::is_loaded)
 }
 fn is_valid(id: i32) -> bool {
     let mut stub = empty_error();
     let b = helpers::find_buffer_live(id, &mut stub);
-    helpers::clear_error_ref(&mut stub);
+    helpers::clear_error(&mut stub);
     b.is_some()
 }
 fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
@@ -1261,7 +1242,7 @@ impl Drop for BufCallGuard<'_> {
         if !self.restored {
             let mut ignore_err = empty_error();
             self.restore(&mut ignore_err);
-            helpers::clear_error_ref(&mut ignore_err);
+            helpers::clear_error(&mut ignore_err);
         }
     }
 }
@@ -1334,7 +1315,7 @@ pub(crate) fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: &mut Error) 
     };
     let mut out = helpers::empty_string();
     let mut sink = LineSink::Single(&mut out);
-    collect_into(b, size, start, 0, true, Some(&mut sink), arena);
+    collect_into(b, size, start, 0, true, &mut sink, arena);
     out
 }
 pub(crate) fn legacy_set(id: i32, index: i64, line: String, arena: *mut Arena, e: &mut Error) {
@@ -1442,7 +1423,6 @@ entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,ar
     get_mark(id,name_bytes,arena.as_mut(),&mut *e)
 });
 entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena.as_mut(),&mut *e));
-entry!("buf_collect_lines",entry_buf_collect_lines,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->(),collect(BufferRef::from_raw_unchecked(b),n,start,idx,replace,a.as_mut(),state,arena));
 entry!("nvim_buf_set_name",entry_nvim_buf_set_name,(id:i32,name:String,e:*mut Error)->(),set_name(id,name,&mut *e));
 entry!("nvim_buf_call",entry_nvim_buf_call,(id:i32,fun:i32,e:*mut Error)->Object,call(id,fun,&mut *e));
 
@@ -1481,7 +1461,7 @@ pub fn buf_call<T>(
             }
         }
         Err(e) => {
-            helpers::clear_error_ref(&mut err);
+            helpers::clear_error(&mut err);
             Err(e)
         }
     }
@@ -1671,10 +1651,10 @@ mod buffer_newline_safe_tests {
 
         assert_eq!(super::mark_name(Some(b"ab\0cd"), &mut err), None);
         assert_eq!(err.kind, 1);
-        super::helpers::clear_error_ref(&mut err);
+        super::helpers::clear_error(&mut err);
 
         assert_eq!(super::mark_name(None, &mut err), None);
         assert_eq!(err.kind, 1);
-        super::helpers::clear_error_ref(&mut err);
+        super::helpers::clear_error(&mut err);
     }
 }

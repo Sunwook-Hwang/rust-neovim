@@ -3,13 +3,11 @@
 use super::{channel, loop_state::read, multiqueue as q, packer, proc, rstream, unpacker, wstream};
 use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
+use crate::script::api_own::{clear_error, free_value};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_handle_nvim_get_mode, reovim_upcall_l6a_handle_nvim_paste,
     reovim_upcall_l6a_handle_nvim_ui_try_resize,
-    reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native,
-    reovim_upcall_l6a_reovim_api_api_free_dict_native as reovim_api_api_free_dict_native,
-    reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data,
     reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error,
@@ -609,7 +607,7 @@ fn parse(live: LiveChannel<'_>) {
         if (*p).state < 0 {
             let msg = opt_cstr((*p).unpack_error.message);
             close_error(live, msg, 2);
-            reovim_api_api_clear_error_native(&mut (*p).unpack_error);
+            clear_error(&mut (*p).unpack_error);
         }
     }
 }
@@ -627,7 +625,7 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
         if p.handler.function.is_none() {
             let msg = opt_cstr(p.unpack_error.message);
             send_error(ch, p.handler, p.kind, p.request, msg);
-            reovim_api_api_clear_error_native(&mut p.unpack_error);
+            clear_error(&mut p.unpack_error);
             reovim_arena_mem_free(reovim_arena_finish(&raw mut p.arena));
             return;
         }
@@ -705,13 +703,13 @@ unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
                 serialize_response(ch, handler, e.kind, e.request, &mut err, &mut result);
             }
             if handler.allocated {
-                reovim_api_api_free_object_native(result);
+                free_value(result);
             }
         }
         reovim_arena_mem_free(reovim_arena_finish(&raw mut e.arena));
         channel::decref(ch);
         drop(e);
-        reovim_api_api_clear_error_native(&mut err);
+        clear_error(&mut err);
     }
 }
 pub(crate) fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer) -> bool {
@@ -795,7 +793,7 @@ fn send_error(
     unsafe {
         reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error((&raw mut err).cast(), 0, msg_ptr);
         serialize_response(ch, handler, kind, request, &mut err, &mut result);
-        reovim_api_api_clear_error_native(&mut err);
+        clear_error(&mut err);
     }
 }
 fn broadcast(name: Option<&CStr>, args: Array) {
@@ -850,7 +848,7 @@ pub(crate) fn free(ch: Channel) {
             unpacker::reovim_unpacker_teardown(unpacker);
             drop(Box::from_raw(unpacker));
         }
-        reovim_api_api_free_dict_native(info);
+        free_value(info);
     }
 }
 fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
@@ -973,7 +971,7 @@ fn serialize_response(
                     c"paste: %s",
                     &[crate::message::FormatArg::from_ptr(err.message)],
                 );
-                reovim_api_api_clear_error_native(&mut *err);
+                clear_error(&mut *err);
                 true
             } else {
                 false
@@ -1038,7 +1036,7 @@ pub(crate) fn set_info(channel_id: u64, info: Dict) {
     let live = unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let old_info = live.with(|c| c.rpc.info.replace(info));
-        reovim_api_api_free_dict_native(old_info);
+        free_value(old_info);
         live
     };
     let p = get_info(ch, c"type".as_ptr().cast());

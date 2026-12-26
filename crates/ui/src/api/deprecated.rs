@@ -506,7 +506,7 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
                 rv.push(NIL);
             }
         }
-        helpers::clear_error_ref(&mut nested);
+        helpers::clear_error(&mut nested);
         helpers::arena_array_of(a, &rv)
     }
 }

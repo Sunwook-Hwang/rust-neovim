@@ -5,13 +5,15 @@ use super::cache::{
 use super::search::path_limit;
 use crate::{
     allocation::Arena,
-    decoration::{ApiArray as Array, ApiObject},
+    decoration::ApiArray as Array,
     filesystem::{file_is_readable, os_isdir},
-    script::api_object::{append, boolean, borrowed, dictionary, integer, put, string},
-    upcalls_l6_api::reovim_upcall_l6a_arena_string as arena_string,
+    script::{
+        api_build::{Slots, arena_bytes, pair},
+        api_object::{boolean, dictionary, integer, string},
+        api_value::{ApiValue, array_items, text_bytes},
+    },
 };
 use core::{ffi::CStr, ptr, slice};
-use reovim_ui::api::helpers::{arena_array, arena_dict};
 
 fn format_cpath_with_suffix(buf: &mut [u8], base: &[u8], suffix: &[u8]) -> bool {
     let Some(total) = base.len().checked_add(suffix.len()) else {
@@ -45,85 +47,72 @@ fn format_cpath_join(buf: &mut [u8], base: &[u8], rel: &[u8]) -> bool {
 }
 
 pub(crate) fn reovim_runtime_inspect(mut arena: Option<&mut Arena>) -> Array {
-    // SAFETY: Main-thread read of the cached runtime search path into `arena`.
-    unsafe {
-        let path = main_snapshot();
-        let mut result = arena_array(arena.as_deref_mut(), path.len());
-        for item in path.iter() {
-            let mut info = arena_dict(arena.as_deref_mut(), 5);
-            put(&mut info, c"path", string(borrowed(item.as_c_ptr())));
-            if item.after {
-                put(&mut info, c"after", boolean(true));
-            }
-            if item.pack_inserted {
-                put(&mut info, c"pack_inserted", boolean(true));
-            }
-            let has_lua = item.has_lua();
-            if has_lua != -1 {
-                put(&mut info, c"has_lua", boolean(has_lua == 1));
-            }
-            put(&mut info, c"pos_in_rtp", integer(item.position as i64));
-            append(&mut result, dictionary(info));
+    let path = main_snapshot();
+    let mut result = Slots::objects(arena.as_deref_mut(), path.len());
+    for item in path.iter() {
+        let mut info = Slots::pairs(arena.as_deref_mut(), 5);
+        let name = arena_bytes(arena.as_deref_mut(), item.path_bytes());
+        info.push(pair(c"path", string(name)));
+        if item.after {
+            info.push(pair(c"after", boolean(true)));
         }
-        result
+        if item.pack_inserted {
+            info.push(pair(c"pack_inserted", boolean(true)));
+        }
+        let has_lua = item.has_lua();
+        if has_lua != -1 {
+            info.push(pair(c"has_lua", boolean(has_lua == 1)));
+        }
+        info.push(pair(c"pos_in_rtp", integer(item.position as i64)));
+        result.push(dictionary(info.into_dict()));
     }
+    result.into_array()
 }
 
 fn reovim_runtime_get_named_common(
     lua: bool,
-    patterns: Array,
+    patterns: &Array,
     all: bool,
     path: &SearchPath,
     mut arena: Option<&mut Arena>,
 ) -> Array {
     let mut scratch = vec![0; path_limit()];
-    // SAFETY: `patterns` holds `size` valid `ApiObject` values and `arena` is null or valid.
-    unsafe {
-        let slice = if patterns.size == 0 || patterns.items.is_null() {
-            &[]
-        } else {
-            slice::from_raw_parts(patterns.items, patterns.size)
-        };
-        let mut found = arena_array(arena.as_deref_mut(), path.len() * slice.len());
-        for item in path.iter() {
-            let item_path = item.path_bytes();
-            if lua && item.has_lua() == -1 {
-                item.set_has_lua(
-                    format_cpath_with_suffix(&mut scratch, item_path, b"/lua/")
-                        && CStr::from_bytes_until_nul(&scratch).is_ok_and(os_isdir),
-                );
-            }
-            if lua && item.has_lua() == 0 {
+    let patterns = array_items(patterns);
+    let mut found = Slots::objects(arena.as_deref_mut(), path.len() * patterns.len());
+    for item in path.iter() {
+        let item_path = item.path_bytes();
+        if lua && item.has_lua() == -1 {
+            item.set_has_lua(
+                format_cpath_with_suffix(&mut scratch, item_path, b"/lua/")
+                    && CStr::from_bytes_until_nul(&scratch).is_ok_and(os_isdir),
+            );
+        }
+        if lua && item.has_lua() == 0 {
+            continue;
+        }
+        for pattern in patterns {
+            let Some(ApiValue::String(pattern)) = ApiValue::decode(pattern) else {
+                continue;
+            };
+            if !format_cpath_join(&mut scratch, item_path, text_bytes(pattern)) {
                 continue;
             }
-            for pattern in slice {
-                if pattern.kind != 4 {
-                    continue;
-                }
-                let pat = CStr::from_ptr(pattern.data.string.data.cast()).to_bytes();
-                if format_cpath_join(&mut scratch, item_path, pat)
-                    && CStr::from_bytes_until_nul(&scratch).is_ok_and(file_is_readable)
-                {
-                    append(
-                        &mut found,
-                        string(arena_string(
-                            arena.as_deref_mut(),
-                            borrowed(scratch.as_ptr()),
-                        )),
-                    );
-                    if !all {
-                        return found;
-                    }
+            if let Ok(name) = CStr::from_bytes_until_nul(&scratch)
+                && file_is_readable(name)
+            {
+                found.push(string(arena_bytes(arena.as_deref_mut(), name.to_bytes())));
+                if !all {
+                    return found.into_array();
                 }
             }
         }
-        found
     }
+    found.into_array()
 }
 
 pub(crate) fn reovim_runtime_get_named(
     lua: bool,
-    patterns: Array,
+    patterns: &Array,
     all: bool,
     arena: Option<&mut Arena>,
 ) -> Array {
@@ -131,7 +120,7 @@ pub(crate) fn reovim_runtime_get_named(
     reovim_runtime_get_named_common(lua, patterns, all, &path, arena)
 }
 
-pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
+pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: &Array, all: bool) -> Array {
     let path = thread_snapshot();
     reovim_runtime_get_named_common(lua, patterns, all, &path, None)
 }

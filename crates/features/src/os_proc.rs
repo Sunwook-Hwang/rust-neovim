@@ -533,31 +533,13 @@ mod win {
         let Some(entry) = find_proc_entry(target_pid) else {
             return vim::empty_dict();
         };
-        let name = entry.name_bytes();
-        // SAFETY: `out` has
-        // capacity 3 for the three `put` calls, and `name` points into `entry.name` which
-        // outlives `reovim_upcall_l6a_arena_string` (which copies the bytes into `arena`).
-        unsafe {
-            let mut out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(
-                Some(&mut *arena),
-                3,
-            );
-            vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
-            vim::put(&mut out, c"ppid", vim::integer(i64::from(entry.ppid)));
-            let api_name = vim::ApiString {
-                data: name.as_ptr().cast_mut(),
-                size: name.len(),
-            };
-            vim::put(
-                &mut out,
-                c"name",
-                vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                    Some(arena),
-                    api_name,
-                )),
-            );
-            out
-        }
+        let name = arena_bytes(Some(&mut *arena), entry.name_bytes());
+        let pairs = [
+            pair(c"pid", vim::integer(i64::from(pid))),
+            pair(c"ppid", vim::integer(i64::from(entry.ppid))),
+            pair(c"name", vim::string(name)),
+        ];
+        arena_dict_of(Some(arena), 3, &pairs)
     }
 }
 

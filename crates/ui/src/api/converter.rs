@@ -364,8 +364,7 @@ pub fn script_arg_with_strings(
     decode: fn(&[u8]) -> std::string::String,
 ) -> crate::script::Object {
     let object = helpers::OwnedObject::of(tv);
-    // SAFETY: `object` owns a well-formed API value.
-    unsafe { crate::script::api_object::from_api_with_strings(object.get(), decode) }
+    crate::script::api_object::from_api_with_strings(object.get(), decode)
 }
 
 pub fn script_result(result: &crate::script::Object, tv: &mut Value) {

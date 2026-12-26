@@ -1,0 +1,210 @@
+//! Owners, copies and errors of API values.
+use super::api_build::{Slots, alloc_nul_bytes, array, copy_string_in};
+use super::api_object::{
+    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, dictionary, string,
+};
+use super::api_value::{ApiValue, array_items, dict_pairs, text_bytes};
+use crate::{
+    allocation::{self, Arena},
+    value::Value,
+};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+
+/// Something an API value owns besides its plain data.
+enum Owned {
+    /// A block of the editor heap: the bytes of a string or key, or the items of a container.
+    Heap(*mut c_void),
+    LuaRef(i32),
+    ScriptRef(crate::script::ScriptEngine, i32),
+}
+/// Shows `visit` everything `o` owns; the children of a container come before its own items.
+fn each_owned(o: &ApiObject, visit: &mut impl FnMut(Owned)) {
+    match ApiValue::decode(o) {
+        Some(ApiValue::String(s)) => visit(Owned::Heap(s.data.cast())),
+        Some(ApiValue::Array(a)) => {
+            for item in array_items(a) {
+                each_owned(item, visit);
+            }
+            visit(Owned::Heap(a.items.cast()));
+        }
+        Some(ApiValue::Dict(d)) => {
+            for pair in dict_pairs(d) {
+                visit(Owned::Heap(pair.key.data.cast()));
+                each_owned(&pair.value, visit);
+            }
+            visit(Owned::Heap(d.items.cast()));
+        }
+        Some(ApiValue::LuaRef(r)) => visit(Owned::LuaRef(r)),
+        Some(ApiValue::ScriptRef(Some((engine, id)))) => visit(Owned::ScriptRef(engine, id)),
+        Some(
+            ApiValue::Nil
+            | ApiValue::Boolean(_)
+            | ApiValue::Integer(_)
+            | ApiValue::Float(_)
+            | ApiValue::Buffer(_)
+            | ApiValue::Window(_)
+            | ApiValue::Tabpage(_)
+            | ApiValue::ScriptRef(None),
+        ) => {}
+        None => std::process::abort(),
+    }
+}
+/// An API value on the editor heap with one owner: its memory and references go when it drops.
+pub struct OwnedObject(ApiObject);
+impl OwnedObject {
+    /// # Safety
+    /// `o` and everything in it is on the editor heap, and nobody else frees it.
+    pub unsafe fn from_raw(o: ApiObject) -> Self {
+        Self(o)
+    }
+    /// The API form of `value`, copied to the editor heap.
+    pub fn of(value: &mut Value) -> Self {
+        Self(
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native(
+                value, None, false,
+            ),
+        )
+    }
+    pub fn get(&self) -> &ApiObject {
+        &self.0
+    }
+}
+impl Drop for OwnedObject {
+    fn drop(&mut self) {
+        each_owned(&self.0, &mut |owned| match owned {
+            // SAFETY: `from_raw` was given the only owner of these heap blocks.
+            Owned::Heap(block) => unsafe { allocation::reovim_xfree(block) },
+            reference => release_reference(&reference),
+        });
+    }
+}
+
+/// Frees an API string, array, dict or object with everything in it.
+///
+/// # Safety
+/// `value` and everything in it is on the editor heap, and nobody else frees it.
+pub unsafe fn free_value(value: impl Into<ApiObject>) {
+    // SAFETY: the caller hands over the only owner of `value`.
+    drop(unsafe { OwnedObject::from_raw(value.into()) });
+}
+/// Gives back the Lua and script references in `o` and nothing else.
+pub fn release_references(o: &ApiObject) {
+    each_owned(o, &mut |owned| release_reference(&owned));
+}
+/// Gives back a Lua or script reference; heap blocks stay.
+fn release_reference(owned: &Owned) {
+    match *owned {
+        Owned::Heap(_) => {}
+        Owned::LuaRef(r) => crate::upcalls::reovim_lua_free_ref(r),
+        Owned::ScriptRef(engine, id) => crate::script::free_ref(engine, id),
+    }
+}
+pub fn clear_error(e: &mut ApiError) {
+    if e.kind != -1 {
+        // SAFETY: `e.message` is heap-allocated or null when `e.kind != -1`.
+        unsafe { allocation::reovim_xfree(e.message.cast()) };
+        e.message = ptr::null_mut();
+        e.kind = -1;
+    }
+}
+/// A copy of `o` in `arena` (the editor heap when `None`), with its own Lua and script references.
+pub fn copy_value(o: &ApiObject, arena: Option<&mut Arena>) -> ApiObject {
+    match ApiValue::decode(o) {
+        Some(ApiValue::String(s)) => string(copy_string_in(s, arena)),
+        Some(ApiValue::Array(a)) => array(copy_items(a, arena)),
+        Some(ApiValue::Dict(d)) => dictionary(copy_pairs(d, arena)),
+        Some(ApiValue::LuaRef(r)) => ApiObject {
+            kind: 7,
+            data: ApiData {
+                lua_ref: crate::upcalls::reovim_lua_copy_ref(r),
+            },
+        },
+        Some(ApiValue::ScriptRef(Some((engine, id)))) => {
+            crate::script::api_object::script_ref_object(
+                engine,
+                crate::script::copy_ref(engine, id),
+            )
+        }
+        Some(
+            ApiValue::Nil
+            | ApiValue::Boolean(_)
+            | ApiValue::Integer(_)
+            | ApiValue::Float(_)
+            | ApiValue::Buffer(_)
+            | ApiValue::Window(_)
+            | ApiValue::Tabpage(_)
+            | ApiValue::ScriptRef(None),
+        ) => *o,
+        None => std::process::abort(),
+    }
+}
+pub fn copy_items(a: &ApiArray, mut arena: Option<&mut Arena>) -> ApiArray {
+    let mut copies = Slots::objects(arena.as_deref_mut(), a.size);
+    for item in array_items(a) {
+        copies.push(copy_value(item, arena.as_deref_mut()));
+    }
+    copies.into_array()
+}
+pub fn copy_pairs(d: &ApiDict, mut arena: Option<&mut Arena>) -> ApiDict {
+    let mut copies = Slots::pairs(arena.as_deref_mut(), d.size);
+    for pair in dict_pairs(d) {
+        // nvim cuts the key of a copied pair at its first NUL (`cstr_as_string`).
+        let mut key = copy_string_in(&pair.key, arena.as_deref_mut());
+        key.size = text_bytes(&key).len();
+        copies.push(ApiPair {
+            key,
+            value: copy_value(&pair.value, arena.as_deref_mut()),
+        });
+    }
+    copies.into_dict()
+}
+pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::String {
+    let msg = if !err.message.is_null() {
+        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
+        unsafe { CStr::from_ptr(err.message.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        fallback.to_owned()
+    };
+    clear_error(err);
+    msg
+}
+pub fn set_error(err: &mut ApiError, kind: i32, message: &[u8]) {
+    assert_ne!(kind, -1);
+    let n = message.len().min(1024 * 1024 - 1);
+    err.message = alloc_nul_bytes(&message[..n]);
+    err.kind = kind;
+}
+/// An API error that is released with its owner, for calls whose error is not reported.
+pub struct OwnedError(ApiError);
+impl Default for OwnedError {
+    fn default() -> Self {
+        Self(ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        })
+    }
+}
+
+impl OwnedError {
+    pub fn slot(&mut self) -> &mut ApiError {
+        &mut self.0
+    }
+
+    pub fn has_error(&self) -> bool {
+        self.0.kind != -1
+    }
+
+    pub fn take_message(&mut self, fallback: &str) -> std::string::String {
+        take_error_message(&mut self.0, fallback)
+    }
+}
+impl Drop for OwnedError {
+    fn drop(&mut self) {
+        clear_error(&mut self.0);
+    }
+}

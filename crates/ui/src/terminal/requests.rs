@@ -5,7 +5,7 @@ use super::{
     retired::{AUGROUP_ALL, EVENT_TERMREQUEST, VTERM_SELECTION_PRIMARY, VV_TERMREQUEST},
 };
 use crate::{
-    api::{helpers::clear_error_ref, variables::Variables},
+    api::{helpers::clear_error, variables::Variables},
     autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     highlight::core::abi::direct::hl_add_url,
@@ -333,7 +333,7 @@ pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, 
         variables.set(&key, obj_string(title), false, None, &mut err);
     }
     buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) - 1);
-    clear_error_ref(&mut err);
+    clear_error(&mut err);
     status_redraw_buf(buffer.raw());
 }
 fn set_title(term: &TermData, title: &[u8]) {

@@ -17,6 +17,7 @@ use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use core::ffi::c_void;
+use reovim_state::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
 type A = *mut Arena;
@@ -37,7 +38,7 @@ macro_rules! check_upcall_l6a {
 }
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_buffer_collect_native,
-    (V, usize, i32, i32, bool, *mut Array, V, A)
+    (LiveBuffer<'_>, usize, i32, Option<&mut Arena>) -> Array
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
@@ -52,7 +53,7 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native,
     (*mut Object, T, bool, E)
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (T, A, bool) -> Object);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_vim_to_object_native, (&mut Value, Option<&mut Arena>, bool) -> Object);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, (*const u8, usize, E) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
@@ -64,45 +65,11 @@ check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>);
 check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
-check_upcall_l6a!(reovim_upcall_l6a_api_clear_error, (&mut Error));
-check_upcall_l6a!(reovim_upcall_l6a_api_free_object, (Object));
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);
-check_upcall_l6a!(reovim_upcall_l6a_entry_cstr_as_string, (*const u8) -> String);
 check_upcall_l6a!(reovim_upcall_l6a_entry_find_buffer_by_handle, (i32, E) -> V);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_api_clear_error_native,
-    (&mut Error)
-);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_api_free_dict_native, (Dict));
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_api_free_object_native,
-    (Object)
-);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_api_metadata_native, () -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_array_native, (Array, Option<&mut Arena>) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_copy_object_native, (Object, Option<&mut Arena>) -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_cstr_as_string, (*const u8) -> String);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_string_to_array_native, (String, bool, Option<&mut Arena>) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_entry_copy_object, (Object, Option<&mut Arena>) -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_arena_string, (Option<&mut Arena>, String) -> String);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_arena_dict, (Option<&mut Arena>, usize) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (i32, E) -> V);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_direct_api_clear_error,
-    (&mut Error)
-);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (Array));
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_direct_api_free_object,
-    (Object)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_direct_api_free_string,
-    (String)
-);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, (u64) -> ScriptContext);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_arena_array, (Option<&mut Arena>, usize) -> Array);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_arena_dict, (Option<&mut Arena>, usize) -> Dict);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach,
     (u64, bool, E)
@@ -188,7 +155,6 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error,
     (E, *const u8)
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict, (Option<&mut Arena>, usize) -> Dict);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name,
     (E, *const u8)

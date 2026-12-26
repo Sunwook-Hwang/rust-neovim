@@ -313,9 +313,7 @@ pub(super) fn get_text(
                         *buf = 0;
                         result = buf;
                     }
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(
-                        &mut error,
-                    );
+                    crate::script::api_own::clear_error(&mut error);
                 } else if object.kind == 4 {
                     result = object.data.string.data;
                     object = ApiObject {
@@ -323,7 +321,7 @@ pub(super) fn get_text(
                         data: ApiData { integer: 0 },
                     };
                 }
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
+                crate::script::api_own::free_value(object);
                 reovim_base::editor_globals::add_emsg_off(-(1));
                 if result.is_null() || reovim_base::editor_globals::did_emsg() != 0 {
                     retired::update_text_state(|s| s.error = true);

@@ -2,7 +2,7 @@
 use super::{
     dispatch::NativeModifiers, ex_docmd_retired::reovim_command_restart_ids, ranges::Exarg,
 };
-use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
+use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
@@ -217,10 +217,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     listen_alloc = reovim_xstrdup(result.data.string.data);
                     listen = listen_alloc;
                 }
-                let free_object: unsafe extern "C" fn(ApiObject) = core::mem::transmute(
-                    super::ex_docmd_retired::reovim_api_direct_api_free_object as *const (),
-                );
-                free_object(result);
+                super::ex_docmd_retired::free_value(result);
                 api_clear_error(&mut lua_error);
             }
             false

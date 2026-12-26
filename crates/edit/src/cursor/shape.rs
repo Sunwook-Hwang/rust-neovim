@@ -1,5 +1,10 @@
 //! Cursor style parsing and mode publication share the Native shape table.
-use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+use crate::allocation::Arena;
+use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+use crate::script::{
+    api_build::{arena_array_of, arena_dict_of, pair},
+    api_object::dictionary,
+};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -278,83 +283,49 @@ fn string(p: &CStr) -> ApiObject {
         },
     }
 }
-fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
-    assert!(dict.size < dict.capacity);
-    // SAFETY: `dict.items` is allocated for `dict.capacity` entries and `dict.size < dict.capacity`.
-    unsafe {
-        dict.items.add(dict.size).write(ApiPair {
-            key: ApiString {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            value,
-        });
-        dict.size += 1;
-    }
-}
-/// # Safety
-/// `arena` must be a valid Neovim `Arena *` for the duration of the call.
-pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
-    // SAFETY: Caller supplies a valid `arena` pointer; `shape_table` is a live 18-entry static.
-    unsafe {
-        let mut all = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-            arena.cast::<crate::allocation::Arena>().as_mut(),
-            18,
-        );
-        for i in 0..18 {
-            let p = table_ptr().add(i);
-            let mut d = crate::options::host::arena_dict(
-                arena,
-                3 + if (*p).used_for & 2 != 0 { 9 } else { 0 },
-            );
-            put(
-                &mut d,
-                c"name",
-                string(CStr::from_ptr((*p).full_name.cast())),
-            );
-            put(
-                &mut d,
-                c"short_name",
-                string(CStr::from_ptr((*p).name.cast())),
-            );
-            if (*p).used_for & 1 != 0 {
-                put(&mut d, c"mouse_shape", number((*p).mouse_shape));
+/// The 'guicursor' table as an API value: one dict per mode.
+pub fn mode_style_array(mut arena: Option<&mut Arena>) -> ApiArray {
+    let styles = with_rows(|rows| {
+        rows.each_ref().map(|row| {
+            // SAFETY: the names of every row are static NUL-terminated strings.
+            let [name, short_name] =
+                [row.full_name, row.name].map(|name| unsafe { CStr::from_ptr(name.cast()) });
+            let mut pairs = vec![
+                pair(c"name", string(name)),
+                pair(c"short_name", string(short_name)),
+            ];
+            if row.used_for & 1 != 0 {
+                pairs.push(pair(c"mouse_shape", number(row.mouse_shape)));
             }
-            if (*p).used_for & 2 != 0 {
-                let name = match (*p).shape {
+            if row.used_for & 2 != 0 {
+                let shape = match row.shape {
                     0 => c"block",
                     2 => c"vertical",
                     1 => c"horizontal",
                     _ => c"unknown",
                 };
-                put(&mut d, c"cursor_shape", string(name));
-                for (key, n) in [
-                    (c"cell_percentage", (*p).percentage),
-                    (c"blinkwait", (*p).blinkwait),
-                    (c"blinkon", (*p).blinkon),
-                    (c"blinkoff", (*p).blinkoff),
-                    (c"hl_id", (*p).id),
-                    (c"id_lm", (*p).language_id),
-                ] {
-                    put(&mut d, key, number(n));
-                }
-                for (key, id) in [(c"attr_id", (*p).id), (c"attr_id_lm", (*p).language_id)] {
-                    let attr = if id == 0 {
-                        0
-                    } else {
-                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(id)
-                    };
-                    put(&mut d, key, number(attr));
-                }
+                let attr = |id| match id {
+                    0 => 0,
+                    id => crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(id),
+                };
+                pairs.extend([
+                    pair(c"cursor_shape", string(shape)),
+                    pair(c"cell_percentage", number(row.percentage)),
+                    pair(c"blinkwait", number(row.blinkwait)),
+                    pair(c"blinkon", number(row.blinkon)),
+                    pair(c"blinkoff", number(row.blinkoff)),
+                    pair(c"hl_id", number(row.id)),
+                    pair(c"id_lm", number(row.language_id)),
+                    pair(c"attr_id", number(attr(row.id))),
+                    pair(c"attr_id_lm", number(attr(row.language_id))),
+                ]);
             }
-            all.items.add(all.size).write(ApiObject {
-                kind: 6,
-                data: ApiData { dict: d },
-            });
-            all.size += 1;
-        }
-        all
-    }
+            pairs
+        })
+    });
+    let styles =
+        styles.map(|pairs| dictionary(arena_dict_of(arena.as_deref_mut(), pairs.len(), &pairs)));
+    arena_array_of(arena, &styles)
 }
 pub fn reovim_cursor_is_block_during_visual(exclusive: bool) -> bool {
     with_rows(|rows| {

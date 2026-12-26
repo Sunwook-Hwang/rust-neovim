@@ -28,14 +28,12 @@ macro_rules! callback {
     };
 }
 callback!(reovim_api_direct_api_free_string,(value:String)->(),{helpers::reovim_api_api_free_string(value)});
-callback!(reovim_api_direct_api_free_array,(value:Array)->(),{helpers::free_array(value)});
+callback!(reovim_api_direct_api_free_array,(value:Array)->(),{helpers::free_value(value)});
 callback!(reovim_api_direct_api_free_object,(value:Object)->(),{helpers::reovim_api_api_free_object_native(value)});
 callback!(reovim_api_direct_api_free_dict,(value:Dict)->(),{helpers::reovim_api_api_free_dict_native(value)});
 callback!(reovim_api_direct_api_clear_error,safe,(value:&mut Error)->(),{helpers::reovim_api_api_clear_error_native(value)});
 callback!(reovim_api_direct_api_metadata,safe,()->Object,{helpers::metadata_cached()});
 callback!(reovim_api_direct_copy_array,safe,(value:Array,arena:Option<&mut Arena>)->Array,{helpers::reovim_api_copy_array_native(value,arena)});
-callback!(reovim_api_direct_arena_array,safe,(arena:Option<&mut Arena>,size:usize)->Array,{helpers::arena_array(arena,size)});
-callback!(reovim_api_direct_arena_dict,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
 callback!(reovim_api_direct_dict_check_writable,(dict:*mut VimDict,key:String,delete:bool,error:*mut Error)->*mut DictItem,{Variables::from_raw(dict).and_then(|mut variables|variables.writable_item(&key,delete,&mut *error).ok().flatten().map(core::ptr::from_mut)).unwrap_or(core::ptr::null_mut())});
 callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::sctx(id)});
@@ -56,7 +54,7 @@ callback!(reovim_api_indirect_reovim_window_try_leave,(state:*mut core::ffi::c_v
 callback!(reovim_api_indirect_reovim_lua_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
 callback!(reovim_api_indirect_reovim_std_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
 callback!(reovim_api_indirect_reovim_command_try_leave,(state:*mut core::ffi::c_void,error:*mut Error)->(),{helpers::try_leave(&*state.cast(),&mut *error)});
-callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error_ref(&mut error);window});
+callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error(&mut error);window});
 callback!(reovim_api_indirect_reovim_window_find_for_float,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_window_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_mapping_find_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
@@ -73,7 +71,6 @@ pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<*mut
     )
 }
 callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mut Value)->(),{let mut object=Object{kind:6,data:ApiData{dict}};converter::object_to_vim(&mut object,&mut *result,true)});
-callback!(reovim_api_indirect_reovim_option_arena_dict,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_dictionary,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,safe,(arena:Option<&mut Arena>,text:String)->String,{helpers::arena_string(arena,text)});
 callback!(reovim_api_indirect_reovim_ui_namespace_name,safe,(ns:u32)->*const u8,{extmark::describe(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});

@@ -190,9 +190,9 @@ pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiO
         ApiObject {
             kind: 4,
             data: ApiData {
-                string: crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
+                string: crate::script::api_build::arena_bytes(
                     arena.cast::<crate::allocation::Arena>().as_mut(),
-                    cstr_as_string(text_cstr),
+                    text_cstr.map_or(&[], core::ffi::CStr::to_bytes),
                 ),
             },
         }

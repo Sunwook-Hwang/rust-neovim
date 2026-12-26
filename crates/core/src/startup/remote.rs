@@ -5,9 +5,11 @@ use super::{main_retired as host, params::StartupParams};
 use crate::{
     environment::access::os_getenv_noalloc,
     event::socket::is_tcp_address,
-    script::api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
+    script::{
+        api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
+        api_own::free_value,
+    },
     upcalls::nlua_exec,
-    upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object,
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
@@ -220,7 +222,7 @@ pub(super) unsafe fn remote_request(
             );
             host::os_exit(2);
         };
-        api_free_object(result);
+        free_value(result);
         if should_exit {
             host::os_exit(0);
         }

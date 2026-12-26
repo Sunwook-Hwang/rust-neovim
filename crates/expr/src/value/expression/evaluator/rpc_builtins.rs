@@ -42,10 +42,11 @@ fn convert_arguments(
         .take_while(|arg| arg.kind != UNKNOWN)
         .zip(storage.iter_mut())
     {
-        // SAFETY: `arg` and `arena` are valid mutable references on the editor main thread.
-        *slot = unsafe {
-            funcs_retired::native::reovim_api_vim_to_object_native(arg, arena.as_mut_ptr(), reuse)
-        };
+        *slot = funcs_retired::native::reovim_api_vim_to_object_native(
+            arg,
+            Some(arena.arena_mut()),
+            reuse,
+        );
         count += 1;
     }
     ApiArray {

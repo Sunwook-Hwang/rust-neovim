@@ -408,7 +408,7 @@ fn defer(
             copied.write(if matches!((*data).kind, 0..=3) {
                 *data
             } else {
-                super::retired::copy_object(*data, None)
+                crate::script::api_own::copy_value(&*data, None)
             });
             (*ev).data = copied;
         }

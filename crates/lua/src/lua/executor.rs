@@ -2295,7 +2295,7 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
         lua.concat(2);
         lua.rethrow_error();
     }
-    let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, pattern, all);
+    let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, &pattern, all);
     reovim_lua_push_array(lua, result, 1);
     crate::api::incoming::reovim_api_direct_api_free_array(result);
     crate::api::incoming::reovim_api_direct_api_free_array(pattern);

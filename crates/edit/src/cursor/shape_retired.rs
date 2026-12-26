@@ -5,8 +5,7 @@
 #![allow(non_upper_case_globals)]
 use super::shape::{
     Entry, reovim_cursor_get_mode_idx, reovim_cursor_is_block_during_visual,
-    reovim_cursor_mode_str2int, reovim_cursor_mode_uses_syn_id, reovim_mode_style_array,
-    reovim_parse_shape_opt,
+    reovim_cursor_mode_str2int, reovim_cursor_mode_uses_syn_id, reovim_parse_shape_opt,
 };
 use crate::decoration::ApiArray;
 use core::{ffi::c_void, ptr};
@@ -93,12 +92,6 @@ macro_rules! entry {
         }
     };
 }
-entry!(
-    "mode_style_array",
-    entry_mode_style_array,
-    (arena: *mut c_void) -> ApiArray,
-    reovim_mode_style_array(arena)
-);
 entry!(
     "parse_shape_opt",
     entry_parse_shape_opt,

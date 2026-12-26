@@ -1,6 +1,6 @@
 //! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
 use super::{Fields as StackFields, IOBUFF, NAMEBUFF, cache, complete, script_info, source};
-use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
+use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,

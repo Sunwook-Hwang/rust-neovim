@@ -86,9 +86,10 @@ pub mod host {
     ) -> crate::script::api_object::ApiDict {
         // SAFETY: Caller passes a valid `Arena` pointer and requested entry count.
         unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
+            crate::script::api_build::arena_dict_of(
                 arena.cast::<crate::allocation::Arena>().as_mut(),
                 size,
+                &[],
             )
         }
     }
@@ -103,14 +104,9 @@ pub mod host {
         size: usize,
     ) -> ApiArray {
         // SAFETY: Caller passes a valid `UiArena` pointer and requested element count.
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-                arena.cast::<crate::allocation::Arena>().as_mut(),
-                size,
-            )
-        }
+        unsafe { crate::script::api_build::Slots::objects(arena.as_mut(), size).into_array() }
     }
-    pub use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as clear_error;
+    pub use crate::script::api_own::clear_error;
 }
 
 /// The address `offset` bytes into `object`; computing it touches no memory.

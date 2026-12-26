@@ -3,7 +3,7 @@ use super::{
     ex_docmd_retired::{UiCommandError, ui_native as native},
     ranges::Exarg,
 };
-use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
+use crate::script::api_own::clear_error as api_clear_error;
 use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
     decoration::ApiError, environment::access::os_getenv_noalloc, message::msg_putchar,

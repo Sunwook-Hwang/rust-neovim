@@ -1690,7 +1690,7 @@ fn preview_text(
         *globals_retired::textlock.get().cast::<i32>() = saved_lock;
         if error.kind != -1 {
             crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
-            crate::api::helpers::clear_error_ref(&mut error);
+            crate::api::helpers::clear_error(&mut error);
         }
         let memory = crate::options::host::cmdline_arena_finish(&mut arena);
         crate::options::host::cmdline_arena_free(memory);
@@ -2586,7 +2586,7 @@ fn redraw() {
                     if error.kind != -1 {
                         crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
                     }
-                    crate::api::helpers::clear_error_ref(&mut error);
+                    crate::api::helpers::clear_error(&mut error);
                     return;
                 }
                 let border = Rc::make_mut(config.border.get_or_insert_default());
@@ -2606,7 +2606,7 @@ fn redraw() {
                         base_border_attr
                     };
                 }
-                crate::api::helpers::clear_error_ref(&mut error);
+                crate::api::helpers::clear_error(&mut error);
                 if s.scrollbar.get() != 0 {
                     let raw = &border.chars[3];
                     let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());

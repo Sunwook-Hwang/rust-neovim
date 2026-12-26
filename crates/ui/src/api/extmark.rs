@@ -498,14 +498,14 @@ fn validate_namespace(ns: i64, err: &mut Error) -> bool {
 }
 
 fn resolve_live_buf<'a>(buf: i32) -> Option<LiveBuffer<'a>> {
-    let mut err = OwnedError::new();
-    helpers::find_buffer_live(buf, err.as_mut())
+    let mut err = OwnedError::default();
+    helpers::find_buffer_live(buf, err.slot())
 }
 
 fn resolve_live_buf_and_ns<'a>(buf: i32, ns: i64) -> Option<LiveBuffer<'a>> {
-    let mut err = OwnedError::new();
-    let b = helpers::find_buffer_live(buf, err.as_mut())?;
-    validate_namespace(ns, err.as_mut()).then_some(b)
+    let mut err = OwnedError::default();
+    let b = helpers::find_buffer_live(buf, err.slot())?;
+    validate_namespace(ns, err.slot()).then_some(b)
 }
 
 fn parse_extmark_filter(bytes: &[u8]) -> Option<i32> {
@@ -1946,7 +1946,7 @@ pub fn set_diag_location_extmarks(
             highlight: inline_highlight(),
         },
     };
-    let mut err = OwnedError::new();
+    let mut err = OwnedError::default();
     out_ids.clear();
     out_ids.reserve(resolved.len());
     for (row, col, end_row, end_col) in resolved {
@@ -1965,7 +1965,7 @@ pub fn set_diag_location_extmarks(
             false,
             false,
             true,
-            err.as_mut(),
+            err.slot(),
         ) {
             return false;
         }
@@ -2067,7 +2067,7 @@ fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
     });
     let id = helpers::hl_id(&obj, b"hl_group", err);
     if err.kind != -1 {
-        helpers::clear_error_ref(err);
+        helpers::clear_error(err);
         return None;
     }
     Some(id)
@@ -2128,7 +2128,7 @@ fn set_inline_hl_extmark(
         false,
         err,
     ) {
-        helpers::clear_error_ref(err);
+        helpers::clear_error(err);
         return false;
     }
     true
@@ -2467,7 +2467,7 @@ fn place_semantic_token(
         count,
         |r| buf_line_len(b, count, r),
     )?;
-    let mut err = OwnedError::new();
+    let mut err = OwnedError::default();
     let place = |hl_id: i32, priority: u16, err: &mut Error| {
         let flags = if hl_id > 0 { DECOR_FLAG_HL } else { 0 };
         set_inline_hl_extmark(
@@ -2475,13 +2475,12 @@ fn place_semantic_token(
         )
         .then_some(())
     };
-    let of_type = highlights.of_type(legend, token.kind, err.as_mut())?;
-    place(of_type, priority, err.as_mut())?;
+    let of_type = highlights.of_type(legend, token.kind, err.slot())?;
+    place(of_type, priority, err.slot())?;
     for modifier in modifier_numbers(&legend.modifiers, token.modifiers) {
-        let (of_mod, of_both) =
-            highlights.of_modifier(legend, token.kind, modifier, err.as_mut())?;
-        place(of_mod, priority.saturating_add(1), err.as_mut())?;
-        place(of_both, priority.saturating_add(2), err.as_mut())?;
+        let (of_mod, of_both) = highlights.of_modifier(legend, token.kind, modifier, err.slot())?;
+        place(of_mod, priority.saturating_add(1), err.slot())?;
+        place(of_both, priority.saturating_add(2), err.slot())?;
     }
     Some(())
 }
@@ -2571,8 +2570,8 @@ pub struct DiagSignSpec {
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
-    let mut err = OwnedError::new();
-    resolve_hl_group_name(name, err.as_mut())
+    let mut err = OwnedError::default();
+    resolve_hl_group_name(name, err.slot())
 }
 
 fn validate_underline_bounds(line_bytes: &[u8], col: i32, end_col: i32) -> bool {
@@ -2605,17 +2604,17 @@ pub fn apply_diag_show_batch(
     if items.is_empty() || (ul.is_none() && signs.is_none()) {
         return true;
     }
-    let mut err = OwnedError::new();
-    let Some(b) = helpers::find_buffer_live(buf, err.as_mut()) else {
+    let mut err = OwnedError::default();
+    let Some(b) = helpers::find_buffer_live(buf, err.slot()) else {
         return false;
     };
     if let Some(u) = ul
-        && !validate_namespace(u.ns, err.as_mut())
+        && !validate_namespace(u.ns, err.slot())
     {
         return false;
     }
     if let Some(s) = signs
-        && !validate_namespace(s.ns, err.as_mut())
+        && !validate_namespace(s.ns, err.slot())
     {
         return false;
     }
@@ -2715,7 +2714,7 @@ pub fn apply_diag_show_batch(
                         hl_id,
                         prio,
                         DECOR_FLAG_HL,
-                        err.as_mut(),
+                        err.slot(),
                     )
             };
             if !place_ul(uc.hl_ids[sev_idx]) {
@@ -2766,7 +2765,7 @@ pub fn apply_diag_show_batch(
                 false,
                 false,
                 false,
-                err.as_mut(),
+                err.slot(),
             ) {
                 return false;
             }
@@ -2992,8 +2991,8 @@ mod tests {
         assert!(opts.has(set_bits::BIT_URL));
         assert!(!opts.has(set_bits::BIT_CONCEAL));
 
-        let mut err = OwnedError::new();
-        assert_eq!(err.as_mut().kind, -1);
+        let mut err = OwnedError::default();
+        assert_eq!(err.slot().kind, -1);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Attribute ID tables, composition caches, inspection and UI publication.
 //! Storage remains Native owned; table slots never survive a publishing callback.
+use crate::script::api_build::{arena_array_of, arena_dict_of};
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
@@ -557,41 +558,6 @@ fn read_entry(id: i32) -> Entry {
 }
 fn attr_table_len() -> usize {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
-}
-/// Allocates space for `capacity` elements of `T` in `arena` (the editor heap when `None`),
-/// zero-initialized, and copies `items` into the prefix.
-fn arena_alloc_copy<T: Copy>(arena: Option<&mut Arena>, capacity: usize, items: &[T]) -> *mut T {
-    assert!(items.len() <= capacity);
-    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `arena_ptr` is null (heap fallback) or an exclusively borrowed live `Arena`; the
-    // zeroed allocation is aligned, holds `capacity >= items.len()` elements, and cannot overlap
-    // `items`.
-    unsafe {
-        let dst = allocation::reovim_arena_alloc(arena_ptr, capacity * mem::size_of::<T>(), true)
-            .cast::<T>();
-        if !items.is_empty() {
-            assert!(!dst.is_null());
-            ptr::copy_nonoverlapping(items.as_ptr(), dst, items.len());
-        }
-        dst
-    }
-}
-/// Allocates an `ApiArray` in `arena` (the editor heap when `None`) holding a copy of `items`.
-fn arena_array_of(arena: Option<&mut Arena>, items: &[ApiObject]) -> ApiArray {
-    ApiArray {
-        size: items.len(),
-        capacity: items.len(),
-        items: arena_alloc_copy(arena, items.len(), items),
-    }
-}
-/// Allocates an `ApiDict` in `arena` (the editor heap when `None`) with room for `capacity`
-/// pairs, holding a copy of `pairs`.
-fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[ApiPair]) -> ApiDict {
-    ApiDict {
-        size: pairs.len(),
-        capacity,
-        items: arena_alloc_copy(arena, capacity, pairs),
-    }
 }
 fn empty_dict() -> ApiDict {
     ApiDict {

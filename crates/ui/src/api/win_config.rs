@@ -443,7 +443,7 @@ fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
             b"shadow",
             &mut hl_err,
         );
-        helpers::clear_error_ref(&mut hl_err);
+        helpers::clear_error(&mut hl_err);
         for (i, id) in [
             (2, through),
             (3, blend),
@@ -1202,7 +1202,7 @@ fn open_window_inner(
         (wref, tab)
     };
     if tab.is_none() {
-        helpers::clear_error_ref(e);
+        helpers::clear_error(e);
         fail(e, 0, b"Window was closed immediately");
         return 0;
     }

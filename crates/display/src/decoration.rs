@@ -315,7 +315,7 @@ fn invoke(
             crate::decoration_diagnostic::report(ns, name, message);
         }
         clear_api_error(&mut error);
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
+        crate::script::api_own::free_value(ret);
         false
     }
 }
@@ -615,7 +615,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                         }
                     });
                 }
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(result);
+                crate::script::api_own::free_value(result);
                 let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
             }
             i += 1;
@@ -3158,26 +3158,20 @@ pub fn decor_to_dict_legacy(
         }
         if let Some(lines) = lines {
             let virt_lines = native_vec_slice(&lines.data.lines);
-            let mut chunks = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
-                arena.as_deref_mut(),
-                virt_lines.len(),
-            );
+            let mut chunks =
+                crate::script::api_build::Slots::objects(arena.as_deref_mut(), virt_lines.len());
             let mut flags = 0;
-            if !virt_lines.is_empty() && !chunks.items.is_null() {
-                let chunk_slots = core::slice::from_raw_parts_mut(chunks.items, virt_lines.len());
-                for (slot, line) in chunk_slots.iter_mut().zip(virt_lines) {
-                    flags = line.flags;
-                    let value =
-                        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
-                            line.line,
-                            highlight_name,
-                            lend(arena.as_deref_mut()).cast(),
-                        );
-                    *slot = array_object(value);
-                    chunks.size += 1;
-                }
+            for line in virt_lines {
+                flags = line.flags;
+                let value =
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+                        line.line,
+                        highlight_name,
+                        lend(arena.as_deref_mut()).cast(),
+                    );
+                chunks.push(array_object(value));
             }
-            put(h, dict, c"virt_lines", array_object(chunks));
+            put(h, dict, c"virt_lines", array_object(chunks.into_array()));
             put(h, dict, c"virt_lines_above", boolean(lines.flags & 4 != 0));
             put(h, dict, c"virt_lines_leftcol", boolean(flags & 1 != 0));
             put(

@@ -1,82 +1,10 @@
 //! API containers that are filled one element at a time.
 use super::helpers;
+pub(super) use crate::script::api_build::Slots;
 use crate::{
     allocation::Arena,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
 };
-
-/// The slots of an API array or dict, allocated with a fixed capacity, of which the first `len`
-/// hold elements. `finish` hands the slots over to the API value.
-pub(super) struct Slots<T> {
-    items: *mut T,
-    capacity: usize,
-    len: usize,
-}
-
-impl<T: Copy> Slots<T> {
-    /// Every slot: the allocators below return them zeroed, which is a nil object or an empty key.
-    #[inline]
-    fn all(&mut self) -> &mut [T] {
-        if self.capacity == 0 {
-            return &mut [];
-        }
-        // SAFETY: `items` is an exclusively owned allocation of `capacity` initialized elements.
-        unsafe { core::slice::from_raw_parts_mut(self.items, self.capacity) }
-    }
-
-    /// Adds an element. A container never gets more elements than it was allocated for.
-    #[inline]
-    pub(super) fn push(&mut self, element: T) {
-        let len = self.len;
-        self.all()[len] = element;
-        self.len += 1;
-    }
-
-    #[inline]
-    pub(super) fn last_mut(&mut self) -> Option<&mut T> {
-        let last = self.len.checked_sub(1)?;
-        self.all().get_mut(last)
-    }
-
-    pub(super) const fn is_full(&self) -> bool {
-        self.len == self.capacity
-    }
-}
-
-impl Slots<ApiObject> {
-    pub(super) fn objects(arena: Option<&mut Arena>, capacity: usize) -> Self {
-        Self {
-            items: helpers::arena_zeroed_objects(arena, capacity),
-            capacity,
-            len: 0,
-        }
-    }
-    pub(super) fn into_array(self) -> ApiArray {
-        ApiArray {
-            size: self.len,
-            capacity: self.capacity,
-            items: self.items,
-        }
-    }
-}
-
-impl Slots<ApiPair> {
-    pub(super) fn pairs(arena: Option<&mut Arena>, capacity: usize) -> Self {
-        let dict = helpers::arena_dict_of(arena, capacity, &[]);
-        Self {
-            items: dict.items,
-            capacity,
-            len: 0,
-        }
-    }
-    pub(super) fn into_dict(self) -> ApiDict {
-        ApiDict {
-            size: self.len,
-            capacity: self.capacity,
-            items: self.items,
-        }
-    }
-}
 
 /// An API value under construction.
 pub(super) enum Node {
@@ -89,16 +17,8 @@ impl Node {
     pub(super) const NIL: Self = Self::Value(helpers::nil());
 
     /// An array or dict without slots: it holds no allocation that must be freed.
-    pub(super) const EMPTY_ARRAY: Self = Self::Array(Slots {
-        items: core::ptr::null_mut(),
-        capacity: 0,
-        len: 0,
-    });
-    pub(super) const EMPTY_DICT: Self = Self::Dict(Slots {
-        items: core::ptr::null_mut(),
-        capacity: 0,
-        len: 0,
-    });
+    pub(super) const EMPTY_ARRAY: Self = Self::Array(Slots::EMPTY);
+    pub(super) const EMPTY_DICT: Self = Self::Dict(Slots::EMPTY);
 
     /// Adds `child` to this array.
     #[inline]
@@ -136,26 +56,8 @@ impl Node {
     pub(super) fn finish(self) -> ApiObject {
         match self {
             Self::Value(object) => object,
-            Self::Array(Slots {
-                items,
-                capacity,
-                len: size,
-            }) => ApiObject {
-                kind: 5,
-                data: ApiData {
-                    array: ApiArray {
-                        size,
-                        capacity,
-                        items,
-                    },
-                },
-            },
-            Self::Dict(pairs) => ApiObject {
-                kind: 6,
-                data: ApiData {
-                    dict: pairs.into_dict(),
-                },
-            },
+            Self::Array(elements) => helpers::array(elements.into_array()),
+            Self::Dict(pairs) => helpers::dictionary(pairs.into_dict()),
         }
     }
 }

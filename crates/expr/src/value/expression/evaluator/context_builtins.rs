@@ -154,10 +154,13 @@ pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
     unsafe {
         let saved = reovim_base::editor_globals::did_emsg();
         reovim_base::editor_globals::set_did_emsg(0);
-        let dict =
-            funcs_retired::native::reovim_api_vim_to_object_native(&mut args[0], &mut arena, true)
-                .data
-                .dict;
+        let dict = funcs_retired::native::reovim_api_vim_to_object_native(
+            &mut args[0],
+            Some(&mut arena),
+            true,
+        )
+        .data
+        .dict;
         funcs_retired::native::ctx_from_dict(dict, &mut temporary, &mut error);
         if error.kind != NO_ERROR {
             (crate::value::typval_retired::reovim_value_string_error)(

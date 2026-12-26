@@ -91,6 +91,8 @@ pub(super) use crate::value::window::retired::win_remove;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_tail as path_tail;
+pub(super) use crate::script::api_own::clear_error as api_clear_error;
+pub(super) use crate::script::api_own::free_value as api_free_object;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
@@ -101,9 +103,6 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as check_pos;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state as get_real_state;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;
 pub(super) use reovim_expr::value::expression::evaluator::userfunc::{

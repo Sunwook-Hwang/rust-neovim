@@ -1192,21 +1192,12 @@ pub fn reovim_ui_flush() {
             crate::value::window::reovim_win_ui_flush(false);
         }
         if with_ui_state(UiRuntimeState::take_pending_mode_info) {
-            let mut arena = Arena {
-                block: core::ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
-            let style = crate::cursor::shape::reovim_mode_style_array(
-                core::ptr::from_mut(&mut arena).cast(),
-            );
-            retired::ui_call_mode_info_set(
-                reovim_base::option_values::GUICURSOR.first_byte() != 0,
-                style,
-            );
-            let memory =
-                crate::allocation::reovim_arena_finish(core::ptr::from_mut(&mut arena).cast());
-            crate::allocation::reovim_arena_mem_free(memory);
+            crate::api::helpers::with_scratch_arena(|arena| {
+                retired::ui_call_mode_info_set(
+                    reovim_base::option_values::GUICURSOR.first_byte() != 0,
+                    crate::cursor::shape::mode_style_array(Some(arena)),
+                );
+            });
         }
         let obscured = reovim_ui_cursor_is_behind_floatwin();
         let starting = reovim_base::editor_globals::starting() != 0;
