@@ -8,6 +8,7 @@ use super::{field, load, plines};
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::arena::WindowId;
+use reovim_base::screen_grid::{ScreenGrid, message_grid, popup_grid};
 use reovim_state::typed_refs::{LiveWindow, win};
 
 /// Pure Safe Rust decision for the click/drag/release gate in `reovim_do_mouse`.
@@ -307,79 +308,49 @@ fn word_end(p: &mut Position) {
     });
 }
 fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> Option<LiveWindow<'static>> {
-    // SAFETY: Single-threaded editor runtime; screen grids and window list are live.
-    unsafe {
-        if *gridp
-            == (*crate::startup::globals_retired::msg_grid
-                .get()
-                .cast::<crate::value::abi_types::ScreenGrid>())
-            .handle
-        {
-            *rowp += reovim_base::editor_globals::msg_grid_pos();
-            *gridp = 1;
-        } else if *gridp > 1 {
-            let w = crate::upcalls_l6_grid::reovim_upcall_l6g_get_win_by_grid_handle(*gridp);
-            if let Some(win) = reovim_state::typed_refs::LiveWindow::from_raw(w)
-                && !(*win
-                    .field_ptr(reovim_state::typed_refs::win::GRID)
-                    .cast::<crate::value::abi_types::ScreenGrid>())
-                .chars
-                .is_null()
-                && !(win.read(reovim_state::typed_refs::win::FLOATING) && !win.float_facts().mouse)
-            {
-                *rowp = (*rowp
-                    - load::<i32>(
-                        w,
-                        crate::value::window::WIN_GRIDVIEW
-                            + core::mem::offset_of!(crate::value::abi_types::GridView, row),
-                    ))
-                .min(win.view_height() - 1);
-                *colp = (*colp
-                    - load::<i32>(
-                        w,
-                        crate::value::window::WIN_GRIDVIEW
-                            + core::mem::offset_of!(crate::value::abi_types::GridView, col),
-                    ))
-                .min(win.view_width() - 1);
-                return Some(win);
-            }
-        } else if *gridp == 0 {
-            let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_mouse_focus(*rowp, *colp);
-            if grid == crate::startup::globals_retired::pum_grid.get().cast() {
-                *gridp = (*grid).handle;
-                *rowp -= (*grid).comp_row;
-                *colp -= (*grid).comp_col;
-                return None;
-            }
-            let mut win = crate::value::window::host::firstwin_live();
-            while let Some(w_live) = win {
-                if w_live
-                    .field_ptr(reovim_state::typed_refs::win::GRID)
-                    .cast::<crate::value::abi_types::ScreenGrid>()
-                    == grid
-                {
-                    let w = w_live.as_ptr();
-                    *gridp = (*grid).handle;
-                    *rowp -= w_live.row()
-                        + load::<i32>(
-                            w,
-                            crate::value::window::WIN_GRIDVIEW
-                                + core::mem::offset_of!(crate::value::abi_types::GridView, row),
-                        );
-                    *colp -= w_live.col()
-                        + load::<i32>(
-                            w,
-                            crate::value::window::WIN_GRIDVIEW
-                                + core::mem::offset_of!(crate::value::abi_types::GridView, col),
-                        );
-                    return Some(w_live);
-                }
-                win = w_live.next();
-            }
-            *gridp = 1;
+    use reovim_state::typed_refs::win as fields;
+    if *gridp == message_grid().handle.get() {
+        *rowp += reovim_base::editor_globals::msg_grid_pos();
+        *gridp = 1;
+    } else if *gridp > 1 {
+        let win = window_of_grid(|grid| grid.handle.get() == *gridp)?;
+        if win.grid().has_cells() && !(win.read(fields::FLOATING) && !win.float_facts().mouse) {
+            let view = win.read(fields::GRIDVIEW);
+            *rowp = (*rowp - view.row).min(win.view_height() - 1);
+            *colp = (*colp - view.col).min(win.view_width() - 1);
+            return Some(win);
         }
-        None
+    } else if *gridp == 0 {
+        let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_mouse_focus(*rowp, *colp);
+        if let Some(popup) = grid.filter(|grid| core::ptr::eq(*grid, popup_grid())) {
+            *gridp = popup.handle.get();
+            *rowp -= popup.comp_row.get();
+            *colp -= popup.comp_col.get();
+            return None;
+        }
+        if let Some(grid) = grid
+            && let Some(win) = window_of_grid(|own| core::ptr::eq(own, grid))
+        {
+            let view = win.read(fields::GRIDVIEW);
+            *gridp = grid.handle.get();
+            *rowp -= win.row() + view.row;
+            *colp -= win.col() + view.col;
+            return Some(win);
+        }
+        *gridp = 1;
     }
+    None
+}
+/// The window of the current tab page whose own grid `found` accepts.
+fn window_of_grid(found: impl Fn(&ScreenGrid) -> bool) -> Option<LiveWindow<'static>> {
+    let mut win = crate::value::window::host::firstwin_live();
+    while let Some(live) = win {
+        if found(live.grid()) {
+            return Some(live);
+        }
+        win = live.next();
+    }
+    None
 }
 /// Find the window containing `(grid, row, col)` in inner (grid-relative) coordinates.
 pub fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> Option<LiveWindow<'static>> {
@@ -497,43 +468,29 @@ fn mouse_position(p: &mut Position) -> i32 {
     }
 }
 fn check_grid(col: &mut i32, flags: &mut i32) {
-    // SAFETY: Single-threaded editor runtime; `curwin` and its grid are live.
-    unsafe {
-        let win = crate::value::window::host::curwin_live().expect("live curwin");
-        let mut g = reovim_base::editor_globals::mouse_grid();
-        let mut r = reovim_base::editor_globals::mouse_row();
-        let mut c = reovim_base::editor_globals::mouse_col();
-        if inner(&mut g, &mut r, &mut c).map(|found| found.raw()) != Some(win.raw())
-            || win.read(reovim_state::typed_refs::win::REDRAW_TYPE) != 0
-        {
-            return;
-        }
-        let mut sr = 0;
-        let mut sc = 0;
-        let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(
-            win.field_ptr(reovim_state::typed_refs::win::GRIDVIEW)
-                .cast(),
-            &mut sr,
-            &mut sc,
-        );
-        if (*grid).handle != g || (*grid).chars.is_null() {
-            return;
-        }
-        r += sr;
-        c += sc;
-        if r < 0 || r >= (*grid).rows || c < 0 || c >= (*grid).cols {
-            return;
-        }
-        let v = *(*grid)
-            .vcols
-            .add(*(*grid).line_offset.add(r as usize) + c as usize);
-        if v >= 0 {
-            *col = v;
-        } else if v == -2 {
-            *flags |= 0x400;
-        } else if v == -3 {
-            *flags |= 0x200;
-        }
+    let win = crate::value::window::host::curwin_live().expect("live curwin");
+    let mut g = reovim_base::editor_globals::mouse_grid();
+    let mut r = reovim_base::editor_globals::mouse_row();
+    let mut c = reovim_base::editor_globals::mouse_col();
+    if inner(&mut g, &mut r, &mut c).map(|found| found.raw()) != Some(win.raw())
+        || win.read(reovim_state::typed_refs::win::REDRAW_TYPE) != 0
+    {
+        return;
+    }
+    let (grid, r, c) = win
+        .read(reovim_state::typed_refs::win::GRIDVIEW)
+        .adjust(r, c);
+    if grid.handle.get() != g || grid.cell(r, c).is_none() {
+        return;
+    }
+    let cells = grid.cells();
+    let v = cells.vcols[cells.line_offset[r as usize] + c as usize];
+    if v >= 0 {
+        *col = v;
+    } else if v == -2 {
+        *flags |= 0x400;
+    } else if v == -3 {
+        *flags |= 0x200;
     }
 }
 /// Refresh cursor shape and mouse reporting state.

@@ -50,7 +50,6 @@ use crate::compositor::retired::{
     entry_ui_comp_grid_cursor_goto as ui_comp_grid_cursor_goto,
     entry_ui_comp_grid_resize as ui_comp_grid_resize,
     entry_ui_comp_grid_scroll as ui_comp_grid_scroll,
-    entry_ui_comp_msg_set_pos as ui_comp_msg_set_pos, entry_ui_comp_raw_line as ui_comp_raw_line,
 };
 
 // `remote_ui_*` safe `&mut RemoteUi` kernels called by `UI_CALL`.
@@ -812,21 +811,7 @@ pub fn ui_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
     );
     let chunk_slice = &chunk[..ncells];
     let attrs_slice = &attrs[..ncells];
-    // SAFETY: `chunk_slice` and `attrs_slice` both have `ncells` readable elements,
-    // and `ui_comp_raw_line` runs on the main editor thread.
-    unsafe {
-        ui_comp_raw_line(
-            line.grid,
-            line.row,
-            line.startcol,
-            line.endcol,
-            line.clearcol,
-            line.clearattr,
-            line.flags,
-            chunk_slice.as_ptr(),
-            attrs_slice.as_ptr(),
-        );
-    }
+    crate::compositor::reovim_ui_comp_raw_line(line, chunk_slice, attrs_slice);
     broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"raw_line", |ui| {
         remote_ui::raw_line(
             ui,
@@ -843,41 +828,20 @@ pub fn ui_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
     });
 }
 
-pub unsafe extern "C" fn ui_composed_call_raw_line(
-    grid: i64,
-    row: i64,
-    startcol: i64,
-    endcol: i64,
-    clearcol: i64,
-    clearattr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    let ncells = (endcol - startcol).max(0) as usize;
-    let (chunk_slice, attrs_slice) = if ncells == 0 || chunk.is_null() || attrs.is_null() {
-        (&[][..], &[][..])
-    } else {
-        // SAFETY: Caller supplies `ncells` readable entries in `chunk` and `attrs`.
-        unsafe {
-            (
-                core::slice::from_raw_parts(chunk, ncells),
-                core::slice::from_raw_parts(attrs, ncells),
-            )
-        }
-    };
+/// Sends a line that the compositor made to the UIs that take one grid.
+pub fn ui_composed_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
     broadcast_remote_ui(UiBroadcastTarget::Composed, c"raw_line", |ui| {
         remote_ui::raw_line(
             ui,
-            grid,
-            row,
-            startcol,
-            endcol,
-            clearcol,
-            clearattr,
-            flags,
-            chunk_slice,
-            attrs_slice,
+            line.grid,
+            line.row,
+            line.startcol,
+            line.endcol,
+            line.clearcol,
+            line.clearattr,
+            line.flags,
+            chunk,
+            attrs,
         );
     });
 }
@@ -957,11 +921,12 @@ pub fn ui_call_msg_set_pos(
     grid: i64,
     row: i64,
     scrolled: bool,
-    sep_char: ApiString,
+    sep_char: u32,
     zindex: i64,
     compindex: i64,
 ) {
-    ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
+    crate::compositor::reovim_ui_comp_msg_set_pos(row, scrolled, sep_char);
+    let bytes = crate::grid::controller::glyph_with_slice(sep_char, <[u8]>::to_vec);
     broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"msg_set_pos", |ui| {
         remote_ui::push_event(
             ui,
@@ -970,7 +935,10 @@ pub fn ui_call_msg_set_pos(
                 api_int(grid),
                 api_int(row),
                 api_bool(scrolled),
-                api_str(sep_char),
+                api_str(ApiString {
+                    data: bytes.as_ptr().cast_mut(),
+                    size: bytes.len(),
+                }),
                 api_int(zindex),
                 api_int(compindex),
             ],

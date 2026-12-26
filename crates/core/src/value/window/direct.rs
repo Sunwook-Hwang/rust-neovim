@@ -703,6 +703,7 @@ pub mod host_fns {
         }
     }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust as adjust_layers;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid as put_grid;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as remove_grid;
     #[inline]
     pub(crate) fn comp_col() {
@@ -710,40 +711,6 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw as must_redraw;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
-    #[inline]
-    pub(crate) fn put_grid(
-        g: reovim_base::typed_refs::LiveScreenGridMut<'_>,
-        row: i32,
-        col: i32,
-        height: i32,
-        width: i32,
-        valid: bool,
-    ) {
-        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
-                g.as_ptr().cast(),
-                row,
-                col,
-                height,
-                width,
-                valid,
-                false,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) fn adjust_grid(
-        g: reovim_base::typed_refs::LiveGridView<'_>,
-        r: &mut i32,
-        c: &mut i32,
-    ) -> *mut c_void {
-        // SAFETY: `g` is a live `GridView` and `r`/`c` are writable references on the main thread.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.as_ptr().cast(), r, c).cast()
-        }
-    }
-
     // --- Options ---
     #[inline]
     pub(crate) fn set_ch(n: i64) {
@@ -1301,13 +1268,6 @@ pub mod host_fns {
     pub(crate) fn destroy_grid(handle: i32) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
     }
-    #[inline]
-    pub(crate) fn free_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
-        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.as_ptr().cast());
-        }
-    }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush as popup_flush;
     #[inline]
     pub(crate) fn layout_error_ref(api_err: &mut ApiError, kind: i32) {
@@ -1320,13 +1280,6 @@ pub mod host_fns {
         if api_err.kind == -1 {
             api_err.kind = 0; // kErrorTypeException
             api_err.message = crate::value::duplicate_bytes(text.to_bytes());
-        }
-    }
-    #[inline]
-    pub(crate) fn assign_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
-        // SAFETY: `g` is a live writable `ScreenGrid` on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.as_ptr().cast());
         }
     }
     #[inline]

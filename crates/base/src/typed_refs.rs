@@ -266,47 +266,6 @@ pub mod synblock {
     pub const SPELLOPTIONS: FieldOffset<SynBlockTag, *mut u8> = FieldOffset::new(1112);
 }
 
-/// Marker tag for Neovim `ScreenGrid` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScreenGridTag;
-/// Borrowed live read-only view of a `ScreenGrid`.
-pub type LiveScreenGrid<'a> = LiveRef<'a, ScreenGridTag>;
-/// Borrowed live mutable view of a `ScreenGrid`.
-pub type LiveScreenGridMut<'a> = LiveRefMut<'a, ScreenGridTag>;
-
-/// Marker tag for Neovim `GridView` (`win_T.w_grid`): a view onto a `ScreenGrid`
-/// with a row/col offset, distinct from the `ScreenGrid` it targets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GridViewTag;
-/// Borrowed live read-only view of a `GridView`.
-pub type LiveGridView<'a> = LiveRef<'a, GridViewTag>;
-
-/// Typed `ScreenGrid` field offsets.
-pub mod grid_view {
-    use super::{FieldOffset, GridViewTag};
-
-    /// Position of the view in the grid it draws on.
-    pub const ROW: FieldOffset<GridViewTag, i32> = FieldOffset::new(8);
-    pub const COL: FieldOffset<GridViewTag, i32> = FieldOffset::new(12);
-}
-
-pub mod screen_grid {
-    use super::{FieldOffset, ScreenGridTag};
-    use crate::window_consts as window;
-    use core::ffi::c_void;
-
-    pub const HANDLE: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::SCREEN_HANDLE);
-    pub const CHARS: FieldOffset<ScreenGridTag, *mut c_void> =
-        FieldOffset::new(window::SCREEN_CHARS);
-    pub const COMP_ROW: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_COMP_ROW);
-    pub const COMP_COL: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_COMP_COL);
-    pub const COMP_INDEX: FieldOffset<ScreenGridTag, usize> =
-        FieldOffset::new(window::GRID_COMP_INDEX);
-    pub const ZINDEX: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_ZINDEX);
-    pub const MOUSE: FieldOffset<ScreenGridTag, bool> = FieldOffset::new(window::SCREEN_MOUSE);
-    pub const VALID: FieldOffset<ScreenGridTag, bool> = FieldOffset::new(window::GRID_VALID);
-}
-
 /// Marker tag for Neovim `aucmd_win_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AucmdWinTag;
@@ -1861,16 +1820,13 @@ pub mod win {
     pub const CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORLINE);
     pub const CURSORCOLUMN: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CURSORCOLUMN);
-    /// `w_grid`: the window's `GridView` (pass this to `grid_line_start`).
-    pub const GRIDVIEW: FieldOffset<WindowTag, super::GridViewTag> =
+    /// `w_grid`: where the window is drawn.
+    pub const GRIDVIEW: FieldOffset<WindowTag, crate::screen_grid::GridView> =
         FieldOffset::new(window::WIN_GRIDVIEW);
-    /// `w_grid_alloc`: the window's own `ScreenGrid`.
-    pub const GRID: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRID);
-    pub const GRID_HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::GRID_HANDLE);
-    pub const GRID_CHARS: FieldOffset<WindowTag, *mut c_void> =
-        FieldOffset::new(window::GRID_CHARS);
-    pub const GRID_PENDING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_PENDING);
-    pub const GRID_MOUSE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::GRID_MOUSE);
+    /// `w_grid_alloc`: the grid the window has from its start to its end. It has cells only while the
+    /// window is drawn on a grid of its own.
+    pub const GRID: FieldOffset<WindowTag, Option<&'static crate::screen_grid::ScreenGrid>> =
+        FieldOffset::new(window::WIN_GRID);
     pub const SCBIND_POS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCBIND_POS);
     pub const NS_HL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NS_HL);
     /// `offsetof(win_T, w_ns_set)` (`Set(uint32_t)`).
@@ -1910,7 +1866,6 @@ pub mod win {
     pub const ALL_SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
         FieldOffset::new(oc::WINDOW_ALL_SCRIPT_CONTEXTS);
     pub const BLEND: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_BLEND);
-    pub const BLENDING: FieldOffset<WindowTag, bool> = FieldOffset::new(oc::WINDOW_GRID_BLENDING);
     pub const BRIOPT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_BRIOPT);
     pub const BRIOPT_LIST: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_BRIOPT_LIST);
     pub const CURSORLINE_FLAGS: FieldOffset<WindowTag, u8> =
@@ -1922,8 +1877,6 @@ pub mod win {
     pub const FILL_CHAR_STATE: FieldOffset<WindowTag, oc::FillChars> =
         FieldOffset::new(oc::WINDOW_FILL_CHAR_STATE);
     pub const FLOATING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
-    pub const GRID_BLENDING: FieldOffset<WindowTag, bool> =
-        FieldOffset::new(oc::WINDOW_GRID_BLENDING);
     pub const HIGHLIGHT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_HIGHLIGHT);
     pub const HIGHLIGHT_DIRTY: FieldOffset<WindowTag, bool> =
         FieldOffset::new(oc::WINDOW_HIGHLIGHT_DIRTY);
@@ -2195,7 +2148,6 @@ pub mod win {
     /// `offsetof(win_T, w_briopt_vcol)` (`int`)
     pub const BRIOPT_VCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(4116);
     /// `offsetof(win_T, w_grid_alloc.valid)` (`bool`)
-    pub const GRID_VALID: FieldOffset<WindowTag, bool> = FieldOffset::new(10376);
     /// `offsetof(win_T, w_statuscol_line_count)` (`linenr_T` / `i32`)
     pub const STATUSCOL_LINE_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(10916);
     /// `offsetof(win_T, w_nrwidth_width)` (`int`)
@@ -2320,7 +2272,6 @@ mod tests {
             w1.write(win::BLEND, 42);
             w1.write(win::FLOATING, true);
             w1.write(win::POS_CHANGED, true);
-            w1.write(win::BLENDING, true);
             w1.write(win::HANDLE, 1001);
             w1.write(win::TOPLINE, 12);
             w1.write(win::BOTLINE, 52);
@@ -2331,7 +2282,6 @@ mod tests {
             assert_eq!(w1.read(win::BLEND), 42);
             assert!(w1.is_floating());
             assert!(w1.read(win::POS_CHANGED));
-            assert!(w1.read(win::BLENDING));
             assert_eq!(w1.handle(), 1001);
             assert_eq!(w1.topline(), 12);
             assert_eq!(w1.botline(), 52);
@@ -2403,7 +2353,6 @@ mod tests {
         assert_aligned(win::FOLDLEVEL);
         assert_aligned(win::STATUSLINE);
         assert_aligned(win::BLEND);
-        assert_aligned(win::BLENDING);
         assert_aligned(win::FILL_CHAR_STATE);
         assert_aligned(win::LIST_CHAR_STATE);
         assert_aligned(win::SCRIPT_CONTEXTS);
@@ -2536,13 +2485,7 @@ mod tests {
             win::SIGN_OPTION.offset(),
             crate::options_consts::WINDOW_SIGN_OPTION
         );
-        assert_eq!(win::GRID_HANDLE.offset(), crate::window_consts::GRID_HANDLE);
-        assert_eq!(win::GRID_CHARS.offset(), crate::window_consts::GRID_CHARS);
-        assert_eq!(
-            win::GRID_PENDING.offset(),
-            crate::window_consts::GRID_PENDING
-        );
-        assert_eq!(win::GRID_MOUSE.offset(), crate::window_consts::GRID_MOUSE);
+        assert_eq!(win::GRID.offset(), crate::window_consts::WIN_GRID);
         assert_eq!(
             win::SCBIND_POS.offset(),
             crate::window_consts::WIN_SCBIND_POS
@@ -3026,7 +2969,6 @@ mod tests {
         assert_aligned(win::BRIOPT_SHIFT);
         assert_aligned(win::BRIOPT_SBR);
         assert_aligned(win::BRIOPT_VCOL);
-        assert_aligned(win::GRID_VALID);
         assert_aligned(win::STATUSCOL_LINE_COUNT);
         assert_aligned(win::NRWIDTH_WIDTH);
     }

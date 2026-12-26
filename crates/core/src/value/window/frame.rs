@@ -9,8 +9,7 @@ use reovim_base::click_table::ClickArea;
 use reovim_base::float_config::{FloatConfig, RelativeTo, WinStyle, border_differs};
 use reovim_base::live_state;
 use reovim_base::typed_refs::{
-    BufferRef, BufferTypeKind, FrameLayout, GridViewTag, LiveBuffer, LiveWindow, LiveWindowMut,
-    ScreenGridTag, WindowRef,
+    BufferRef, BufferTypeKind, FrameLayout, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef,
 };
 use reovim_base::window_store::replace_config;
 use std::ffi::CString;
@@ -2260,7 +2259,7 @@ fn tabpage_check_windows(old_tab: Option<TabpageId>) {
                         win_append(after, window, None);
                     }
                 } else {
-                    super::host::remove_grid(live_w.field_ptr(win::GRID).cast());
+                    super::host::remove_grid(live_w.as_ref().grid());
                 }
             }
             live_w.write(win::POS_CHANGED, true);
@@ -2599,21 +2598,20 @@ fn free_wininfo(
         crate::allocation::xfree(info);
     }
 }
+/// Frees the cells of the grid of a window. One that starts anew (`reinit`) keeps the grid; else the
+/// window ends and the next new window gets it.
 fn win_free_grid_live(live_win: &mut LiveWindowMut<'_>, reinit: bool) {
     use reovim_base::typed_refs::win;
-    // SAFETY: `live_win` is a live writable `win_T` on the editor main thread.
-    unsafe {
-        let handle = live_win.read(win::GRID_HANDLE);
-        if handle != 0 && super::host::multigrid() {
-            super::host::destroy_grid(handle);
-        }
-        let grid = live_win.field_ptr(win::GRID);
-        if let Some(live_grid) = reovim_base::typed_refs::LiveScreenGridMut::from_raw(grid) {
-            super::host::free_grid(live_grid);
-        }
-        if reinit {
-            core::slice::from_raw_parts_mut(grid.cast::<u8>(), super::GRID_SIZE).fill(0);
-        }
+    let grid = live_win.as_ref().grid();
+    let handle = grid.handle.get();
+    if handle != 0 && super::host::multigrid() {
+        super::host::destroy_grid(handle);
+    }
+    if reinit {
+        grid.reset();
+    } else {
+        live_win.write(win::GRID, None);
+        grid.release();
     }
 }
 
@@ -2769,16 +2767,17 @@ fn win_ui_flush(validate: bool) {
         let is_cur_tab = Some(live_tab) == cur_tab;
         let mut win_cur = super::first_win_live_mut(live_tab);
         while let Some(mut live_w) = win_cur {
-            if (live_w.read(win::POS_CHANGED) || live_w.read(win::GRID_PENDING))
-                && !live_w.read(win::GRID_CHARS).is_null()
+            if (live_w.read(win::POS_CHANGED)
+                || live_w.as_ref().grid().pending_comp_index_update.get())
+                && live_w.as_ref().grid().has_cells()
             {
                 if is_cur_tab {
                     ui_ext_win_position_live(&mut live_w, validate);
                 } else {
-                    eval_retired::reovim_window_hide_grid(live_w.read(win::GRID_HANDLE));
+                    eval_retired::reovim_window_hide_grid(live_w.as_ref().grid().handle.get());
                     live_w.write(win::POS_CHANGED, false);
                 }
-                live_w.write(win::GRID_PENDING, false);
+                live_w.as_ref().grid().pending_comp_index_update.set(false);
             }
             if is_cur_tab {
                 ui_ext_win_viewport_live(&mut live_w);
@@ -3988,12 +3987,10 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
             .wrapping_add(1);
         w.write(win::HANDLE, next_id);
         reovim_base::window_store::list_handle(next_id, w.raw());
-        w.write(win::GRID_MOUSE, true);
-        if let Some(live_grid) =
-            reovim_base::typed_refs::LiveScreenGridMut::from_raw(w.field_ptr(win::GRID))
-        {
-            super::host::assign_grid(live_grid);
-        }
+        let grid = reovim_base::screen_grid::ScreenGrid::acquire();
+        grid.mouse_enabled.set(true);
+        grid.assign_handle();
+        w.write(win::GRID, Some(grid));
         let vars = Dict::alloc_new(0);
         w.write(win::VARS, ptr::from_mut(vars).cast());
         super::host::init_vars(vars, &mut w, win::WINVAR);
@@ -4766,7 +4763,7 @@ const fn compute_viewport_event_bottom(
 }
 
 fn ui_ext_win_viewport_live(live_win: &mut LiveWindowMut<'_>) {
-    use reovim_base::typed_refs::{buf, screen_grid, win};
+    use reovim_base::typed_refs::{buf, win};
     if (super::host::curwin_live().map(LiveWindow::raw) != Some(live_win.raw())
         && !super::host::multigrid())
         || !live_win.read(win::VIEWPORT_INVALID)
@@ -4813,10 +4810,7 @@ fn ui_ext_win_viewport_live(live_win: &mut LiveWindowMut<'_>) {
     let event_bottom =
         compute_viewport_event_bottom(actual_bottom, count, live_win.read(win::EMPTY_ROWS));
     let cursor = live_win.read(win::CURSOR);
-    let grid_handle = live_win
-        .as_ref()
-        .sub_ref::<ScreenGridTag, _>(win::GRID)
-        .read(screen_grid::HANDLE);
+    let grid_handle = live_win.as_ref().grid().handle.get();
     eval_retired::reovim_window_send_viewport(
         grid_handle,
         live_win.as_ref().handle(),
@@ -4996,7 +4990,7 @@ pub fn win_close_othertab(
     tab: Option<TabpageId>,
     force: bool,
 ) -> bool {
-    use reovim_base::typed_refs::{LiveScreenGrid, buf, screen_grid, win};
+    use reovim_base::typed_refs::{buf, win};
 
     let Some(live_win) = live_win else {
         return false;
@@ -5104,14 +5098,12 @@ pub fn win_close_othertab(
                     win_new_screen_rows();
                 }
             }
-            let grid_ptr = live_win.field_ptr(win::GRID);
-            if super::host::multigrid()
-                && let Some(grid) = LiveScreenGrid::from_raw(grid_ptr)
-            {
-                super::host::close_grid(grid.read(screen_grid::HANDLE));
+            let grid = live_win.grid();
+            if super::host::multigrid() {
+                super::host::close_grid(grid.handle.get());
             }
             if live_win.is_floating() {
-                super::host::remove_grid(grid_ptr.cast());
+                super::host::remove_grid(grid);
             }
             reference = BufferNumber::of_opt(live_win.buffer());
             let mut direction = 0;
@@ -5149,7 +5141,7 @@ pub fn win_close_othertab(
 }
 
 pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveScreenGrid, buf, screen_grid, win};
+    use reovim_base::typed_refs::{LiveBuffer, buf, win};
     let Some(live_win) = live_win else {
         return 0;
     };
@@ -5344,14 +5336,12 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
         }
         super::host::split_lock_inc(1);
         let was_floating = live_win.is_floating();
-        let grid_ptr = live_win.field_ptr(win::GRID);
-        if super::host::multigrid()
-            && let Some(grid) = LiveScreenGrid::from_raw(grid_ptr)
-        {
-            super::host::close_grid(grid.read(screen_grid::HANDLE));
+        let grid = live_win.grid();
+        if super::host::multigrid() {
+            super::host::close_grid(grid.handle.get());
         }
         if was_floating {
-            super::host::remove_grid(grid_ptr.cast());
+            super::host::remove_grid(grid);
             if live_win.float_facts().external {
                 let cur_tab_ref = reovim_base::live_state::current_tab();
                 let mut tab = reovim_base::tabpage_store::first();
@@ -5490,16 +5480,15 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
     }
 }
 fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
-    use reovim_base::typed_refs::{LiveScreenGrid, LiveScreenGridMut, screen_grid, win};
+    use reovim_base::typed_refs::win;
     // SAFETY: `live_win` is a live writable `win_T` on the editor main thread.
     unsafe {
         live_win.write(win::POS_CHANGED, false);
-        let allocated_ptr = live_win.field_ptr(win::GRID);
-        let mut allocated = LiveScreenGridMut::from_raw(allocated_ptr).expect("win grid");
+        let allocated = live_win.as_ref().grid();
         if !live_win.as_ref().is_floating() {
             if super::host::multigrid() {
-                allocated.write(screen_grid::COMP_COL, live_win.read(win::COL));
-                allocated.write(screen_grid::COMP_ROW, live_win.read(win::ROW));
+                allocated.comp_col.set(live_win.read(win::COL));
+                allocated.comp_row.set(live_win.read(win::ROW));
             }
             eval_retired::reovim_window_send_position(live_win.as_ref());
             return;
@@ -5508,12 +5497,12 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
         let config_copy = live_win.as_ref().config();
         if config_copy.external {
             eval_retired::reovim_window_send_external_position(
-                allocated.read(screen_grid::HANDLE),
+                allocated.handle.get(),
                 live_win.read(win::HANDLE),
             );
             return;
         }
-        let mut grid_ptr = super::DEFAULT_GRID;
+        let mut target_grid = reovim_base::screen_grid::default_grid();
         let mut row = config_copy.row;
         let mut col = config_copy.col;
         let relative = config_copy.relative;
@@ -5521,21 +5510,18 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
             let anchor_ptr =
                 eval_retired::reovim_api_indirect_reovim_window_find_api_window(config_copy.window);
             if let Some(anchor) = LiveWindow::from_raw(anchor_ptr) {
-                let anchor_has_chars = !anchor
-                    .sub_ref::<ScreenGridTag, _>(win::GRID)
-                    .read(screen_grid::CHARS)
-                    .is_null();
                 if anchor.read(win::POS_CHANGED)
-                    && anchor_has_chars
+                    && anchor.grid().has_cells()
                     && reovim_base::live_state::current_tab()
                         .is_some_and(|ct| super::tabpage_win_valid(ct, anchor.raw()))
                 {
                     ui_ext_win_position(LiveWindowMut::from_raw(anchor_ptr), validate);
                 }
-                let (mut row_off, mut col_off) = (0, 0);
-                super::host::alloc_window_grid(anchor_ptr);
-                let anchor_gridview = anchor.sub_ref::<GridViewTag, _>(win::GRIDVIEW);
-                grid_ptr = super::host::adjust_grid(anchor_gridview, &mut row_off, &mut col_off);
+                if let Some(mut anchor) = LiveWindowMut::from_raw(anchor_ptr) {
+                    super::host::alloc_window_grid(&mut anchor);
+                }
+                let (grid, row_off, col_off) = anchor.read(win::GRIDVIEW).adjust(0, 0);
+                target_grid = grid;
                 row += f64::from(row_off);
                 col += f64::from(col_off);
                 if let Some(place) = config_copy.bufpos {
@@ -5561,11 +5547,11 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
                 tabline_height(),
             );
         }
-        let index = allocated.read(screen_grid::COMP_INDEX);
+        let index = allocated.comp_index.get();
         let zindex = live_win.as_ref().float_facts().zindex;
-        let previous_zindex = allocated.read(screen_grid::ZINDEX);
+        let previous_zindex = allocated.zindex.get();
         let resort = index != 0 && previous_zindex != zindex;
-        allocated.write(screen_grid::ZINDEX, zindex);
+        allocated.zindex.set(zindex);
         if resort {
             super::host::adjust_layers(index, previous_zindex < zindex);
         }
@@ -5583,14 +5569,13 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
         } else {
             0
         };
-        let target_grid = LiveScreenGrid::from_raw(grid_ptr).expect("target grid");
         let (comp_row, comp_col) = compute_float_comp_pos(FloatCompInput {
             row: row as i32,
             col: col as i32,
             height,
             width,
-            grid_row: target_grid.read(screen_grid::COMP_ROW),
-            grid_col: target_grid.read(screen_grid::COMP_COL),
+            grid_row: target_grid.comp_row.get(),
+            grid_col: target_grid.comp_col.get(),
             screen_rows: super::host::rows_val(),
             screen_cols: super::host::columns_val(),
             above,
@@ -5601,25 +5586,21 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
         live_win.write(win::ROW, comp_row);
         live_win.write(win::COL, comp_col);
         if !config_copy.hide {
-            if let Some(live_grid) = LiveScreenGridMut::from_raw(allocated_ptr) {
-                super::host::put_grid(live_grid, comp_row, comp_col, height, width, valid);
-            }
-            if super::host::multigrid()
-                && let Some(live_grid_ref) = LiveScreenGrid::from_raw(grid_ptr)
-            {
+            super::host::put_grid(allocated, comp_row, comp_col, height, width, valid, false);
+            if super::host::multigrid() {
                 eval_retired::reovim_window_send_float_position(
                     live_win.as_ref(),
                     &config_copy,
-                    live_grid_ref,
+                    target_grid,
                     row,
                     col,
                 );
             }
-            super::host::check_cursor_grid(allocated.read(screen_grid::HANDLE));
+            super::host::check_cursor_grid(allocated.handle.get());
             let mouse = live_win.as_ref().float_facts().mouse;
-            allocated.write(screen_grid::MOUSE, mouse);
+            allocated.mouse_enabled.set(mouse);
             if !valid {
-                allocated.write(screen_grid::VALID, false);
+                allocated.valid.set(false);
                 redraw_level_live(
                     Some(live_win.as_ref()),
                     crate::value::window::UPDATE_INVALID,
@@ -5627,9 +5608,9 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
             }
         } else {
             if super::host::multigrid() {
-                eval_retired::reovim_window_hide_grid(allocated.read(screen_grid::HANDLE));
+                eval_retired::reovim_window_hide_grid(allocated.handle.get());
             }
-            super::host::remove_grid(allocated_ptr.cast());
+            super::host::remove_grid(allocated);
         }
     }
 }
@@ -5780,7 +5761,7 @@ pub fn win_split_ins(
     direction: i32,
     flatten: Option<FrameId>,
 ) -> *mut c_void {
-    use reovim_base::typed_refs::{LiveScreenGrid, screen_grid, win};
+    use reovim_base::typed_refs::win;
     let new = live_new.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: `live_new` is a live window and editor globals are accessed on the main thread.
     unsafe {
@@ -6000,14 +5981,12 @@ pub fn win_split_ins(
                 win_init_live(&mut live_win, cur_win, flags);
             }
         } else if live_win.read(win::FLOATING_WIN) {
-            let grid_ptr = live_win.field_ptr(win::GRID);
-            super::host::remove_grid(grid_ptr.cast());
+            let grid = live_win.as_ref().grid();
+            super::host::remove_grid(grid);
             if super::host::multigrid() {
                 live_win.write(win::POS_CHANGED, true);
             } else {
-                let grid_handle =
-                    LiveScreenGrid::from_raw(grid_ptr).map_or(0, |g| g.read(screen_grid::HANDLE));
-                eval_retired::reovim_window_hide_grid(grid_handle);
+                eval_retired::reovim_window_hide_grid(grid.handle.get());
                 win_free_grid_live(&mut live_win, true);
             }
             if live_win.as_ref().float_facts().external {

@@ -148,7 +148,7 @@ fn display_showcmd_grid(clear: bool, text: &core::ffi::CStr) {
     // SAFETY: Single-threaded editor runtime; message grid view, rows, and highlight are live.
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-            crate::message::host::view(),
+            reovim_base::screen_grid::message_view(),
             *crate::message::host::rows() - 1,
         );
         let hl = crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight();

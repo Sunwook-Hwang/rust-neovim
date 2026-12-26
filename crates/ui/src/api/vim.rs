@@ -8,10 +8,10 @@ use crate::script::{
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::{converter, helpers};
-use crate::grid::controller::{GridPlanesRef, borrow_grid_planes_ref};
 use crate::{
     allocation::{self, Arena},
     command::normal,
@@ -1088,30 +1088,17 @@ fn list_uis(arena: Option<&mut Arena>) -> Array {
 fn select_popup(item: i64, insert: bool, finish: bool) {
     crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
 }
-/// The cell planes of the grid with UI handle `handle` (the default grid for `<= 1`): `Err` for
-/// an unknown or unallocated window grid, `Ok(None)` for an unallocated default or pum grid.
-fn inspect_grid(handle: i64) -> Result<Option<GridPlanesRef<'static>>, ()> {
-    let pum = crate::startup::globals_retired::pum_grid
-        .get()
-        .cast::<crate::compositor::Grid>();
-    // SAFETY: the default and pum grids are static editor `Grid`s and a live window's
-    // `w_grid_alloc` is its own `Grid`; all are read on the main thread and outlive this API
-    // call, and `grid_alloc` keeps their non-null planes sized `rows * cols`.
-    unsafe {
-        if handle == i64::from((*pum).handle) {
-            Ok(borrow_grid_planes_ref(&*pum))
-        } else if handle > 1 {
-            let win =
-                crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(handle as i32);
-            let window = LiveWindow::from_raw(win).ok_or(())?;
-            borrow_grid_planes_ref(&*window.field_ptr(win::GRID).cast())
-                .ok_or(())
-                .map(Some)
-        } else {
-            Ok(borrow_grid_planes_ref(
-                &*crate::grid::controller::GridCtl.default(),
-            ))
-        }
+/// The grid with UI handle `handle`, the default grid for `<= 1`; none for an unknown window grid
+/// and for one without cells.
+fn inspect_grid(handle: i64) -> Option<&'static ScreenGrid> {
+    if handle == i64::from(popup_grid().handle.get()) {
+        Some(popup_grid())
+    } else if handle > 1 {
+        crate::grid::controller::window_of_grid(handle as i32)
+            .map(LiveWindow::grid)
+            .filter(|grid| grid.has_cells() && grid.rows() > 0 && grid.cols() > 0)
+    } else {
+        Some(default_grid())
     }
 }
 fn inspect_cell(
@@ -1121,14 +1108,14 @@ fn inspect_cell(
     mut arena: Option<&mut Arena>,
     err: &mut Error,
 ) -> Array {
-    let Ok(planes) = inspect_grid(grid) else {
+    let Some(shown) = inspect_grid(grid) else {
         invalid_integer(err, c"grid handle", grid);
         return helpers::empty_array();
     };
     let (Ok(row), Ok(col)) = (i32::try_from(row), i32::try_from(col)) else {
         return helpers::empty_array();
     };
-    let Some((sc, attr)) = planes.and_then(|p| p.read_cell(row, col)) else {
+    let Some((sc, attr)) = shown.cell(row, col) else {
         return helpers::empty_array();
     };
     let mut text = [0u8; MAX_SCHAR];
@@ -1556,12 +1543,9 @@ fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {
             wmut.write(win::NRWIDTH_LINES, 0);
             crate::cursor::viewport::changed_window_setting(wref);
         }
-        let view = wref
-            .field_ptr(win::GRIDVIEW)
-            .cast::<crate::grid::controller::View>();
-        let row = (*view).row;
-        crate::grid::controller::abi::reovim_grid_win_grid_alloc(win);
-        if wref.read(win::LINES_VALID) == 0 || (*view).row != row {
+        let row = wref.read(win::GRIDVIEW).row;
+        crate::grid::controller::win_grid_alloc(&mut wmut);
+        if wref.read(win::LINES_VALID) == 0 || wref.read(win::GRIDVIEW).row != row {
             *flush = true;
         }
         if opts.statusline || opts.winbar {
@@ -1698,10 +1682,8 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         let cwin = cwin_live.map_or(ptr::null_mut(), LiveWindow::as_ptr);
         if opts.cursor
             && cwin_live.is_some_and(|w| {
-                let view = &*w
-                    .field_ptr(win::GRIDVIEW)
-                    .cast::<crate::grid::controller::View>();
-                view.target.is_null() || !(*view.target).valid
+                let target = w.read(win::GRIDVIEW).target;
+                target.is_none_or(|grid| !grid.valid.get())
             })
         {
             opts.flush = true;

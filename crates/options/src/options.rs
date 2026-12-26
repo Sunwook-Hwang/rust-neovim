@@ -2759,7 +2759,7 @@ export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) ->
         crate::value::window::reovim_set_winbar_win(window,false,valid_cursor);
         check_signcolumn(None, Some(&mut live));
         let blended = live.read(win::BLEND) > 0;
-        live.write(win::GRID_BLENDING, blended);
+        live.as_ref().grid().blending.set(blended);
     }
 });
 export!(reovim_didset_options2, () -> (), {

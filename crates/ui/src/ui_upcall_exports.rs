@@ -4,10 +4,10 @@ use crate::ui as u;
 use crate::ui::retired as ur;
 use crate::value::abi_types::ScreenGrid;
 use core::ffi::c_void;
+use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
-type G = *mut ScreenGrid;
 type CV = *const c_void;
 type B = bool;
 type I = i64;
@@ -93,7 +93,17 @@ e!(safe reovim_upcall_l6u_gui_attached, () -> B, ur::ui_gui_attached());
 e!(safe reovim_upcall_l6u_active, () -> usize, ur::ui_active());
 e!(safe reovim_upcall_l6u_vim_beep, (val: u32), ur::vim_beep(val));
 e!(reovim_upcall_l6u_remote_ui_has_hlstate, (ui: CV) -> B, (*ui.cast::<u::RemoteUi>()).extensions[7]);
-e!(reovim_upcall_l6u_line, (g: G, r: N, inv: B, s: N, e: N, cl: N, attr: N, wrap: B), u::reovim_ui_line(g.cast(), r, inv, s, e, cl, attr, wrap));
+#[unsafe(export_name = "reovim_upcall_l6u_line")]
+pub fn reovim_upcall_l6u_line(
+    grid: &ScreenGrid,
+    row: N,
+    invalid_row: B,
+    span: LineSpan,
+    attribute: N,
+    wrap: B,
+) {
+    u::reovim_ui_line(grid, row, invalid_row, span, attribute, wrap);
+}
 e!(raw reovim_upcall_l6u_c_chdir, (p: S), ur::ui_call_chdir(p));
 e!(raw reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
 e!(raw reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
@@ -121,7 +131,7 @@ e!(safe reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hi
 e!(raw reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
 e!(raw reovim_upcall_l6u_c_set_icon, (ic: S), ur::ui_call_set_icon(ic));
 e!(raw reovim_upcall_l6u_c_msg_history_show, (e: A, pc: B), ur::ui_call_msg_history_show(e, pc));
-e!(raw reovim_upcall_l6u_c_msg_set_pos, (g: I, r: I, sc: B, sep: S, z: I, ci: I), ur::ui_call_msg_set_pos(g, r, sc, sep, z, ci));
+e!(safe reovim_upcall_l6u_c_msg_set_pos, (g: I, r: I, sc: B, sep: u32, z: I, ci: I), ur::ui_call_msg_set_pos(g, r, sc, sep, z, ci));
 e!(raw reovim_upcall_l6u_c_msg_show, (k: S, c: A, rl: B, h: B, ap: B, id: O, tr: S), ur::ui_call_msg_show(k, c, rl, h, ap, id, tr));
 e!(raw reovim_upcall_l6u_c_msg_showmode, (c: A), ur::ui_call_msg_showmode(c));
 e!(safe reovim_upcall_l6u_c_win_external_pos, (g: I, w: N), ur::ui_call_win_external_pos(g, w));

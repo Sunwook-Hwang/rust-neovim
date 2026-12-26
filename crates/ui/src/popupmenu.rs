@@ -1,5 +1,5 @@
 //! Popup state is Native-owned; placement and lifecycle run in Rust.
-use crate::{compositor::Grid, startup::globals_retired};
+use crate::startup::globals_retired;
 use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_void},
@@ -8,6 +8,7 @@ use core::{
 use reovim_base::arena::WindowId;
 use reovim_base::float_config::{Anchor, BorderLook, FloatConfig};
 use reovim_base::menu_items::{MenuItem, MenuItems, Piece};
+use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
@@ -27,10 +28,6 @@ impl<const N: usize> Scratch<N> {
         self.0.as_mut_ptr().cast()
     }
 }
-
-/// Typed offset for `win_T.w_grid_view` (`GridView`).
-const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
-    FieldOffset::new(win::GRIDVIEW.offset());
 
 /// Safe Rust thread-local popup menu runtime state, replacing the zeroed
 /// `SyncCell<PumState>` global in `popupmenu/retired.rs`.
@@ -119,10 +116,6 @@ const KEYS: [i32; 11] = [
 const PREVIEW_FLAGS: [u32; 2] = [8, 16];
 const SCRATCH_OPTIONS: [i32; 5] = [297, 28, 29, 27, 70];
 const RENDER_HIGHLIGHTS: [i32; 9] = [49, 50, 41, 45, 47, 42, 46, 48, 51];
-#[inline(always)]
-fn pum_grid() -> *mut Grid {
-    globals_retired::pum_grid.get().cast()
-}
 use crate::cursor::plines::plines_range as line_height;
 use crate::cursor::viewport::validate_cursor_col as validate_column;
 use crate::cursor::viewport::validate_height;
@@ -1122,17 +1115,17 @@ fn check_clear() {
         if s.visible.get() || !s.drawn.get() {
             return;
         }
-        // SAFETY: Runs on the main editor thread with live `pum_grid()`, UI extensions, and compositor.
+        // SAFETY: Runs on the main editor thread with live `popup_grid()`, UI extensions, and compositor.
         unsafe {
             if s.external.get() {
                 crate::ui::retired::ui_call_popupmenu_hide();
             } else {
-                crate::compositor::reovim_ui_comp_remove_grid(pum_grid());
+                crate::compositor::reovim_ui_comp_remove_grid(popup_grid());
                 if crate::ui::reovim_ui_has(6) {
-                    crate::ui::retired::ui_call_win_close((*pum_grid()).handle as i64);
-                    crate::ui::retired::ui_call_grid_destroy((*pum_grid()).handle as i64);
+                    crate::ui::retired::ui_call_win_close(popup_grid().handle.get() as i64);
+                    crate::ui::retired::ui_call_grid_destroy(popup_grid().handle.get() as i64);
                 }
-                crate::grid::controller::abi::reovim_grid_grid_free(pum_grid());
+                popup_grid().free_cells();
             }
             s.drawn.set(false);
             s.external.set(false);
@@ -1177,9 +1170,12 @@ fn height() -> i32 {
     }
     pum_state(|s| s.height.get())
 }
+/// Whether a window is drawn on the default grid. One that was never drawn is not.
+fn is_default_grid(grid: Option<&ScreenGrid>) -> bool {
+    grid.is_some_and(|grid| ptr::eq(grid, default_grid()))
+}
 fn position_at_mouse(minimum_width: i32) {
-    // SAFETY: `pum_grid()` is the live main-thread popupmenu grid.
-    let pum_handle = unsafe { (*pum_grid()).handle };
+    let pum_handle = popup_grid().handle.get();
     pum_state(|s| {
         let screen_rows = crate::value::window::host::rows_val();
         let screen_cols = crate::value::window::host::columns_val();
@@ -1194,23 +1190,20 @@ fn position_at_mouse(minimum_width: i32) {
         if crate::ui::reovim_ui_has(6) && grid == 0 {
             crate::cursor::mouse::outer(&mut grid, &mut row, &mut col);
         }
-        if grid > 1 {
-            let window = crate::grid::controller::get_win_by_grid_handle(grid);
-            if let Some(win) = WindowRef::from_raw(window) {
-                // SAFETY: `window` was just resolved from a live grid handle on the main thread.
-                let live_win = unsafe { win.as_live() };
-                let wr = live_win.read(win::ROW);
-                let wc = live_win.read(win::COL);
-                row += wr;
-                col += wc;
-                s.window_row_offset.set(wr);
-                s.window_col_offset.set(wc);
-                let height = live_win.read(win::VIEW_HEIGHT);
-                let width = live_win.read(win::VIEW_WIDTH);
-                if height > 0 || width > 0 {
-                    max_row = (screen_rows - wr).max(wr + height);
-                    max_col = (screen_cols - wc).max(wc + width);
-                }
+        if grid > 1
+            && let Some(live_win) = crate::grid::controller::window_of_grid(grid)
+        {
+            let wr = live_win.read(win::ROW);
+            let wc = live_win.read(win::COL);
+            row += wr;
+            col += wc;
+            s.window_row_offset.set(wr);
+            s.window_col_offset.set(wc);
+            let height = live_win.read(win::VIEW_HEIGHT);
+            let width = live_win.read(win::VIEW_WIDTH);
+            if height > 0 || width > 0 {
+                max_row = (screen_rows - wr).max(wr + height);
+                max_col = (screen_cols - wc).max(wc + width);
             }
         }
         if pum_handle != 0 && grid == pum_handle {
@@ -1239,8 +1232,7 @@ fn position_at_mouse(minimum_width: i32) {
     });
 }
 fn select_mouse() {
-    // SAFETY: `pum_grid()` is the live main-thread popupmenu grid.
-    let pum_handle = unsafe { (*pum_grid()).handle };
+    let pum_handle = popup_grid().handle.get();
     pum_state(|s| {
         let (mut grid, mut row, mut col) = (
             reovim_base::editor_globals::mouse_grid(),
@@ -1282,13 +1274,9 @@ fn ui_flush() {
         if !s.drawn.get() || s.external.get() || !crate::ui::reovim_ui_has(6) {
             return;
         }
-        // SAFETY: Main-thread `pum_grid()` is live for the duration of this flush.
-        unsafe {
-            let grid = &mut *pum_grid();
-            if grid.handle != 0 && grid.pending_comp_index_update {
-                pum_float_position(s, grid);
-                grid.pending_comp_index_update = false;
-            }
+        let grid = popup_grid();
+        if grid.handle.get() != 0 && grid.pending_comp_index_update.replace(false) {
+            pum_float_position(s, grid);
         }
     });
 }
@@ -1409,7 +1397,6 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
     // SAFETY: the grids and windows of the editor are read on its main thread.
     unsafe {
         pum_state(|state| {
-            let default_grid = crate::grid::controller::GridCtl.default();
             if !state.visible.get() {
                 state.external.set(
                     crate::ui::reovim_ui_has(1)
@@ -1482,13 +1469,15 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                     };
                 }
                 if let Some(target_live) = LiveWindow::from_raw(target) {
-                    let view = target_live.read(WIN_GRIDVIEW);
+                    let view = target_live.read(win::GRIDVIEW);
                     // A window that was never drawn has no grid yet: anchor to the default grid.
-                    let window_grid = view.target.as_ref();
-                    state.anchor_grid.set(window_grid.map_or(1, |g| g.handle));
+                    let window_grid = view.target;
+                    state
+                        .anchor_grid
+                        .set(window_grid.map_or(1, |g| g.handle.get()));
                     row += view.row;
                     col += view.col;
-                    if view.target != default_grid {
+                    if !is_default_grid(view.target) {
                         row += target_live.read(win::ROW);
                         col += target_live.read(win::COL);
                         if window_grid.is_none() || !crate::ui::reovim_ui_has(6) {
@@ -1543,9 +1532,11 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                     break;
                 }
             }
-            (*pum_grid()).zindex = POPUP_ZINDEX[usize::from(
-                *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0,
-            )];
+            popup_grid().zindex.set(
+                POPUP_ZINDEX[usize::from(
+                    *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0,
+                )],
+            );
             redraw();
         })
     }
@@ -1795,7 +1786,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             loop {
                 state.visible.set(true);
                 state.drawn.set(true);
-                (*pum_grid()).zindex = POPUP_ZINDEX[1];
+                popup_grid().zindex.set(POPUP_ZINDEX[1]);
                 redraw();
                 let cur_ptr = crate::value::window::host::curwin_live()
                     .map_or(ptr::null_mut(), LiveWindow::as_ptr);
@@ -1846,7 +1837,7 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
     unsafe {
         if mouse == 0 {
             let win_ref = crate::value::window::host::curwin_live().expect("live curwin");
-            let view = win_ref.read(WIN_GRIDVIEW);
+            let view = win_ref.read(win::GRIDVIEW);
             reovim_base::editor_globals::set_mouse_row(view.row + win_ref.read(win::WROW));
             reovim_base::editor_globals::set_mouse_col(
                 view.col
@@ -1858,9 +1849,9 @@ pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
             );
             if crate::ui::reovim_ui_has(6) {
                 reovim_base::editor_globals::set_mouse_grid(
-                    view.target.as_ref().map_or(1, |g| g.handle),
+                    view.target.map_or(1, |g| g.handle.get()),
                 );
-            } else if view.target != crate::grid::controller::GridCtl.default() {
+            } else if !is_default_grid(view.target) {
                 reovim_base::editor_globals::set_mouse_grid(0);
                 reovim_base::editor_globals::set_mouse_row(
                     reovim_base::editor_globals::mouse_row() + win_ref.read(win::ROW),
@@ -2563,7 +2554,7 @@ fn redraw() {
         let has_border = border > 0;
         let mut config = FloatConfig::default();
         let mut look = BorderLook::default();
-        // SAFETY: Runs on the main editor thread with live `pum_grid()` and highlight/grid globals.
+        // SAFETY: Runs on the main editor thread with live `popup_grid()` and highlight/grid globals.
         unsafe {
             let mut border_attr = 0;
             let mut border_char = 0;
@@ -2616,12 +2607,14 @@ fn redraw() {
                     col_off += 1;
                 }
             }
-            (*pum_grid()).blending = reovim_base::option_values::PUMBLEND.get() > 0 || shadow;
-            crate::grid::controller::grid_assign_handle(&mut *pum_grid());
+            popup_grid()
+                .blending
+                .set(reovim_base::option_values::PUMBLEND.get() > 0 || shadow);
+            popup_grid().assign_handle();
             s.left_col.set(s.col.get() - col_off);
             s.right_col.set(s.left_col.get() + grid_width);
             let moved = crate::compositor::reovim_ui_comp_put_grid(
-                pum_grid(),
+                popup_grid(),
                 s.row.get(),
                 s.left_col.get(),
                 s.height.get() + border,
@@ -2632,32 +2625,32 @@ fn redraw() {
             let invalid = moved || s.invalid.get();
             s.invalid.set(false);
             reovim_base::editor_globals::set_must_redraw_pum(false);
-            if (*pum_grid()).chars.is_null()
-                || (*pum_grid()).rows != s.height.get() + border
-                || (*pum_grid()).cols != grid_width + border
+            if !popup_grid().has_cells()
+                || popup_grid().rows() != s.height.get() + border
+                || popup_grid().cols() != grid_width + border
             {
-                grid::reovim_grid_grid_alloc(
-                    pum_grid(),
+                crate::grid::controller::grid_alloc(
+                    popup_grid(),
                     s.height.get() + border,
                     grid_width + border,
                     !invalid,
                     false,
                 );
                 crate::ui::retired::ui_call_grid_resize(
-                    (*pum_grid()).handle as i64,
-                    (*pum_grid()).cols as i64,
-                    (*pum_grid()).rows as i64,
+                    popup_grid().handle.get() as i64,
+                    popup_grid().cols() as i64,
+                    popup_grid().rows() as i64,
                 );
             } else if invalid {
-                grid::reovim_grid_grid_invalidate(pum_grid());
+                crate::grid::controller::grid_invalidate(popup_grid());
             }
             if crate::ui::reovim_ui_has(6) {
-                pum_float_position(s, &*pum_grid());
+                pum_float_position(s, popup_grid());
             }
             let range = s.size.get() - s.height.get();
             if bordered {
                 crate::grid::controller::grid_draw_border(
-                    &mut *pum_grid(),
+                    popup_grid(),
                     &config,
                     &look.attrs,
                     [1; 4],
@@ -2697,7 +2690,7 @@ fn redraw() {
                     highlights[2]
                 });
                 let attr = combine_safe(window_attribute(highlights[2]), window_attribute(hlfs[0]));
-                crate::grid::controller::screengrid_line_start(&mut *pum_grid(), row, 0);
+                crate::grid::controller::screengrid_line_start(popup_grid(), row, 0);
                 if extra_space {
                     crate::grid::controller::grid_line_put_schar(
                         if s.rightleft.get() {
@@ -2945,8 +2938,7 @@ pub fn reovim_pum_invalidate() {
 }
 
 pub fn reovim_pum_recompose() {
-    // SAFETY: `pum_grid()` is the live main-thread popupmenu grid.
-    unsafe { crate::compositor::reovim_ui_comp_compose_grid(pum_grid()) }
+    crate::compositor::reovim_ui_comp_compose_grid(popup_grid());
 }
 
 pub fn reovim_pum_ext_select_item(item: i32, insert: bool, finish: bool) {
@@ -2980,10 +2972,10 @@ fn compute_float_anchor_coords(state: &PumRuntimeState) -> (&'static CStr, f64, 
 }
 
 #[inline(always)]
-fn pum_float_position(state: &PumRuntimeState, grid: &Grid) {
+fn pum_float_position(state: &PumRuntimeState, grid: &ScreenGrid) {
     let (anchor, anchor_row, anchor_col) = compute_float_anchor_coords(state);
     crate::ui::retired::ui_call_win_float_pos(crate::ui::retired::WinFloatPosArgs {
-        grid: grid.handle as i64,
+        grid: grid.handle.get() as i64,
         win: -1,
         anchor: crate::decoration::ApiString {
             data: anchor.as_ptr().cast_mut().cast(),
@@ -2993,10 +2985,10 @@ fn pum_float_position(state: &PumRuntimeState, grid: &Grid) {
         anchor_row,
         anchor_col,
         mouse_enabled: false,
-        zindex: grid.zindex as i64,
-        compindex: grid.comp_index as i32 as i64,
-        screen_row: grid.comp_row as i64,
-        screen_col: grid.comp_col as i64,
+        zindex: grid.zindex.get() as i64,
+        compindex: grid.comp_index.get() as i32 as i64,
+        screen_row: grid.comp_row.get() as i64,
+        screen_col: grid.comp_col.get() as i64,
     });
 }
 

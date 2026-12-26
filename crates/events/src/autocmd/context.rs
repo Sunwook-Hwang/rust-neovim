@@ -237,14 +237,12 @@ fn restore(save: &mut AutoCommandSave) {
                 super::retired::win_remove(id, None);
             }
             reovim_base::window_store::unlist_handle(*field::<i32>(*current, WINDOW[0]));
-            let grid = (*current).cast::<u8>().add(WINDOW[3]).cast::<c_void>();
-            if !(*field::<*mut c_void>(grid, WINDOW[4])).is_null() {
-                super::retired::ui_comp_remove_grid(grid.cast());
-                super::retired::ui_call_win_hide(*field::<i32>(
-                    (*current).cast::<u8>().add(WINDOW[3]).cast(),
-                    WINDOW[5],
-                ) as i64);
-                super::retired::grid_free((*current).cast::<u8>().add(WINDOW[3]).cast());
+            if let Some(grid) = LiveWindow::from_raw(*current).map(LiveWindow::grid)
+                && grid.has_cells()
+            {
+                super::retired::ui_comp_remove_grid(grid);
+                super::retired::ui_call_win_hide(i64::from(grid.handle.get()));
+                grid.free_cells();
             }
             (*(*WINDOWS).items.add(save.window_index as usize)).used = false;
             if let Some(tab) = reovim_base::live_state::current_tab()
@@ -270,7 +268,7 @@ fn restore(save: &mut AutoCommandSave) {
                 LiveWindow::from_raw(super::retired::win_find_by_handle(save.previous_window))
                     .and_then(LiveWindow::id),
             );
-            let dict = *field::<*mut Dict>(temporary, WINDOW[6]);
+            let dict = *field::<*mut Dict>(temporary, WINDOW[3]);
             super::retired::vars_clear(ptr::addr_of_mut!((*dict).table));
             if !(*field::<*mut u8>(temporary, WINDOW[2])).is_null() {
                 super::retired::win_fix_current_dir();
@@ -279,9 +277,9 @@ fn restore(save: &mut AutoCommandSave) {
             reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(crate::value::window::host::curwin());
             let lines = *field::<i32>(*buffer, BUFFER[3]);
-            if *field::<i32>(*current, WINDOW[7]) > lines {
-                *field::<i32>(*current, WINDOW[7]) = lines;
-                *field::<i32>(*current, WINDOW[8]) = 0;
+            if *field::<i32>(*current, WINDOW[4]) > lines {
+                *field::<i32>(*current, WINDOW[4]) = lines;
+                *field::<i32>(*current, WINDOW[5]) = 0;
             }
         } else {
             let saved = super::retired::win_find_by_handle(save.window_handle);
@@ -565,14 +563,11 @@ pub(crate) const BUFFER: [usize; 5] = [
     reovim_base::typed_refs::buf::LINES.offset(),
     reovim_base::typed_refs::buf::NUMBER.offset(),
 ];
-/// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_grid_alloc), offsetof(ScreenGrid, chars), offsetof(ScreenGrid, handle), offsetof(win_T, w_vars), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`
-pub(crate) const WINDOW: [usize; 9] = [
+/// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_vars), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`
+pub(crate) const WINDOW: [usize; 6] = [
     reovim_base::typed_refs::win::HANDLE.offset(),
     16,
     reovim_base::typed_refs::win::LOCALDIR.offset(),
-    10320,
-    reovim_base::typed_refs::screen_grid::CHARS.offset(),
-    reovim_base::typed_refs::screen_grid::HANDLE.offset(),
     reovim_base::typed_refs::win::VARS.offset(),
     reovim_base::typed_refs::win::TOPLINE.offset(),
     reovim_base::typed_refs::win::TOPFILL.offset(),

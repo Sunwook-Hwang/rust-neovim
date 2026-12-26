@@ -106,17 +106,6 @@ pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static decor_items: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static decor_state: SyncCell<Align8<328>> = SyncCell::new(Align8([0; 328]));
-pub static default_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-]));
-#[repr(C, align(8))]
-pub struct DefaultGridView(pub MutPtr, pub [u8; 8]);
-pub static default_gridview: SyncCell<DefaultGridView> = SyncCell::new(DefaultGridView(
-    MutPtr(default_grid.get().cast()),
-    [0, 0, 0, 0, 0, 0, 0, 0],
-));
 pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
@@ -132,12 +121,6 @@ pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
-pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-]));
-pub static msg_grid_adj: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
@@ -149,11 +132,6 @@ pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]))
 pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
-pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

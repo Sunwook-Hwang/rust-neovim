@@ -110,16 +110,11 @@ fn lua_version() -> CString {
 }
 
 fn reovim_intro_grid_start(window_grid: bool, row: i32) {
-    let grid = if window_grid {
-        crate::value::window::host::firstwin_live()
-            .map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
-    } else {
-        globals_retired::default_gridview.get().cast()
-    };
-    // SAFETY: `grid` is either the live `firstwin` gridview or `default_gridview` on the main thread.
-    unsafe {
-        grid_line_start(grid.cast(), row);
-    }
+    let first = crate::value::window::host::firstwin_live().filter(|_| window_grid);
+    let view = first.map_or_else(reovim_base::screen_grid::default_view, |w| {
+        w.read(win::GRIDVIEW)
+    });
+    grid_line_start(view, row);
 }
 
 fn reovim_intro_special_key() -> i32 {

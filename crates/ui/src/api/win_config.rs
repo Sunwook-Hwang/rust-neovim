@@ -1171,7 +1171,7 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: FloatConfig, e: &mut Error
             {
                 from.set_current_win(alt.and_then(|alt| alt.as_live().id()));
             }
-            compositor::reovim_ui_comp_remove_grid(wref.field_ptr(win::GRID).cast());
+            compositor::reovim_ui_comp_remove_grid(wref.grid());
             crate::screen::reovim_redraw_later(win, 40i32);
             crate::screen::reovim_set_must_redraw(40i32);
         }

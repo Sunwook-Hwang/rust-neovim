@@ -1572,13 +1572,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
         };
         let saved = *so;
         let view_height = win_read(win, win::VIEW_HEIGHT);
-        if (*crate::startup::globals_retired::default_grid
-            .get()
-            .cast::<crate::value::abi_types::ScreenGrid>())
-        .chars
-        .is_null()
-            || view_height == 0
-        {
+        if !reovim_base::screen_grid::has_screen() || view_height == 0 {
             check_cursor_lnum(win);
             let cur_line = cursor_pos(win).line;
             win_write(win, win::TOPLINE, cur_line);
@@ -1784,184 +1778,176 @@ pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {
     let mut width2 = 0;
     let mut did_sub = false;
     let previous = win_read(win, win::SKIPCOL);
-    // SAFETY: `win` is a live `WindowRef`; sidescroll, scrolloff, plines, and gridview state are live.
-    unsafe {
-        if width1 <= 0 {
-            win_write(win, win::WCOL, view_width - 1);
-            win_write(
-                win,
-                win::WROW,
-                view_height
-                    - 1
-                    - if win_read(win, win::WRAP) != 0 {
-                        0
-                    } else {
-                        win_read(win, win::EMPTY_ROWS)
-                    },
-            );
-        } else if win_read(win, win::WRAP) != 0 && view_width != 0 {
-            width2 = width1 + col_off2(win);
-            if cursor_pos(win).line == win_read(win, win::TOPLINE)
-                && previous > 0
-                && win_read(win, win::WCOL) >= previous
-            {
-                let sub = if previous <= width1 {
-                    width2
-                } else {
-                    width2 * ((previous - width1) / width2 + 1)
-                };
-                win_write(win, win::WCOL, win_read(win, win::WCOL) - sub);
-                did_sub = true;
-            }
-            let wcol = win_read(win, win::WCOL);
-            if wcol >= view_width {
-                let n = (wcol - view_width) / width2 + 1;
-                win_write(win, win::WCOL, wcol - n * width2);
-                win_write(win, win::WROW, win_read(win, win::WROW) + n);
-            }
-        } else if may_scroll && !win_read(win, win::CLINE_FOLDED) {
-            let siso = win.side_scrolloff();
-            let leftcol = win_read(win, win::LEFTCOL);
-            let left = i64::from(start - leftcol) - siso;
-            let right = i64::from(end - leftcol) - (i64::from(view_width) - siso) + 1;
-            if left < 0 || right > 0 {
-                let mut diff = if left < 0 { -left } else { right };
-                let new_left = if reovim_base::option_values::SIDESCROLL.get() == 0
-                    || diff >= i64::from(width1 / 2)
-                    || right >= left
-                {
-                    win_read(win, win::WCOL) - extra - width1 / 2
-                } else {
-                    if diff < reovim_base::option_values::SIDESCROLL.get() {
-                        diff = reovim_base::option_values::SIDESCROLL.get();
-                    }
-                    if left < 0 {
-                        leftcol - diff as i32
-                    } else {
-                        leftcol + diff as i32
-                    }
-                }
-                .max(0);
-                if new_left != leftcol {
-                    win_write(win, win::LEFTCOL, new_left);
-                    check_anchored_floats(win);
-                    win_redraw(win, 40);
-                }
-            }
-            win_write(
-                win,
-                win::WCOL,
-                win_read(win, win::WCOL) - win_read(win, win::LEFTCOL),
-            );
-        } else {
-            let wcol = win_read(win, win::WCOL);
-            let leftcol = win_read(win, win::LEFTCOL);
-            win_write(
-                win,
-                win::WCOL,
-                if wcol > leftcol { wcol - leftcol } else { 0 },
-            );
-        }
-        let cur_line = cursor_pos(win).line;
-        let fill_add = if cur_line == win_read(win, win::TOPLINE) {
-            win_read(win, win::TOPFILL)
-        } else {
-            plines::fill(win, cur_line)
-        };
-        win_write(win, win::WROW, win_read(win, win::WROW) + fill_add);
-        let mut plines = 0;
-        let so = win.scrolloff();
-        let wrow = win_read(win, win::WROW);
-        let past = wrow >= view_height
-            || ((previous > 0 || i64::from(wrow) + so >= i64::from(view_height)) && {
-                plines = plines::nofill(win, cur_line, false);
-                plines > view_height
-            });
-        if past
-            && view_height != 0
-            && cur_line == win_read(win, win::TOPLINE)
-            && width2 > 0
-            && view_width != 0
-        {
-            extra = 0;
-            if i64::from(win_read(win, win::SKIPCOL)) + so * i64::from(width2)
-                > i64::from(win_read(win, win::VIRTUAL_COLUMN))
-            {
-                extra = 1;
-            }
-            if plines == 0 {
-                plines = plines::plines_win(win, cur_line, false);
-            }
-            plines -= 1;
-            let mut n = if i64::from(plines) > i64::from(win_read(win, win::WROW)) + so {
-                (i64::from(win_read(win, win::WROW)) + so) as i32
-            } else {
-                plines
-            };
-            if i64::from(n) >= i64::from(view_height + win_read(win, win::SKIPCOL) / width2) - so {
-                extra += 2;
-            }
-            if extra == 3 || i64::from(view_height) <= so * 2 {
-                n = win_read(win, win::VIRTUAL_COLUMN) / width2;
-                n = if n > view_height / 2 {
-                    n - view_height / 2
-                } else {
+    if width1 <= 0 {
+        win_write(win, win::WCOL, view_width - 1);
+        win_write(
+            win,
+            win::WROW,
+            view_height
+                - 1
+                - if win_read(win, win::WRAP) != 0 {
                     0
-                };
-                n = n.min(plines - view_height + 1);
-                win_write(
-                    win,
-                    win::SKIPCOL,
-                    if n > 0 { width1 + (n - 1) * width2 } else { 0 },
-                );
-            } else if extra == 1 {
-                extra = ((i64::from(win_read(win, win::SKIPCOL)) + so * i64::from(width2)
-                    - i64::from(win_read(win, win::VIRTUAL_COLUMN))
-                    + i64::from(width2 - 1))
-                    / i64::from(width2)) as i32;
-                if extra > 0 {
-                    let cur_skip = win_read(win, win::SKIPCOL);
-                    if extra * width2 > cur_skip {
-                        extra = cur_skip / width2;
-                    }
-                    win_write(win, win::SKIPCOL, cur_skip - extra * width2);
-                }
-            } else if extra == 2 {
-                end = (n - view_height + 1) * width2;
-                let vcol = win_read(win, win::VIRTUAL_COLUMN);
-                while end > vcol {
-                    end -= width2;
-                }
-                win_write(win, win::SKIPCOL, win_read(win, win::SKIPCOL).max(end));
-            }
-            let cur_skip = win_read(win, win::SKIPCOL);
-            let row_sub = if did_sub {
-                (cur_skip - previous) / width2
+                } else {
+                    win_read(win, win::EMPTY_ROWS)
+                },
+        );
+    } else if win_read(win, win::WRAP) != 0 && view_width != 0 {
+        width2 = width1 + col_off2(win);
+        if cursor_pos(win).line == win_read(win, win::TOPLINE)
+            && previous > 0
+            && win_read(win, win::WCOL) >= previous
+        {
+            let sub = if previous <= width1 {
+                width2
             } else {
-                cur_skip / width2
+                width2 * ((previous - width1) / width2 + 1)
             };
-            win_write(win, win::WROW, win_read(win, win::WROW) - row_sub);
-            if win_read(win, win::WROW) >= view_height {
-                extra = win_read(win, win::WROW) - view_height + 1;
-                win_write(
-                    win,
-                    win::SKIPCOL,
-                    win_read(win, win::SKIPCOL) + extra * width2,
-                );
-                win_write(win, win::WROW, win_read(win, win::WROW) - extra);
-            }
-            extra = (previous - win_read(win, win::SKIPCOL)) / width2;
-            if !(*win
-                .field_ptr(win::GRIDVIEW)
-                .cast::<crate::value::abi_types::GridView>())
-            .target
-            .is_null()
-            {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_win_scroll_lines(win, 0, extra);
-            }
-        } else if win_read(win, win::SMOOTHSCROLL) == 0 {
-            win_write(win, win::SKIPCOL, 0);
+            win_write(win, win::WCOL, win_read(win, win::WCOL) - sub);
+            did_sub = true;
         }
+        let wcol = win_read(win, win::WCOL);
+        if wcol >= view_width {
+            let n = (wcol - view_width) / width2 + 1;
+            win_write(win, win::WCOL, wcol - n * width2);
+            win_write(win, win::WROW, win_read(win, win::WROW) + n);
+        }
+    } else if may_scroll && !win_read(win, win::CLINE_FOLDED) {
+        let siso = win.side_scrolloff();
+        let leftcol = win_read(win, win::LEFTCOL);
+        let left = i64::from(start - leftcol) - siso;
+        let right = i64::from(end - leftcol) - (i64::from(view_width) - siso) + 1;
+        if left < 0 || right > 0 {
+            let mut diff = if left < 0 { -left } else { right };
+            let new_left = if reovim_base::option_values::SIDESCROLL.get() == 0
+                || diff >= i64::from(width1 / 2)
+                || right >= left
+            {
+                win_read(win, win::WCOL) - extra - width1 / 2
+            } else {
+                if diff < reovim_base::option_values::SIDESCROLL.get() {
+                    diff = reovim_base::option_values::SIDESCROLL.get();
+                }
+                if left < 0 {
+                    leftcol - diff as i32
+                } else {
+                    leftcol + diff as i32
+                }
+            }
+            .max(0);
+            if new_left != leftcol {
+                win_write(win, win::LEFTCOL, new_left);
+                check_anchored_floats(win);
+                win_redraw(win, 40);
+            }
+        }
+        win_write(
+            win,
+            win::WCOL,
+            win_read(win, win::WCOL) - win_read(win, win::LEFTCOL),
+        );
+    } else {
+        let wcol = win_read(win, win::WCOL);
+        let leftcol = win_read(win, win::LEFTCOL);
+        win_write(
+            win,
+            win::WCOL,
+            if wcol > leftcol { wcol - leftcol } else { 0 },
+        );
+    }
+    let cur_line = cursor_pos(win).line;
+    let fill_add = if cur_line == win_read(win, win::TOPLINE) {
+        win_read(win, win::TOPFILL)
+    } else {
+        plines::fill(win, cur_line)
+    };
+    win_write(win, win::WROW, win_read(win, win::WROW) + fill_add);
+    let mut plines = 0;
+    let so = win.scrolloff();
+    let wrow = win_read(win, win::WROW);
+    let past = wrow >= view_height
+        || ((previous > 0 || i64::from(wrow) + so >= i64::from(view_height)) && {
+            plines = plines::nofill(win, cur_line, false);
+            plines > view_height
+        });
+    if past
+        && view_height != 0
+        && cur_line == win_read(win, win::TOPLINE)
+        && width2 > 0
+        && view_width != 0
+    {
+        extra = 0;
+        if i64::from(win_read(win, win::SKIPCOL)) + so * i64::from(width2)
+            > i64::from(win_read(win, win::VIRTUAL_COLUMN))
+        {
+            extra = 1;
+        }
+        if plines == 0 {
+            plines = plines::plines_win(win, cur_line, false);
+        }
+        plines -= 1;
+        let mut n = if i64::from(plines) > i64::from(win_read(win, win::WROW)) + so {
+            (i64::from(win_read(win, win::WROW)) + so) as i32
+        } else {
+            plines
+        };
+        if i64::from(n) >= i64::from(view_height + win_read(win, win::SKIPCOL) / width2) - so {
+            extra += 2;
+        }
+        if extra == 3 || i64::from(view_height) <= so * 2 {
+            n = win_read(win, win::VIRTUAL_COLUMN) / width2;
+            n = if n > view_height / 2 {
+                n - view_height / 2
+            } else {
+                0
+            };
+            n = n.min(plines - view_height + 1);
+            win_write(
+                win,
+                win::SKIPCOL,
+                if n > 0 { width1 + (n - 1) * width2 } else { 0 },
+            );
+        } else if extra == 1 {
+            extra = ((i64::from(win_read(win, win::SKIPCOL)) + so * i64::from(width2)
+                - i64::from(win_read(win, win::VIRTUAL_COLUMN))
+                + i64::from(width2 - 1))
+                / i64::from(width2)) as i32;
+            if extra > 0 {
+                let cur_skip = win_read(win, win::SKIPCOL);
+                if extra * width2 > cur_skip {
+                    extra = cur_skip / width2;
+                }
+                win_write(win, win::SKIPCOL, cur_skip - extra * width2);
+            }
+        } else if extra == 2 {
+            end = (n - view_height + 1) * width2;
+            let vcol = win_read(win, win::VIRTUAL_COLUMN);
+            while end > vcol {
+                end -= width2;
+            }
+            win_write(win, win::SKIPCOL, win_read(win, win::SKIPCOL).max(end));
+        }
+        let cur_skip = win_read(win, win::SKIPCOL);
+        let row_sub = if did_sub {
+            (cur_skip - previous) / width2
+        } else {
+            cur_skip / width2
+        };
+        win_write(win, win::WROW, win_read(win, win::WROW) - row_sub);
+        if win_read(win, win::WROW) >= view_height {
+            extra = win_read(win, win::WROW) - view_height + 1;
+            win_write(
+                win,
+                win::SKIPCOL,
+                win_read(win, win::SKIPCOL) + extra * width2,
+            );
+            win_write(win, win::WROW, win_read(win, win::WROW) - extra);
+        }
+        extra = (previous - win_read(win, win::SKIPCOL)) / width2;
+        if win_read(win, win::GRIDVIEW).target.is_some() {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_win_scroll_lines(win, 0, extra);
+        }
+    } else if win_read(win, win::SMOOTHSCROLL) == 0 {
+        win_write(win, win::SKIPCOL, 0);
     }
     if previous != win_read(win, win::SKIPCOL) {
         win_redraw(win, 35);

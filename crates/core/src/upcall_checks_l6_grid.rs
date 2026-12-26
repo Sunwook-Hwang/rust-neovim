@@ -6,11 +6,13 @@ use crate::upcalls_l6_grid as decls;
 use crate::value::Dict;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
-use reovim_base::{menu_items::MenuItems, typed_refs::LiveWindow};
+use reovim_base::{
+    menu_items::MenuItems,
+    typed_refs::{LiveWindow, LiveWindowMut},
+};
 use std::rc::Rc;
 type V = *mut c_void;
-type G = *mut ScreenGrid;
-type W = *mut GridView;
+type G<'a> = &'a ScreenGrid;
 macro_rules! check_upcall_l6g {
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
@@ -31,19 +33,24 @@ macro_rules! check_upcall_l6g {
         };
     };
 }
-check_upcall_l6g!(reovim_upcall_l6g_grid_free, (G));
-check_upcall_l6g!(reovim_upcall_l6g_grid_alloc, (G, i32, i32, bool, bool));
-check_upcall_l6g!(reovim_upcall_l6g_grid_clear, (W, i32, i32, i32, i32, i32));
-check_upcall_l6g!(reovim_upcall_l6g_grid_clear_line, (G, usize, i32, bool));
+check_upcall_l6g!(
+    reovim_upcall_l6g_grid_alloc,
+    rust(G<'_>, i32, i32, bool, bool) -> ()
+);
+check_upcall_l6g!(reovim_upcall_l6g_grid_clear, rust (GridView, i32, i32, i32, i32, i32) -> ());
+check_upcall_l6g!(
+    reovim_upcall_l6g_grid_clear_line,
+    rust(G<'_>, usize, i32, bool) -> ()
+);
 check_upcall_l6g!(
     reovim_upcall_l6g_grid_del_lines,
-    (G, i32, i32, i32, i32, i32)
+    rust(G<'_>, i32, i32, i32, i32, i32) -> ()
 );
 check_upcall_l6g!(
     reovim_upcall_l6g_grid_ins_lines,
-    (G, i32, i32, i32, i32, i32)
+    rust(G<'_>, i32, i32, i32, i32, i32) -> ()
 );
-check_upcall_l6g!(reovim_upcall_l6g_grid_line_start, (W, i32));
+check_upcall_l6g!(reovim_upcall_l6g_grid_line_start, rust (GridView, i32) -> ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_flush, ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_flush_if_valid_row, ());
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_fill, (i32, i32, u32, i32) -> i32);
@@ -51,22 +58,27 @@ check_upcall_l6g!(reovim_upcall_l6g_grid_line_put_schar, (i32, u32, i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_puts, (i32, *const u8, i32, i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_mirror, (i32));
 check_upcall_l6g!(reovim_upcall_l6g_grid_line_cursor_goto, (i32));
-check_upcall_l6g!(reovim_upcall_l6g_grid_getchar, (G, i32, i32, *mut i32) -> u32);
-check_upcall_l6g!(reovim_upcall_l6g_grid_adjust, (W, *mut i32, *mut i32) -> G);
-check_upcall_l6g!(reovim_upcall_l6g_grid_assign_handle, (G));
-check_upcall_l6g!(reovim_upcall_l6g_win_grid_alloc, (V));
-check_upcall_l6g!(reovim_upcall_l6g_get_win_by_grid_handle, (i32) -> V);
+check_upcall_l6g!(
+    reovim_upcall_l6g_win_grid_alloc,
+    rust(&mut LiveWindowMut<'_>) -> ()
+);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_char, (i32) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_str, (*const u8) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_buf, (*const u8, usize) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_get, (*mut u8, u32) -> usize);
 check_upcall_l6g!(reovim_upcall_l6g_schar_high, (u32) -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_schar_get_first_codepoint, (u32) -> i32);
-check_upcall_l6g!(reovim_upcall_l6g_ui_comp_remove_grid, (G));
-check_upcall_l6g!(reovim_upcall_l6g_ui_comp_put_grid, (G, i32, i32, i32, i32, bool, bool) -> bool);
+check_upcall_l6g!(
+    reovim_upcall_l6g_ui_comp_remove_grid,
+    rust(G<'static>) -> ()
+);
+check_upcall_l6g!(
+    reovim_upcall_l6g_ui_comp_put_grid,
+    rust(G<'static>, i32, i32, i32, i32, bool, bool) -> bool
+);
 check_upcall_l6g!(reovim_upcall_l6g_ui_comp_layers_adjust, (usize, bool));
-check_upcall_l6g!(reovim_upcall_l6g_ui_comp_mouse_focus, (i32, i32) -> G);
-check_upcall_l6g!(reovim_upcall_l6g_ui_comp_get_grid_at_coord, (i32, i32) -> G);
+check_upcall_l6g!(reovim_upcall_l6g_ui_comp_get_grid_at_coord, rust (i32, i32) -> G<'static>);
+check_upcall_l6g!(reovim_upcall_l6g_ui_comp_mouse_focus, rust (i32, i32) -> Option<G<'static>>);
 check_upcall_l6g!(reovim_upcall_l6g_stl_string_width, (*const u8) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_stl_connected, (V) -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_stl_fillchar_status, (*mut i32, V) -> u32);

@@ -1562,7 +1562,7 @@ pub(crate) fn reovim_wlv_put_linebuf(
     unsafe {
         let live_win = win.as_live();
         let view_width = live_win.read(win::VIEW_WIDTH);
-        let grid = live_win.field_ptr(win::GRIDVIEW).cast::<c_void>();
+        let view = live_win.read(win::GRIDVIEW);
         let mut start = 0;
         // What is behind the last cell of the window belongs to its neighbour. Only the right half
         // of a double-width cell in the last column goes there: the separator, drawn after it, sees
@@ -1590,10 +1590,8 @@ pub(crate) fn reovim_wlv_put_linebuf(
                 live_win.read(win::NUMBER) != 0 && live_win.read(win::RELATIVENUMBER) != 0;
             write_skipcol_overflow_markers(view_width, skip_num);
         }
-        let mut row = line.row;
-        let mut offset = 0;
-        let grid = crate::grid::controller::grid_adjust(grid.cast(), &mut row, &mut offset);
-        crate::grid::controller::abi::reovim_grid_grid_put_linebuf(
+        let (grid, row, offset) = view.adjust(line.row, 0);
+        crate::grid::controller::grid_put_linebuf(
             grid,
             row,
             offset,

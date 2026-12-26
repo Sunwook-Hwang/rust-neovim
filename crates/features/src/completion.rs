@@ -4969,7 +4969,7 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,found:&FoundNames,selected:i32,
                 reovim_base::editor_globals::set_wild_menu_showing(1);
             }
         }
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start((if reovim_base::editor_globals::wild_menu_showing()==2 { crate::options::host::completion_message_grid_view() } else { crate::options::host::completion_default_grid_view() }).cast(), row);
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(if reovim_base::editor_globals::wild_menu_showing()==2 { reovim_base::screen_grid::message_view() } else { reovim_base::screen_grid::default_view() }, row);
         crate::options::host::completion_grid_puts(0,buffer,-1,attribute);
         if !selected_start.is_null() && highlight {
             *selected_end=0;

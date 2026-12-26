@@ -24,7 +24,7 @@ pub fn reovim_edit_putchar(character: i32, highlight: bool) {
     let Some(shown) = current_window() else {
         return;
     };
-    if shown.read(win::GRID_CHARS).is_null() && !message::default_grid_has_chars() {
+    if !shown.grid().has_cells() && !reovim_base::screen_grid::has_screen() {
         return;
     }
     viewport::scroll::update_topline(curwin());

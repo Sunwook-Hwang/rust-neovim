@@ -94,8 +94,6 @@ pub const INFO_OPTSET: usize = 48;
 pub const INFO_OPTIONS: usize = 56;
 /// `offsetof(WinInfo,wi_folds)`
 pub const INFO_FOLDS: usize = 1704;
-/// `sizeof(((win_T *)0)->w_grid_alloc)`
-pub const GRID_SIZE: usize = 96;
 /// `SNAP_COUNT`
 pub const SNAPSHOT_COUNT: i32 = 3;
 /// `offsetof(win_T,w_p_cc)`
@@ -104,10 +102,6 @@ pub const WIN_COLORCOLUMN: usize = 1056;
 pub const WIN_COLORCOLUMNS: usize = 4088;
 /// `offsetof(buf_T,b_p_tw)`
 pub const BUF_TEXTWIDTH: usize = 10704;
-/// `offsetof(win_T,w_grid_alloc.pending_comp_index_update)`
-pub const GRID_PENDING: usize = 10409;
-/// `offsetof(win_T,w_grid_alloc.chars)`
-pub const GRID_CHARS: usize = 10328;
 /// `WSP_ABOVE`
 pub const SPLIT_ABOVE: i32 = 128;
 /// `WSP_TOP`
@@ -154,8 +148,6 @@ pub const AUCMD_SIZE: usize = 16;
 pub const AUCMD_WINDOW: usize = 0;
 /// `offsetof(VirtText,items)`
 pub const TEXT_ITEMS: usize = 16;
-/// `offsetof(win_T,w_grid_alloc.mouse_enabled)`
-pub const GRID_MOUSE: usize = 10379;
 /// `offsetof(win_T,w_viewport_last_topline)`
 pub const WIN_VIEWPORT_TOPLINE: usize = 568;
 /// `offsetof(win_T,w_allbuf_opt.wo_so)`
@@ -194,16 +186,6 @@ pub const COMMAND_CLOSE: i32 = 79;
 pub const UNLOAD_BUFFER: i32 = 2;
 /// `EVENT_TABCLOSED`
 pub const EVENT_TABCLOSED: i32 = 111;
-/// `offsetof(ScreenGrid,comp_row)`
-pub const GRID_COMP_ROW: usize = 64;
-/// `offsetof(ScreenGrid,comp_col)`
-pub const GRID_COMP_COL: usize = 68;
-/// `offsetof(ScreenGrid,comp_index)`
-pub const GRID_COMP_INDEX: usize = 80;
-/// `offsetof(ScreenGrid,zindex)`
-pub const GRID_ZINDEX: usize = 60;
-/// `offsetof(ScreenGrid,valid)`
-pub const GRID_VALID: usize = 56;
 /// `kZIndexMessages`
 pub const MESSAGES_ZINDEX: i32 = 200;
 /// `WSP_ROOM`
@@ -226,12 +208,6 @@ pub const KEY_RIGHT: i32 = -29291;
 pub const KEY_BACKSPACE: i32 = -25195;
 /// `K_KENTER`
 pub const KEY_ENTER: i32 = -16715;
-/// `offsetof(ScreenGrid,handle)`
-pub const SCREEN_HANDLE: usize = 0;
-/// `offsetof(ScreenGrid,chars)`
-pub const SCREEN_CHARS: usize = 8;
-/// `offsetof(ScreenGrid,mouse_enabled)`
-pub const SCREEN_MOUSE: usize = 59;
 /// `offsetof(win_T,w_p_spell)`
 pub const WIN_SPELL: usize = 1036;
 /// `offsetof(win_T,w_p_fcs)`
@@ -661,8 +637,6 @@ pub const SHORTMESS_OVERWRITE_FLAG: u8 = b'o';
 pub const SHORTMESS_WRITE_FLAG: u8 = b'W';
 /// `SHM_WRI`
 pub const SHORTMESS_ABBREVIATION_FLAG: u8 = b'w';
-/// `offsetof(win_T,w_grid_alloc.handle)`
-pub const GRID_HANDLE: usize = 10320;
 /// `offsetof(win_T,w_viewport_invalid)`
 pub const WIN_VIEWPORT_INVALID: usize = 564;
 /// `offsetof(win_T,w_empty_rows)`

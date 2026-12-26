@@ -99,6 +99,7 @@ pub mod paths;
 mod place_index;
 pub mod registers;
 pub mod render;
+pub mod screen_grid;
 pub mod sha256;
 pub mod table;
 pub mod tabpage_store;

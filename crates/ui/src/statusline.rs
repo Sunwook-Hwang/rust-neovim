@@ -171,10 +171,6 @@ pub(crate) mod status_hf {
     pub(crate) fn groups() -> [i32; 4] {
         [54, 65, 66, 63]
     }
-    #[inline(always)]
-    pub(crate) fn message_view() -> *mut c_void {
-        crate::startup::globals_retired::msg_grid_adj.get().cast()
-    }
     pub(crate) use retired::reovim_status_global_attribute as global_attribute;
     #[inline(always)]
     pub(super) fn builder() -> *mut retired::StatusBuilder {
@@ -540,7 +536,6 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
     status_hf::set_winbar_busy(false);
 });
 export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
-    let s = &*status_hf::screen();
     let global = crate::value::window::reovim_global_stl_height() > 0;
     if status_hf::status_busy() || (reovim_base::editor_globals::wild_menu_showing() != 0 && !crate::ui::reovim_ui_has(3)) { return; }
     status_hf::set_status_busy(true);
@@ -562,7 +557,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
         let character = if is_window_connected(win_live) { reovim_fillchar_status(&mut group, win) }
             else { win_live.read(WIN_FILL_VERTICAL) };
         let attr = crate::screen::retired::reovim_screen_window_highlight(win, group);
-        crate::grid::controller::abi::reovim_grid_grid_line_start((s.default_view().cast_mut()).cast(), win_live.row() + win_live.height());
+        crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), win_live.row() + win_live.height());
         crate::grid::controller::abi::reovim_grid_grid_line_put_schar(win_live.col() + win_live.width(), character, attr);
         crate::grid::controller::abi::reovim_grid_grid_line_flush();
     }
@@ -708,8 +703,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let global = crate::value::window::reovim_global_stl_height() > 0;
     let win_opt = WindowRef::from_raw(win).map(|w| w.as_live());
     let mut grid = if let Some(wl) = win_opt && wl.is_floating() && !global {
-        wl.field_ptr(win::GRID)
-    } else { screen.default_grid().cast() };
+        wl.grid()
+    } else { reovim_base::screen_grid::default_grid() };
     if status_hf::render_busy() { return; }
     status_hf::set_render_busy(true);
     let mut column = 0;
@@ -731,7 +726,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             format = if *local != 0 { local } else { global_format.as_ptr().cast_mut().cast::<u8>() };
             scope = if *local != 0 { LOCAL_OPTION } else { 0 };
             row = -1;
-            grid = crate::grid::controller::grid_adjust(win_live.field_ptr(win::GRIDVIEW).cast(), &mut row, &mut column).cast();
+            (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
             if row < 0 { status_hf::set_render_busy(false); return; }
             fill = win_live.read(WIN_BAR_CHAR);
             group = if win == *crate::value::window::host::current_win() { status_hf::groups()[1] } else { status_hf::groups()[2] };
@@ -766,7 +761,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
                 width -= column;
                 if !in_status {
                     row = *screen.rows() - 1;
-                    grid = crate::grid::controller::grid_adjust(status_hf::message_view().cast(), &mut row, &mut column).cast();
+                    (grid, row, column) = reovim_base::screen_grid::message_view().adjust(row, column);
                     width -= 1;
                     fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
                     group = status_hf::groups()[3];
@@ -818,7 +813,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let buffer = scratch.buffer.as_slice();
     let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     let start_column = column;
-    if !ui_event { crate::grid::controller::screengrid_line_start(&mut *grid.cast(), row, 0); }
+    if !ui_event { crate::grid::controller::screengrid_line_start(grid, row, 0); }
     let mut current_attribute = attribute;
     let mut current_group = group;
     // Builder highlight arrays end with a record whose `start` is null.
@@ -1007,7 +1002,7 @@ export!(reovim_draw_tabline, () -> (), {
     let inactive = status_hf::global_attribute(status_hf::tab_groups()[0]);
     let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
     let separators = reovim_base::editor_globals::t_colors() < 8;
-    if (*s.default_grid()).chars.is_null() { return; }
+    if !reovim_base::screen_grid::default_grid().has_cells() { return; }
     reovim_base::editor_globals::set_redraw_tabline(false);
     if crate::ui::reovim_ui_has(2) { reovim_ui_ext_tabline_update(); return; }
     if crate::value::window::reovim_tabline_height() < 1 { return; }
@@ -1020,7 +1015,7 @@ export!(reovim_draw_tabline, () -> (), {
         let cols = *s.columns();
         let arabic = reovim_base::live_state::arabic_shaping();
         let mut clicks = click_table::take_tabline_clicks();
-        crate::grid::controller::abi::reovim_grid_grid_line_start((s.default_view().cast_mut()).cast(), 0);
+        crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
         let tab_width = (if total_tabs > 0 { (cols - 1 + total_tabs / 2) / total_tabs } else { 0 }).max(6);
         let mut attr = inactive;
         let mut count = 0;
@@ -1185,7 +1180,7 @@ export!(reovim_redraw_ruler, () -> (), {
             status_hf::set_external_ruler(false);
         }
         clamp_ruler_buffer_width(&mut buffer, column, width, arabic);
-        crate::grid::controller::abi::reovim_grid_grid_line_start((status_hf::message_view()).cast(), *s.rows() - 1);
+        crate::grid::controller::grid_line_start(reovim_base::screen_grid::message_view(), *s.rows() - 1);
         status_hf::set_ruler_column_drawn(offset + column);
         let printed = crate::grid::controller::abi::reovim_grid_grid_line_puts(status_hf::ruler_column_drawn(), buffer.as_ptr(), -1, attribute);
         crate::grid::controller::abi::reovim_grid_grid_line_fill(status_hf::ruler_column_drawn() + printed, offset + width, fill, attribute);

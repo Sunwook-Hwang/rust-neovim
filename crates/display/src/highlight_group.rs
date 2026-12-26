@@ -1328,10 +1328,11 @@ pub extern "C" fn reovim_highlight_changed() {
             {
                 if builtin == host::message_group() {
                     reovim_base::editor_globals::set_clear_cmdline(true);
-                    *host::message_blending() =
+                    reovim_base::screen_grid::message_grid().blending.set(
                         crate::highlight::core::syn_attr2entry(*attributes.add(builtin as usize))
                             .hl_blend
-                            > -1;
+                            > -1,
+                    );
                 }
                 host::group_event(
                     crate::decoration::ApiString {

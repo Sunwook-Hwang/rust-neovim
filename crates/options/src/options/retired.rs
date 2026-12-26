@@ -28,9 +28,7 @@ use crate::startup::globals_retired::State;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdpreview;
 use crate::startup::globals_retired::current_sctx;
-use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
 
 use crate::startup::globals_retired::search_match_endcol;
@@ -970,14 +968,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_color_utf8_lengths() -> *const u8 {
         (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast()
-    }
-    #[inline(always)]
-    pub fn completion_message_grid_view() -> *mut c_void {
-        msg_grid_adj.get().cast()
-    }
-    #[inline(always)]
-    pub fn completion_default_grid_view() -> *mut c_void {
-        default_gridview.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {

@@ -537,14 +537,12 @@ pub(super) fn reovim_winline_finish_row(
     // SAFETY: `win` is a live `WindowRef`, `line`/`status`/`state` are valid, and screen buffers fit `view_width`.
     unsafe {
         let live_win = win.as_live();
-        let view = win
-            .field(win_fields::GRIDVIEW)
-            .cast::<crate::grid::controller::View>();
+        let view = live_win.read(win_fields::GRIDVIEW);
         let wrap = is_wrapped
             && line.filler_todo <= 0
             && eol
             && line.row != end_row - 1
-            && view_width == (*(*view).target).cols
+            && view_width == view.adjust(0, 0).0.cols()
             && live_win.read(win_fields::RIGHTLEFT) == 0;
         let mut draw = line.column - line.bogus_columns;
         let has_bogus_attr = line.bogus_columns != 0
@@ -601,12 +599,8 @@ pub(super) fn reovim_winline_finish_row(
         }
         super::reovim_wlv_put_linebuf(win, line, draw, true, bg, if wrap { WRAP_FLAG } else { 0 });
         if wrap {
-            let mut row = line.row;
-            let mut col = 0;
-            let grid = crate::grid::controller::grid_adjust(view, &mut row, &mut col);
-            if let Some(mut planes) = crate::grid::controller::borrow_grid_planes_mut(&mut *grid) {
-                planes.redraw_row_start(row + 1);
-            }
+            let (grid, row, _) = view.adjust(line.row, 0);
+            crate::grid::controller::with_planes(grid, |planes| planes.redraw_row_start(row + 1));
         }
         line.bogus_columns = 0;
         line.conceal_offset = 0;

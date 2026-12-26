@@ -119,13 +119,11 @@ pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, msg_grid_adj, on_print,
-    redir_fd, resize_events,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, on_print, redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
-    reovim_upcall_l6u_c_msg_set_pos as ui_call_msg_set_pos,
     reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
@@ -320,10 +318,6 @@ pub mod host_fns {
         &super::MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
-    pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
-        super::default_grid.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn redirect_file() -> *const *mut c_void {
         super::redir_fd.get().cast_const().cast()
     }
@@ -352,16 +346,8 @@ pub mod host_fns {
         &raw const super::stderr
     }
     #[inline(always)]
-    pub(crate) fn message_grid() -> *mut crate::value::abi_types::ScreenGrid {
-        crate::startup::globals_retired::msg_grid.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn default_hl() -> *mut *mut i32 {
         crate::startup::globals_retired::hl_attr_active.get().cast()
-    }
-    #[inline(always)]
-    pub fn view() -> *mut crate::value::abi_types::GridView {
-        super::msg_grid_adj.get().cast()
     }
     #[inline(always)]
     pub(crate) fn position_flushed() -> &'static AtomicI32 {

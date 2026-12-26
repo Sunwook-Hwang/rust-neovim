@@ -7,10 +7,10 @@ use crate::event::unpacker::GridEvent;
 use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use core::ffi::c_void;
+use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
-type G = *mut ScreenGrid;
 type CV = *const c_void;
 type E = *mut ApiError;
 type U = *const u8;
@@ -37,6 +37,15 @@ unsafe extern "Rust" {
         list: *mut crate::value::List,
     ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
+    /// Sends the cells `start..end` of a row of `grid`, and that `end..clear` is empty, to the UIs.
+    pub safe fn reovim_upcall_l6u_line(
+        grid: &ScreenGrid,
+        row: i32,
+        invalid_row: bool,
+        span: LineSpan,
+        attribute: i32,
+        wrap: bool,
+    );
 }
 // The parsers of the arguments of Ex commands for completion: each sets in `xp` what `argument`
 // completes to.
@@ -83,7 +92,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_vim_beep(a: u32);
     pub fn reovim_upcall_l6u_remote_ui_has_hlstate(a: CV) -> B;
-    pub fn reovim_upcall_l6u_line(a: G, b: N, c: B, d: N, e: N, f: N, g: N, h: B);
     pub fn reovim_upcall_l6u_c_chdir(a: S);
     pub fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
     pub fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
@@ -107,7 +115,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
     pub fn reovim_upcall_l6u_c_set_icon(a: S);
     pub fn reovim_upcall_l6u_c_msg_history_show(a: A, b: B);
-    pub fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: S, e: I, f: I);
+    /// `d` is the screen character of the line above the messages.
+    pub safe fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: u32, e: I, f: I);
     pub fn reovim_upcall_l6u_c_msg_show(a: S, b: A, c: B, d: B, e: B, f: O, g: S);
     pub fn reovim_upcall_l6u_c_msg_showmode(a: A);
     pub safe fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
@@ -265,6 +274,7 @@ mod ui_client_test_stubs {
         0
     }
     pub fn reovim_upcall_l6u_cl_event_raw_line(_: &GridEvent) {}
+    pub fn reovim_upcall_l6u_line(_: &ScreenGrid, _: i32, _: bool, _: LineSpan, _: i32, _: bool) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
         false
     }
@@ -299,7 +309,7 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
         reovim_upcall_l6u_c_hl_attr_define(N, HlAttrs);
         reovim_upcall_l6u_c_msg_history_show(A, B);
-        reovim_upcall_l6u_c_msg_set_pos(I, I, B, S, I, I);
+        reovim_upcall_l6u_c_msg_set_pos(I, I, B, u32, I, I);
         reovim_upcall_l6u_c_msg_show(S, A, B, B, B, O, S);
         reovim_upcall_l6u_c_msg_showcmd(A);
         reovim_upcall_l6u_c_option_set(S, O);
@@ -322,7 +332,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_grid_cursor_goto(N, N, N);
         reovim_upcall_l6u_gui_attached() -> B;
         reovim_upcall_l6u_has(N) -> B;
-        reovim_upcall_l6u_line(G, N, B, N, N, N, N, B);
         reovim_upcall_l6u_mode_info_set();
         reovim_upcall_l6u_mouse_has(N) -> B;
         reovim_upcall_l6u_refresh();

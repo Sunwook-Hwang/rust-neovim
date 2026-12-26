@@ -11,6 +11,9 @@ use crate::script::{Call, Keep, api_own::OwnedError};
 use core::cell::RefCell;
 use core::ffi::c_void;
 use reovim_base::arena::TabpageId;
+use reovim_base::screen_grid::{
+    LineSpan, ScreenGrid, default_grid, default_view, set_message_view,
+};
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
@@ -887,14 +890,8 @@ pub fn reovim_ui_cursor_is_behind_floatwin() -> bool {
     if state & 8 != 0 {
         return false;
     }
-    let grid = crate::compositor::reovim_ui_comp_get_grid_at_coord(row, col).cast();
-    grid != win.field_ptr(reovim_state::typed_refs::win::GRID).cast()
-        && grid
-            != crate::startup::globals_retired::default_grid
-                .get()
-                .cast_const()
-                .cast::<core::ffi::c_void>()
-                .cast_mut()
+    let grid = crate::compositor::reovim_ui_comp_get_grid_at_coord(row, col);
+    !core::ptr::eq(grid, win.grid()) && !core::ptr::eq(grid, default_grid())
 }
 /// # Safety
 /// UI and host point to native clients; channel identifies that native UI.
@@ -1054,85 +1051,54 @@ pub unsafe fn reovim_ui_call_event(name: &'static core::ffi::CStr, args: ApiArra
 }
 
 pub use crate::script::api_object::UiArena as Arena;
-#[repr(C)]
-pub struct ScreenGridPrefix {
-    pub handle: i32,
-    pub chars: *mut u32,
-    pub attributes: *mut i32,
-    pub virtual_columns: *mut i32,
-    pub line_offsets: *mut usize,
-    pub dirty_columns: *mut i32,
-    pub rows: i32,
-    pub cols: i32,
-}
 fn raw_line_flags(start: i32, invalid_row: bool, wrap: bool) -> i32 {
     i32::from(wrap) | if start == 0 && invalid_row { 2 } else { 0 }
-}
-
-fn row_cell_offset(offsets: &[usize], row: i32, start: i32) -> Option<usize> {
-    let row_idx = usize::try_from(row).ok()?;
-    offsets
-        .get(row_idx)
-        .map(|base| base.wrapping_add(start as usize))
 }
 
 fn sleep_ms_u64(ms: u64) {
     os::sleep_ms(ms.min(u64::from(u32::MAX)) as u32);
 }
 
-/// # Safety
-/// Grid storage and native event services remain live during the line emission.
-pub unsafe extern "C" fn reovim_ui_line(
-    grid: *mut ScreenGridPrefix,
+/// Sends the cells `start..end` of a row of `grid`, and that `end..clear` is empty, to the UIs.
+pub fn reovim_ui_line(
+    grid: &ScreenGrid,
     row: i32,
     invalid_row: bool,
-    start: i32,
-    end: i32,
-    clear: i32,
+    span: LineSpan,
     attribute: i32,
     wrap: bool,
 ) {
-    let flags = raw_line_flags(start, invalid_row, wrap);
+    let LineSpan { start, end, clear } = span;
     may_set_colors();
-    // SAFETY: `grid` is a live `ScreenGridPrefix` with valid row offsets and cell planes.
-    unsafe {
-        let grid_ref = &*grid.cast_const();
-        debug_assert!(row >= 0 && row < grid_ref.rows);
-        let rows = usize::try_from(grid_ref.rows).unwrap_or(0);
-        let offsets = core::slice::from_raw_parts(grid_ref.line_offsets, rows);
-        let Some(offset) = row_cell_offset(offsets, row, start) else {
+    debug_assert!(row >= 0 && row < grid.rows());
+    let handle = grid.handle.get();
+    {
+        let cells = grid.cells();
+        let Some(first) = cells.line_offset.get(row as usize) else {
             return;
         };
-        let ncells = (end - start).max(0) as usize;
-        let (chunk, attrs) =
-            if ncells == 0 || grid_ref.chars.is_null() || grid_ref.attributes.is_null() {
-                (&[][..], &[][..])
-            } else {
-                (
-                    core::slice::from_raw_parts(grid_ref.chars.add(offset), ncells),
-                    core::slice::from_raw_parts(grid_ref.attributes.add(offset), ncells),
-                )
-            };
+        let first = first + start as usize;
+        let shown = first..first + (end - start).max(0) as usize;
         retired::ui_call_raw_line(
             retired::RawLineArgs {
-                grid: i64::from(grid_ref.handle),
+                grid: i64::from(handle),
                 row: i64::from(row),
                 startcol: i64::from(start),
                 endcol: i64::from(end),
                 clearcol: i64::from(clear),
                 clearattr: i64::from(attribute),
-                flags,
+                flags: raw_line_flags(start, invalid_row, wrap),
             },
-            chunk,
-            attrs,
+            &cells.chars[shown.clone()],
+            &cells.attrs[shown],
         );
-        let wd = reovim_base::option_values::WRITEDELAY.get();
-        if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_LINE) {
-            retired::reovim_ui_cursor_event(grid_ref.handle, row, clear.min(grid_ref.cols - 1));
-            retired::ui_call_flush();
-            sleep_ms_u64(wd.unsigned_abs());
-            with_ui_state(|s| s.pending_cursor_update = true);
-        }
+    }
+    let wd = reovim_base::option_values::WRITEDELAY.get();
+    if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_LINE) {
+        retired::reovim_ui_cursor_event(handle, row, clear.min(grid.cols() - 1));
+        retired::ui_call_flush();
+        sleep_ms_u64(wd.unsigned_abs());
+        with_ui_state(|s| s.pending_cursor_update = true);
     }
 }
 /// Flushes pending UI state, cursor, mode, and message updates to attached UIs.
@@ -1343,8 +1309,8 @@ pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut A
         crate::screen::reovim_screen_resize(width, height);
         return;
     }
-    let Some(win) = crate::value::window::host::windows_live_iter()
-        .find(|w| w.read(reovim_state::typed_refs::win::GRID_HANDLE) == handle)
+    let Some(win) =
+        crate::value::window::host::windows_live_iter().find(|w| w.grid().handle.get() == handle)
     else {
         crate::api::helpers::set_invalid_num(error, c"window handle", i64::from(handle));
         return;
@@ -1497,14 +1463,8 @@ pub fn reovim_ui_mode_info_set() {
     with_ui_state(|s| s.pending_mode_info_update = true);
 }
 pub fn reovim_ui_init() {
-    // SAFETY: Main-thread `default_grid` and `message::host::view()` globals are initialized.
-    unsafe {
-        let grid_ptr = crate::startup::globals_retired::default_grid
-            .get()
-            .cast::<core::ffi::c_void>();
-        (*grid_ptr.cast::<crate::compositor::Grid>()).handle = 1;
-        (*crate::message::host::view()).target = grid_ptr.cast();
-    }
+    default_grid().handle.set(1);
+    set_message_view(default_view());
     crate::compositor::reovim_ui_comp_init();
 }
 pub fn reovim_ui_refresh_event(_args: *mut *mut c_void) {
@@ -1829,7 +1789,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_ui_helpers_merge_extensions_rgb_classify_and_line_offsets() {
+    fn safe_ui_helpers_merge_extensions_rgb_and_classify() {
         let mut req = [false; EXT_COUNT];
         req[0] = true;
         let mut cb = [false; EXT_COUNT];
@@ -1883,12 +1843,6 @@ mod tests {
         assert_eq!(raw_line_flags(0, false, true), 1);
         assert_eq!(raw_line_flags(0, true, false), 2);
         assert_eq!(raw_line_flags(2, true, true), 1);
-
-        let offsets = [0usize, 80, 160];
-        assert_eq!(row_cell_offset(&offsets, 0, 5), Some(5));
-        assert_eq!(row_cell_offset(&offsets, 2, 12), Some(172));
-        assert_eq!(row_cell_offset(&offsets, -1, 0), None);
-        assert_eq!(row_cell_offset(&offsets, 3, 0), None);
     }
 
     #[test]

@@ -24,9 +24,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::typed_refs::{
-    LiveBufferMut, LiveFMark, LiveScreenGrid, LiveWindow, buf, fmark, screen_grid, win, wininfo,
-};
+use reovim_base::typed_refs::{LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo};
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
 #[repr(C)]
@@ -159,7 +157,7 @@ pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     if ui_has(UI_MULTIGRID) {
         let adj = live_win.read(win::BORDER_ADJ);
         ui_call_win_viewport_margins(
-            i64::from(live_win.read(win::GRID_HANDLE)),
+            i64::from(live_win.grid().handle.get()),
             live_win.read(win::HANDLE),
             i64::from(live_win.read(win::ROW_OFFSET)),
             i64::from(adj[2]),
@@ -226,15 +224,13 @@ pub(crate) extern "C" fn reovim_window_clear_command_area() {
     let cmd_row = reovim_base::editor_globals::cmdline_row();
     let rows = super::host::rows_val();
     let columns = super::host::columns_val();
-    // SAFETY: Accesses main-thread screen grid globals and clears the command line area.
-    unsafe {
-        let mut grid: *mut c_void = default_gridview.get().cast();
-        if !ui_has(UI_MESSAGES) {
-            msg_grid_validate();
-            grid = msg_grid_adj.get().cast();
-        }
-        grid_clear(grid.cast(), cmd_row, rows, 0, columns, 0);
-    }
+    let view = if ui_has(UI_MESSAGES) {
+        reovim_base::screen_grid::default_view()
+    } else {
+        msg_grid_validate();
+        reovim_base::screen_grid::message_view()
+    };
+    grid_clear(view, cmd_row, rows, 0, columns, 0);
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) extern "C" fn reovim_window_send_viewport(
@@ -260,7 +256,7 @@ pub(crate) extern "C" fn reovim_window_send_viewport(
 }
 pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
     ui_call_win_pos(
-        i64::from(live_win.read(win::GRID_HANDLE)),
+        i64::from(live_win.grid().handle.get()),
         live_win.read(win::HANDLE),
         i64::from(live_win.read(win::ROW)),
         i64::from(live_win.read(win::COL)),
@@ -271,20 +267,19 @@ pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
 pub(crate) fn reovim_window_send_float_position(
     live_win: LiveWindow<'_>,
     config: &reovim_base::float_config::FloatConfig,
-    grid_ref: reovim_base::typed_refs::LiveScreenGrid<'_>,
+    grid_ref: &reovim_base::screen_grid::ScreenGrid,
     row: f64,
     col: f64,
 ) {
     let anchor = cstr_as_string(config.anchor.as_cstr());
     let mouse = config.mouse;
-    let grid_handle = live_win.read(win::GRID_HANDLE);
+    let grid_handle = live_win.grid().handle.get();
     let win_handle = live_win.read(win::HANDLE);
     let win_row = live_win.read(win::ROW);
     let win_col = live_win.read(win::COL);
-    let parent_grid_handle = grid_ref.read(screen_grid::HANDLE);
-    let win_grid: LiveScreenGrid<'_> = live_win.sub_ref(win::GRID);
-    let zindex = i64::from(win_grid.read(screen_grid::ZINDEX));
-    let comp_index = i64::from(win_grid.read(screen_grid::COMP_INDEX) as i32);
+    let parent_grid_handle = grid_ref.handle.get();
+    let zindex = i64::from(live_win.grid().zindex.get());
+    let comp_index = i64::from(live_win.grid().comp_index.get() as i32);
     // SAFETY: `live_win`, `config`, and `grid_ref` are live editor objects on the main thread.
     unsafe {
         ui_call_win_float_pos(
@@ -566,13 +561,10 @@ use crate::startup::globals_retired::cmdwin_win;
 use crate::startup::globals_retired::curbuf;
 pub(crate) use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::curwin;
-pub(crate) use crate::startup::globals_retired::default_grid;
-use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::firstbuf;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::lastbuf;
-use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::main_retired::getout;
 fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {

@@ -396,8 +396,6 @@ pub const BUFFER_WRAPMARGIN: usize = 10728;
 pub const WRAP_INDEX: i32 = 367;
 /// `offsetof(win_T,w_p_diff)`
 pub const WINDOW_DIFF: usize = 824;
-/// `offsetof(win_T,w_grid_alloc.blending)`
-pub const WINDOW_GRID_BLENDING: usize = 10378;
 /// `offsetof(buf_T,b_p_vsts)`
 pub const BUFFER_SOFT_TABSTOP_TEXT: usize = 10752;
 /// `offsetof(buf_T,b_p_vts)`

@@ -1,58 +1,19 @@
 //! Grid storage and buffered row controllers borrow Native-owned allocations.
-use crate::compositor::Grid;
-pub use crate::value::abi_types::GridView as View;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::float_config::{BorderChunk, BorderText, FloatConfig, TextAlign};
-use reovim_state::typed_refs::{FieldOffset, WindowRef, WindowTag, win as win_fields};
+use reovim_base::screen_grid::{
+    GridCells, GridView, LineSpan, ScreenGrid, default_grid, message_grid,
+};
+use reovim_state::typed_refs::{LiveWindowMut, win as win_fields};
 const DEFAULT_GRID_HANDLE: i32 = 1;
 const RDB_INVALID: u32 = 4;
 const RDB_NODELTA: u32 = 8;
 const SLF_RIGHTLEFT: i32 = 1;
 const SLF_WRAP: i32 = 2;
 const SLF_INC_VCOL: i32 = 4;
-const WIN_GRIDVIEW: FieldOffset<WindowTag, View> = FieldOffset::new(win_fields::GRIDVIEW.offset());
-const WIN_GRID: FieldOffset<WindowTag, Grid> = FieldOffset::new(win_fields::GRID.offset());
 const BORDER_HL: [usize; 2] = [68, 69];
 
 /// Safe Rust read-only view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`)
-/// and row-offset table.
-pub(crate) struct GridPlanesRef<'a> {
-    chars: &'a [u32],
-    attrs: &'a [i32],
-    vcols: &'a [i32],
-    line_offsets: &'a [usize],
-    rows: i32,
-    cols: i32,
-}
-
-impl<'a> GridPlanesRef<'a> {
-    fn from_slices(
-        chars: &'a [u32],
-        attrs: &'a [i32],
-        vcols: &'a [i32],
-        line_offsets: &'a [usize],
-        rows: i32,
-        cols: i32,
-    ) -> Self {
-        Self {
-            chars,
-            attrs,
-            vcols,
-            line_offsets,
-            rows,
-            cols,
-        }
-    }
-
-    pub(crate) fn read_cell(&self, row: i32, col: i32) -> Option<(u32, i32)> {
-        if row < 0 || col < 0 || row >= self.rows || col >= self.cols {
-            return None;
-        }
-        let off = *self.line_offsets.get(row as usize)? + col as usize;
-        Some((*self.chars.get(off)?, *self.attrs.get(off)?))
-    }
-}
-
 /// Specification for one column-subset scroll step in `GridPlanesMut::scroll_subwidth_step`.
 struct SubwidthScrollSpec {
     row: i32,
@@ -100,13 +61,7 @@ impl<'a> GridPlanesMut<'a> {
         self.attrs.fill(-1);
     }
 
-    fn copy_span_from(
-        &mut self,
-        dst: usize,
-        src: &GridPlanesRef<'_>,
-        src_off: usize,
-        width: usize,
-    ) {
+    fn copy_span_from(&mut self, dst: usize, src: &GridCells, src_off: usize, width: usize) {
         self.chars[dst..dst + width].copy_from_slice(&src.chars[src_off..src_off + width]);
         self.attrs[dst..dst + width].copy_from_slice(&src.attrs[src_off..src_off + width]);
         self.vcols[dst..dst + width].copy_from_slice(&src.vcols[src_off..src_off + width]);
@@ -153,11 +108,16 @@ impl<'a> GridPlanesMut<'a> {
                 self.vcols[p.off + c as usize] = last_vcol;
             }
         }
-        for c in p.clear_start..clear {
-            let i = p.off + c as usize;
-            if self.chars[i] != ascii(b' ') || self.attrs[i] != p.clear_attr || p.nodelta {
-                self.chars[i] = ascii(b' ');
-                self.attrs[i] = p.clear_attr;
+        // One range for the three planes: a clear to the end of a row is most of a redraw.
+        let cleared = p.off + p.clear_start as usize..p.off + clear.max(p.clear_start) as usize;
+        let cells = self.chars[cleared.clone()]
+            .iter_mut()
+            .zip(&mut self.attrs[cleared.clone()])
+            .zip(&mut self.vcols[cleared]);
+        for (c, ((character, attr), vcol)) in (p.clear_start..).zip(cells) {
+            if *character != ascii(b' ') || *attr != p.clear_attr || p.nodelta {
+                *character = ascii(b' ');
+                *attr = p.clear_attr;
                 if clear_dirty == -1 {
                     clear_dirty = c;
                 }
@@ -167,7 +127,7 @@ impl<'a> GridPlanesMut<'a> {
                 if inc_vcol {
                     last_vcol += 1;
                 }
-                self.vcols[i] = last_vcol;
+                *vcol = last_vcol;
             }
         }
         plan_dirty_flush(
@@ -348,67 +308,31 @@ impl<'a> LineBufPlanesMut<'a> {
     }
 }
 
-/// Borrows `Grid`'s cell planes as Safe Rust slices at the FFI boundary.
-///
-/// # Safety
-/// `g` must have valid `chars`, `attrs`, `vcols`, and `line_offset` allocations matching `rows * cols`
-/// whenever `chars` is non-null.
-pub(crate) unsafe fn borrow_grid_planes_ref<'a>(g: &'a Grid) -> Option<GridPlanesRef<'a>> {
-    if g.chars.is_null()
-        || g.attrs.is_null()
-        || g.vcols.is_null()
-        || g.line_offset.is_null()
-        || g.rows <= 0
-        || g.cols <= 0
-    {
+/// The cells of `grid` to draw on, none for a grid that shows nothing.
+fn planes_of<'a>(grid: &ScreenGrid, cells: &'a mut GridCells) -> Option<GridPlanesMut<'a>> {
+    if !grid.has_cells() || grid.rows() <= 0 || grid.cols() <= 0 {
         return None;
     }
-    let cells = g.rows as usize * g.cols as usize;
-    // SAFETY: Non-null grid planes cover `rows * cols` elements and `line_offset` covers `rows`.
-    unsafe {
-        Some(GridPlanesRef::from_slices(
-            core::slice::from_raw_parts(g.chars, cells),
-            core::slice::from_raw_parts(g.attrs, cells),
-            core::slice::from_raw_parts(g.vcols, cells),
-            core::slice::from_raw_parts(g.line_offset, g.rows as usize),
-            g.rows,
-            g.cols,
-        ))
-    }
+    Some(GridPlanesMut {
+        chars: &mut cells.chars,
+        attrs: &mut cells.attrs,
+        vcols: &mut cells.vcols,
+        line_offsets: &mut cells.line_offset,
+    })
 }
 
-/// Borrows `Grid`'s cell planes mutably as Safe Rust slices at the FFI boundary.
-///
-/// # Safety
-/// `g` must have exclusive, valid `chars`, `attrs`, `vcols`, and `line_offset` allocations
-/// matching `rows * cols` (and `rows` for `line_offset`) whenever `chars` is non-null.
-pub(crate) unsafe fn borrow_grid_planes_mut<'a>(g: &'a mut Grid) -> Option<GridPlanesMut<'a>> {
-    if g.chars.is_null()
-        || g.attrs.is_null()
-        || g.vcols.is_null()
-        || g.line_offset.is_null()
-        || g.rows <= 0
-        || g.cols <= 0
-    {
-        return None;
-    }
-    let cells = g.rows as usize * g.cols as usize;
-    // SAFETY: Caller has exclusive access to `g` and its non-null planes cover `rows * cols`
-    // with `line_offset` covering `rows`.
-    unsafe {
-        Some(GridPlanesMut {
-            chars: core::slice::from_raw_parts_mut(g.chars, cells),
-            attrs: core::slice::from_raw_parts_mut(g.attrs, cells),
-            vcols: core::slice::from_raw_parts_mut(g.vcols, cells),
-            line_offsets: core::slice::from_raw_parts_mut(g.line_offset, g.rows as usize),
-        })
-    }
+/// Runs `f` on the cells of `grid`. `f` sends no event to a UI: the compositor reads the cells.
+pub(crate) fn with_planes<R>(
+    grid: &ScreenGrid,
+    f: impl FnOnce(&mut GridPlanesMut<'_>) -> R,
+) -> Option<R> {
+    planes_of(grid, &mut grid.cells_mut()).map(|mut planes| f(&mut planes))
 }
 
 /// Safe Rust snapshot produced when flushing a buffered grid line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct GridLineFlush {
-    grid: *mut Grid,
+    grid: &'static ScreenGrid,
     row: i32,
     coloff: i32,
     first: i32,
@@ -425,9 +349,8 @@ struct GridLineState {
     linebuf_chars: Vec<u32>,
     linebuf_attrs: Vec<i32>,
     linebuf_vcols: Vec<i32>,
-    grid: *mut Grid,
-    grid_handle: i32,
-    grid_rows: i32,
+    /// The grid of the line in work.
+    grid: Option<&'static ScreenGrid>,
     row: i32,
     coloff: i32,
     maxcol: i32,
@@ -437,7 +360,6 @@ struct GridLineState {
     bg_attr: i32,
     clear_attr: i32,
     flags: i32,
-    last_handle: i32,
     scratch_u32: Vec<u32>,
     scratch_i32: Vec<i32>,
 }
@@ -448,9 +370,7 @@ impl GridLineState {
             linebuf_chars: Vec::new(),
             linebuf_attrs: Vec::new(),
             linebuf_vcols: Vec::new(),
-            grid: ptr::null_mut(),
-            grid_handle: 0,
-            grid_rows: 0,
+            grid: None,
             row: -1,
             coloff: 0,
             maxcol: 0,
@@ -460,27 +380,17 @@ impl GridLineState {
             bg_attr: 0,
             clear_attr: 0,
             flags: 0,
-            last_handle: DEFAULT_GRID_HANDLE,
             scratch_u32: Vec::new(),
             scratch_i32: Vec::new(),
         }
     }
 
-    fn start(
-        &mut self,
-        grid: *mut Grid,
-        grid_handle: i32,
-        grid_rows: i32,
-        grid_cols: i32,
-        row: i32,
-        col: i32,
-    ) {
-        assert!(self.grid.is_null());
+    fn start(&mut self, grid: &'static ScreenGrid, row: i32, col: i32) {
+        assert!(self.grid.is_none());
+        let grid_cols = grid.cols();
         let linebuf_len = self.linebuf_chars.len();
         self.row = row;
-        self.grid = grid;
-        self.grid_handle = grid_handle;
-        self.grid_rows = grid_rows;
+        self.grid = Some(grid);
         self.coloff = col;
         self.first = linebuf_len as i32;
         self.maxcol = grid_cols.min(grid_cols - col);
@@ -577,8 +487,7 @@ impl GridLineState {
     }
 
     fn take_flush(&mut self) -> Option<GridLineFlush> {
-        let grid = self.grid;
-        self.grid = ptr::null_mut();
+        let grid = self.grid.take()?;
         // Cut here, not in `clear_end`: a mirrored line hangs over the edge with its other end.
         self.clear_to = self.last.max(self.clear_to).min(self.maxcol);
         if self.first >= self.clear_to {
@@ -595,11 +504,6 @@ impl GridLineState {
             clear_attr: self.clear_attr,
             flags: self.flags,
         })
-    }
-
-    fn next_handle(&mut self) -> i32 {
-        self.last_handle += 1;
-        self.last_handle
     }
 }
 
@@ -646,14 +550,6 @@ pub(crate) fn with_line_cells(f: impl FnOnce(&mut LineBufPlanesMut<'_>)) {
 pub struct GridCtl;
 
 impl GridCtl {
-    #[inline(always)]
-    pub(crate) fn default(&self) -> *mut Grid {
-        crate::startup::globals_retired::default_grid.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn message_grid(&self) -> *mut Grid {
-        crate::startup::globals_retired::msg_grid.get().cast()
-    }
     #[inline(always)]
     pub(crate) fn default_hl(&self) -> *mut *mut i32 {
         crate::startup::globals_retired::hl_attr_active.get().cast()
@@ -919,7 +815,7 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
         0
     }
 }
-fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
+pub(crate) fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
     if schar_high(sc) {
         super::retired::glyph_with_bytes(index(sc), f)
     } else {
@@ -1096,58 +992,29 @@ pub fn schar_cache_clear_if_full() -> bool {
         false
     }
 }
-/// Adjusts `(row, col)` by `view`'s offset and returns the target grid pointer.
-pub(crate) fn grid_adjust_view(view: &View, row: &mut i32, col: &mut i32) -> *mut Grid {
-    *row += view.row;
-    *col += view.col;
-    view.target
-}
-
-/// # Safety
-/// Arguments retain the corresponding Native grid controller contract.
-pub unsafe extern "C" fn grid_adjust(v: *mut View, row: *mut i32, col: *mut i32) -> *mut Grid {
-    // SAFETY: Caller passes valid `View`, `row`, and `col` pointers.
-    unsafe { grid_adjust_view(&*v, &mut *row, &mut *col) }
-}
-/// # Safety
-/// Arguments retain the corresponding Native grid controller contract.
-pub unsafe extern "C" fn grid_clear_line(g: *mut Grid, off: usize, width: i32, valid: bool) {
-    if width <= 0 {
-        return;
-    }
-    // SAFETY: Caller guarantees `g` is a live `Grid` and `off..off + width` is within its planes.
-    if let Some(mut planes) = unsafe { borrow_grid_planes_mut(&mut *g) } {
-        planes.clear_span(off, width as usize, valid);
+pub(crate) fn grid_clear_line(grid: &ScreenGrid, off: usize, width: i32, valid: bool) {
+    if width > 0 {
+        with_planes(grid, |planes| planes.clear_span(off, width as usize, valid));
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native grid controller contract.
-pub unsafe extern "C" fn grid_invalidate(g: *mut Grid) {
-    // SAFETY: Caller guarantees `g` is a live `Grid` with allocated planes when non-null.
-    if let Some(mut planes) = unsafe { borrow_grid_planes_mut(&mut *g) } {
-        planes.invalidate_attrs();
-    }
-}
-/// Returns the screen character at `(row, col)` in `g`, writing its attribute to `attr` if
-/// present, or `0` when out of bounds or unallocated.
-pub(crate) fn grid_getchar(g: &Grid, row: i32, col: i32, attr: Option<&mut i32>) -> u32 {
-    // SAFETY: `g` is a live `Grid` on the main editor thread.
-    let Some((ch, a)) = unsafe { borrow_grid_planes_ref(g) }.and_then(|p| p.read_cell(row, col))
-    else {
-        return 0;
-    };
-    if let Some(slot) = attr {
-        *slot = a;
-    }
-    ch
+/// Empties the first `count` rows of `grid` and marks them to be drawn again.
+pub(crate) fn grid_clear_rows(grid: &ScreenGrid, rows: core::ops::Range<usize>, valid: bool) {
+    let width = grid.cols() as usize;
+    with_planes(grid, |planes| {
+        for row in rows {
+            planes.clear_span(planes.line_offsets[row], width, valid);
+        }
+    });
 }
 
-fn screengrid_line_start_grid(g: &mut Grid, row: i32, col: i32, debug_invalid: bool) {
-    let (handle, rows, cols) = (g.handle, g.rows, g.cols);
-    let g_ptr: *mut Grid = g;
+pub(crate) fn grid_invalidate(grid: &ScreenGrid) {
+    with_planes(grid, |planes| planes.invalidate_attrs());
+}
+
+fn screengrid_line_start_grid(grid: &'static ScreenGrid, row: i32, col: i32, debug_invalid: bool) {
     with_grid_line(|s| {
-        s.start(g_ptr, handle, rows, cols, row, col);
+        s.start(grid, row, col);
         if debug_invalid {
             assert!(!s.linebuf_chars.is_empty());
             if let Some(mut lb) = s.planes_mut() {
@@ -1157,8 +1024,14 @@ fn screengrid_line_start_grid(g: &mut Grid, row: i32, col: i32, debug_invalid: b
     });
 }
 
+/// Starts a buffered line at `row` of `view`.
+pub(crate) fn grid_line_start(view: GridView, row: i32) {
+    let (grid, row, col) = view.adjust(row, 0);
+    screengrid_line_start(grid, row, col);
+}
+
 /// Starts a buffered line on `g` at `(row, col)`.
-pub(crate) fn screengrid_line_start(g: &mut Grid, row: i32, col: i32) {
+pub(crate) fn screengrid_line_start(g: &'static ScreenGrid, row: i32, col: i32) {
     let debug_invalid = reovim_base::editor_globals::full_screen()
         && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
     screengrid_line_start_grid(g, row, col, debug_invalid);
@@ -1166,17 +1039,14 @@ pub(crate) fn screengrid_line_start(g: &mut Grid, row: i32, col: i32) {
 /// The character and the attribute that column `col` of the grid line in work shows now.
 pub fn grid_line_cell(col: i32) -> (u32, i32) {
     let (maxcol, coloff, grid, row) = with_grid_line(|s| (s.maxcol, s.coloff, s.grid, s.row));
-    // SAFETY: The grid of the line in work was set by `screengrid_line_start` and outlives the line.
-    let planes = unsafe { grid.as_ref().and_then(|grid| borrow_grid_planes_ref(grid)) };
-    planes
-        .filter(|_| col < maxcol)
-        .and_then(|planes| planes.read_cell(row, col + coloff))
+    grid.filter(|_| col < maxcol)
+        .and_then(|grid| grid.cell(row, col + coloff))
         .unwrap_or((ascii(b' '), 0))
 }
 /// Writes a single screen character and attribute into the active grid line buffer.
 pub fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
     with_grid_line(|s| {
-        assert!(!s.grid.is_null());
+        assert!(s.grid.is_some());
         if col < 0 || col >= s.maxcol {
             return;
         }
@@ -1206,8 +1076,9 @@ pub fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32) {
 }
 /// Moves the pending UI cursor to `(row, col)` on the active grid line's grid.
 pub fn grid_line_cursor_goto(col: i32) {
-    let (handle, row) = with_grid_line(|s| (s.grid_handle, s.row));
-    crate::ui::reovim_ui_grid_cursor_goto(handle, row, col);
+    if let (Some(grid), row) = with_grid_line(|s| (s.grid, s.row)) {
+        crate::ui::reovim_ui_grid_cursor_goto(grid.handle.get(), row, col);
+    }
 }
 /// Mirrors the `[first, last)` active span of `linebuf_*` planes for right-to-left display.
 pub(crate) fn linebuf_mirror(first: &mut i32, last: &mut i32, clear: &mut i32, width: i32) {
@@ -1230,7 +1101,7 @@ pub fn grid_line_mirror(width: i32) {
 }
 fn init_allocated_planes(
     new_planes: &mut GridPlanesMut<'_>,
-    old_planes: Option<&GridPlanesRef<'_>>,
+    old_planes: Option<(&GridCells, i32, i32)>,
     rows: i32,
     cols: i32,
     valid: bool,
@@ -1240,66 +1111,37 @@ fn init_allocated_planes(
         let dst = row * cols_usize;
         new_planes.line_offsets[row] = dst;
         new_planes.clear_span(dst, cols_usize, valid);
-        if let Some(old) = old_planes
-            && (row as i32) < old.rows
+        if let Some((old, old_rows, old_cols)) = old_planes
+            && (row as i32) < old_rows
         {
-            let len = old.cols.min(cols) as usize;
-            let src = old.line_offsets[row];
+            let len = old_cols.min(cols) as usize;
+            let src = old.line_offset[row];
             new_planes.copy_span_from(dst, old, src, len);
         }
     }
 }
 
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_free(g: *mut Grid) {
-    // SAFETY: Caller passes a valid mutable `Grid` whose planes were allocated by `grid_alloc`.
-    unsafe {
-        let grid = &mut *g;
-        crate::allocation::reovim_xfree(grid.chars.cast());
-        crate::allocation::reovim_xfree(grid.attrs.cast());
-        crate::allocation::reovim_xfree(grid.vcols.cast());
-        crate::allocation::reovim_xfree(grid.line_offset.cast());
-        grid.chars = ptr::null_mut();
-        grid.attrs = ptr::null_mut();
-        grid.vcols = ptr::null_mut();
-        grid.line_offset = ptr::null_mut();
-    }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bool, valid: bool) {
+/// Gives `grid` new cells for `rows` and `cols`, with what it showed when `copy` is set.
+pub(crate) fn grid_alloc(grid: &ScreenGrid, rows: i32, cols: i32, copy: bool, valid: bool) {
     assert!(rows >= 0 && cols >= 0);
-    let cells = rows as usize * cols as usize;
-    // SAFETY: Caller passes a valid mutable `Grid`; new plane allocations match `rows * cols`.
-    unsafe {
-        let mut next = *g;
-        next.chars = crate::allocation::reovim_xmalloc(cells * 4).cast();
-        next.attrs = crate::allocation::reovim_xmalloc(cells * 4).cast();
-        next.vcols = crate::allocation::reovim_xmalloc(cells * 4).cast();
-        next.line_offset =
-            crate::allocation::reovim_xmalloc(rows as usize * size_of::<usize>()).cast();
-        next.rows = rows;
-        next.cols = cols;
-        let old_planes = if copy {
-            borrow_grid_planes_ref(&*g)
-        } else {
-            None
+    let mut next = GridCells::new(rows as usize, cols as usize);
+    {
+        let old = grid.cells();
+        let old = (copy && grid.has_cells()).then(|| (&*old, grid.rows(), grid.cols()));
+        let mut planes = GridPlanesMut {
+            chars: &mut next.chars,
+            attrs: &mut next.attrs,
+            vcols: &mut next.vcols,
+            line_offsets: &mut next.line_offset,
         };
-        if let Some(mut new_planes) = borrow_grid_planes_mut(&mut next) {
-            init_allocated_planes(&mut new_planes, old_planes.as_ref(), rows, cols, valid);
-        }
-        grid_free(g);
-        *g = next;
+        init_allocated_planes(&mut planes, old, rows, cols, valid);
     }
+    grid.set_cells(next, rows, cols);
     with_grid_line(|s| s.ensure_linebuf(cols as usize));
 }
 #[allow(clippy::too_many_arguments)]
 fn scroll_lines(
-    planes: &mut GridPlanesMut<'_>,
-    handle: i32,
-    cols: i32,
-    throttled: bool,
+    grid: &ScreenGrid,
     row: i32,
     count: i32,
     end: i32,
@@ -1310,25 +1152,29 @@ fn scroll_lines(
     if count <= 0 {
         return;
     }
-    for i in 0..count {
-        if width != cols {
-            planes.scroll_subwidth_step(SubwidthScrollSpec {
-                row,
-                end,
-                count,
-                step: i,
-                col: col as usize,
-                width: width as usize,
-                insert,
-            });
-        } else {
-            let temp = rotate_line_offsets_step(planes.line_offsets, row, end, count, i, insert);
-            planes.clear_span(temp, cols as usize, false);
+    let cols = grid.cols();
+    let scrolled = with_planes(grid, |planes| {
+        for i in 0..count {
+            if width != cols {
+                planes.scroll_subwidth_step(SubwidthScrollSpec {
+                    row,
+                    end,
+                    count,
+                    step: i,
+                    col: col as usize,
+                    width: width as usize,
+                    insert,
+                });
+            } else {
+                let temp =
+                    rotate_line_offsets_step(planes.line_offsets, row, end, count, i, insert);
+                planes.clear_span(temp, cols as usize, false);
+            }
         }
-    }
-    if !throttled {
+    });
+    if scrolled.is_some() && !grid.throttled.get() {
         crate::ui::retired::ui_call_grid_scroll(
-            handle as i64,
+            i64::from(grid.handle.get()),
             row as i64,
             end as i64,
             col as i64,
@@ -1338,76 +1184,30 @@ fn scroll_lines(
         );
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_ins_lines(
-    g: *mut Grid,
+/// Moves the rows `row..end` of `grid` down by `count`, in the columns `col..col + width`.
+pub(crate) fn grid_ins_lines(
+    grid: &ScreenGrid,
     row: i32,
     count: i32,
     end: i32,
     col: i32,
     width: i32,
 ) {
-    // SAFETY: Caller passes a valid mutable `Grid` with allocated planes.
-    let (handle, cols, throttled, planes) = unsafe {
-        let grid = &mut *g;
-        (
-            grid.handle,
-            grid.cols,
-            grid.throttled,
-            borrow_grid_planes_mut(grid),
-        )
-    };
-    if let Some(mut planes) = planes {
-        scroll_lines(
-            &mut planes,
-            handle,
-            cols,
-            throttled,
-            row,
-            count,
-            end,
-            col,
-            width,
-            true,
-        );
-    }
+    scroll_lines(grid, row, count, end, col, width, true);
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_del_lines(
-    g: *mut Grid,
+
+/// Moves the rows `row..end` of `grid` up by `count`, in the columns `col..col + width`.
+pub(crate) fn grid_del_lines(
+    grid: &ScreenGrid,
     row: i32,
     count: i32,
     end: i32,
     col: i32,
     width: i32,
 ) {
-    // SAFETY: Caller passes a valid mutable `Grid` with allocated planes.
-    let (handle, cols, throttled, planes) = unsafe {
-        let grid = &mut *g;
-        (
-            grid.handle,
-            grid.cols,
-            grid.throttled,
-            borrow_grid_planes_mut(grid),
-        )
-    };
-    if let Some(mut planes) = planes {
-        scroll_lines(
-            &mut planes,
-            handle,
-            cols,
-            throttled,
-            row,
-            count,
-            end,
-            col,
-            width,
-            false,
-        );
-    }
+    scroll_lines(grid, row, count, end, col, width, false);
 }
+
 use crate::highlight::core::hl_combine_attr_safe as combine;
 fn combine_linebuf_bg(col: usize, end: usize, bg: i32) {
     let mut last_attr = 0i32;
@@ -1464,11 +1264,11 @@ fn combine_linebuf_bg(col: usize, end: usize, bg: i32) {
     }
 }
 
+/// Puts the columns `col..end` of the line buffer in a row of `grid`, empties what follows up to
+/// `clear` and sends what changed to the UIs.
 #[allow(clippy::too_many_arguments)]
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn grid_put_linebuf(
-    g: *mut Grid,
+pub(crate) fn grid_put_linebuf(
+    grid: &ScreenGrid,
     row: i32,
     coloff: i32,
     mut col: i32,
@@ -1479,31 +1279,8 @@ pub unsafe extern "C" fn grid_put_linebuf(
     last_vcol: i32,
     flags: i32,
 ) {
-    // SAFETY: Caller guarantees `g` is a live `Grid` with valid cell planes, `dirty_col` covers
-    // `rows` if non-null, and `default_grid`/`rdb_flags` globals are initialized.
-    let (rows, cols, throttled, planes_opt, dirty_cols, debug_flags, is_default_grid) = unsafe {
-        let grid = &mut *g;
-        let (rows, cols, throttled) = (grid.rows, grid.cols, grid.throttled);
-        let dirty_cols = if grid.dirty_col.is_null() || rows <= 0 {
-            None
-        } else {
-            Some(core::slice::from_raw_parts_mut(
-                grid.dirty_col,
-                rows as usize,
-            ))
-        };
-        let is_default = ptr::eq(g, GridCtl.default());
-        let debug_flags = reovim_base::editor_globals::RDB_FLAGS.get();
-        (
-            rows,
-            cols,
-            throttled,
-            borrow_grid_planes_mut(grid),
-            dirty_cols,
-            debug_flags,
-            is_default,
-        )
-    };
+    let (rows, cols, throttled) = (grid.rows(), grid.cols(), grid.throttled.get());
+    let debug_flags = reovim_base::editor_globals::RDB_FLAGS.get();
     // A row below the grid is not shown. Without a screen (`-l`, `-es`) 'lines' sets the layout
     // height but the grid keeps its size, so windows may legally reach past its last row.
     if row < 0 || row >= rows || coloff < 0 || coloff >= cols {
@@ -1516,11 +1293,12 @@ pub unsafe extern "C" fn grid_put_linebuf(
     col = col.min(room);
     end = end.min(room);
     clear = clear.min(room);
-    let Some(mut planes) = planes_opt else {
+    let mut cells = grid.cells_mut();
+    let Some(mut planes) = planes_of(grid, &mut cells) else {
         return;
     };
     let base = planes.line_offsets[row as usize];
-    let invalid = !is_default_grid && planes.attrs[base] < 0 && col == 0;
+    let invalid = planes.attrs[base] < 0 && col == 0 && !ptr::eq(grid, default_grid());
     let off = base + coloff as usize;
     let max = base + cols as usize;
     if col > 0 && planes.chars.get(off + col as usize) == Some(&0) {
@@ -1579,57 +1357,54 @@ pub unsafe extern "C" fn grid_put_linebuf(
     });
     if plan.clear_end > plan.start_dirty
         && throttled
-        && let Some(dc) = dirty_cols
+        && let Some(dirty) = grid.dirty_col.borrow_mut().get_mut(row as usize)
     {
-        dc[row as usize] = dc[row as usize].max(plan.clear_end);
+        *dirty = (*dirty).max(plan.clear_end);
     }
-    let _ = planes;
+    // The UIs read the cells.
+    drop(cells);
     let wrap = (flags & SLF_WRAP) != 0;
     for (s, e, cl) in plan.ui_spans(throttled).into_iter().flatten() {
-        // SAFETY: `g` is a live `Grid` whose planes have just been updated for `row`.
-        unsafe {
-            crate::ui::reovim_ui_line(
-                g.cast(),
-                row,
-                invalid,
-                coloff + s,
-                coloff + e,
-                coloff + cl,
-                combined_clear_attr,
-                wrap,
-            );
-        }
+        crate::ui::reovim_ui_line(
+            grid,
+            row,
+            invalid,
+            LineSpan {
+                start: coloff + s,
+                end: coloff + e,
+                clear: coloff + cl,
+            },
+            combined_clear_attr,
+            wrap,
+        );
     }
 }
 /// Flushes the active grid line buffer into its target `ScreenGrid`.
 pub fn grid_line_flush() {
     if let Some(flush) = with_grid_line(GridLineState::take_flush) {
-        // SAFETY: `flush` came from an active `screengrid_line_start` session with valid bounds.
-        unsafe {
-            grid_put_linebuf(
-                flush.grid,
-                flush.row,
-                flush.coloff,
-                flush.first,
-                flush.last,
-                flush.clear_to,
-                flush.bg_attr,
-                flush.clear_attr,
-                -1,
-                flush.flags,
-            );
-        }
+        grid_put_linebuf(
+            flush.grid,
+            flush.row,
+            flush.coloff,
+            flush.first,
+            flush.last,
+            flush.clear_to,
+            flush.bg_attr,
+            flush.clear_attr,
+            -1,
+            flush.flags,
+        );
     }
 }
 /// Flushes the active grid line buffer if its row is within bounds, otherwise discards it.
 pub fn grid_line_flush_if_valid_row() {
-    let (row, rows) = with_grid_line(|s| (s.row, s.grid_rows));
+    let (row, rows) = with_grid_line(|s| (s.row, s.grid.map_or(0, ScreenGrid::rows)));
     if row < 0 || row >= rows {
         let debug = reovim_base::editor_globals::RDB_FLAGS.get();
         if debug & RDB_INVALID != 0 {
             std::process::abort();
         } else {
-            with_grid_line(|s| s.grid = ptr::null_mut());
+            with_grid_line(|s| s.grid = None);
             return;
         }
     }
@@ -1642,22 +1417,14 @@ struct GridClearRange {
     end_col: i32,
 }
 
-fn grid_clear_grid(
-    view: &View,
-    target: &mut Grid,
-    debug_invalid: bool,
-    mut range: GridClearRange,
-    attr: i32,
-) {
+fn grid_clear_grid(view: GridView, debug_invalid: bool, mut range: GridClearRange, attr: i32) {
     for row in range.start_row..range.end_row {
-        let mut adj_row = row;
-        let mut adj_col = 0;
-        let _ = grid_adjust_view(view, &mut adj_row, &mut adj_col);
+        let (target, adj_row, adj_col) = view.adjust(row, 0);
         screengrid_line_start_grid(target, adj_row, adj_col, debug_invalid);
-        let (maxcol, cur_row, rows) = with_grid_line(|s| (s.maxcol, s.row, s.grid_rows));
+        let maxcol = with_grid_line(|s| s.maxcol);
         range.end_col = range.end_col.min(maxcol);
-        if cur_row >= rows || range.start_col >= range.end_col {
-            with_grid_line(|s| s.grid = ptr::null_mut());
+        if adj_row >= target.rows() || range.start_col >= range.end_col {
+            with_grid_line(|s| s.grid = None);
             return;
         }
         grid_line_clear_end(range.start_col, range.end_col, attr, 0);
@@ -1665,10 +1432,9 @@ fn grid_clear_grid(
     }
 }
 
-/// Clears `[start_row, end_row) x [start_col, end_col)` on `target` adjusted by `view`.
+/// Clears `[start_row, end_row) x [start_col, end_col)` of `view`.
 pub(crate) fn grid_clear(
-    view: &View,
-    target: &mut Grid,
+    view: GridView,
     start_row: i32,
     end_row: i32,
     start_col: i32,
@@ -1679,7 +1445,6 @@ pub(crate) fn grid_clear(
         && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
     grid_clear_grid(
         view,
-        target,
         debug_invalid,
         GridClearRange {
             start_row,
@@ -1699,17 +1464,11 @@ pub fn schar_cells(sc: u32) -> i32 {
     }
     glyph_with_slice(sc, |bytes| with_width_table(|w| slice_ptr2cells(bytes, w)))
 }
-/// Assigns a unique non-zero handle to `g` if it does not already have one.
-pub(crate) fn grid_assign_handle(g: &mut Grid) {
-    if g.handle == 0 {
-        g.handle = with_grid_line(GridLineState::next_handle);
-    }
-}
 pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, attr: i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
     let start = col;
     with_grid_line(|s| {
-        assert!(!s.grid.is_null());
+        assert!(s.grid.is_some());
         let (max, first, last) = (s.maxcol, s.first, s.last);
         let Some(mut lb) = s.planes_mut() else {
             return 0;
@@ -1834,86 +1593,68 @@ pub(crate) fn line_do_arabic_shape(cells: &mut [u32]) {
         i += 1;
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
-    // SAFETY: `w` is a valid non-null `win_T` pointer with live grid/view fields.
-    let mut live_win = unsafe { WindowRef::from_raw_unchecked(w).as_live_mut() };
-    let rows = live_win.read(win_fields::OUTER_HEIGHT);
-    let cols = live_win.read(win_fields::OUTER_WIDTH);
-    let floating = live_win.as_ref().is_floating();
+/// Gives the grid of `win` cells or frees them, for how the window is drawn now, and sets the place
+/// where it is drawn.
+pub(crate) fn win_grid_alloc(win: &mut LiveWindowMut<'_>) {
+    let rows = win.read(win_fields::OUTER_HEIGHT);
+    let cols = win.read(win_fields::OUTER_WIDTH);
+    let floating = win.as_ref().is_floating();
     let want = crate::ui::reovim_ui_has(6) || floating;
-    let height = live_win.as_ref().view_height();
-    reovim_base::window_store::fit_drawn_lines(&mut live_win, height);
-    let v_ptr = live_win.field_ptr(WIN_GRIDVIEW);
-    let g_ptr = live_win.field_ptr(WIN_GRID);
-    let has_border = live_win.as_ref().float_facts().bordered;
-    let row_off = live_win.read(win_fields::ROW_OFFSET);
-    let col_off = live_win.read(win_fields::COL_OFFSET);
-    let win_row = live_win.as_ref().row();
-    let win_col = live_win.as_ref().col();
-
-    // SAFETY: `v_ptr` and `g_ptr` point to `w`'s distinct inline `w_grid_view` and `w_grid` fields.
-    let (resized, set_border_redraw, grid_handle, grid_cols, grid_rows) = unsafe {
-        let v = &mut *v_ptr;
-        let g = &mut *g_ptr;
-        let has = !g.chars.is_null();
-        let mut resized = false;
-        let mut set_border_redraw = false;
-        if want && (!has || g.rows != rows || g.cols != cols) {
-            grid_alloc(g, rows, cols, g.valid, false);
-            g.valid = true;
-            if floating && has_border {
-                set_border_redraw = true;
-            }
-            resized = true;
-        } else if !want && has {
-            grid_free(g);
-            g.valid = false;
-            resized = true;
-        } else if want && has && !g.valid {
-            grid_invalidate(g);
-            g.valid = true;
+    let height = win.as_ref().view_height();
+    reovim_base::window_store::fit_drawn_lines(win, height);
+    let grid = win.as_ref().grid();
+    let has = grid.has_cells();
+    let mut resized = false;
+    if want && (!has || grid.rows() != rows || grid.cols() != cols) {
+        grid_alloc(grid, rows, cols, grid.valid.get(), false);
+        grid.valid.set(true);
+        if floating && win.as_ref().float_facts().bordered {
+            win.write(win_fields::BORDER_REDRAW, true);
         }
-        if want {
-            v.target = g;
-            v.row = row_off;
-            v.col = col_off;
-        } else {
-            v.target = GridCtl.default();
-            v.row = win_row + row_off;
-            v.col = win_col + col_off;
-        }
-        (resized, set_border_redraw, g.handle, g.cols, g.rows)
-    };
-    if set_border_redraw {
-        live_win.write(win_fields::BORDER_REDRAW, true);
+        resized = true;
+    } else if !want && has {
+        grid.free_cells();
+        grid.valid.set(false);
+        resized = true;
+    } else if want && has && !grid.valid.get() {
+        grid_invalidate(grid);
+        grid.valid.set(true);
     }
+    let row = win.read(win_fields::ROW_OFFSET);
+    let col = win.read(win_fields::COL_OFFSET);
+    let view = if want {
+        GridView {
+            target: Some(grid),
+            row,
+            col,
+        }
+    } else {
+        GridView {
+            target: Some(default_grid()),
+            row: win.as_ref().row() + row,
+            col: win.as_ref().col() + col,
+        }
+    };
+    win.write(win_fields::GRIDVIEW, view);
     if (reovim_base::editor_globals::resizing_screen() || resized) && want {
+        let handle = grid.handle.get();
         crate::ui::retired::ui_call_grid_resize(
-            grid_handle as i64,
-            grid_cols as i64,
-            grid_rows as i64,
+            i64::from(handle),
+            i64::from(grid.cols()),
+            i64::from(grid.rows()),
         );
-        crate::ui::reovim_ui_check_cursor_grid(grid_handle);
+        crate::ui::reovim_ui_check_cursor_grid(handle);
     }
 }
-/// Looks up the window pointer owning grid handle `handle`, or null if none.
-pub fn get_win_by_grid_handle(handle: i32) -> *mut c_void {
-    crate::value::window::host::windows_live_iter()
-        .find(|w| w.read(win_fields::GRID_HANDLE) == handle)
-        .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
+/// The window of the current tab page that owns the grid with UI handle `handle`.
+pub(crate) fn window_of_grid(handle: i32) -> Option<reovim_base::typed_refs::LiveWindow<'static>> {
+    crate::value::window::host::windows_live_iter().find(|w| w.grid().handle.get() == handle)
 }
 /// Frees all grid buffers and glyph caches during shutdown.
 pub fn grid_free_all_mem() {
-    // SAFETY: Main-thread shutdown frees process-owned grid buffers.
-    unsafe {
-        grid_free(GridCtl.default());
-        let msg_grid = GridCtl.message_grid();
-        grid_free(msg_grid);
-        crate::allocation::reovim_xfree((*msg_grid).dirty_col.cast());
-        (*msg_grid).dirty_col = ptr::null_mut();
-    }
+    default_grid().free_cells();
+    message_grid().free_cells();
+    message_grid().dirty_col.take();
     with_grid_line(GridLineState::reset_linebuf);
     super::retired::glyph_destroy();
 }
@@ -1992,7 +1733,7 @@ struct BorderDrawContext<'a> {
     default_hls: [i32; 2],
 }
 fn grid_draw_border_safe(
-    grid: &mut Grid,
+    grid: &'static ScreenGrid,
     ctx: BorderDrawContext<'_>,
     mut apply_winblend: impl FnMut(i32) -> i32,
 ) {
@@ -2001,7 +1742,7 @@ fn grid_draw_border_safe(
     let a = ctx.adj;
     let attrs = ctx.attrs;
     let chars = decode_border_chars(&border.chars);
-    let (rows, cols) = border_inner_dims(grid.rows, grid.cols, a);
+    let (rows, cols) = border_inner_dims(grid.rows(), grid.cols(), a);
     let mut draw_text = |text: &BorderText, pos: TextAlign, default_hl: i32| {
         let width = text.width;
         let col = get_bordertext_col(cols, width, pos);
@@ -2074,7 +1815,7 @@ fn grid_draw_border_safe(
 /// # Safety
 /// `hl` is null or the highlight table of a window.
 pub unsafe fn grid_draw_border(
-    grid: &mut Grid,
+    grid: &'static ScreenGrid,
     cfg: &FloatConfig,
     attrs: &[i32; 8],
     adjust: [i32; 4],
@@ -2245,14 +1986,12 @@ mod tests {
     }
 
     #[test]
-    fn grid_line_state_lifecycle_mirror_and_handle_allocation() {
+    fn grid_line_state_lifecycle_and_mirror() {
         let mut state = GridLineState::new();
-        assert_eq!(state.next_handle(), 2);
-        assert_eq!(state.next_handle(), 3);
-
         state.ensure_linebuf(80);
-        let fake_grid = core::ptr::dangling_mut::<Grid>();
-        state.start(fake_grid, 2, 24, 40, 3, 5);
+        let grid = ScreenGrid::acquire();
+        grid.set_cells(reovim_base::screen_grid::GridCells::new(24, 40), 24, 40);
+        state.start(grid, 3, 5);
         assert_eq!(state.maxcol, 35);
         assert_eq!(state.first, 80);
 
@@ -2268,19 +2007,19 @@ mod tests {
         assert_eq!(state.flags & SLF_RIGHTLEFT, SLF_RIGHTLEFT);
 
         let flushed = state.take_flush().expect("dirty line flushes");
-        assert!(state.grid.is_null());
+        assert!(state.grid.is_none());
         assert_eq!(flushed.row, 3);
         assert_eq!(flushed.coloff, 5);
         assert_eq!((flushed.first, flushed.last, flushed.clear_to), (0, 19, 19));
         assert_eq!((flushed.bg_attr, flushed.clear_attr), (7, 9));
 
         // Clean line with no writes produces no flush.
-        state.start(fake_grid, 2, 24, 40, 4, 0);
+        state.start(grid, 4, 0);
         assert!(state.take_flush().is_none());
-        assert!(state.grid.is_null());
+        assert!(state.grid.is_none());
 
         // What a window wider than the grid clears or mirrors past the last column is cut off.
-        state.start(fake_grid, 2, 24, 40, 4, 5);
+        state.start(grid, 4, 5);
         state.clear_end(1, 75, 0, 0);
         // Mirroring needs the whole width: the columns past the edge are at the other end then.
         assert_eq!(state.prepare_mirror(), Some((1, 1, 75)));
@@ -2339,12 +2078,13 @@ mod tests {
         assert_eq!(chars[3], b'D' as u32);
 
         // Full-width scroll via safe `scroll_lines` (throttled=true skips UI calls).
-        // Read cells via GridPlanesRef and copy into a destination grid.
-        let src_ref = GridPlanesRef::from_slices(&chars, &attrs, &vcols, &offsets, 3, 4);
-        assert_eq!(src_ref.read_cell(1, 0), Some((b'E' as u32, 10)));
-        assert_eq!(src_ref.read_cell(3, 0), None);
-        assert_eq!(src_ref.read_cell(-1, 0), None);
-
+        // Copy a row into a destination grid.
+        let src = GridCells {
+            chars: chars.to_vec(),
+            attrs: attrs.to_vec(),
+            vcols: vcols.to_vec(),
+            line_offset: offsets.to_vec(),
+        };
         let mut dst_chars = [0u32; 4];
         let mut dst_attrs = [0i32; 4];
         let mut dst_vcols = [0i32; 4];
@@ -2359,7 +2099,7 @@ mod tests {
             dst.clear_span(0, 4, true);
             assert_eq!(dst.attrs, [0; 4]);
             assert_eq!(dst.vcols, [-1; 4]);
-            dst.copy_span_from(1, &src_ref, 5, 2);
+            dst.copy_span_from(1, &src, 5, 2);
             assert_eq!(dst.chars[1], b'J' as u32);
             assert_eq!(dst.chars[2], b'K' as u32);
             dst.invalidate_attrs();
@@ -2514,10 +2254,12 @@ mod tests {
     fn safe_init_allocated_planes_and_finish_linebuf_row() {
         let mut old_chars = [b'A' as u32, b'B' as u32, b'C' as u32, b'D' as u32];
         let mut old_attrs = [1, 2, 3, 4];
-        let old_vcols = [10, 11, 12, 13];
-        let old_offsets = [0, 2];
-        let old_ref =
-            GridPlanesRef::from_slices(&old_chars, &old_attrs, &old_vcols, &old_offsets, 2, 2);
+        let old = GridCells {
+            chars: old_chars.to_vec(),
+            attrs: old_attrs.to_vec(),
+            vcols: vec![10, 11, 12, 13],
+            line_offset: vec![0, 2],
+        };
 
         let mut new_chars = [0u32; 9];
         let mut new_attrs = [0i32; 9];
@@ -2529,7 +2271,7 @@ mod tests {
             vcols: &mut new_vcols,
             line_offsets: &mut new_offsets,
         };
-        init_allocated_planes(&mut new_planes, Some(&old_ref), 3, 3, true);
+        init_allocated_planes(&mut new_planes, Some((&old, 2, 2)), 3, 3, true);
         assert_eq!(new_planes.line_offsets, &[0, 3, 6]);
         assert_eq!(
             &new_planes.chars[0..3],

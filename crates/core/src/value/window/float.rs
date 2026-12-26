@@ -192,7 +192,7 @@ pub fn win_config_float(
     w: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
     mut cfg: FloatConfig,
 ) {
-    use reovim_base::typed_refs::{GridViewTag, win};
+    use reovim_base::typed_refs::win;
     let show_status = should_show_float_statusline(
         !w.read_cstr_bytes(win::STATUSLINE).is_empty(),
         super::host::last_status_val(),
@@ -264,8 +264,7 @@ pub fn win_config_float(
     {
         row += parent.read(win::ROW);
         col += parent.read(win::COL);
-        let grid = parent.sub_ref::<GridViewTag, _>(win::GRIDVIEW);
-        super::host::adjust_grid(grid, &mut row, &mut col);
+        (_, row, col) = parent.read(win::GRIDVIEW).adjust(row, col);
         if let Some(place) = bufpos {
             let max_line = parent
                 .buffer()

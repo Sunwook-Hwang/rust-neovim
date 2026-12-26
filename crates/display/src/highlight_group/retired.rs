@@ -56,7 +56,6 @@ const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
 const WIN_NS_HL_ACTIVE: usize = 32;
-const MSG_GRID_BLENDING: usize = 58;
 const ESTACK_SIZE: usize = 32;
 const ESTACK_LNUM: usize = 0;
 const ESTACK_NAME: usize = 8;
@@ -3412,14 +3411,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn message_group() -> i32 {
         HLF_MSG
-    }
-    #[inline(always)]
-    pub(crate) fn message_blending() -> *mut bool {
-        globals_retired::msg_grid
-            .get()
-            .cast::<u8>()
-            .wrapping_add(MSG_GRID_BLENDING)
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn expand_highlight() -> i32 {

@@ -133,12 +133,10 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;
-    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char as schar_from_char;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get as schar_get;
-    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_get_grid_at_coord as ui_comp_get_grid_at_coord;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start as ui_busy_start;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop as ui_busy_stop;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_current_col as ui_current_col;

@@ -6,13 +6,7 @@ use crate::cursor::{
 };
 use crate::value::window::host;
 use reovim_base::arena::WindowId;
-use reovim_state::typed_refs::{GridViewTag, ScreenGridTag, buf, grid_view, screen_grid, win};
-
-const _: () = {
-    use crate::value::abi_types::GridView;
-    assert!(grid_view::ROW.offset() == core::mem::offset_of!(GridView, row));
-    assert!(grid_view::COL.offset() == core::mem::offset_of!(GridView, col));
-};
+use reovim_state::typed_refs::{buf, win};
 
 fn col_offset(w: LiveWindow<'_>) -> i32 {
     crate::cursor::viewport::col_off(w)
@@ -247,14 +241,14 @@ pub fn reovim_jump_to_mouse(mut flags: i32, inclusive: Option<&mut bool>, button
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
         }
         let w = curwin();
-        let view = w.sub_ref::<GridViewTag, _>(win::GRIDVIEW);
+        let view = w.read(win::GRIDVIEW);
         if grid == 0 {
-            let own = w.sub_ref::<ScreenGridTag, _>(win::GRID);
-            row -= own.read(screen_grid::COMP_ROW) + view.read(grid_view::ROW);
-            col -= own.read(screen_grid::COMP_COL) + view.read(grid_view::COL);
+            let own = w.grid();
+            row -= own.comp_row.get() + view.row;
+            col -= own.comp_col.get() + view.col;
         } else if grid != 1 {
-            row -= view.read(grid_view::ROW);
-            col -= view.read(grid_view::COL);
+            row -= view.row;
+            col -= view.col;
         }
         if row < 0 {
             let mut count = 0;

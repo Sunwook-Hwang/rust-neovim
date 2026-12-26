@@ -39,10 +39,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
         cmod_flags
     ))
     .cast();
-/// `&default_grid`
-pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired::default_grid
-    .get()
-    .cast();
 /// `&no_mapping`
 pub(crate) const NO_MAPPING: *mut i32 = crate::value::window::eval_retired::no_mapping.get().cast();
 /// `(void **)&lastbuf`
