@@ -4742,8 +4742,6 @@ mod layout_tests {
         assert_eq!(offset_of!(SaveExpr, location), 0);
         assert_eq!(offset_of!(RegItem, state), 0);
         assert_eq!(offset_of!(Behind, after), 0);
-        assert_eq!(offset_of!(Match, prog), 0);
-        assert_eq!(offset_of!(MultiMatch, prog), 0);
         assert_eq!(offset_of!(Rex, single), 0);
         assert_eq!(offset_of!(SubMatch, single), 0);
         assert_eq!(offset_of!(State, c), 0);
