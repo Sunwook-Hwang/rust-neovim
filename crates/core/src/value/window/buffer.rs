@@ -1031,22 +1031,21 @@ fn fname_expand(
     }
 }
 export!(live_buf_ptr_pair reovim_fname_expand, fname_expand);
-fn buf_set_name(number: i32, name: Option<&CStr>) {
+/// Gives the buffer `number` another name. No autocommand runs, and nothing checks the name.
+pub fn buf_set_name(number: i32, name: &CStr) {
     use reovim_base::typed_refs::buf;
     let Some(mut b) = buflist_findnr_live_mut(number) else {
         return;
     };
-    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
     let short = b.read(buf::SFNAME);
     let full = b.read(buf::FULL_NAME);
-    // SAFETY: `short`/`full` are owned buffer filename strings and `name_ptr` is null or NUL-terminated.
+    // SAFETY: `short` and `full` are the buffer's own names, one allocation when they are the same.
     unsafe {
         if short != full {
             crate::allocation::xfree(short.cast());
         }
         crate::allocation::xfree(full.cast());
-        let copy = crate::allocation::reovim_xstrdup(name_ptr);
-        b.write(buf::FULL_NAME, copy);
+        b.write(buf::FULL_NAME, crate::value::duplicate_bytes(name.to_bytes()));
         b.write(buf::SFNAME, ptr::null_mut());
         fname_expand(
             Some(b.as_ref()),
@@ -1057,7 +1056,12 @@ fn buf_set_name(number: i32, name: Option<&CStr>) {
     let updated_short = b.read(buf::SFNAME);
     b.write(buf::FNAME, updated_short);
 }
-export!(i32_cstr_opt reovim_buf_set_name, buf_set_name, () -> ());
+fn buf_set_name_checked(number: i32, name: Option<&CStr>) {
+    if let Some(name) = name {
+        buf_set_name(number, name);
+    }
+}
+export!(i32_cstr_opt reovim_buf_set_name, buf_set_name_checked, () -> ());
 fn buf_open_scratch(number: i32, name: Option<&CStr>) -> i32 {
     use reovim_base::typed_refs::win;
     if super::host::edit_scratch(number) == 0 {
