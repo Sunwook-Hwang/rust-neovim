@@ -60,15 +60,8 @@ pub fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
     let special = args.get(1).is_some_and(safe_tv::is_non_zero);
     let mut buffer = [0u8; 65];
     let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
-    // SAFETY: `text` is a valid NUL-terminated `CStr`; `reovim_vim_strsave_shellescape` returns an owned C string.
-    let escaped = unsafe {
-        crate::value::expression::text::reovim_vim_strsave_shellescape(
-            text.as_ptr().cast(),
-            special,
-            special,
-        )
-    };
-    ValueMut::from_value(ret).set_owned_string(escaped);
+    let escaped = crate::value::expression::text::shellescape(text.to_bytes(), special, special);
+    safe_tv::set_string_bytes(ret, &escaped);
 }
 
 pub fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {

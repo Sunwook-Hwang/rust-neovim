@@ -437,7 +437,6 @@ pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line
 
 pub(super) use crate::ffi::libc_ext::fclose;
 use crate::runtime::retired::exestack;
-pub(super) use crate::text::strings_retired::vim_strsave_escaped;
 
 pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::event::channel::reovim_channel_find_native;
@@ -1466,7 +1465,6 @@ use crate::command::dispatch::reovim_undo_cmdmod;
 use crate::command::display::reovim_not_exiting;
 use crate::command::display::reovim_update_topline_cursor;
 use crate::command::editing::reovim_do_exmode;
-use crate::command::filename::reovim_cmdline_variable;
 use crate::command::filename::reovim_eval_filename;
 use crate::command::filename::reovim_expand_argopt;
 use crate::command::filename::reovim_expand_findfunc;
@@ -1549,7 +1547,6 @@ pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as dra
 use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::next_copy_id as get_copyID;
 pub(super) use crate::value::expression::evaluator::retired::skip_expr;
-pub(super) use crate::value::expression::text::retired::backslash_halve;
 use crate::value::mbyte::retired::utf8len_tab;
 pub(super) use crate::value::window::retired::win_new_tabpage;
 
@@ -1571,9 +1568,8 @@ pub use crate::command::dispatch::{
 pub use crate::command::display::reovim_update_topline_cursor as update_topline_cursor;
 pub use crate::command::editing::reovim_do_exmode as do_exmode;
 pub use crate::command::filename::{
-    reovim_cmdline_variable as find_cmdline_var, reovim_eval_filename as eval_vars,
-    reovim_expand_argopt as expand_argopt, reovim_expand_findfunc as expand_findfunc,
-    reovim_expand_sfile as expand_sfile,
+    reovim_eval_filename as eval_vars, reovim_expand_argopt as expand_argopt,
+    reovim_expand_findfunc as expand_findfunc, reovim_expand_sfile as expand_sfile,
 };
 pub use crate::command::files::{
     reovim_get_pressedreturn as get_pressedreturn, reovim_set_pressedreturn as set_pressedreturn,

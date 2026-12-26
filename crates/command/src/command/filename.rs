@@ -177,21 +177,6 @@ fn classify_argopt(
         ArgoptAction::DefaultArgopt
     }
 }
-
-/// # Safety
-/// Source is terminated; used points to writable storage and remains unchanged on no match.
-pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usize) -> isize {
-    // SAFETY: `src` is a valid NUL-terminated C string and `used` is writable on match.
-    unsafe {
-        let bytes = CStr::from_ptr(src.cast()).to_bytes();
-        if let Some((idx, len)) = match_cmdline_variable(bytes) {
-            *used = len;
-            idx as isize
-        } else {
-            -1
-        }
-    }
-}
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 pub fn reovim_expand_argopt(
     typed: &CStr,
@@ -894,7 +879,12 @@ pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<
                 let repl_slice = CStr::from_ptr(repl.cast()).to_bytes();
                 if repl_slice.iter().any(|b| esc_slice.contains(b)) {
                     let old = repl;
-                    repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc.as_ptr().cast());
+                    repl = crate::value::duplicate_bytes(&crate::text_unicode::escape_chars(
+                        repl_slice,
+                        esc_slice,
+                        b'\\',
+                        reovim_base::live_state::arabic_shaping(),
+                    ));
                     reovim_xfree(old.cast());
                 }
             }
@@ -902,7 +892,12 @@ pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<
                 && CStr::from_ptr(repl.cast()).to_bytes().contains(&b'!')
             {
                 let old = repl;
-                repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
+                repl = crate::value::duplicate_bytes(&crate::text_unicode::escape_chars(
+                    CStr::from_ptr(repl.cast()).to_bytes(),
+                    b"!",
+                    b'\\',
+                    reovim_base::live_state::arabic_shaping(),
+                ));
                 reovim_xfree(old.cast());
             }
             p = reovim_replace_cmdline(e, p, used, repl, cmdline);
@@ -931,7 +926,9 @@ pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<
                 }
             }
             if !cfg!(unix) || !wild {
-                super::ex_docmd_retired::backslash_halve((*e).arg);
+                let length = CStr::from_ptr((*e).arg.cast()).count_bytes() + 1;
+                let argument = core::slice::from_raw_parts_mut((*e).arg, length);
+                crate::text::halve_in_place(argument, crate::text::rem_backslash);
             }
             if wild {
                 let flags = id(31)

@@ -238,6 +238,7 @@ pub mod option_retired {
 pub mod retired {
     use super::*;
     pub static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
+    pub use crate::autocmd::retired::set_context_in_autocmd;
     pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
@@ -245,6 +246,7 @@ pub mod retired {
     pub use crate::paths::native::{expand_wildcards, expand_wildcards_eval};
     pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
     pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
@@ -252,8 +254,14 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::upcalls_l4_eval::{
         reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir,
         reovim_upcall_l4e_expand_rt_dir as ExpandRTDir,
@@ -266,21 +274,8 @@ pub mod retired {
         reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show,
     };
     pub use crate::upcalls_options::reovim_upcall_opt_ret_get_fileformat_name as get_fileformat_name;
-    pub use reovim_base::upcalls::emsg_cstr as error_message;
-    pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
-        // SAFETY: Caller passes a valid NUL-terminated string pointer.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
-    }
-    pub use crate::autocmd::retired::set_context_in_autocmd;
-    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::xmalloc_u8 as xmalloc;
+    pub use reovim_base::upcalls::emsg_cstr as error_message;
     pub extern "C" fn translate(text: *const u8) -> *const u8 {
         text
     }

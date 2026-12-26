@@ -12,7 +12,7 @@ use core::{
 };
 use reovim_base::found_names::FoundNames;
 use reovim_base::grapheme::cluster_len_slice;
-use reovim_base::text::{halve_with, reovim_text_strlcat, reovim_text_strlcpy};
+use reovim_base::text::{halve_in_place, length, reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::utf8::decode_with_length_slice;
 use reovim_base::utf8proc::grapheme_break_stateful;
 
@@ -219,7 +219,7 @@ impl Expansion<'_> {
                     arabic,
                     ic_global,
                 },
-                |s| crate::upcalls::reovim_upcall_l4e_t_rem_backslash(s.as_ptr()),
+                reovim_base::text::rem_backslash,
                 |c| crate::upcalls::reovim_upcall_l2_path_mb_isalpha(c),
             );
             let buf = buf_vec.as_mut_ptr();
@@ -364,9 +364,9 @@ impl Expansion<'_> {
                         }
                     }
                 } else {
-                    halve_with(rest.add(1), |p| {
-                        crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
-                    });
+                    let rest = rest.add(1);
+                    let rest = core::slice::from_raw_parts_mut(rest, length(rest) + 1);
+                    halve_in_place(rest, reovim_base::text::rem_backslash);
                     if file_exists(CStr::from_ptr(buf.cast()), self.flags) {
                         let dir = os_isdir(CStr::from_ptr(buf.cast()));
                         add_file_known(

@@ -534,13 +534,13 @@ fn fnv64(bytes: &[u8]) -> u64 {
 /// `memline` `DataBlock`s directly.
 fn build_index(
     buf: reovim_state::typed_refs::BufferRef,
-    curbuf: reovim_state::typed_refs::BufferRef,
+    curbuf: reovim_state::typed_refs::LiveBuffer<'_>,
     fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
 ) -> Option<BufferWordIndex> {
     use crate::storage::memline;
-    let curbuf = curbuf.as_ptr();
+    let arabic = reovim_base::live_state::arabic_shaping();
     // SAFETY: `buf` and `curbuf` are live main-thread `BufferRef`s and `ml`/`chartab()` are initialized.
     unsafe {
         let mut buf = buf.as_live_mut();
@@ -563,8 +563,6 @@ fn build_index(
 
             for lnum in cur_lnum..=high {
                 let text = block.line_bytes((lnum - low) as usize);
-                // With the NUL behind the line, which ends the reads through `line_ptr`.
-                let line_ptr = text.as_ptr();
                 let line_len = text.len().saturating_sub(1);
                 let line = &text[..line_len];
                 if line.is_empty() {
@@ -600,9 +598,9 @@ fn build_index(
                         } else {
                             None
                         }
-                    } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                        line_ptr.add(pos),
-                        curbuf,
+                    } else if crate::value::expression::text::starts_with_word_char(
+                        &line[pos..],
+                        Some(curbuf),
                     ) {
                         let blen = utf8_char_len(&line[pos..]);
                         let cp = core::str::from_utf8(&line[pos..pos + blen])
@@ -617,7 +615,7 @@ fn build_index(
 
                 let mut i = 0usize;
                 while i < line_len {
-                    let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i)) as usize)
+                    let clen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
                         .clamp(1, line_len - i);
                     let Some(cls) = word_class_at(i) else {
                         i += clen;
@@ -626,8 +624,7 @@ fn build_index(
                     let w_start = i;
                     i += clen;
                     while i < line_len {
-                        let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i))
-                            as usize)
+                        let nclen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
                             .clamp(1, line_len - i);
                         match word_class_at(i) {
                             Some(ncls) if ncls == cls => {
@@ -867,7 +864,7 @@ pub(crate) fn next_match(
                     return None;
                 }
             }
-            let new_idx = build_index(buf.raw(), curbuf.raw(), fnum, changedtick, chartab)?;
+            let new_idx = build_index(buf.raw(), curbuf, fnum, changedtick, chartab)?;
             if !cache.insert_bounded(key, new_idx) {
                 cache.mark_unindexable(job_key);
                 return None;

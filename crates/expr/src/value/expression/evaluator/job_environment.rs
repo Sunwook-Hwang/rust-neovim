@@ -61,12 +61,11 @@ pub unsafe fn reovim_job_environment(
         {
             if MICROSOFT {
                 for (item, _) in custom_dict.items() {
-                    let key = crate::value::expression::evaluator::environment::environment_funcs_retired::environment_uppercase(
-                        item.name(),
-                    );
+                    let key = item.name().to_bytes();
+                    let key = crate::value::expression::text::strcase_bytes(key, true);
                     let text = safe_tv::get_string(&item.value);
-                    replace(&mut env, CStr::from_ptr(key.cast()), text);
-                    crate::allocation::xfree(key.cast());
+                    let key = std::ffi::CString::new(key).unwrap_or_default();
+                    replace(&mut env, &key, text);
                 }
             } else {
                 add_all(&env, custom);

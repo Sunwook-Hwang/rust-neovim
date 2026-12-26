@@ -545,9 +545,7 @@ fn unescape_icon(bytes: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(bytes.len() + 1);
     buf.extend_from_slice(bytes);
     buf.push(0);
-    let len = crate::text::halve_in_place(&mut buf, |tail| {
-        crate::value::expression::text::rem_backslash_slice(tail)
-    });
+    let len = crate::text::halve_in_place(&mut buf, reovim_base::text::rem_backslash);
     buf.truncate(len);
     buf
 }

@@ -80,7 +80,7 @@ pub fn utf8_char_byte_len(c: i32) -> usize {
 }
 
 /// `strcase_save()`, for tolower() and toupper().
-fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
+pub fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
     /// 'casemap' has "keepascii": ASCII letters do not depend on the locale.
     const CMP_KEEP_ASCII: u32 = 2;
     let map_char = if upper {
@@ -111,14 +111,6 @@ fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
         rest = &rest[step..];
     }
     out
-}
-
-/// # Safety
-/// `source` must be a valid NUL-terminated string.
-pub unsafe extern "C" fn reovim_strcase_save(source: *const u8, upper: bool) -> *mut u8 {
-    // SAFETY: `source` is a valid NUL-terminated string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    alloc_nul_terminated(&strcase_bytes(bytes, upper))
 }
 
 const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
@@ -1332,13 +1324,8 @@ fn shellescape_bytes(
     out
 }
 
-/// # Safety
-/// `source` must be a valid NUL-terminated string.
-pub unsafe extern "C" fn reovim_vim_strsave_shellescape(
-    source: *const u8,
-    special: bool,
-    newline: bool,
-) -> *mut u8 {
+/// `vim_strsave_shellescape()`: `text` as one word of the command line of the shell.
+pub fn shellescape(text: &[u8], special: bool, newline: bool) -> Vec<u8> {
     let opts = ShellEscapeOptions {
         csh: retired::text_shell_kind(0),
         fish: retired::text_shell_kind(1),
@@ -1346,20 +1333,12 @@ pub unsafe extern "C" fn reovim_vim_strsave_shellescape(
         special,
         newline,
     };
-    // SAFETY: `source` is a valid NUL-terminated string; `text_cmdline_var` reads from in-bounds NUL-terminated subslices.
-    let escaped = unsafe {
-        let slice = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        shellescape_bytes(
-            slice,
-            opts,
-            |rest| {
-                let mut n = 0usize;
-                (retired::text_cmdline_var(rest.as_ptr(), &mut n) >= 0).then_some(n)
-            },
-            |rest| step_slice(rest, true),
-        )
-    };
-    alloc_nul_terminated(&escaped)
+    shellescape_bytes(
+        text,
+        opts,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var,
+        |rest| step_slice(rest, true),
+    )
 }
 #[inline]
 pub fn chartab_generation() -> u64 {
@@ -1671,7 +1650,9 @@ fn trans_characters_slice(
     }
 }
 
-fn trans_characters_host(buf: &mut [u8]) {
+/// `trans_characters()`: shows the characters that cannot be printed, as far as the NUL-terminated text
+/// in `buf` has room to grow.
+pub fn trans_characters(buf: &mut [u8]) {
     let slen = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let uhex = retired::text_uhex();
     let ff = retired::curbuf_fileformat();
@@ -1684,17 +1665,6 @@ fn trans_characters_host(buf: &mut [u8]) {
         },
         |byte, out| translate_byte_pure(byte, &CHARTAB, ff, uhex, out),
     );
-}
-
-/// # Safety
-/// `buffer` must point to a writable NUL-terminated buffer of `size` bytes.
-pub unsafe extern "C" fn reovim_trans_characters(buffer: *mut u8, size: i32) {
-    if size <= 0 || buffer.is_null() {
-        return;
-    }
-    // SAFETY: `buffer` is a NUL-terminated writable buffer of `size` bytes.
-    let buf = unsafe { core::slice::from_raw_parts_mut(buffer, size as usize) };
-    trans_characters_host(buf);
 }
 
 #[inline]
@@ -1885,33 +1855,6 @@ pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], unt
     )
 }
 
-/// # Safety
-/// `source` must be NUL-terminated and `buffer` must have `capacity` writable bytes.
-pub unsafe extern "C" fn reovim_transstr_buf(
-    source: *const u8,
-    limit: isize,
-    buffer: *mut u8,
-    capacity: usize,
-    untab: bool,
-) -> usize {
-    // SAFETY: `source` is NUL-terminated and `buffer` is writable for `capacity` bytes.
-    let (bytes, out) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(source.cast()).to_bytes(),
-            core::slice::from_raw_parts_mut(buffer, capacity),
-        )
-    };
-    transstr_buf_host(bytes, usize::try_from(limit).ok(), out, untab)
-}
-
-/// # Safety
-/// `source` must be a valid NUL-terminated string.
-pub unsafe extern "C" fn reovim_transstr(source: *const u8, untab: bool) -> *mut u8 {
-    // SAFETY: `source` is a valid NUL-terminated string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    alloc_nul_terminated(&transstr_vec(bytes, untab))
-}
-
 /// Pure Safe Rust single-pass O(N) case-folding builder (`str_foldcase`).
 /// Respects an optional `max_len` byte cap (excluding NUL) by keeping the original
 /// codepoint when lowercasing would expand the total length past `max_len`.
@@ -2007,6 +1950,16 @@ fn isword_in_buf(c: i32, live_buf: Option<crate::typed_refs::LiveBuffer<'_>>) ->
     crate::unicode::iswordc_tab(c, &table)
 }
 
+/// `vim_iswordp_buf()`: whether `text` starts with a character that is in the 'iskeyword' of `buffer`.
+pub fn starts_with_word_char(
+    text: &[u8],
+    buffer: Option<crate::typed_refs::LiveBuffer<'_>>,
+) -> bool {
+    !text.is_empty() && isword_in_buf(crate::utf8::decode_with_length_slice(text).1, buffer)
+}
+
+/// `vim_iswordp_buf()` for the regex engine, which holds addresses.
+///
 /// # Safety
 /// `p` must be readable through its first UTF-8 character and `buffer` must be a valid buffer pointer.
 pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_void) -> bool {
@@ -2039,90 +1992,6 @@ pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
 /// and full-digit-run consumption rules. Returns `None` when no digits are present after
 /// optional sign.
 pub use reovim_base::text::parse_decimal_i64;
-
-fn try_getdigits_parsed(raw: &[u8], is_ws: impl Fn(u8) -> bool) -> Option<(i64, usize, bool)> {
-    let ws = raw.iter().position(|&b| !is_ws(b)).unwrap_or(raw.len());
-    let (val, consumed, overflow) = parse_decimal_i64(&raw[ws..])?;
-    Some((val, ws + consumed, overflow))
-}
-
-/// # Safety
-/// `cursor` must point to a valid mutable pointer into a NUL-terminated string, and `number` must be writable.
-pub unsafe extern "C" fn reovim_try_getdigits(cursor: *mut *mut u8, number: *mut i64) -> bool {
-    // SAFETY: `cursor` and `number` are valid pointers to a NUL-terminated string and output slot.
-    unsafe {
-        let errno = retired::text_errno();
-        *errno = 0;
-        let original = *cursor;
-        let raw = core::ffi::CStr::from_ptr(original.cast()).to_bytes();
-        let Some((val, total_consumed, overflow)) =
-            try_getdigits_parsed(raw, |b| retired::isspace(i32::from(b)) != 0)
-        else {
-            // Native libc differs across platforms on no-conversion errno
-            // (Darwin sets EINVAL). Preserve that original C side effect.
-            *number = strtoimax(original.cast(), cursor.cast(), 10);
-            return true;
-        };
-        *cursor = original.add(total_consumed);
-        *number = val;
-        if overflow {
-            *errno = retired::ERANGE_VAL;
-            return false;
-        }
-        true
-    }
-}
-
-/// # Safety
-/// `cursor` must satisfy `reovim_try_getdigits` invariants.
-pub unsafe extern "C" fn reovim_getdigits(cursor: *mut *mut u8, default: i64) -> i64 {
-    let mut n = 0;
-    // SAFETY: `cursor` obeys `reovim_try_getdigits` invariants and `n` is writable.
-    let valid = unsafe { reovim_try_getdigits(cursor, &mut n) };
-    if valid { n } else { default }
-}
-
-/// Pure Safe Rust backslash-removal predicate (`rem_backslash`).
-#[inline]
-fn rem_backslash_bytes(bytes: &[u8], is_windows: bool, is_file_char: impl Fn(u8) -> bool) -> bool {
-    let Some(&first) = bytes.first() else {
-        return false;
-    };
-    let Some(&next) = bytes.get(1) else {
-        return false;
-    };
-    first == b'\\'
-        && next != 0
-        && (!is_windows
-            || (next < 128
-                && (next == b' ' || (!matches!(next, b'*' | b'?') && !is_file_char(next)))))
-}
-
-/// # Safety
-/// `p` must point to a valid NUL-terminated string.
-#[unsafe(export_name = "rem_backslash")]
-pub unsafe extern "C" fn reovim_rem_backslash(p: *const u8) -> bool {
-    // SAFETY: `p` points to a valid NUL-terminated string; reading `*p` and (if non-NUL) `*p.add(1)` is in bounds.
-    let pair = unsafe {
-        let first = *p;
-        if first != b'\\' {
-            return false;
-        }
-        [first, *p.add(1)]
-    };
-    rem_backslash_slice(&pair)
-}
-
-/// `rem_backslash` over a string slice: true when `s` starts with a backslash that the
-/// current platform drops before the next character (a missing byte counts as the NUL).
-pub fn rem_backslash_slice(s: &[u8]) -> bool {
-    if s.first() != Some(&b'\\') {
-        return false;
-    }
-    rem_backslash_bytes(s, cfg!(windows), |b| {
-        CHARTAB.has(i32::from(b), CharTable::FNAME, true)
-    })
-}
 
 const MAX_PRINTF_WIDTH: u32 = 1_048_576;
 
@@ -2542,10 +2411,10 @@ mod text_safe_tests {
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
         charidx_bytes, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
         parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
-        rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes,
-        strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
+        scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes, strcase_bytes,
+        strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
         translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
-        try_getdigits_parsed, utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
+        utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
     };
 
     #[test]
@@ -2859,18 +2728,6 @@ mod text_safe_tests {
             foldcase_bytes(b"HI!", Some(3), decode, to_lower, encode, step),
             b"hI!"
         );
-    }
-
-    #[test]
-    fn rem_backslash_bytes_handles_unix_and_windows_rules() {
-        let is_file = |b: u8| b.is_ascii_alphanumeric();
-        assert!(rem_backslash_bytes(b"\\a", false, is_file));
-        assert!(!rem_backslash_bytes(b"\\", false, is_file));
-        assert!(!rem_backslash_bytes(b"ab", false, is_file));
-        assert!(rem_backslash_bytes(b"\\ ", true, is_file));
-        assert!(rem_backslash_bytes(b"\\+", true, is_file));
-        assert!(!rem_backslash_bytes(b"\\*", true, is_file));
-        assert!(!rem_backslash_bytes(b"\\a", true, is_file));
     }
 
     #[test]
@@ -3221,14 +3078,6 @@ mod text_safe_tests {
         ));
         assert_eq!(keyword, [0; 4]);
 
-        assert_eq!(
-            try_getdigits_parsed(b"  -123xyz", |b| b.is_ascii_whitespace()),
-            Some((-123, 6, false))
-        );
-        assert_eq!(
-            try_getdigits_parsed(b"  abc", |b| b.is_ascii_whitespace()),
-            None
-        );
         assert_eq!(leading_ascii_digits(b"12345abc"), 5);
     }
 }

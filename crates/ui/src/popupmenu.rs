@@ -2767,11 +2767,10 @@ fn redraw() {
                                 let translated_len =
                                     translate_segment_with(segment, row_text, |buf| {
                                         buf.resize(segment.len() * 9 + 1, 0);
-                                        crate::value::expression::text::reovim_transstr_buf(
-                                            seg_tail_cstr.as_ptr().cast(),
-                                            segment.len() as isize,
-                                            buf.as_mut_ptr(),
-                                            buf.len(),
+                                        crate::value::expression::text::transstr_buf_host(
+                                            seg_tail_cstr.to_bytes(),
+                                            Some(segment.len()),
+                                            buf,
                                             true,
                                         )
                                     });

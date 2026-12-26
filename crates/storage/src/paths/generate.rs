@@ -5,7 +5,7 @@ use super::retired::os_expand_wildcards;
 use super::retired::{expand_env_save_opt, path_buffer_file, path_local_option};
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
-use super::wildcard::{add_file, expand_backtick, is_backtick_quoted, without_backslashes};
+use super::wildcard::{add_file, expand_backtick, is_backtick_quoted};
 use super::{UNIX, is_absolute_bytes, separator, special_wild_bytes, wild_bytes};
 use core::{
     ffi::CStr,
@@ -13,6 +13,7 @@ use core::{
 };
 use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
+use reovim_base::text::without_backslashes;
 use std::{borrow::Cow, ffi::CString};
 
 /// Returns `true` if `pat` starts with `./` or `../` (using platform path separators).
@@ -145,7 +146,7 @@ pub fn generate(patterns: &[&CStr], flags: i32, platform: u32) -> Option<FoundNa
         }
 
         if added.is_none() || (added == Some(0) && flags & NOTFOUND != 0) {
-            let mut literal = without_backslashes(&pattern);
+            let mut literal = without_backslashes(pattern.to_bytes());
             literal.push(0);
             let flags = if flags & NOTFOUND != 0 {
                 flags | 3

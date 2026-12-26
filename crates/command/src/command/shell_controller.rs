@@ -187,13 +187,13 @@ pub(crate) fn reovim_do_bang(
     // SAFETY: `cmd_buf` is NUL-terminated; `bangredo_prev` (if any) is an owned CString; shell/filter globals are live.
     unsafe {
         if let Some(prev) = bangredo_prev {
-            let escaped = super::ex_docmd_retired::vim_strsave_escaped(
-                prev.as_ptr().cast_mut().cast(),
-                c"%#".as_ptr().cast(),
+            let text = crate::text_unicode::escape_chars(
+                prev.to_bytes(),
+                b"%#",
+                b'\\',
+                reovim_base::live_state::arabic_shaping(),
             );
-            let text = core::ffi::CStr::from_ptr(escaped.cast()).to_bytes();
-            reovim_base::key_input::change_redo(|redo| redo.append_literally(text, true));
-            reovim_xfree(escaped.cast());
+            reovim_base::key_input::change_redo(|redo| redo.append_literally(&text, true));
             reovim_base::key_input::change_redo(|redo| redo.append(b"\n"));
             reovim_base::editor_globals::set_bangredo(false);
         }

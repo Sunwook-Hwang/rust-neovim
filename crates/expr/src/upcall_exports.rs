@@ -197,19 +197,19 @@ mod c6b {
     use crate::value::expression::text::{self as et, retired as etr};
     e!(safe reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
     e!(safe reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
-    e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, et::is_word_char(crate::utf8::reovim_utf_ptr2char(a)));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
     #[unsafe(export_name = "reovim_upcall_l4e_t_char2cells")]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_char2cells(c: N) -> N {
         et::reovim_char2cells(c)
     }
-    e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, et::reovim_rem_backslash(a));
     #[unsafe(export_name = "reovim_upcall_l4e_t_transchar")]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_transchar(c: N, text: &mut [u8; 11]) {
         *text = et::transchar(c, etr::curbuf_fileformat());
     }
-    e!(reovim_upcall_l4e_t_trans_characters, (a: *mut u8, b: N), et::reovim_trans_characters(a, b));
-    e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::backslash_halve_save(a));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_t_trans_characters(text: &mut [u8]) {
+        et::trans_characters(text);
+    }
     e!(safe reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
     #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_buf_init_chartab(
@@ -222,9 +222,18 @@ mod c6b {
     pub fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B {
         et::valid_isopt(text)
     }
-    e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
-    e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
-    e!(reovim_upcall_l4e_t_transstr, (a: U, b: B) -> *mut u8, et::reovim_transstr(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_t_shellescape(text: &[u8], special: B, newline: B) -> Vec<u8> {
+        et::shellescape(text, special, newline)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_t_strcase_save(text: &[u8], upper: B) -> Vec<u8> {
+        et::strcase_bytes(text, upper)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_t_transstr(text: &[u8], untab: B) -> Vec<u8> {
+        et::transstr_vec(text, untab)
+    }
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));

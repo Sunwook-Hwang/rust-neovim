@@ -176,7 +176,6 @@ unsafe extern "C-unwind" {
         f: *mut i32,
         g: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_rem_backslash(a: *const u8) -> bool;
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     pub fn reovim_upcall_l2_path_expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(

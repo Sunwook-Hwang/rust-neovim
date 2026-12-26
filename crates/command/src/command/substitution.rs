@@ -594,9 +594,7 @@ pub(crate) fn reovim_filter_command(
         let pipe_offset = if matches!(shell, FilterShell::NonUnix)
             && reovim_base::option_values::SHELLQUOTE.first_byte() == 0
         {
-            find_filter_pipe_offset(cmd_bytes, |rest| {
-                crate::value::expression::text::rem_backslash_slice(rest)
-            })
+            find_filter_pipe_offset(cmd_bytes, reovim_base::text::rem_backslash)
         } else {
             None
         };

@@ -1508,14 +1508,15 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             if byte != 0 {
                 *(*filename).add(*length) = 0;
             }
-            let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(*filename, false, false);
+            let name = core::ffi::CStr::from_ptr((*filename).cast()).to_bytes();
+            let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(name, false, false);
             if byte != 0 {
                 *(*filename).add(*length) = byte;
             }
             crate::allocation::xfree((*buffer).cast());
-            *buffer = escaped;
-            *filename = escaped;
-            *length = garray::string_len(escaped);
+            *length = escaped.len();
+            *buffer = crate::value::duplicate_bytes(&escaped);
+            *filename = *buffer;
             *used += 2;
         }
         return valid;

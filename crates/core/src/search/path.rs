@@ -437,7 +437,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         >= compl_len as usize
                                 {
                                     p = p.add(compl_len as usize);
-                                    if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp(p) {
+                                    if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
+                                        crate::utf8::reovim_utf_ptr2char(p),
+                                    ) {
                                         break 'completion;
                                     }
                                     p = p.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));

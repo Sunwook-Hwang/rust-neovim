@@ -66,12 +66,6 @@ pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
 }
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
-pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
-pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
-retired_shim!(rem_backslash(a0: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0));
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
@@ -88,6 +82,9 @@ pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_a
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
+pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt as excmd_get_argt;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx as excmd_get_cmdidx;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
@@ -101,6 +98,7 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;

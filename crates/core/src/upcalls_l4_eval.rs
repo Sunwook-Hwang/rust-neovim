@@ -102,21 +102,14 @@ unsafe extern "C-unwind" {
     // C6b-2a: value::expression::text
     pub safe fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
     pub safe fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
-    pub fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
     pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
-    pub fn reovim_upcall_l4e_t_rem_backslash(a: U) -> B;
     pub safe fn reovim_upcall_l4e_t_transchar(a: N, b: &mut [u8; 11]);
-    pub fn reovim_upcall_l4e_t_trans_characters(a: *mut u8, b: N);
-    pub fn reovim_upcall_l4e_t_backslash_halve_save(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l4e_t_buf_init_chartab(
         buffer: &mut LiveBufferMut<'_>,
         global: B,
     ) -> B;
-    pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_transstr(a: U, b: B) -> *mut u8;
 
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub safe fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
@@ -195,7 +188,6 @@ unsafe extern "C-unwind" {
         c: *mut N,
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
-    pub fn reovim_upcall_l4e_cmd_find_cmdline_var(a: U, b: *mut usize) -> isize;
     pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
     pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
     pub fn reovim_upcall_l4e_cmd_body_run_pre(a: V);
@@ -268,6 +260,12 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_cmd_body_begin(level: N, aborts: B) -> V;
     /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
     pub safe fn reovim_upcall_l4e_t_valid_isopt(text: &[u8]) -> B;
+    /// The length of the `%`, `#` or `<cword>` that `text` starts with.
+    pub safe fn reovim_upcall_l4e_cmd_find_cmdline_var(text: &[u8]) -> Option<usize>;
+    pub safe fn reovim_upcall_l4e_t_trans_characters(text: &mut [u8]);
+    pub safe fn reovim_upcall_l4e_t_shellescape(text: &[u8], special: B, newline: B) -> Vec<u8>;
+    pub safe fn reovim_upcall_l4e_t_strcase_save(text: &[u8], upper: B) -> Vec<u8>;
+    pub safe fn reovim_upcall_l4e_t_transstr(text: &[u8], untab: B) -> Vec<u8>;
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     /// Reads the here-document whose marker is at byte `at` of the argument of `command`; `None`
     /// when it is wrong.
@@ -519,6 +517,16 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_cmd_find_cmdline_var(_: &[u8]) -> Option<usize> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_t_trans_characters(_: &mut [u8]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_t_shellescape(_: &[u8], _: B, _: B) -> Vec<u8> {
+        Vec::new()
+    }
+    #[unsafe(no_mangle)]
     unsafe fn reovim_upcall_l4e_parse_cmdline(
         _: &mut crate::value::ex_command::ExCommand<'_>,
         _: V,
@@ -628,9 +636,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
-        reovim_upcall_l4e_t_rem_backslash(U) -> B;
-        reovim_upcall_l4e_t_shellescape(U, B, B) -> *mut u8;
-        reovim_upcall_l4e_t_trans_characters(*mut u8, N);
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
@@ -672,7 +677,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_check_nextcmd(*mut u8) -> *mut u8;
         reovim_upcall_l4e_cmd_close_terminal(V) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(V, B);
-        reovim_upcall_l4e_cmd_find_cmdline_var(U, *mut usize) -> isize;
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;

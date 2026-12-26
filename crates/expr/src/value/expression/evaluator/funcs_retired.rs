@@ -119,8 +119,6 @@ pub mod native {
     pub(crate) use crate::storage::memline::native::swapfile_dict;
     pub(crate) use crate::text::case_compare::strcasecmp;
     pub(crate) use crate::text::case_compare::strncasecmp;
-    pub(crate) use crate::text::strings_retired::strcase_save;
-    pub(crate) use crate::text::strings_retired::vim_strsave_shellescape;
     pub(crate) use crate::upcalls_features::reovim_upcall_feat_tag_get_tags as get_tags;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value as get_sw_value;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value_col as get_sw_value_col;

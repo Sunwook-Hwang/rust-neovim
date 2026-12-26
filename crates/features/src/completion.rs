@@ -76,7 +76,7 @@ safe_export!(reovim_sort_func_compare, (left:*const c_void,right:*const c_void) 
 safe_export!(reovim_skip_wildmenu_char, (xp:&Expand,text:*const u8) -> i32, {
     let current = xp.context.get();
     let menu = current == expand::MENUS || current == expand::MENUNAMES;
-    if (crate::options::retired::rem_backslash(text) && current != expand::HELP && current != expand::PATTERN_IN_BUF)
+    if (*text == b'\\' && reovim_base::text::rem_backslash(core::slice::from_raw_parts(text,2)) && current != expand::HELP && current != expand::PATTERN_IN_BUF)
         || (menu && (*text == b'\t' || (*text == b'\\' && *text.add(1) != 0))) {
         if xp.shell.get() && crate::options::retired::csh_like_shell() != 0
             && *text.add(1) == b'\\' && *text.add(2) == b'!' { return 2; }
@@ -136,7 +136,7 @@ safe_export!(reovim_expand_showtail, (xp:&Expand) -> bool, {
     let tail = crate::paths::retired::entry_path_tail(text);
     if text == tail { return false; }
     while text < tail {
-        if crate::options::retired::rem_backslash(text) { text = text.add(1); }
+        if *text == b'\\' && reovim_base::text::rem_backslash(core::slice::from_raw_parts(text,2)) { text = text.add(1); }
         else if matches!(*text,b'*' | b'?' | b'[') { return false; }
         text = text.add(1);
     }
@@ -535,15 +535,12 @@ fn find_cmd_after_substitute_cmd(argument: &CStr) -> Option<usize> {
 pub(crate) fn escape_text(text: *const u8, characters: *const u8) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
-        crate::text_unicode::reovim_text_escape(
-            text,
-            characters,
-            92,
-            false,
-            crate::options::retired::rem_backslash,
+        crate::value::duplicate_bytes(&reovim_base::text_unicode::escape_chars(
+            bytes(text),
+            bytes(characters),
+            b'\\',
             reovim_base::live_state::arabic_shaping(),
-            crate::options::retired::xmalloc,
-        )
+        ))
     }
 }
 /// `name` with a backslash before each character that is in `special`.
@@ -2479,12 +2476,10 @@ safe_export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i3
     ptr::copy(pattern,result,length as usize);
     if suffix_length != 0 {
         if lowercase {
-            let mut temporary = Vec::with_capacity(suffix_length + 1);
-            temporary.extend_from_slice(core::slice::from_raw_parts(suffix, suffix_length));
-            temporary.push(0);
-            let converted = crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save(temporary.as_ptr(),false);
-            ptr::copy(converted,result.add(length as usize),suffix_length);
-            crate::allocation::xfree(converted.cast());
+            // Cut to the length of the word, and filled up with NULs where it is shorter.
+            let mut lower = crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save(core::slice::from_raw_parts(suffix,suffix_length),false);
+            lower.resize(suffix_length,0);
+            ptr::copy_nonoverlapping(lower.as_ptr(),result.add(length as usize),suffix_length);
         } else { ptr::copy(suffix,result.add(length as usize),suffix_length); }
     }
     *result.add(length as usize+suffix_length) = 0;
@@ -3006,10 +3001,9 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,found:&FoundNames,lines:i32
             if xp.file_count() != -1 {
                 let expanded = crate::environment::expand::expand_env_save_opt_c(name.cast_const().cast(),true);
                 let path = if expanded.is_null() { name } else { expanded };
-                let halved = crate::options::retired::backslash_halve_save(path);
-                directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(halved.cast()));
+                let halved = reovim_base::text::without_backslashes(bytes(path));
+                directory = crate::filesystem::os_isdir(&std::ffi::CString::new(halved).unwrap_or_default());
                 crate::allocation::xfree(expanded.cast());
-                if halved != path { crate::allocation::xfree(halved.cast()); }
             } else { directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(name.cast())); }
             if tail { shown_name(match_name,true).as_ptr().cast_mut().cast() }
                 else { crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer() }

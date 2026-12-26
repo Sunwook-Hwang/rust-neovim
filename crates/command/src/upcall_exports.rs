@@ -232,7 +232,10 @@ pub fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N {
 pub fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>> {
     clk::full_command_name(text)
 }
-e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_find_cmdline_var(text: &[u8]) -> Option<usize> {
+    cm::filename::match_cmdline_variable(text).map(|(_, length)| length)
+}
 e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
 e!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (a: U, b: N) -> N, cm::ex_docmd_retired::vim_mkdir_emsg(a, b));
 e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).run_pre());

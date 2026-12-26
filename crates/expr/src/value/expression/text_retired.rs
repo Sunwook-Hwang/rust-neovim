@@ -56,11 +56,6 @@ pub(super) fn text_shell_kind(kind: i32) -> bool {
     }
 }
 
-pub(super) unsafe extern "C" fn text_cmdline_var(p: *const u8, len: *mut usize) -> i32 {
-    // SAFETY: Caller supplies a valid C string pointer `p` and writable `len` out-pointer.
-    unsafe { find_cmdline_var(p, len) as i32 }
-}
-
 pub(super) fn text_windows_quote() -> bool {
     #[cfg(windows)]
     {
@@ -107,24 +102,4 @@ pub extern "C" fn vim_is_fname_char(c: i32) -> bool {
 #[unsafe(export_name = "vim_isprintc")]
 pub extern "C" fn vim_isprintc(c: i32) -> bool {
     CHARTAB.is_printable(c)
-}
-
-/// `backslash_halve()`: drops, in place, the backslashes that `rem_backslash()` names.
-///
-/// # Safety
-/// `p` is a writable C string.
-#[unsafe(export_name = "backslash_halve")]
-pub unsafe extern "C" fn backslash_halve(p: *mut u8) {
-    // SAFETY: the caller's contract is that of the callee.
-    unsafe { crate::text::reovim_text_halve(p, reovim_rem_backslash) }
-}
-
-/// `backslash_halve_save()`: `backslash_halve()` on an allocated copy.
-///
-/// # Safety
-/// `p` is a C string.
-#[unsafe(export_name = "backslash_halve_save")]
-pub unsafe extern "C" fn backslash_halve_save(p: *const u8) -> *mut u8 {
-    // SAFETY: the caller's contract is that of the callee.
-    unsafe { crate::text::reovim_text_halve_save(p, reovim_rem_backslash, xmalloc) }
 }

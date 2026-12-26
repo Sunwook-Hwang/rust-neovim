@@ -360,10 +360,11 @@ pub(super) fn get_text(
                     |slice| crate::value::mbyte::first_cells(slice) > 1,
                 );
                 if needs_translate {
+                    let text = core::ffi::CStr::from_ptr(result.cast()).to_bytes();
                     let translated =
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(result, true);
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(text, true);
                     reovim_base::array_host::free(result.cast());
-                    result = translated;
+                    result = crate::value::duplicate_bytes(&translated);
                 }
             }
         }

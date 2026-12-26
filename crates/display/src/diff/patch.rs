@@ -64,7 +64,7 @@ fn enter_tempdir() -> Option<CString> {
 }
 
 fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
-    // SAFETY: `arg`, `orig`, and `new` are valid NUL-terminated paths; `full` and `escaped` are
+    // SAFETY: `arg`, `orig`, and `new` are valid NUL-terminated paths; `full` is
     // freed locally before returning.
     unsafe {
         let arg_ptr: *const u8 = arg.as_ptr().cast();
@@ -78,7 +78,11 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
         };
         #[cfg(not(unix))]
         let patch = arg_ptr;
-        let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch, true, true);
+        let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(
+            CStr::from_ptr(patch.cast()).to_bytes(),
+            true,
+            true,
+        );
         #[cfg(unix)]
         let directory = enter_tempdir();
         if reovim_base::option_values::PATCHEXPR.first_byte() != 0 {
@@ -88,18 +92,13 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
                 new.as_ptr().cast_const(),
             );
         } else {
-            let escaped_bytes = if escaped.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(escaped.cast()).to_bytes()
-            };
             let mut command = [
                 b"patch -o ".as_slice(),
                 new.as_bytes(),
                 b" ",
                 orig.as_bytes(),
                 b" < ",
-                escaped_bytes,
+                &escaped,
                 b"\0",
             ]
             .concat();
@@ -117,7 +116,6 @@ fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
             }
             xfree(full.cast());
         }
-        xfree(escaped.cast());
     }
     for suffix in [b".orig".as_slice(), b".rej"] {
         if let Ok(left) = CString::new([new.as_bytes(), suffix].concat()) {

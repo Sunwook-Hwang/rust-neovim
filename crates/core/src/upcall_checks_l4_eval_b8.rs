@@ -29,7 +29,7 @@ r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> 
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
 r!(reovim_upcall_l4e_cmd_exists, (&[u8]) -> N);
 r!(reovim_upcall_l4e_full_command_name, (&[u8]) -> Option<Vec<u8>>);
-c!(reovim_upcall_l4e_cmd_find_cmdline_var, (U, *mut usize) -> isize);
+r!(reovim_upcall_l4e_cmd_find_cmdline_var, (&[u8]) -> Option<usize>);
 c!(reovim_upcall_l4e_cmd_changedir_func, (*mut u8, N) -> B);
 c!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (U, N) -> N);
 r!(reovim_upcall_l4e_cmd_body_begin, (N, B) -> V);

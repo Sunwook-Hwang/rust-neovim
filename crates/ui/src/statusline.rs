@@ -516,7 +516,7 @@ export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
         let buf_live = BufferRef::from_raw_unchecked(buffer).as_live();
         crate::environment::home::home_replace_c(buffer.cast_const(), buf_live.read(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
     }
-    crate::value::expression::text::reovim_trans_characters(status_hf::name_buffer(), NAME_CAPACITY as i32);
+    crate::value::expression::text::trans_characters(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY));
 });
 export!(reovim_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, {
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
@@ -2324,10 +2324,10 @@ fn stl_basic_value(
                         true,
                     );
                 }
-                crate::value::expression::text::reovim_trans_characters(
+                crate::value::expression::text::trans_characters(core::slice::from_raw_parts_mut(
                     status_hf::name_buffer(),
-                    NAME_CAPACITY as i32,
-                );
+                    NAME_CAPACITY,
+                ));
                 v.text = if v.option == b't' {
                     reovim_state::paths::path_tail(status_hf::name_buffer())
                 } else {

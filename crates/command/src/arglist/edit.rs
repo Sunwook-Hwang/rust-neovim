@@ -3,10 +3,10 @@ use super::{current_args, index::check_indices, may_change, retired};
 use crate::fileio::patterns::file_pattern;
 use crate::options::reovim_magic_isset;
 use crate::regex::CompiledRegex;
-use crate::value::expression::text::rem_backslash_slice;
 use crate::value::window::host;
 use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
+use reovim_base::text::rem_backslash;
 use reovim_state::typed_refs::{buf, win};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ fn parse_arglist_tokens(text: &CStr, escaped: bool) -> FoundNames {
     let mut buf = text.to_bytes_with_nul().to_vec();
     let mut offset = 0usize;
     while offset < text.count_bytes() && buf[offset] != 0 {
-        let advance = arglist_one_in_place(&mut buf[offset..], rem_backslash_slice);
+        let advance = arglist_one_in_place(&mut buf[offset..], rem_backslash);
         let token = buf[offset..].split(|&b| b == 0).next().unwrap_or_default();
         tokens.push(token);
         if advance == 0 {

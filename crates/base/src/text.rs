@@ -9,7 +9,6 @@ use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen, tolower};
 use crate::unicode::{CharTable, WidthTable};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
-type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
 
 /// Whether a file was read whose last line kept, behind a NUL, bytes that `++bad=drop` dropped.
 static DROPPED_TAIL: AtomicBool = AtomicBool::new(false);
@@ -252,60 +251,39 @@ pub fn halve_in_place(buf: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bo
     dst
 }
 
-#[inline]
-fn halve_copy(src: &[u8], dst: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bool) -> usize {
-    let content_len = src.len().saturating_sub(1);
-    let Some(first) = src[..content_len].iter().position(|&b| b == b'\\') else {
-        dst[..src.len()].copy_from_slice(src);
-        return content_len;
-    };
-    dst[..first].copy_from_slice(&src[..first]);
-    let mut s = first;
-    let mut d = first;
-    while s < content_len {
-        if src[s] == b'\\' && should_remove(&src[s..]) {
-            s += 1;
-            if s >= content_len {
-                break;
-            }
-        }
-        dst[d] = src[s];
-        d += 1;
-        s += 1;
-    }
-    dst[d] = 0;
-    d
+/// Whether `next` is a character that a backslash in front of it only escapes.
+fn is_escaped(next: u8, is_windows: bool, is_file_char: impl Fn(u8) -> bool) -> bool {
+    next != 0
+        && (!is_windows
+            || (next < 128
+                && (next == b' ' || (!matches!(next, b'*' | b'?') && !is_file_char(next)))))
 }
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
-    // SAFETY: delegates to `halve_with` using the caller's NUL-terminated string and callback.
-    unsafe { halve_with(p, |text| remove(text)) }
+/// `rem_backslash()`: true when `text` starts with a backslash that the current platform drops
+/// before the next character.
+pub fn rem_backslash(text: &[u8]) -> bool {
+    let [b'\\', next, ..] = text else {
+        return false;
+    };
+    is_escaped(*next, cfg!(windows), |b| {
+        crate::unicode::CHARTAB.has(b.into(), CharTable::FNAME, true)
+    })
 }
-pub unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
-    // SAFETY: `p` is writable and NUL-terminated; `&buf[src..]` remains NUL-terminated for `remove`.
-    unsafe {
-        let len = length(p);
-        let buf = core::slice::from_raw_parts_mut(p, len + 1);
-        halve_in_place(buf, |tail| remove(tail.as_ptr()));
+
+/// `backslash_halve_save()`: `text` without the backslashes that `rem_backslash()` names.
+pub fn without_backslashes(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.iter().position(|&b| b == b'\\') {
+        out.extend_from_slice(&rest[..at]);
+        let kept = at + usize::from(rem_backslash(&rest[at..]));
+        out.push(rest[kept]);
+        rest = &rest[kept + 1..];
     }
+    out.extend_from_slice(rest);
+    out
 }
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: Alloc) -> *mut u8 {
-    // SAFETY: `p` is NUL-terminated; `out` is a disjoint allocation of `len + 1` bytes from `alloc`.
-    unsafe {
-        let len = length(p);
-        let out = alloc(len + 1);
-        let src = core::slice::from_raw_parts(p, len + 1);
-        let dst = core::slice::from_raw_parts_mut(out, len + 1);
-        halve_copy(src, dst, |tail| remove(tail.as_ptr()));
-        out
-    }
-}
+
 #[inline]
 fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
     let digits = if c > 0xffff {
@@ -1425,9 +1403,14 @@ mod striequal_tests {
         });
         assert_eq!(&buf[..len], b"a b\\c");
 
-        let mut out = [0u8; 8];
-        let copy_len = halve_copy(b"a\\ b\\\\c\0", &mut out, |tail| tail.get(1) == Some(&b' '));
-        assert_eq!(&out[..copy_len], b"a b\\\\c");
+        if !cfg!(windows) {
+            assert_eq!(without_backslashes(b"a\\ b\\\\c\\"), b"a b\\c\\");
+            assert!(rem_backslash(b"\\a") && !rem_backslash(b"\\") && !rem_backslash(b"ab"));
+        }
+        let is_file = |b: u8| b.is_ascii_alphanumeric();
+        assert!(is_escaped(b'a', false, is_file) && !is_escaped(0, false, is_file));
+        assert!(is_escaped(b' ', true, is_file) && is_escaped(b'+', true, is_file));
+        assert!(!is_escaped(b'*', true, is_file) && !is_escaped(b'a', true, is_file));
 
         assert_eq!(append_digit_int(12, 3), Some(123));
         assert_eq!(append_digit_int(i32::MAX / 10 + 1, 0), None);

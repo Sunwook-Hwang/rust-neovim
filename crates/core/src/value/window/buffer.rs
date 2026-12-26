@@ -3407,10 +3407,7 @@ pub fn maketitle() {
                     name_bytes
                 };
                 buffer[..tail_bytes.len()].copy_from_slice(tail_bytes);
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(
-                    buffer.as_mut_ptr(),
-                    1025,
-                );
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(&mut buffer[..1025]);
             }
         }
         let icon_cstr = (!icon.is_null()).then(|| CStr::from_ptr(icon.cast()));

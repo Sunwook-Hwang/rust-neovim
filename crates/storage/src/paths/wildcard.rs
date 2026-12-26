@@ -10,7 +10,7 @@ use core::{
 };
 use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
-use reovim_base::text::{halve_with, length};
+use reovim_base::text::length;
 
 const EW_DIR: i32 = 0x01;
 const EW_FILE: i32 = 0x02;
@@ -95,19 +95,6 @@ pub(super) fn add_file(found: &mut FoundNames, name: &CStr, expand: i32, platfor
     if expand & EW_NOTFOUND != 0 || file_exists(name, expand) {
         add_file_known(found, name, expand, platform, os_isdir(name));
     }
-}
-
-/// `pattern` without the backslashes that only escape the next character.
-pub(super) fn without_backslashes(pattern: &CStr) -> Vec<u8> {
-    let mut text = pattern.to_bytes_with_nul().to_vec();
-    // SAFETY: `text` ends with a NUL, and removing bytes moves that NUL to the front.
-    unsafe {
-        halve_with(text.as_mut_ptr(), |p| {
-            crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
-        });
-    }
-    text.truncate(text.iter().position(|&b| b == 0).unwrap_or(0));
-    text
 }
 
 /// What the command or, after a `=`, the expression in the backticks of `pattern` gives.

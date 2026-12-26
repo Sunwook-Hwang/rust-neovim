@@ -4398,7 +4398,7 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
                     let arg_span = core::slice::from_raw_parts(start, length);
                     let io_buf = core::slice::from_raw_parts_mut(crate::options::host::io_buffer(), IO_CAPACITY);
                     format_set_error_into(io_buf, translated, arg_span);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(crate::options::host::io_buffer(),IO_CAPACITY as i32);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(io_buf);
                     reovim_base::editor_globals::adjust_no_wait_return(1);
                     crate::options::retired::error_message(crate::options::host::io_buffer());
                     reovim_base::editor_globals::adjust_no_wait_return(-1);

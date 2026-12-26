@@ -524,19 +524,20 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         if keyword && bang && !selected {
             command.truncate(5);
         } else if keyword && !help {
-            let mut argument = bytes[skip..].to_vec();
-            argument.push(0);
-            let escaped = if ex {
-                crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0)
+            if ex {
+                let mut argument = bytes[skip..].to_vec();
+                argument.push(0);
+                let escaped =
+                    crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0);
+                command.extend_from_slice(CStr::from_ptr(escaped.cast()).to_bytes());
+                crate::allocation::reovim_xfree(escaped.cast());
             } else {
-                crate::value::expression::text::reovim_vim_strsave_shellescape(
-                    argument.as_ptr(),
+                command.extend_from_slice(&crate::value::expression::text::shellescape(
+                    &bytes[skip..],
                     true,
                     true,
-                )
-            };
-            command.extend_from_slice(CStr::from_ptr(escaped.cast()).to_bytes());
-            crate::allocation::reovim_xfree(escaped.cast());
+                ));
+            }
         } else {
             let escapes: &[u8] = if searching {
                 match (forward, crate::search::patterns::magic_set()) {
