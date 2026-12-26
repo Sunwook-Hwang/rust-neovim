@@ -293,41 +293,32 @@ fn fast_search_pair_ascii(
     stop: i32,
     time: u64,
 ) -> FastPairOutcome {
-    let Some(total_lines) = crate::value::window::host::curbuf_live().map(|b| b.line_count())
-    else {
-        return FastPairOutcome::NotFound;
-    };
     let forward = direction == 1;
     let incr_byte = if forward { s_byte } else { e_byte };
     let eval_skip = skip.is_some_and(skip_is_valid_expr)
         && !skip_is_trivially_false(skip.map(TypvalRef::from_ref));
     let saved_cursor = read_cursor();
     let mut lnum = saved_cursor.line;
-    let (limit_line, init_col) = if forward {
-        let max_line = if stop > 0 && stop < total_lines {
-            stop
-        } else {
-            total_lines
-        };
-        (
-            max_line,
-            (saved_cursor.column.max(0) as usize).saturating_add(1),
-        )
-    } else {
-        let min_line = if stop > 0 { stop.max(1) } else { 1 };
-        (min_line, saved_cursor.column.max(0) as usize)
+    let (first_line, last_line) = match (stop > 0, forward) {
+        (true, true) => (1, stop),
+        (true, false) => (stop, i32::MAX),
+        (false, _) => (1, i32::MAX),
     };
+    let last_line_now = || {
+        crate::value::window::host::curbuf_live().map_or(0, |buf| buf.line_count().min(last_line))
+    };
+    let mut last = last_line_now();
+    let init_col = (saved_cursor.column.max(0) as usize).saturating_add(usize::from(forward));
     let mut state = AsciiPairScanState {
         col: init_col,
         nesting: 1,
         scanned_bytes: 0,
     };
 
-    while if forward {
-        lnum <= limit_line
-    } else {
-        lnum >= limit_line
-    } {
+    loop {
+        if lnum < first_line || lnum > last {
+            return FastPairOutcome::NotFound;
+        }
         let Some(buf) = crate::value::window::host::curbuf_live() else {
             return FastPairOutcome::NotFound;
         };
@@ -370,7 +361,14 @@ fn fast_search_pair_ascii(
                     added: 0,
                 };
                 if let Some(skip_val) = skip {
-                    match eval_skip_at(skip_val, pos) {
+                    let skipped = eval_skip_at(skip_val, pos);
+                    // It may have deleted or added lines, or gone to another buffer.
+                    last = last_line_now();
+                    if !forward && state.col == 0 {
+                        lnum -= 1;
+                        state.col = usize::MAX;
+                    }
+                    match skipped {
                         Ok(true) => continue,
                         Ok(false) => {}
                         Err(()) => return FastPairOutcome::SkipError,
@@ -394,7 +392,6 @@ fn fast_search_pair_ascii(
             }
         }
     }
-    FastPairOutcome::NotFound
 }
 
 fn reovim_search_common(
