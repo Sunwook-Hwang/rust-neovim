@@ -767,17 +767,7 @@ fn enter_window(win: LiveWindow<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_path_pattern, empty_match, strip_trailing_crlf};
-
-    #[test]
-    fn empty_match_is_zero_initialized() {
-        let m = Match::default();
-        assert!(m.prog.is_none());
-        assert_eq!(m.col, 0);
-        assert!(!m.ic);
-        assert!(m.start.iter().all(|p| p.is_null()));
-        assert!(m.end.iter().all(|p| p.is_null()));
-    }
+    use super::{build_path_pattern, strip_trailing_crlf};
 
     #[test]
     fn build_path_pattern_wraps_whole_words_and_stops_at_nul() {

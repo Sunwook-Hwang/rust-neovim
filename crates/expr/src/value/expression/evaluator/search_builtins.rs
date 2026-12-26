@@ -2,13 +2,7 @@
 #[allow(unused_imports)]
 use self::search_builtins_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct Arguments {
-    stop: i32,
-    time: *mut u64,
-    timed_out: i32,
-    wrapped: i32,
-}
+use crate::search::patterns::SearchArgs;
 
 const UNKNOWN_VALUE: Value = Value::new(TypedPayload::Unknown);
 const NOMOVE: i32 = 1;
@@ -422,7 +416,7 @@ fn reovim_search_common(
             use_skip = args.get(4).is_some_and(skip_is_valid_expr);
         }
     }
-    let mut time = crate::profile_retired::profile_setlimit(limit);
+    let time = crate::profile_retired::profile_setlimit(limit);
     if invalid_search_flags(flags) {
         crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
             safe_tv::get_string(arg1),
@@ -432,9 +426,9 @@ fn reovim_search_common(
     let saved_cursor = read_cursor();
     let mut position = saved_cursor;
     let mut first = zero();
-    let mut extra = Arguments {
-        stop,
-        time: &mut time,
+    let mut extra = SearchArgs {
+        stop_line: stop,
+        time: Some(time),
         timed_out: 0,
         wrapped: 0,
     };
@@ -520,7 +514,7 @@ pub(crate) fn reovim_search_pair(
     let middle_bytes = middle.to_bytes();
     let end_bytes = end.to_bytes();
     let middle_empty = middle_bytes.is_empty();
-    let mut time = crate::profile_retired::profile_setlimit(limit);
+    let time = crate::profile_retired::profile_setlimit(limit);
     let fast_pair = if middle_empty
         && (direction == 1 || direction == -1)
         && flags & (START | REPEAT | COUNT) == 0
@@ -567,9 +561,9 @@ pub(crate) fn reovim_search_pair(
             let mut found = zero();
             let mut use_pair = false;
             loop {
-                let mut extra = Arguments {
-                    stop,
-                    time: &mut time,
+                let mut extra = SearchArgs {
+                    stop_line: stop,
+                    time: Some(time),
                     timed_out: 0,
                     wrapped: 0,
                 };

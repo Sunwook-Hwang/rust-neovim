@@ -162,7 +162,6 @@ pub mod native {
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
     use context_builtins::Context;
     use remaining_builtins::TagCursor;
-    use search_builtins::Arguments;
 
     pub(crate) use crate::event::channel::{
         reovim_channel_create_event_native, reovim_channel_decref_native,
@@ -200,7 +199,7 @@ pub mod native {
         count: i64,
         options: i32,
         pat_use: i32,
-        extra_arg: *mut Arguments,
+        extra_arg: *mut crate::search::patterns::SearchArgs,
     ) -> i32 {
         // SAFETY: Caller supplies valid `win`, `buf`, position pointers, pattern buffer, and `extra_arg`.
         unsafe {
@@ -215,7 +214,7 @@ pub mod native {
                 count as i32,
                 options,
                 pat_use,
-                extra_arg.cast(),
+                extra_arg,
             )
         }
     }

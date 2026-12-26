@@ -1128,7 +1128,7 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_VTS_ARRAY);
     const B_P_KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(super::CLEANUP_B_P_KEYMAP);
     const B_KMAP_GA: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_KMAP_GA);
-    const B_S_CAP_PROG: FieldOffset<BufferTag, Option<crate::regex::Program>> =
+    const B_S_CAP_PROG: FieldOffset<BufferTag, Option<crate::value::abi_types::Program>> =
         FieldOffset::new(super::CLEANUP_B_S_B_CAP_PROG);
     const B_P_AC: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_AC);
     const B_P_AR: FieldOffset<BufferTag, i32> =
@@ -1663,37 +1663,35 @@ fn home_replace_alloc(
     .unwrap_or_else(|| crate::value::duplicate_bytes(b""))
 }
 
+use reovim_storage::upcalls::PathPattern;
+
 fn fname_matches_cstr(
-    matched: &mut crate::regex::Match,
+    pattern: &mut dyn PathPattern,
     name_cstr: &CStr,
     ignore_case: bool,
 ) -> bool {
-    if matched.prog.is_none() {
-        return false;
-    }
-    let file_ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
-    matched.set_ignorecase(file_ignore_case || ignore_case);
-    matched.is_match(name_cstr)
-        || (matched.prog.is_some()
-            && with_home_replaced_cstr(None, name_cstr, |home| matched.is_match(home))
+    let ignore_case = reovim_base::option_values::FILEIGNORECASE.get() || ignore_case;
+    pattern.matches(name_cstr, ignore_case)
+        || (!pattern.is_lost()
+            && with_home_replaced_cstr(None, name_cstr, |home| pattern.matches(home, ignore_case))
                 == Some(true))
 }
 
 /// The name of the buffer that matches: the short one, else the full one.
 fn matched_buffer_name<'b>(
-    matched: &mut crate::regex::Match,
+    pattern: &mut dyn PathPattern,
     buffer: reovim_base::typed_refs::LiveBuffer<'b>,
     ignore_case: bool,
 ) -> Option<&'b CStr> {
     use reovim_base::typed_refs::buf;
     if let Some(name) = buffer.read_cstr(buf::SFNAME)
-        && fname_matches_cstr(matched, name, ignore_case)
+        && fname_matches_cstr(pattern, name, ignore_case)
     {
         return Some(name);
     }
     buffer
         .read_cstr(buf::FULL_NAME)
-        .filter(|name| fname_matches_cstr(matched, name, ignore_case))
+        .filter(|name| fname_matches_cstr(pattern, name, ignore_case))
 }
 /// Find the one buffer whose name matches the first `pat_len` bytes of `argument`. An error
 /// message names all of `argument`, like nvim: the rest of the command line is part of it.
@@ -1741,18 +1739,17 @@ pub fn buflist_findpat(
                     } else {
                         &converted_bytes[..]
                     };
-                    let program = CStr::from_bytes_until_nul(pat_slice)
+                    let mut pattern = CStr::from_bytes_until_nul(pat_slice)
                         .ok()
                         .and_then(super::host::regex_compile);
-                    let mut matched = crate::regex::Match::new(program, false);
                     for live_buf in core::iter::successors(super::host::lastbuf_live(), |b| b.prev())
                     {
-                        if matched.prog.is_none() {
+                        let Some(pattern) = pattern.as_deref_mut().filter(|p| !p.is_lost()) else {
                             return -1;
-                        }
+                        };
                         if live_buf.read(buf::LISTED) == listed
                             && (!diffmode || super::host::buffer_diffmode(live_buf))
-                            && matched_buffer_name(&mut matched, live_buf, false).is_some()
+                            && matched_buffer_name(pattern, live_buf, false).is_some()
                         {
                             let visible = !current_tab_only
                                 || super::host::windows_live_iter()
@@ -4370,11 +4367,13 @@ pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
     let current = super::host::curbuf_live().map(LiveBuffer::as_ptr);
     // SAFETY: `pattern` is a C string.
     let fuzzy = unsafe { super::host::completion_fuzzy(pattern.as_ptr().cast()) };
-    let mut matched = crate::regex::Match::default();
-    if !fuzzy {
-        let program = super::host::regex_compile(strip_leading_caret_cstr(pattern))?;
-        matched.prog = Some(program);
-    }
+    let mut compiled = if fuzzy {
+        None
+    } else {
+        Some(super::host::regex_compile(strip_leading_caret_cstr(
+            pattern,
+        ))?)
+    };
     // SAFETY: the buffer is live.
     let in_diff_mode =
         |buffer: LiveBuffer<'_>| super::host::buffer_diffmode(buffer);
@@ -4400,7 +4399,10 @@ pub fn expand_buffer_names(pattern: &CStr, options: i32) -> Option<FoundNames> {
             ranks.push(score);
             name
         } else {
-            let Some(name) = matched_buffer_name(&mut matched, buffer, ignore_case) else {
+            let Some(name) = compiled
+                .as_deref_mut()
+                .and_then(|compiled| matched_buffer_name(compiled, buffer, ignore_case))
+            else {
                 continue;
             };
             if last_used {

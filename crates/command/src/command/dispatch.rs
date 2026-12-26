@@ -53,6 +53,12 @@ pub struct NativeModifiers {
     pub saved_scroll: i32,
     pub error_silent: i32,
 }
+/// Other crates read the modifiers of the running command at the places these fields have in nvim.
+const _: () = assert!(
+    mem::offset_of!(NativeModifiers, filter_match) == 24
+        && mem::offset_of!(NativeModifiers, filter_force) == 200
+        && mem::offset_of!(NativeModifiers, verbose) == 204
+);
 fn dispatch_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"E16: Invalid range",

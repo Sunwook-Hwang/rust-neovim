@@ -286,6 +286,10 @@ impl reovim_storage::upcalls::PathPattern for CompiledPath {
             .as_ref()
             .is_none_or(|prog| !prog.is(&self.compiled))
     }
+
+    fn is_lost(&self) -> bool {
+        self.matched.prog.is_none()
+    }
 }
 
 /// Compiles a pattern for `reovim-storage`; `None` after its error message.

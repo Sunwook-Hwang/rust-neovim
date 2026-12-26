@@ -401,8 +401,8 @@ pub mod host_fns {
     /// Puts `matched` in the place of the match of the running `:filter`, and gives that.
     #[inline(always)]
     pub(crate) fn replace_filter(
-        matched: Option<Box<crate::regex::Match>>,
-    ) -> Option<Box<crate::regex::Match>> {
+        matched: Option<Box<crate::value::abi_types::Match>>,
+    ) -> Option<Box<crate::value::abi_types::Match>> {
         // SAFETY: `cmdmod` always holds the modifiers of a command, which own this match at
         // `OFF_CMDMOD_FILTER_REGMATCH`; nobody keeps a borrow of it.
         unsafe {
@@ -410,7 +410,7 @@ pub mod host_fns {
                 .get()
                 .cast::<u8>()
                 .add(OFF_CMDMOD_FILTER_REGMATCH)
-                .cast::<Option<Box<crate::regex::Match>>>()
+                .cast::<Option<Box<crate::value::abi_types::Match>>>()
                 .replace(matched)
         }
     }

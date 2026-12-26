@@ -55,7 +55,7 @@ impl BufferText {
         })
     }
 }
-#[repr(C)]
+#[derive(Default)]
 pub struct SearchArgs {
     pub stop_line: i32,
     pub time: Option<u64>,
@@ -4738,19 +4738,6 @@ mod tests {
         let mut rtl = b"   cba".to_vec();
         rotate_leading_spaces_to_end(&mut rtl);
         assert_eq!(&rtl, b"cba   ");
-    }
-
-    #[test]
-    fn empty_multi_match_initializes_null_and_zero_positions() {
-        let m = super::crate::regex::MultiMatch::new(None, 0);
-        assert!(m.prog.is_none());
-        assert_eq!(m.col, 0);
-        assert_eq!(m.ic, 0);
-        assert_eq!(m.maxcol, 0);
-        for i in 0..10 {
-            assert_eq!((m.start[i].line, m.start[i].col), (0, 0));
-            assert_eq!((m.end[i].line, m.end[i].col), (0, 0));
-        }
     }
 
     #[test]

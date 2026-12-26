@@ -393,7 +393,7 @@ fn find_in_table(
                     };
                     let interrupted = reovim_base::editor_globals::got_int();
                     reovim_base::editor_globals::set_got_int(false);
-                    let matched = pattern.is_match(&match_name);
+                    let matched = pattern.is_match(match_name);
                     if interrupted {
                         reovim_base::editor_globals::set_got_int(true);
                     }

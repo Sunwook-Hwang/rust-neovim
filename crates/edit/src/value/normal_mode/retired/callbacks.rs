@@ -16,26 +16,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr;
 
-/// Typed layout of Neovim's `searchit_arg_T`, replacing untyped `[0u64; 3]` + raw byte offset reads.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SearchitArgBuf {
-    prefix: [u8; SEARCHIT_ARG_WRAPPED],
-    wrapped: i32,
-}
-
-impl SearchitArgBuf {
-    const fn zeroed() -> Self {
-        Self {
-            prefix: [0; SEARCHIT_ARG_WRAPPED],
-            wrapped: 0,
-        }
-    }
-}
-
 const _: () = {
-    assert!(size_of::<SearchitArgBuf>() == SEARCHIT_ARG_SIZE);
-    assert!(offset_of!(SearchitArgBuf, wrapped) == SEARCHIT_ARG_WRAPPED);
     assert!(offset_of!(crate::value::marks::ExtendedMark, mark) == 0);
 };
 
@@ -341,11 +322,9 @@ const B_P_MA: usize = 10584;
 const B_TERMINAL: usize = 12480;
 const B_LAST_CHANGEDTICK_I: usize = 256;
 const B_CHANGEDTICK: usize = 224;
-const SEARCHIT_ARG_SIZE: usize = 24;
-const SEARCHIT_ARG_WRAPPED: usize = 20;
 
 /// Offsets used above, in this order, for the verification test.
-pub static reovim_normal_native_layout: [usize; 16] = [
+pub static reovim_normal_native_layout: [usize; 14] = [
     W_S,
     W_NEXT,
     W_NS_HL_ATTR,
@@ -360,8 +339,6 @@ pub static reovim_normal_native_layout: [usize; 16] = [
     B_TERMINAL,
     B_LAST_CHANGEDTICK_I,
     B_CHANGEDTICK,
-    SEARCHIT_ARG_SIZE,
-    SEARCHIT_ARG_WRAPPED,
 ];
 
 // Scalar constants of the C bodies, verified by the test through
@@ -582,14 +559,14 @@ pub(in crate::value::normal_mode) fn search(
     opt: i32,
     wrapped: Option<&mut i32>,
 ) -> i32 {
-    let mut sia = SearchitArgBuf::zeroed();
+    let mut args = crate::search::patterns::SearchArgs::default();
     let oap_ptr = oap.map_or(ptr::null_mut(), |o| ptr::from_mut(o).cast());
     let pat_ptr = if pat.is_empty() {
         ptr::null_mut()
     } else {
         pat.as_ptr().cast_mut()
     };
-    // SAFETY: `oap_ptr`, `pat_ptr`, and `wrapped` are valid; `sia` matches `searchit_arg_T` layout.
+    // SAFETY: `oap_ptr` and `pat_ptr` are valid.
     let i = unsafe {
         do_search(
             oap_ptr,
@@ -599,11 +576,11 @@ pub(in crate::value::normal_mode) fn search(
             pat.len(),
             count,
             opt | SEARCH_OPT_ECHO_MSG,
-            (&raw mut sia).cast(),
+            &mut args,
         )
     };
     if let Some(w) = wrapped {
-        *w = sia.wrapped;
+        *w = args.wrapped;
     }
     i
 }
@@ -1038,8 +1015,7 @@ pub(in crate::value::normal_mode) fn fold_erase_error() {
 mod callbacks_safe_tests {
     use super::{
         ApiData, ApiObject, MarkScope, OBJECT_ARRAY, OBJECT_INTEGER, OBJECT_STRING, Pos,
-        SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, UPD_INVERTED, UPD_VALID,
-        adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
+        UPD_INVERTED, UPD_VALID, adjust_langmap_ascii, build_showcmd_content, can_insert_in_buffer,
         changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
         exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
         lookup_hl_attr, normalize_select_register, order_pos_pair, resolve_ve_flags,
@@ -1047,15 +1023,7 @@ mod callbacks_safe_tests {
     };
 
     #[test]
-    fn callbacks_safe_helpers_and_searchit_arg_layout() {
-        let sia = SearchitArgBuf::zeroed();
-        assert_eq!(core::mem::size_of_val(&sia), SEARCHIT_ARG_SIZE);
-        assert_eq!(
-            core::mem::offset_of!(SearchitArgBuf, wrapped),
-            SEARCHIT_ARG_WRAPPED
-        );
-        assert_eq!(sia.wrapped, 0);
-
+    fn callbacks_safe_helpers() {
         let mut map = [0u8; 256];
         for (i, slot) in map.iter_mut().enumerate() {
             *slot = i as u8;

@@ -1002,9 +1002,14 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn regex_compile(pattern: &CStr) -> Option<crate::regex::Program> {
+    pub(crate) fn regex_compile(
+        pattern: &CStr,
+    ) -> Option<Box<dyn reovim_storage::upcalls::PathPattern>> {
         let magic = crate::options::reovim_magic_isset();
-        crate::regex::Program::compile(pattern, if magic { RE_MAGIC } else { 0 })
+        reovim_storage::upcalls::reovim_upcall_l2_path_pattern(
+            pattern,
+            if magic { RE_MAGIC } else { 0 },
+        )
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
     #[inline]

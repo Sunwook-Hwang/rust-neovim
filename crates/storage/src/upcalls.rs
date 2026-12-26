@@ -15,6 +15,8 @@ pub trait PathPattern {
     fn matches(&mut self, text: &core::ffi::CStr, ignore_case: bool) -> bool;
     /// Whether a match went over to the other engine, which has a program of its own.
     fn replaced(&self) -> bool;
+    /// Whether a match gave up and the other engine can not compile the pattern.
+    fn is_lost(&self) -> bool;
 }
 
 /// Gets the name of each entry of a directory, and answers whether to go on.

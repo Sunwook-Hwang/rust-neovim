@@ -12,6 +12,7 @@ use reovim_base::{
 
 // --- L3 (`regex`, `search::patterns`) ---
 
+pub use reovim_text::regex_engine::Program;
 pub use reovim_text::regex_types::Match;
 
 #[repr(C)]

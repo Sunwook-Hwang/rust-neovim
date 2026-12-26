@@ -5423,11 +5423,10 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
         let options = compile_options_key();
         let extmatch = extmatch_flags_get();
         let can_cache = extmatch == 0 && verbose_level() == 0;
-        if can_cache {
-            if let Some((cached_prog, had_eol)) = cache::lookup(pat_bytes, flags, options) {
-                sync_warm_hit(cached_prog.compiled(), flags, options, had_eol);
-                return Some(cached_prog);
-            }
+        if can_cache && let Some((cached_prog, had_eol)) = cache::lookup(pat_bytes, flags, options)
+        {
+            sync_warm_hit(cached_prog.compiled(), flags, options, had_eol);
+            return Some(cached_prog);
         }
         compiler_engine_set(options.engine);
         match parse_regex_engine_directive(pat_bytes) {

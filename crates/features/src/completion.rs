@@ -2553,7 +2553,7 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
         expression.ic = crate::search::patterns::ignorecase_opt(pattern,i32::from(reovim_base::option_values::IGNORECASE.get()),i32::from(reovim_base::option_values::SMARTCASE.get())) != 0;
     }
     let current = xp.context.get();
-    let found = if current == *special.add(7) {
+    if current == *special.add(7) {
         crate::options::host::completion_mappings(fuzzy.then_some(pattern),&mut |name| expression.is_match(name))
     } else if let Some(entry) = crate::completion::retired::generic_completion(current) {
         if entry.ignore_case { expression.ic = true; }
@@ -2569,8 +2569,7 @@ safe_export!(expand_from_context, (xp:&Expand,pattern:&CStr,options:i32) -> Opti
         else if current == expand::STRING_SETTING { crate::options::expand_string_setting(xp,&mut is_match) }
         else if current == expand::ARGOPT { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(pattern,xp,&mut is_match) }
         else { None }
-    };
-    found
+    }
 });
 
 /// Pure Safe Rust helper: unescapes `"\ "` sequences in a shell command completion pattern.
