@@ -1,4 +1,5 @@
 //! Mode, event-loop and safe-state control preserve native callback order.
+use crate::event::{loop_state::main_events, multiqueue::Queue};
 use crate::value::event::EventScope;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -9,11 +10,6 @@ use reovim_state::typed_refs::{LiveWindow, buf};
 pub struct VimState {
     pub check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
     pub execute: unsafe extern "C" fn(*mut VimState, i32) -> i32,
-}
-#[repr(C)]
-pub struct Event {
-    pub handler: Option<unsafe extern "C" fn(*mut *mut c_void)>,
-    pub arguments: [*mut c_void; 10],
 }
 pub(crate) const TERMINAL_OFFSET: usize = 12480;
 pub(crate) const EVENT_KEY: i32 = -26365;
@@ -26,17 +22,7 @@ pub(crate) use crate::foundations::state_retired::state_hf;
 
 #[inline]
 pub(crate) fn main_queue_empty() -> bool {
-    // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
-    unsafe { crate::event::multiqueue::reovim_multiqueue_empty((*state_hf::events()).cast()) }
-}
-#[inline]
-pub(crate) fn main_queue_get() -> Event {
-    // SAFETY: Single-threaded editor runtime; `main_loop.events` is live and non-empty, `Event` matches ABI layout.
-    unsafe {
-        core::mem::transmute(crate::event::multiqueue::reovim_multiqueue_get(
-            (*state_hf::events()).cast(),
-        ))
-    }
+    main_events().is_none_or(Queue::is_empty)
 }
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
 pub(crate) use crate::options::lifecycle::reovim_get_ve_flags as virtual_flags;
@@ -85,10 +71,16 @@ fn flush_ui() {
 
 #[inline]
 fn wait_for_input(typeahead_change: i32) {
-    // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
+    // SAFETY: No room is given for the keys.
     unsafe {
-        let events = *state_hf::events();
-        super::os::reovim_input_get(ptr::null_mut(), 0, -1, typeahead_change, events, None);
+        super::os::reovim_input_get(
+            ptr::null_mut(),
+            0,
+            -1,
+            typeahead_change,
+            main_events(),
+            None,
+        );
     }
 }
 
@@ -145,18 +137,11 @@ pub fn reovim_state_enter(state: &mut VimState) {
     }
 }
 
-#[inline]
-fn dispatch_event(event: &mut Event) {
-    if let Some(handler) = event.handler {
-        // SAFETY: `event` was dequeued from the main event queue with valid handler arguments.
-        unsafe { handler(event.arguments.as_mut_ptr()) }
-    }
-}
-
 pub fn reovim_state_handle_k_event() {
     loop {
-        let mut event = main_queue_get();
-        dispatch_event(&mut event);
+        if let Some(event) = main_events().and_then(Queue::take) {
+            event();
+        }
         if main_queue_empty() {
             return;
         }

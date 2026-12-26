@@ -14,6 +14,7 @@ use reovim_base::typed_refs::LiveBuffer;
 use reovim_base::typed_refs::{LiveWindow, LiveWindowMut};
 type B = bool;
 type N = i32;
+use crate::event::multiqueue::Queue;
 type V = *mut c_void;
 type U = *const u8;
 macro_rules! e {
@@ -137,7 +138,7 @@ e!(safe reovim_upcall_l5i_h_len, () -> N, inp::history::length() as N);
 e!(safe reovim_upcall_l5i_h_newest, (a: N) -> N, inp::history::newest_index(a));
 e!(safe reovim_upcall_l5i_h_init, (), inp::history::init());
 e!(safe reovim_upcall_l5i_h_char2type, (a: N) -> N, inp::history::kind_of_character(a));
-e!(reovim_upcall_l5i_os_input_ready, (a: V) -> B, ios::reovim_os_input_ready(a));
+e!(safe reovim_upcall_l5i_os_input_ready, (a: Option<Queue>) -> B, ios::reovim_os_input_ready(a));
 e!(
     safe reovim_upcall_l5i_os_veryfast_breakcheck,
     (),
@@ -187,7 +188,7 @@ e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N,
 pub fn reovim_upcall_l5i_prompt_ask_yesno(question: &CStr) -> N {
     crate::input::prompt::reovim_ask_yesno(question)
 }
-e!(safe reovim_upcall_l5i_prompt_get_keystroke, (a: V) -> N, ip::reovim_get_keystroke(a));
+e!(safe reovim_upcall_l5i_prompt_get_keystroke, (a: Option<Queue>) -> N, ip::reovim_get_keystroke(a));
 /// Sets what the argument of the mapping command `command` completes to.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_map_set_context(

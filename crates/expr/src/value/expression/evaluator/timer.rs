@@ -1,6 +1,7 @@
 //! Timer lifetime and callback control; platform watcher storage stays opaque.
 use super::retired::hosts;
 use super::*;
+use crate::event::multiqueue::Queue;
 use crate::value::expression::{ExpressionFrame, safe_tv};
 use core::cell::{Cell, UnsafeCell};
 use reovim_features::safe_facade::{TypvalKind, TypvalMut, TypvalRef};
@@ -16,7 +17,7 @@ const WATCHER_OFF_BLOCKABLE: usize = 184;
 #[repr(C)]
 struct TimeWatcherStorage {
     _opaque: [u64; 22],
-    events: *mut c_void,
+    events: Option<Queue>,
     blockable: bool,
     _tail: [u8; 7],
 }
@@ -84,7 +85,7 @@ impl TimerRecord {
         Self {
             watcher: UnsafeCell::new(TimeWatcherStorage {
                 _opaque: [0; 22],
-                events: ptr::null_mut(),
+                events: None,
                 blockable: false,
                 _tail: [0; 7],
             }),
@@ -204,11 +205,11 @@ unsafe extern "C" fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
         return;
     };
     // SAFETY: `data` is the `Rc::into_raw` `TimerRecord*` associated with the closed watcher;
-    // `events` is its owned `MultiQueue` and `cb` is its owned `Callback`.
     let timer = unsafe {
         let timer = Rc::from_raw(raw.as_ptr());
-        let events = (*timer.watcher.get()).events;
-        crate::event::multiqueue::entry_multiqueue_free(events.cast());
+        if let Some(events) = (*timer.watcher.get()).events {
+            events.free();
+        }
         super::super::callback_release(&mut timer.callback.borrow_mut());
         timer
     };
@@ -221,7 +222,7 @@ unsafe extern "C" fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
 
 pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: Callback) -> u64 {
     let id = hosts::next_timer_id();
-    let queue = hosts::reovim_timer_new_queue();
+    let queue = crate::event::loop_state::main_events().map(Queue::child);
     let timer = Rc::new(TimerRecord::new(id, timeout, repeat, callback));
     let key = id as u64;
     TIMERS.with(|timers| {
@@ -229,7 +230,7 @@ pub(crate) fn reovim_timer_start(timeout: i64, repeat: i32, callback: Callback) 
     });
     let w = timer.watcher_ptr();
     let data = Rc::into_raw(Rc::clone(&timer)).cast_mut().cast::<c_void>();
-    // SAFETY: `w` points to `timer.watcher` and `queue` is a live `MultiQueue` child on the editor main thread.
+    // SAFETY: `w` points to `timer.watcher` on the editor main thread.
     unsafe {
         hosts::reovim_timer_initialize(w, data);
         let storage = &mut *timer.watcher.get();

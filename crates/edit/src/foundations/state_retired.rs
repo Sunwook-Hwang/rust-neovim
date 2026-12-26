@@ -12,8 +12,6 @@ use core::ffi::c_void;
 
 use crate::startup::globals_retired::{State, curbuf, main_loop};
 
-// offsetof(Loop, events)
-const LOOP_EVENTS: usize = 1072;
 // offsetof(typebuf_T, tb_len) / offsetof(typebuf_T, tb_change_cnt)
 
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
@@ -26,14 +24,6 @@ pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 #[allow(unused_unsafe, dead_code)]
 pub(crate) mod state_hf {
     use super::*;
-    #[inline(always)]
-    pub(crate) fn events() -> *const *mut c_void {
-        main_loop
-            .get()
-            .cast_const()
-            .wrapping_byte_add(LOOP_EVENTS)
-            .cast()
-    }
     #[inline(always)]
     pub(crate) fn mode() -> *const i32 {
         State.get().cast_const().cast()

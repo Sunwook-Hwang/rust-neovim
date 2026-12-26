@@ -139,14 +139,14 @@ pub(crate) mod host {
         bytes: Option<&mut [u8]>,
         wait: i32,
         change: i32,
-        events: *mut c_void,
+        events: Option<crate::event::multiqueue::Queue>,
         polled: Option<NothingDue>,
     ) -> i32 {
         let (ptr, len) = match bytes {
             Some(slice) => (slice.as_mut_ptr(), slice.len() as i32),
             None => (ptr::null_mut(), 0),
         };
-        // SAFETY: `ptr` (when `Some`) is writable for `len` bytes and `events` is null or live.
+        // SAFETY: `ptr` (when `Some`) is writable for `len` bytes.
         unsafe { super::super::os::reovim_input_get(ptr, len, wait, change, events, polled) }
     }
     #[inline]
@@ -501,7 +501,7 @@ pub fn reovim_ungetchars(length: i32) {
 fn safe_get(polled: Option<NothingDue>) -> i32 {
     let character = get(polled);
     if character == 0 {
-        super::prompt::reovim_get_keystroke(ptr::null_mut())
+        super::prompt::reovim_get_keystroke(None)
     } else {
         character
     }
@@ -958,7 +958,7 @@ fn drain_interrupted_input() {
             Some(&mut discarded[..(MAX_MAPPING * 3 + 3) as usize]),
             0,
             0,
-            ptr::null_mut(),
+            None,
             None,
         );
         if count == 0 || (count == 1 && discarded[0] == 3) {
@@ -1019,7 +1019,7 @@ pub(super) fn inchar_slice(buf: &mut [u8], wait: isize, polled: Option<NothingDu
             Some(&mut buf[..max_read]),
             wait as i32,
             change,
-            ptr::null_mut(),
+            None,
             polled,
         );
     }
@@ -1224,8 +1224,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
         let number = if wait.is_none_or(|wait| wait.as_number() == Some(-1)) {
             if !reovim_char_avail() {
                 host::flush_ui();
-                // SAFETY: this global is set at startup, on this thread.
-                let events = unsafe { *crate::input::state::state_hf::events() };
+                let events = crate::event::loop_state::main_events();
                 host::read_input(None, -1, typeahead_change(), events, None);
                 if super::os::reovim_input_available() == 0 && !super::state::main_queue_empty() {
                     super::state::reovim_state_handle_k_event();

@@ -2,7 +2,8 @@
 use super::{
     libuv_proc_host,
     loop_state::{self, LiveEventLoop, main_loop},
-    multiqueue as q, proc_host, rstream, rstream_host, stream,
+    multiqueue::{Queue, put_or_run},
+    proc_host, rstream, rstream_host, stream,
 };
 use crate::os_shell::reovim_shell_free_argv;
 use crate::runtime_rs::uv::legacy;
@@ -79,7 +80,7 @@ pub(crate) struct NativeProc {
     pub(crate) fwd_err: Cell<bool>,
     _noinherit: Cell<bool>,
     _pad3: [u8; 3],
-    pub(crate) events: Cell<*mut q::Queue>,
+    pub(crate) events: Cell<Option<Queue>>,
 }
 
 const _: () = {
@@ -233,24 +234,13 @@ fn hrtime_if_positive(remaining: i64) -> u64 {
     }
 }
 
-fn process(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64) {
-    if !queue.is_null() {
-        // SAFETY: `queue` is non-null and owned by the event loop thread.
-        let drained = unsafe {
-            if !q::reovim_multiqueue_empty(queue) {
-                q::reovim_multiqueue_process_events(queue);
-                true
-            } else {
-                false
-            }
-        };
-        if drained {
-            return;
-        }
+fn process(loop_: LiveEventLoop<'_>, queue: Option<Queue>, ms: i64) {
+    if loop_state::run_waiting(queue) {
+        return;
     }
     loop_state::poll_live(loop_, ms);
 }
-fn until(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64, mut done: impl FnMut() -> bool) {
+fn until(loop_: LiveEventLoop<'_>, queue: Option<Queue>, ms: i64, mut done: impl FnMut() -> bool) {
     let mut remaining = ms;
     let mut before = hrtime_if_positive(remaining);
     while !done() {
@@ -263,7 +253,6 @@ fn until(loop_: LiveEventLoop<'_>, queue: *mut q::Queue, ms: i64, mut done: impl
         before = now;
     }
 }
-use super::watchers::dispatch;
 fn close_streams_live(lp: LiveProc<'_>) {
     for st in [
         lp.input_stream(),
@@ -282,12 +271,13 @@ fn free_live(lp: LiveProc<'_>) {
         raw.argv.set(ptr::null_mut());
     }
 }
-unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `Proc`.
-    let Some(lp) = (unsafe { LiveProc::from_raw(*argv) }) else {
+/// Tells the owner of a process that it ended and its handles are closed.
+///
+/// # Safety
+/// `process` is a live `Proc`.
+unsafe fn close_event(process: *mut c_void) {
+    // SAFETY: As above.
+    let Some(lp) = (unsafe { LiveProc::from_raw(process) }) else {
         return;
     };
     let raw = lp.raw();
@@ -312,7 +302,8 @@ pub unsafe extern "C" fn reovim_event_proc_decref(p: *mut c_void) {
             return;
         }
         remove_child(lp);
-        dispatch(lp.raw().events.get(), close_event_native, lp.as_ptr());
+        let process = lp.as_ptr();
+        put_or_run(lp.raw().events.get(), move || close_event(process));
     }
 }
 fn close_live(lp: LiveProc<'_>) {
@@ -457,12 +448,15 @@ fn teardown_live(ev_loop: LiveEventLoop<'_>) {
     for lp in CHILDREN.with_borrow(Vec::clone) {
         if lp.raw().detach.get() || lp.kind() == Some(ProcKind::Pty) {
             // SAFETY: The queue of the loop is live, and `lp` until its close callback.
-            unsafe { dispatch(ev_loop.events(), close_handles_native, lp.as_ptr()) };
+            let process = lp.as_ptr();
+            put_or_run(ev_loop.events(), move || unsafe { close_handles(process) });
         } else {
             stop_live(lp);
         }
     }
-    while !CHILDREN.with_borrow(Vec::is_empty) || !ev_loop.has_no_events() {
+    while !CHILDREN.with_borrow(Vec::is_empty)
+        || ev_loop.events().is_some_and(|events| !events.is_empty())
+    {
         if !ev_loop.run_events() {
             loop_state::poll_live(ev_loop, -1);
         }
@@ -470,7 +464,7 @@ fn teardown_live(ev_loop: LiveEventLoop<'_>) {
     // SAFETY: Called once during main-thread shutdown with live `ev_loop`.
     unsafe { super::libuv_proc::retired::pty_proc_teardown(ev_loop.as_ptr()) };
 }
-fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
+fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: Option<Queue>) -> i32 {
     let Some(ev_loop) = main_loop() else {
         return -1;
     };
@@ -480,7 +474,7 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
         process(ev_loop, raw.events.get(), 0);
         return status;
     }
-    if events.is_null() {
+    if events.is_none() {
         events = raw.events.get();
     }
     lp.inc_ref();
@@ -502,9 +496,7 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
         if raw.refcount.get() == 1 {
             reovim_event_proc_decref(lp.as_ptr());
             let events = raw.events.get();
-            if !events.is_null() {
-                q::reovim_multiqueue_process_events(events);
-            }
+            loop_state::run_waiting(events);
         } else {
             lp.dec_ref();
         }
@@ -541,9 +533,7 @@ fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
                 loop_state::poll_live(ev_loop, 0);
             }
             let events = st_raw.events.get();
-            if !events.is_null() {
-                q::reovim_multiqueue_process_events(events);
-            }
+            loop_state::run_waiting(events);
             if before == rs_raw.num_bytes.get() {
                 if let Some(cb) = rs_raw.read_cb.get()
                     && !rs_raw.did_eof.get()
@@ -561,12 +551,13 @@ fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
         }
     }
 }
-unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `Proc`.
-    let Some(lp) = (unsafe { LiveProc::from_raw(*argv) }) else {
+/// Reads the last output of a process that ended and closes its streams.
+///
+/// # Safety
+/// `process` is a live `Proc`.
+unsafe fn close_handles(process: *mut c_void) {
+    // SAFETY: As above.
+    let Some(lp) = (unsafe { LiveProc::from_raw(process) }) else {
         return;
     };
     proc_host::proc_hf::exit_delay().fetch_add(1, Ordering::Relaxed);
@@ -615,12 +606,13 @@ unsafe extern "C" fn on_exit_native(p: *mut c_void) {
             return;
         };
         let queue = lp.raw().events.get();
-        let target_queue = if queue.is_null() {
-            main_loop().map_or(ptr::null_mut(), LiveEventLoop::events)
+        let target_queue = if queue.is_none() {
+            loop_state::main_events()
         } else {
             queue
         };
-        dispatch(target_queue, close_handles_native, lp.as_ptr());
+        let process = lp.as_ptr();
+        put_or_run(target_queue, move || close_handles(process));
     }
 }
 unsafe extern "C" fn stream_close_native(_s: *mut c_void, data: *mut c_void) {
@@ -675,7 +667,7 @@ macro_rules! export {
 export!(proc_ret "proc_spawn", entry_proc_spawn, reovim_event_proc_proc_spawn, spawn_live, (input: bool, out: bool, err: bool) -> i32, -1);
 export!(loop_void "proc_teardown", entry_proc_teardown, reovim_event_proc_proc_teardown, teardown_live);
 export!(proc_void "proc_close_streams", entry_proc_close_streams, close_streams_live);
-export!(proc_ret "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait_live, (ms: i32, events: *mut q::Queue) -> i32, -1);
+export!(proc_ret "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait_live, (ms: i32, events: Option<Queue>) -> i32, -1);
 export!(proc_void "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop_live);
 export!(proc_void "proc_free", entry_proc_free, reovim_event_proc_proc_free, free_live);
 export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed_live, (status: i32) -> ());

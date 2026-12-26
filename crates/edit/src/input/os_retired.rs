@@ -8,8 +8,7 @@
     clippy::missing_safety_doc
 )]
 
-use super::{reovim_cursorhold_event, reovim_input_read_cb};
-use crate::event::multiqueue::Event;
+use super::reovim_input_read_cb;
 use core::{cell::UnsafeCell, ffi::c_void, ptr};
 
 pub(super) const EVENT_CURSORHOLD: i32 = 37;
@@ -90,10 +89,6 @@ unsafe extern "C" fn input_read_cb(
     unsafe { reovim_input_read_cb(stream, buf, c, data, at_eof) }
 }
 
-unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
-    reovim_cursorhold_event(argv)
-}
-
 pub(super) fn reovim_os_stream_start() {
     // SAFETY: Single-threaded editor runtime; global stdin `RStream` was initialized by `stream_initialize`.
     unsafe {
@@ -102,20 +97,6 @@ pub(super) fn reovim_os_stream_start() {
             Some(input_read_cb),
             ptr::null_mut(),
         )
-    }
-}
-
-pub(super) fn reovim_os_queue_hold() {
-    // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
-    unsafe {
-        let events = *crate::input::state::state_hf::events();
-        crate::event::multiqueue::reovim_multiqueue_put_event(
-            events.cast(),
-            Event {
-                handler: Some(cursorhold_event),
-                argv: [ptr::null_mut(); 10],
-            },
-        );
     }
 }
 

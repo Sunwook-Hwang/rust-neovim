@@ -91,7 +91,6 @@ pub static State: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static ch_before_blocking_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdmod: SyncCell<Align8<248>> = SyncCell::new(Align8([0; 248]));
 #[unsafe(no_mangle)]
@@ -104,7 +103,6 @@ pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 #[unsafe(no_mangle)]
 pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -131,7 +129,6 @@ pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

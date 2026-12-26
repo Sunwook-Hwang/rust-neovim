@@ -3,10 +3,7 @@ use crate::event::loop_state::poll_main_loop;
 use crate::runtime_rs::uv::os;
 #[cfg(unix)]
 use core::cell::RefCell;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 use reovim_base::text::{strlcat_bytes, strlcpy_bytes};
 
 const LOGLVL_ERR: i32 = 4;
@@ -86,7 +83,7 @@ pub extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
             let interrupted = if ignore_input {
                 reovim_base::editor_globals::got_int()
             } else {
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(ptr::null_mut())
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(None)
             };
             if interrupted {
                 break;

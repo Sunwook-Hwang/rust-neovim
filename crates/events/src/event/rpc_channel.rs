@@ -1,6 +1,10 @@
 //! RPC channel ownership, request scheduling and transport serialization.
 //! Raw field reads are deliberate: dispatch, queue insertion and UI callbacks may reenter.
-use super::{channel, loop_state::read, multiqueue as q, packer, proc, rstream, unpacker, wstream};
+use super::{
+    channel,
+    loop_state::{self, read},
+    multiqueue, packer, proc, rstream, unpacker, wstream,
+};
 use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
 use crate::script::api_own::{clear_error, free_value};
@@ -125,7 +129,7 @@ pub struct Request {
     pub request: u32,
     pub arena: Arena,
 }
-use channel::{ClosePart, LiveChannel, QueueTarget, StreamKind};
+use channel::{ClosePart, LiveChannel, StreamKind};
 
 #[path = "rpc_channel_retired.rs"]
 pub mod retired;
@@ -376,10 +380,6 @@ impl Write for Message {
 fn find(channel_id: u64) -> Channel {
     channel::find_open_rpc(channel_id)
 }
-pub(crate) fn init() {
-    // SAFETY: Editor startup on main thread; creates child queue from `main_loop.events`.
-    unsafe { *retired::before_blocking() = q::reovim_multiqueue_new_child(*retired::events()) }
-}
 pub(crate) fn start(ch: Channel) {
     channel::incref(ch);
     let unpacker = Box::into_raw(Box::new(unpacker::Unpacker::default()));
@@ -469,10 +469,8 @@ pub(crate) fn send_call(
             if frame.returned.get() || closed {
                 break;
             }
-            if !events.is_null() && !q::reovim_multiqueue_empty(events) {
-                q::reovim_multiqueue_process_events(events);
-            } else {
-                super::loop_state::poll_main_loop(-1);
+            if !loop_state::run_waiting(events) {
+                loop_state::poll_main_loop(-1);
             }
         }
         live.with(|ch_ref| ch_ref.rpc.with_frames(|f| f.pop()));
@@ -621,14 +619,15 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
             reovim_arena_mem_free(reovim_arena_finish(&raw mut p.arena));
             return;
         }
-        let event = Box::into_raw(Box::new(Request {
+        let request = Request {
             kind: p.kind,
             channel: ch,
             handler: p.handler,
             args,
             request: p.request,
             arena: mem::replace(&mut p.arena, arena()),
-        }));
+        };
+        // The request has a reference of its own.
         channel::incref(ch);
         let route = classify_dispatch(
             p.handler.fast,
@@ -638,51 +637,35 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
         );
         match route {
             DispatchRoute::BeforeBlocking => {
-                channel::enqueue(
-                    QueueTarget::BeforeBlocking,
-                    request_event,
-                    event.cast(),
-                    ptr::null_mut(),
-                );
+                channel::enqueue(loop_state::before_blocking(), move || {
+                    request_event(request)
+                });
             }
-            DispatchRoute::Immediate => {
-                let mut argv = event.cast();
-                request_event(&mut argv);
-            }
+            DispatchRoute::Immediate => request_event(request),
             DispatchRoute::ResizeOneshot => {
-                let mut ev = q::Event {
-                    handler: Some(request_event),
-                    argv: [ptr::null_mut(); 10],
-                };
-                ev.argv[0] = event.cast();
-                let once = q::reovim_event_create_oneshot(ev, 2);
-                let events = live.with(|c| c.events);
-                q::reovim_multiqueue_put_event(events, once);
-                q::reovim_multiqueue_put_event(*retired::resize_events_ptr(), once);
+                if let (Some(events), Some(resize)) =
+                    (live.with(|c| c.events), loop_state::resize_events())
+                {
+                    multiqueue::put_once([events, resize], move || request_event(request));
+                }
             }
             DispatchRoute::ChannelEvents => {
-                let events = live.with(|c| c.events);
-                channel::enqueue(
-                    QueueTarget::Raw(events),
-                    request_event,
-                    event.cast(),
-                    ptr::null_mut(),
-                );
+                channel::enqueue(live.with(|c| c.events), move || request_event(request));
             }
         }
     }
 }
-unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `handle` with `argv[0]` owning a `Box<Request>` from `Box::into_raw`.
+/// # Safety
+/// The channel of the request is live, and one of its references goes to this event.
+unsafe fn request_event(mut e: Request) {
+    // SAFETY: As above.
     unsafe {
-        let mut e = Box::from_raw((*argv).cast::<Request>());
         let ch = e.channel;
         let handler = e.handler;
         let mut err = error();
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let (closed, ch_id) = live.with(|c| (c.rpc.closed.get(), c.id));
         if !closed {
-            let e = &mut *e;
             let mut result = handler.function.expect("validated handler")(
                 ch_id,
                 &e.args,
@@ -698,7 +681,6 @@ unsafe extern "C" fn request_event(argv: *mut *mut c_void) {
         }
         reovim_arena_mem_free(reovim_arena_finish(&raw mut e.arena));
         channel::decref(ch);
-        drop(e);
         clear_error(&mut err);
     }
 }
@@ -732,12 +714,7 @@ fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
         }
         let err = if kind == StreamKind::Internal as i32 {
             channel::incref(ch);
-            if events.is_null() {
-                let mut argv = [ch, buffer.cast()];
-                internal_read(argv.as_mut_ptr());
-            } else {
-                channel::enqueue(QueueTarget::Raw(events), internal_read, ch, buffer.cast());
-            }
+            multiqueue::put_or_run(events, move || internal_read(ch, buffer));
             0
         } else {
             wstream::reovim_event_wstream_wstream_write_try(instream, buffer)
@@ -752,11 +729,11 @@ fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
         err == 0
     }
 }
-unsafe extern "C" fn internal_read(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `channel_write` with `argv[0] = ch` (refcounted) and `argv[1] = WBuffer*`.
+/// # Safety
+/// `ch` is a live channel, one of its references goes to this event, and so does `buffer`.
+unsafe fn internal_read(ch: Channel, buffer: *mut wstream::Buffer) {
+    // SAFETY: As above.
     unsafe {
-        let [ch, raw_buf] = *argv.cast::<[*mut c_void; 2]>();
-        let buffer = raw_buf.cast::<wstream::Buffer>();
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let p = live.with(|c| c.rpc.unpacker.get());
         (*p).data = (*buffer).data.cast();
@@ -795,13 +772,16 @@ fn broadcast(name: Option<&CStr>, args: Array) {
 pub(super) fn close(ch: LiveChannel<'_>) {
     let newly_closed = ch.with(|c| !c.rpc.closed.replace(true));
     if newly_closed {
-        channel::enqueue(QueueTarget::Fast, close_event, ch.as_ptr(), ptr::null_mut());
+        let ch = ch.as_ptr();
+        // SAFETY: `close_event` gives the reference of the open RPC side back.
+        loop_state::queue_fast(move || unsafe { close_event(ch) });
     }
 }
-unsafe extern "C" fn close_event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `close` with `argv[0]` pointing to a live refcounted RPC `Channel`.
+/// # Safety
+/// `ch` is a live RPC channel, and the reference of its RPC side goes to this event.
+unsafe fn close_event(ch: Channel) {
+    // SAFETY: As above.
     let (ch_id, streamtype, detach) = unsafe {
-        let ch = *argv;
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let fields = live.with(|c| (c.id, c.kind, c.detach));
         channel::decref(ch);

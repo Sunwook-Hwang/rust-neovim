@@ -314,18 +314,6 @@ pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, da
         )
     }
 }
-pub(crate) fn reovim_timer_new_queue() -> *mut c_void {
-    // SAFETY: `main_loop` is initialized on the editor main thread.
-    unsafe {
-        let events = crate::event::runtime::LOOP_EVENTS;
-        crate::event::multiqueue::entry_multiqueue_new_child(read(
-            globals::main_loop.get().cast_const().cast(),
-            events,
-        ))
-        .cast()
-    }
-}
-
 pub static reovim_timer_host: u8 = 0;
 
 // --- reovim_prompt_host -----------------------------------------------------------------

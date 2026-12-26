@@ -16,8 +16,9 @@ use crate::{
         viewport::{col_off, scroll::curs_columns, set_topline},
     },
     event::{
-        multiqueue as q,
-        runtime::{LOOP_EVENTS, TIME_EVENTS},
+        loop_state::main_events,
+        multiqueue::Queue,
+        runtime::TIME_EVENTS,
         watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
     },
     screen::redraw_buf_line_later,
@@ -40,40 +41,11 @@ thread_local! {
     /// The libuv timer of the refresh, in the C layout of `TimeWatcher`.
     static REFRESH_TIMER: UnsafeCell<[u64; 32]> = const { UnsafeCell::new([0; 32]) };
     /// The child of the main queue that holds the events of the timer.
-    static TIMER_EVENTS: Cell<*mut Queue> = const { Cell::new(ptr::null_mut()) };
-    /// The buffers of the [`run_state_change`] events in that queue, in the same order.
-    static STATE_CHANGES: RefCell<VecDeque<i32>> = const { RefCell::new(VecDeque::new()) };
+    static TIMER_EVENTS: Cell<Option<Queue>> = const { Cell::new(None) };
 }
 
 fn timer() -> *mut c_void {
     REFRESH_TIMER.with(|timer| timer.get().cast())
-}
-
-/// The two queues that terminals put events in.
-#[derive(Clone, Copy)]
-pub(super) enum EventQueue {
-    Main,
-    /// The child of the main queue that [`reovim_terminal_check_refresh`] empties.
-    Timer,
-}
-
-fn main_events() -> *mut Queue {
-    // SAFETY: the main loop is a static whose queue is set before a terminal exists.
-    unsafe { MAIN_LOOP.byte_add(LOOP_EVENTS).cast::<*mut Queue>().read() }
-}
-
-/// Queues `handler`, which finds its data itself.
-pub(super) fn put_event(queue: EventQueue, handler: extern "C" fn(*mut *mut c_void)) {
-    let queue = match queue {
-        EventQueue::Main => main_events(),
-        EventQueue::Timer => TIMER_EVENTS.get(),
-    };
-    let event = Event {
-        handler: Some(handler),
-        argv: [ptr::null_mut(); 10],
-    };
-    // SAFETY: both queues live from startup to teardown.
-    unsafe { reovim_multiqueue_put_event(queue, event) };
 }
 
 /// Changes the `shape_table` entry of terminal mode.
@@ -191,15 +163,14 @@ fn bump_fmark_line(mut mark: LiveFMarkMut<'_>, n: i32, added: i32) {
 
 pub(crate) fn reovim_terminal_init() {
     let timer = timer();
-    // SAFETY: the main queue is a root queue and outlives its child.
-    let events = unsafe { q::reovim_multiqueue_new_child(main_events()) };
+    let events = main_events().map(Queue::child);
     TIMER_EVENTS.set(events);
     // SAFETY: called once at startup; the timer block is as large as a `TimeWatcher`.
     unsafe {
         time_watcher_init(MAIN_LOOP.cast(), timer, ptr::null_mut());
         timer
             .byte_add(TIME_EVENTS)
-            .cast::<*mut Queue>()
+            .cast::<Option<Queue>>()
             .write(events);
     }
 }
@@ -207,7 +178,9 @@ pub(crate) fn reovim_terminal_teardown() {
     // SAFETY: called once at exit, after `reovim_terminal_init`.
     unsafe {
         time_watcher_stop(timer());
-        q::reovim_multiqueue_free(TIMER_EVENTS.get());
+        if let Some(events) = TIMER_EVENTS.take() {
+            events.free();
+        }
         time_watcher_close(timer(), None);
     }
     record::clear_dirty();
@@ -253,8 +226,7 @@ pub(super) fn reovim_term_movecursor(term: &TermData, row: i32, col: i32) {
     reovim_terminal_invalidate_terminal(term, -1, -1);
 }
 pub fn reovim_terminal_check_refresh() {
-    // SAFETY: the queue was made at startup.
-    unsafe { q::reovim_multiqueue_process_events(TIMER_EVENTS.get()) };
+    crate::event::loop_state::run_waiting(TIMER_EVENTS.get());
 }
 /// [`reovim_terminal_refresh_terminal`] without autocommands.
 pub(super) fn refresh_silently(term: &TermData) {
@@ -299,9 +271,8 @@ pub(super) fn flush_sync(buf_handle: i32) {
         refresh_silently(&term);
     }
 }
-extern "C" fn run_state_change(_argv: *mut *mut c_void) {
-    let buf_handle = STATE_CHANGES.with_borrow_mut(VecDeque::pop_front);
-    if let Some(buffer) = BufferNumber::from(buf_handle.unwrap_or(0)).get()
+fn run_state_change(buf_handle: i32) {
+    if let Some(buffer) = BufferNumber::from(buf_handle).get()
         && !buffer.read(buf::TERMINAL).is_null()
     {
         redraw_buf_line_later(buffer, buffer.line_count(), false);
@@ -314,8 +285,10 @@ pub(crate) fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
 }
 pub(super) fn set_suspended(term: &TermData, suspended: bool) {
     if term.suspended.replace(suspended) != suspended {
-        STATE_CHANGES.with_borrow_mut(|changes| changes.push_back(term.buf_handle.get()));
-        put_event(EventQueue::Timer, run_state_change);
+        let buf_handle = term.buf_handle.get();
+        if let Some(events) = TIMER_EVENTS.get() {
+            events.put(move || run_state_change(buf_handle));
+        }
     }
 }
 pub fn reovim_terminal_check_size(term: Terminal) {

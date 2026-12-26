@@ -1,5 +1,9 @@
 //! Socket controller and callbacks own retries, queues and close waiting.
-use super::{loop_state, multiqueue as q, socket_host, stream};
+use super::{
+    loop_state,
+    multiqueue::{Queue, put_or_run},
+    socket_host, stream,
+};
 use crate::runtime_rs::uv::{error::UvError, fs, legacy};
 use core::{
     cell::{Cell, UnsafeCell},
@@ -20,7 +24,7 @@ pub(crate) struct NativeSocketWatcher {
     data: Cell<*mut c_void>,
     callback: Cell<Option<Connection>>,
     close_callback: Cell<Option<Close>>,
-    events: Cell<*mut q::Queue>,
+    events: Cell<Option<Queue>>,
 }
 
 const _: () = {
@@ -266,7 +270,7 @@ fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: &CStr) -> 
     raw.stream.set(uv);
     raw.callback.set(None);
     raw.close_callback.set(None);
-    raw.events.set(ptr::null_mut());
+    raw.events.set(None);
     raw.data.set(ptr::null_mut());
     0
 }
@@ -396,18 +400,15 @@ fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
         legacy::close_handle(raw.stream.get(), Some(legacy::socket_closed));
     }
 }
-unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding `SocketWatcher` and `argv[1]` status.
+/// # Safety
+/// `watcher` is null or a live `SocketWatcher`.
+unsafe fn connection_event(watcher: *mut c_void, status: i32) {
+    // SAFETY: As above; the callback was given to the watcher with its data.
     unsafe {
-        let Some(sw) = LiveSocketWatcher::from_raw(*argv) else {
-            return;
-        };
-        if let Some(cb) = sw.raw().callback.get() {
-            cb(
-                sw.as_ptr(),
-                *argv.add(1) as usize as i32,
-                sw.raw().data.get(),
-            );
+        if let Some(sw) = LiveSocketWatcher::from_raw(watcher)
+            && let Some(cb) = sw.raw().callback.get()
+        {
+            cb(watcher, status, sw.raw().data.get());
         }
     }
 }
@@ -417,21 +418,10 @@ pub(crate) unsafe fn handle_socket_connection(handle: *mut c_void, status: i32) 
         let Some(sw) = LiveSocketWatcher::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        let queue = sw.raw().events.get();
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = sw.as_ptr();
-        argv[1] = status as usize as *mut c_void;
-        if queue.is_null() {
-            event_native(argv.as_mut_ptr());
-        } else {
-            q::reovim_multiqueue_put_event(
-                queue,
-                q::Event {
-                    handler: Some(event_native),
-                    argv,
-                },
-            );
-        }
+        let watcher = sw.as_ptr();
+        put_or_run(sw.raw().events.get(), move || {
+            connection_event(watcher, status);
+        });
     }
 }
 pub(crate) unsafe fn handle_socket_closed(handle: *mut c_void) {

@@ -1467,11 +1467,10 @@ pub fn reovim_ui_init() {
     set_message_view(default_view());
     crate::compositor::reovim_ui_comp_init();
 }
-pub fn reovim_ui_refresh_event(_args: *mut *mut c_void) {
-    reovim_ui_refresh();
-}
 pub fn reovim_ui_schedule_refresh() {
-    retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback);
+    if let Some(events) = crate::event::loop_state::resize_events() {
+        events.put(reovim_ui_refresh);
+    }
 }
 fn ui_namespace_name(namespace: u32) -> Vec<u8> {
     crate::api::extmark::namespace_name(namespace as i32)
@@ -1492,11 +1491,6 @@ pub fn reovim_ui_attach_error(namespace: u32, name: &core::ffi::CStr, text: &cor
         ],
     );
 }
-/// Event-loop callback that runs [`reovim_ui_refresh`]; ignores `argv`.
-pub extern "C" fn reovim_ui_refresh_callback(_args: *mut *mut c_void) {
-    reovim_ui_refresh();
-}
-
 fn excessive_errors(namespace: u32) {
     crate::message::schedule_semsg_fmt(
         false,

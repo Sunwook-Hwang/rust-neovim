@@ -405,7 +405,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             }
             let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();
             super::ex_docmd_retired::proc_stop(process);
-            if super::ex_docmd_retired::proc_wait(process, -1, ptr::null_mut()) < 0 {
+            if super::ex_docmd_retired::proc_wait(process, -1, None) < 0 {
                 restart_error(3, FormatArg::from_ptr(ptr::null()));
             }
         }

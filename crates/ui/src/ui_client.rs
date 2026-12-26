@@ -422,11 +422,11 @@ fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
         attrs
     }
 }
-/// # Safety
-/// Pointers and host state satisfy the corresponding editor ABI contract.
-pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
+/// Connects to the server at `address`, a text with its NUL.
+fn connect_event(mut address: Vec<u8>) {
+    let address = address.as_mut_ptr();
+    // SAFETY: The text ends with a NUL and lives until the end of this function.
     unsafe {
-        let address = (*args).cast::<u8>();
         let mut err = c"".as_ptr().cast();
         let tcp = !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
             .is_null();
@@ -441,7 +441,6 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
                 Some(&crate::logging::cstr_lossy(err)),
                 0,
             );
-            reovim_base::allocation::ops::free(address.cast());
             reovim_base::editor_globals::set_ui_client_exit_status(1);
             retired::os_exit(1);
         }
@@ -449,7 +448,6 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
         attach(width, height, Some(&term), rgb);
         retired::reovim_ui_client_log(3, None, None, channel);
-        reovim_base::allocation::ops::free(address.cast());
     }
 }
 fn restart() {
@@ -604,8 +602,6 @@ pub extern "C" fn reovim_ui_client_event_error_exit(args: ApiArray) {
 pub fn reovim_ui_client_free_all_mem() {
     crate::tui::free_all_mem();
 }
-pub use self::connect_event as reovim_channel_connect_callback;
-
 #[cfg(test)]
 mod tests {
     use super::*;

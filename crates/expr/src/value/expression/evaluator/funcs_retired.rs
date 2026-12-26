@@ -166,7 +166,12 @@ pub mod native {
     use remaining_builtins::TagCursor;
     use search_builtins::Arguments;
 
-    pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
+    pub(crate) use crate::event::channel::{
+        reovim_channel_create_event_native, reovim_channel_decref_native,
+        reovim_channel_incref_native, reovim_channel_job_start_native,
+        reovim_channel_terminal_alloc_native,
+    };
+    pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
     pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
     pub(crate) use crate::storage::memline::native::ml_get_buf_len;
     pub(crate) use crate::storage::memline::native::ml_open;
@@ -184,28 +189,6 @@ pub mod native {
     pub(crate) use crate::value::context::{
         ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
     };
-    #[inline]
-    pub(crate) unsafe fn multiqueue_new(
-        on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        data: *mut c_void,
-    ) -> *mut c_void {
-        // SAFETY: `on_put` is ABI-compatible with `Queue` callback and `data` is valid for queue lifetime.
-        unsafe {
-            let f: unsafe extern "C" fn(*mut crate::event::multiqueue::Queue, *mut c_void) =
-                core::mem::transmute(on_put);
-            crate::event::multiqueue::entry_multiqueue_new(Some(f), data).cast()
-        }
-    }
-    pub(crate) use crate::event::channel::{
-        reovim_channel_create_event_native, reovim_channel_decref_native,
-        reovim_channel_incref_native, reovim_channel_job_start_native,
-        reovim_channel_terminal_alloc_native,
-    };
-    pub(crate) use crate::event::multiqueue::{
-        entry_multiqueue_process_events as multiqueue_process_events,
-        entry_multiqueue_replace_parent as multiqueue_replace_parent,
-    };
-    pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn searchit(
@@ -238,7 +221,6 @@ pub mod native {
             )
         }
     }
-    pub(crate) use crate::event::multiqueue::entry_multiqueue_empty as multiqueue_empty;
     pub(crate) use crate::spell::incoming::{
         reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
     };
@@ -272,11 +254,6 @@ pub mod native {
         // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.
         unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
     }
-    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
-    pub(crate) unsafe extern "C" fn loop_on_put(q: *mut c_void, data: *mut c_void) {
-        // SAFETY: `q` and `data` are valid `Queue` and loop-state pointers from multiqueue callback.
-        unsafe { crate::event::loop_state::entry_loop_on_put(q.cast(), data) }
-    }
     pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
     pub(crate) use crate::environment::home::home_replace_c as home_replace;
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
@@ -308,6 +285,7 @@ pub mod native {
         reovim_upcall_l6g_terminal_running as terminal_running,
     };
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_id as syn_get_id;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_stack_item as syn_get_stack_item;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;

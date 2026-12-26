@@ -2,7 +2,6 @@
 pub type Host = u8;
 
 pub const LOOP_EVENTS: usize = 1072;
-pub(crate) const LOOP_THREAD_EVENTS: usize = 1080;
 pub const LOOP_FAST_EVENTS: usize = 1088;
 pub const CHILDREN_WATCHER: usize = 1120;
 pub(crate) const CHILDREN_KILL_TIMER: usize = 1272;

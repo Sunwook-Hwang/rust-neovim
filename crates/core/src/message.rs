@@ -2565,7 +2565,7 @@ fn more_prompt(typed: i32) -> bool {
                 c
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(
-                    host::resize_events_ptr(),
+                    crate::event::loop_state::resize_events(),
                 )
             };
             let mut scroll;
@@ -2595,7 +2595,7 @@ fn more_prompt(typed: i32) -> bool {
                     reovim_base::editor_globals::set_lines_left(host::rows_val() - 1);
                 }
                 PagerAction::ProcessEvents => {
-                    retired::multiqueue_process_events(host::resize_events_ptr().cast());
+                    crate::event::loop_state::run_waiting(crate::event::loop_state::resize_events());
                     redraw = true;
                     scroll = 0;
                 }
@@ -5362,11 +5362,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_wait_return(value: bool) {
         reovim_base::editor_globals::set_need_wait_return(value);
-    }
-
-    #[inline]
-    pub(super) fn resize_events_ptr() -> *mut core::ffi::c_void {
-        read_global(resize_events())
     }
 
     #[inline]

@@ -2,7 +2,7 @@
 use super::{command::MAXPATHL, display, io};
 use crate::{
     event::{
-        libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
+        libuv_proc, libuv_proc_host, loop_state, multiqueue::Queue, proc as child, proc_host,
         rstream, runtime, stream_host, wstream,
     },
     message as msg,
@@ -133,7 +133,7 @@ fn wait(proc: &mut LibuvProcStorage, r: &Request<'_>) -> i32 {
             reovim_base::editor_globals::set_msg_no_more(true);
             reovim_base::editor_globals::set_lines_left(-1);
         }
-        let code = child::reovim_event_proc_proc_wait(proc_ptr, -1, ptr::null_mut());
+        let code = child::reovim_event_proc_proc_wait(proc_ptr, -1, None);
         if !reovim_base::editor_globals::got_int() && display::reovim_out_data_decide_throttle(0) {
             display::reovim_out_data_ring_flush();
         }
@@ -162,13 +162,10 @@ fn run(r: &Request<'_>, proc: &mut LibuvProcStorage) -> (i32, Vec<u8>) {
             proc_host::proc_hf::main_loop(),
             (&raw mut buf).cast(),
         );
-        let queue = *proc_host::proc_hf::main_loop()
-            .byte_add(runtime::LOOP_EVENTS)
-            .cast::<*mut q::Queue>();
-        let events = q::reovim_multiqueue_new_child(queue);
+        let events = loop_state::main_events().map(Queue::child);
         proc_ptr
             .byte_add(crate::event::proc_host::EVENTS)
-            .cast::<*mut q::Queue>()
+            .cast::<Option<Queue>>()
             .write(events);
         proc_ptr
             .byte_add(crate::event::proc_host::ARGV)
@@ -199,10 +196,12 @@ fn run(r: &Request<'_>, proc: &mut LibuvProcStorage) -> (i32, Vec<u8>) {
             -1
         } else {
             let code = wait(proc, r);
-            debug_assert!(q::reovim_multiqueue_empty(events));
+            debug_assert!(events.is_none_or(Queue::is_empty));
             code
         };
-        q::reovim_multiqueue_free(events);
+        if let Some(events) = events {
+            events.free();
+        }
         (code, buf)
     }
 }

@@ -6,8 +6,7 @@ use crate::{
     event::{
         libuv_proc::init_proc_object,
         libuv_proc_host,
-        loop_state::{read, reovim_event_loop_loop_schedule_fast, write},
-        multiqueue::Event,
+        loop_state::{read, schedule_fast, write},
         proc_host, rstream_host, runtime, stream_host,
     },
     os_win_conpty::{
@@ -71,23 +70,21 @@ pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, d
     }
 }
 unsafe extern "system" fn notify(p: Handle, _unused: u8) {
-    unsafe {
-        // The Windows wait callback runs on a different thread from the editor.
-        let mut event = Event {
-            handler: Some(reovim_pty_proc_finish),
-            argv: [ptr::null_mut(); 10],
-        };
-        event.argv[0] = p;
-        reovim_event_loop_loop_schedule_fast(
-            read(p, proc_host::LOOP),
-            event,
-            runtime::native_host(),
-        );
-    }
+    // The Windows wait callback runs on a different thread from the editor.
+    let ended = Ended(p);
+    // SAFETY: The process lives until its exit was reported.
+    schedule_fast(move || unsafe { reovim_pty_proc_finish(ended) });
 }
-unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
+/// A process that ended.
+struct Ended(Handle);
+// SAFETY: Only the thread of the editor looks at the process.
+unsafe impl Send for Ended {}
+/// # Safety
+/// The process is live, and this is the thread of the editor.
+unsafe fn reovim_pty_proc_finish(ended: Ended) {
+    // SAFETY: As above.
     unsafe {
-        let p = *argv;
+        let p = ended.0;
         let mut code = 0;
         GetExitCodeProcess(read(p, reovim_win_pty.process), &mut code);
         let signal: i32 = read(p, proc_host::EXIT_SIGNAL);

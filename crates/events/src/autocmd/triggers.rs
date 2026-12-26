@@ -1,10 +1,8 @@
 //! Terminal/UI/filetype triggers retain their independent reentrancy and saved-state rules.
 use super::{dispatch, field, retired};
-use crate::event::multiqueue::{self, Event};
 use crate::value::event::EventScope;
 use core::{
     ffi::{CStr, c_void},
-    ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 use reovim_base::autocmd_event::{AutoEvent, AutoText};
@@ -76,38 +74,22 @@ fn next_suspend_action(pending: &AtomicI32, suspend: bool) -> SuspendAction {
     }
 }
 
-pub fn reovim_autocmd_resume(_argv: *mut *mut c_void, _h: *const core::ffi::c_void) {
+fn resume() {
     dispatch::fire(AutoEvent::new(EVENTS[0], BufferNumber::NONE));
     retired::pending_vimresume.store(0, Ordering::Relaxed);
 }
-macro_rules! export {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Host and inputs follow the canonical Native state and callback lifetime contracts.
-        pub unsafe fn $name($($arg:$ty,)* _h: *const core::ffi::c_void) -> $ret {
-            // SAFETY: Caller obeys the Neovim `autocmd` trigger C ABI on the main thread.
-            unsafe { $body }
-        }
-    };
-}
-export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
+pub fn reovim_autocmd_suspend_resume(suspend: bool) {
     match next_suspend_action(&retired::pending_vimresume, suspend) {
         SuspendAction::RunSuspend => {
             dispatch::fire(AutoEvent::new(EVENTS[1], BufferNumber::NONE));
             retired::pending_vimresume.store(1, Ordering::Relaxed);
         }
         SuspendAction::EnqueueResume => {
-            multiqueue::reovim_multiqueue_put_event(
-                *crate::autocmd::commands::PARENT,
-                Event {
-                    handler: Some(super::retired::vimresume_event),
-                    argv: [ptr::null_mut(); 10],
-                },
-            );
+            crate::event::loop_state::queue(resume);
         }
         SuspendAction::Noop => {}
     }
-});
+}
 /// Triggers `UIEnter` or `UILeave` for the UI on a channel.
 pub fn reovim_autocmd_ui(chanid: u64, attached: bool) {
     if reovim_base::editor_globals::starting() == NO_SCREEN {
@@ -123,7 +105,7 @@ pub fn reovim_autocmd_ui(chanid: u64, attached: bool) {
     event.set_keys_readonly();
     dispatch::fire(AutoEvent::current(EVENTS[if attached { 2 } else { 3 }]));
 }
-export!(reovim_autocmd_focus,(gained:bool)->(),{
+pub fn reovim_autocmd_focus(gained: bool) {
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_focus_recursive)
     else {
         return;
@@ -134,16 +116,21 @@ export!(reovim_autocmd_focus,(gained:bool)->(),{
         super::retired::check_timestamps(1);
         retired::reovim_autocmd_focus_last_time.store(super::retired::os_now(), Ordering::Relaxed);
     }
-});
-export!(reovim_autocmd_filetype,(buffer:*mut c_void,force:bool)->bool,{
+}
+/// # Safety
+/// `buffer` is a live buffer.
+pub unsafe fn reovim_autocmd_filetype(buffer: *mut c_void, force: bool) -> bool {
     if retired::reovim_autocmd_filetype_recursive.load(Ordering::Relaxed) > 0 && !force {
         return false;
     }
     let saved = reovim_base::editor_globals::secure();
     reovim_base::editor_globals::set_secure(0);
     let guard = DepthGuard::enter(&retired::reovim_autocmd_filetype_recursive);
-    *field::<bool>(buffer, crate::autocmd::engine::BUFFER[1]) = true;
-    let target = LiveBuffer::from_raw(buffer);
+    // SAFETY: As above.
+    let target = unsafe {
+        *field::<bool>(buffer, crate::autocmd::engine::BUFFER[1]) = true;
+        LiveBuffer::from_raw(buffer)
+    };
     let filetype = target
         .and_then(|b| b.read_cstr(buf::FILETYPE))
         .map(CStr::to_owned);
@@ -155,7 +142,7 @@ export!(reovim_autocmd_filetype,(buffer:*mut c_void,force:bool)->bool,{
     drop(guard);
     reovim_base::editor_globals::set_secure(saved);
     ret
-});
+}
 
 // Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

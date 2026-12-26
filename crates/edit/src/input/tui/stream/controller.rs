@@ -1,7 +1,7 @@
 //! Own the terminal read stream, libtermkey decoder, and its escape timeout.
 use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
 use super::*;
-use crate::event::{loop_state, multiqueue::Event, rstream as rs, rstream_host, runtime};
+use crate::event::{loop_state, rstream as rs, rstream_host, runtime};
 use crate::runtime_rs::uv::legacy;
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
@@ -72,10 +72,6 @@ pub unsafe extern "C" fn tinput_stop(input: Input) {
         legacy::stop_timer(input.byte_add(h.timer));
         legacy::stop_timer(input.byte_add(h.bg_timer));
     }
-}
-
-unsafe extern "C" fn done_event(_: *mut Input) {
-    os_exit(1)
 }
 
 fn arm_timeout(input: InputRef, ms: u64) {
@@ -193,13 +189,7 @@ unsafe extern "C" fn read_cb(
         let consumed = reovim_tinput_raw(input_ref, false, data);
         reovim_tinput_flush(input_ref);
         if eof {
-            loop_state::reovim_event_loop_loop_schedule_fast(
-                crate::startup::globals_retired::main_loop.get().cast(),
-                Event {
-                    handler: Some(done_event),
-                    argv: [ptr::null_mut(); 10],
-                },
-            );
+            loop_state::schedule_fast(|| os_exit(1));
         } else if consumed < count {
             let h = tinput_layout();
             let ms = if read::<bool>(input, h.timeout) {

@@ -119,7 +119,7 @@ pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, on_print, redir_fd, resize_events,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, on_print, redir_fd,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -148,8 +148,6 @@ fn delay_log_suffix(testing: bool) -> &'static str {
         ""
     }
 }
-
-pub(super) use crate::event::multiqueue::entry_multiqueue_process_events as multiqueue_process_events;
 
 pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
@@ -377,10 +375,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn pager_entered() -> &'static AtomicBool {
         &super::MESSAGE_MORE_ENTERED
-    }
-    #[inline(always)]
-    pub(crate) fn resize_events() -> *const *mut c_void {
-        super::resize_events.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn command_mode() -> i32 {

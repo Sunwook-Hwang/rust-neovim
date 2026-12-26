@@ -45,22 +45,16 @@ pub(super) enum MainWork {
     SyncFlush(i32),
 }
 
-thread_local! {
-    /// One entry for each [`run_main_work`] event in the main queue, in the same order.
-    static MAIN_WORK: RefCell<VecDeque<MainWork>> = const { RefCell::new(VecDeque::new()) };
-}
-
+/// Does `work` from the main queue.
 pub(super) fn post(work: MainWork) {
-    MAIN_WORK.with_borrow_mut(|queue| queue.push_back(work));
-    refresh::put_event(refresh::EventQueue::Main, run_main_work);
+    crate::event::loop_state::queue(move || run_main_work(work));
 }
 
-extern "C" fn run_main_work(_argv: *mut *mut c_void) {
-    match MAIN_WORK.with_borrow_mut(VecDeque::pop_front) {
-        Some(MainWork::Request(request)) => emit_termrequest(request),
-        Some(MainWork::SetClipboard(mask, text)) => set_clipboard(mask, &text),
-        Some(MainWork::SyncFlush(buf_handle)) => refresh::flush_sync(buf_handle),
-        None => {}
+fn run_main_work(work: MainWork) {
+    match work {
+        MainWork::Request(request) => emit_termrequest(request),
+        MainWork::SetClipboard(mask, text) => set_clipboard(mask, &text),
+        MainWork::SyncFlush(buf_handle) => refresh::flush_sync(buf_handle),
     }
 }
 

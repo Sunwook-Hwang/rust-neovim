@@ -23,7 +23,6 @@ pub(super) use crate::upcalls_l6_grid::{
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server;
 
 const LOGLVL_ERR: i32 = 4;
-pub(super) const LOOP_EVENTS_OFFSET: usize = 1072;
 #[cfg(target_os = "macos")]
 const F_DUPFD_CLOEXEC: i32 = 67;
 #[cfg(target_os = "linux")]

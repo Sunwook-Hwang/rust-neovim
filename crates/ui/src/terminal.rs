@@ -13,11 +13,7 @@ pub(crate) use refresh::{
 mod requests;
 pub(crate) mod retired;
 use crate::cursor::shape_retired::shape_table;
-use crate::{
-    decoration::ApiString,
-    event::multiqueue::{Event, Queue, reovim_multiqueue_put_event},
-    ui::vim_beep,
-};
+use crate::{decoration::ApiString, ui::vim_beep};
 use core::{ffi::c_void, ptr, slice};
 pub(crate) use reovim_base::vterm;
 use std::borrow::Cow;

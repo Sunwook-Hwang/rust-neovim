@@ -1,5 +1,5 @@
 //! Startup and shutdown ordering for the editor's main event loop.
-use super::{channel, loop_state, multiqueue, proc, runtime, server, stream};
+use super::{channel, loop_state, proc, runtime, server, stream};
 use crate::{
     autocmd::commands as autocmd_commands,
     environment::reovim_env_init,
@@ -45,19 +45,11 @@ fn used_stdin() -> bool {
 
 pub fn reovim_event_init() {
     let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();
-    let resize_events: *mut *mut c_void =
-        crate::startup::globals_retired::resize_events.get().cast();
     // SAFETY: Called once during main-thread startup with valid static loop and queue globals.
     unsafe {
         let _host = runtime::native_host();
         loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut());
         reovim_env_init();
-        let events = main_loop
-            .cast::<u8>()
-            .add(runtime::LOOP_EVENTS)
-            .cast::<*mut c_void>()
-            .read();
-        *resize_events = multiqueue::reovim_multiqueue_new_child(events.cast()).cast();
         autocmd_commands::init();
         reovim_signal_init();
         channel::reovim_channel_channel_init();
@@ -81,18 +73,12 @@ pub fn reovim_event_teardown() -> bool {
     let main_loop: *mut c_void = crate::startup::globals_retired::main_loop.get().cast();
     // SAFETY: Called once during main-thread teardown with exclusive ownership of `main_loop`.
     unsafe {
-        let events = main_loop
-            .cast::<u8>()
-            .add(runtime::LOOP_EVENTS)
-            .cast::<*mut c_void>()
-            .read();
-        if events.is_null() {
+        let Some(events) = loop_state::main_events() else {
             crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
-            multiqueue::drain_item_freelist();
             return true;
-        }
+        };
         let _host = runtime::native_host();
-        multiqueue::reovim_multiqueue_process_events(events.cast());
+        events.run();
         loop_state::reovim_event_loop_loop_poll_events(main_loop, 0);
         crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
         server::teardown_native();
@@ -103,9 +89,7 @@ pub fn reovim_event_teardown() -> bool {
         timer_teardown();
         reovim_signal_teardown();
         reovim_terminal_teardown();
-        let closed = loop_state::reovim_event_loop_loop_close(main_loop, true);
-        multiqueue::drain_item_freelist();
-        closed
+        loop_state::reovim_event_loop_loop_close(main_loop, true)
     }
 }
 

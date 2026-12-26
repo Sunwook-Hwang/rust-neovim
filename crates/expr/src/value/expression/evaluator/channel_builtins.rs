@@ -1,6 +1,10 @@
 //! Channel builtin argument control uses Rust value serialization and job lookup.
 use self::channel_builtins_funcs_retired::on_print;
 use super::*;
+use crate::event::{
+    loop_state::{main_events, root_of_loop, run_waiting},
+    multiqueue::Queue,
+};
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
 
 const UNIX: bool = cfg!(unix);
@@ -376,6 +380,15 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     ValueMut::from_value(ret).set_number(id as i64);
 }
 
+/// Runs the events of a channel; the ones that come next wait in `parent`.
+fn move_events(events: Option<Queue>, parent: Option<Queue>) {
+    let (Some(events), Some(parent)) = (events, parent) else {
+        return;
+    };
+    events.run();
+    events.set_parent(parent);
+}
+
 pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
     if !init_num_ret(result, safe_tv::is_secure()) {
         return;
@@ -396,13 +409,13 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
             .collect()
     });
     let mut jobs: Vec<*mut u8> = Vec::with_capacity(job_ids.len());
-    let queue = channel_builtins_funcs_retired::jobwait_queue();
+    let queue = root_of_loop();
     let mut remaining = args
         .get(1)
         .and_then(|v| TypvalRef::from_ref(v).as_number())
         .filter(|&ms| ms >= 0)
         .map_or(-1, |ms| ms as i32);
-    // SAFETY: `list_arg` is a live `LIST`, `queue` is a live `MultiQueue`, and all channel/UI calls run on the main thread.
+    // SAFETY: `list_arg` is a live `LIST`, and all channel/UI calls run on the main thread.
     let statuses = unsafe {
         for job_id in job_ids {
             let channel = job_id.map_or(ptr::null_mut(), |id| {
@@ -419,16 +432,15 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::proc_wait(
                     chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
                     -1,
-                    ptr::null_mut(),
+                    None,
                 );
                 jobs.push(ptr::null_mut());
             } else {
                 jobs.push(channel);
                 funcs_retired::native::reovim_channel_incref_native(channel.cast());
                 if *chan_field::<i32>(channel, CHAN_PROC_STATUS_OFFSET) < 0 {
-                    let events = (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast();
-                    funcs_retired::native::multiqueue_process_events(events);
-                    funcs_retired::native::multiqueue_replace_parent(events, queue.cast());
+                    let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
+                    move_events(events, Some(queue));
                 }
             }
         }
@@ -452,7 +464,7 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 if funcs_retired::native::proc_wait(
                     chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
                     remaining,
-                    queue.cast(),
+                    Some(queue),
                 ) < 0
                 {
                     break;
@@ -473,12 +485,8 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
             if channel.is_null() {
                 statuses.push(-3);
             } else {
-                let events = (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast();
-                funcs_retired::native::multiqueue_process_events(events);
-                funcs_retired::native::multiqueue_replace_parent(
-                    events,
-                    (*channel_builtins_funcs_retired::main_events()).cast(),
-                );
+                let events = *chan_field::<Option<Queue>>(channel, CHAN_EVENTS_OFFSET);
+                move_events(events, main_events());
                 statuses.push(i64::from(*chan_field::<i32>(
                     channel,
                     CHAN_PROC_STATUS_OFFSET,
@@ -486,7 +494,7 @@ pub fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 funcs_retired::native::reovim_channel_decref_native(channel.cast());
             }
         }
-        funcs_retired::native::multiqueue_free(queue.cast());
+        queue.free();
         if busy {
             funcs_retired::native::ui_busy_stop();
         }

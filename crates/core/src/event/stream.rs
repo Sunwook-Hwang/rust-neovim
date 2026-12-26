@@ -1,6 +1,6 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
-    multiqueue as q,
+    multiqueue::Queue,
     stream_host::{self, Host},
 };
 use crate::runtime_rs::uv::legacy;
@@ -29,7 +29,7 @@ pub(crate) struct NativeStream {
     pub(crate) close_cb_data: Cell<*mut c_void>,
     pub(crate) internal_data: Cell<*mut c_void>,
     pub(crate) pending_reqs: Cell<usize>,
-    pub(crate) events: Cell<*mut q::Queue>,
+    pub(crate) events: Cell<Option<Queue>>,
     pub(crate) write_cb: Cell<Option<WriteCallback>>,
     pub(crate) curmem: Cell<usize>,
     pub(crate) maxmem: Cell<usize>,
@@ -73,7 +73,7 @@ impl NativeStream {
             close_cb_data: Cell::new(ptr::null_mut()),
             internal_data: Cell::new(ptr::null_mut()),
             pending_reqs: Cell::new(0),
-            events: Cell::new(ptr::null_mut()),
+            events: Cell::new(None),
             write_cb: Cell::new(None),
             curmem: Cell::new(0),
             maxmem: Cell::new(0),
@@ -177,7 +177,7 @@ pub(crate) fn init_live(loop_: *mut c_void, st: LiveStream<'_>, fd: i32, uvstrea
     raw.close_cb.set(None);
     raw.internal_close_cb.set(None);
     raw.closed.set(false);
-    raw.events.set(ptr::null_mut());
+    raw.events.set(None);
 }
 pub(crate) fn may_close_live(st: LiveStream<'_>) {
     let raw = st.raw();

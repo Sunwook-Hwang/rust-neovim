@@ -1,5 +1,9 @@
 //! Timer and signal callbacks preserve queue versus immediate dispatch.
-use super::{loop_state::LiveEventLoop, multiqueue as q, runtime};
+use super::{
+    loop_state::LiveEventLoop,
+    multiqueue::{Queue, put_or_run},
+    runtime,
+};
 use crate::runtime_rs::uv::legacy;
 use core::{
     cell::{Cell, UnsafeCell},
@@ -18,7 +22,7 @@ struct WatcherCommon<Cb: Copy> {
     data: Cell<*mut c_void>,
     cb: Cell<Option<Cb>>,
     close_cb: Cell<Option<TimeCallback>>,
-    events: Cell<*mut q::Queue>,
+    events: Cell<Option<Queue>>,
 }
 
 #[repr(C)]
@@ -47,7 +51,7 @@ trait WatcherKind: Sized {
     const STOP_UV: unsafe extern "C" fn(*mut c_void) -> i32;
     const CLOSE_TRAMPOLINE: unsafe extern "C" fn(*mut c_void);
     fn common(&self) -> &WatcherCommon<Self::Callback>;
-    fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields;
+    fn init_fields(events: Option<Queue>, data: *mut c_void) -> Self::Fields;
 }
 
 impl WatcherKind for TimeWatcher {
@@ -60,7 +64,7 @@ impl WatcherKind for TimeWatcher {
     fn common(&self) -> &WatcherCommon<TimeCallback> {
         &self.fields.common
     }
-    fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields {
+    fn init_fields(events: Option<Queue>, data: *mut c_void) -> Self::Fields {
         TimeFields {
             common: WatcherCommon {
                 data: Cell::new(data),
@@ -83,7 +87,7 @@ impl WatcherKind for SignalWatcher {
     fn common(&self) -> &WatcherCommon<SignalCallback> {
         &self.fields
     }
-    fn init_fields(events: *mut q::Queue, data: *mut c_void) -> Self::Fields {
+    fn init_fields(events: Option<Queue>, data: *mut c_void) -> Self::Fields {
         WatcherCommon {
             data: Cell::new(data),
             cb: Cell::new(None),
@@ -183,7 +187,7 @@ impl<'a, W: WatcherKind> LiveWatcher<'a, W> {
     }
 
     #[inline(always)]
-    fn events(self) -> *mut q::Queue {
+    fn events(self) -> Option<Queue> {
         self.raw().common().events.get()
     }
 }
@@ -192,34 +196,6 @@ impl<'a> LiveTimeWatcher<'a> {
     #[inline(always)]
     fn is_blockable(self) -> bool {
         self.raw().fields.blockable.get()
-    }
-}
-
-fn build_watcher_event(
-    handler: unsafe extern "C" fn(*mut *mut c_void),
-    watcher: *mut c_void,
-) -> q::Event {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[0] = watcher;
-    q::Event {
-        handler: Some(handler),
-        argv,
-    }
-}
-
-pub(crate) unsafe fn dispatch(
-    queue: *mut q::Queue,
-    handler: unsafe extern "C" fn(*mut *mut c_void),
-    watcher: *mut c_void,
-) {
-    let mut event = build_watcher_event(handler, watcher);
-    // SAFETY: Caller passes null or a valid `MultiQueue` and live `watcher` pointer.
-    unsafe {
-        if queue.is_null() {
-            handler(event.argv.as_mut_ptr());
-        } else {
-            q::reovim_multiqueue_put_event(queue, event);
-        }
     }
 }
 
@@ -262,18 +238,19 @@ fn watcher_close<W: WatcherKind>(w: LiveWatcher<'_, W>, callback: Option<TimeCal
     }
 }
 
-unsafe extern "C" fn time_callback_event_native<const CLOSE: bool>(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `TimeWatcher`.
+/// Runs the callback for the due time, or the one for the closed watcher.
+///
+/// # Safety
+/// `watcher` is a live `TimeWatcher`.
+unsafe fn time_event(watcher: *mut c_void, closed: bool) {
+    // SAFETY: As above; the callback was given to the watcher with its data.
     unsafe {
-        let Some(w) = LiveTimeWatcher::from_raw(*argv) else {
+        let Some(w) = LiveTimeWatcher::from_raw(watcher) else {
             return;
         };
-        let callback = if CLOSE { w.close_cb() } else { w.cb() };
+        let callback = if closed { w.close_cb() } else { w.cb() };
         if let Some(callback) = callback {
-            callback(w.as_ptr(), w.data());
+            callback(watcher, w.data());
         }
     }
 }
@@ -285,12 +262,11 @@ pub(crate) unsafe fn handle_time_watcher_tick(handle: *mut c_void) {
             return;
         };
         let events = w.events();
-        if should_skip_blockable_tick(w.is_blockable(), || {
-            events.is_null() || q::reovim_multiqueue_empty(events)
-        }) {
+        if should_skip_blockable_tick(w.is_blockable(), || events.is_none_or(Queue::is_empty)) {
             return;
         }
-        dispatch(events, time_callback_event_native::<false>, w.as_ptr());
+        let watcher = w.as_ptr();
+        put_or_run(events, move || time_event(watcher, false));
     }
 }
 
@@ -301,7 +277,8 @@ pub(crate) unsafe fn handle_time_watcher_closed(handle: *mut c_void) {
             return;
         };
         if w.close_cb().is_some() {
-            dispatch(w.events(), time_callback_event_native::<true>, w.as_ptr());
+            let watcher = w.as_ptr();
+            put_or_run(w.events(), move || time_event(watcher, true));
         }
     }
 }
@@ -314,13 +291,12 @@ fn signal_start(w: LiveSignalWatcher<'_>, callback: SignalCallback, number: i32)
     }
 }
 
-unsafe extern "C" fn signal_event_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: Dispatched from `MultiQueue` with `argv[0]` holding the live `SignalWatcher`.
+/// # Safety
+/// `watcher` is a live `SignalWatcher`.
+unsafe fn signal_event(watcher: *mut c_void) {
+    // SAFETY: As above; the callback was given to the watcher with its data.
     unsafe {
-        let Some(w) = LiveSignalWatcher::from_raw(*argv) else {
+        let Some(w) = LiveSignalWatcher::from_raw(watcher) else {
             return;
         };
         if let Some(callback) = w.cb() {
@@ -335,7 +311,8 @@ pub(crate) unsafe fn handle_signal_watcher_notification(handle: *mut c_void, _nu
         let Some(w) = LiveSignalWatcher::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        dispatch(w.events(), signal_event_native, w.as_ptr());
+        let watcher = w.as_ptr();
+        put_or_run(w.events(), move || signal_event(watcher));
     }
 }
 
@@ -400,10 +377,7 @@ pub use entry_time_watcher_stop as time_watcher_stop;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        SignalWatcher, TimeWatcher, WatcherKind, build_watcher_event, runtime,
-        should_skip_blockable_tick, time_callback_event_native,
-    };
+    use super::{SignalWatcher, TimeWatcher, WatcherKind, runtime, should_skip_blockable_tick};
     use core::{mem::size_of, ptr};
 
     #[test]
@@ -416,29 +390,20 @@ mod tests {
     }
 
     #[test]
-    fn build_watcher_event_places_watcher_in_argv0_and_zeroes_rest() {
-        let sentinel = ptr::without_provenance_mut(0x1234);
-        let event = build_watcher_event(time_callback_event_native::<false>, sentinel);
-        assert!(event.handler.is_some());
-        assert_eq!(event.argv[0], sentinel);
-        assert!(event.argv[1..].iter().all(|p| p.is_null()));
-    }
-
-    #[test]
     fn watcher_layouts_match_runtime_offsets() {
         assert_eq!(size_of::<TimeWatcher>(), 192);
         assert_eq!(size_of::<SignalWatcher>(), 184);
         assert_eq!(TimeWatcher::FIELDS_OFFSET, runtime::TIME_DATA);
         assert_eq!(SignalWatcher::FIELDS_OFFSET, runtime::SIGNAL_DATA);
         let data = ptr::without_provenance_mut(0x5678);
-        let time = TimeWatcher::init_fields(ptr::null_mut(), data);
+        let time = TimeWatcher::init_fields(None, data);
         assert_eq!(time.common.data.get(), data);
         assert!(
             time.common.cb.get().is_none()
                 && time.common.close_cb.get().is_none()
                 && !time.blockable.get()
         );
-        let sig = SignalWatcher::init_fields(ptr::null_mut(), data);
+        let sig = SignalWatcher::init_fields(None, data);
         assert_eq!(sig.data.get(), data);
         assert!(sig.cb.get().is_none() && sig.close_cb.get().is_none());
     }

@@ -42,8 +42,6 @@ const LOGLVL_ERR: i32 = 4;
 /// C signatures: each calls the same `message.rs` kernel with the same host, so callers reach
 /// the kernel directly instead of through an `extern` declaration of the exported symbol.
 pub(super) use crate::autocmd::retired::do_autocmd_uienter;
-use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
-use crate::startup::globals_retired::resize_events;
 
 // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
 use crate::compositor::retired::{
@@ -119,23 +117,6 @@ pub(super) fn reovim_ui_callback_log(name: &core::ffi::CStr, ns: &[u8], text: &c
         format_args!("Error in \"{name}\" UI event handler (ns={ns}):\n{text}"),
     );
 }
-pub(super) fn reovim_ui_enqueue_refresh(callback: extern "C" fn(*mut *mut c_void)) {
-    let handler: unsafe extern "C" fn(*mut *mut c_void) = callback;
-    // SAFETY: `resize_events` is the live main-thread event queue; `callback` ignores `argv`.
-    unsafe {
-        multiqueue_put_event(
-            *resize_events
-                .get()
-                .cast_const()
-                .cast::<*mut crate::event::multiqueue::Queue>(),
-            Event {
-                handler: Some(handler),
-                argv: [ptr::null_mut(); 10],
-            },
-        );
-    }
-}
-
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
 
 /// Distinct re-entrancy slots for the 25 non-reentrant `ui_call_*` event dispatchers,

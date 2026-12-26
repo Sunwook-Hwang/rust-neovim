@@ -67,8 +67,6 @@ use crate::startup::globals_retired::main_loop;
 
 use crate::api::helpers::dict_to_key;
 use crate::event::channel::{ID as CHANNEL_ID_OFFSET, retired::channel_job_start};
-use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
-use crate::event::runtime::LOOP_FAST_EVENTS;
 #[cfg(windows)]
 use crate::os_win_console::reovim_os_open_conin_fd as os_open_conin_fd;
 pub(super) use crate::startup::main_retired::os_exit;
@@ -243,25 +241,9 @@ pub(super) fn reovim_ui_client_replace_stdin(fd: i32) {
 }
 
 pub(super) fn reovim_ui_client_enqueue_connect(address: &[u8]) {
-    // SAFETY: `address` is a readable byte slice; `reovim_xmemdupz` allocates a fresh
-    // NUL-terminated copy transferred to `reovim_channel_connect_callback`, and `main_loop`
-    // is initialized on the main thread with its fast-event `Queue*` at `LOOP_FAST_EVENTS`.
-    unsafe {
-        let owned: *mut u8 =
-            crate::allocation::reovim_xmemdupz(address.as_ptr().cast(), address.len()).cast();
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = owned.cast();
-        let event = Event {
-            handler: Some(super::reovim_channel_connect_callback),
-            argv,
-        };
-        let fast_events = main_loop
-            .get()
-            .byte_add(LOOP_FAST_EVENTS)
-            .cast::<*mut c_void>()
-            .read();
-        multiqueue_put_event(fast_events.cast(), event);
-    }
+    let mut address = address.to_vec();
+    address.push(0);
+    crate::event::loop_state::queue_fast(move || super::connect_event(address));
 }
 
 pub(super) fn reovim_ui_client_log(kind: i32, text: Option<&str>, err: Option<&str>, channel: u64) {

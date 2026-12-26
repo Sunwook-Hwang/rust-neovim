@@ -1,13 +1,17 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
-use super::{multiqueue as q, runtime};
+use super::{
+    multiqueue::{Event, Queue},
+    runtime,
+};
 pub use crate::options::load as read;
 use crate::runtime_rs::uv::{legacy, os};
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::{Cell, RefCell, UnsafeCell},
     ffi::c_void,
     mem::{MaybeUninit, offset_of},
     ptr,
 };
+use std::collections::VecDeque;
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     // SAFETY: Caller guarantees `base` is valid and `offset` holds a writable `T`.
     unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
@@ -16,9 +20,10 @@ pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
 #[repr(C)]
 pub(crate) struct EventLoop {
     uv: UnsafeCell<[MaybeUninit<u8>; runtime::LOOP_EVENTS]>,
-    pub(crate) events: Cell<*mut q::Queue>,
-    pub(crate) thread_events: Cell<*mut q::Queue>,
-    pub(crate) fast_events: Cell<*mut q::Queue>,
+    pub(crate) events: Cell<Option<Queue>>,
+    // Neovim keeps the events of other threads here, see `SCHEDULED`.
+    _thread_events: usize,
+    pub(crate) fast_events: Cell<Option<Queue>>,
     // Neovim keeps the list of the child processes here, see `proc::CHILDREN`.
     _children: [usize; 3],
     children_watcher:
@@ -29,21 +34,20 @@ pub(crate) struct EventLoop {
     exit_delay_timer:
         UnsafeCell<[MaybeUninit<u8>; runtime::ASYNC_HANDLE - runtime::EXIT_DELAY_TIMER]>,
     async_handle: UnsafeCell<[MaybeUninit<u8>; runtime::MUTEX - runtime::ASYNC_HANDLE]>,
-    mutex: UnsafeCell<[MaybeUninit<u8>; runtime::RECURSIVE - runtime::MUTEX]>,
+    // The mutex of the events of other threads.
+    _mutex: [MaybeUninit<u8>; runtime::RECURSIVE - runtime::MUTEX],
     pub(crate) recursive: Cell<i32>,
     pub(crate) closing: Cell<bool>,
 }
 
 const _: () = {
     assert!(offset_of!(EventLoop, events) == runtime::LOOP_EVENTS);
-    assert!(offset_of!(EventLoop, thread_events) == runtime::LOOP_THREAD_EVENTS);
     assert!(offset_of!(EventLoop, fast_events) == runtime::LOOP_FAST_EVENTS);
     assert!(offset_of!(EventLoop, children_watcher) == runtime::CHILDREN_WATCHER);
     assert!(offset_of!(EventLoop, children_kill_timer) == runtime::CHILDREN_KILL_TIMER);
     assert!(offset_of!(EventLoop, poll_timer) == runtime::POLL_TIMER);
     assert!(offset_of!(EventLoop, exit_delay_timer) == runtime::EXIT_DELAY_TIMER);
     assert!(offset_of!(EventLoop, async_handle) == runtime::ASYNC_HANDLE);
-    assert!(offset_of!(EventLoop, mutex) == runtime::MUTEX);
     assert!(offset_of!(EventLoop, recursive) == runtime::RECURSIVE);
     assert!(offset_of!(EventLoop, closing) == runtime::CLOSING);
     assert!(core::mem::size_of::<EventLoop>() == 1928);
@@ -87,11 +91,6 @@ impl<'a> LiveEventLoop<'a> {
     }
 
     #[inline(always)]
-    fn mutex_ptr(self) -> *mut c_void {
-        self.raw().mutex.get().cast()
-    }
-
-    #[inline(always)]
     fn async_handle_ptr(self) -> *mut c_void {
         self.raw().async_handle.get().cast()
     }
@@ -117,35 +116,18 @@ impl<'a> LiveEventLoop<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn events(self) -> *mut q::Queue {
+    pub(crate) fn events(self) -> Option<Queue> {
         self.raw().events.get()
     }
 
     #[inline(always)]
-    pub(crate) fn thread_events(self) -> *mut q::Queue {
-        self.raw().thread_events.get()
-    }
-
-    #[inline(always)]
-    pub(crate) fn fast_events(self) -> *mut q::Queue {
+    pub(crate) fn fast_events(self) -> Option<Queue> {
         self.raw().fast_events.get()
-    }
-
-    pub(crate) fn has_no_events(self) -> bool {
-        // SAFETY: The queue lives as long as the loop.
-        unsafe { q::reovim_multiqueue_empty(self.events()) }
     }
 
     /// Runs the waiting events of the loop and tells whether there were any.
     pub(crate) fn run_events(self) -> bool {
-        if self.has_no_events() {
-            return false;
-        }
-        // SAFETY: The queue lives as long as the loop.
-        unsafe {
-            q::reovim_multiqueue_process_events(self.events());
-        }
-        true
+        run_waiting(self.events())
     }
 
     /// Looks after the stopped children in two seconds.
@@ -211,17 +193,59 @@ const fn close_timed_out(now_ns: u64, start_ns: u64) -> bool {
     now_ns.wrapping_sub(start_ns) / 1_000_000_000 >= 2
 }
 
+/// Runs the events of `queue` and tells whether there were any.
+#[inline]
+pub fn run_waiting(queue: Option<Queue>) -> bool {
+    queue.is_some_and(Queue::run)
+}
+
+/// The calls that other threads have for the main loop.
+struct Scheduled {
+    /// Whether the handle lives that wakes the loop.
+    open: bool,
+    calls: Vec<(Turn, Box<dyn FnOnce() + Send>)>,
+}
+/// When a call from another thread runs.
+enum Turn {
+    Fast,
+    /// With the events, behind those that the fast events before it put there.
+    Deferred,
+}
+
+static SCHEDULED: Mutex<Scheduled> = Mutex::new(Scheduled {
+    open: false,
+    calls: Vec::new(),
+});
+
+fn scheduled() -> MutexGuard<'static, Scheduled> {
+    SCHEDULED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn handle_loop_wakeup() {
-    let Some(lp) = main_loop() else {
+    let Some(fast) = main_loop().and_then(LiveEventLoop::fast_events) else {
         return;
     };
-    let mutex = lp.mutex_ptr();
-    // SAFETY: The loop is live, and its mutex guards `thread_events`.
-    unsafe {
-        os::mutex_lock(mutex);
-        q::reovim_multiqueue_move_events(lp.fast_events(), lp.thread_events());
-        os::mutex_unlock(mutex);
+    for (turn, call) in scheduled().calls.drain(..) {
+        match turn {
+            Turn::Fast => fast.put_event(call),
+            Turn::Deferred => {
+                DEFERRED.with_borrow_mut(|calls| calls.push_back(call));
+                fast.put(put_deferred);
+            }
+        }
     }
+}
+
+/// Puts the first call of [`DEFERRED`] behind the events.
+fn put_deferred() {
+    let call = DEFERRED.with_borrow_mut(VecDeque::pop_front);
+    if let (Some(call), Some(events)) = (call, main_events()) {
+        events.put_event(call);
+    }
+}
+thread_local! {
+    /// The calls for which a [`put_deferred`] waits in the fast events.
+    static DEFERRED: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
 }
 thread_local! {
     static POLL_TIMERS: core::cell::RefCell<std::collections::HashMap<usize, bool>> =
@@ -262,17 +286,16 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
     let raw = lp.raw();
     raw.recursive.set(0);
     raw.closing.set(false);
+    let events = Queue::root(Some(on_put));
+    raw.events.set(Some(events));
+    raw.fast_events.set(Some(events.child()));
+    RESIZE_EVENTS.set(Some(events.child()));
+    BEFORE_BLOCKING.set(Some(events.child()));
     // SAFETY: `lp` is live writable `Loop` storage being initialized on the main thread.
     unsafe {
         let uv = legacy::raw_loop(lp.as_ptr());
         legacy::init_loop(uv);
         legacy::set_loop_owner(uv, lp.as_ptr());
-        let events = q::reovim_multiqueue_new(Some(entry_loop_on_put), lp.as_ptr());
-        raw.events.set(events);
-        raw.fast_events.set(q::reovim_multiqueue_new_child(events));
-        raw.thread_events
-            .set(q::reovim_multiqueue_new(None, ptr::null_mut()));
-        os::mutex_init(lp.mutex_ptr());
         legacy::init_wakeup(uv, lp.async_handle_ptr(), legacy::loop_wakeup);
         legacy::init_signal(uv, lp.children_watcher_ptr());
         for timer in [
@@ -283,11 +306,13 @@ fn init_live(lp: LiveEventLoop<'_>, _data: *mut c_void) {
             legacy::init_timer(uv, timer);
         }
     }
+    scheduled().open = true;
     mark_poll_timer(lp.poll_timer_ptr().addr(), false);
     crate::runtime_rs::uv::attach_if_main(lp.as_ptr());
 }
 use core::sync::atomic::{AtomicUsize, Ordering};
 use reovim_base::own_work;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(target_os = "macos")]
 use std::{fs::File, mem::ManuallyDrop, os::fd::FromRawFd as _};
 
@@ -387,12 +412,7 @@ fn poll_uv(lp: LiveEventLoop<'_>, ms: i64, may_know: bool) -> Polled {
 
 fn poll_and_run(lp: LiveEventLoop<'_>, ms: i64, may_know: bool) -> Polled {
     let polled = poll_uv(lp, ms, may_know);
-    // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
-    let had_events = unsafe {
-        let had_events = !q::reovim_multiqueue_empty(lp.fast_events());
-        q::reovim_multiqueue_process_events(lp.fast_events());
-        had_events
-    };
+    let had_events = run_waiting(lp.fast_events());
     match polled {
         Polled::NothingDue(_) if had_events => Polled::Turned { expired: false },
         polled => polled,
@@ -410,7 +430,36 @@ pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
 pub(crate) fn main_loop() -> Option<LiveEventLoop<'static>> {
     // SAFETY: The main loop is a static, so its storage is live and zeroed before `loop_init`.
     unsafe { LiveEventLoop::from_raw(crate::startup::globals_retired::main_loop.get().cast()) }
-        .filter(|lp| !lp.fast_events().is_null())
+        .filter(|lp| lp.fast_events().is_some())
+}
+
+thread_local! {
+    static RESIZE_EVENTS: Cell<Option<Queue>> = const { Cell::new(None) };
+    static BEFORE_BLOCKING: Cell<Option<Queue>> = const { Cell::new(None) };
+}
+
+/// The queue of the main loop; `None` before `loop_init` and after `loop_close`.
+#[inline]
+pub fn main_events() -> Option<Queue> {
+    main_loop().and_then(LiveEventLoop::events)
+}
+
+/// The queue that every poll of the main loop empties.
+#[inline]
+pub fn fast_events() -> Option<Queue> {
+    main_loop().and_then(LiveEventLoop::fast_events)
+}
+
+/// A child of [`main_events`] for a new size of the screen, which the more-prompt handles too.
+#[inline]
+pub fn resize_events() -> Option<Queue> {
+    RESIZE_EVENTS.get()
+}
+
+/// A child of [`main_events`] that is emptied before the editor blocks for a key.
+#[inline]
+pub fn before_blocking() -> Option<Queue> {
+    BEFORE_BLOCKING.get()
 }
 
 /// Runs what waits in the events of the main loop. Without events it polls the loop for up to `ms` milliseconds
@@ -425,14 +474,9 @@ pub fn run_or_poll(ms: i64) {
 
 /// As [`run_or_poll`], with only the fast events of the main loop.
 pub fn run_fast_or_poll(ms: i64) {
-    if let Some(lp) = main_loop() {
-        // SAFETY: The queue lives as long as the loop.
-        unsafe {
-            if !q::reovim_multiqueue_empty(lp.fast_events()) {
-                q::reovim_multiqueue_process_events(lp.fast_events());
-                return;
-            }
-        }
+    if let Some(lp) = main_loop()
+        && !run_waiting(lp.fast_events())
+    {
         poll_live(lp, ms);
     }
 }
@@ -444,7 +488,7 @@ pub fn main_loop_is_closing() -> bool {
 
 /// How many events other threads scheduled that the main loop did not take over yet.
 pub fn scheduled_events() -> usize {
-    main_loop().map_or(0, size_live)
+    scheduled().calls.len()
 }
 
 /// Drops the scheduled and the fast events of the main loop.
@@ -490,75 +534,52 @@ pub fn poll_due() -> Option<NothingDue> {
     }
 }
 
-fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
+/// Wakes the main loop, which then runs `call`. Any thread may do this.
+pub fn schedule_fast(call: impl FnOnce() + Send + 'static) {
+    schedule(Turn::Fast, Box::new(call));
+}
+
+fn schedule(turn: Turn, call: Box<dyn FnOnce() + Send>) {
     own_work::done();
-    let mutex = lp.mutex_ptr();
-    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
-    unsafe {
-        os::mutex_lock(mutex);
-        q::reovim_multiqueue_put_event(lp.thread_events(), event);
-        legacy::wake_loop(lp.async_handle_ptr());
-        os::mutex_unlock(mutex);
-    }
-}
-
-/// Runs the call of an [`event_once`].
-///
-/// # Safety
-/// `argv[0]` is the call that `event_once::<F>` boxed, and it did not run yet.
-unsafe extern "C" fn run_once<F: FnOnce()>(argv: *mut *mut c_void) {
-    // SAFETY: As above.
-    let call = unsafe { Box::from_raw((*argv).cast::<F>()) };
-    call();
-}
-
-/// An event that runs `call` and owns it: of all its copies only one may go into a queue.
-fn event_once<F: FnOnce() + 'static>(call: F) -> q::Event {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[0] = Box::into_raw(Box::new(call)).cast();
-    q::Event {
-        handler: Some(run_once::<F>),
-        argv,
+    let mut scheduled = scheduled();
+    if scheduled.open
+        && let Some(lp) = main_loop()
+    {
+        scheduled.calls.push((turn, call));
+        // SAFETY: The handle lives while `open` is set, which the lock keeps.
+        unsafe { legacy::wake_loop(lp.async_handle_ptr()) };
     }
 }
 
 /// Runs `call` from the events of the main loop.
 pub fn queue(call: impl FnOnce() + 'static) {
-    if let Some(lp) = main_loop() {
-        // SAFETY: The queue of the loop is live, and the event is put once.
-        unsafe { q::reovim_multiqueue_put_event(lp.events(), event_once(call)) };
+    if let Some(events) = main_events() {
+        events.put(call);
     }
 }
 
 /// Runs `call` from the fast events of the main loop.
 pub fn queue_fast(call: impl FnOnce() + 'static) {
-    if let Some(lp) = main_loop() {
-        // SAFETY: The queue of the loop is live, and the event is put once.
-        unsafe { q::reovim_multiqueue_put_event(lp.fast_events(), event_once(call)) };
+    if let Some(events) = fast_events() {
+        events.put(call);
     }
 }
 
 /// Wakes the main loop, which then puts `call` behind its events. Any thread may do this.
 pub fn defer(call: impl FnOnce() + Send + 'static) {
-    if let Some(lp) = main_loop() {
-        schedule_fast_live(lp, event_once(move || queue(call)));
-    }
+    schedule(Turn::Deferred, Box::new(call));
 }
 
-fn schedule_deferred_live(lp: LiveEventLoop<'_>, event: q::Event) {
-    schedule_fast_live(
-        lp,
-        event_once(move || {
-            if let Some(lp) = main_loop() {
-                // SAFETY: The queue of the loop is live; the caller vouches for the event, which is put once.
-                unsafe { q::reovim_multiqueue_put_event(lp.events(), event) };
-            }
-        }),
-    );
+/// A queue that takes the place of [`main_events`] for a while: an event in one of its children ends a poll as well.
+pub fn root_of_loop() -> Queue {
+    Queue::root(Some(on_put))
 }
 
-fn on_put_live(lp: LiveEventLoop<'_>) {
-    if lp.recursive() != 0 {
+/// Ends the running poll, because an event waits.
+fn on_put() {
+    if let Some(lp) = main_loop()
+        && lp.recursive() != 0
+    {
         // SAFETY: `lp` is a live initialized `Loop` currently inside `uv_run`.
         unsafe { legacy::stop_loop(legacy::raw_loop(lp.as_ptr())) };
     }
@@ -567,10 +588,15 @@ fn on_put_live(lp: LiveEventLoop<'_>) {
 fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
     let mut result = true;
     lp.raw().closing.set(true);
+    let never_run = {
+        let mut scheduled = scheduled();
+        scheduled.open = false;
+        core::mem::take(&mut scheduled.calls)
+    };
+    drop(never_run);
     crate::runtime_rs::uv::close_if_main(lp.as_ptr());
     // SAFETY: Caller owns teardown of a live initialized `Loop` on its owner thread.
     unsafe {
-        os::mutex_destroy(lp.mutex_ptr());
         for handle in [lp.children_watcher_ptr(), lp.children_kill_timer_ptr()] {
             legacy::close_handle(handle, None);
         }
@@ -597,39 +623,25 @@ fn close_live(lp: LiveEventLoop<'_>, wait: bool) -> bool {
                 didstop = true;
             }
         }
-        for queue in [lp.fast_events(), lp.thread_events(), lp.events()] {
-            q::reovim_multiqueue_free(queue);
-        }
     }
-    // From here on there is no main loop, see `main_loop`.
     let raw = lp.raw();
-    for queue in [&raw.fast_events, &raw.thread_events, &raw.events] {
-        queue.set(ptr::null_mut());
-    }
+    // From here on there is no main loop, see `main_loop`.
+    let fast = raw.fast_events.take();
+    let events = raw.events.take();
+    let queues = [fast, RESIZE_EVENTS.take(), BEFORE_BLOCKING.take(), events];
+    queues.into_iter().flatten().for_each(Queue::free);
+    drop(DEFERRED.take());
     result
 }
 
 fn purge_live(lp: LiveEventLoop<'_>) {
-    let mutex = lp.mutex_ptr();
-    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards queue purges.
-    unsafe {
-        os::mutex_lock(mutex);
-        for queue in [lp.thread_events(), lp.fast_events()] {
-            q::reovim_multiqueue_purge_events(queue);
-        }
-        os::mutex_unlock(mutex);
+    // What a call owns goes without the lock.
+    let never_run = core::mem::take(&mut scheduled().calls);
+    drop(never_run);
+    if let Some(fast) = lp.fast_events() {
+        fast.purge();
     }
-}
-
-fn size_live(lp: LiveEventLoop<'_>) -> usize {
-    let mutex = lp.mutex_ptr();
-    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
-    unsafe {
-        os::mutex_lock(mutex);
-        let result = q::reovim_multiqueue_size(lp.thread_events());
-        os::mutex_unlock(mutex);
-        result
-    }
+    drop(DEFERRED.take());
 }
 
 macro_rules! export {
@@ -653,14 +665,6 @@ macro_rules! export {
             $kernel(lp $(, $arg)*)
         });
     };
-    (on_put $c_name:literal, $entry:ident, $kernel:ident) => {
-        export!(@emit $c_name, $entry, (_queue: *mut q::Queue, data: *mut c_void) -> (), {
-            // SAFETY: `data` is the live `Loop` registered as the multiqueue's `on_put` owner.
-            if let Some(lp) = unsafe { LiveEventLoop::from_raw(data) } {
-                $kernel(lp);
-            }
-        });
-    };
     (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C event loop entry point contract.
@@ -670,12 +674,8 @@ macro_rules! export {
 }
 export!(void "loop_init", entry_loop_init, reovim_event_loop_loop_init, init_live, (data: *mut c_void));
 export!(entry "loop_poll_events", entry_loop_poll_events, reovim_event_loop_loop_poll_events, poll_live, (ms: i64) -> bool, false);
-export!(void "loop_schedule_fast", entry_loop_schedule_fast, reovim_event_loop_loop_schedule_fast, schedule_fast_live, (event: q::Event));
-export!(void "loop_schedule_deferred", entry_loop_schedule_deferred, schedule_deferred_live, (event: q::Event));
-export!(on_put "loop_on_put", entry_loop_on_put, on_put_live);
+
 export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close_live, (wait: bool) -> bool, true);
-export!(void "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge_live, ());
-export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size_live, () -> usize, 0);
 
 #[cfg(test)]
 mod tests {
@@ -697,15 +697,10 @@ mod tests {
         assert_eq!(core::mem::size_of::<EventLoop>(), 1928);
         assert_eq!(offset_of!(EventLoop, events), runtime::LOOP_EVENTS);
         assert_eq!(
-            offset_of!(EventLoop, thread_events),
-            runtime::LOOP_THREAD_EVENTS
-        );
-        assert_eq!(
             offset_of!(EventLoop, fast_events),
             runtime::LOOP_FAST_EVENTS
         );
         assert_eq!(offset_of!(EventLoop, poll_timer), runtime::POLL_TIMER);
-        assert_eq!(offset_of!(EventLoop, mutex), runtime::MUTEX);
         assert_eq!(offset_of!(EventLoop, recursive), runtime::RECURSIVE);
         assert_eq!(offset_of!(EventLoop, closing), runtime::CLOSING);
 

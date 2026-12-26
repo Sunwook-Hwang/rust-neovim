@@ -22,9 +22,6 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
     [NativeCallback(reovim_input_native_translation as *const ())];
 
 /// `get_keystroke()` of the retired file.
-///
-/// # Safety
-/// `events` is null or a live `MultiQueue`; native global state is live.
 pub use super::reovim_get_keystroke as get_keystroke;
 
 /// `prompt_for_input()` of the retired file.

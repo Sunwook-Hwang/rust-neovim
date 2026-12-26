@@ -112,8 +112,6 @@ pub(super) use reovim_expr::value::expression::evaluator::vars::{
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 pub(crate) const NUM_EVENTS: usize = 145;
-// offsetof(Loop, events)
-pub(crate) const LOOP_EVENTS: usize = 1072;
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
@@ -518,15 +516,6 @@ pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {
     }
 }
 
-/// `static void deferred_event(void **argv)`.
-pub(super) unsafe extern "C" fn deferred_event(argv: *mut *mut c_void) {
-    context::reovim_autocmd_deferred(argv)
-}
-/// `static void vimresume_event(void **argv)`.
-pub(super) unsafe extern "C" fn vimresume_event(argv: *mut *mut c_void) {
-    triggers::reovim_autocmd_resume(argv, NO_HOST)
-}
-
 // The host tables of the retired file, field for field in the order of the C initializers.
 
 /// Host argument of the retained entry points whose host table became empty.
@@ -581,6 +570,16 @@ entry_fn!(
 entry_fn!(
     safe expand_get_event_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8,
     groups::reovim_autocmd_expand_event(idx)
+);
+entry_fn!(safe autocmd_init() -> (), commands::reovim_autocmd_queue_init());
+entry_fn!(safe autocmd_free_all_mem() -> (), commands::reovim_autocmd_queue_free());
+entry_fn!(
+    safe may_trigger_vim_suspend_resume(suspend: bool) -> (),
+    triggers::reovim_autocmd_suspend_resume(suspend)
+);
+entry_fn!(
+    safe do_autocmd_focusgained(gained: bool) -> (),
+    triggers::reovim_autocmd_focus(gained)
 );
 entry_fn!(
     safe block_autocmds() -> (),
@@ -709,8 +708,6 @@ entry_fn!(
 );
 
 entries! {
-    autocmd_init() -> () = commands::reovim_autocmd_queue_init[NO_HOST];
-    autocmd_free_all_mem() -> () = commands::reovim_autocmd_queue_free[NO_HOST];
     event_name2nr(start: *const u8, end: *mut *mut u8) -> i32 = super::reovim_autocmd_event_parse[NO_HOST];
     event_name2nr_str(str: ApiString) -> i32 = super::reovim_autocmd_event_string[NO_HOST];
     event_ignored(event: i32, ei: *mut u8) -> bool = super::reovim_autocmd_event_ignored[NO_HOST];
@@ -723,9 +720,7 @@ entries! {
     aupat_get_buflocal_nr(pat: *const u8, patlen: i32) -> i32 = super::reovim_autocmd_local_number[NO_HOST];
     aupat_normalize_buflocal_pat(dest: *mut u8, pat: *const u8, patlen: i32, buflocal_nr: i32) -> () =
         super::reovim_autocmd_normalize[NO_HOST];
-    may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
-    do_autocmd_focusgained(gained: bool) -> () = triggers::reovim_autocmd_focus[NO_HOST];
-    do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[NO_HOST];
+    do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool = triggers::reovim_autocmd_filetype[];
 }
 
 /// `void do_termresponse_autocmd(const String sequence)`: `reovim_autocmd_unblock` calls it

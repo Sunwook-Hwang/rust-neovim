@@ -114,8 +114,8 @@ pub fn reovim_ask_yesno(question: &core::ffi::CStr) -> i32 {
         answer
     }
 }
-/// `get_keystroke()`: the next key of the user, without mappings; `events` is null or a live queue.
-pub extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
+/// `get_keystroke()`: the next key of the user, without mappings, or that of an event in `events`.
+pub extern "C" fn reovim_get_keystroke(events: Option<crate::event::multiqueue::Queue>) -> i32 {
     let saved = reovim_base::editor_globals::mapped_ctrl_c();
     reovim_base::editor_globals::set_mod_mask(0);
     reovim_base::editor_globals::set_mapped_ctrl_c(0);

@@ -1,7 +1,6 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
 use super::{dispatch, engine, execution, field, groups};
 use crate::{
-    event::multiqueue::{self, Event},
     script::api_object::{ApiError, ApiObject},
     value::{
         Dict, TypedPayload, Value,
@@ -421,21 +420,16 @@ fn defer(
             });
             (*ev).data = copied;
         }
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = ev.cast();
-        multiqueue::reovim_multiqueue_put_event(
-            *crate::autocmd::commands::DEFERRED,
-            Event {
-                handler: Some(super::retired::deferred_event),
-                argv,
-            },
-        );
+        if let Some(events) = crate::autocmd::commands::deferred_events() {
+            events.put(move || deferred(ev));
+        }
     }
 }
-fn deferred(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `defer` with `argv[0]` owning a `Deferred` allocation.
+/// # Safety
+/// `ev` was made by `defer` and did not run yet.
+unsafe fn deferred(ev: *mut Deferred) {
+    // SAFETY: As above.
     unsafe {
-        let ev = (*argv).cast::<Deferred>();
         let mut error = ApiError {
             kind: 0,
             message: ptr::null_mut(),
@@ -502,9 +496,6 @@ pub fn reovim_autocmd_defer(
     data: *mut ApiObject,
 ) {
     defer(event, fname, io, group, buf, eap, data);
-}
-pub fn reovim_autocmd_deferred(argv: *mut *mut c_void) {
-    deferred(argv);
 }
 crate::foundations::layout!(
     reovim_autocmd_saved_context_layout,

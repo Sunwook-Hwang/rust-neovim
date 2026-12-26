@@ -5,6 +5,7 @@ use crate::value::abi_types::OperatorArguments;
 use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
+use crate::event::multiqueue::Queue;
 type V = *mut c_void;
 type U = *const u8;
 type P = Option<&'static [u8]>;
@@ -72,7 +73,7 @@ c!(reovim_upcall_l5i_h_len, () -> N);
 c!(reovim_upcall_l5i_h_newest, (N) -> N);
 c!(reovim_upcall_l5i_h_init, ());
 c!(reovim_upcall_l5i_h_char2type, (N) -> N);
-c!(reovim_upcall_l5i_os_input_ready, (V) -> B);
+c!(reovim_upcall_l5i_os_input_ready, (Option<Queue>) -> B);
 c!(reovim_upcall_l5i_os_veryfast_breakcheck, ());
 c!(reovim_upcall_l5i_os_isatty, (N) -> B);
 c!(reovim_upcall_l5i_os_char_avail, () -> B);
@@ -107,7 +108,7 @@ c!(reovim_upcall_l5i_dig_get, (B) -> N);
 c!(reovim_upcall_l5i_dig_keymap_ga_clear, (V));
 c!(reovim_upcall_l5i_prompt_for_input, (*mut u8, N, B, *mut B) -> N);
 c!(reovim_upcall_l5i_prompt_ask_yesno, rust (&core::ffi::CStr) -> N);
-c!(reovim_upcall_l5i_prompt_get_keystroke, (V) -> N);
+c!(reovim_upcall_l5i_prompt_get_keystroke, (Option<Queue>) -> N);
 c!(reovim_upcall_l5i_map_set_context, rust (&reovim_base::expand::Expand, &core::ffi::CStr, &core::ffi::CStr, B, B, B, N) -> ());
 c!(
     reovim_upcall_l5i_map_makemap,

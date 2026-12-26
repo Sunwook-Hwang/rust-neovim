@@ -1,6 +1,7 @@
 //! Read buffer production, consumption and close lifetime stay in Rust.
 use super::{
-    multiqueue as q, rstream_host,
+    multiqueue::put_or_run,
+    rstream_host,
     stream::{self, LiveHandle, LiveStream, NativeStream},
     stream_host,
 };
@@ -305,23 +306,11 @@ fn invoke(rs: LiveRStream<'_>, eof: bool) {
         .pending_reqs
         .set(raw.stream.pending_reqs.get().wrapping_add(1));
     raw.pending_read.set(true);
-    let queue = raw.stream.events.get();
-    let mut argv = [ptr::null_mut(); 10];
-    argv[0] = rs.as_ptr();
-    // SAFETY: `rs` is an initialized read `Stream` on the event loop thread; `queue` is null or valid.
-    unsafe {
-        if queue.is_null() {
-            event_native(argv.as_mut_ptr());
-        } else {
-            q::reovim_multiqueue_put_event(
-                queue,
-                q::Event {
-                    handler: Some(event_native),
-                    argv,
-                },
-            );
-        }
-    }
+    let stream = rs.as_ptr();
+    // SAFETY: `pending_reqs` keeps the stream until the event ran.
+    put_or_run(raw.stream.events.get(), move || unsafe {
+        read_event(stream)
+    });
 }
 /// # Safety
 /// Invoked by libuv read completion with `uv->data` pointing to the `Stream`.
@@ -416,12 +405,13 @@ fn consume_live(mut rs: LiveRStream<'_>, consumed: usize) {
         start_inner_live(rs);
     }
 }
-unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
-    if argv.is_null() {
-        return;
-    }
-    // SAFETY: `argv[0]` holds the live `Stream` pointer queued by `invoke`.
-    let Some(rs) = (unsafe { LiveRStream::from_raw(*argv) }) else {
+/// Gives what was read to the owner of the stream.
+///
+/// # Safety
+/// `stream` is a live `RStream`.
+unsafe fn read_event(stream: *mut c_void) {
+    // SAFETY: As above.
+    let Some(rs) = (unsafe { LiveRStream::from_raw(stream) }) else {
         return;
     };
     let raw = rs.raw();

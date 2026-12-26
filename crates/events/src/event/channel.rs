@@ -4,9 +4,9 @@
 pub mod retired;
 use super::{
     libuv_proc,
-    loop_state::{read, write},
-    multiqueue as q, proc, proc_host, rpc_channel as rpc, rstream, server, socket, stream,
-    stream_host, wstream,
+    loop_state::{self, read, write},
+    multiqueue::Queue,
+    proc, proc_host, rpc_channel as rpc, rstream, server, socket, stream, stream_host, wstream,
 };
 use crate::script::api_object::{
     ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
@@ -93,7 +93,7 @@ struct PayloadBytes([u8; 1720]);
 pub(super) struct ChannelRepr {
     pub(super) id: u64,
     refs: usize,
-    pub(super) events: *mut q::Queue,
+    pub(super) events: Option<Queue>,
     pub(super) kind: i32,
     _pad_kind: i32,
     payload: PayloadBytes,
@@ -274,7 +274,7 @@ fn empty_reader() -> Reader {
 }
 
 impl ChannelRepr {
-    fn new(id: u64, kind: i32, events: *mut q::Queue) -> Self {
+    fn new(id: u64, kind: i32, events: Option<Queue>) -> Self {
         Self {
             id,
             refs: 1,
@@ -513,7 +513,7 @@ impl<'a> LiveChannel<'a> {
 }
 
 pub mod channel_hf {
-    use super::{super::multiqueue as q, retired};
+    use super::retired;
     use crate::startup::globals_retired;
     use core::ffi::c_void;
     #[inline(always)]
@@ -535,13 +535,6 @@ pub mod channel_hf {
     #[inline(always)]
     pub(crate) fn loop_() -> *mut c_void {
         globals_retired::main_loop.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn events() -> *mut *mut q::Queue {
-        globals_retired::main_loop
-            .get()
-            .wrapping_byte_add(retired::LOOP_EVENTS_OFFSET)
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn err_invchan() -> *const u8 {
@@ -678,41 +671,17 @@ fn snapshot() -> Vec<Channel> {
 fn sorted_ids() -> Vec<u64> {
     CHANNELS.with_borrow(|m| m.keys().copied().collect())
 }
-pub(super) enum QueueTarget {
-    Raw(*mut q::Queue),
-    MainLoop,
-    Fast,
-    BeforeBlocking,
-}
-pub(super) fn enqueue(
-    target: QueueTarget,
-    callback: unsafe extern "C" fn(*mut *mut c_void),
-    ch: Channel,
-    arg: *mut c_void,
-) {
-    let mut ev = q::Event {
-        handler: Some(callback),
-        argv: [ptr::null_mut(); 10],
-    };
-    ev.argv[0] = ch;
-    ev.argv[1] = arg;
-    // SAFETY: `target` resolves to a live `MultiQueue` and `callback` expects `(ch, arg)` in `argv[0..2]`.
-    unsafe {
-        let events = match target {
-            QueueTarget::Raw(q) => q,
-            QueueTarget::MainLoop => *channel_hf::events(),
-            QueueTarget::Fast => *rpc::retired::fast_events(),
-            QueueTarget::BeforeBlocking => *rpc::retired::before_blocking(),
-        };
-        q::reovim_multiqueue_put_event(events, ev);
+/// Puts a call behind the events of a channel.
+pub(super) fn enqueue(events: Option<Queue>, call: impl FnOnce() + 'static) {
+    if let Some(events) = events {
+        events.put(call);
     }
 }
 pub(crate) fn alloc(kind: i32) -> Channel {
     let (id, next) = alloc_channel_id(kind, channel_hf::next_id());
     channel_hf::set_next_id(next);
     assert!(id <= i64::MAX as u64);
-    // SAFETY: Main thread; creates a child multiqueue from `main_loop.events`.
-    let events = unsafe { q::reovim_multiqueue_new_child(*channel_hf::events()) };
+    let events = loop_state::main_events().map(Queue::child);
     let rc = Rc::new(UnsafeCell::new(ChannelRepr::new(id, kind, events)));
     put(id, Rc::clone(&rc));
     // Retain one strong ref for the raw `Channel` refcount lifecycle until `destroy`.
@@ -733,7 +702,7 @@ pub(crate) fn decref(ch: Channel) {
             refs
         };
         if refs == 0 {
-            enqueue(QueueTarget::MainLoop, free_event, ch, ptr::null_mut());
+            loop_state::queue(move || free_event(ch));
         }
     }
 }
@@ -782,16 +751,17 @@ fn destroy(ch: Channel) {
         reader_free(data_reader);
         reader_free(err_reader);
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut *exit_cb);
-        q::reovim_multiqueue_free(events);
+        if let Some(events) = events {
+            events.free();
+        }
         drop(ch_rc);
     }
 }
-unsafe extern "C" fn free_event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `decref`/`destroy_early` with `argv[0]` pointing to the `Channel`.
-    let (ch, id) = unsafe {
-        let ch = *argv;
-        (ch, (*ch.cast::<ChannelRepr>()).id)
-    };
+/// # Safety
+/// `ch` is a live channel without references.
+unsafe fn free_event(ch: Channel) {
+    // SAFETY: As above.
+    let id = unsafe { (*ch.cast::<ChannelRepr>()).id };
     remove(id);
     destroy(ch);
 }
@@ -812,12 +782,9 @@ fn destroy_early(live: LiveChannel<'_>) {
         id
     });
     remove(id);
-    enqueue(
-        QueueTarget::MainLoop,
-        free_event,
-        live.as_ptr(),
-        ptr::null_mut(),
-    );
+    let ch = live.as_ptr();
+    // SAFETY: The last reference is gone.
+    loop_state::queue(move || unsafe { free_event(ch) });
 }
 pub(crate) fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
     let ch = find(id);
@@ -931,7 +898,6 @@ pub(crate) fn teardown() {
 }
 pub(crate) fn init() {
     alloc(StreamKind::Stderr as i32);
-    rpc::init();
 }
 pub(crate) fn create_event(ch: Channel, _source: *const u8) {
     info_changed(ch, true);
@@ -1087,16 +1053,18 @@ fn schedule(ch: &mut ChannelRepr) {
             let ch_ptr = ch.raw_ptr();
             ch.refs = ch.refs.wrapping_add(1);
             ch.scheduled = true;
-            enqueue(QueueTarget::Raw(events), event, ch_ptr, ptr::null_mut());
+            // SAFETY: The event has a reference of its own.
+            enqueue(events, move || unsafe { event(ch_ptr) });
         } else {
             ch.scheduled = true;
         }
     }
 }
-unsafe extern "C" fn event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `schedule` with `argv[0]` pointing to a refcounted `Channel`.
+/// # Safety
+/// `ch` is a live channel, and one of its references goes to this event.
+unsafe fn event(ch: Channel) {
+    // SAFETY: As above.
     unsafe {
-        let ch = *argv;
         let status = {
             let ch_ref = &mut *ch.cast::<ChannelRepr>();
             ch_ref.busy = true;
@@ -1115,7 +1083,7 @@ unsafe extern "C" fn event(argv: *mut *mut c_void) {
             if ch_ref.scheduled {
                 let events = ch_ref.events;
                 ch_ref.refs = ch_ref.refs.wrapping_add(1);
-                enqueue(QueueTarget::Raw(events), event, ch, ptr::null_mut());
+                enqueue(events, move || event(ch));
             }
         }
         decref(ch);
@@ -1313,10 +1281,11 @@ unsafe extern "C" fn term_resume(ch: Channel) {
         retired::pty_proc_resume(process);
     }
 }
-unsafe extern "C" fn term_delayed(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `term_close` with `argv[0]` pointing to a refcounted PTY `Channel`.
+/// # Safety
+/// `ch` is a live channel with a terminal, whose reference goes to this event.
+unsafe fn term_delayed(ch: Channel) {
+    // SAFETY: As above.
     unsafe {
-        let ch = *argv;
         let (proc_in, proc_out, events, term_slot) = {
             let ch_ref = &mut *ch.cast::<ChannelRepr>();
             (
@@ -1329,7 +1298,7 @@ unsafe extern "C" fn term_delayed(argv: *mut *mut c_void) {
         if read::<usize>(proc_in, stream_host::PENDING_REQS) != 0
             || read::<usize>(proc_out, stream_host::PENDING_REQS) != 0
         {
-            enqueue(QueueTarget::Raw(events), term_delayed, ch, ptr::null_mut());
+            enqueue(events, move || term_delayed(ch));
             return;
         }
         if let Some(term) = term_slot {
@@ -1346,26 +1315,22 @@ unsafe extern "C" fn term_close(ch: Channel) {
             (ch_ref.process_ptr(), ch_ref.events)
         };
         proc::reovim_event_proc_proc_stop(process);
-        enqueue(QueueTarget::Raw(events), term_delayed, ch, ptr::null_mut());
+        enqueue(events, move || term_delayed(ch));
     }
 }
 pub(crate) fn info_changed(ch: Channel, new: bool) {
     let event = if new { CHAN_OPEN } else { CHAN_INFO };
     if has_event(event) {
         incref(ch);
-        enqueue(
-            QueueTarget::MainLoop,
-            info_event,
-            ch,
-            event as isize as *mut c_void,
-        );
+        // SAFETY: The event has a reference of its own.
+        loop_state::queue(move || unsafe { info_event(ch, event) });
     }
 }
-unsafe extern "C" fn info_event(argv: *mut *mut c_void) {
-    // SAFETY: Queued by `info_changed` with `argv[0] = ch` and `argv[1] = event`.
+/// # Safety
+/// `ch` is a live channel, and one of its references goes to this event.
+unsafe fn info_event(ch: Channel, event: i32) {
+    // SAFETY: As above.
     unsafe {
-        let [ch, event_ptr] = *argv.cast::<[*mut c_void; 2]>();
-        let event = event_ptr as isize as i32;
         let mut v_event = EventScope::enter();
         let mut arena = arena();
         let info = info((*ch.cast::<ChannelRepr>()).id, &mut arena);
@@ -1953,17 +1918,17 @@ mod tests {
         let a = Rc::new(UnsafeCell::new(ChannelRepr::new(
             9001,
             StreamKind::Socket as i32,
-            ptr::null_mut(),
+            None,
         )));
         let b = Rc::new(UnsafeCell::new(ChannelRepr::new(
             9002,
             StreamKind::Socket as i32,
-            ptr::null_mut(),
+            None,
         )));
         let c = Rc::new(UnsafeCell::new(ChannelRepr::new(
             9003,
             StreamKind::Socket as i32,
-            ptr::null_mut(),
+            None,
         )));
         let pa = a.get().cast::<c_void>();
         let pb = b.get().cast::<c_void>();

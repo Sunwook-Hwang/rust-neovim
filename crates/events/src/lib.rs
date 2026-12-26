@@ -37,9 +37,9 @@ mod upcall_exports {
         };
     }
 
-    ac_export!(reovim_upcall_ev_ac_autocmd_init, ar::autocmd_init, ());
+    ac_export!(safe reovim_upcall_ev_ac_autocmd_init, ar::autocmd_init, ());
     ac_export!(
-        reovim_upcall_ev_ac_autocmd_free_all_mem,
+        safe reovim_upcall_ev_ac_autocmd_free_all_mem,
         ar::autocmd_free_all_mem,
         ()
     );
@@ -159,9 +159,9 @@ mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_delete_id(id: i64) -> bool {
         crate::autocmd::registry::reovim_autocmd_delete_id(id, core::ptr::null())
     }
-    ac_export!(reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, ar::may_trigger_vim_suspend_resume, (suspend: bool));
+    ac_export!(safe reovim_upcall_ev_ac_may_trigger_vim_suspend_resume, ar::may_trigger_vim_suspend_resume, (suspend: bool));
     ac_export!(safe reovim_upcall_ev_ac_do_autocmd_uienter, crate::autocmd::triggers::reovim_autocmd_ui, (chanid: u64, attached: bool));
-    ac_export!(reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));
+    ac_export!(safe reovim_upcall_ev_ac_do_autocmd_focusgained, ar::do_autocmd_focusgained, (gained: bool));
     ac_export!(reovim_upcall_ev_ac_do_filetype_autocmd, ar::do_filetype_autocmd, (buf: *mut c_void, force: bool) -> bool);
     ac_export!(reovim_upcall_ev_ac_do_termresponse_autocmd, ar::do_termresponse_autocmd, (sequence: ApiString));
 

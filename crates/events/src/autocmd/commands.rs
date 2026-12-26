@@ -3,12 +3,10 @@ use super::{
     consume_flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry,
     white,
 };
-use crate::event::multiqueue::{self, Queue};
+use crate::event::multiqueue::Queue;
 use crate::value::ex_command::ExCommand;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::cell::Cell;
+use core::{ffi::CStr, ptr};
 use reovim_base::expand::Expand;
 
 /// Formats an autocommand handler description (`"<handler> [<desc>]"` or `" [<desc>]"`)
@@ -445,29 +443,27 @@ pub(crate) fn set_context_in_autocmd(
         }
     }
 }
-macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-/// # Safety
-/// Host and mutable Native argument storage follow original command contracts.
-pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
-};}
-export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
-export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
+thread_local! {
+    static DEFERRED: Cell<Option<Queue>> = const { Cell::new(None) };
+}
+/// The child of the main queue for the events of `aucmd_defer`.
+pub(crate) fn deferred_events() -> Option<Queue> {
+    DEFERRED.get()
+}
+pub fn reovim_autocmd_queue_init() {
+    DEFERRED.set(crate::event::loop_state::main_events().map(Queue::child));
+}
+pub fn reovim_autocmd_queue_free() {
+    if let Some(queue) = DEFERRED.take() {
+        queue.free();
+    }
+}
 
 /// `{HLF_E, HLF_T, HLF_8}`
 pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 /// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`
 pub(crate) const CONTEXTS: [i32; 3] = [10, 2, 0];
 /// `&reovim_allocation_host`
-/// `&main_loop.events`
-pub(crate) const PARENT: *const *mut Queue = crate::startup::globals_retired::main_loop
-    .get()
-    .cast_const()
-    .wrapping_byte_add(crate::autocmd::retired::LOOP_EVENTS)
-    .cast();
-/// `&deferred_events`
-pub(crate) const DEFERRED: *mut *mut Queue = crate::startup::globals_retired::deferred_events
-    .get()
-    .cast();
 /// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
 #[cfg(windows)]
 pub(crate) const SHELLSLASH: *mut i32 = crate::autocmd::retired::p_ssl.get();

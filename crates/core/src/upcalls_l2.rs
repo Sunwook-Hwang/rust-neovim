@@ -13,7 +13,7 @@ use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- fileio ---
-    pub fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
+    pub safe fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
     pub fn reovim_upcall_l2_file_pat_to_reg_pat(
         pat: *const u8,
         pat_end: *const u8,
