@@ -3192,7 +3192,7 @@ export!(reovim_set_option_sctx, (index:i32, flags:i32, context:OptionContext) ->
 export!(reovim_didset_options_sctx, (flags:i32, indices:*mut i32) -> (), {
     let mut indices = indices;
     while *indices != -1 {
-        reovim_set_option_sctx(*indices,flags,*crate::options::host::current_context());
+        reovim_set_option_sctx(*indices,flags,reovim_base::editor_globals::CURRENT_SCRIPT.get());
         indices = indices.add(1);
     }
 });
@@ -3311,7 +3311,7 @@ export!(reovim_did_set_option, (index:i32, slot:OptionSlot, old:OptionValue, new
     }
     new = slot_value(index,slot);
     if script_id != crate::options::NO_SCRIPT_ID {
-        let context = if script_id == 0 { *crate::options::host::current_context() } else { OptionContext{id:script_id,sequence:0,line:0,channel:0} };
+        let context = if script_id == 0 { reovim_base::editor_globals::CURRENT_SCRIPT.get() } else { OptionContext{id:script_id,sequence:0,line:0,channel:0} };
         reovim_set_option_sctx(index,flags,context);
     }
     reovim_optval_free(old);
@@ -3423,7 +3423,7 @@ export!(reovim_set_option_direct, (index:i32, value:OptionValue, flags:i32, scri
 export!(reovim_set_option_default, (index:i32, flags:i32) -> (), {
     let both=flags&3==0;
     let value=reovim_get_option_default(index,flags);
-    reovim_set_option_direct(index,value,flags,(*crate::options::host::current_context()).id);
+    reovim_set_option_direct(index,value,flags,reovim_base::editor_globals::CURRENT_SCRIPT.id());
     if index==SCROLL_INDEX {
         crate::value::window::win_comp_scroll(crate::value::window::host::curwin_live_mut());
     }

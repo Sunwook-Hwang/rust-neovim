@@ -552,7 +552,6 @@ use crate::startup::globals_retired::cmdwin_buf;
 use crate::startup::globals_retired::cmdwin_old_curwin;
 use crate::startup::globals_retired::cmdwin_win;
 use crate::startup::globals_retired::curbuf;
-pub(crate) use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::curwin;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::firstbuf;

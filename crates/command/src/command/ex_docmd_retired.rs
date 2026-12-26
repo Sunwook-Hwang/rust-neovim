@@ -1218,11 +1218,6 @@ pub mod filename_native {
             reovim_base::editor_globals::ESCAPE_CHARS
         }
     }
-    pub(crate) fn context() -> *mut ScriptContext {
-        crate::startup::globals_retired::current_sctx
-            .get()
-            .cast::<ScriptContext>()
-    }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         super::grep_internal(cmdidx)
     }

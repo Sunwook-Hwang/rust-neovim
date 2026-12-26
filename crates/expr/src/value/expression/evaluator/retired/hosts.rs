@@ -33,7 +33,6 @@ pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_h
 pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 
 pub(crate) use crate::runtime::retired::exestack;
-pub(crate) use globals::current_sctx;
 
 #[inline]
 pub(crate) fn called_emsg() -> i32 {

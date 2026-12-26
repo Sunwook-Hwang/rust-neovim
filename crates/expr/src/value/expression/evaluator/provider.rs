@@ -192,10 +192,6 @@ fn provider_call(
 
     // SAFETY: Main-thread provider dispatch; `hosts::*` globals, `exestack`, `arg_ptr`, and `args` are live.
     unsafe {
-        let script = hosts::current_sctx
-            .get()
-            .cast_const()
-            .cast::<parser::ScriptContext>();
         let stack = &*hosts::exestack.get().cast_const().cast::<GArray>();
         let stack_len = usize::try_from(stack.len).unwrap_or(0);
         let stack_entries = if stack.data.is_null() || stack_len == 0 {
@@ -210,7 +206,7 @@ fn provider_call(
             info: ptr::null_mut(),
         });
         let saved = CALLER_SCOPE.replace(CallerScope {
-            script: *script,
+            script: reovim_base::editor_globals::CURRENT_SCRIPT.get(),
             entry: top_entry,
             filename: reovim_base::editor_globals::AUTOCMD_FNAME.get(),
             pattern: reovim_base::editor_globals::AUTOCMD_MATCH.get(),

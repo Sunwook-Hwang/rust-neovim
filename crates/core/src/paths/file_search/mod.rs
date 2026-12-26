@@ -171,11 +171,8 @@ static STATE_HOST: StateCfg = StateCfg {
     trace_list: None,
 };
 
-static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = cursor::CursorCfg {
+static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
     state: &raw const STATE_HOST,
-    script: crate::startup::globals_retired::current_sctx
-        .get()
-        .cast::<crate::value::abi_types::ScriptContext>(),
     file: fs_buffer_name,
     line: get_cursor_line_ptr_c,
     column: fs_column,

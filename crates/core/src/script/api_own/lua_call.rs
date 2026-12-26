@@ -44,11 +44,7 @@ impl RestoredScript {
 
 impl Drop for RestoredScript {
     fn drop(&mut self) {
-        let slot = &reovim_base::globals_retired::current_sctx;
-        slot.set_int(0, self.0.id);
-        slot.set_int(4, self.0.sequence);
-        slot.set_int(8, self.0.line);
-        slot.set_long(16, self.0.channel as i64);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(self.0);
     }
 }
 

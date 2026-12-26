@@ -449,7 +449,7 @@ fn group_create(channel: u64, name: String, o: &GroupOptions, e: &mut Error) -> 
         if clear {
             aucmd_del_for_event_and_group(-1, id);
         }
-        *crate::api::helpers::helpers_hf::script() = old;
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
         id as i64
     }
 }
@@ -591,7 +591,7 @@ fn create(
                     command_ptr,
                     &mut res.callback,
                 );
-                *crate::api::helpers::helpers_hf::script() = old;
+                reovim_base::editor_globals::CURRENT_SCRIPT.set(old);
                 r
             };
             if result == 0 {

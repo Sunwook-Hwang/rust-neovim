@@ -107,12 +107,6 @@ pub mod helpers_hf {
             .cast::<*mut *mut c_void>()
     }
     #[inline(always)]
-    pub fn script() -> *mut ScriptContext {
-        crate::startup::globals_retired::current_sctx
-            .get()
-            .cast::<ScriptContext>()
-    }
-    #[inline(always)]
     pub(crate) fn internal_vim() -> u64 {
         1 << 63
     }
@@ -1153,19 +1147,16 @@ pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> *const u8 {
         .cast()
 }
 pub(crate) fn sctx(id: u64) -> ScriptContext {
-    // SAFETY: Global `current_sctx` is live on the main thread.
-    unsafe {
-        let old = *helpers_hf::script();
-        let current_is_lua = id == helpers_hf::internal_lua() && script_is_lua(old.id);
-        *helpers_hf::script() = next_script_context(
-            old,
-            current_is_lua,
-            id,
-            helpers_hf::internal_vim(),
-            helpers_hf::internal_lua(),
-        );
-        old
-    }
+    let old = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+    let current_is_lua = id == helpers_hf::internal_lua() && script_is_lua(old.id);
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(next_script_context(
+        old,
+        current_is_lua,
+        id,
+        helpers_hf::internal_vim(),
+        helpers_hf::internal_lua(),
+    ));
+    old
 }
 unsafe fn set_formatted_error(err: &mut Error, kind: i32, fmt: *const u8, args: VaList<'_>) {
     // SAFETY: Caller supplies a valid C printf format string and matching variadic arguments.

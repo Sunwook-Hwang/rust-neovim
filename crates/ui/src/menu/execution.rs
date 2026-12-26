@@ -84,11 +84,7 @@ pub unsafe fn reovim_execute_menu(command: Option<&Exarg>, menu: *mut Menu, mut 
             } else if retired::get_real_state() & 2 != 0 {
                 index = 1;
             } else if (state & 16 != 0 || reovim_base::editor_globals::restart_edit() != 0)
-                && *crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    == 0
+                && reovim_base::editor_globals::CURRENT_SCRIPT.id() == 0
             {
                 index = 4;
             } else if let Some(command) = command.filter(|command| command.addr_count != 0) {
@@ -140,13 +136,7 @@ pub unsafe fn reovim_execute_menu(command: Option<&Exarg>, menu: *mut Menu, mut 
         }
         let bit = index as usize;
         if !(*menu).strings[bit].is_null() && (*menu).modes & (1 << bit) != 0 {
-            if command.is_none()
-                || *crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != 0
-            {
+            if command.is_none() || reovim_base::editor_globals::CURRENT_SCRIPT.id() != 0 {
                 reovim_base::editor_globals::add_ex_normal_busy(1);
                 let saved = retired::save_current_state();
                 retired::exec_normal_cmd(

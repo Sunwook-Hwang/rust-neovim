@@ -1091,12 +1091,6 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
             retired::OPT_FORMATEXPR,
             retired::OPT_LOCAL,
         ) != 0;
-        let mut save_sctx = [0u8; 64];
-        ptr::copy_nonoverlapping(
-            &raw mut (*retired::current_sctx()),
-            save_sctx.as_mut_ptr(),
-            retired::SCTX_SIZE,
-        );
 
         // Set v:lnum to the first line number and v:count to the number of lines.
         // Set v:char to the character to be inserted (can be NUL).
@@ -1104,10 +1098,11 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         retired::set_vim_var_nr(retired::VV_COUNT, count);
         retired::set_vim_var_char(c);
 
-        ptr::copy_nonoverlapping(
-            curbuf_live().field_ptr(BUF_SCRIPT_CTX_FORMATEXPR),
-            &raw mut (*retired::current_sctx()),
-            retired::SCTX_SIZE,
+        let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(
+            curbuf_live()
+                .field_ptr(BUF_SCRIPT_CTX_FORMATEXPR)
+                .cast::<crate::value::abi_types::ScriptContext>()
+                .read(),
         );
 
         // Evaluate the function.
@@ -1123,11 +1118,7 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         }
 
         retired::set_vim_var_string(retired::VV_CHAR, core::ptr::null(), -1);
-        ptr::copy_nonoverlapping(
-            save_sctx.as_ptr(),
-            &raw mut (*retired::current_sctx()),
-            retired::SCTX_SIZE,
-        );
+        drop(script);
 
         r
     }

@@ -82,10 +82,6 @@ pub(super) fn cmdwin_buf() -> *mut *mut c_void {
 pub(super) fn cmdmod() -> *mut i32 {
     crate::startup::globals_retired::cmdmod.get().cast()
 }
-#[inline]
-pub(super) fn current_sctx() -> *mut u8 {
-    crate::startup::globals_retired::current_sctx.get().cast()
-}
 /// `FORWARD` (vim_defs.h).
 pub(super) const FORWARD: i32 = 1;
 /// `INDENT_SET` (indent.h).
@@ -121,7 +117,6 @@ pub static reovim_textformat_native_constants: [i64; 11] = [
 ];
 
 // `win_T`, `buf_T` and `oparg_T` field offsets of the original initializer.
-pub(super) const SCTX_SIZE: usize = 24;
 pub(super) const W_CURSOR: usize = 136;
 pub(super) const B_P_FO: usize = 10424;
 pub(super) const B_P_FEX: usize = 10520;

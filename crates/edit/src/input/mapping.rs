@@ -195,11 +195,11 @@ impl MapArguments {
     fn take_action(&mut self, noremap: i32, source: Source) -> Rc<Action> {
         let script = match source {
             Source::Running => {
-                let mut script = host::current_script();
+                let mut script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
                 script.line = script
                     .line
                     .wrapping_add(host::reovim_debugger_native_source_line());
-                host::lua_script(&mut script);
+                crate::upcalls::reovim_lua_set_sctx(&mut script);
                 script
             }
             Source::Given { id, line } => ScriptContext {
@@ -452,22 +452,6 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx as set_script;
     pub(crate) use crate::value::expression::evaluator::debugger::retired::reovim_debugger_native_source_line;
 
-    pub(crate) fn current_script() -> ScriptContext {
-        let script = &crate::startup::globals_retired::current_sctx;
-        ScriptContext {
-            id: script.int(0),
-            sequence: script.int(4),
-            line: script.int(8),
-            channel: script.long(16) as u64,
-        }
-    }
-    pub(crate) fn restore_script(script: ScriptContext) {
-        let slot = &crate::startup::globals_retired::current_sctx;
-        slot.set_int(0, script.id);
-        slot.set_int(4, script.sequence);
-        slot.set_int(8, script.line);
-        slot.set_long(16, script.channel as i64);
-    }
     pub(crate) fn last_set(script: ScriptContext) {
         crate::value::expression::evaluator::message::reovim_message_last_set(
             (&raw const crate::value::expression::evaluator::retired::hosts::reovim_message_host)
@@ -509,9 +493,6 @@ pub(crate) mod host {
         );
     }
 
-    pub(crate) fn lua_script(script: &mut ScriptContext) {
-        crate::upcalls::reovim_lua_set_sctx(script)
-    }
     /// The text that the Lua function of an `<expr>` mapping returns; `None` for another value or an
     /// error, which it reports.
     pub(crate) fn call_lua(reference: i32) -> Option<CString> {
@@ -2365,7 +2346,7 @@ pub fn modify_keymap(
     }
     let saved = host::set_script(channel);
     let result = modify_keymap_from(buffer, unmap, mode, lhs, rhs, &mut args);
-    host::restore_script(saved);
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
     result
 }
 

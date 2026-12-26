@@ -6,7 +6,7 @@ use super::{
 use crate::{
     script::api_object::{ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
-    value::{Callback, Value, abi_types::ScriptContext},
+    value::{Callback, Value},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -498,20 +498,6 @@ fn script_callback(id: i32, table: crate::script::Object) -> bool {
     }
     native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches()
 }
-fn write_current_sctx(sctx: ScriptContext) {
-    const _: () = {
-        assert!(core::mem::offset_of!(ScriptContext, id) == 0);
-        assert!(core::mem::offset_of!(ScriptContext, sequence) == 4);
-        assert!(core::mem::offset_of!(ScriptContext, line) == 8);
-        assert!(core::mem::offset_of!(ScriptContext, channel) == 16);
-        assert!(core::mem::size_of::<ScriptContext>() == 24);
-    };
-    let slot = &reovim_base::globals_retired::current_sctx;
-    slot.set_int(0, sctx.id);
-    slot.set_int(4, sctx.sequence);
-    slot.set_int(8, sctx.line);
-    slot.set_long(16, sctx.channel as i64);
-}
 /// The commands of the handlers that match an event. Those that are callbacks run when they are read.
 pub(super) struct HandlerSource(ptr::NonNull<ActiveCommand>);
 impl HandlerSource {
@@ -554,7 +540,7 @@ fn getnext(apc: &mut ActiveCommand) -> Option<SourceLine> {
             super::retired::reovim_autocmd_execution_verbose(5, None);
         }
         super::retired::set_nested(ac.nested);
-        write_current_sctx(ac.script);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(ac.script);
         apc.script = ac.script;
         if let Some(command) = super::groups::opt_cstr(ac.command) {
             let cmd = SourceLine::copy_of(command.to_bytes());
@@ -681,9 +667,6 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&current_sctx`
-pub(crate) const SCRIPT: *mut ScriptContext =
-    crate::startup::globals_retired::current_sctx.get().cast();
 /// `offsetof(estack_T, es_name)`
 pub(crate) const STACK_NAME: usize = 8;
 /// `offsetof(estack_T, es_info)`

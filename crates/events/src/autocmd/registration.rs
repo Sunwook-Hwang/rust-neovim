@@ -413,7 +413,7 @@ fn register_bytes(
                 ac.command = ptr::null_mut();
                 ac.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&*cb);
             }
-            ac.script = *SCRIPT;
+            ac.script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             let stack = &*STACK;
             let item = stack.data.add((stack.len - 1) as usize * STACK_ITEM);
             ac.script.line += *field::<i32>(item.cast(), STACK_LINE);
@@ -669,11 +669,6 @@ pub(crate) const LAST_WINDOW: *mut *mut c_void =
         .cast();
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-/// `&current_sctx`
-pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired::current_sctx
-    .get()
-    .cast_const()
-    .cast();
 /// `&exestack`
 pub(crate) const STACK: *const GArray = crate::value::abi_types::exestack.get().cast_const();
 /// `sizeof(estack_T)`

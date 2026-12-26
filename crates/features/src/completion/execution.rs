@@ -115,22 +115,21 @@ pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
         let mut command = expand_replacement(bytes((*cmd).replacement), &state(record, &*cmd));
         command.push(0);
         let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
-        let context = globals_retired::current_sctx
-            .get()
-            .cast::<crate::value::abi_types::ScriptContext>();
-        let saved = ptr::read(context);
-        if restore {
-            (*context).id = (*cmd).context.id;
-        }
+        let script = restore.then(|| {
+            reovim_base::editor_globals::CURRENT_SCRIPT.enter(
+                crate::value::abi_types::ScriptContext {
+                    id: (*cmd).context.id,
+                    ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
+                },
+            )
+        });
         crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
             CStr::from_bytes_until_nul(&command).ok(),
             record.source.get(),
             retired::DOCMD_FLAGS,
         );
         // execute can redefine commands and invalidate cmd; do not dereference it again.
-        if restore {
-            ptr::write(context, saved);
-        }
+        drop(script);
         0
     }
 }

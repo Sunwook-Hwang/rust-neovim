@@ -817,12 +817,9 @@ pub extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
             || (check_link && g.set & 8 != 0))
 }
 fn update_script(context: &mut ScriptContext) {
-    // SAFETY: `host::script_context()` is initialized on the main editor thread and `context` is exclusively borrowed.
-    unsafe {
-        *context = *host::script_context();
-        context.line = context.line.wrapping_add(host::source_line());
-        crate::upcalls::reovim_lua_set_sctx(context);
-    }
+    *context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+    context.line = context.line.wrapping_add(host::source_line());
+    crate::upcalls::reovim_lua_set_sctx(context);
 }
 /// # Safety
 /// Index refers to a live native highlight group.
@@ -978,8 +975,7 @@ fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool) {
             return;
         }
         let old_sid = g.script_context.id;
-        // SAFETY: `host::script_context()` is initialized on the main editor thread.
-        let current_sid = unsafe { (*host::script_context()).id };
+        let current_sid = reovim_base::editor_globals::CURRENT_SCRIPT.id();
         if g.link != to_id || old_sid != current_sid || g.cleared {
             if !init {
                 g.set |= 8;
@@ -2153,7 +2149,7 @@ pub fn highlight_command(line: &CStr, force: bool, init: bool) {
                                 }
                             } else {
                                 let old_sid = g.script_context.id;
-                                let current_sid = (*host::script_context()).id;
+                                let current_sid = reovim_base::editor_globals::CURRENT_SCRIPT.id();
                                 if g.link != to_id || old_sid != current_sid || g.cleared {
                                     if !init {
                                         g.set |= 8;

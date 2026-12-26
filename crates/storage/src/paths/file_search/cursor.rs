@@ -17,15 +17,14 @@ const REL: i32 = 16;
 const UNESC: i32 = 32;
 
 #[repr(C)]
-pub struct CursorCfg<S: Copy> {
+pub struct CursorCfg {
     pub state: *const StateCfg,
-    pub script: *mut S,
     pub file: unsafe extern "C" fn() -> *mut u8,
     pub line: unsafe extern "C" fn() -> *mut u8,
     pub column: unsafe extern "C" fn() -> i32,
     pub selection: unsafe extern "C-unwind" fn(*mut c_void, *mut *mut u8, *mut usize) -> bool,
     pub expr: unsafe extern "C" fn() -> *mut u8,
-    pub expr_script: unsafe extern "C" fn() -> S,
+    pub expr_script: unsafe extern "C" fn() -> reovim_base::options_consts::OptionContext,
     pub insecure: unsafe extern "C" fn() -> bool,
     pub fname: unsafe extern "C-unwind" fn(*const u8, isize),
     pub eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
@@ -42,28 +41,27 @@ pub struct CursorCfg<S: Copy> {
     pub line_msg: unsafe extern "C" fn() -> *const u8,
 }
 
-fn reovim_file_search_include<S: Copy>(p: &[u8], h: &CursorCfg<S>) -> *mut u8 {
+fn reovim_file_search_include(p: &[u8], h: &CursorCfg) -> *mut u8 {
     // SAFETY: `p` is a valid byte slice and `h` holds live `CursorCfg` pointers and callbacks.
     unsafe {
-        let saved = *h.script;
         (h.fname)(p.as_ptr(), p.len() as isize);
-        *h.script = (h.expr_script)();
+        let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter((h.expr_script)());
         let expr = (h.expr)();
         let result = (h.eval)(expr, (h.insecure)(), true);
         (h.fname)(ptr::null(), 0);
-        *h.script = saved;
+        drop(script);
         result
     }
 }
 
-pub unsafe fn reovim_file_search_name<S: Copy>(
+pub unsafe fn reovim_file_search_name(
     mut p: *mut u8,
     mut size: usize,
     flags: i32,
     mut count: c_long,
     related: *mut u8,
     platform: u32,
-    h: &CursorCfg<S>,
+    h: &CursorCfg,
 ) -> *mut u8 {
     // SAFETY: Caller passes valid `p[..size]`, nullable NUL-terminated `related`, and live `CursorCfg`.
     unsafe {
@@ -125,7 +123,7 @@ pub unsafe fn reovim_file_search_name<S: Copy>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_file_search_in_line<S: Copy>(
+pub unsafe fn reovim_file_search_in_line(
     line: *mut u8,
     col: i32,
     flags: i32,
@@ -133,7 +131,7 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
     related: *mut u8,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorCfg<S>,
+    h: &CursorCfg,
 ) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
     unsafe {
@@ -243,12 +241,12 @@ fn parse_line_number_suffix(suffix: &[u8], localized: &[u8]) -> Option<i32> {
         .then(|| reovim_base::text::getdigits_i64_bytes(rest, 0).0 as i32)
 }
 
-pub unsafe fn reovim_file_search_at_cursor<S: Copy>(
+pub unsafe fn reovim_file_search_at_cursor(
     flags: i32,
     count: i32,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorCfg<S>,
+    h: &CursorCfg,
 ) -> *mut u8 {
     // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
     unsafe {
@@ -265,11 +263,11 @@ pub unsafe fn reovim_file_search_at_cursor<S: Copy>(
     }
 }
 
-pub unsafe fn reovim_file_search_grab<S: Copy>(
+pub unsafe fn reovim_file_search_grab(
     count: i32,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorCfg<S>,
+    h: &CursorCfg,
 ) -> *mut u8 {
     // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
     unsafe {
@@ -296,7 +294,7 @@ pub unsafe fn reovim_file_search_grab<S: Copy>(
 }
 
 // SAFETY: `CursorCfg` holds immutable static callbacks and global pointers.
-unsafe impl<S: Copy> Sync for CursorCfg<S> {}
+unsafe impl Sync for CursorCfg {}
 
 #[cfg(test)]
 mod tests {

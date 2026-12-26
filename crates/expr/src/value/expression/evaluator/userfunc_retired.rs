@@ -253,16 +253,8 @@ pub mod user_host {
         LAMBDA_NAME.with(core::cell::UnsafeCell::get).cast()
     }
     #[inline(always)]
-    pub fn script_context() -> *const parser::ScriptContext {
-        globals_retired::current_sctx.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn modified_error() -> *const u8 {
         c"E454: Function list was modified".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn script_id() -> *const i32 {
-        globals_retired::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {

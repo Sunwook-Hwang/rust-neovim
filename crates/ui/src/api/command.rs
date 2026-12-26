@@ -540,7 +540,7 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
                 native_reference,
                 force,
             );
-            *crate::api::helpers::helpers_hf::script() = saved;
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
             if status != 1 {
                 fail(e, 0, b"Failed to create user command");
             }
@@ -1511,7 +1511,7 @@ fn execute(
             }
             let context = helpers::sctx(id);
             dispatch::reovim_execute_cmd(&mut ExCommand::new(&mut ea), info.modifiers, false);
-            *crate::api::helpers::helpers_hf::script() = context;
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
             if opts.output {
                 *crate::message::host::capture().cast_mut() = old_capture;
                 reovim_base::editor_globals::set_msg_silent(old_silent);

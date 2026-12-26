@@ -101,16 +101,6 @@ pub(super) fn time_fd_active() -> bool {
 }
 
 #[inline]
-pub(super) fn current_sctx() -> ScriptContext {
-    read_global(&crate::startup::globals_retired::current_sctx)
-}
-
-#[inline]
-pub(super) fn set_current_sctx(ctx: ScriptContext) {
-    write_global(&crate::startup::globals_retired::current_sctx, ctx);
-}
-
-#[inline]
 pub(super) fn wildignore_is_empty() -> bool {
     reovim_base::option_values::WILDIGNORE.first_byte() == 0
 }

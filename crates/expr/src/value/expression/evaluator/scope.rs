@@ -172,7 +172,7 @@ fn split_name(name: &[u8]) -> Option<VarName<'_>> {
 
 /// The `s:` dictionary of the running script. Lua and anonymous scripts get theirs here.
 fn script_dict() -> Option<ScopeDict> {
-    let context = var_runtime_host::script_context();
+    let context = &reovim_base::editor_globals::CURRENT_SCRIPT;
     let without_dict = || matches!(context.get().id, SID_STR | SID_LUA);
     let id = context.get().id;
     if id <= 0 && !without_dict() || id > reovim_gc_script_count() {

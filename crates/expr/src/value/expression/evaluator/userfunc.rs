@@ -921,8 +921,10 @@ fn trim_trailing_ascii_ws(mut bytes: &[u8]) -> &[u8] {
 
 /// A function called `key` that no table has yet.
 fn new_function(key: &[u8]) -> Function {
-    // SAFETY: the script context lives on the main thread.
-    let mut function = Function::new(function_text(key), unsafe { *fn_host::script_context() });
+    let mut function = Function::new(
+        function_text(key),
+        reovim_base::editor_globals::CURRENT_SCRIPT.get(),
+    );
     function.expanded_name = expand_snr_name_suffix(key)
         .map(|suffix| function_text(&[b"<SNR>".as_slice(), suffix].concat()));
     function
@@ -2105,11 +2107,11 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     .is_some_and(|expanded| is_script_sid_bytes(expanded.to_bytes()))
                     || is_script_sid_bytes(text_at(*cursor).to_bytes());
                 if needs_sid {
-                    if *fn_host::script_id() <= 0 {
+                    if reovim_base::editor_globals::CURRENT_SCRIPT.id() <= 0 {
                         argument_error(FuncArgError::SidOutsideScript, None);
                         break 'translate;
                     }
-                    format_sid_prefix(Some(*fn_host::script_id() as u32))
+                    format_sid_prefix(Some(reovim_base::editor_globals::CURRENT_SCRIPT.id() as u32))
                 } else {
                     format_sid_prefix(None)
                 }
@@ -3228,7 +3230,7 @@ function!(get_scriptlocal_funcname,reovim_user_get_scriptlocal_funcname,(key:*mu
         if !key_bytes.starts_with(b"s:") && !key_bytes.starts_with(b"<SID>") {
             return ptr::null_mut();
         }
-        let id = *fn_host::script_id();
+        let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
         if id <= 0 || id > *fn_host::script_count() {
             argument_error(FuncArgError::SidOutsideScript, None);
             return ptr::null_mut();
@@ -3553,8 +3555,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
         let mut call_start=0;if profile_call{let mut profile=fp.profile.borrow_mut();profile.time_count+=1;call_start=retired::profile_start();profile.time_children=0;}
         let mut wait_start: u64 = 0;if profiling{retired::script_prof_save(&mut wait_start);}
         let _script = reovim_base::own_work::Script::runs();
-        let context = *fn_host::script_context();
-        *fn_host::script_context().cast_mut() = fp.script;
+        let context = reovim_base::editor_globals::CURRENT_SCRIPT.enter(fp.script);
         let saved_error = reovim_base::editor_globals::take_did_emsg();
         if failed_default && (fp.flags.get() & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){reovim_base::editor_globals::set_did_emsg(1);}
         else if lambda{if let Some(Some(line)) = fp.lines.first() {let expression=&line.as_c_str()[c"return ".count_bytes()..];reovim_base::editor_globals::add_ex_nesting_level(1);evaluate_prefix(expression,&mut *result);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
@@ -3579,7 +3580,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
             crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         retired::estack_pop();
-        *fn_host::script_context().cast_mut() = context;
+        drop(context);
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{reovim_base::editor_globals::adjust_sandbox(-1);}
         if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
@@ -3814,8 +3815,9 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 if let Some(old) = functions::find(name) {
                     let key_cstr = CStr::from_ptr(key.as_ptr().cast());
                     if cmd.forceit == 0
-                        && (old.script.id != (*fn_host::script_context()).id
-                            || old.script.sequence == (*fn_host::script_context()).sequence)
+                        && (old.script.id != reovim_base::editor_globals::CURRENT_SCRIPT.id()
+                            || old.script.sequence
+                                == reovim_base::editor_globals::CURRENT_SCRIPT.get().sequence)
                     {
                         emit_funcname_error(
                             c"E122: Function %s already exists, add ! to replace it",

@@ -118,39 +118,27 @@ fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// RAII guard for `sandbox`, `textlock`, optional `emsg_off`, and optional `ScriptContext`.
+/// While it lives an option's expression runs: the text stays as it is, and what was asked for holds.
 struct EvalLockGuard {
     sandbox: bool,
     emsg_off: bool,
-    saved_sctx: Option<ScriptContext>,
+    _script: Option<reovim_base::editor_globals::ScriptScope>,
     _lock: reovim_base::live_state::TextLock,
 }
 
 impl EvalLockGuard {
     #[inline]
-    fn enter(sandbox: bool, emsg_off: bool, new_sctx: Option<ScriptContext>) -> Self {
+    fn enter(sandbox: bool, emsg_off: bool, script: Option<ScriptContext>) -> Self {
         if emsg_off {
             reovim_base::editor_globals::add_emsg_off(1);
         }
-        // SAFETY: Global `sandbox`, `textlock`, and `current_sctx` pointers are live editor state.
-        let saved_sctx = unsafe {
-            let saved = new_sctx.map(|next| {
-                let slot = super::retired::hosts::current_sctx
-                    .get()
-                    .cast::<ScriptContext>();
-                let prev = ptr::read(slot);
-                ptr::write(slot, next);
-                prev
-            });
-            if sandbox {
-                reovim_base::editor_globals::adjust_sandbox(1);
-            }
-            saved
-        };
+        if sandbox {
+            reovim_base::editor_globals::adjust_sandbox(1);
+        }
         Self {
             sandbox,
             emsg_off,
-            saved_sctx,
+            _script: script.map(|script| reovim_base::editor_globals::CURRENT_SCRIPT.enter(script)),
             _lock: reovim_base::live_state::TextLock::enter(),
         }
     }
@@ -162,19 +150,8 @@ impl Drop for EvalLockGuard {
         if self.emsg_off {
             reovim_base::editor_globals::add_emsg_off(-1);
         }
-        // SAFETY: Restores the counters and `ScriptContext` saved in `EvalLockGuard::enter`.
-        unsafe {
-            if self.sandbox {
-                reovim_base::editor_globals::adjust_sandbox(-1);
-            }
-            if let Some(prev) = self.saved_sctx {
-                ptr::write(
-                    super::retired::hosts::current_sctx
-                        .get()
-                        .cast::<ScriptContext>(),
-                    prev,
-                );
-            }
+        if self.sandbox {
+            reovim_base::editor_globals::adjust_sandbox(-1);
         }
     }
 }
@@ -1895,7 +1872,7 @@ parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut 
             return name.cast_mut();
         }
         let suffix = &name_bytes[prefix as usize..];
-        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, *eval_host::script_id());
+        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, reovim_base::editor_globals::CURRENT_SCRIPT.id());
         if let Some(code) = err {
             *error = code;
         }

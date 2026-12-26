@@ -222,7 +222,7 @@ pub(super) fn apply(
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
             super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
             let stack_length = (*crate::autocmd::registration::STACK).len;
-            let saved_script = *crate::autocmd::execution::SCRIPT;
+            let saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             let mut wait = 0u64;
             if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_enter(&mut wait);
@@ -313,7 +313,7 @@ pub(super) fn apply(
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
             reovim_base::editor_globals::set_autocmd_bufnr(saved_number);
             reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_match);
-            *crate::autocmd::execution::SCRIPT = saved_script;
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_script);
             super::retired::restore_funccal();
             if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_exit(&mut wait);

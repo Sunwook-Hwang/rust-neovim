@@ -2135,7 +2135,6 @@ safe_export!(set_context_for_wildcard_arg, (xp:&Expand,argument:&CStr,shell:bool
 
 pub type UserExpand = unsafe extern "C-unwind" fn(*const c_void, i32, *mut c_void) -> *mut c_void;
 safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *mut c_void, {
-    let saved_context = *crate::options::host::current_context();
     let name = xp.argument.get();
     if name.is_null() || *name == 0 { return ptr::null_mut(); }
     // Shared, not borrowed: the function may ask for the completion again with getcmdcompltype().
@@ -2150,9 +2149,9 @@ safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *
         crate::value::Value::new(TypedPayload::Number(xp.column.get() as i64)),
         crate::value::Value::new(TypedPayload::Unknown),
     ];
-    *crate::options::host::current_context().cast_mut() = xp.script_context.get();
+    let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
     let result = callback(name.cast(), 3, arguments.as_mut_ptr().cast());
-    *crate::options::host::current_context().cast_mut() = saved_context;
+    drop(script);
     result
 });
 /// Splits user-defined completion output on `\n`, ignoring a single trailing `\n` and empty input.
@@ -3584,7 +3583,7 @@ safe_export!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
 });
 safe_export!(reovim_command_line_changed, (line:&CommandLine,state:*mut c_void) -> i32, {
     let previous_preview = reovim_base::live_state::command_preview();
-    if state_load::<i32>(state,2) == b':' as i32 && (*crate::options::host::current_context()).id == 0 && reovim_base::option_values::INCCOMMAND.first_byte() != 0 && !reovim_base::editor_globals::exmode_active() && reovim_base::editor_globals::cmdline_star() == 0 && crate::options::host::command_peek_any() == 0 && reovim_cmdpreview_may_show(line,state) {
+    if state_load::<i32>(state,2) == b':' as i32 && reovim_base::editor_globals::CURRENT_SCRIPT.id() == 0 && reovim_base::option_values::INCCOMMAND.first_byte() != 0 && !reovim_base::editor_globals::exmode_active() && reovim_base::editor_globals::cmdline_star() == 0 && crate::options::host::command_peek_any() == 0 && reovim_cmdpreview_may_show(line,state) {
     } else {
         reovim_base::live_state::set_command_preview(false);
         if previous_preview { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen(); }

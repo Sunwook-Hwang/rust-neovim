@@ -614,7 +614,7 @@ fn set_highlight(
         if err.kind == -1 {
             let saved = helpers::sctx(id);
             hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts);
-            *crate::api::helpers::helpers_hf::script() = saved;
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
         }
     }
 }

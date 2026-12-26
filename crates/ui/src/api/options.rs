@@ -280,7 +280,7 @@ fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
         options::reovim_set_option_value_for(
             name.data, v.index, value, v.flags, v.scope, v.from, e,
         );
-        *crate::api::helpers::helpers_hf::script() = saved;
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
     }
 }
 fn all(a: Option<&mut Arena>) -> Dict {

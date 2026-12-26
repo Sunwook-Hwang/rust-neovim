@@ -390,7 +390,7 @@ fn set_option(
         let flags = scope.set_flags(options::reovim_option_has_scope(idx, 0));
         let context = helpers::sctx(id);
         options::reovim_set_option_value_for(name.data, idx, value_, flags, scope as i32, to, e);
-        *crate::api::helpers::helpers_hf::script() = context;
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
     }
 }
 fn global_get_option(name: String, e: &mut Error) -> OwnedObject {

@@ -1477,15 +1477,17 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
         let mut status = 1;
         for mut cmd in commands {
             let secure = reovim_base::editor_globals::secure();
-            let context = *super::MODELINE_CONTEXT;
-            (*super::MODELINE_CONTEXT).id = super::MODELINE_SID;
-            (*super::MODELINE_CONTEXT).sequence = 0;
-            (*super::MODELINE_CONTEXT).line = line_number;
+            let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(crate::value::abi_types::ScriptContext {
+                id: super::MODELINE_SID,
+                sequence: 0,
+                line: line_number,
+                ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
+            });
             reovim_base::editor_globals::set_secure(1);
             status =
                 super::host::modeline_do_set(cmd.as_mut_ptr(), super::MODELINE_SET_FLAGS | flags);
             reovim_base::editor_globals::set_secure(secure);
-            *super::MODELINE_CONTEXT = context;
+            drop(script);
             if status == 0 {
                 break;
             }

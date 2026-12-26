@@ -77,15 +77,7 @@ pub(super) fn fs_buffer_name() -> *const u8 {
 }
 
 pub(super) fn fs_lua_script() -> bool {
-    // SAFETY: Reads main-thread `current_sctx` script context ID.
-    unsafe {
-        script_is_lua(
-            *crate::startup::globals_retired::current_sctx
-                .get()
-                .cast_const()
-                .cast::<i32>(),
-        )
-    }
+    script_is_lua(reovim_base::editor_globals::CURRENT_SCRIPT.id())
 }
 
 pub(super) fn fs_wild_ignorecase() -> bool {

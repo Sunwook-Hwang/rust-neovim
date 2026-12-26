@@ -1211,7 +1211,7 @@ pub(crate) mod host {
     }
     #[inline(always)]
     pub(crate) fn sid() -> i32 {
-        crate::startup::globals_retired::current_sctx.int(0)
+        crate::editor_globals::CURRENT_SCRIPT.id()
     }
     #[inline(always)]
     pub(crate) fn message(msg: &core::ffi::CStr) {

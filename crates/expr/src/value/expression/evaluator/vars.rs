@@ -154,26 +154,6 @@ fn format_filter_key(prefix: &[u8], key: &[u8], buf: &mut [u8; 1025]) -> usize {
     prefix_len + key_len
 }
 
-/// RAII guard that restores `current_sctx` on drop.
-struct ScriptContextGuard {
-    saved: crate::options::OptionContext,
-}
-
-impl ScriptContextGuard {
-    #[inline]
-    fn save() -> Self {
-        Self {
-            saved: retired::var_runtime_host::script_context().get(),
-        }
-    }
-}
-
-impl Drop for ScriptContextGuard {
-    fn drop(&mut self) {
-        retired::var_runtime_host::script_context().set(self.saved);
-    }
-}
-
 /// RAII guard that increments `emsg_skip` when active and decrements it on drop.
 struct EmsgSkipGuard {
     active: bool,
@@ -1480,7 +1460,7 @@ pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<
 
 fn adopt_option_context(which: usize) {
     let option = retired::get_option(retired::EXPR_OPTIONS[which]);
-    retired::var_runtime_host::script_context().set(option.context.get());
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(option.context.get());
 }
 /// Evaluates the text of an option; false after an error.
 fn evaluate_option(expression: &CStr, value: &mut Value) -> bool {
@@ -1490,7 +1470,7 @@ fn evaluate_option(expression: &CStr, value: &mut Value) -> bool {
 }
 /// `eval_charconvert()`: whether 'charconvert' converted the file `input` to `output`.
 pub fn charconvert(from: &CStr, to: &CStr, input: &CStr, output: &CStr) -> bool {
-    let _sctx_guard = ScriptContextGuard::save();
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
     let indices = &retired::EXPR_VARIABLES[..4];
     for (&index, text) in indices.iter().zip([from, to, input, output]) {
         set_vim_string(index, Some(text.to_bytes()));
@@ -1516,7 +1496,7 @@ pub fn file_expression(
     output: Option<&CStr>,
     patch: bool,
 ) {
-    let _sctx_guard = ScriptContextGuard::save();
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
     let variables = &retired::EXPR_VARIABLES;
     let indices = [
         variables[2],
@@ -1541,7 +1521,7 @@ pub fn file_expression(
 /// `eval_spell_expr()`: the list, which the caller owns, that `expression` gives with `v:val` set to
 /// `word`; null when it gives none.
 pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
-    let _sctx_guard = ScriptContextGuard::save();
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
     let index = retired::EXPR_VARIABLES[6];
     let old = prepare_vim_variable(index);
     set_vim_string(index, Some(word.to_bytes()));

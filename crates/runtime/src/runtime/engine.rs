@@ -334,10 +334,10 @@ pub(crate) fn reovim_do_source_ext(
         reovim_expr::value::expression::evaluator::userfunc::reovim_user_save_funccal(
             ptr::addr_of_mut!(call).cast(),
         );
-        let saved_context = retired::current_sctx();
+        let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
         let mut next_context = saved_context;
         next_context.sequence = retired::next_current_sid_seq();
-        retired::set_current_sctx(next_context);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
         let mut item = ptr::null_mut();
         if sid > 0 {
             item = scripts::script(sid);
@@ -357,7 +357,7 @@ pub(crate) fn reovim_do_source_ext(
         if text.is_none() || !scripts::reovim_script_is_lua(next_context.id) {
             next_context.id = sid;
             next_context.line = 0;
-            retired::set_current_sctx(next_context);
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
         }
         reovim_estack_push(
             1,
@@ -385,7 +385,7 @@ pub(crate) fn reovim_do_source_ext(
                 if self.timed {
                     crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
                 }
-                retired::set_current_sctx(self.saved_context);
+                reovim_base::editor_globals::CURRENT_SCRIPT.set(self.saved_context);
                 reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
                 if self.profiling {
                     // SAFETY: `wait` is a local of the caller's frame, alive until this drop ends.
@@ -428,7 +428,7 @@ pub(crate) fn reovim_do_source_ext(
 
         if profiling && !item.is_null() {
             // A recursive source may grow the script table.
-            finish_profile(retired::current_sctx().id, wait);
+            finish_profile(reovim_base::editor_globals::CURRENT_SCRIPT.id(), wait);
         }
         if reovim_base::editor_globals::got_int() {
             retired::source_message(4, None);
@@ -448,7 +448,7 @@ pub(crate) fn reovim_do_source_ext(
                 reovim_base::editor_globals::debug_break_level() + 1,
             );
         }
-        retired::set_current_sctx(saved_context);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
         reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);

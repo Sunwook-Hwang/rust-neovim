@@ -589,7 +589,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     result = number.as_mut_ptr();
                 }
                 13 => {
-                    let l = (*native::context()).line
+                    let l = reovim_base::editor_globals::CURRENT_SCRIPT.get().line
                         + super::ex_docmd_retired::reovim_filename_source_line();
                     if l == 0 {
                         *error = filename_error_text(8);
@@ -599,11 +599,15 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     result = number.as_mut_ptr();
                 }
                 14 => {
-                    if (*native::context()).id <= 0 {
+                    if reovim_base::editor_globals::CURRENT_SCRIPT.id() <= 0 {
                         *error = filename_error_text(9);
                         return ptr::null_mut();
                     }
-                    format_number_slice(&mut number, (*native::context()).id, true);
+                    format_number_slice(
+                        &mut number,
+                        reovim_base::editor_globals::CURRENT_SCRIPT.id(),
+                        true,
+                    );
                     result = number.as_mut_ptr();
                 }
                 _ => {
@@ -965,38 +969,30 @@ fn find_callback() -> HeldCallback {
     option_callbacks::callback(owner, CallbackUse::Find)
 }
 fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
-    // SAFETY: `pattern` is NUL-terminated (callback_call reads argv as a Vimscript string)
-    // and main-thread findfunc callback state is initialized.
-    unsafe {
-        let saved = *native::context();
-        let mut args = [
-            Value::new(TypedPayload::Text(pattern.as_ptr().cast_mut().cast())),
-            Value::new(TypedPayload::Bool(i32::from(complete))),
-            Value::unknown(),
-        ];
-        let lock = reovim_base::live_state::TextLock::enter();
-        let option = super::ex_docmd_retired::get_option(id(35));
-        native::context()
-            .cast::<crate::options::OptionContext>()
-            .write(option.context.get());
-        let cb = find_callback();
-        let mut result = Value::unknown();
-        let status =
-            crate::value::expression::evaluator::callback_call(&cb, &mut args, &mut result);
-        *native::context() = saved;
-        drop(lock);
-        let mut list = None;
-        if status {
-            if result.kind == LIST {
-                let copy_id = super::ex_docmd_retired::get_copyID();
-                list = result.as_list_mut().and_then(|names| names.copy(copy_id));
-            } else {
-                emsg_cstr(filename_error_cstr(12));
-            }
-            TypvalMut::from_mut(&mut result).clear();
+    let mut args = [
+        Value::new(TypedPayload::Text(pattern.as_ptr().cast_mut().cast())),
+        Value::new(TypedPayload::Bool(i32::from(complete))),
+        Value::unknown(),
+    ];
+    let lock = reovim_base::live_state::TextLock::enter();
+    let option = super::ex_docmd_retired::get_option(id(35));
+    let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(option.context.get());
+    let cb = find_callback();
+    let mut result = Value::unknown();
+    let status = crate::value::expression::evaluator::callback_call(&cb, &mut args, &mut result);
+    drop(script);
+    drop(lock);
+    let mut list = None;
+    if status {
+        if result.kind == LIST {
+            let copy_id = super::ex_docmd_retired::get_copyID();
+            list = result.as_list_mut().and_then(|names| names.copy(copy_id));
+        } else {
+            emsg_cstr(filename_error_cstr(12));
         }
-        list
+        TypvalMut::from_mut(&mut result).clear();
     }
+    list
 }
 
 fn collect_list_strings<'a>(list: ListRef<'a>) -> Vec<&'a [u8]> {

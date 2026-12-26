@@ -492,11 +492,7 @@ fn current_script_mut<'a>() -> Option<&'a mut Script> {
     // SAFETY: `current_sctx` and `script_items` are live editor-thread globals;
     // any non-null entry in `script_items` points to an initialized `Script`.
     unsafe {
-        let id = (*crate::startup::globals_retired::current_sctx
-            .get()
-            .cast_const()
-            .cast::<crate::value::abi_types::ScriptContext>())
-        .id;
+        let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
         let items = &*script_items.get();
         if id <= 0 || id > items.len || items.data.is_null() {
             return None;

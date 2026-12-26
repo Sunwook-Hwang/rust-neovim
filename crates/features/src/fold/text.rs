@@ -279,10 +279,7 @@ pub fn get_text(
             if !state.error {
                 let current = super::host::current().cast_mut();
                 let saved_window = *current;
-                let saved_context = *crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast_const()
-                    .cast::<crate::value::abi_types::ScriptContext>();
+                let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
                 *current = w;
                 *crate::startup::globals_retired::curbuf
                     .get()
@@ -290,10 +287,8 @@ pub fn get_text(
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
-                *crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast::<crate::value::abi_types::ScriptContext>() =
-                    *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
+                reovim_base::editor_globals::CURRENT_SCRIPT
+                    .set(*field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT));
                 reovim_base::editor_globals::add_emsg_off(1);
                 let mut object = ApiObject {
                     kind: 0,
@@ -336,9 +331,7 @@ pub fn get_text(
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
                         .field(reovim_state::typed_refs::win::BUFFER)
                         .cast();
-                *crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
+                reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
             }
             retired::update_text_state(|s| {
                 s.line = first;

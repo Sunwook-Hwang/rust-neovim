@@ -24,7 +24,6 @@ pub(crate) use super::option_retired::table::{
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::empty_string_option;
 
 use crate::value::abi_types::exestack;
@@ -867,10 +866,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn unknown_option_error() -> *const u8 {
         c"E518: Unknown option".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn current_context() -> *const OptionContext {
-        current_sctx.get().cast_const().cast()
     }
 
     #[inline(always)]

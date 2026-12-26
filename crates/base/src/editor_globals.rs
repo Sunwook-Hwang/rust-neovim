@@ -10,6 +10,7 @@ use std::sync::atomic::{
 };
 
 use crate::Position;
+use crate::options_consts::OptionContext;
 
 /// A `pos_T` global held as three relaxed atomics. Editor state is only touched
 /// from the main thread, so a whole-value `get`/`set` is never torn in practice;
@@ -55,6 +56,88 @@ impl PositionCell {
         self.set(pos);
     }
 }
+
+/// The script, and the line of it, that a command belongs to: relaxed atomics like [`PositionCell`].
+pub struct ScriptCell {
+    id: AtomicI32,
+    sequence: AtomicI32,
+    line: AtomicI32,
+    channel: AtomicU64,
+}
+
+impl ScriptCell {
+    const fn new() -> Self {
+        Self {
+            id: AtomicI32::new(0),
+            sequence: AtomicI32::new(0),
+            line: AtomicI32::new(0),
+            channel: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self) -> OptionContext {
+        OptionContext {
+            id: self.id(),
+            sequence: self.sequence.load(Ordering::Relaxed),
+            line: self.line.load(Ordering::Relaxed),
+            channel: self.channel.load(Ordering::Relaxed),
+        }
+    }
+
+    #[inline]
+    pub fn set(&self, script: OptionContext) {
+        self.set_id(script.id);
+        self.sequence.store(script.sequence, Ordering::Relaxed);
+        self.line.store(script.line, Ordering::Relaxed);
+        self.channel.store(script.channel, Ordering::Relaxed);
+    }
+
+    /// The number of the script; below zero for what is not a file, such as a modeline.
+    #[inline]
+    pub fn id(&self) -> i32 {
+        self.id.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn set_id(&self, id: i32) {
+        self.id.store(id, Ordering::Relaxed);
+    }
+
+    /// Commands belong to `script` until the guard ends.
+    #[inline]
+    pub fn enter(&'static self, script: OptionContext) -> ScriptScope {
+        let scope = self.restore_on_drop();
+        self.set(script);
+        scope
+    }
+
+    /// Puts back what is there now when the guard ends.
+    #[inline]
+    pub fn restore_on_drop(&'static self) -> ScriptScope {
+        ScriptScope {
+            cell: self,
+            before: self.get(),
+        }
+    }
+}
+
+/// See [`ScriptCell::enter`].
+#[must_use]
+pub struct ScriptScope {
+    cell: &'static ScriptCell,
+    before: OptionContext,
+}
+
+impl Drop for ScriptScope {
+    #[inline]
+    fn drop(&mut self) {
+        self.cell.set(self.before);
+    }
+}
+
+/// The script that runs (`current_sctx`).
+pub static CURRENT_SCRIPT: ScriptCell = ScriptCell::new();
 
 /// Parsed word of a flag-list option (`flags_varname` in `spec/options.lua`): one bit per
 /// item of the option's `values` list, kept in step with the string value by its

@@ -352,7 +352,7 @@ pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
 
 /// The `s:` dictionary of the running script, null outside a script.
 pub(in super::super) fn current_script_dict() -> *mut Dict {
-    let id = var_runtime_host::script_context().get().id;
+    let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
     if id > 0 && id <= reovim_gc_script_count() {
         reovim_evaluator_script_dict(id)
     } else {
@@ -361,8 +361,9 @@ pub(in super::super) fn current_script_dict() -> *mut Dict {
 }
 
 pub(crate) fn reovim_evaluator_resolve_context() {
-    // SAFETY: `current_sctx` is live on the editor main thread.
-    unsafe { crate::upcalls::reovim_lua_set_sctx(&mut *globals_retired::current_sctx.get().cast()) }
+    let mut script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+    crate::upcalls::reovim_lua_set_sctx(&mut script);
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(script);
 }
 
 /// Gives the running script, which has none, an ID and an `s:` scope.
@@ -370,10 +371,7 @@ pub(in super::super) fn new_context_script() {
     let mut id = 0;
     // SAFETY: a script without a name; `id` is written during the call.
     unsafe { new_script_item(ptr::null_mut(), &mut id) };
-    let context = var_runtime_host::script_context();
-    let mut running = context.get();
-    running.id = id;
-    context.set(running);
+    reovim_base::editor_globals::CURRENT_SCRIPT.set_id(id);
 }
 
 pub(crate) fn reovim_evaluator_redraw_some() {
@@ -420,10 +418,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub fn vim_dict() -> *mut Dict {
         VIMVARDICT.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn script_id() -> *mut i32 {
-        globals_retired::current_sctx.get().cast()
     }
     #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {
@@ -543,12 +537,6 @@ pub mod var_runtime_host {
     #[inline(always)]
     pub(crate) fn locals_used() -> *mut *mut bool {
         super::super::super::retired::eval_lavars_used_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn script_context() -> &'static core::cell::Cell<crate::options::OptionContext> {
-        // SAFETY: the storage has the size and alignment of the four fields, which are integers, and
-        // only the editor thread uses it.
-        unsafe { &*globals_retired::current_sctx.get().cast() }
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {

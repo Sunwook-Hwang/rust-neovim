@@ -3369,10 +3369,6 @@ pub(super) mod host_fns {
         0
     }
     #[inline(always)]
-    pub(crate) fn script_context() -> *const ScriptContext {
-        globals_retired::current_sctx.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }

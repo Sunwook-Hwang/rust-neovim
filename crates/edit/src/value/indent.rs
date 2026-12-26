@@ -12,10 +12,6 @@ mod host {
         crate::startup::globals_retired::curwin.get().cast()
     }
     #[inline(always)]
-    pub(super) fn script_context() -> *mut super::expression::evaluator::parser::ScriptContext {
-        crate::startup::globals_retired::current_sctx.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn cmd_flags() -> *const i32 {
         crate::startup::globals_retired::cmdmod
             .get()
@@ -768,7 +764,7 @@ fn get_expr_indent() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` and `indentexpr` eval state are live.
     unsafe {
         let sandbox = retired::native_edit_insecure();
-        let saved = ptr::read(host::script_context());
+        let saved = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
         let pos = cursor();
         let want = crate::cursor::curwin().read(reovim_state::typed_refs::win::CURSWANT);
         let setwant =
@@ -778,7 +774,10 @@ fn get_expr_indent() -> i32 {
             reovim_base::editor_globals::adjust_sandbox(1);
         }
         let lock = reovim_base::live_state::TextLock::enter();
-        *host::script_context() = load(*host::current_buf(), retired::B_P_SCRIPT_CTX_INDENTEXPR);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(load(
+            *host::current_buf(),
+            retired::B_P_SCRIPT_CTX_INDENTEXPR,
+        ));
         let expr = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::INDENTEXPR);
         let expr_bytes = if expr.is_null() {
             &[][..]
@@ -794,7 +793,7 @@ fn get_expr_indent() -> i32 {
             reovim_base::editor_globals::adjust_sandbox(-1);
         }
         drop(lock);
-        *host::script_context() = saved;
+        drop(saved);
         let state = reovim_base::live_state::mode_state();
         reovim_base::live_state::replace_mode_state(0x10);
         set_cursor(pos);

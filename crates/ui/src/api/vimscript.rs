@@ -173,7 +173,7 @@ impl Drop for ExecCaptureGuard<'_> {
                     .cast::<*mut GArray>() = self.capture;
                 reovim_base::editor_globals::set_redir_off(self.redirect);
             }
-            *crate::api::helpers::helpers_hf::script() = self.context;
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(self.context);
             end(self.state, self.err);
             if self.completed && self.err.kind == -1 && self.output && (*self.local).len > 1 {
                 let slice =
