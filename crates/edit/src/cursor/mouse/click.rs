@@ -136,16 +136,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
     }
 }
 use crate::storage::memline::reovim_ml_position_char as character;
-fn word_character(c: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf->b_chartab` is initialized.
-    unsafe {
-        crate::unicode::reovim_isword(
-            c,
-            field::<u64>(*crate::value::window::host::current_buf(), BUFFER_CHARTAB),
-            crate::value::mbyte::retired::reovim_unicode_property,
-        )
-    }
-}
+use crate::value::expression::text::is_word_char as word_character;
 /// # Safety
 /// The live editor mouse event, operator and reentrant services satisfy the Native click contract.
 pub unsafe fn reovim_do_mouse(

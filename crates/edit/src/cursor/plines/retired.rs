@@ -5,7 +5,6 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-pub(super) use crate::value::expression::text::retired::vim_isprintc;
 pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
 pub(super) use reovim_display::diff::retired::{
     diff_check_fill, diff_fill_between, diffopt_filler,

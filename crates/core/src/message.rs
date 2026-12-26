@@ -2,6 +2,7 @@
 mod kind;
 pub mod retired;
 use crate::script::api_object::ApiString;
+use crate::unicode::CHARTAB;
 use crate::value::TypedPayload;
 use core::{ffi::c_void, ptr};
 use kind::MessageId;
@@ -950,38 +951,23 @@ fn cluster_slice(bytes: &[u8], bounded: bool) -> i32 {
 
 /// `ff` is the format that decides how CR shows: curbuf's for C `transchar(c)`, `Unix` (`^M`) for
 /// message output, which C translates with a NULL buffer.
-pub fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> *mut u8 {
+pub fn translated(code: i32, byte: bool, ff: reovim_base::text::FileFormat) -> [u8; 11] {
     let uhex = host::display_uhex();
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
-        if byte && code >= 128 {
-            crate::text::reovim_text_nonprint(buf, code, ff, uhex);
-            buf
-        } else {
-            crate::text::reovim_text_translate(
-                code,
-                buf,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab_init(),
-                ff,
-                uhex,
-            )
-        }
+    if byte && code >= 128 {
+        let mut text = [0; 11];
+        crate::text::nonprint_bytes(&mut text, code, ff, uhex);
+        text
+    } else {
+        crate::text::translate_char(code, &CHARTAB, ff, uhex)
     }
 }
 
 fn translated_copy(code: i32, byte: bool, out: &mut [u8; 16]) -> usize {
-    // SAFETY: `translated` returns a NUL-terminated buffer of at most 11 bytes on the main thread.
-    let len = unsafe {
-        let ptr = translated(code, byte, reovim_base::text::FileFormat::Unix);
-        let bytes = core::ffi::CStr::from_ptr(ptr.cast()).to_bytes();
-        let len = bytes.len().min(out.len() - 1);
-        out[..len].copy_from_slice(&bytes[..len]);
-        len
-    };
-    out[len] = 0;
-    len
+    let text = translated(code, byte, reovim_base::text::FileFormat::Unix);
+    let text = crate::hashtab::cstr_prefix(&text).0;
+    out[..text.len()].copy_from_slice(text);
+    out[text.len()] = 0;
+    text.len()
 }
 
 fn unicode_cells_slice(bytes: &[u8]) -> i32 {
@@ -2964,7 +2950,7 @@ fn pointer_cells_slice(bytes: &[u8]) -> i32 {
     if first >= 128 {
         unicode_cells_slice(bytes)
     } else {
-        i32::from(host::chartab_byte(first) & 7)
+        CHARTAB.cells(first)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4855,7 +4841,7 @@ impl ListSpaceContext<'_> {
 
 pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
     use reovim_base::char_options::GlyphRun;
-    use reovim_base::typed_refs::{buf, win};
+    use reovim_base::typed_refs::win;
     let Some(curwin) = crate::value::window::host::curwin_live() else {
         return;
     };
@@ -4966,14 +4952,9 @@ pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
                     }
                 }
                 if code == b'\t' && (!list || chars.tab1 != 0) {
-                    let (ts, vts) =
-                        crate::value::window::host::curbuf_live().map_or((8, ptr::null()), |b| {
-                            (
-                                b.read(buf::TABSTOP_VALUE),
-                                b.read(buf::TABSTOPS).cast_const(),
-                            )
-                        });
-                    extra = crate::render::reovim_tabstop_padding(col, ts, vts) - 1;
+                    extra = crate::value::window::host::curbuf_live()
+                        .map_or(8 - col % 8, |buffer| buffer.tab_cells(col))
+                        - 1;
                     if !list {
                         sc = ascii_character(b' ');
                         extra_char = sc;
@@ -4989,8 +4970,8 @@ pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
                     emitted_eol = true;
                     sc = chars.eol;
                     highlight = retired::HLF_AT;
-                } else if code != 0 && host::chartab_byte(code) & 7 > 1 {
-                    extra = i32::from(host::chartab_byte(code) & 7) - 1;
+                } else if code != 0 && CHARTAB.cells(code) > 1 {
+                    extra = CHARTAB.cells(code) - 1;
                     let tlen = translated_copy(i32::from(code), true, &mut extra_buf);
                     if tlen > 0 {
                         sc = ascii_character(extra_buf[0]);
@@ -5546,25 +5527,7 @@ pub mod host {
         crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(highlight)
     }
 
-    #[inline]
-    pub(super) fn chartab_byte(b: u8) -> u8 {
-        crate::value::mbyte::with_chartab(|chartab| chartab[b as usize])
-    }
-
-    #[inline]
-    pub(super) fn char2cells(code: i32) -> i32 {
-        if code < 128 {
-            return 1;
-        }
-        crate::value::mbyte::with_width_table(|table| {
-            crate::unicode::cells_info_with::<false>(
-                code,
-                table,
-                crate::utf8proc::unicode_property_bits,
-            )
-            .0
-        })
-    }
+    pub(super) use crate::value::mbyte::retired::utf_char2cells as char2cells;
 
     #[inline]
     pub(super) fn beep(kind: u32) {

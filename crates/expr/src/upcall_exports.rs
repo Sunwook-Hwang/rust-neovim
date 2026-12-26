@@ -195,12 +195,10 @@ mod c6b {
     type U = *const u8;
 
     use crate::value::expression::text::{self as et, retired as etr};
-    e!(reovim_upcall_l4e_t_chartab, () -> U, etr::reovim_chartab());
     e!(safe reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::vim_isprintc(a));
     e!(safe reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, et::is_word_char(a));
     e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, et::is_word_char(crate::utf8::reovim_utf_ptr2char(a)));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
-    e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, et::reovim_ptr2cells(a));
     #[unsafe(export_name = "reovim_upcall_l4e_t_char2cells")]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_char2cells(c: N) -> N {
         et::reovim_char2cells(c)
@@ -210,11 +208,8 @@ mod c6b {
     pub extern "C-unwind" fn reovim_upcall_l4e_t_transchar(c: N, text: &mut [u8; 11]) {
         *text = et::transchar(c, etr::curbuf_fileformat());
     }
-    e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::transchar_byte(reovim_base::typed_refs::LiveBuffer::from_raw(a.cast_mut()), b));
     e!(reovim_upcall_l4e_t_trans_characters, (a: *mut u8, b: N), et::reovim_trans_characters(a, b));
     e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::backslash_halve_save(a));
-    e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::vim_strnsize(a, N::MAX));
-    e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::vim_strnsize(a, b));
     e!(safe reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, et::cursor_line_white_columns());
     #[unsafe(no_mangle)]
     pub extern "C-unwind" fn reovim_upcall_l4e_t_buf_init_chartab(
@@ -229,10 +224,7 @@ mod c6b {
     }
     e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(a, b, c));
     e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(a, b));
-    e!(reovim_upcall_l4e_t_f_charclass, (a: V, b: V, c: *const u64, d: crate::unicode::Property), et::reovim_f_charclass(crate::value::expression::safe_tv::argvars_slice_mut(a.cast()), &mut *b.cast(), c, d));
     e!(reovim_upcall_l4e_t_transstr, (a: U, b: B) -> *mut u8, et::reovim_transstr(a, b));
-    e!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8, et::translate_buf());
-    e!(reovim_upcall_l4e_t_chartab_init, () -> B, *et::initialized());
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));

@@ -165,7 +165,6 @@ pub(super) mod host_fns {
         }
     });
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
-    host_forward!(call completion_translate_byte(c: i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_byte_buf(*crate::value::window::host::current_buf(), c));
     host_forward!(call menu_separator(name: *const u8) -> bool => {
         reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
     });

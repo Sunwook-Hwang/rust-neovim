@@ -951,7 +951,7 @@ pub(crate) fn slice_ptr2cells(bytes: &[u8], table: &crate::unicode::WidthTable<'
         return 4;
     }
     if c < 128 {
-        return i32::from(table.chartab[c as usize] & 7);
+        return table.chartab.cells(c as u8);
     }
     let (cells, prop) =
         crate::unicode::cells_info_with::<true>(c, table, crate::utf8proc::unicode_property_bits);
@@ -980,7 +980,7 @@ fn slice_ptr2cells_len(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> 
         return 4;
     }
     if c < 128 {
-        return i32::from(table.chartab[c as usize] & 7);
+        return table.chartab.cells(c as u8);
     }
     let (cells, prop) =
         crate::unicode::cells_info_with::<true>(c, table, crate::utf8proc::unicode_property_bits);
@@ -2493,7 +2493,7 @@ mod tests {
         chartab[0x20..0x7f].fill(0x10);
         chartab[0xa0..=0xff].fill(0x10);
         let table = crate::unicode::WidthTable {
-            chartab: &chartab,
+            chartab: &crate::unicode::CharTable::from_bytes(chartab),
             intervals: &[],
             ambiguous: false,
             emoji: true,
@@ -2593,7 +2593,7 @@ mod tests {
         chartab[0x20..0x7f].fill(0x10);
         chartab[0xa0..=0xff].fill(0x10);
         let table = crate::unicode::WidthTable {
-            chartab: &chartab,
+            chartab: &crate::unicode::CharTable::from_bytes(chartab),
             intervals: &[],
             ambiguous: false,
             emoji: true,

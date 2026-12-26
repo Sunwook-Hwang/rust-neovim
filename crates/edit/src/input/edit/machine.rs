@@ -397,10 +397,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                 && cursor().col > 0
             {
                 (*s).character = crate::cursor::reovim_char_before_cursor();
-                if crate::unicode::reovim_isprint(
-                    (*s).character,
-                    crate::value::expression::text::chartab(),
-                ) {
+                if crate::unicode::CHARTAB.is_printable((*s).character) {
                     complete::tail::reovim_ins_compl_enable_autocomplete();
                     complete::tail::reovim_ins_compl_init_get_longest();
                     super::controller::reovim_insert_do_complete(&*s);

@@ -9,7 +9,6 @@ use super::{
 use crate::{
     linematch::File, options::load, storage::memline::with_buf_line,
     text_unicode::reovim_text_charlen, unicode::char2bytes_slice, utf8::decode_with_length_slice,
-    value::mbyte::retired::reovim_input_unicode_property,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -20,7 +19,8 @@ use reovim_base::diff_text::{ALL_SPACE, Token, WORD, is_only_separators, tokeniz
 
 /// Whether `text` starts with a character that `table` ('iskeyword') or Unicode puts in words.
 fn is_word(text: &[u8], table: &[u64; 4]) -> bool {
-    reovim_base::unicode::mb_class_slice(text, table, |c| reovim_input_unicode_property(c)) == 2
+    reovim_base::unicode::mb_class_slice(text, table, reovim_base::utf8proc::unicode_property_bits)
+        == 2
 }
 
 type Maps = [Vec<Token>; SLOTS];

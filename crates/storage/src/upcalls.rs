@@ -161,7 +161,6 @@ unsafe extern "C-unwind" {
         eap: *const c_void,
     ) -> i32;
     pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
-    pub fn reovim_upcall_l4e_t_chartab() -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
     pub fn reovim_upcall_l3_vim_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
@@ -254,8 +253,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: i32);
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
-    pub fn reovim_upcall_l4e_t_ptr2cells(a: *const u8) -> i32;
-    pub fn reovim_upcall_l4e_t_vim_strnsize(a: *const u8, b: i32) -> i32;
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;

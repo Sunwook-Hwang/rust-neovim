@@ -274,12 +274,7 @@ fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
                 *(*e).text.add(n) = b'\n';
                 ptr::copy_nonoverlapping(f.message_ptr(), (*e).text.add(n + 1), m + 1);
             }
-            merge_multiline_metadata(&mut *e, f, |ch| {
-                crate::unicode::reovim_isprint(
-                    ch,
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-                )
-            });
+            merge_multiline_metadata(&mut *e, f, |ch| crate::unicode::CHARTAB.is_printable(ch));
             if (*e).buffer == 0 {
                 let e = EntryKey::new(&mut *list, e);
                 let file = pushed_file(&*list, f);
@@ -466,12 +461,7 @@ pub(super) fn reovim_qf_add_entry(
             duplicate(module)
         };
         (*e).number = nr;
-        if kind != 1
-            && !crate::unicode::reovim_isprint(
-                kind as i32,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            )
-        {
+        if kind != 1 && !crate::unicode::CHARTAB.is_printable(kind as i32) {
             kind = 0;
         }
         (*e).kind = kind;

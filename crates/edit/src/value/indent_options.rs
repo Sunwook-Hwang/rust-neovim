@@ -98,25 +98,11 @@ pub(crate) fn get_indent_lnum(line: i32) -> i32 {
     )
 }
 
-/// The column widths of 'vartabstop'; empty when the option is not set.
-pub(crate) fn tabstops(buffer: LiveBuffer<'_>) -> &[i32] {
-    let counted = buffer.read(buf::TABSTOPS);
-    if counted.is_null() {
-        return &[];
-    }
-    // SAFETY: 'vartabstop' of a live buffer is a counted array when it is set, and it is replaced
-    // only when the option is set.
-    unsafe {
-        let len = (*counted).max(0) as usize;
-        core::slice::from_raw_parts(counted.add(1), len)
-    }
-}
-
 /// Width of the leading white space of `line`. Any number names a line: the memline reports one
 /// that is out of range and gives a placeholder text for it.
 pub(crate) fn get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> i32 {
     let tabstop = buffer.read(buf::TABSTOP_VALUE);
-    let tabstops = tabstops(buffer);
+    let tabstops = buffer.tabstops();
     with_buf_line(buffer, line, |text| {
         indent_size_ts_bytes(text, tabstop, tabstops)
     })

@@ -289,10 +289,6 @@ macro_rules! export {
 use reovim_base::window_cursor::{
     self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
-// Rust definitions of the C symbols this module calls (formerly `extern` declarations).
-#[allow(unused_imports)]
-pub(crate) use crate::value::mbyte::retired::pack_unicode_property;
-pub use crate::value::mbyte::retired::reovim_input_unicode_property;
 
 /// Whether the current buffer is of the type `kind`.
 fn current_buffer_has_type(kind: BufferTypeKind) -> bool {

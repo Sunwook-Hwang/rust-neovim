@@ -447,7 +447,7 @@ const fn body(function: Function) -> Body {
         F::Blob2list => View(crate::value::blob::f_blob2list),
         F::Byteidx => Takes(|args, ret| text::reovim_byteidx_common(args, ret, false)),
         F::Byteidxcomp => Takes(|args, ret| text::reovim_byteidx_common(args, ret, true)),
-        F::Charclass => Raw(mbyte_retired::f_charclass),
+        F::Charclass => Takes(text::reovim_f_charclass),
         F::Chdir => Raw(f_chdir),
         F::Cindent => Raw(f_cindent),
         F::CmdcompleteInfo => Plain(completion::cmdcomplete_info),

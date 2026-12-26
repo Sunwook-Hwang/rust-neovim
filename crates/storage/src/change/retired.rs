@@ -28,7 +28,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l4d_em_adjust as extmark_adjust, reovim_upcall_l4d_em_splice as extmark_splice,
     reovim_upcall_l4d_em_splice_cols as extmark_splice_cols,
     reovim_upcall_l4e_t_getwhitecols_curline as getwhitecols_curline,
-    reovim_upcall_l4e_t_ptr2cells as ptr2cells, reovim_upcall_l4e_t_vim_strnsize as vim_strnsize,
     reovim_upcall_l5c_approximate_botline_win as approximate_botline_win,
     reovim_upcall_l5c_changed_cline_bef_curs as changed_cline_bef_curs,
     reovim_upcall_l5c_changed_line_abv_curs_win as changed_line_abv_curs_win,

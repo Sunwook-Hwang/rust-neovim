@@ -5,30 +5,13 @@ pub mod retired;
 use crate::ffi::libc_ext::strtoimax;
 use crate::format::format_type_bytes;
 use crate::message::{FormatArg, semsg_fmt};
+use crate::unicode::{CHARTAB, CharTable};
 use crate::utf8::reovim_utf_ptr2char as code;
 pub use host::*;
 use reovim_base::typed_refs::{LiveBuffer, buffer_file_format};
 pub mod host {
     use super::*;
 
-    #[inline(always)]
-    pub fn chartab() -> *mut u8 {
-        retired::G_CHARTAB.get().cast()
-    }
-    #[inline(always)]
-    pub fn initialized() -> *mut bool {
-        retired::chartab_initialized_ptr()
-    }
-    #[inline(always)]
-    pub fn translate_buf() -> *mut u8 {
-        retired::transchar_charbuf_ptr()
-    }
-    #[inline]
-    pub(crate) fn with_chartab_state<R>(f: impl FnOnce(&[u8; 256], bool) -> R) -> R {
-        // SAFETY: `G_CHARTAB` and `CHARTAB_INITIALIZED` are live main-thread editor cells.
-        let (table, init) = unsafe { (&*chartab().cast::<[u8; 256]>(), *initialized()) };
-        f(table, init)
-    }
     #[inline]
     pub(crate) fn display_width(a0: i32, a1: &core::ffi::CStr) -> i32 {
         // SAFETY: `a1` is a valid NUL-terminated C string on the editor main thread.
@@ -1467,8 +1450,7 @@ fn letters() -> [u64; 4] {
 fn init_buf_chartab(
     live_buf: &mut crate::typed_refs::LiveBufferMut<'_>,
     global: bool,
-    chartab: &mut [u8; 256],
-    initialized: &mut bool,
+    chartab: &CharTable,
     uhex: bool,
     global_opts: [&[u8]; 3],
 ) -> bool {
@@ -1487,11 +1469,17 @@ fn init_buf_chartab(
             global_opts,
             buf_isk,
         };
-        init_chartab_tables(chartab, &mut keyword, &opts, letters)
+        let mut bytes = chartab.to_bytes();
+        let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, letters);
+        if global {
+            // Also when an option is not valid: those before it count.
+            chartab.store(&bytes);
+        }
+        ok
     };
     live_buf.write(buf::CHARTAB, keyword);
     if ok {
-        *initialized = true;
+        chartab.mark_filled();
     }
     ok
 }
@@ -1500,18 +1488,10 @@ fn init_buf_chartab(
 pub fn buf_init_chartab(buffer: &mut crate::typed_refs::LiveBufferMut<'_>, global: bool) -> bool {
     let uhex = retired::text_uhex();
     let texts = [0, 1, 2].map(retired::text_option);
-    // SAFETY: Only this function changes the table and its flag, on the main thread.
-    let (chartab, initialized) = unsafe {
-        (
-            &mut *host::chartab().cast::<[u8; 256]>(),
-            &mut *host::initialized(),
-        )
-    };
     init_buf_chartab(
         buffer,
         global,
-        chartab,
-        initialized,
+        &CHARTAB,
         uhex,
         texts.each_ref().map(|text| text.to_bytes()),
     )
@@ -1694,17 +1674,15 @@ fn trans_characters_host(buf: &mut [u8]) {
     let slen = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let uhex = retired::text_uhex();
     let ff = retired::curbuf_fileformat();
-    host::with_chartab_state(|chartab, initialized| {
-        trans_characters_slice(
-            buf,
-            slen,
-            |rest| {
-                let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-                step_slice(&rest[..nul], true)
-            },
-            |byte, out| translate_byte_pure(byte, chartab, initialized, ff, uhex, out),
-        );
-    });
+    trans_characters_slice(
+        buf,
+        slen,
+        |rest| {
+            let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            step_slice(&rest[..nul], true)
+        },
+        |byte, out| translate_byte_pure(byte, &CHARTAB, ff, uhex, out),
+    );
 }
 
 /// # Safety
@@ -1739,7 +1717,7 @@ fn format_hexchar(out: &mut [u8; 9], c: i32) -> &[u8] {
 fn transstr_len_bytes(
     source: &[u8],
     untab: bool,
-    chartab: &[u8; 256],
+    chartab: &CharTable,
     is_print: impl Fn(i32) -> bool,
     step_cluster: impl Fn(&[u8]) -> (usize, i32),
 ) -> usize {
@@ -1772,10 +1750,9 @@ fn transstr_len_bytes(
             len += 1;
             pos += 1;
         } else {
-            let b = rest[0];
             // byte2cells returns zero for a standalone non-ASCII byte.
-            let cells = if b >= 128 { 0 } else { chartab[b as usize] & 7 };
-            len += if cells > 0 { usize::from(cells) } else { 4 };
+            let cells = chartab.byte_cells(rest[0].into());
+            len += if cells > 0 { cells as usize } else { 4 };
             pos += 1;
         }
     }
@@ -1785,17 +1762,13 @@ fn transstr_len_bytes(
 #[inline]
 fn translate_byte_pure(
     byte: u8,
-    chartab: &[u8; 256],
-    initialized: bool,
+    chartab: &CharTable,
     ff: reovim_base::text::FileFormat,
     uhex: bool,
     out: &mut [u8; 11],
 ) -> usize {
     let c = i32::from(byte);
-    let printable = byte < 128
-        && ((!initialized && (32..=126).contains(&c))
-            || (byte > 0 && chartab[byte as usize] & 0x10 != 0));
-    if printable {
+    if byte < 128 && chartab.is_shown(c) {
         out[0] = byte;
         1
     } else {
@@ -1811,27 +1784,25 @@ fn translate_byte_pure(
 pub fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
     let uhex = retired::text_uhex();
     let ff = retired::curbuf_fileformat();
-    host::with_chartab_state(|chartab, initialized| {
-        let len = transstr_len_bytes(
-            bytes,
-            untab,
-            chartab,
-            |c| crate::unicode::isprint_with_chartab(c, chartab),
-            translation_step,
-        );
-        let mut out = vec![0u8; len + 1];
-        let written = transstr_buf_bytes(
-            bytes,
-            None,
-            &mut out,
-            untab,
-            |c| crate::unicode::isprint_with_chartab(c, chartab),
-            translation_step,
-            |byte, buf| translate_byte_pure(byte, chartab, initialized, ff, uhex, buf),
-        );
-        out.truncate(written);
-        out
-    })
+    let len = transstr_len_bytes(
+        bytes,
+        untab,
+        &CHARTAB,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+    );
+    let mut out = vec![0u8; len + 1];
+    let written = transstr_buf_bytes(
+        bytes,
+        None,
+        &mut out,
+        untab,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+        |byte, buf| translate_byte_pure(byte, &CHARTAB, ff, uhex, buf),
+    );
+    out.truncate(written);
+    out
 }
 
 /// Pure Safe Rust translated-string buffer writer (`transstr_buf`).
@@ -1902,17 +1873,15 @@ fn transstr_buf_bytes(
 pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
     let uhex = retired::text_uhex();
     let ff = retired::curbuf_fileformat();
-    host::with_chartab_state(|chartab, initialized| {
-        transstr_buf_bytes(
-            bytes,
-            limit,
-            out,
-            untab,
-            |c| crate::unicode::isprint_with_chartab(c, chartab),
-            translation_step,
-            |byte, buf| translate_byte_pure(byte, chartab, initialized, ff, uhex, buf),
-        )
-    })
+    transstr_buf_bytes(
+        bytes,
+        limit,
+        out,
+        untab,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+        |byte, buf| translate_byte_pure(byte, &CHARTAB, ff, uhex, buf),
+    )
 }
 
 /// # Safety
@@ -1999,37 +1968,7 @@ pub fn str_foldcase(input: &[u8], max_len: Option<usize>) -> Vec<u8> {
 
 /// The text shown for `c` with the options of now, up to its NUL (C `transchar_buf`).
 pub fn transchar(c: i32, ff: reovim_base::text::FileFormat) -> [u8; 11] {
-    host::with_chartab_state(|table, init| {
-        crate::text::translate_char(c, table, init, ff, retired::text_uhex())
-    })
-}
-
-/// [`transchar`] in the static buffer of `charset.c`: the text lives until the next call.
-pub fn transchar_static(c: i32, ff: reovim_base::text::FileFormat) -> *mut u8 {
-    let text = transchar(c, ff);
-    retired::store_transchar(text)
-}
-
-/// [`transchar_static`] for one byte (C `transchar_byte_buf`): one above 127 is never printable here.
-pub fn transchar_byte(buffer: Option<LiveBuffer<'_>>, c: i32) -> *mut u8 {
-    let ff = buffer_file_format(buffer);
-    if c < 128 {
-        return transchar_static(c, ff);
-    }
-    let mut text = [0; 11];
-    crate::text::nonprint_bytes(&mut text, c, ff, retired::text_uhex());
-    retired::store_transchar(text)
-}
-
-#[inline]
-fn chartab_has_flag(c: i32, table: &[u8; 256], mask: u8, multi: bool) -> bool {
-    if c >= 256 {
-        return multi;
-    }
-    if c <= 0 {
-        return false;
-    }
-    table[c as usize] & mask != 0
+    crate::text::translate_char(c, &CHARTAB, ff, retired::text_uhex())
 }
 
 #[unsafe(export_name = "char2cells")]
@@ -2038,37 +1977,9 @@ pub extern "C" fn reovim_char2cells(c: i32) -> i32 {
     let cells = if code >= 128 {
         retired::utf_char2cells(code)
     } else {
-        host::with_chartab_state(|chartab, _| i32::from(chartab[(code & 255) as usize] & 7))
+        CHARTAB.cells(code as u8)
     };
     cells + bias
-}
-
-/// # Safety
-/// `p` must point to a valid NUL-terminated string.
-#[unsafe(export_name = "ptr2cells")]
-pub unsafe extern "C" fn reovim_ptr2cells(p: *const u8) -> i32 {
-    // SAFETY: `p` is readable; `G_CHARTAB` has 256 bytes.
-    unsafe {
-        if *p >= 128 {
-            retired::utf_ptr2cells(p)
-        } else {
-            i32::from(*host::chartab().add(*p as usize) & 7)
-        }
-    }
-}
-
-/// `byte2cells()`: the cells of one byte, 0 for a byte of a multibyte character.
-pub fn byte2cells(b: u8) -> i32 {
-    if b >= 128 {
-        return 0;
-    }
-    host::with_chartab_state(|chartab, _| i32::from(chartab[usize::from(b)] & 7))
-}
-
-/// `vim_strsize()`: the cells of a whole text.
-pub fn strsize(text: &core::ffi::CStr) -> i32 {
-    // SAFETY: a C string is readable up to its NUL.
-    unsafe { retired::vim_strnsize(text.as_ptr().cast(), i32::MAX) }
 }
 
 /// `vim_iswordc()`: a keyword character of the current buffer.
@@ -2111,7 +2022,7 @@ pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_voi
 }
 
 pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
-    if host::with_chartab_state(|chartab, _| chartab_has_flag(c, chartab, 64, true)) || c == 93 {
+    if CHARTAB.has(c, CharTable::FNAME, true) || c == 93 {
         return true;
     }
     let byte = c as u8;
@@ -2207,10 +2118,8 @@ pub fn rem_backslash_slice(s: &[u8]) -> bool {
     if s.first() != Some(&b'\\') {
         return false;
     }
-    host::with_chartab_state(|chartab, _| {
-        rem_backslash_bytes(s, cfg!(windows), |b| {
-            chartab_has_flag(i32::from(b), chartab, 64, true)
-        })
+    rem_backslash_bytes(s, cfg!(windows), |b| {
+        CHARTAB.has(i32::from(b), CharTable::FNAME, true)
     })
 }
 
@@ -2591,14 +2500,8 @@ pub fn reovim_f_toupper(args: &mut [Value], ret: &mut Value) {
     super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, true));
 }
 
-/// # Safety
-/// `table` and `property` must satisfy `reovim_mb_class` invariants.
-pub unsafe fn reovim_f_charclass(
-    args: &mut [Value],
-    ret: &mut Value,
-    table: *const u64,
-    property: crate::unicode::Property,
-) {
+/// `charclass()`.
+pub fn reovim_f_charclass(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     if !safe_tv::check_string_arg(args, 0) {
         return;
@@ -2608,11 +2511,11 @@ pub unsafe fn reovim_f_charclass(
     else {
         return;
     };
-    // SAFETY: `table` points to 4 readable `u64` keyword bitsets and `property` is valid.
-    let class = unsafe {
-        let chartab = &*table.cast::<[u64; 4]>();
-        crate::unicode::mb_class_slice(bytes, chartab, |c| property(c))
-    };
+    let table = crate::value::window::host::curbuf_live().map_or([0; 4], |buffer| {
+        buffer.read(crate::typed_refs::buf::CHARTAB)
+    });
+    let class =
+        crate::unicode::mb_class_slice(bytes, &table, reovim_base::utf8proc::unicode_property_bits);
     safe_tv::set_number(ret, i64::from(class));
 }
 
@@ -2636,7 +2539,7 @@ mod text_safe_tests {
     use super::{
         FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
-        charidx_bytes, chartab_has_flag, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
+        charidx_bytes, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
         parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
         rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes,
         strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
@@ -3117,6 +3020,7 @@ mod text_safe_tests {
 
         chartab[b'a' as usize] = 17;
         chartab[b'\t' as usize] = 2;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
         let len = transstr_len_bytes(b"a\t", false, &chartab, |_| true, |r| (1, i32::from(r[0])));
         assert_eq!(len, 2);
         let mut out = [0u8; 16];
@@ -3217,17 +3121,14 @@ mod text_safe_tests {
     fn translate_byte_pure_and_chartab_helpers_match_rules() {
         let mut chartab = [0u8; 256];
         chartab[b'A' as usize] = 0x10;
-        chartab[b'_' as usize] = 0x40;
-        assert!(chartab_has_flag(i32::from(b'_'), &chartab, 64, true));
-        assert!(!chartab_has_flag(0, &chartab, 64, true));
-        assert!(chartab_has_flag(300, &chartab, 64, true));
+        chartab[0xa0] = 81;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
 
         let mut out = [0u8; 11];
         assert_eq!(
             translate_byte_pure(
                 b'A',
                 &chartab,
-                true,
                 reovim_base::text::FileFormat::Unix,
                 false,
                 &mut out
@@ -3239,7 +3140,6 @@ mod text_safe_tests {
             translate_byte_pure(
                 b'\t',
                 &chartab,
-                true,
                 reovim_base::text::FileFormat::Unix,
                 false,
                 &mut out
@@ -3251,7 +3151,6 @@ mod text_safe_tests {
             translate_byte_pure(
                 b'\n',
                 &chartab,
-                true,
                 reovim_base::text::FileFormat::Unix,
                 true,
                 &mut out
@@ -3263,7 +3162,6 @@ mod text_safe_tests {
             translate_byte_pure(
                 0x80,
                 &chartab,
-                true,
                 reovim_base::text::FileFormat::Unix,
                 false,
                 &mut out
@@ -3271,12 +3169,10 @@ mod text_safe_tests {
             4
         );
         assert_eq!(&out[..4], b"<80>");
-        chartab[0xa0] = 81;
         assert_eq!(
             translate_byte_pure(
                 0xa0,
                 &chartab,
-                true,
                 reovim_base::text::FileFormat::Unix,
                 false,
                 &mut out

@@ -19,29 +19,9 @@ fn space(c: i32) -> bool {
     matches!(c, 9..=13 | 32)
 }
 fn class(text: &core::ffi::CStr) -> i32 {
-    // SAFETY: `text` is NUL-terminated and `curbuf->b_chartab` is initialized on the main thread.
-    unsafe {
-        crate::unicode::reovim_mb_class(
-            text.as_ptr().cast(),
-            buffer()
-                .add(crate::input::edit::text::KEYWORD_OFFSET)
-                .cast(),
-            super::reovim_input_unicode_property,
-        )
-    }
+    crate::value::mbyte::class(text.to_bytes())
 }
-fn word(c: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf->b_chartab` is initialized.
-    unsafe {
-        crate::unicode::reovim_isword(
-            c,
-            buffer()
-                .add(crate::input::edit::text::KEYWORD_OFFSET)
-                .cast(),
-            super::reovim_input_unicode_property,
-        )
-    }
-}
+use crate::value::expression::text::is_word_char as word;
 fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     // SAFETY: `ci` holds a live grapheme cursor; grapheme break and arabic shaping globals are live.
     unsafe { crate::render::reovim_utfc_next_direct(ci, crate::value::mbyte::arabic_shaping()) }

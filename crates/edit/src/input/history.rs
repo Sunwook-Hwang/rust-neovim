@@ -883,7 +883,7 @@ fn print_history_entry_row(is_newest: bool, number: i32, text: &CStr) {
     let marker = if is_newest { b'>' } else { b' ' };
     let prefix = format_history_row_prefix(&mut buf, marker, number);
     let max_cols = crate::value::window::host::columns_val() - 10;
-    if crate::value::expression::text::strsize(text) > max_cols {
+    if crate::value::mbyte::screen_size(text.to_bytes()) > max_cols {
         crate::message::trunc_string_into(text.to_bytes(), &mut buf[prefix..], max_cols);
     } else {
         crate::text::strlcpy_bytes(&mut buf[prefix..], text.to_bytes());

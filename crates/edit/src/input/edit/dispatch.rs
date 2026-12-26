@@ -105,10 +105,7 @@ fn autocomplete(s: &mut InsertState, after_delete: bool) {
                 }
                 (*s).character = crate::cursor::reovim_char_before_cursor();
             }
-            if crate::unicode::reovim_isprint(
-                (*s).character,
-                crate::value::expression::text::chartab(),
-            ) {
+            if crate::unicode::CHARTAB.is_printable((*s).character) {
                 crate::input::edit::movement::redraw(
                     crate::cursor::curwin(),
                     crate::input::edit::movement::REDRAW_VALID,
@@ -165,17 +162,12 @@ fn normal(s: &mut InsertState) {
                 super::with_edit_state(|st| st.insstart_blank_vcol = vcol);
             }
         }
-        if crate::unicode::reovim_isword(
-            (*s).character,
-            super::buffer()
-                .add(crate::input::edit::text::KEYWORD_OFFSET)
-                .cast(),
-            super::reovim_input_unicode_property,
-        ) || (!super::arrow::reovim_echeck_abbr(if (*s).character >= 256 {
-            (*s).character + 256
-        } else {
-            (*s).character
-        }) && (*s).character != 29)
+        if crate::value::expression::text::is_word_char((*s).character)
+            || (!super::arrow::reovim_echeck_abbr(if (*s).character >= 256 {
+                (*s).character + 256
+            } else {
+                (*s).character
+            }) && (*s).character != 29)
         {
             super::text::reovim_insert_special((*s).character, false, false);
             super::with_edit_state(|st| st.revins.record_char());

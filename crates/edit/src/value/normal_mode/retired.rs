@@ -264,7 +264,6 @@ use crate::value::marks::retired::entry_setmark as setmark;
 pub(super) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(super) use crate::value::mbyte::retired::mb_adjust_cursor;
 pub(super) use crate::value::mbyte::retired::mb_charlen;
-pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
 use crate::value::mbyte::retired::utfc_ptr2len;
 pub(super) use crate::value::operators::adjust_cursor_eol;
 use crate::value::operators::do_join;

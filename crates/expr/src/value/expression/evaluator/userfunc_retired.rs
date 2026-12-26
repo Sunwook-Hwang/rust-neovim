@@ -152,7 +152,6 @@ pub(super) use crate::profile_retired::{
     script_prof_save,
 };
 pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
-pub(super) use crate::text::vim_strsize;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 
 pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;

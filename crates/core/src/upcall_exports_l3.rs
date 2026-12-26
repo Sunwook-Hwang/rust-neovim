@@ -534,12 +534,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
     }
 }
 
-#[unsafe(export_name = "reovim_upcall_l3_regex_input_unicode_property")]
-pub extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
-    // SAFETY: pure Unicode codepoint property lookup.
-    crate::value::mbyte::retired::reovim_input_unicode_property(c)
-}
-
 /// Allocates a list with one reference for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
 pub extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {

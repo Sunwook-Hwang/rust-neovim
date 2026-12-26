@@ -2,11 +2,7 @@
 pub(super) mod events;
 use super::Tui;
 use crate::event::grid_row::Cell;
-use crate::{
-    grid::controller,
-    terminfo::entries::Cap,
-    value::mbyte::retired::{reovim_input_unicode_property, utf_char2cells},
-};
+use crate::{grid::controller, terminfo::entries::Cap, value::mbyte::retired::utf_char2cells};
 use reovim_base::unicode::utf_ambiguous_slice;
 
 impl Tui {
@@ -159,7 +155,8 @@ impl Tui {
         }
         let mut buf = [0u8; 32];
         let len = controller::schar_write_into(data, &mut buf);
-        let mut ambiguous = utf_ambiguous_slice(&buf[..len], |c| reovim_input_unicode_property(c));
+        let mut ambiguous =
+            utf_ambiguous_slice(&buf[..len], crate::utf8proc::unicode_property_bits);
         if double && (ambiguous || utf_char2cells(controller::schar_get_first_codepoint(data)) == 1)
         {
             ambiguous = true;

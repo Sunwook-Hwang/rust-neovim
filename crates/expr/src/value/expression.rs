@@ -480,21 +480,18 @@ fn string_slice_cstr(s: &CStr, first: i64, last: i64, exclusive: bool) -> *mut u
         duplicate_bytes(&with_nul[start..end as usize])
     }
 }
+use crate::unicode::CharTable;
 /// Pure Safe Rust scanner for environment variable name bytes using Vim's `g_chartab` (`0x20` = ID char).
 #[inline]
-pub fn scan_env_len_bytes(source: &[u8], chartab: &[u8; 256]) -> usize {
+pub fn scan_env_len_bytes(source: &[u8], chartab: &CharTable) -> usize {
     source
         .iter()
-        .take_while(|&&b| (chartab[usize::from(b)] & 0x20) != 0)
+        .take_while(|&&b| chartab.has(b.into(), CharTable::IDENT, false))
         .count()
 }
 /// Length of the environment variable name at the start of `source`.
 pub(crate) fn env_name_len(source: &[u8]) -> usize {
-    // SAFETY: `g_chartab` is a live 256-byte table on the main thread.
-    let chartab = unsafe {
-        &*crate::value::expression::evaluator::retired::hosts::reovim_chartab().cast::<[u8; 256]>()
-    };
-    scan_env_len_bytes(source, chartab)
+    scan_env_len_bytes(source, &crate::unicode::CHARTAB)
 }
 /// Pure Safe Rust Vimscript identifier scanner matching `get_id_len`: returns `(id_len, next_offset)`
 /// where `next_offset` skips trailing spaces/tabs when `id_len != 0`.
@@ -3132,6 +3129,7 @@ mod safe_helper_tests {
             chartab[usize::from(b)] = 0x20;
         }
         chartab[usize::from(b'_')] = 0x20;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
         assert_eq!(scan_env_len_bytes(b"HOME_1/bin", &chartab), 6);
         assert_eq!(scan_env_len_bytes(b"/bin", &chartab), 0);
         assert_eq!(scan_env_len_bytes(b"", &chartab), 0);

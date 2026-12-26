@@ -7,6 +7,7 @@ use crate::allocation::reovim_xstrdup as copy_text;
 use crate::options::{OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
+use crate::unicode::{CHARTAB, CharTable};
 use crate::value::TypedPayload;
 use crate::value::event::EventScope;
 use crate::value::ex_command::ExCommand;
@@ -92,8 +93,9 @@ safe_export!(reovim_wildmenu_match_len, (xp:&Expand,text:*const u8) -> i32, {
     let mut width = 0;
     while *text != 0 {
         text = text.add(reovim_skip_wildmenu_char(xp,text) as usize);
-        width += crate::options::retired::ptr2cells(text);
-        text = text.add(crate::options::host::cluster_length(text) as usize);
+        let size = crate::options::host::cluster_length(text) as usize;
+        width += crate::value::mbyte::first_cells(core::slice::from_raw_parts(text, size));
+        text = text.add(size);
     }
     width
 });
@@ -722,12 +724,25 @@ pub(crate) fn command_line_c_string() -> *mut u8 {
 }
 // The column where the character at `text`, `cells` wide, starts when `column` is next: a wide one that
 // does not fit in the row goes to the next row.
-safe_export!(reovim_correct_screencol, (text:*const u8,cells:i32,column:i32) -> i32, {
-    let columns = *crate::value::window::host::columns();
-    if cells > 1 && column % columns + cells > columns && crate::options::host::cluster_length(text) > 1 && crate::unicode::reovim_unicode_ptr2cells(text,&crate::value::mbyte::retired::reovim_width_options(),crate::options::host::unicode_property()) > 1 {
+fn correct_screencol(line: &CommandLine, position: i32, cells: i32, column: i32) -> i32 {
+    let columns = crate::value::window::host::columns_val();
+    let wide = || {
+        line.byte(position) >= 128 && cluster_at(line, position) > 1 && cells_at(line, position) > 1
+    };
+    if cells > 1 && column % columns + cells > columns && wide() {
         column + 1
-    } else { column }
-});
+    } else {
+        column
+    }
+}
+/// The cells of the character of the text at `position`.
+fn cells_at(line: &CommandLine, position: i32) -> i32 {
+    if reovim_base::editor_globals::cmdline_star() > 0 {
+        return 1;
+    }
+    let text = line.text();
+    crate::value::mbyte::first_cells(text.get(position.max(0) as usize..).unwrap_or_default())
+}
 safe_export!(reovim_cmd_screencol, (line:&CommandLine,position:i32) -> i32, {
     let mut column = line.indent.get() + i32::from(line.first.get() != 0);
     let mut maximum = i32::MAX;
@@ -744,8 +759,8 @@ safe_export!(reovim_cmd_screencol, (line:&CommandLine,position:i32) -> i32, {
     let mut index = 0;
     while index < end {
         let text = start.add(index as usize);
-        let cells = if reovim_base::editor_globals::cmdline_star() > 0 { 1 } else { crate::options::retired::ptr2cells(text) };
-        column = reovim_correct_screencol(text,cells,column) + cells;
+        let cells = cells_at(line,index);
+        column = correct_screencol(line,index,cells,column) + cells;
         if column >= maximum { column -= cells; break; }
         index += crate::options::host::cluster_length(text);
     }
@@ -2087,16 +2102,12 @@ safe_export!(set_context_for_wildcard_arg, (xp:&Expand,argument:&CStr,shell:bool
         xp.shell.set(true);
         if pattern == start { context = expand::SHELLCMD; }
     }
-    if let [b'$', name @ ..] = &text[pattern..] {
-        let chartab = core::slice::from_raw_parts(
-            crate::value::mbyte::retired::reovim_width_options().chartab,
-            256,
-        );
-        if name.iter().all(|&b| chartab[b as usize] & 0x20 != 0) {
-            context = expand::ENV_VARS;
-            pattern += 1;
-            if *completion != expand::USER_DEFINED && *completion != expand::USER_LIST { *completion = expand::ENV_VARS; }
-        }
+    if let [b'$', name @ ..] = &text[pattern..]
+        && name.iter().all(|&b| CHARTAB.has(b.into(), CharTable::IDENT, false))
+    {
+        context = expand::ENV_VARS;
+        pattern += 1;
+        if *completion != expand::USER_DEFINED && *completion != expand::USER_LIST { *completion = expand::ENV_VARS; }
     }
     if is_tilde_user_pattern(&text[pattern..])
         && crate::environment::users::entry_match_user(argument.as_ptr().cast::<u8>().add(pattern + 1)) >= 1
@@ -2795,8 +2806,8 @@ safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32
     while index < length && line.position.get() < line.length.get() {
         let position = line.position.get();
         let text = line.text_ptr().add(position as usize);
-        let cells = if reovim_base::editor_globals::cmdline_star() > 0 { 1 } else { crate::options::retired::ptr2cells(text) };
-        line.screen_column.set(reovim_correct_screencol(text,cells,line.screen_column.get()));
+        let cells = cells_at(line,position);
+        line.screen_column.set(correct_screencol(line,position,cells,line.screen_column.get()));
         if line.screen_column.get()+cells < maximum { line.screen_column.set(line.screen_column.get() + cells); }
         let extra = (crate::options::host::cluster_length(text)-1).min(length-index-1);
         line.position.set(line.position.get() + (extra+1));
@@ -3046,7 +3057,7 @@ safe_export!(reovim_showmatches, (xp:&Expand,display_menu:bool,display_list:bool
             let text = if !tail && [expand::FILES,expand::SHELLCMD,expand::BUFFERS].contains(&current) {
                 crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer()
             } else { shown_name(match_name,tail).as_ptr().cast_mut().cast() };
-            width = width.max(crate::options::retired::vim_strsize(text));
+            width = width.max(crate::value::mbyte::screen_size(CStr::from_ptr(text.cast()).to_bytes()));
         }
         let rows = if xp.context.get() == expand::TAGS_LISTFILES { count }
         else { width += 2; let columns = ((*crate::value::window::host::columns()+2)/width).max(1); (count+columns-1)/columns };
@@ -3214,11 +3225,7 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
         }
     }
     let mut text = command.add(arg_offset);
-    let chartab = core::slice::from_raw_parts(
-        crate::value::mbyte::retired::reovim_width_options().chartab,
-        256,
-    );
-    let search_delimiter = if optional && *text > 0 && chartab[*text as usize] & 0x20 != 0 { b' ' as i32 }
+    let search_delimiter = if optional && CHARTAB.has(i32::from(*text), CharTable::IDENT, false) { b' ' as i32 }
         else { let value = *text as i32; text = text.add(1); value };
     *delimiter = search_delimiter;
     let mut magic = 0;
@@ -3535,10 +3542,10 @@ safe_export!(reovim_command_line_left_right_mouse, (line:&CommandLine,state:*mut
     while line.position.get() < line.length.get() {
         let position = line.position.get();
         let text = line.text_ptr().add(position as usize);
-        let cells = if reovim_base::editor_globals::cmdline_star()>0 { 1 } else { crate::options::retired::ptr2cells(text) };
+        let cells = cells_at(line,position);
         let column = line.screen_column.get();
         if reovim_base::editor_globals::mouse_row() <= reovim_base::editor_globals::cmdline_row()+column / *crate::value::window::host::columns() && reovim_base::editor_globals::mouse_col() < column % *crate::value::window::host::columns()+cells { break; }
-        line.screen_column.set(reovim_correct_screencol(text,cells,line.screen_column.get()));
+        line.screen_column.set(correct_screencol(line,position,cells,line.screen_column.get()));
         line.position.set(line.position.get() + crate::options::host::cluster_length(text));
         line.screen_column.set(line.screen_column.get() + cells);
     }
@@ -3913,11 +3920,11 @@ safe_export!(reovim_command_line_erase_chars, (line:&CommandLine,state:*mut c_vo
             while offset > 0 && matches!(buf_slice[offset], 9..=13 | 32) {
                 offset = command_previous_char_offset(buf_slice, offset);
             }
-            let class = crate::value::mbyte::retired::mb_get_class(buffer.add(offset));
-            while offset > 0 && crate::value::mbyte::retired::mb_get_class(buffer.add(offset)) == class {
+            let class = crate::value::mbyte::class(&buf_slice[offset..]);
+            while offset > 0 && crate::value::mbyte::class(&buf_slice[offset..]) == class {
                 offset = command_previous_char_offset(buf_slice, offset);
             }
-            if crate::value::mbyte::retired::mb_get_class(buffer.add(offset)) != class {
+            if crate::value::mbyte::class(&buf_slice[offset..]) != class {
                 offset += crate::options::host::cluster_length(buffer.add(offset)) as usize;
             }
         }
@@ -4935,12 +4942,12 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,found:&FoundNames,selected:i32,
         } else {
             while *text!=0 {
                 text=text.add(reovim_skip_wildmenu_char(xp,text) as usize);
-                cells+=crate::options::retired::ptr2cells(text);
                 let size=crate::options::host::cluster_length(text) as usize;
+                cells+=crate::value::mbyte::first_cells(core::slice::from_raw_parts(text,size));
                 if size>1 { ptr::copy_nonoverlapping(text,buffer.add(length),size);text=text.add(size);length+=size; }
                 else {
-                    let translated=crate::options::host::completion_translate_byte(*text as i32);let size=bytes(translated).len();
-                    ptr::copy_nonoverlapping(translated,buffer.add(length),size+1);length+=size;text=text.add(1);
+                    let translated=crate::message::translated(i32::from(*text),true,reovim_base::typed_refs::buffer_file_format(crate::value::window::host::curbuf_live()));let size=reovim_base::hashtab::cstr_prefix(&translated).0.len();
+                    ptr::copy_nonoverlapping(translated.as_ptr(),buffer.add(length),size+1);length+=size;text=text.add(1);
                 }
             }
         }
@@ -5482,7 +5489,7 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
                 loop {
                     let position=line.position.get();
                     if position>=line.length.get() { break; }
-                    let cells=if reovim_base::editor_globals::cmdline_star()>0 { 1 } else { crate::options::retired::ptr2cells(line.text_ptr().add(position as usize)) };
+                    let cells=cells_at(line,position);
                     if reovim_base::editor_globals::key_typed() && line.screen_column.get().wrapping_add(cells)>=(*crate::value::window::host::columns()).wrapping_mul(*crate::value::window::host::rows()) { break; }
                     line.screen_column.set(line.screen_column.get() + cells);
                     line.position.set(line.position.get() + cluster_at(line,position));
@@ -5497,7 +5504,7 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
                     let position=line.position.get()-1;
                     let position=position-head_offset_at(line,position);
                     line.position.set(position);
-                    line.screen_column.set(line.screen_column.get() - (if reovim_base::editor_globals::cmdline_star()>0 { 1 } else { crate::options::retired::ptr2cells(line.text_ptr().add(position as usize)) }));
+                    line.screen_column.set(line.screen_column.get() - cells_at(line,position));
                     if position<=0 || !(key==keys[8] || key==keys[10] || reovim_base::editor_globals::mod_mask() & 6!=0) || line.byte(position-1)==b' ' { break; }
                 }
                 line.screen_column.set(reovim_cmd_screencol(line,line.position.get()));

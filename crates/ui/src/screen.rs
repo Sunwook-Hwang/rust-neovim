@@ -1186,10 +1186,8 @@ fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
                 at_cursor.len() > 1
                     && crate::statusline::slice_cluster_cells(&at_cursor[..at_cursor.len() - 1])
                         == 2
-                    && crate::unicode::reovim_isprint(
-                        crate::utf8::reovim_utf_ptr2char(at_cursor.as_ptr()),
-                        crate::value::expression::text::chartab(),
-                    )
+                    && crate::unicode::CHARTAB
+                        .is_printable(crate::utf8::decode_with_length_slice(at_cursor).1)
             });
             let width = if wide { 2 } else { 1 };
             col = compute_rtl_cursor_col(w.view_width(), w.read(win::WCOL), width);

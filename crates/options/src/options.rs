@@ -642,15 +642,16 @@ pub extern "C" fn reovim_did_set_shellpipe_redir(args: &mut OptionSet<'_>) -> *c
         crate::options::host::percent_error()
     }
 }
-option_cb!(reovim_did_set_showbreak, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_showbreak(args: &mut OptionSet<'_>) -> *const u8 {
+    let arabic = reovim_base::live_state::arabic_shaping();
     let ok = every_cluster_single_cell_with(args.text().read().to_bytes(), |slice| {
         (
-            crate::options::retired::ptr2cells(slice.as_ptr()),
-            crate::options::host::cluster_length(slice.as_ptr()) as usize,
+            crate::value::mbyte::first_cells(slice),
+            reovim_base::diff_text::cluster_slice(slice, arabic),
         )
     });
     if ok { ptr::null() } else { SHOWBREAK_ERROR }
-});
+}
 pub extern "C" fn reovim_did_set_showcmdloc(args: &mut OptionSet<'_>) -> *const u8 {
     let error = reovim_did_set_str_generic(args);
     if error.is_null() {
@@ -1470,16 +1471,19 @@ fn validate_shada(value: &[u8]) -> Result<(), ShadaError> {
     Ok(())
 }
 
-option_cb!(reovim_did_set_shada, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_shada(args: &mut OptionSet<'_>) -> *const u8 {
     match validate_shada(reovim_base::option_values::SHADA.read().to_bytes()) {
         Ok(()) => {}
         Err(ShadaError::IllegalChar(ch)) => {
             return illegal_char_error(args.error, ch);
         }
         Err(ShadaError::MissingNumber(ch)) => {
-            return args.error.write(c"E526: Missing number after <%s>",
-                bytes(crate::options::host::completion_translate_byte(i32::from(ch))),
+            let ff = reovim_base::typed_refs::buffer_file_format(
+                crate::value::window::host::curbuf_live(),
             );
+            let shown = crate::message::translated(i32::from(ch), true, ff);
+            let shown = reovim_base::hashtab::cstr_prefix(&shown).0;
+            return args.error.write(c"E526: Missing number after <%s>", shown);
         }
         Err(ShadaError::MissingComma) => {
             return if args.error.is_empty() {
@@ -1489,9 +1493,13 @@ option_cb!(reovim_did_set_shada, (args:&mut OptionSet<'_>) -> *const u8, {
             };
         }
     }
-    if reovim_base::option_values::SHADA.first_byte()!=0 && crate::options::retired::get_shada_parameter(b'\'' as i32)<0 { return c"E528: Must specify a ' value".as_ptr().cast(); }
+    if reovim_base::option_values::SHADA.first_byte() != 0
+        && crate::options::retired::get_shada_parameter(b'\'' as i32) < 0
+    {
+        return c"E528: Must specify a ' value".as_ptr().cast();
+    }
     ptr::null()
-});
+}
 /// Whether 'listchars' and 'fillchars' of every window still fit after the width of characters
 /// changed. Returns the error, or null.
 pub extern "C" fn reovim_check_chars_options() -> *const u8 {
@@ -4243,7 +4251,7 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
                 else {
                     let width = with_option_value(option,flags,|value| display_width_with(value, |slice| {
                         (
-                            crate::options::retired::ptr2cells(slice.as_ptr()),
+                            crate::value::mbyte::first_cells(slice),
                             crate::options::host::cluster_length(slice.as_ptr()) as usize,
                         )
                     }));

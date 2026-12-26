@@ -375,16 +375,14 @@ fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
     last - (col - tabcol) % last
 }
 
-/// Safe pure tabstop padding calculation for optional `vartabs`.
+/// The cells of a tab at `col`; `vartabs` has the widths of 'vartabstop', and is empty without it.
 #[inline]
-pub fn tabstop_padding(col: i32, ts: i64, vartabs: Option<&[i32]>) -> i32 {
-    match vartabs {
-        Some(vts) if !vts.is_empty() => tabstop_padding_slice(col, vts),
-        _ => {
-            let ts = if ts == 0 { 8 } else { ts };
-            (ts - i64::from(col) % ts) as i32
-        }
+pub fn tabstop_padding(col: i32, ts: i64, vartabs: &[i32]) -> i32 {
+    if !vartabs.is_empty() {
+        return tabstop_padding_slice(col, vartabs);
     }
+    let ts = if ts == 0 { 8 } else { ts };
+    (ts - i64::from(col) % ts) as i32
 }
 
 /// # Safety
@@ -394,9 +392,9 @@ pub unsafe fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 
     // SAFETY: caller supplies null or a valid vartabstop array with `vts[0]` entries.
     let slice = unsafe {
         if vts.is_null() || *vts == 0 {
-            None
+            &[]
         } else {
-            Some(core::slice::from_raw_parts(vts.add(1), *vts as usize))
+            core::slice::from_raw_parts(vts.add(1), *vts as usize)
         }
     };
     tabstop_padding(col, ts, slice)
@@ -412,18 +410,6 @@ pub fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
     }
 }
 
-#[repr(C)]
-pub struct LineOptions {
-    pub use_tabstop: bool,
-    pub wrap: bool,
-    pub emoji: bool,
-    pub width1: i32,
-    pub width2: i32,
-    pub tabstop: i64,
-    pub vartabs: *const i32,
-    pub chartab: *const u8,
-}
-
 /// Borrowed safe configuration for [`linesize_slice`].
 pub struct LineConfig<'a> {
     pub use_tabstop: bool,
@@ -431,73 +417,9 @@ pub struct LineConfig<'a> {
     pub width1: i32,
     pub width2: i32,
     pub tabstop: i64,
-    pub vartabs: Option<&'a [i32]>,
-    pub chartab: &'a [u8; 256],
+    /// The column widths of 'vartabstop'; empty when the option is not set.
+    pub vartabs: &'a [i32],
     pub width_table: crate::unicode::WidthTable<'a>,
-}
-
-/// # Safety
-/// `line`/`options` obey the traversal contract; `width_options` has readable tables; `property` implements the host Unicode rules.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_linesize_unicode(
-    line: *mut u8,
-    start: i32,
-    limit: i32,
-    options: *const LineOptions,
-    width_options: *const crate::unicode::WidthOptions,
-    property: crate::unicode::Property,
-    arabic: bool,
-) -> i32 {
-    static EMPTY_CHARTAB: [u8; 256] = [0; 256];
-    if limit <= 0 {
-        return start;
-    }
-    // SAFETY: caller supplies valid line, option snapshots and callbacks.
-    unsafe {
-        let o = &*options;
-        let w = &*width_options;
-        let bytes = if limit == i32::MAX {
-            core::ffi::CStr::from_ptr(line.cast()).to_bytes()
-        } else {
-            let max_scan = (limit as usize).saturating_add(16);
-            let mut scan = 0usize;
-            while scan < max_scan && *line.add(scan) != 0 {
-                scan += 1;
-            }
-            core::slice::from_raw_parts(line, scan)
-        };
-        let vartabs = if o.vartabs.is_null() || *o.vartabs == 0 {
-            None
-        } else {
-            Some(core::slice::from_raw_parts(
-                o.vartabs.add(1),
-                *o.vartabs as usize,
-            ))
-        };
-        let chartab = if o.chartab.is_null() {
-            &EMPTY_CHARTAB
-        } else {
-            &*o.chartab.cast::<[u8; 256]>()
-        };
-        let config = LineConfig {
-            use_tabstop: o.use_tabstop,
-            wrap: o.wrap,
-            width1: o.width1,
-            width2: o.width2,
-            tabstop: o.tabstop,
-            vartabs,
-            chartab,
-            width_table: w.as_table(),
-        };
-        linesize_slice(
-            bytes,
-            start,
-            limit,
-            &config,
-            |ch| property(ch),
-            |a, b, s| crate::grapheme::composes(a, b, s, arabic),
-        )
-    }
 }
 
 #[inline]
@@ -616,7 +538,7 @@ pub fn adjust_wide_wrap(
     }
 }
 
-/// Safe slice core for [`reovim_linesize_unicode`]: computes display cell width from
+/// The display cell width of a line from
 /// `start` across up to `limit` bytes of `bytes` (stopping at any NUL byte).
 pub fn linesize_slice(
     bytes: &[u8],
@@ -642,7 +564,7 @@ pub fn linesize_slice(
             let cells = if byte == b'\t' && config.use_tabstop {
                 tabstop_padding(col, config.tabstop, config.vartabs)
             } else {
-                i32::from(config.chartab[byte as usize] & 7)
+                config.width_table.chartab.cells(byte)
             };
             let Some(next_col) = add_cells_clamped(col, cells) else {
                 return i32::MAX;
@@ -660,7 +582,7 @@ pub fn linesize_slice(
             let w = if c <= 0 {
                 4
             } else if c < 0x80 {
-                i32::from(config.chartab[c as usize] & 7)
+                config.width_table.chartab.cells(c as u8)
             } else {
                 let (base_cells, prop) =
                     crate::unicode::cells_info_with::<true>(c, &config.width_table, &mut property);
@@ -942,21 +864,21 @@ mod tests {
         assert_eq!(char_info_slice(&[0xe2, 0x82]), (1, -1));
         assert_eq!(char_info_slice(&[0xc0, 0x80]), (2, 0));
 
-        assert_eq!(tabstop_padding(3, 0, None), 5);
-        assert_eq!(tabstop_padding(3, 4, Some(&[])), 1);
-        assert_eq!(tabstop_padding(3, 4, Some(&[4, 8])), 1);
+        assert_eq!(tabstop_padding(3, 0, &[]), 5);
+        assert_eq!(tabstop_padding(3, 4, &[]), 1);
+        assert_eq!(tabstop_padding(3, 4, &[4, 8]), 1);
 
         let mut chartab = [0u8; 256];
         chartab[0x20..=0x7e].fill(0x11);
         chartab[b'\t' as usize] = 2;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
         let config = LineConfig {
             use_tabstop: true,
             wrap: true,
             width1: 8,
             width2: 8,
             tabstop: 4,
-            vartabs: None,
-            chartab: &chartab,
+            vartabs: &[],
             width_table: crate::unicode::WidthTable {
                 chartab: &chartab,
                 intervals: &[],

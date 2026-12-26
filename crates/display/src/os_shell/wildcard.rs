@@ -72,8 +72,12 @@ fn halve_wildcard_pattern_with(
 
 fn halve_wildcard_pattern(pat: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
-        crate::value::mbyte::with_width_table(|table| {
-            halve_wildcard_pattern_with(pat, true, |b| table.chartab[usize::from(b)] & 0x40 != 0)
+        halve_wildcard_pattern_with(pat, true, |b| {
+            reovim_base::unicode::CHARTAB.has(
+                b.into(),
+                reovim_base::unicode::CharTable::FNAME,
+                true,
+            )
         })
     } else {
         halve_wildcard_pattern_with(pat, false, |_| false)

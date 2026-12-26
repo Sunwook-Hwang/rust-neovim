@@ -6,6 +6,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen, tolower};
+use crate::unicode::{CharTable, WidthTable};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
@@ -305,44 +306,6 @@ pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: A
         out
     }
 }
-/// Checks whether character `c` matches `mask` in a 256-byte `chartab` (returning `multi` for `c >= 256`).
-#[inline]
-pub fn chartab_has_mask(c: i32, table: &[u8; 256], mask: u32, multi: bool) -> bool {
-    if c >= 256 {
-        return multi;
-    }
-    if c <= 0 {
-        return false;
-    }
-    u32::from(table[c as usize]) & mask != 0
-}
-
-/// Checks whether character `c` is valid in a file name according to a 256-byte `chartab`.
-#[inline]
-pub fn is_fname_char(c: i32, table: &[u8; 256]) -> bool {
-    if matches!(c, 44 | 32 | 64 | 58) || c >= 256 {
-        return true;
-    }
-    if c <= 0 {
-        return false;
-    }
-    table[c as usize] & 0x40 != 0
-}
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe fn reovim_text_chartab(c: i32, table: *const u8, mask: u32, multi: bool) -> bool {
-    if c >= 256 {
-        return multi;
-    }
-    if c <= 0 {
-        return false;
-    }
-    // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
-    let table = unsafe { &*table.cast::<[u8; 256]>() };
-    chartab_has_mask(c, table, mask, multi)
-}
 #[inline]
 fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
     let digits = if c > 0xffff {
@@ -568,113 +531,62 @@ pub fn nonprint_bytes(out: &mut [u8], mut c: i32, ff: FileFormat, uhex: bool) {
         out[2] = 0;
     }
 }
-/// # Safety
-/// out has at least five writable bytes; c is a C byte/nonprintable code.
-pub unsafe fn reovim_text_nonprint(out: *mut u8, c: i32, ff: FileFormat, uhex: bool) {
-    // SAFETY: caller supplies at least 5 writable bytes at `out`.
-    nonprint_bytes(
-        unsafe { core::slice::from_raw_parts_mut(out, 5) },
-        c,
-        ff,
-        uhex,
-    );
-}
-#[inline]
-fn translate_bytes(
-    c: i32,
-    buf: &mut [u8],
-    table: &[u8],
-    initialized: bool,
-    ff: FileFormat,
-    uhex: bool,
-) {
+/// The text shown for `c`, NUL-terminated: at most `~@` and `<xx>`, or `<xxxxxx>`.
+pub fn translate_char(c: i32, table: &CharTable, ff: FileFormat, uhex: bool) -> [u8; 11] {
+    let mut out = [0; 11];
     let (c, offset) = if c < 0 {
-        buf[0] = b'~';
-        buf[1] = b'@';
+        out[..2].copy_from_slice(b"~@");
         (c.wrapping_neg() & 255, 2)
     } else {
         (c, 0)
     };
-    let target = &mut buf[offset..];
-    let printable = (!initialized && (32..=126).contains(&c))
-        || (c > 0 && c <= 255 && table[c as usize] & 0x10 != 0);
-    if printable {
-        target[0] = c as u8;
-        target[1] = 0;
-    } else if c <= 255 {
-        nonprint_bytes(target, c, ff, uhex);
-    } else {
+    let target = &mut out[offset..];
+    if c > 255 {
         hexchar_bytes(target, c);
+    } else if table.is_shown(c) {
+        target[0] = c as u8;
+    } else {
+        nonprint_bytes(target, c, ff, uhex);
     }
-}
-
-/// The text shown for `c`, NUL-terminated: at most `~@` and `<xx>`, or `<xxxxxx>`.
-pub fn translate_char(
-    c: i32,
-    table: &[u8; 256],
-    initialized: bool,
-    ff: FileFormat,
-    uhex: bool,
-) -> [u8; 11] {
-    let mut out = [0; 11];
-    translate_bytes(c, &mut out, table, initialized, ff, uhex);
     out
 }
 
-/// # Safety
-/// out has eleven writable bytes; table has 256 readable bytes. Output retains
-/// the C static-buffer lifetime. Flags are the original option snapshots.
-pub unsafe fn reovim_text_translate(
-    c: i32,
-    out: *mut u8,
-    table: *const u8,
-    initialized: bool,
-    ff: FileFormat,
-    uhex: bool,
-) -> *mut u8 {
-    // SAFETY: `out` has 11 writable bytes and `table` has 256 readable bytes.
-    let (buf, tbl) = unsafe {
-        (
-            core::slice::from_raw_parts_mut(out, 11),
-            core::slice::from_raw_parts(table, 256),
-        )
-    };
-    translate_bytes(c, buf, tbl, initialized, ff, uhex);
-    out
-}
-/// # Safety
-/// p is terminated through any cluster starting before limit. Options' tables
-/// and Unicode callbacks obey the original width/cluster contracts.
-pub unsafe fn reovim_text_screen_size(
-    p: *const u8,
-    limit: i32,
-    o: *const crate::unicode::WidthOptions,
-    property: crate::unicode::Property,
-    arabic: bool,
-) -> i32 {
-    if p.is_null() || limit <= 0 {
-        return 0;
+/// `vim_strnsize()`: the cells of the characters that start in the first `limit` bytes of `text`.
+/// The text ends at its first NUL. A control character counts as it is shown, unlike in
+/// [`crate::unicode::string_cells_slice`].
+pub fn screen_size(text: &[u8], limit: usize, table: &WidthTable<'_>, arabic: bool) -> i32 {
+    let (mut offset, mut width) = (0usize, 0i32);
+    while offset < limit {
+        let rest = text.get(offset..).unwrap_or_default();
+        let (cells, len) = match rest {
+            [] | [0, ..] => break,
+            [byte @ ..128, ..128, ..] => (table.chartab.cells(*byte), 1),
+            [byte, ..] => {
+                let (len, c) = crate::utf8::decode_with_length_slice(rest);
+                let cells = if *byte < 128 {
+                    table.chartab.cells(*byte)
+                } else if len == 1 {
+                    4
+                } else {
+                    crate::unicode::decoded_cells_with(
+                        c,
+                        table,
+                        crate::utf8proc::unicode_property_bits,
+                        || crate::utf8::decode_with_length_slice(&rest[len..]).1 == 0xfe0f,
+                    )
+                };
+                let cluster = crate::grapheme::cluster_len_slice::<false>(
+                    rest,
+                    arabic,
+                    crate::grapheme::stateful_break,
+                );
+                (cells, cluster)
+            }
+        };
+        width = width.wrapping_add(cells);
+        offset += len;
     }
-    // SAFETY: only complete terminated clusters are traversed, as in vim_strnsize.
-    unsafe {
-        let (mut offset, mut width) = (0usize, 0i32);
-        let limit_usize = limit as usize;
-        while offset < limit_usize && *p.add(offset) != 0 {
-            let q = p.add(offset);
-            let rem = limit_usize - offset;
-            let first = crate::render::decode_bounded(q, rem).unwrap_or((1, i32::from(*q)));
-            let cells = if *q < 128 {
-                reovim_text_byte_cells(i32::from(*q), (*o).chartab)
-            } else if first.0 == 1 {
-                4
-            } else {
-                crate::unicode::decoded_cells(q, first.1, first.0 as i32, &*o, property)
-            };
-            width = width.wrapping_add(cells);
-            offset += crate::grapheme::decoded_cluster::<false>(q, rem, first, arabic);
-        }
-        width
-    }
+    width
 }
 
 #[inline]
@@ -977,25 +889,6 @@ pub fn parse_list_range(text: &[u8]) -> (Option<ListRange>, usize) {
     (Some(range), at)
 }
 
-/// Returns the display cell width (low 3 bits) for an ASCII byte in `table`, or `0` outside `[0, 128)`.
-#[inline]
-pub fn byte_cells_in_table(byte: i32, table: &[u8]) -> i32 {
-    if !(0..128).contains(&byte) {
-        return 0;
-    }
-    i32::from(table[byte as usize] & 7)
-}
-
-/// # Safety
-/// A nonnegative byte below 128 addresses the native character table.
-pub unsafe fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
-    if byte >= 128 {
-        return 0;
-    }
-    // SAFETY: caller guarantees `0 <= byte < 128` and `table` has at least 128 readable bytes.
-    let tbl = unsafe { core::slice::from_raw_parts(table, 128) };
-    byte_cells_in_table(byte, tbl)
-}
 /// # Safety
 /// Text is readable through its first nonblank byte or NUL.
 pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
@@ -1609,16 +1502,17 @@ mod striequal_tests {
 
         let mut table = [0u8; 256];
         table[b'a' as usize] = 0x45;
-        assert!(chartab_has_mask(b'a' as i32, &table, 0x04, false));
-        assert!(!chartab_has_mask(b'b' as i32, &table, 0x04, false));
-        assert!(chartab_has_mask(256, &table, 0x04, true));
-        assert!(!chartab_has_mask(0, &table, 0x04, true));
-        assert!(is_fname_char(b'a' as i32, &table));
-        assert!(is_fname_char(b':' as i32, &table));
-        assert!(!is_fname_char(b'b' as i32, &table));
-        assert_eq!(byte_cells_in_table(b'a' as i32, &table[..128]), 5);
-        assert_eq!(byte_cells_in_table(-1, &table[..128]), 0);
-        assert_eq!(byte_cells_in_table(128, &table[..128]), 0);
+        let table = CharTable::from_bytes(table);
+        assert!(table.has(b'a' as i32, 0x04, false));
+        assert!(!table.has(b'b' as i32, 0x04, false));
+        assert!(table.has(256, 0x04, true));
+        assert!(!table.has(0, 0x04, true));
+        assert!(!table.has(-1, 0x04, true));
+        assert!(table.is_fname_char(b'a' as i32));
+        assert!(table.is_fname_char(b':' as i32));
+        assert!(!table.is_fname_char(b'b' as i32));
+        assert_eq!(table.byte_cells(b'a' as i32), 5);
+        assert_eq!(table.byte_cells(128), 0);
 
         let mut cat_buf = *b"hi\0xxxxx";
         assert_eq!(strlcat_bytes(&mut cat_buf, b" there"), 8);

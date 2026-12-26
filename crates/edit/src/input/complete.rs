@@ -1214,10 +1214,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    fn has_chartab_flag(c: i32, mask: u32, multi: bool) -> bool {
-        crate::value::mbyte::with_chartab(|table| {
-            crate::text::chartab_has_mask(c, table, mask, multi)
-        })
+    fn has_chartab_flag(c: i32, mask: u8, multi: bool) -> bool {
+        crate::unicode::CHARTAB.has(c, mask, multi)
     }
 
     #[inline]
@@ -1243,17 +1241,13 @@ pub(crate) mod host {
     #[inline]
     pub(crate) fn word(c: i32) -> bool {
         let tab = live_curbuf().read(buf::CHARTAB);
-        crate::unicode::isword_with(c, &tab, |ch| {
-            crate::input::edit::reovim_input_unicode_property(ch)
-        })
+        crate::unicode::isword_with(c, &tab, crate::utf8proc::unicode_property_bits)
     }
 
     #[inline]
     pub(crate) fn word_class(text: &[u8]) -> i32 {
         let tab = live_curbuf().read(buf::CHARTAB);
-        crate::unicode::mb_class_slice(text, &tab, |ch| {
-            crate::input::edit::reovim_input_unicode_property(ch)
-        })
+        crate::unicode::mb_class_slice(text, &tab, crate::utf8proc::unicode_property_bits)
     }
 
     #[inline]
@@ -1338,7 +1332,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn string_width_cstr(text: &CStr) -> i32 {
-        crate::value::expression::text::strsize(text)
+        crate::value::mbyte::screen_size(text.to_bytes())
     }
 
     #[inline]

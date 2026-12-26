@@ -273,7 +273,7 @@ fn indent_size_no_ts_bytes(bytes: &[u8], tab: i32) -> i32 {
     col
 }
 fn indent_size_no_ts(bytes: &[u8]) -> i32 {
-    let tab_cells = crate::value::expression::text::byte2cells(b'\t');
+    let tab_cells = crate::unicode::CHARTAB.cells(b'\t');
     indent_size_no_ts_bytes(bytes, tab_cells)
 }
 export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));
@@ -580,13 +580,7 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
         let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
         let live_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
         let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
-        let wopts = crate::value::mbyte::retired::reovim_width_options();
-        let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
-        let display_width = crate::unicode::DisplayWidthKey::from_options(
-            &wopts,
-            crate::value::mbyte::arabic_shaping(),
-            uhex,
-        );
+        let display_width = crate::value::mbyte::display_width_key();
         let vts: *mut i32 = load(b, retired::B_P_VTS_ARRAY);
         let vartabstop: Box<[i32]> = if vts.is_null() || *vts < 1 {
             Box::default()
@@ -691,7 +685,7 @@ fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 
         {
             bri = bri.wrapping_sub(reovim_base::option_values::with_showbreak(
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).as_live(),
-                |text| retired::vim_strsize(text.as_ptr().cast()),
+                |text| crate::value::mbyte::screen_size(text.to_bytes()),
             ));
         }
         let widest = effective.wrapping_sub(win.read(reovim_state::typed_refs::win::BRIOPT_MIN));
@@ -1065,9 +1059,9 @@ fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
     let buffer = current_buffer();
     let ts = buffer.read(buf::TABSTOP_VALUE);
     let et = buffer.read(buf::EXPANDTAB) != 0;
-    let vts = crate::value::indent_options::tabstops(buffer);
+    let vts = buffer.tabstops();
     let indent = build_copied_indent(size, src_bytes, et, |col| {
-        crate::render::tabstop_padding(col, ts, Some(vts))
+        crate::render::tabstop_padding(col, ts, vts)
     });
     let lnum = cursor().line;
     splice_line(&mut current_buffer_mut(), lnum, 0..0, &indent);
@@ -1144,11 +1138,11 @@ fn set_indent(size: i32, flags: i32) -> bool {
     let keep_existing = flags & 2 != 0;
     let preserve = !keep_existing && buffer.read(buf::PRESERVEINDENT) != 0;
     let ts = buffer.read(buf::TABSTOP_VALUE);
-    let vts = crate::value::indent_options::tabstops(buffer);
+    let vts = buffer.tabstops();
     let lnum = cursor().line;
     let Some(built) = with_buf_line(curbuf(), lnum, |old| {
         plan_and_build_indent(size, old, et, preserve, keep_existing, |c| {
-            crate::render::tabstop_padding(c, ts, Some(vts))
+            crate::render::tabstop_padding(c, ts, vts)
         })
     }) else {
         return false;

@@ -1,6 +1,7 @@
 //! Unicode display/classification rules from the pinned Neovim sources.
-use crate::utf8::{decode, lead_length};
-pub type Property = unsafe extern "C" fn(i32) -> u32;
+use crate::utf8::lead_length;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellInterval {
@@ -8,13 +9,109 @@ pub struct CellInterval {
     pub last: i64,
     pub width: i8,
 }
-#[repr(C)]
-pub struct WidthOptions {
-    pub chartab: *const u8,
-    pub intervals: *const CellInterval,
-    pub count: usize,
-    pub ambiguous: bool,
-    pub emoji: bool,
+/// What 'isident', 'isprint', 'isfname' and 'display' say about each character below 256: its cells
+/// in the low three bits, and one bit for each option (C `g_chartab`).
+pub struct CharTable {
+    bytes: [AtomicU8; 256],
+    /// Whether the options have filled the table once.
+    filled: AtomicBool,
+}
+
+/// The table of the editor. `init_chartab()` writes it, everybody reads it.
+pub static CHARTAB: CharTable = CharTable::new();
+
+impl CharTable {
+    const CELLS: u8 = 7;
+    const PRINT: u8 = 0x10;
+    pub const IDENT: u8 = 0x20;
+    pub const FNAME: u8 = 0x40;
+
+    pub const fn new() -> Self {
+        Self {
+            bytes: [const { AtomicU8::new(0) }; 256],
+            filled: AtomicBool::new(false),
+        }
+    }
+
+    pub fn from_bytes(bytes: [u8; 256]) -> Self {
+        Self {
+            bytes: bytes.map(AtomicU8::new),
+            filled: AtomicBool::new(true),
+        }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 256] {
+        core::array::from_fn(|byte| self.bytes[byte].load(Relaxed))
+    }
+
+    pub fn store(&self, bytes: &[u8; 256]) {
+        for (slot, &byte) in self.bytes.iter().zip(bytes) {
+            slot.store(byte, Relaxed);
+        }
+    }
+
+    pub fn mark_filled(&self) {
+        self.filled.store(true, Relaxed);
+    }
+
+    #[inline(always)]
+    fn get(&self, byte: u8) -> u8 {
+        self.bytes[usize::from(byte)].load(Relaxed)
+    }
+
+    /// The cells of the character `byte`, by the table alone.
+    #[inline(always)]
+    pub fn cells(&self, byte: u8) -> i32 {
+        i32::from(self.get(byte) & Self::CELLS)
+    }
+
+    /// `byte2cells()`: the cells of an ASCII character by the table, 0 for every other one.
+    #[inline(always)]
+    pub fn byte_cells(&self, c: i32) -> i32 {
+        if (0..128).contains(&c) {
+            self.cells(c as u8)
+        } else {
+            0
+        }
+    }
+
+    /// Whether `c` has the bit `mask`. The answer for a character above 255 is `multi`.
+    #[inline(always)]
+    pub fn has(&self, c: i32, mask: u8, multi: bool) -> bool {
+        match u8::try_from(c) {
+            Ok(byte) => byte != 0 && self.get(byte) & mask != 0,
+            Err(_) => c > 0 && multi,
+        }
+    }
+
+    /// Whether `c` is shown as itself.
+    #[inline(always)]
+    pub fn is_printable(&self, c: i32) -> bool {
+        if c >= 256 {
+            printable(c)
+        } else {
+            self.has(c, Self::PRINT, false)
+        }
+    }
+
+    /// Like [`Self::is_printable`], but ASCII is printable before the options have filled the table.
+    #[inline]
+    pub fn is_shown(&self, c: i32) -> bool {
+        self.has(c, Self::PRINT, false) || (32..=126).contains(&c) && !self.filled.load(Relaxed)
+    }
+
+    /// Whether `c` may be in a file name: a character of 'isfname', or one of the four that a list
+    /// of file names or a command line gives a meaning of its own.
+    #[inline]
+    pub fn is_fname_char(&self, c: i32) -> bool {
+        matches!(c, 44 | 32 | 64 | 58) || self.has(c, Self::FNAME, true)
+    }
+}
+
+impl Default for CharTable {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Bitmask for `display=uhex` in Neovim's global `dy_flags`.
@@ -63,12 +160,12 @@ pub struct DisplayWidthKey {
 }
 
 impl DisplayWidthKey {
-    /// Builds the current display-width cache key from live `WidthOptions` and global flags.
+    /// The key of the widths that `table` gives now.
     #[inline]
-    pub fn from_options(wopts: &WidthOptions, arabic_shaping: bool, uhex: bool) -> Self {
+    pub fn new(table: &WidthTable<'_>, arabic_shaping: bool, uhex: bool) -> Self {
         Self {
-            emoji: wopts.emoji,
-            ambiguous: wopts.ambiguous,
+            emoji: table.emoji,
+            ambiguous: table.ambiguous,
             arabic_shaping,
             uhex,
             chartab_gen: chartab_generation(),
@@ -163,66 +260,13 @@ fn printable(c: i32) -> bool {
         0x2060..=0x206f | 0xd800..=0xdfff | 0xfeff | 0xfff9..=0xfffb | 0xfffe..=0xffff)
 }
 
-/// Safe borrowed view of [`WidthOptions`] tables for pure-Rust width computation.
+/// The tables and options that give a character its width.
 #[derive(Clone, Copy)]
 pub struct WidthTable<'a> {
-    pub chartab: &'a [u8; 256],
+    pub chartab: &'a CharTable,
     pub intervals: &'a [CellInterval],
     pub ambiguous: bool,
     pub emoji: bool,
-}
-
-/// Safe pure printability check against a 256-byte `g_chartab` table.
-#[inline(always)]
-pub fn isprint_with_chartab(c: i32, chartab: &[u8; 256]) -> bool {
-    if c >= 256 {
-        return printable(c);
-    }
-    c > 0 && chartab[c as usize] & 0x10 != 0
-}
-
-impl WidthOptions {
-    /// Borrows the raw `chartab` and `intervals` pointers into a Safe Rust [`WidthTable`].
-    ///
-    /// # Safety
-    /// When non-null, `chartab` must be readable for 256 bytes and `intervals` must
-    /// be readable for `count` `CellInterval` entries.
-    #[inline]
-    pub unsafe fn as_table(&self) -> WidthTable<'_> {
-        static EMPTY_CHARTAB: [u8; 256] = [0; 256];
-        // SAFETY: caller guarantees `chartab` has 256 readable bytes and `intervals` has `count` entries when non-null.
-        unsafe {
-            WidthTable {
-                chartab: if self.chartab.is_null() {
-                    &EMPTY_CHARTAB
-                } else {
-                    &*self.chartab.cast::<[u8; 256]>()
-                },
-                intervals: if self.intervals.is_null() || self.count == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(self.intervals, self.count)
-                },
-                ambiguous: self.ambiguous,
-                emoji: self.emoji,
-            }
-        }
-    }
-}
-
-/// # Safety
-/// chartab has 256 readable bytes.
-#[inline(always)]
-pub unsafe fn reovim_isprint(c: i32, chartab: *const u8) -> bool {
-    if c >= 256 {
-        return printable(c);
-    }
-    if c <= 0 {
-        return false;
-    }
-    // SAFETY: `c` is in `1..=255` and `chartab` has 256 readable bytes.
-    let table = unsafe { &*chartab.cast::<[u8; 256]>() };
-    isprint_with_chartab(c, table)
 }
 
 #[inline(always)]
@@ -247,7 +291,7 @@ pub fn cells_info_with<const SELECTOR: bool>(
     if c < 128 {
         return (1, 0);
     }
-    if !isprint_with_chartab(c, table.chartab) {
+    if !table.chartab.is_printable(c) {
         return (if c > 255 { 6 } else { 4 }, 0);
     }
     let custom = cw_value_slice(c, table.intervals);
@@ -271,23 +315,6 @@ pub fn cells_info_with<const SELECTOR: bool>(
         1
     };
     (width, prop)
-}
-
-/// # Safety
-/// options' pointers are readable; property returns host charwidth/ambiguous/emoji flags.
-pub unsafe fn reovim_utf_char2cells(
-    c: i32,
-    options: *const WidthOptions,
-    property: Property,
-) -> i32 {
-    if c < 128 {
-        return 1;
-    }
-    // SAFETY: caller supplies a valid option snapshot and property callback.
-    unsafe {
-        let table = (&*options).as_table();
-        cells_info_with::<false>(c, &table, |ch| property(ch)).0
-    }
 }
 
 /// Safe pure word-class classification for a decoded codepoint.
@@ -321,23 +348,7 @@ pub fn iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
     isword_with(c, chartab, crate::utf8proc::unicode_property_bits)
 }
 
-/// # Safety
-/// `chartab` is null or points to 4 readable `u64` keyword bitsets; `property`
-/// implements the host Unicode property contract.
-pub unsafe fn reovim_utf_class(c: i32, chartab: *const u64, property: Property) -> i32 {
-    static EMPTY: [u64; 4] = [0; 4];
-    // SAFETY: when `chartab` is non-null it has four readable `u64` keyword bitsets.
-    unsafe {
-        let table = if chartab.is_null() {
-            &EMPTY
-        } else {
-            &*chartab.cast::<[u64; 4]>()
-        };
-        utf_class_with(c, table, |ch| property(ch))
-    }
-}
-
-/// Safe slice equivalent of [`reovim_utf_ambiguous`].
+/// `utf_ambiguous_width()`: whether terminals may disagree about the width of the first character.
 pub fn utf_ambiguous_slice(bytes: &[u8], mut property: impl FnMut(i32) -> u32) -> bool {
     if bytes.len() < 2 || bytes[0] == 0 || bytes[1] == 0 {
         return false;
@@ -356,30 +367,6 @@ pub fn utf_ambiguous_slice(bytes: &[u8], mut property: impl FnMut(i32) -> u32) -
     bytes
         .get(advance..)
         .is_some_and(|rest| rest.starts_with(&[0xef, 0xb8, 0x8f]))
-}
-
-/// # Safety
-/// p is readable through its first decoding boundary and any 3-byte selector probe,
-/// exactly as required by C's utf_ambiguous_width. property obeys the host contract.
-pub unsafe fn reovim_utf_ambiguous(p: *const u8, property: Property) -> bool {
-    // SAFETY: caller supplies C's readable decoding/selector boundary.
-    unsafe {
-        if *p == 0 || *p.add(1) == 0 {
-            return false;
-        }
-        let len = lead_length(*p);
-        let c = if *p < 128 {
-            i32::from(*p)
-        } else {
-            decode(p, len)
-        };
-        let advance = if c < 0 { 1 } else { len };
-        if c >= 128 && property(c) & 12 != 0 {
-            return true;
-        }
-        let next = p.add(advance);
-        *next == 0xef && *next.add(1) == 0xb8 && *next.add(2) == 0x8f
-    }
 }
 
 /// Byte length required to encode `c` in Neovim's legacy UTF-8 format (1..=6).
@@ -455,54 +442,13 @@ pub fn decoded_cells_with(
         return 4;
     }
     if c < 128 {
-        return i32::from(table.chartab[c as usize] & 7);
+        return table.chartab.cells(c as u8);
     }
     let (cells, prop) = cells_info_with::<true>(c, table, property);
     if cells == 1 && table.emoji && prop & 8 != 0 && has_vs16() {
         2
     } else {
         cells
-    }
-}
-
-/// # Safety
-/// `p` is terminated through the optional variation selector; `o` tables and
-/// `property` obey the host width contract.
-#[inline]
-pub unsafe fn decoded_cells(
-    p: *const u8,
-    c: i32,
-    len: i32,
-    o: &WidthOptions,
-    property: Property,
-) -> i32 {
-    // SAFETY: p is terminated through the optional variation selector; tables are readable.
-    unsafe {
-        let table = o.as_table();
-        decoded_cells_with(
-            c,
-            &table,
-            |ch| property(ch),
-            || crate::utf8::reovim_utf_ptr2char(p.add(len as usize)) == 0xfe0f,
-        )
-    }
-}
-
-/// # Safety
-/// p is terminated through the first character and optional selector. o's tables
-/// are readable; property implements the host Unicode property contract.
-pub unsafe fn reovim_unicode_ptr2cells(
-    p: *const u8,
-    o: *const WidthOptions,
-    property: Property,
-) -> i32 {
-    // SAFETY: caller supplies terminated bytes and a valid option snapshot.
-    unsafe {
-        if *p < 128 {
-            return 1;
-        }
-        let len = lead_length(*p);
-        decoded_cells(p, decode(p, len), len as i32, &*o, property)
     }
 }
 
@@ -564,48 +510,6 @@ pub fn bounded_cells_slice(
     )
 }
 
-/// # Safety
-/// p meets C's utf_ptr2cells_len contract (decoding can exceed size). o's tables
-/// are readable; property obeys the host contract. size <= 0 reads no bytes.
-pub unsafe fn reovim_unicode_ptr2cells_len(
-    p: *const u8,
-    size: i32,
-    o: *const WidthOptions,
-    property: Property,
-) -> i32 {
-    if size <= 0 {
-        return 1;
-    }
-    let size = size as usize;
-    // SAFETY: caller supplies the terminated decoding boundary and option tables.
-    unsafe {
-        let first_byte = *p;
-        if first_byte < 128 {
-            return 1;
-        }
-        let table = (&*o).as_table();
-        let first = crate::render::decode_bounded(p, size);
-        bounded_cells_with(
-            first_byte,
-            size,
-            &table,
-            |ch| property(ch),
-            first,
-            || crate::render::decode_bounded(p, usize::MAX).unwrap(),
-            |len| {
-                let next = p.add(len);
-                let next_lead = lead_length(*next);
-                let decoded = match crate::render::decode_bounded(next, size - len) {
-                    Some((n, _)) if n < next_lead => None,
-                    Some(value) => Some(value),
-                    None => crate::render::decode_bounded(next, usize::MAX),
-                };
-                matches!(decoded, Some((_, 0xfe0f)))
-            },
-        )
-    }
-}
-
 /// Safe pure keyword-character predicate.
 #[inline]
 pub fn isword_with(c: i32, chartab: &[u64; 4], property: impl FnMut(i32) -> u32) -> bool {
@@ -636,58 +540,16 @@ pub fn mb_class_slice(bytes: &[u8], chartab: &[u64; 4], property: impl FnMut(i32
     utf_class_with(ch, chartab, property)
 }
 
-/// # Safety
-/// chartab has four readable keyword bitsets; property obeys Unicode host rules.
-pub unsafe fn reovim_isword(c: i32, chartab: *const u64, property: Property) -> bool {
-    static EMPTY: [u64; 4] = [0; 4];
-    // SAFETY: when `chartab` is non-null it has four readable `u64` keyword bitsets.
-    unsafe {
-        let table = if chartab.is_null() {
-            &EMPTY
-        } else {
-            &*chartab.cast::<[u64; 4]>()
-        };
-        isword_with(c, table, |ch| property(ch))
-    }
-}
-
-/// # Safety
-/// p is terminated through its first decoding boundary; chartab and property
-/// obey reovim_isword's contract.
-pub unsafe fn reovim_mb_class(p: *const u8, chartab: *const u64, property: Property) -> i32 {
-    static EMPTY: [u64; 4] = [0; 4];
-    // SAFETY: caller provides readable input, keyword table and property callback.
-    unsafe {
-        let table = if chartab.is_null() {
-            &EMPTY
-        } else {
-            &*chartab.cast::<[u64; 4]>()
-        };
-        let first = *p;
-        if lead_length(first) == 1 {
-            if matches!(first, 0 | 9 | 32) {
-                return 0;
-            }
-            return if isword_with(first.into(), table, |ch| property(ch)) {
-                2
-            } else {
-                1
-            };
-        }
-        utf_class_with(crate::utf8::reovim_utf_ptr2char(p), table, |ch| {
-            property(ch)
-        })
-    }
-}
-
-#[inline]
-fn string_cells_with<const BOUNDED: bool>(
+/// The cells of `bytes` up to the first NUL, cluster by cluster.
+///
+/// When `BOUNDED` is true, incomplete trailing sequences stop at `bytes.len()`.
+/// When `BOUNDED` is false, end-of-slice is treated like a NUL terminator.
+pub fn string_cells_slice<const BOUNDED: bool>(
     bytes: &[u8],
     table: &WidthTable<'_>,
     mut property: impl FnMut(i32) -> u32,
     mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
     arabic: bool,
-    unbounded_decode: impl Fn(usize) -> Option<(usize, i32)>,
 ) -> usize {
     let mut total = 0usize;
     let mut offset = 0usize;
@@ -718,16 +580,14 @@ fn string_cells_with<const BOUNDED: bool>(
                 table,
                 &mut property,
                 first,
-                || unbounded_decode(offset).unwrap_or((1, i32::from(first_byte))),
+                || (1, i32::from(first_byte)),
                 |len| {
                     let rest = &tail[len..];
                     let next_lead = lead_length(rest[0]);
-                    let decoded = match crate::utf8::decode_bounded_slice(rest) {
-                        Some((n, _)) if n < next_lead => None,
-                        Some(value) => Some(value),
-                        None => unbounded_decode(offset + len),
-                    };
-                    matches!(decoded, Some((_, 0xfe0f)))
+                    matches!(
+                        crate::utf8::decode_bounded_slice(rest),
+                        Some((n, 0xfe0f)) if n >= next_lead
+                    )
                 },
             )
         } else if first_byte < 128 {
@@ -753,68 +613,6 @@ fn string_cells_with<const BOUNDED: bool>(
     total
 }
 
-/// Safe pure display-width sum for a byte slice, grouping grapheme clusters.
-///
-/// When `BOUNDED` is true, incomplete trailing sequences stop at `bytes.len()`.
-/// When `BOUNDED` is false, end-of-slice is treated like a NUL terminator.
-pub fn string_cells_slice<const BOUNDED: bool>(
-    bytes: &[u8],
-    table: &WidthTable<'_>,
-    property: impl FnMut(i32) -> u32,
-    breaks: impl FnMut(i32, i32, &mut i32) -> bool,
-    arabic: bool,
-) -> usize {
-    string_cells_with::<BOUNDED>(bytes, table, property, breaks, arabic, |_| None)
-}
-
-/// # Safety
-/// p is NUL-terminated and readable through C's optional selector probes. When
-/// bounded, size limits traversal even when larger than i32::MAX.
-/// Options/property/breaks obey the host contracts.
-pub unsafe fn reovim_string_cells(
-    p: *const u8,
-    size: usize,
-    bounded: bool,
-    o: *const WidthOptions,
-    property: Property,
-    arabic: bool,
-) -> usize {
-    if bounded && size == 0 {
-        return 0;
-    }
-    // SAFETY: caller supplies terminated input, bounds, option tables and callbacks.
-    unsafe {
-        let table = (&*o).as_table();
-        if !bounded {
-            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-            return string_cells_slice::<false>(
-                bytes,
-                &table,
-                |ch| property(ch),
-                crate::grapheme::stateful_break,
-                arabic,
-            );
-        }
-        let mut len = 0usize;
-        while len < size {
-            let b = *p.add(len);
-            len += 1;
-            if b == 0 {
-                break;
-            }
-        }
-        let bytes = core::slice::from_raw_parts(p, len);
-        string_cells_with::<true>(
-            bytes,
-            &table,
-            |ch| property(ch),
-            crate::grapheme::stateful_break,
-            arabic,
-            |pos| crate::render::decode_bounded(p.add(pos), usize::MAX),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,7 +627,7 @@ mod tests {
             width: 2,
         }];
         let table = WidthTable {
-            chartab: &chartab,
+            chartab: &CharTable::from_bytes(chartab),
             intervals: &intervals,
             ambiguous: true,
             emoji: true,
@@ -870,7 +668,7 @@ mod tests {
         chartab[b'\t' as usize] = 4;
         chartab[0xa9] = 0x10;
         let table = WidthTable {
-            chartab: &chartab,
+            chartab: &CharTable::from_bytes(chartab),
             intervals: &[],
             ambiguous: false,
             emoji: true,

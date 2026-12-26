@@ -126,16 +126,18 @@ fn virtual_flags() -> u32 {
 fn empty_register(name: i32) {
     // SAFETY: Single-threaded editor runtime; error reporting globals are live.
     unsafe {
+        let shown;
         let text = if name == 0 {
             c"\"".as_ptr().cast()
         } else {
-            crate::message::translated(
+            shown = crate::message::translated(
                 name,
                 false,
                 reovim_base::typed_refs::buffer_file_format(
                     crate::value::window::host::curbuf_live(),
                 ),
-            )
+            );
+            shown.as_ptr()
         };
         crate::message::semsg_fmt(
             c"E353: Nothing in register %s",
@@ -245,15 +247,6 @@ fn cmdmod_lockmarks() -> bool {
     crate::value::window::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0
 }
 
-#[inline]
-fn tabstop_padding_at(col: i32) -> i32 {
-    let b = curbuf_live();
-    let ts = b.read(buf::TABSTOP_VALUE);
-    let vts = b.read(buf::TABSTOPS);
-    // SAFETY: Single-threaded editor runtime; `b_p_vts_array` is null or a valid vartabstop array.
-    unsafe { crate::render::reovim_tabstop_padding(col, ts, vts) }
-}
-
 struct BlockWidthScan {
     byte_offset: usize,
     virtual_col: i32,
@@ -280,7 +273,7 @@ fn scan_block_columns(
         BlockScanTarget::RegisterLine(_) => (0, None),
     };
     // SAFETY: `ml_get` yields null or a NUL-terminated line, a register line ends in a NUL, and both
-    // are only read; `win` is live and `chartab` is the 256-byte global character-width table.
+    // are only read, and `win` is live.
     unsafe {
         let text = match target {
             BlockScanTarget::CurbufLine { line, .. } => memline::reovim_ml_get(line),
@@ -301,11 +294,10 @@ fn scan_block_columns(
         let mut ran = false;
         if limit_col.is_none_or(|col| col > 0) && *info.ptr != 0 {
             let typ = crate::cursor::plines::init(context, line_num, text);
-            let chartab = crate::value::expression::text::chartab();
             while *info.ptr != 0 && limit_col.is_none_or(|col| virtual_col < col) {
                 let col_arg = if limit_col.is_some() { virtual_col } else { 0 };
                 last_increment = if typ && *info.ptr < 128 && *info.ptr != 9 {
-                    i32::from(*chartab.add(*info.ptr as usize) & 7)
+                    crate::unicode::CHARTAB.cells(*info.ptr)
                 } else {
                     crate::cursor::plines::size_decoded(context, typ, info, col_arg).width
                 };
@@ -1312,7 +1304,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             if character() == 9 {
                 let virtual_col = crate::cursor::retired::entry_getviscol();
                 let should_advance = if direction == 1 {
-                    tabstop_padding_at(virtual_col) != 1
+                    curbuf_live().tab_cells(virtual_col) != 1
                 } else {
                     cursor().extra > 0
                 };

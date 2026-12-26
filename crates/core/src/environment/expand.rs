@@ -1,11 +1,8 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::xfree;
 use crate::paths::is_pathsep;
+use crate::unicode::{CHARTAB, CharTable};
 use core::{cell::RefCell, ffi::CStr, ptr};
-
-const CT_ID_CHAR: u32 = 0x20;
-#[cfg(unix)]
-const CT_FNAME_CHAR: u32 = 0x40;
 
 /// Safe Rust cached home directory replacing raw `reovim_env_homedir: SyncCell<*mut u8>`.
 /// Stored as a NUL-terminated boxed slice so its pointer address remains stable while cached.
@@ -59,19 +56,13 @@ pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
     HOMEDIR_CACHE.with(|cell| cell.borrow().bytes())
 }
 
-fn chartab_flag(c: i32, mask: u32, multi: bool) -> bool {
-    crate::value::mbyte::with_chartab(|table| {
-        reovim_base::text::chartab_has_mask(c, table, mask, multi)
-    })
-}
-
 fn vim_is_id_c(c: i32) -> bool {
-    chartab_flag(c, CT_ID_CHAR, false)
+    CHARTAB.has(c, CharTable::IDENT, false)
 }
 
 #[cfg(unix)]
 fn vim_is_file_c(c: i32) -> bool {
-    chartab_flag(c, CT_FNAME_CHAR, true)
+    CHARTAB.has(c, CharTable::FNAME, true)
 }
 
 /// Pure Safe Rust backslash-escaper for spaces and tabs in expanded env values.

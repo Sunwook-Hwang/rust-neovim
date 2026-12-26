@@ -1,6 +1,7 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
 use super::retired;
 use super::*;
+use reovim_base::cells::{first_cells, screen_size_to};
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -482,7 +483,7 @@ fn comment(
                     }
                     let end = idx + 1;
                     let width = if replacement_len > 0 {
-                        retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
+                        screen_size_to(rep_bytes, replacement_len as usize)
                     } else {
                         0
                     };
@@ -492,7 +493,7 @@ fn comment(
                         let base = w.allocated.as_mut_ptr();
                         let prev = retired::mb_prevptr(base, base.add(pos));
                         pos = prev.offset_from(base) as usize;
-                        old += retired::ptr2cells(w.allocated[pos..].as_ptr());
+                        old += first_cells(&w.allocated[pos..]);
                     }
                     let delta = replacement_len - (end - pos) as i32;
                     if delta != 0 {
@@ -513,7 +514,7 @@ fn comment(
                         let mut length = retired::utf_head_off(base, base.add(pos));
                         if length > 1 {
                             pos -= length as usize;
-                            if retired::ptr2cells(w.allocated[pos..].as_ptr()) > 1 {
+                            if first_cells(&w.allocated[pos..]) > 1 {
                                 w.allocated[pos + 1] = b' ';
                                 length -= 1;
                             }
@@ -529,7 +530,7 @@ fn comment(
                 } else {
                     let mut pos = skip_white_offset(&w.allocated[..w.lead_len as usize]);
                     let width = if replacement_len > 0 {
-                        retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
+                        screen_size_to(rep_bytes, replacement_len as usize)
                     } else {
                         0
                     };
@@ -537,9 +538,7 @@ fn comment(
                     while bytes < w.lead_len && w.allocated[pos + bytes as usize] != 0 {
                         let length =
                             retired::utfc_ptr2len(w.allocated[pos + bytes as usize..].as_ptr());
-                        if retired::vim_strnsize(w.allocated[pos..].as_ptr(), bytes + length)
-                            > width
-                        {
+                        if screen_size_to(&w.allocated[pos..], (bytes + length) as usize) > width {
                             break;
                         }
                         bytes += length;
@@ -564,7 +563,7 @@ fn comment(
                             } else {
                                 let mut length = retired::utfc_ptr2len(w.allocated[pos..].as_ptr());
                                 if length > 1 {
-                                    if retired::ptr2cells(w.allocated[pos..].as_ptr()) > 1 {
+                                    if first_cells(&w.allocated[pos..]) > 1 {
                                         length -= 1;
                                         w.allocated[pos] = b' ';
                                         pos += 1;

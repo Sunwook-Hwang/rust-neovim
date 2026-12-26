@@ -40,10 +40,6 @@ pub fn restore_cpoptions(blank: reovim_base::option_text::OverriddenOption) {
 
 pub mod host {
     use super::*;
-    #[inline(always)]
-    pub fn unicode_property() -> crate::unicode::Property {
-        crate::value::mbyte::retired::reovim_unicode_property
-    }
     pub use crate::upcalls_l3::reovim_upcall_l3_regex_free_program as completion_free_regex;
     #[inline(always)]
     pub fn empty() -> *mut u8 {
@@ -257,7 +253,6 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd as execute_cmd;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc as expand_findfunc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple as cmdline_expression_parser_init;
     pub use crate::upcalls_l4_eval::{
         reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir,
@@ -281,7 +276,6 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;

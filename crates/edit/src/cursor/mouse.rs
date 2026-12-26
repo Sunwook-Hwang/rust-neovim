@@ -5,7 +5,6 @@ pub mod jump;
 pub mod retired;
 use super::viewport::{col_off, col_off2};
 use super::{field, load, plines};
-pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::arena::WindowId;
@@ -242,14 +241,14 @@ fn longest() -> i32 {
 }
 fn class(bytes: &[u8], table: &[u64; 4]) -> i32 {
     let c = bytes.first().copied().unwrap_or(0);
-    let property = crate::value::mbyte::retired::reovim_unicode_property;
+    let property = crate::utf8proc::unicode_property_bits;
     if crate::utf8::lead_length(c) > 1 {
-        return crate::unicode::mb_class_slice(bytes, table, |ch| property(ch));
+        return crate::unicode::mb_class_slice(bytes, table, property);
     }
     if c == b' ' || c == b'\t' {
         return 0;
     }
-    if crate::unicode::isword_with(i32::from(c), table, |ch| property(ch)) {
+    if crate::unicode::isword_with(i32::from(c), table, property) {
         return 2;
     }
     if c != 0 && b"-+*/%<>&|^!=".contains(&c) {

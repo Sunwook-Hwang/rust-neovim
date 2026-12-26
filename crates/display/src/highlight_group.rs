@@ -240,14 +240,7 @@ pub extern "C" fn reovim_highlight_clear(index: i32) {
 #[inline(never)]
 fn add_group_bytes(bytes: &[u8]) -> i32 {
     for &c in bytes {
-        // SAFETY: `reovim_upcall_l4e_t_chartab` returns the live 256-byte chartab table.
-        let printable = unsafe {
-            crate::unicode::reovim_isprint(
-                c as i32,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            )
-        };
-        if !printable {
+        if !crate::unicode::CHARTAB.is_printable(c.into()) {
             group_error(0);
             return 0;
         } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {

@@ -357,9 +357,7 @@ pub(super) fn get_text(
                     text_buf,
                     |slice| reovim_base::diff_text::cluster_slice(slice, arabic),
                     |slice| retired::vim_isprintc(crate::utf8::reovim_utf_ptr2char(slice.as_ptr())),
-                    |slice| {
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(slice.as_ptr()) > 1
-                    },
+                    |slice| crate::value::mbyte::first_cells(slice) > 1,
                 );
                 if needs_translate {
                     let translated =

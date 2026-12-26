@@ -3965,7 +3965,8 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
                         list_name,
                     )
                     .min(1005);
-                    let width = super::host::list_text_width(super::IO_BUFFER);
+                    let width =
+                        crate::value::mbyte::screen_size(CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes());
                     let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
                     length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
                     let used = live_buf.read(buf::LAST_USED);

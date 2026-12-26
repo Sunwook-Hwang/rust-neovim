@@ -140,7 +140,7 @@ fn bytes_display_width(bytes: &[u8]) -> i32 {
         while offset < bytes.len() && bytes[offset] != 0 {
             let slice = &bytes[offset..];
             let cells = if slice[0] < 128 {
-                i32::from(table.chartab[slice[0] as usize] & 7)
+                table.chartab.cells(slice[0])
             } else {
                 crate::grid::controller::slice_ptr2cells(slice, table)
             };
@@ -318,11 +318,9 @@ fn compute_size_cached(changed: bool) {
         if size <= 0 || state.items.borrow().is_none() {
             return;
         }
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        let arabic = crate::value::mbyte::arabic_shaping();
-        let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
-        let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
-        let has_cellwidths = widths.count != 0;
+        let opts_key = crate::value::mbyte::display_width_key();
+        let has_cellwidths =
+            crate::value::mbyte::with_width_table(|table| !table.intervals.is_empty());
         let generation = if changed {
             bump_pum_array_gen()
         } else {
@@ -1558,29 +1556,26 @@ fn preview_line_width(window: LiveWindow<'_>, text: &CStr) -> i32 {
     let Some(buffer) = window.buffer() else {
         return 0;
     };
-    // SAFETY: `window` and `buffer` are live; `text` is a valid `&CStr`, and display tables are live.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        let line = crate::render::LineOptions {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::value::mbyte::with_width_table(|&width_table| {
+        let config = crate::render::LineConfig {
             use_tabstop: window.read(win::LIST) == 0 || window.read(win::LIST_CHAR_STATE).tab1 != 0,
             wrap: false,
-            emoji: widths.emoji,
             width1: 0,
             width2: 0,
             tabstop: buffer.read(buf::TABSTOP_VALUE),
-            vartabs: buffer.read(buf::TABSTOPS).cast_const(),
-            chartab: crate::value::expression::text::chartab(),
+            vartabs: buffer.tabstops(),
+            width_table,
         };
-        crate::render::reovim_linesize_unicode(
-            text.as_ptr().cast::<u8>().cast_mut(),
+        crate::render::linesize_slice(
+            text.to_bytes(),
             0,
             i32::MAX,
-            &line,
-            &widths,
-            crate::options::host::unicode_property(),
-            crate::value::mbyte::arabic_shaping(),
+            &config,
+            crate::utf8proc::unicode_property_bits,
+            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
         )
-    }
+    })
 }
 /// Owned Safe Rust container for popup preview buffer lines, replacing per-line `malloc` +
 /// manual `realloc` doubling + `reovim_api_direct_api_free_array` in `preview_text`.
@@ -2269,7 +2264,7 @@ fn pointer_cells_slice(bytes: &[u8], utf_only: bool) -> i32 {
             return if utf_only {
                 1
             } else {
-                i32::from(table.chartab[first as usize] & 7)
+                table.chartab.cells(first)
             };
         }
         crate::grid::controller::slice_ptr2cells(bytes, table)

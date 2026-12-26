@@ -263,36 +263,12 @@ pub(crate) mod host {
             crate::completion::reovim_cmdline_paste_str(text.as_ptr().cast_mut().cast(), literal)
         };
     }
-    #[inline]
-    pub(crate) fn cells(text: &[u8]) -> usize {
-        // SAFETY: `text` is bounded by `text.len()` and width tables are live on the main thread.
-        unsafe {
-            let widths = crate::value::mbyte::retired::reovim_width_options();
-            crate::unicode::reovim_string_cells(
-                text.as_ptr(),
-                text.len(),
-                true,
-                &widths,
-                crate::options::host::unicode_property(),
-                reovim_base::live_state::arabic_shaping(),
-            )
-        }
-    }
+    pub(crate) use crate::value::mbyte::string_cells as cells;
     #[inline]
     pub(crate) fn character_cells(text: &[u8]) -> i32 {
-        if text.is_empty() || text[0] < 128 {
-            return 1;
-        }
-        // SAFETY: `text` is non-empty and bounded by `text.len()`; width tables are live.
-        unsafe {
-            let widths = crate::value::mbyte::retired::reovim_width_options();
-            crate::unicode::reovim_unicode_ptr2cells_len(
-                text.as_ptr(),
-                text.len() as i32,
-                &widths,
-                crate::options::host::unicode_property(),
-            )
-        }
+        crate::value::mbyte::with_width_table(|table| {
+            crate::unicode::bounded_cells_slice(text, table, crate::utf8proc::unicode_property_bits)
+        })
     }
     pub(crate) use crate::message::reovim_emsg_invreg as invalid_register;
     pub(crate) use crate::value::window::reovim_buflist_findnr as buffer_number;

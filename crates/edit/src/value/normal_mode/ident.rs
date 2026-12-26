@@ -51,15 +51,9 @@ pub unsafe fn reovim_find_ident_at_pos(
         let buffer = window.buffer().expect("live w_buffer");
         let line = crate::storage::memline::buf_line_ptr(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = crate::cursor::curbuf()
-            .field_ptr(reovim_state::typed_refs::buf::CHARTAB)
-            .cast::<u64>();
-        let class = |p| {
-            crate::unicode::reovim_mb_class(
-                p,
-                chartab,
-                crate::input::edit::reovim_input_unicode_property,
-            )
+        let class = |p: *const u8| {
+            let length = crate::ffi::libc_ext::strnlen(p.cast(), 6);
+            crate::value::mbyte::class(core::slice::from_raw_parts(p, length))
         };
         let width = |p: *const u8| crate::grapheme::reovim_utfc_ptr2len(p);
         let eval = flags & EVAL != 0;

@@ -894,6 +894,26 @@ impl BufferTypeKind {
 }
 
 impl<'a> LiveBuffer<'a> {
+    /// The column widths of 'vartabstop'; empty when the option is not set.
+    pub fn tabstops(self) -> &'a [i32] {
+        let counted = self.read(buf::TABSTOPS);
+        if counted.is_null() {
+            return &[];
+        }
+        // SAFETY: 'vartabstop' of a live buffer is a counted array when it is set, and it is replaced
+        // only when the option is set.
+        unsafe {
+            let len = (*counted).max(0) as usize;
+            core::slice::from_raw_parts(counted.add(1), len)
+        }
+    }
+
+    /// The cells of a tab at `column`, by 'tabstop' and 'vartabstop'.
+    #[inline]
+    pub fn tab_cells(self, column: i32) -> i32 {
+        crate::render::tabstop_padding(column, self.read(buf::TABSTOP_VALUE), self.tabstops())
+    }
+
     #[inline(always)]
     pub fn number(self) -> i32 {
         self.read(buf::NUMBER)

@@ -5,7 +5,6 @@ use crate::regex_equivalence as equivalence;
 use crate::terminated;
 use crate::upcalls::{
     arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
-    reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
     reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
@@ -6047,10 +6046,13 @@ pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
             let words = &*chartab.cast::<[u64; 2]>();
             return classify_ascii_regex_class(b0, words);
         }
-        extern "C" fn prop_cb(c: i32) -> u32 {
-            regex_input_unicode_property(c)
-        }
-        unicode::reovim_mb_class(p, chartab, prop_cb)
+        // No character has more than six bytes.
+        let text = core::slice::from_raw_parts(p, reovim_base::libc_ext::strnlen(p.cast(), 6));
+        unicode::mb_class_slice(
+            text,
+            &*chartab.cast::<[u64; 4]>(),
+            reovim_base::utf8proc::unicode_property_bits,
+        )
     }
 }
 /// Whether `c` is a character of 'isfname'.

@@ -406,7 +406,7 @@ fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
             if let Some(cell) = out.get_mut(cells as usize) {
                 *cell = sc;
             }
-            if !crate::unicode::isprint_with_chartab(code, table.chartab) {
+            if !table.chartab.is_printable(code) {
                 break;
             }
             let width = crate::grid::controller::slice_ptr2cells(rest, table);

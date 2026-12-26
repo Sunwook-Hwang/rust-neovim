@@ -264,22 +264,8 @@ fn required(e: &mut Error, name: &CStr) {
 fn conflict(e: &mut Error, name: &CStr, other: &CStr) {
     helpers::set_conflict(e, name, other);
 }
-fn cells(s: &String, bounded: bool) -> i32 {
-    if s.data.is_null() || (bounded && s.size == 0) {
-        return 0;
-    }
-    // SAFETY: Caller supplies a valid `ApiString` (`s.data` non-null) for display-width calculation.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_string_cells(
-            s.data,
-            if bounded { s.size } else { 0 },
-            bounded,
-            &widths,
-            crate::options::host::unicode_property(),
-            reovim_base::live_state::arabic_shaping(),
-        ) as i32
-    }
+fn cells(s: &String) -> i32 {
+    crate::value::mbyte::string_cells(helpers::string_bytes(s)) as i32
 }
 fn expand_border_pattern(chars: &mut [[u8; 32]; 8], hl_ids: &mut [i32; 8], mut n: usize) {
     while n < 8 {
@@ -391,7 +377,7 @@ fn parse_bordertext(text: Object, e: &mut Error) -> Option<BorderText> {
                     highlights: Box::default(),
                 }]
                 .into(),
-                width: cells(s, false),
+                width: cells(s),
             })
         }
         _ => {
@@ -456,7 +442,7 @@ fn apply_border_preset(text: &[u8], c: &mut FloatConfig, e: &mut Error) {
     }
 }
 fn set_border_cell(border: &mut Border, idx: usize, s: &String, hl: i32, e: &mut Error) -> bool {
-    if s.size > 0 && cells(s, true) > 1 {
+    if s.size > 0 && cells(s) > 1 {
         expect_bytes(e, c"border", c"only one-cell chars", None);
         return false;
     }

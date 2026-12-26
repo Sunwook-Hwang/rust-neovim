@@ -3528,8 +3528,7 @@ fn verbose_value(value: &mut Value, returning: bool) {
     let text = encode::to_c_string(encode::string(value));
     reovim_base::editor_globals::add_emsg_off(-1);
     let mut buffer = [0u8; 480];
-    // SAFETY: `text` is NUL-terminated.
-    let shown = if unsafe { retired::vim_strsize(text.as_ptr().cast()) } > 80 {
+    let shown = if crate::value::mbyte::screen_size(text.to_bytes()) > 80 {
         crate::message::trunc_string_into(text.to_bytes(), &mut buffer, 80);
         CStr::from_bytes_until_nul(&buffer).unwrap_or_default()
     } else {

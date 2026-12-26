@@ -552,7 +552,7 @@ fn build_index(
 
         let mut has_non_ascii = false;
         let mut has_cross_class_boundary = false;
-        let property = crate::value::mbyte::retired::reovim_unicode_property;
+        let property = crate::utf8proc::unicode_property_bits;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
             let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
@@ -609,11 +609,7 @@ fn build_index(
                             .ok()
                             .and_then(|s| s.chars().next())
                             .map_or(i32::from(b), |c| c as i32);
-                        Some(reovim_base::unicode::reovim_utf_class(
-                            cp,
-                            chartab.as_ptr(),
-                            property,
-                        ))
+                        Some(reovim_base::unicode::utf_class_with(cp, &chartab, property))
                     } else {
                         None
                     }

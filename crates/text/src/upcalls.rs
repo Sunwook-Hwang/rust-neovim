@@ -173,7 +173,6 @@ unsafe extern "C-unwind" {
         line_out: *mut i32,
         col_out: *mut i32,
     ) -> bool;
-    pub safe fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
     pub safe fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_tv_list_append_string(
         list: *mut c_void,

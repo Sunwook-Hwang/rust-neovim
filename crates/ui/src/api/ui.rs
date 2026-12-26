@@ -232,7 +232,6 @@ std::thread_local! {
 
 use crate::autocmd::retired::do_autocmd_focusgained;
 pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
-use crate::value::mbyte::retired::reovim_unicode_property;
 // `UI_BUF_SIZE` (`ARENA_BLOCK_SIZE`), `EVENT_BUF_SIZE`, `MAX_SCHAR_SIZE`, `NO_SCREEN`, `CHAN_STDIO`.
 const UI_BUF_SIZE: usize = 4096;
 const EVENT_BUF_SIZE: usize = 256;
@@ -996,7 +995,10 @@ pub(crate) fn raw_line(
             let mut cell = [0u8; MAX_SCHAR_SIZE];
             let len = grid::schar_write_into(cell_schar, &mut cell);
             put_cell_bytes(ui, &cell[..len]);
-            if crate::unicode::utf_ambiguous_slice(&cell[..len], |c| reovim_unicode_property(c)) {
+            if crate::unicode::utf_ambiguous_slice(
+                &cell[..len],
+                crate::utf8proc::unicode_property_bits,
+            ) {
                 ui.client_col = -1;
             }
         }

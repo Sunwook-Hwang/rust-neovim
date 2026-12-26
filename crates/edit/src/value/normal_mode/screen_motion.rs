@@ -94,7 +94,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
             if col > first {
                 col = col
                     .wrapping_sub(reovim_base::option_values::with_showbreak(window, |text| {
-                        crate::value::expression::text::strsize(text)
+                        crate::value::mbyte::screen_size(text.to_bytes())
                     }));
             }
             let code = crate::utf8::reovim_utf_ptr2char(
@@ -104,7 +104,7 @@ pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip:
                 && col < want
                 && want <= first
                 && code > 255
-                && !crate::unicode::reovim_isprint(code, crate::value::expression::text::chartab())
+                && !crate::unicode::CHARTAB.is_printable(code)
             {
                 crate::value::normal_mode::retired::callbacks::one_right();
             }
@@ -186,65 +186,67 @@ pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
 pub(super) use reovim_nv_g_home_m_cmd as nv_g_home_m_cmd;
 
 pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `curwin`/cursor globals are initialized.
-    unsafe {
-        let window = crate::cursor::curwin();
-        let oa = &mut cap.operator;
-        oa.motion = 0;
-        oa.inclusive = true;
-        let width = window.read(win::VIEW_WIDTH);
-        let first = width - vp::col_off(window);
-        let count = cap.count_one;
-        if window.read(win::WRAP) != 0 && width != 0 {
-            crate::cursor::win_write(window, win::CURSWANT, MAXCOL);
-            if count == 1 {
-                let cont = first + vp::col_off2(window);
-                vp::validate_vcol(window);
-                let virt = window.read(win::VIRTUAL_COLUMN);
-                let mut col = first - 1;
-                if virt >= first && cont != 0 {
-                    let rows = virt.wrapping_sub(first).wrapping_div(cont);
-                    col = col.wrapping_add(rows.wrapping_add(1).wrapping_mul(cont));
-                }
-                crate::value::normal_mode::retired::callbacks::col_advance(col);
-                vp::reovim_update_curswant_force();
-                if cursor().col > 0 && window.read(win::VIRTUAL_COLUMN) > col {
-                    update_cursor(|pos| pos.col -= 1);
-                }
-            } else if !nv_screengo(oa, FORWARD, count - 1, false) {
-                clearopbeep(oa);
+    let window = crate::cursor::curwin();
+    let oa = &mut cap.operator;
+    oa.motion = 0;
+    oa.inclusive = true;
+    let width = window.read(win::VIEW_WIDTH);
+    let first = width - vp::col_off(window);
+    let count = cap.count_one;
+    if window.read(win::WRAP) != 0 && width != 0 {
+        crate::cursor::win_write(window, win::CURSWANT, MAXCOL);
+        if count == 1 {
+            let cont = first + vp::col_off2(window);
+            vp::validate_vcol(window);
+            let virt = window.read(win::VIRTUAL_COLUMN);
+            let mut col = first - 1;
+            if virt >= first && cont != 0 {
+                let rows = virt.wrapping_sub(first).wrapping_div(cont);
+                col = col.wrapping_add(rows.wrapping_add(1).wrapping_mul(cont));
             }
-        } else {
-            if count > 1 {
-                (crate::value::normal_mode::retired::callbacks::cursor_down_cb)(count - 1, false);
-            }
-            let end = window.read(win::LEFTCOL) + first;
-            crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
-            if cursor().col > 0
-                && crate::value::normal_mode::retired::utf_ptr2cells(
-                    crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
-                ) > 1
-            {
-                let mut col = 0;
-                plines::vvcol(window, &mut cursor(), None, None, Some(&mut col));
-                if col >= window.read(win::LEFTCOL) + first {
-                    update_cursor(|pos| pos.col -= 1);
-                }
-            }
+            crate::value::normal_mode::retired::callbacks::col_advance(col);
             vp::reovim_update_curswant_force();
+            if cursor().col > 0 && window.read(win::VIRTUAL_COLUMN) > col {
+                update_cursor(|pos| pos.col -= 1);
+            }
+        } else if !nv_screengo(oa, FORWARD, count - 1, false) {
+            clearopbeep(oa);
         }
-        if cap.next == 4294953152_usize as i32 || cap.next == 4294953909_usize as i32 {
-            while matches!(
-                crate::value::normal_mode::retired::gchar_cursor(),
-                0 | 9 | 32
-            ) && crate::value::normal_mode::retired::callbacks::one_left()
-            {}
-            crate::cursor::win_write(
-                window,
-                win::VALID,
-                window.read(win::VALID) & !crate::cursor::VALID_WCOL,
-            );
+    } else {
+        if count > 1 {
+            (crate::value::normal_mode::retired::callbacks::cursor_down_cb)(count - 1, false);
         }
+        let end = window.read(win::LEFTCOL) + first;
+        crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
+        if cursor().col > 0
+            && crate::storage::memline::with_buf_line(
+                window.buffer().expect("live w_buffer"),
+                cursor().line,
+                |text| {
+                    let at = text.get(cursor().col as usize..).unwrap_or_default();
+                    crate::value::mbyte::utf_first_cells(at)
+                },
+            ) > 1
+        {
+            let mut col = 0;
+            plines::vvcol(window, &mut cursor(), None, None, Some(&mut col));
+            if col >= window.read(win::LEFTCOL) + first {
+                update_cursor(|pos| pos.col -= 1);
+            }
+        }
+        vp::reovim_update_curswant_force();
+    }
+    if cap.next == 4294953152_usize as i32 || cap.next == 4294953909_usize as i32 {
+        while matches!(
+            crate::value::normal_mode::retired::gchar_cursor(),
+            0 | 9 | 32
+        ) && crate::value::normal_mode::retired::callbacks::one_left()
+        {}
+        crate::cursor::win_write(
+            window,
+            win::VALID,
+            window.read(win::VALID) & !crate::cursor::VALID_WCOL,
+        );
     }
 }
 

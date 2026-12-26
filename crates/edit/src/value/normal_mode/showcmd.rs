@@ -325,11 +325,6 @@ fn is_ignored_showcmd_key(c: i32) -> bool {
         .any(|&k| k == c)
 }
 
-fn chartab_bytes() -> &'static [u8; 256] {
-    // SAFETY: Single-threaded editor runtime; `chartab()` points to the static 256-byte `g_chartab`.
-    unsafe { &*crate::value::expression::text::chartab().cast::<[u8; 256]>() }
-}
-
 fn with_transchar_bytes<R>(c: i32, f: impl FnOnce(&[u8]) -> R) -> R {
     let text = crate::value::expression::text::transchar(
         c,
@@ -354,7 +349,7 @@ pub fn reovim_add_to_showcmd(c: i32) -> bool {
         return false;
     }
     let lim = limit();
-    if c > 0x7f && crate::unicode::isprint_with_chartab(c, chartab_bytes()) {
+    if c > 0x7f && crate::unicode::CHARTAB.is_printable(c) {
         let mut encoded = [0u8; 7];
         let n = crate::unicode::char2bytes_slice(c, &mut encoded);
         with_showcmd_buf_mut(|buf| {

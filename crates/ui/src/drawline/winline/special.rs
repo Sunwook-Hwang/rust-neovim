@@ -33,8 +33,7 @@ pub(super) unsafe fn kernel_special(
 ) {
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-        let chartab = crate::value::expression::text::chartab();
-        if crate::unicode::reovim_isprint(state.code, chartab) {
+        if crate::unicode::CHARTAB.is_printable(state.code) {
             return;
         }
         if state.code == 9
@@ -224,22 +223,21 @@ pub(super) unsafe fn kernel_special(
         } else if state.cell != 0 {
             let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::BUFFER);
-            let translated = crate::text::reovim_text_translate(
+            let translated = crate::text::translate_char(
                 state.code,
-                crate::value::expression::text::translate_buf(),
-                chartab,
-                *crate::value::expression::text::initialized(),
+                &crate::unicode::CHARTAB,
                 reovim_base::typed_refs::buffer_file_format(
                     reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
                 ),
                 reovim_base::editor_globals::DY_FLAGS.intersects(UHEX_FLAG),
             );
-            let n = crate::text::length(translated).min(line.extra.len() - 1);
-            ptr::copy_nonoverlapping(translated, line.extra.as_mut_ptr(), n);
+            let translated = reovim_base::hashtab::cstr_prefix(&translated).0;
+            let n = translated.len().min(line.extra.len() - 1);
+            line.extra[..n].copy_from_slice(&translated[..n]);
             line.extra[n] = 0;
             line.extra_pointer = line.extra.as_mut_ptr();
             if line.extra_count == 0 {
-                line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
+                line.extra_count = crate::unicode::CHARTAB.byte_cells(state.code) - 1;
             }
             if reovim_base::editor_globals::DY_FLAGS.intersects(UHEX_FLAG)
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -265,7 +263,7 @@ pub(super) unsafe fn kernel_special(
                 *p.add(line.extra_count as usize) = 0;
                 line.extra_pointer = p;
             } else {
-                line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
+                line.extra_count = crate::unicode::CHARTAB.byte_cells(state.code) - 1;
                 state.code = *line.extra_pointer as i32;
                 line.extra_pointer = line.extra_pointer.add(1);
             }

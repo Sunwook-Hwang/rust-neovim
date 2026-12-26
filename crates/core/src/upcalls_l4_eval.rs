@@ -100,20 +100,15 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_setting_eval(a: *mut u8, b: B, c: B) -> *mut u8;
 
     // C6b-2a: value::expression::text
-    pub fn reovim_upcall_l4e_t_chartab() -> U;
     pub safe fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
     pub safe fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
-    pub fn reovim_upcall_l4e_t_ptr2cells(a: U) -> N;
     pub safe fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
     pub fn reovim_upcall_l4e_t_rem_backslash(a: U) -> B;
     pub safe fn reovim_upcall_l4e_t_transchar(a: N, b: &mut [u8; 11]);
-    pub fn reovim_upcall_l4e_t_transchar_byte_buf(a: CV, b: N) -> *mut u8;
     pub fn reovim_upcall_l4e_t_trans_characters(a: *mut u8, b: N);
     pub fn reovim_upcall_l4e_t_backslash_halve_save(a: U) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_vim_strsize(a: U) -> N;
-    pub fn reovim_upcall_l4e_t_vim_strnsize(a: U, b: N) -> N;
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l4e_t_buf_init_chartab(
         buffer: &mut LiveBufferMut<'_>,
@@ -121,10 +116,7 @@ unsafe extern "C-unwind" {
     ) -> B;
     pub fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
     pub fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_f_charclass(a: V, b: V, c: *const u64, d: crate::unicode::Property);
     pub fn reovim_upcall_l4e_t_transstr(a: U, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
-    pub fn reovim_upcall_l4e_t_chartab_init() -> B;
 
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub safe fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
@@ -522,12 +514,6 @@ mod link_test_stubs {
 
     #[allow(unused_imports)]
     use super::*;
-    /// `chartab` is a 256-byte class table; message tests write into it.
-    #[unsafe(export_name = "reovim_upcall_l4e_t_chartab")]
-    pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l4e_t_chartab() -> U {
-        static CHARTAB: reovim_base::SyncCell<[u8; 256]> = reovim_base::SyncCell::new([0; 256]);
-        CHARTAB.get().cast()
-    }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_t_valid_isopt(_: &[u8]) -> B {
         false
@@ -642,14 +628,10 @@ mod link_test_stubs {
         reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
-        reovim_upcall_l4e_t_chartab_init() -> B;
-        reovim_upcall_l4e_t_ptr2cells(U) -> N;
         reovim_upcall_l4e_t_rem_backslash(U) -> B;
         reovim_upcall_l4e_t_shellescape(U, B, B) -> *mut u8;
         reovim_upcall_l4e_t_trans_characters(*mut u8, N);
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
-        reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
-        reovim_upcall_l4e_t_transchar_byte_buf(CV, N) -> *mut u8;
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
         reovim_upcall_l4e_v_charconvert(U, U, U, U) -> N;

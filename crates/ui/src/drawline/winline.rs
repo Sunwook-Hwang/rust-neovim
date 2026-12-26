@@ -1552,10 +1552,9 @@ pub(super) unsafe fn kernel_character(
         if out.length > 1 && out.code < 128 {
             out.first_byte = out.code;
         }
-        let chartab = crate::value::expression::text::chartab();
         if (out.length == 1 && out.first_byte >= 128)
             || (out.length >= 1 && out.code == 0)
-            || (out.length > 1 && !crate::unicode::reovim_isprint(out.code, chartab))
+            || (out.length > 1 && !crate::unicode::CHARTAB.is_printable(out.code))
         {
             crate::text::reovim_text_hexchar(line.extra.as_mut_ptr(), out.code);
             if live_win.read(win_fields::RIGHTLEFT) != 0 {

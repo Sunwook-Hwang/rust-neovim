@@ -1,7 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
     reovim_upcall_l2_path_regexec_ic, reovim_upcall_l3_regex_free_program,
-    reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
+    reovim_upcall_l3_vim_regcomp,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -10,7 +10,8 @@ use core::{
 use reovim_base::{
     allocation::reovim_xstrdup,
     paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
-    text::{copy_option_part_bytes, reovim_text_chartab, skip_to_option_part_offset},
+    text::{copy_option_part_bytes, skip_to_option_part_offset},
+    unicode::{CHARTAB, CharTable},
 };
 use std::ffi::CString;
 
@@ -176,20 +177,14 @@ fn next_option_part(list: &[u8], offset: usize, scratch: &mut [u8]) -> Option<(u
     Some((part_len, next_offset))
 }
 
+/// Whether `byte` is a character of 'isfname'.
+fn is_fname_char(byte: u8) -> bool {
+    CHARTAB.has(byte.into(), CharTable::FNAME, true)
+}
+
 /// The wildcard pattern in the first `limit` bytes of `full` as a regular expression, and whether it is
 /// for whole paths.
 fn regex_for(full: &[u8], limit: usize, no_backslash: bool) -> Option<(CString, bool)> {
-    let is_fname_char = |next| {
-        // SAFETY: the table of the current buffer is live and has an entry for every byte.
-        unsafe {
-            reovim_text_chartab(
-                i32::from(next),
-                reovim_upcall_l4e_t_chartab(),
-                0x40, /* CT_FNAME_CHAR */
-                true,
-            )
-        }
-    };
     let report = reovim_base::upcalls::emsg_cstr;
     let (regex, has_dirs) = translate_or_report(full, limit, no_backslash, is_fname_char, report)?;
     Some((CString::new(regex).ok()?, has_dirs))
@@ -300,14 +295,7 @@ pub unsafe fn matches_list(
                     &scratch_buf[..part_len],
                     part_len,
                     false,
-                    |next| {
-                        reovim_text_chartab(
-                            i32::from(next),
-                            reovim_upcall_l4e_t_chartab(),
-                            0x40, /* CT_FNAME_CHAR */
-                            true,
-                        )
-                    },
+                    is_fname_char,
                     reovim_base::upcalls::emsg_cstr,
                 ) else {
                     if !entry.failed {

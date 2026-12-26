@@ -21,7 +21,6 @@ pub(crate) const COPY_BEEP: u32 = 16;
 /// `EVENT_INSERTCHARPRE`.
 pub(crate) const CHARACTER_PRE_EVENT: i32 = 72;
 /// `offsetof(buf_T,b_chartab)`.
-pub(crate) const KEYWORD_OFFSET: usize = 5592;
 pub(crate) use crate::autocmd::dispatch::reovim_autocmd_has_event as has_event;
 pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 pub(crate) use crate::value::textformat::retired::entry_comp_textwidth as text_width;
@@ -191,7 +190,7 @@ pub fn reovim_ins_digraph() -> i32 {
 fn word(character: i32) -> bool {
     let table = current_buffer().read(buf::CHARTAB);
     crate::unicode::isword_with(character, &table, |c| {
-        super::reovim_input_unicode_property(c)
+        crate::utf8proc::unicode_property_bits(c)
     })
 }
 

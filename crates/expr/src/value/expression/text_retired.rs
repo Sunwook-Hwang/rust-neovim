@@ -25,42 +25,13 @@ pub(super) use crate::value::mbyte::retired::mb_isupper;
 pub(super) use crate::value::mbyte::retired::mb_tolower;
 pub(super) use crate::value::mbyte::retired::mb_toupper;
 pub(super) use crate::value::mbyte::retired::utf_char2cells;
-pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
 
 const K_OPT_DY_FLAG_UHEX: u32 = 0x4;
-const CT_ID_CHAR: u32 = 0x20;
-const CT_FNAME_CHAR: u32 = 0x40;
 
 #[cfg(target_os = "macos")]
 pub(super) const ERANGE_VAL: i32 = 34;
 #[cfg(not(target_os = "macos"))]
 pub(super) const ERANGE_VAL: i32 = 34;
-
-pub(super) use crate::value::abi_types::G_CHARTAB;
-thread_local! {
-    static CHARTAB_INITIALIZED: core::cell::Cell<bool> =
-        const { core::cell::Cell::new(false) };
-    static TRANSCHAR_CHARBUF: core::cell::Cell<[u8; 11]> =
-        const { core::cell::Cell::new([0; 11]) };
-}
-
-#[inline]
-pub(super) fn chartab_initialized_ptr() -> *mut bool {
-    CHARTAB_INITIALIZED.with(core::cell::Cell::as_ptr)
-}
-
-#[inline]
-pub(super) fn transchar_charbuf_ptr() -> *mut u8 {
-    TRANSCHAR_CHARBUF.with(core::cell::Cell::as_ptr).cast()
-}
-
-/// Keeps `text` in the static buffer that `transchar()` returns.
-pub(super) fn store_transchar(text: [u8; 11]) -> *mut u8 {
-    TRANSCHAR_CHARBUF.with(|buf| {
-        buf.set(text);
-        buf.as_ptr().cast()
-    })
-}
 
 /// The option that says which characters are identifier (0), printable (1) or file name characters.
 pub(super) fn text_option(kind: i32) -> reovim_base::option_values::OptionTextRef {
@@ -102,47 +73,16 @@ pub(super) fn text_windows_quote() -> bool {
     }
 }
 
-/// # Safety
-/// Returns a pointer to the global 256-byte character table owned by `charset.c`.
-pub extern "C" fn reovim_chartab() -> *const u8 {
-    G_CHARTAB.get().cast_const().cast()
-}
-
-/// `transchar_buf()`: the text shown for `c` in a buffer, in the static buffer of `charset.c`.
-#[unsafe(no_mangle)]
-pub extern "C" fn transchar_buf(buf: Option<LiveBuffer<'_>>, c: i32) -> *mut u8 {
-    super::transchar_static(c, buffer_file_format(buf))
-}
-
 /// `transchar_nonprint()`: the text of an unprintable byte.
 #[unsafe(no_mangle)]
 pub extern "C" fn transchar_nonprint(buf: Option<LiveBuffer<'_>>, charbuf: &mut [u8; 5], c: i32) {
     crate::text::nonprint_bytes(charbuf, c, buffer_file_format(buf), text_uhex());
 }
 
-/// `vim_strnsize()`: the number of cells of the first `len` bytes of `s`.
-///
-/// # Safety
-/// `s` is null, or readable for `len` bytes or up to its NUL.
-#[unsafe(export_name = "vim_strnsize")]
-pub unsafe extern "C" fn vim_strnsize(s: *const u8, len: i32) -> i32 {
-    // SAFETY: the caller's contract is that of the callee; the options are a live local.
-    unsafe {
-        let options = crate::value::mbyte::retired::reovim_width_options();
-        crate::text::reovim_text_screen_size(
-            s,
-            len,
-            &raw const options,
-            crate::value::mbyte::retired::reovim_unicode_property,
-            reovim_base::live_state::arabic_shaping(),
-        )
-    }
-}
-
 /// `vim_isIDc()`: a character of 'isident'.
 #[unsafe(export_name = "vim_isIDc")]
 pub extern "C" fn is_id_char(c: i32) -> bool {
-    host::with_chartab_state(|table, _| crate::text::chartab_has_mask(c, table, CT_ID_CHAR, false))
+    CHARTAB.has(c, CharTable::IDENT, false)
 }
 
 /// `vim_iswordc_tab()`: a keyword character by the table of a buffer.
@@ -154,22 +94,19 @@ pub extern "C" fn vim_iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
 /// `vim_isfilec()`: a character of 'isfname'.
 #[unsafe(export_name = "vim_isfilec")]
 pub extern "C" fn vim_isfilec(c: i32) -> bool {
-    host::with_chartab_state(|table, _| {
-        crate::text::chartab_has_mask(c, table, CT_FNAME_CHAR, true)
-    })
+    CHARTAB.has(c, CharTable::FNAME, true)
 }
 
 /// `vim_is_fname_char()`: a character of 'isfname', or one of the four that a file name may have.
 #[unsafe(export_name = "vim_is_fname_char")]
 pub extern "C" fn vim_is_fname_char(c: i32) -> bool {
-    c >= 0x100
-        || (c > 0 && host::with_chartab_state(|table, _| crate::text::is_fname_char(c, table)))
+    CHARTAB.is_fname_char(c)
 }
 
 /// `vim_isprintc()`: a character that is shown as itself.
 #[unsafe(export_name = "vim_isprintc")]
 pub extern "C" fn vim_isprintc(c: i32) -> bool {
-    host::with_chartab_state(|table, _| crate::unicode::isprint_with_chartab(c, table))
+    CHARTAB.is_printable(c)
 }
 
 /// `backslash_halve()`: drops, in place, the backslashes that `rem_backslash()` names.

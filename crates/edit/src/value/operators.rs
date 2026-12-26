@@ -940,7 +940,7 @@ pub(crate) fn shift_line(left: bool, round: bool, amount: i32, call_changed_byte
     let count = if sw_val != 0 {
         get_new_sw_indent(left, round, i64::from(amount), sw_val)
     } else {
-        match crate::value::indent_options::tabstops(b) {
+        match b.tabstops() {
             [] => get_new_sw_indent(left, round, i64::from(amount), ts_val),
             vts => get_new_vts_indent(left, round, amount, vts),
         }
@@ -1013,7 +1013,7 @@ fn shift_block_right(line: &[u8], span: &BlockSpan, mut total: i32) -> ShiftedLi
             ws_vcol,
             ws_vcol + total,
             b.read(buf::TABSTOP_VALUE) as i32,
-            crate::value::indent_options::tabstops(b),
+            b.tabstops(),
         )
     } else {
         (0, total)

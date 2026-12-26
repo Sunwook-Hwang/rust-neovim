@@ -11,7 +11,7 @@ fn state_ptr() -> *const i32 {
         .cast_const()
         .cast()
 }
-use crate::value::mbyte::retired::reovim_width_options as width_options;
+use crate::value::mbyte::decoded_cells;
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 
 #[inline]
@@ -54,28 +54,20 @@ fn has_fold(
 fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
     buf_line_ptr(win.buffer().expect("live w_buffer"), n)
 }
-fn tab(b: LiveBuffer<'_>, col: i32) -> i32 {
-    // SAFETY: `b` is a live buffer; `TABSTOP_VALUE` and `TABSTOPS` are valid fields.
-    unsafe {
-        crate::render::reovim_tabstop_padding(
-            col,
-            b.read(buf::TABSTOP_VALUE),
-            b.read(buf::TABSTOPS).cast_const(),
-        )
-    }
-}
 unsafe fn cells(ptr: *const u8) -> i32 {
-    // SAFETY: Caller supplies a valid NUL-terminated UTF-8 pointer and chartab/width globals are live.
+    // SAFETY: Caller supplies a valid NUL-terminated UTF-8 pointer.
     unsafe {
         let first = *ptr;
         if first < 128 {
-            i32::from(*crate::value::expression::text::host::chartab().add(first as usize) & 7)
+            return crate::unicode::CHARTAB.cells(first);
+        }
+        let info = crate::render::char_info(ptr.cast_mut());
+        if info.chr.value < 0 {
+            4
         } else {
-            crate::unicode::reovim_unicode_ptr2cells(
-                ptr,
-                &width_options(),
-                crate::value::mbyte::retired::reovim_unicode_property,
-            )
+            decoded_cells(info.chr.value, || {
+                crate::utf8::reovim_utf_ptr2char(ptr.add(info.chr.len as usize)) == 0xfe0f
+            })
         }
     }
 }
@@ -387,7 +379,7 @@ unsafe fn fast_impl(
 ) -> CharSize {
     if ch == 9 && use_tab {
         return CharSize {
-            width: tab(win_buffer(win), col),
+            width: win_buffer(win).tab_cells(col),
             head: 0,
         };
     }
@@ -396,13 +388,9 @@ unsafe fn fast_impl(
         if ch < 0 {
             4
         } else if *raw >= 128 {
-            crate::unicode::decoded_cells(
-                raw,
-                ch,
-                len,
-                &width_options(),
-                crate::value::mbyte::retired::reovim_unicode_property,
-            )
+            decoded_cells(ch, || {
+                crate::utf8::reovim_utf_ptr2char(raw.add(len as usize)) == 0xfe0f
+            })
         } else {
             cells(raw)
         }
@@ -420,26 +408,14 @@ fn cursor_off(ctx: &Context<'_>, nul: bool) -> i32 {
 fn indent(ctx: &mut Context<'_>) -> i32 {
     let win = ctx.window;
     if ctx.indent_width == i32::MIN {
-        // SAFETY: `win` is the live window and `ctx.line` the text that `init` set, `sbr` is NUL-terminated and the width globals are live.
-        ctx.indent_width = unsafe {
-            let mut width = reovim_base::option_values::with_showbreak(win, |sbr| {
-                if sbr.is_empty() {
-                    return 0;
-                }
-                crate::unicode::reovim_string_cells(
-                    sbr.as_ptr().cast(),
-                    0,
-                    false,
-                    &width_options(),
-                    crate::value::mbyte::retired::reovim_unicode_property,
-                    crate::value::mbyte::arabic_shaping(),
-                ) as i32
-            });
-            if win.read(win::BREAKINDENT) != 0 {
-                width += self::retired::get_breakindent_win(win.as_ptr(), ctx.line);
-            }
-            width
-        };
+        let mut width = reovim_base::option_values::with_showbreak(win, |sbr| {
+            crate::value::mbyte::string_cells(sbr.to_bytes()) as i32
+        });
+        if win.read(win::BREAKINDENT) != 0 {
+            // SAFETY: `win` is the live window and `ctx.line` the text that `init` set.
+            width += unsafe { self::retired::get_breakindent_win(win.as_ptr(), ctx.line) };
+        }
+        ctx.indent_width = width;
     }
     ctx.indent_width
 }
@@ -460,19 +436,15 @@ unsafe fn regular_impl(
         let mut size = if is_printable_ascii(ch) {
             1
         } else if use_tab {
-            tab(b, vcol)
+            b.tab_cells(vcol)
         } else if *cur == 0 {
             i32::from(win_show_eol(win))
         } else if ch < 0 {
             4
         } else if *cur >= 128 {
-            crate::unicode::decoded_cells(
-                cur,
-                ch,
-                len,
-                &width_options(),
-                crate::value::mbyte::retired::reovim_unicode_property,
-            )
+            decoded_cells(ch, || {
+                crate::utf8::reovim_utf_ptr2char(cur.add(len as usize)) == 0xfe0f
+            })
         } else {
             cells(cur)
         };
@@ -522,7 +494,7 @@ unsafe fn regular_impl(
                             size += (*vt).width;
                             if use_tab {
                                 size -= tab_size;
-                                tab_size = tab(b, vcol.wrapping_add(size));
+                                tab_size = b.tab_cells(vcol.wrapping_add(size));
                                 size += tab_size;
                             }
                         }
@@ -604,17 +576,13 @@ unsafe fn regular_impl(
                     break;
                 }
                 let step = if c == 9 && use_tabstop {
-                    tab(b, col)
+                    b.tab_cells(col)
                 } else if c < 128 {
                     cells(ci.ptr)
                 } else {
-                    crate::unicode::decoded_cells(
-                        ci.ptr,
-                        ci.chr.value,
-                        ci.chr.len,
-                        &width_options(),
-                        crate::value::mbyte::retired::reovim_unicode_property,
-                    )
+                    decoded_cells(ci.chr.value, || {
+                        crate::utf8::reovim_utf_ptr2char(ci.ptr.add(ci.chr.len as usize)) == 0xfe0f
+                    })
                 };
                 col = col.wrapping_add(step);
                 if col >= max {
@@ -630,7 +598,7 @@ pub(crate) unsafe fn chartabsize(win: LiveWindow<'_>, p: *const u8, col: i32) ->
     // SAFETY: `win` is a live window and `p` is a valid NUL-terminated UTF-8 pointer.
     unsafe {
         if *p == 9 && win_use_tabstop(win) {
-            tab(win_buffer(win), col)
+            win_buffer(win).tab_cells(col)
         } else {
             cells(p)
         }
@@ -676,28 +644,33 @@ fn linesize(ctx: &mut Context<'_>, fast_type: bool, mut column: i32, limit: i32)
             } else {
                 (0, 0)
             };
-            // No callback occurs here: keep one invocation-local Native option snapshot.
-            let wopts = width_options();
-            let b = win_buffer(win);
-            let options = crate::render::LineOptions {
-                use_tabstop: ctx.tabstop,
-                wrap,
-                emoji: wopts.emoji,
-                width1,
-                width2,
-                tabstop: b.read(buf::TABSTOP_VALUE),
-                vartabs: b.read(buf::TABSTOPS).cast_const(),
-                chartab: crate::value::expression::text::host::chartab(),
+            let Ok(size) = usize::try_from(limit) else {
+                return column;
             };
-            return crate::render::reovim_linesize_unicode(
-                ctx.line,
-                column,
-                limit,
-                &options,
-                &wopts,
-                crate::value::mbyte::retired::reovim_unicode_property,
-                crate::value::mbyte::arabic_shaping(),
-            );
+            // A character that starts before the limit counts whole, with what follows it.
+            let size = crate::ffi::libc_ext::strnlen(ctx.line.cast(), size.saturating_add(16));
+            let text = core::slice::from_raw_parts(ctx.line, size);
+            let buffer = win_buffer(win);
+            let arabic = crate::value::mbyte::arabic_shaping();
+            return crate::value::mbyte::with_width_table(|&width_table| {
+                let config = crate::render::LineConfig {
+                    use_tabstop: ctx.tabstop,
+                    wrap,
+                    width1,
+                    width2,
+                    tabstop: buffer.read(buf::TABSTOP_VALUE),
+                    vartabs: buffer.tabstops(),
+                    width_table,
+                };
+                crate::render::linesize_slice(
+                    text,
+                    column,
+                    limit,
+                    &config,
+                    crate::utf8proc::unicode_property_bits,
+                    |a, b, state| crate::grapheme::composes(a, b, state, arabic),
+                )
+            });
         }
         let text = ctx.line;
         let mut ci = crate::render::char_info(text);
@@ -892,13 +865,7 @@ fn vcol_cache_key(
     if !b.read(buf::TABSTOPS).is_null() {
         return None;
     }
-    let wopts = width_options();
-    let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
-    let display_width = crate::unicode::DisplayWidthKey::from_options(
-        &wopts,
-        crate::value::mbyte::arabic_shaping(),
-        uhex,
-    );
+    let display_width = crate::value::mbyte::display_width_key();
     Some(VcolCacheKey {
         win: win_handle,
         buf: b.number(),
@@ -1089,11 +1056,9 @@ pub fn vvcol(
     let buffer = win.buffer().expect("live w_buffer");
     let char_cells = with_buf_line_cstr(buffer, pos.line, |line| {
         let at = line.get(pos.col as usize..).filter(|at| at.len() > 1)?;
-        // SAFETY: `at` starts at a character of the line and ends with its NUL.
-        unsafe {
-            let c = crate::utf8::reovim_utf_ptr2char(at.as_ptr());
-            (c != 9 && self::retired::vim_isprintc(c)).then(|| cells(at.as_ptr()))
-        }
+        let c = crate::utf8::decode_with_length_slice(at).1;
+        (c != 9 && crate::unicode::CHARTAB.is_printable(c))
+            .then(|| crate::value::mbyte::first_cells(at))
     });
     let (add, endadd) = compute_vvcol_offsets(pos.extra, char_cells);
     col = col.wrapping_add(add);
@@ -1304,7 +1269,7 @@ pub(crate) unsafe fn charsize_nowrap(
     ch: i32,
 ) -> i32 {
     if ch == 9 && use_tab {
-        tab(b, col)
+        b.tab_cells(col)
     } else if ch < 0 {
         4
     } else {

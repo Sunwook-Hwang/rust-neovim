@@ -516,7 +516,7 @@ pub fn reovim_do_ascii() {
                     crate::value::window::host::curbuf_live(),
                 ),
             );
-            let trans_bytes = core::slice::from_raw_parts(trans, string_len(trans));
+            let trans_bytes = crate::hashtab::cstr_prefix(&trans).0;
             let extra_bytes =
                 core::slice::from_raw_parts(extra.as_ptr(), string_len(extra.as_ptr()));
             let mut buf = Vec::with_capacity(64);

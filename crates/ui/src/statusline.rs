@@ -221,7 +221,7 @@ fn slice_cluster_len(bytes: &[u8], arabic: bool) -> usize {
 fn slice_character_cells_with(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> i32 {
     let first = bytes.first().copied().unwrap_or(0);
     if first < 128 {
-        i32::from(table.chartab[first as usize] & 7)
+        table.chartab.cells(first)
     } else {
         crate::grid::controller::slice_ptr2cells(bytes, table)
     }
@@ -3582,11 +3582,11 @@ mod layout_tests {
         assert_eq!(reeval, b"pre:%f%}:post");
     }
 
-    fn test_width_table() -> [u8; 256] {
+    fn test_width_table() -> crate::unicode::CharTable {
         let mut chartab = [2u8; 256];
         chartab[0x20..0x7f].fill(0x11);
         chartab[0xa0..=0xff].fill(0x11);
-        chartab
+        crate::unicode::CharTable::from_bytes(chartab)
     }
 
     #[test]

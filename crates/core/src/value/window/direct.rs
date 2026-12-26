@@ -295,7 +295,6 @@ pub mod host_fns {
     pub(crate) use crate::codec::sha256::reovim_sha256_finish as write_hash_finish;
     pub(crate) use crate::codec::sha256::reovim_sha256_start as write_hash_start;
     pub(crate) use crate::codec::sha256::reovim_sha256_update as write_hash_update;
-    pub(crate) use crate::text::vim_strsize as list_text_width;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
     #[inline]
     pub(crate) fn no_name() -> &'static CStr {

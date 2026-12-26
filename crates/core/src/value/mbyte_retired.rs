@@ -12,14 +12,7 @@ use crate::{
         bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
         reovim_text_charlen, reovim_text_clusters, reovim_text_copy_char, reovim_text_utf_compare,
     },
-    unicode::{
-        CellInterval, WidthOptions, reovim_mb_class, reovim_unicode_ptr2cells,
-        reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2cells,
-        reovim_utf_printable,
-    },
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_t_chartab as reovim_chartab, reovim_upcall_l4e_t_f_charclass,
-    },
+    unicode::{CellInterval, reovim_utf_printable},
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len, reovim_utf_ptr2len_len},
 };
 use core::{ffi::CStr, ptr};
@@ -315,34 +308,6 @@ static ENC_ALIAS_TABLE: [Alias; 63] = [
     alias(c"mac-roman", IDX_MACROMAN),
 ];
 
-thread_local! {
-    static CELLWIDTHS: core::cell::RefCell<Vec<CellInterval>> =
-        const { core::cell::RefCell::new(Vec::new()) };
-}
-
-pub(super) fn cellwidths_snapshot() -> Vec<CellInterval> {
-    CELLWIDTHS.with(|c| c.borrow().clone())
-}
-
-pub(super) fn cellwidths_swap(next: Vec<CellInterval>) -> Vec<CellInterval> {
-    CELLWIDTHS.with(|c| core::mem::replace(&mut *c.borrow_mut(), next))
-}
-
-pub(super) fn with_cellwidths<R>(f: impl FnOnce(&[CellInterval]) -> R) -> R {
-    CELLWIDTHS.with_borrow(|intervals| f(intervals))
-}
-
-fn cellwidths_raw_parts() -> (*const CellInterval, usize) {
-    CELLWIDTHS.with(|c| {
-        let v = c.borrow();
-        if v.is_empty() {
-            (ptr::null(), 0)
-        } else {
-            (v.as_ptr(), v.len())
-        }
-    })
-}
-
 static REOVIM_ICONV_STATUS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
@@ -501,9 +466,6 @@ pub mod mbyte_hf {
     };
     pub use crate::options::reovim_check_chars_options as check_options;
     pub use crate::storage::memline::native::ml_get_buf as get_line;
-    pub use crate::upcalls_l4_eval::{
-        reovim_upcall_l4e_t_ptr2cells as cells, reovim_upcall_l4e_t_vim_isprintc as print,
-    };
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
     #[inline(always)]
     pub fn unicode_upper(a0: i32) -> i32 {
@@ -543,58 +505,13 @@ pub extern "C" fn bomb_size() -> i32 {
 
 pub use crate::text_unicode::reovim_text_remove_bom as remove_bom;
 
-pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
-    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
-        return 0;
-    };
-    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
-    // SAFETY: `curbuf` is initialized and `p` points to a valid UTF-8 byte sequence.
-    unsafe { reovim_mb_class(p, chartab, reovim_unicode_property) }
-}
-
-pub extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
-    crate::utf8proc::raw_property_bits(c)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 
-pub extern "C" fn utf_char2cells(c: i32) -> i32 {
-    if c < 0x80 {
-        return 1;
-    }
-    // SAFETY: Reads main-thread width options and queries Unicode cell width.
-    unsafe {
-        let options = reovim_width_options();
-        reovim_utf_char2cells(c, &raw const options, reovim_unicode_property)
-    }
-}
-
-pub unsafe extern "C" fn utf_ptr2cells(p_in: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid pointer to a NUL-terminated UTF-8 byte sequence.
-    unsafe {
-        if *p_in < 0x80 {
-            return 1;
-        }
-        let options = reovim_width_options();
-        reovim_unicode_ptr2cells(p_in, &raw const options, reovim_unicode_property)
-    }
-}
-
 pub use crate::utf8::reovim_utf_ptr2char_info as utf_ptr2CharInfo_impl;
-
-pub unsafe extern "C" fn utf_ptr2cells_len(p: *const u8, size: i32) -> i32 {
-    // SAFETY: Caller passes a valid pointer `p` readable for `size` bytes (when `size > 0`).
-    unsafe {
-        if size <= 0 || *p < 0x80 {
-            return 1;
-        }
-        let options = reovim_width_options();
-        reovim_unicode_ptr2cells_len(p, size, &raw const options, reovim_unicode_property)
-    }
-}
+pub use reovim_base::cells::char_cells as utf_char2cells;
 
 pub unsafe extern "C" fn utf_ptr2char(p_in: *const u8) -> i32 {
     // SAFETY: Caller passes a valid pointer to a UTF-8 byte sequence.
@@ -709,11 +626,6 @@ pub extern "C" fn utf_class(c: i32) -> i32 {
     crate::unicode::utf_class_with(c, &chartab, crate::utf8proc::unicode_property_bits)
 }
 
-pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
-    // SAFETY: Caller passes a valid UTF-8 byte sequence pointer.
-    unsafe { reovim_utf_ambiguous(p, reovim_unicode_property) }
-}
-
 pub extern "C" fn utf_fold(a: i32) -> i32 {
     crate::utf8proc::fold_single(a)
 }
@@ -823,20 +735,6 @@ pub unsafe extern "C" fn string_convert(
 
 pub use super::reovim_string_convert_ext as string_convert_ext;
 
-pub extern "C" fn reovim_width_options() -> WidthOptions {
-    let (intervals, count) = cellwidths_raw_parts();
-    // SAFETY: Reads main-thread option globals (`p_ambw`, `p_emoji`) and chartab.
-    unsafe {
-        WidthOptions {
-            chartab: reovim_chartab(),
-            intervals,
-            count,
-            ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
-            emoji: reovim_base::option_values::EMOJI.get(),
-        }
-    }
-}
-
 fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
     list.iter().map(ValueRef::from_value)
 }
@@ -896,12 +794,12 @@ fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
         mbyte_hf::width_error(code, arg);
         return;
     }
-    let old = cellwidths_swap(rows);
+    let old = reovim_base::cells::replace_cellwidths(rows);
     let error = mbyte_hf::check_options();
     if !error.is_null() {
         // SAFETY: `error` is a valid NUL-terminated error string from `check_options()`.
         unsafe { (crate::value::typval_retired::reovim_value_message)(error) };
-        let _ = cellwidths_swap(old);
+        let _ = reovim_base::cells::replace_cellwidths(old);
         return;
     }
     crate::unicode::bump_cellwidths_generation();
@@ -921,22 +819,6 @@ pub unsafe extern "C" fn f_getcellwidths(_argvars: *mut Value, rettv: *mut Value
     super::f_getcellwidths_live(&mut ret_val);
 }
 
-pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
-        return;
-    };
-    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
-    // SAFETY: `curbuf` is initialized and Vimscript builtin ABI passes valid `argvars`/`rettv`.
-    unsafe {
-        reovim_upcall_l4e_t_f_charclass(
-            argvars.cast(),
-            rettv.cast(),
-            chartab,
-            reovim_unicode_property,
-        );
-    }
-}
-
 pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_encoding_name(idx)
 }
@@ -944,12 +826,6 @@ pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8
 pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated UTF-8 C strings.
     unsafe { reovim_mb_strcmp_ic(ic, s1, s2) }
-}
-
-pub use crate::grapheme::pack_unicode_property;
-
-pub extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    pack_unicode_property(reovim_input_unicode_raw_property(character))
 }
 
 #[cfg(test)]

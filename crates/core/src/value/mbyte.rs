@@ -3,18 +3,14 @@
 pub mod retired;
 
 use super::*;
+use crate::unicode::CHARTAB;
 use crate::{grapheme, unicode, utf8, utf8proc};
-#[inline]
-pub fn with_chartab<R>(f: impl FnOnce(&[u8; 256]) -> R) -> R {
-    // SAFETY: only `init_chartab()` writes the table, on this thread, and no lookup calls it.
-    let chartab = unsafe { &*abi_types::G_CHARTAB.get() };
-    f(chartab)
-}
+use utf8proc::unicode_property_bits;
+
 #[inline]
 pub fn isprintc_direct(c: i32) -> bool {
-    with_chartab(|chartab| unicode::isprint_with_chartab(c, chartab))
+    CHARTAB.is_printable(c)
 }
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells_direct;
 #[inline]
 pub fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
@@ -55,19 +51,16 @@ pub fn cellwidths_generation() -> u64 {
 pub fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
 }
-/// Lends `f` the tables that give a character its width: 'isprint', setcellwidths(), 'ambiwidth' and 'emoji'.
-pub fn with_width_table<R>(f: impl FnOnce(&unicode::WidthTable<'_>) -> R) -> R {
-    with_chartab(|chartab| {
-        retired::with_cellwidths(|intervals| {
-            f(&unicode::WidthTable {
-                chartab,
-                intervals,
-                ambiguous: reovim_base::option_values::AMBIWIDTH.first_byte() == b'd',
-                emoji: reovim_base::option_values::EMOJI.get(),
-            })
-        })
-    })
+pub use reovim_base::cells::*;
+
+/// `mb_get_class()`: the class of the first character of `text` by 'iskeyword' of the current buffer.
+pub fn class(text: &[u8]) -> i32 {
+    let table = crate::value::window::host::curbuf_live().map_or([0; 4], |buffer| {
+        buffer.read(reovim_base::typed_refs::buf::CHARTAB)
+    });
+    unicode::mb_class_slice(text, &table, unicode_property_bits)
 }
+
 fn encoding_prefix_len(name: &[u8]) -> usize {
     if name.starts_with(b"2byte-") {
         6
@@ -553,15 +546,11 @@ pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
             }
             cursor.col -= utf_head_off_slice(line_bytes, cursor.col as usize) as i32;
         }
-        let p = if (cursor.col as usize) < line_bytes.len() {
-            line_bytes[cursor.col as usize..].as_ptr()
-        } else {
-            line.add(line_bytes.len())
-        };
+        let at = line_bytes.get(cursor.col as usize..).unwrap_or_default();
         if cursor.extra == 1
-            && *p != 9
-            && retired::mbyte_hf::print(utf8::reovim_utf_ptr2char(p))
-            && retired::mbyte_hf::cells(p) > 1
+            && at.first() != Some(&b'\t')
+            && CHARTAB.is_printable(utf8::decode_with_length_slice(at).1)
+            && first_cells(at) > 1
         {
             cursor.extra = 0;
         }
@@ -918,7 +907,7 @@ fn iconv_string_vec(
             } else if !conv.fail && (invalid || error == errnos[2]) {
                 *out = b'?';
                 out = out.add(1);
-                if retired::utf_ptr2cells(from) > 1 {
+                if utf_first_cells(core::slice::from_raw_parts(from.cast(), left)) > 1 {
                     *out = b'?';
                     out = out.add(1);
                 }
@@ -1172,7 +1161,7 @@ pub extern "C" fn reovim_utf_find_illegal() {
 }
 
 pub(super) fn f_getcellwidths_live(ret_val: &mut ValueMut<'_>) {
-    let rows = retired::cellwidths_snapshot();
+    let rows = with_width_table(|table| table.intervals.to_vec());
     let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
         return;
     };

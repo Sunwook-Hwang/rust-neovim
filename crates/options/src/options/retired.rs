@@ -70,7 +70,6 @@ pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_p
 pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save as backslash_halve_save;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 retired_shim!(rem_backslash(a0: *const u8) -> bool => crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0));
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
@@ -100,7 +99,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_con
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize as vim_strsize;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy as viml_parser_destroy;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
@@ -914,19 +912,6 @@ pub(super) mod host_fns {
         c"E811: Not allowed to change buffer information now"
             .as_ptr()
             .cast()
-    }
-    #[cfg(not(test))]
-    #[inline(always)]
-    pub fn unicode_property() -> crate::unicode::Property {
-        crate::value::mbyte::retired::reovim_unicode_property
-    }
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn unicode_property() -> crate::unicode::Property {
-        unsafe extern "C" fn test_prop(_c: i32) -> u32 {
-            0
-        }
-        test_prop
     }
     #[inline(always)]
     pub(crate) fn option_trailing_error() -> *const u8 {

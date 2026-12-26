@@ -190,9 +190,7 @@ pub fn reovim_tag_show_stack() {
 }
 /// How many cells the character at `at` takes on the screen.
 fn cells(text: &CStr, at: usize) -> i32 {
-    let rest = text.to_bytes_with_nul()[at..].as_ptr();
-    // SAFETY: the text ends with a NUL and is only read.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(rest) }
+    crate::value::mbyte::first_cells(&text.to_bytes()[at..])
 }
 
 /// Whether the byte at `at` ends a line of a tags file.

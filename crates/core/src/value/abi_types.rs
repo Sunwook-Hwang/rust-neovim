@@ -786,8 +786,6 @@ pub struct SavedCall {
     pub(crate) next: *mut SavedCall,
 }
 
-pub static G_CHARTAB: SyncCell<[u8; 256]> = SyncCell::new([0; 256]);
-
 #[cfg(test)]
 mod tests {
     use super::{BlockSpan, CommandArguments, OperatorArguments};

@@ -22,7 +22,6 @@ pub(super) use crate::search::patterns::retired::{
     entry_linewhite as linewhite,
 };
 pub(super) use crate::storage::memline::native::{ml_get, ml_get_pos};
-pub(super) use crate::text::vim_strsize;
 pub(super) use crate::value::indent::retired::{
     entry_fixthisline as fixthisline, entry_get_expr_indent as get_expr_indent,
     entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,

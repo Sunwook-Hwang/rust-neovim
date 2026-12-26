@@ -242,8 +242,7 @@ fn cstr_screen_size(bytes: &[u8]) -> i32 {
     let Ok(cstr) = CStr::from_bytes_until_nul(bytes) else {
         return 0;
     };
-    // SAFETY: `cstr` is a valid NUL-terminated `CStr` and option/width statics are live.
-    unsafe { retired::vim_strsize(cstr.as_ptr().cast()) }
+    crate::value::mbyte::screen_size(cstr.to_bytes())
 }
 const FM_BLOCKSTOP: i32 = 0x04;
 fn lt(a: Position, b: Position) -> bool {

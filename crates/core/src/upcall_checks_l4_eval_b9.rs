@@ -85,32 +85,21 @@ r!(reovim_upcall_l4e_x_get_function_name, (&reovim_base::expand::Expand, N) -> *
 c!(reovim_upcall_l4e_x_modify_fname, (*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N);
 
 // Moved from `upcall_exports_l4.rs` (state) with `value::expression`.
-c!(reovim_upcall_l4e_t_chartab, () -> U);
 c!(reovim_upcall_l4e_t_vim_isprintc, (N) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordc, (N) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordp, (U) -> B);
 c!(reovim_upcall_l4e_t_vim_iswordp_buf, (U, V) -> B);
-c!(reovim_upcall_l4e_t_ptr2cells, (U) -> N);
 c!(reovim_upcall_l4e_t_char2cells, (N) -> N);
 c!(reovim_upcall_l4e_t_rem_backslash, (U) -> B);
 c!(reovim_upcall_l4e_t_transchar, (N, &mut [u8; 11]));
-c!(reovim_upcall_l4e_t_transchar_byte_buf, (CV, N) -> *mut u8);
 c!(reovim_upcall_l4e_t_trans_characters, (*mut u8, N));
 c!(reovim_upcall_l4e_t_backslash_halve_save, (U) -> *mut u8);
-c!(reovim_upcall_l4e_t_vim_strsize, (U) -> N);
-c!(reovim_upcall_l4e_t_vim_strnsize, (U, N) -> N);
 c!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize);
 c!(reovim_upcall_l4e_t_buf_init_chartab, (&mut reovim_base::typed_refs::LiveBufferMut<'_>, B) -> B);
 r!(reovim_upcall_l4e_t_valid_isopt, (&[u8]) -> B);
 c!(reovim_upcall_l4e_t_shellescape, (U, B, B) -> *mut u8);
 c!(reovim_upcall_l4e_t_strcase_save, (U, B) -> *mut u8);
-c!(
-    reovim_upcall_l4e_t_f_charclass,
-    (V, V, *const u64, crate::unicode::Property)
-);
 c!(reovim_upcall_l4e_t_transstr, (U, B) -> *mut u8);
-c!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8);
-c!(reovim_upcall_l4e_t_chartab_init, () -> B);
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 c!(reovim_upcall_l4e_v_get_str, (N) -> *mut u8);
 c!("Rust" reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);

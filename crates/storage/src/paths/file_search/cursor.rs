@@ -7,7 +7,8 @@ use core::{
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xstrnsave};
 use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{length, reovim_text_chartab};
+use reovim_base::text::length;
+use reovim_base::unicode::{CHARTAB, CharTable};
 const MESS: i32 = 1;
 const EXP: i32 = 2;
 const HYP: i32 = 4;
@@ -138,12 +139,11 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
     unsafe {
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
         let arabic = crate::upcalls::arabic_shaping();
-        let chartab = crate::upcalls::reovim_upcall_l4e_t_chartab();
         let Some((start, n)) = scan_filename_span(
             line_bytes,
             col as usize,
             flags & HYP != 0,
-            |c| reovim_text_chartab(c.into(), chartab, 64, true),
+            |c| CHARTAB.has(c.into(), CharTable::FNAME, true),
             |off| reovim_cluster_len(line.add(off), 0, false, arabic) as usize,
             |off| crate::upcalls::reovim_upcall_l3_utf_head_off(line, line.add(off)) as usize,
         ) else {

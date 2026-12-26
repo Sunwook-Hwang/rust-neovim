@@ -35,7 +35,7 @@ fn should_wrap_message(
 fn version_msg_wrap(s: &CStr, wrap: bool) {
     let columns = crate::value::window::host::columns_val();
     let first_byte = s.to_bytes().first().copied();
-    let width = crate::value::expression::text::strsize(s) + if wrap { 2 } else { 0 };
+    let width = crate::value::mbyte::screen_size(s.to_bytes()) + if wrap { 2 } else { 0 };
     let got_int = reovim_base::editor_globals::got_int();
     if should_wrap_message(
         got_int,
@@ -83,7 +83,7 @@ pub fn list_in_columns(items: &[&CStr], current: i32) {
     let count = items.len();
     let widths: Vec<_> = items
         .iter()
-        .map(|item| crate::value::expression::text::strsize(item))
+        .map(|item| crate::value::mbyte::screen_size(item.to_bytes()))
         .collect();
     let Some((width, cols, rows)) = compute_column_grid(&widths, current, columns) else {
         for (i, &item) in items.iter().enumerate() {
@@ -379,7 +379,7 @@ pub(super) fn reovim_do_intro_line(
 ) {
     let columns = crate::value::window::host::columns_val();
     let spans = plan_intro_spans(msg.to_bytes(), logo, crate::value::mbyte::arabic_shaping());
-    let msg_width = crate::value::expression::text::strsize(msg);
+    let msg_width = crate::value::mbyte::screen_size(msg.to_bytes());
     // SAFETY: The highlight group literals are valid NUL-terminated `&CStr`s on the main thread.
     let (identifier, nontext, special, string) = unsafe {
         (

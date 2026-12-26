@@ -635,10 +635,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
-    let _: unsafe extern "C-unwind" fn(i32) -> u32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_input_unicode_property;
-    let _: unsafe extern "C-unwind" fn(i32) -> u32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_input_unicode_property;
     let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
         reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_alloc;
     let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
