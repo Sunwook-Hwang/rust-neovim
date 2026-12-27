@@ -1136,26 +1136,21 @@ filesystem!(reovim_fs_readfile,(h,args:*mut Value,result:*mut Value)->(),{
     reovim_fs_read_file_or_blob(args, result, false);
 });
 
-filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->i64,{
-    let expr = context.cast::<Value>();
-    if (*expr).kind == UNKNOWN {
+/// `readdir_checkitem()`: what `expr` gives for the entry `name`, 1 without one and -1 after an error.
+fn readdir_checkitem(expr: &Value, name: &core::ffi::CStr) -> i64 {
+    use crate::upcalls_l4_eval as eval;
+    if expr.kind == UNKNOWN {
         return 1;
     }
-    let saved = crate::upcalls_l4_eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, name, -1);
+    let saved = eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
+    eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, Some(name.to_bytes()));
     let mut args = [
-        Value::new(TypedPayload::Text(name.cast_mut())),
+        Value::new(TypedPayload::Text(name.as_ptr().cast_mut().cast())),
         Value::new(TypedPayload::Unknown),
     ];
     let mut output = Value::new(TypedPayload::Unknown);
     let mut number = 0;
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr_tv(&*expr,
-        false,
-        &mut args,
-        1,
-        &mut output,
-    )
-    {
+    if eval::reovim_upcall_l4e_e_eval_expr_tv(expr, false, &mut args, 1, &mut output) {
         let mut error = false;
         number = output.get_number(Some(&mut error));
         if error {
@@ -1163,19 +1158,20 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
         }
         output.clear();
     }
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, ptr::null(), 0);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved);
+    eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, None);
+    eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved);
     number
-});
+}
 filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
     let Some(mut list) = (*result).alloc_list(-1) else {
         return;
     };
     let path = control::reovim_value_get_string(args);
     let path_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
-    let filter_ctx = args.add(1).cast::<c_void>();
+    let filter = &*args.add(1);
     match crate::fileio::retired::read_dir_entries_filtered(path_bytes, |nul_name| {
-        reovim_fs_readdir_checkitem(filter_ctx, nul_name.as_ptr()) as i32
+        let name = core::ffi::CStr::from_bytes_until_nul(nul_name).unwrap_or_default();
+        readdir_checkitem(filter, name) as i32
     }) {
         Ok(entries) => {
             for entry in &entries {

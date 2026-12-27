@@ -270,10 +270,9 @@ pub fn get_text(
             let (dashes, level) = fold_dashes(info.level);
             retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
             retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
                 retired::VV_FOLDDASHES,
-                dashes.as_ptr(),
-                level as isize,
+                Some(&dashes[..level]),
             );
             retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
             if !state.error {
@@ -342,11 +341,7 @@ pub fn get_text(
                 s.line = first;
                 s.window = w;
             });
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                retired::VV_FOLDDASHES,
-                ptr::null(),
-                -1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(retired::VV_FOLDDASHES, None);
             if reovim_base::editor_globals::did_emsg() == 0 && saved_error != 0 {
                 reovim_base::editor_globals::set_did_emsg(saved_error);
             }
@@ -404,12 +399,7 @@ pub(super) fn builtin(result: *mut Value) {
                 text_slice = strip_c_comment_continuation(next_slice);
             }
             let count = last - first + 1;
-            let dashes_slice = if dashes.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(dashes, garray::string_len(dashes))
-            };
-            let (mut built, prefix) = build_builtin_fold_text(dashes_slice, count, text_slice);
+            let (mut built, prefix) = build_builtin_fold_text(dashes.to_bytes(), count, text_slice);
             cleanup(&mut built[prefix..]);
             let len = built.iter().position(|&b| b == 0).unwrap_or(built.len());
             (*result).set_bytes(&built[..len]);

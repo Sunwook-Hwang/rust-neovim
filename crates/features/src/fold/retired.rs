@@ -23,7 +23,7 @@ pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldexpr as eval
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_nr as reovim_fold_native_text_number,
-    reovim_upcall_l4e_v_get_str as reovim_fold_native_text_string,
+    reovim_upcall_l4e_v_get_text as reovim_fold_native_text_string,
     reovim_upcall_l4e_v_set_nr as reovim_fold_native_set_number,
 };
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;

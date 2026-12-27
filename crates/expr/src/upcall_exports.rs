@@ -202,16 +202,21 @@ mod c6b {
     }
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
-    e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, ev::get_vim_var_str(a));
     e!("Rust" reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
     e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
-    e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ev::retired::set_vim_var_string(a, b, c));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>) {
         ev::set_vim_string(index, text);
     }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_get_text(index: N) -> std::ffi::CString {
+        ev::vim_var_text(index)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_set_tv(index: N, value: &Tv) {
+        ev::set_vim_value(index, value);
+    }
     e!(safe reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
-    e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
     e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
     e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
     e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));

@@ -18,7 +18,7 @@ pub use crate::message::{
 };
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
 
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_vim_var_text;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, mb_prevptr};
 
@@ -49,13 +49,10 @@ fn curbuf_ptr() -> *mut c_void {
 pub(super) fn readonly_warning() {
     // `_()` is the identity: the build has no working libintl.
     const WARNING: &core::ffi::CStr = c"W10: Warning: Changing a readonly file";
-    // SAFETY: Main-thread message FFI calls with static NUL-terminated C strings.
-    unsafe {
-        msg_source(HLF_W);
-        msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);
-        msg_puts_hl_bytes(WARNING.to_bytes(), HLF_W, true);
-        set_vim_var_string(VV_WARNINGMSG, WARNING.as_ptr().cast(), -1);
-    }
+    msg_source(HLF_W);
+    msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);
+    msg_puts_hl_bytes(WARNING.to_bytes(), HLF_W, true);
+    set_vim_var_text(VV_WARNINGMSG, Some(WARNING.to_bytes()));
 }
 pub(super) fn open_lisp_indent() {
     extern "C" fn lisp_indent_cb() -> i32 {

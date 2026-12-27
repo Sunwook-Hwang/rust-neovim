@@ -3803,16 +3803,13 @@ fn format_scrollstart(source_name: Option<&[u8]>, line: i32) -> Vec<u8> {
 }
 
 fn increment_scrolled() {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
-            let formatted = with_source_location(|loc| format_scrollstart(loc.name, loc.line));
-            let cstr = core::ffi::CStr::from_bytes_until_nul(&formatted).unwrap_or(c"Unknown");
-            host::v_set_cstr(retired::VV_SCROLLSTART, cstr);
-        }
-        reovim_base::editor_globals::adjust_msg_scrolled(1);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(retired::VV_SCROLLSTART).is_empty() {
+        let formatted = with_source_location(|loc| format_scrollstart(loc.name, loc.line));
+        let cstr = core::ffi::CStr::from_bytes_until_nul(&formatted).unwrap_or(c"Unknown");
+        host::v_set_cstr(retired::VV_SCROLLSTART, cstr);
     }
+    reovim_base::editor_globals::adjust_msg_scrolled(1);
+    crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
 }
 pub extern "C-unwind" fn reovim_inc_msg_scrolled() {
     increment_scrolled()
@@ -5430,10 +5427,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn v_set_cstr(index: i32, text: &core::ffi::CStr) {
-        // SAFETY: `text` is a valid NUL-terminated C string on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(index, text.as_ptr().cast(), -1);
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(index, Some(text.to_bytes()));
     }
 
     #[inline]

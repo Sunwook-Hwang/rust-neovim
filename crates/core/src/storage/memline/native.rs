@@ -156,8 +156,8 @@ pub(super) use crate::startup::globals_retired::NameBuff;
 use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_v_get_str as get_vim_var_str,
-    reovim_upcall_l4e_v_set_str as set_vim_var_string,
+    reovim_upcall_l4e_v_get_text as get_vim_var_text,
+    reovim_upcall_l4e_v_set_text as set_vim_var_text,
 };
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;

@@ -12,7 +12,7 @@ use crate::{
     },
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
-    paths::{path_tail, retired::entry_path_guess_exepath},
+    paths::{native::path_tail_slice, retired::entry_path_guess_exepath},
     text::xstrlcpy,
     upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
@@ -20,7 +20,7 @@ use crate::{
         reovim_upcall_l4e_e_set_vim_var as set_vim_var,
         reovim_upcall_l4e_runtime_init as runtime_init,
         reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
-        reovim_upcall_l4e_v_set_str as set_vim_var_string,
+        reovim_upcall_l4e_v_set_text as set_vim_var_text,
     },
     value::{headers::reovim_header_list_lock, window::frame::direct::win_alloc_first},
 };
@@ -86,11 +86,9 @@ pub(super) fn resolve_exepath(
 fn init_path(exename: &core::ffi::CStr) {
     let mut exepath = [0 as c_char; host::MAXPATHL];
     resolve_exepath(exename, &mut exepath, true);
-    // SAFETY: `exepath` and `exename` are valid NUL-terminated C strings on the main thread.
-    unsafe {
-        set_vim_var_string(host::VV_PROGPATH, exepath.as_ptr().cast(), -1);
-        set_vim_var_string(host::VV_PROGNAME, path_tail(exename.as_ptr().cast()), -1);
-    }
+    let exepath = exepath.map(|byte| byte as u8);
+    set_vim_var_text(host::VV_PROGPATH, Some(&exepath));
+    set_vim_var_text(host::VV_PROGNAME, Some(path_tail_slice(exename.to_bytes())));
 }
 
 /// The first file of the command line.

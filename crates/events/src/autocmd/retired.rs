@@ -102,8 +102,8 @@ pub(super) use reovim_expr::value::expression::evaluator::userfunc::{
     reovim_user_restore_funccal as restore_funccal, reovim_user_save_funccal as save_funccal,
 };
 pub(super) use reovim_expr::value::expression::evaluator::vars::{
-    get_vim_var_str, restore_cmdarg, set_cmdarg, set_vim_number as set_vim_var_nr,
-    vim_var_number as get_vim_var_nr,
+    restore_cmdarg, set_cmdarg, set_vim_number as set_vim_var_nr, vim_var_number as get_vim_var_nr,
+    vim_var_text,
 };
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
@@ -498,8 +498,8 @@ pub(super) fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
     text
 }
 
-pub(super) fn reovim_autocmd_response() -> *mut u8 {
-    get_vim_var_str(VV_TERMRESPONSE)
+pub(super) fn reovim_autocmd_response() -> std::ffi::CString {
+    vim_var_text(VV_TERMRESPONSE)
 }
 
 pub(super) fn reovim_autocmd_dispatch_message(kind: i32, text: Option<&CStr>) {

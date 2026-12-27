@@ -307,10 +307,10 @@ fn throwpoint(throw_name: Option<&CStr>, throw_line: i32) {
         Some(name) => {
             let mut text = [0u8; super::retired::IOSIZE];
             let n = super::retired::format_throwpoint(&mut text, name, i64::from(throw_line));
-            (life::set_string())(VV_SLOT_THROWPOINT, text.as_ptr(), n as isize);
+            life::set_text(VV_SLOT_THROWPOINT, Some(&text[..n]));
         }
         None => {
-            (life::set_string())(VV_SLOT_THROWPOINT, ptr::null(), -1);
+            life::set_text(VV_SLOT_THROWPOINT, None);
         }
     }
 }
@@ -320,7 +320,8 @@ pub(crate) fn reovim_catch_exception(ex: *mut Exception) {
         let ex = &mut *ex;
         ex.caught = *life::caught();
         *life::caught() = ex;
-        (life::set_string())(VV_SLOT_EXCEPTION, ex.value, -1);
+        let text = (!ex.value.is_null()).then(|| CStr::from_ptr(ex.value.cast()));
+        life::set_text(VV_SLOT_EXCEPTION, text.map(CStr::to_bytes));
         super::retired::set_stacktrace(Some(&ex.stacktrace));
         let throw_name = (!ex.throw_name.is_null()).then(|| CStr::from_ptr(ex.throw_name.cast()));
         (ex, throw_name)
@@ -338,14 +339,15 @@ pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
         let head = *life::caught();
         if !head.is_null() {
             let head_ref = &*head;
-            (life::set_string())(VV_SLOT_EXCEPTION, head_ref.value, -1);
+            let text = (!head_ref.value.is_null()).then(|| CStr::from_ptr(head_ref.value.cast()));
+            life::set_text(VV_SLOT_EXCEPTION, text.map(CStr::to_bytes));
             super::retired::set_stacktrace(Some(&head_ref.stacktrace));
             let throw_name = (!head_ref.throw_name.is_null())
                 .then(|| CStr::from_ptr(head_ref.throw_name.cast()));
             throwpoint(throw_name, head_ref.throw_line);
         } else {
-            (life::set_string())(VV_SLOT_EXCEPTION, ptr::null(), -1);
-            (life::set_string())(VV_SLOT_THROWPOINT, ptr::null(), -1);
+            life::set_text(VV_SLOT_EXCEPTION, None);
+            life::set_text(VV_SLOT_THROWPOINT, None);
             super::retired::set_stacktrace(None);
         }
         reovim_discard_exception(ex, true);

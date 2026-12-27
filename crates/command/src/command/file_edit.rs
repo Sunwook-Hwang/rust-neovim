@@ -442,17 +442,16 @@ pub fn do_ecmd(
             }
             crate::command::ex_docmd_retired::check_arg_idx(live_window());
             let current = cursor();
-            if current.line != position.line
+            let moved = current.line != position.line
                 || current.col != position.col
-                || current.extra != position.extra
-            {
-                if current.line != position.line
+                || current.extra != position.extra;
+            if moved
+                && (current.line != position.line
                     || current.col as isize
-                        != crate::value::expression::text::cursor_line_white_columns()
-                {
-                    new_line = current.line;
-                    new_column = current.col;
-                }
+                        != crate::value::expression::text::cursor_line_white_columns())
+            {
+                new_line = current.line;
+                new_column = current.col;
             }
             if live_window().read(win::TOPLINE) == topline {
                 topline = 0;

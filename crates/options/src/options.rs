@@ -3236,31 +3236,31 @@ export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
     }
 });
 export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, old_global:OptionValue, old_local:OptionValue, new:OptionValue, error:*const u8) -> (), {
-    if reovim_base::editor_globals::starting() != 0 || !error.is_null() || *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(OPTION_TYPE_VAR) != 0 { return; }
-    let mut old_tv = crate::options::host::option_as_tv(old,false);
-    let mut global_tv = crate::options::host::option_as_tv(old_global,false);
-    let mut local_tv = crate::options::host::option_as_tv(old_local,false);
-    let mut new_tv = crate::options::host::option_as_tv(new,false);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_VAR,&mut old_tv);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_NEW_VAR,&mut new_tv);
+    if reovim_base::editor_globals::starting() != 0 || !error.is_null() || !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(OPTION_TYPE_VAR).is_empty() { return; }
+    let old_tv = crate::options::host::option_as_tv(old,false);
+    let global_tv = crate::options::host::option_as_tv(old_global,false);
+    let local_tv = crate::options::host::option_as_tv(old_local,false);
+    let new_tv = crate::options::host::option_as_tv(new,false);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_VAR,&old_tv);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_NEW_VAR,&new_tv);
     let kind = if flags & 2 != 0 { b"local".as_slice() } else { b"global".as_slice() };
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_TYPE_VAR,kind.as_ptr(),kind.len() as isize);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_TYPE_VAR,Some(kind));
     if flags & 2 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_COMMAND_VAR,c"setlocal".as_ptr().cast(),8);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&mut old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"setlocal"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&old_tv);
     }
     if flags & 1 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_COMMAND_VAR,c"setglobal".as_ptr().cast(),9);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&mut old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"setglobal"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&old_tv);
     }
     if flags & 3 == 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_COMMAND_VAR,c"set".as_ptr().cast(),3);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&mut local_tv);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&mut global_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"set"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&local_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&global_tv);
     }
     if flags & 4 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(OPTION_COMMAND_VAR,c"modeline".as_ptr().cast(),8);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&mut old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"modeline"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&old_tv);
     }
     crate::autocmd::fire(crate::autocmd::AutoEvent::new(OPTIONSET_EVENT, reovim_base::buffer_store::BufferNumber::NONE).named(Some(CStr::from_ptr(lifecycle::reovim_get_option(index).name.as_ptr().cast()))));
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_reset_options();
@@ -4127,10 +4127,10 @@ option_cb!(reovim_did_set_arabic, (args:&mut OptionSet<'_>) -> *const u8, {
             if !reovim_base::option_values::ARABICSHAPE.get() { reovim_base::option_values::ARABICSHAPE.set(true); crate::options::host::all_redraw(40); }
         }
         if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" {
-            let warning = crate::options::retired::translate(c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'".as_ptr().cast());
+            let warning = c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'";
             crate::message::reovim_msg_source(26);
-            crate::message::msg_cstr(core::ffi::CStr::from_ptr(warning.cast()), 26);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(4, warning, -1);
+            crate::message::msg_cstr(warning, 26);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(4, Some(warning.to_bytes()));
         }
         reovim_base::option_values::DELCOMBINE.set(true);
         let value = OptionValue{kind:2,data:OptionData{string:OptionString{data:c"arabic".as_ptr().cast_mut().cast(),size:6}}};

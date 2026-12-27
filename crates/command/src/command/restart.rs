@@ -10,7 +10,7 @@ use crate::{
     garray::string_len,
     message::{FormatArg, emsg_cstr, semsg_fmt},
     upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush,
-    value::expression::evaluator::direct::set_vim_var_string,
+    value::expression::evaluator::vars::set_vim_string,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -236,7 +236,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
         let mut status: i64 = 0;
         let channel = super::ex_docmd_retired::reovim_command_restart_job(
             argv,
-            executable,
+            executable.as_ptr().cast(),
             environment,
             !cfg!(windows),
             &raw mut status,
@@ -351,7 +351,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 )));
                 ui_flush();
                 reovim_xfree(address.cast());
-                set_vim_var_string(id(6), reason.as_ptr().cast(), -1);
+                set_vim_string(id(6), Some(reason.to_bytes()));
                 let mut quit_copy = ptr::null_mut();
                 if (*super::ex_docmd_retired::ui_native::modifiers().cast::<NativeModifiers>())
                     .flags
@@ -376,7 +376,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 }
                 reovim_xfree(quit_copy.cast());
             }
-            set_vim_var_string(id(6), ptr::null(), -1);
+            set_vim_string(id(6), None);
             if err.kind != -1 {
                 restart_error(5, FormatArg::from_ptr(err.message));
                 api_clear_error(&mut err);

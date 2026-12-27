@@ -157,22 +157,20 @@ fn with_mess_env<R>(f: impl FnOnce(*mut u8) -> R) -> R {
 
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
 pub fn set_lang_var() {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_CTYPE, get_locale_val(LC_CTYPE), -1);
-        with_mess_env(|lang| {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, lang, -1);
+    use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_text;
+    let set_locale = |variable, category| {
+        with_locale_val(category, |name| {
+            set_text(variable, name.map(CStr::to_bytes))
         });
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-            VV_LC_TIME,
-            get_locale_val(LC_TIME),
-            -1,
-        );
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-            VV_COLLATE,
-            get_locale_val(LC_COLLATE),
-            -1,
-        );
-    }
+    };
+    set_locale(VV_CTYPE, LC_CTYPE);
+    with_mess_env(|lang| {
+        // SAFETY: `with_mess_env` gives null or a text that lives during the call.
+        let lang = unsafe { (!lang.is_null()).then(|| CStr::from_ptr(lang.cast())) };
+        set_text(VV_LANG, lang.map(CStr::to_bytes));
+    });
+    set_locale(VV_LC_TIME, LC_TIME);
+    set_locale(VV_COLLATE, LC_COLLATE);
 }
 
 fn numeric_c() {

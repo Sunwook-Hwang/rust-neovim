@@ -454,7 +454,7 @@ pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>
 }
 
 pub(super) fn scan_swapcommand(command: &[u8]) {
-    set_vim_var_string(VV_SWAPCOMMAND, Some(command));
+    set_vim_var_text(VV_SWAPCOMMAND, Some(command));
 }
 
 pub(super) fn entry_missing_lua_arg(arg: Option<&CStr>) {
@@ -485,8 +485,8 @@ pub(super) fn entry_has_terminal() -> bool {
         || reovim_base::editor_globals::stderr_isatty()
 }
 
-pub(super) fn entry_program_path() -> *const c_char {
-    with_vim_var_cstr(VV_PROGPATH, |s| s.map_or(ptr::null(), CStr::as_ptr))
+pub(super) fn entry_program_path() -> std::ffi::CString {
+    get_vim_var_text(VV_PROGPATH)
 }
 
 pub(super) fn entry_server_error() {
@@ -557,27 +557,15 @@ pub(super) fn entry_list_swap_files() {
 
 // Direct Rust owners for helpers retired from the C side.
 use crate::upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_v_get_text as get_vim_var_text,
+    reovim_upcall_l4e_v_set_text as set_vim_var_text,
+};
 fn set_vim_var_number(idx: c_int, val: i64) {
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val)
 }
-fn with_vim_var_cstr<R>(idx: c_int, f: impl FnOnce(Option<&CStr>) -> R) -> R {
-    // SAFETY: `idx` is a valid string vim variable index; `v_get_str` returns a NUL-terminated pointer or NULL.
-    let cstr = unsafe {
-        let ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(idx);
-        (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()))
-    };
-    f(cstr)
-}
 fn apply_curbuf_autocmd(event: c_int) {
     crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
-}
-fn set_vim_var_string(idx: c_int, val: Option<&[u8]>) {
-    let (ptr, len) = match val {
-        Some(bytes) => (bytes.as_ptr(), bytes.len() as isize),
-        None => (ptr::null(), -1),
-    };
-    // SAFETY: `idx` is a valid vim variable index and `(ptr, len)` is either `(NULL, -1)` or a valid slice.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(idx, ptr, len) }
 }
 fn get_vim_var_list(idx: c_int) -> *mut c_void {
     // SAFETY: `idx` is a valid list vim variable index on the main thread.
@@ -605,7 +593,7 @@ pub(super) fn entry_redraw_window() {
 }
 
 pub(super) fn entry_clear_swap_command() {
-    set_vim_var_string(VV_SWAPCOMMAND, None);
+    set_vim_var_text(VV_SWAPCOMMAND, None);
 }
 
 pub(super) fn entry_last_line() {
@@ -721,11 +709,11 @@ pub(crate) fn exit_set_status(status: c_int) {
 }
 
 pub(crate) fn exit_reason_empty() -> bool {
-    with_vim_var_cstr(VV_EXITREASON, |s| s.is_none_or(CStr::is_empty))
+    get_vim_var_text(VV_EXITREASON).is_empty()
 }
 
 pub(crate) fn exit_set_quit_reason() {
-    set_vim_var_string(VV_EXITREASON, Some(b"quit"));
+    set_vim_var_text(VV_EXITREASON, Some(b"quit"));
 }
 
 pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {

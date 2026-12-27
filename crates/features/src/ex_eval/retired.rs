@@ -34,7 +34,7 @@ use core::{ffi::c_void, mem::size_of};
 type EvaluatorHost = c_void;
 type IterationHost = c_void;
 use crate::runtime::retired::estack_sfile;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_vim_var_text;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped;
@@ -72,19 +72,14 @@ pub(super) fn source_place() -> (*mut u8, i32) {
     (name, crate::value::execution_stack::line())
 }
 
-extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, length: isize) {
-    // SAFETY: `value` is a valid string pointer (or null when `length == -1`) on the editor main thread.
-    unsafe {
-        set_vim_var_string(
-            if kind == 0 {
-                VV_EXCEPTION
-            } else {
-                VV_THROWPOINT
-            },
-            value,
-            length,
-        )
-    }
+/// Sets `v:exception` for `kind` 0, otherwise `v:throwpoint`.
+pub(crate) fn set_exception_text(kind: i32, text: Option<&[u8]>) {
+    let variable = if kind == 0 {
+        VV_EXCEPTION
+    } else {
+        VV_THROWPOINT
+    };
+    set_vim_var_text(variable, text);
 }
 
 /// Sets `v:stacktrace`, to no list without one.
@@ -251,10 +246,7 @@ pub mod life {
     pub(crate) fn io_size() -> usize {
         IOSIZE
     }
-    #[inline(always)]
-    pub(crate) fn set_string() -> extern "C-unwind" fn(i32, *const u8, isize) {
-        reovim_exception_set_string
-    }
+    pub(crate) use super::set_exception_text as set_text;
     #[inline(always)]
     pub(crate) fn verbose_enter() -> unsafe extern "C-unwind" fn() {
         reovim_exception_verbose_enter

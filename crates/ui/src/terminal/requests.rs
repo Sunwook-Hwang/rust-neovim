@@ -10,9 +10,7 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     highlight::core::abi::direct::hl_add_url,
     screen::status_redraw_buf,
-    value::expression::evaluator::{
-        direct::set_vim_var_string, provider::direct::eval_call_provider,
-    },
+    value::expression::evaluator::{provider::direct::eval_call_provider, vars::set_vim_string},
 };
 use core::{cell::RefCell, ffi::CStr};
 use reovim_base::{
@@ -132,8 +130,7 @@ fn emit_termrequest(request: TermRequest) {
     let TermRequest {
         sequence, reply, ..
     } = &request;
-    // SAFETY: the callee copies the text of the slice.
-    unsafe { set_vim_var_string(VV_TERMREQUEST, sequence.as_ptr(), sequence.len() as isize) };
+    set_vim_string(VV_TERMREQUEST, Some(sequence));
     let diff = term.sb_deleted.get().wrapping_sub(request.deleted) as i64;
     fire(
         &term,

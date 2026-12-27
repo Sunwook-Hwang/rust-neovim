@@ -7,7 +7,10 @@ use crate::{
         reovim_upcall_l6u_busy_start as ui_busy_start, reovim_upcall_l6u_busy_stop as ui_busy_stop,
         reovim_upcall_l6u_c_suspend as ui_call_suspend, reovim_upcall_l6u_flush as ui_flush,
     },
-    value::{expression::evaluator::direct::set_vim_var_string, window::control::only_one_window},
+    value::{
+        expression::evaluator::vars::{set_vim_string, vim_var_text},
+        window::control::only_one_window,
+    },
 };
 use core::{ffi::c_void, ptr};
 use reovim_features::ex_command::ExCommand;
@@ -88,26 +91,22 @@ fn quit_became_impossible<'a>(
 /// Triggers QuitPre, and ExitPre when the editor is about to exit. Returns whether the quit must
 /// stop, because an autocommand closed `win` or its buffer is locked.
 pub(crate) fn quit_is_vetoed(win: LiveWindow<'_>, all: bool, force: bool) -> bool {
-    // SAFETY: The reason is a static string of 4 bytes, or null to clear it, and the buffers
-    // handed to the autocommands are live.
-    unsafe {
-        if *super::ex_docmd_retired::get_vim_var_str(id(1)) == 0 {
-            set_vim_var_string(id(1), c"quit".as_ptr().cast(), 4);
-        }
-        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
-            id(2),
-            reovim_base::buffer_store::BufferNumber::of_opt(win.buffer()),
-        ));
-        let mut vetoed = quit_became_impossible(win.raw(), || win.buffer());
-        if !vetoed && (all || (reovim_cmd_check_more(false, force) == 1 && only_one_window())) {
-            crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
-            vetoed = quit_became_impossible(win.raw(), crate::value::window::host::curbuf_live);
-        }
-        if vetoed {
-            set_vim_var_string(id(1), ptr::null(), -1);
-        }
-        vetoed
+    if vim_var_text(id(1)).is_empty() {
+        set_vim_string(id(1), Some(b"quit"));
     }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+        id(2),
+        reovim_base::buffer_store::BufferNumber::of_opt(win.buffer()),
+    ));
+    let mut vetoed = quit_became_impossible(win.raw(), || win.buffer());
+    if !vetoed && (all || (reovim_cmd_check_more(false, force) == 1 && only_one_window())) {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
+        vetoed = quit_became_impossible(win.raw(), crate::value::window::host::curbuf_live);
+    }
+    if vetoed {
+        set_vim_string(id(1), None);
+    }
+    vetoed
 }
 /// Whether `:qall` and its kin may go on: not in the command-line window, no text lock, and no
 /// QuitPre or ExitPre autocommand that took the window away.

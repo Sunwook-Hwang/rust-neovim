@@ -585,17 +585,12 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                     }
                     let mut swap_buf = vec![0u8; crate::message::host::io_capacity().max(1)];
                     let n = format_swap_message(&mut swap_buf, Some(name.to_bytes()));
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
                         SWAP_VARIABLE,
-                        swap_buf.as_ptr(),
-                        n as isize,
+                        Some(&swap_buf[..n]),
                     );
                     let status = super::jump::reovim_tag_jump(&chosen, force, true);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                        SWAP_VARIABLE,
-                        ptr::null(),
-                        -1,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(SWAP_VARIABLE, None);
                     if status == 99 {
                         if (kind == 4 && current > 0)
                             || (matches!(kind, 1 | 3 | 5)

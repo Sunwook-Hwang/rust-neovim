@@ -1117,7 +1117,7 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
             reovim_base::editor_globals::adjust_sandbox(-1);
         }
 
-        retired::set_vim_var_string(retired::VV_CHAR, core::ptr::null(), -1);
+        retired::set_vim_string(retired::VV_CHAR, None);
         drop(script);
 
         r

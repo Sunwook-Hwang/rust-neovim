@@ -248,7 +248,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
                 !reovim_base::editor_globals::stdin_isatty(),
             );
             let channel = ui_client_start_server(
-                host::entry_program_path().cast(),
+                host::entry_program_path().as_ptr().cast(),
                 params.argc as usize,
                 params.argv.cast(),
             );

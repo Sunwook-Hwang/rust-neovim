@@ -4598,7 +4598,7 @@ pub mod eval_host {
 }
 
 pub mod direct {
-    pub use super::{next_copy_id as get_copy_id, vars::retired::set_vim_var_string};
+    pub use super::next_copy_id as get_copy_id;
 }
 #[cfg(test)]
 mod plain_name_tests {

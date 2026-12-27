@@ -42,9 +42,9 @@ pub(super) const REQUIRED_ENV_VARS: &[&CStr] = &[
     c"WINDIR",
 ];
 
-/// `get_vim_var_str(VV_SEND_SERVER)`.
-pub(super) fn job_server() -> *const u8 {
-    get_vim_var_str(VV_SEND_SERVER)
+/// `v:servername`, whose text is what a job gets as `$NVIM`.
+pub(super) fn job_server() -> std::ffi::CString {
+    vars::vim_var_text(VV_SEND_SERVER)
 }
 
 pub use super::reovim_job_environment as create_environment;

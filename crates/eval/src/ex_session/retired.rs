@@ -22,7 +22,7 @@ pub(super) use crate::profile_retired::hash_removed;
 pub(super) use crate::runtime::commands::do_source;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::value::expression::evaluator::vars::get_globvar_dict;
-pub(super) use crate::value::expression::evaluator::vars::retired::set_vim_var_string;
+pub(super) use crate::value::expression::evaluator::vars::set_vim_string;
 pub(super) use crate::value::window::retired::tabpage_index;
 
 /// `DOSO_NONE`

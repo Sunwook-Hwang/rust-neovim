@@ -34,10 +34,9 @@ pub extern "C-unwind" fn nvim_ui_term_event(
         let Some(&response) = helpers::expect_string(&value, c"termresponse", error) else {
             return;
         };
-        crate::value::expression::evaluator::vars::retired::set_vim_var_string(
+        crate::value::expression::evaluator::vars::set_vim_string(
             VV_TERMRESPONSE,
-            response.data,
-            response.size as isize,
+            helpers::text_or_null(&response),
         );
         do_termresponse_autocmd(response);
     }

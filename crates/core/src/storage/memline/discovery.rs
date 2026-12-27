@@ -191,8 +191,8 @@ pub(super) fn reovim_storage_swap_exists(
 ) -> SwapExistsChoice {
     // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
     unsafe {
-        native::set_vim_var_string(47i32, name.as_ptr().cast(), -1);
-        native::set_vim_var_string(48i32, ptr::null(), -1);
+        native::set_vim_var_text(47i32, Some(name.to_bytes()));
+        native::set_vim_var_text(48i32, None);
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() + 1,
         );
@@ -203,8 +203,9 @@ pub(super) fn reovim_storage_swap_exists(
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() - 1,
         );
-        native::set_vim_var_string(47i32, ptr::null(), -1);
-        SwapExistsChoice::from_v_swapchoice(*native::get_vim_var_str(48i32))
+        native::set_vim_var_text(47i32, None);
+        let choice = native::get_vim_var_text(48i32);
+        SwapExistsChoice::from_v_swapchoice(choice.to_bytes_with_nul()[0])
     }
 }
 /// # Safety

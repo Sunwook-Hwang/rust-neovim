@@ -187,10 +187,9 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
                     false,
                 ) == 1
                 {
-                    super::retired::set_vim_var_string(
+                    super::retired::set_vim_string(
                         super::retired::VV_THIS_SESSION,
-                        full_buf.as_ptr(),
-                        -1,
+                        Some(&full_buf),
                     );
                 }
             }

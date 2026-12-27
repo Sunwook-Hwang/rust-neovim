@@ -149,7 +149,6 @@ pub mod native {
     pub use crate::value::expression::evaluator::retired::hosts::reovim_provider_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
-    pub(crate) use crate::value::expression::evaluator::vars::get_vim_var_str;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
 

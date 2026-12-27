@@ -52,8 +52,8 @@ pub unsafe fn reovim_job_environment(
         }
         if address {
             let name = job_server();
-            if *name != 0 {
-                replace(&mut env, c"NVIM", CStr::from_ptr(name.cast()));
+            if !name.is_empty() {
+                replace(&mut env, c"NVIM", &name);
             }
         }
         if let Some((custom, custom_dict)) =

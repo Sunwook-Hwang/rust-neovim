@@ -433,7 +433,7 @@ pub(super) use crate::value::expression::evaluator::parser::reovim_v_exception a
 pub(super) use crate::value::expression::evaluator::parser::reovim_v_throwpoint as v_throwpoint;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
-pub(super) use crate::value::expression::evaluator::vars::get_vim_var_str;
+pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
 #[inline]
 fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: i32) {
@@ -832,8 +832,8 @@ pub(super) fn reovim_command_restart_canonical(err: &mut ApiError) -> OwnedObjec
     )
 }
 
-pub(super) fn reovim_command_restart_executable() -> *const u8 {
-    get_vim_var_str(VV_PROGPATH)
+pub(super) fn reovim_command_restart_executable() -> std::ffi::CString {
+    vim_var_text(VV_PROGPATH)
 }
 
 pub(super) fn reovim_command_restart_argv() -> *const List {

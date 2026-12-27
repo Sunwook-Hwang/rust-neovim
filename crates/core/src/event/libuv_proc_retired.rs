@@ -11,7 +11,6 @@ use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired as globals;
 use core::{
     ffi::c_void,
-    ptr,
     sync::atomic::{AtomicBool, AtomicI32},
 };
 
@@ -193,23 +192,14 @@ pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
 }
 
 pub(crate) fn with_server_primary<R>(f: impl FnOnce(&core::ffi::CStr) -> R) -> R {
-    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; the returned NUL-terminated string
-    // remains valid for the duration of `f` (which only inspects bytes on the main thread).
-    let s = unsafe {
-        let ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER);
-        if ptr.is_null() {
-            c""
-        } else {
-            core::ffi::CStr::from_ptr(ptr.cast())
-        }
-    };
-    f(s)
+    f(&crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(
+        VV_SEND_SERVER,
+    ))
 }
 
 pub(crate) fn reovim_server_primary_set(value: Option<&core::ffi::CStr>) {
-    let ptr = value.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; `ptr` is null or NUL-terminated.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_SEND_SERVER, ptr, -1) }
+    let value = value.map(core::ffi::CStr::to_bytes);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(VV_SEND_SERVER, value);
 }
 
 /// Pure Safe Rust truncation of a server address for diagnostic logging (max 40 bytes).

@@ -107,14 +107,10 @@ fn prefix_from_exepath(progpath: &[u8]) -> &[u8] {
 }
 
 pub unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
+    let progpath = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH);
     // SAFETY: Caller provides a writable `MAXPATHL`-byte buffer `out` on the main thread.
-    let (progpath, dst) = unsafe {
-        let progpath =
-            CStr::from_ptr(crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH).cast())
-                .to_bytes();
-        (progpath, core::slice::from_raw_parts_mut(out, MAXPATHL))
-    };
-    let prefix = prefix_from_exepath(progpath);
+    let dst = unsafe { core::slice::from_raw_parts_mut(out, MAXPATHL) };
+    let prefix = prefix_from_exepath(progpath.to_bytes());
     dst[..prefix.len()].copy_from_slice(prefix);
     dst[prefix.len()] = 0;
 }
@@ -194,9 +190,8 @@ fn installed_path(runtime: bool, progpath: &[u8]) -> Option<Vec<u8>> {
 pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     // SAFETY: Called on the main thread with a valid NUL-terminated `name` pointer.
     unsafe {
-        debug_assert_ne!(
-            *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
-            0
+        debug_assert!(
+            !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH).is_empty()
         );
         let key = CStr::from_ptr(name.cast());
         #[cfg(windows)]
@@ -222,11 +217,8 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
             path = xmemdupz(chosen.as_ptr().cast(), chosen.len()).cast();
         }
         if path.is_null() {
-            let progpath = CStr::from_ptr(
-                crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH).cast(),
-            )
-            .to_bytes();
-            if let Some(dir) = installed_path(runtime, progpath) {
+            let progpath = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH);
+            if let Some(dir) = installed_path(runtime, progpath.to_bytes()) {
                 path = xmemdupz(dir.as_ptr().cast(), dir.len()).cast();
             }
         }

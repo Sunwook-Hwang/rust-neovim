@@ -134,10 +134,9 @@ fn warning(
         let details_cstr = help.map_or(c"", retired::TimestampMsg::as_cstr);
         let details_bytes = details_cstr.to_bytes();
         let mut out = format_timestamp_warning(msg_bytes, name_bytes);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
             crate::message::host::warning_index(),
-            out.as_ptr(),
-            (out.len() - 1) as isize,
+            Some(&out),
         );
         let mut reload = Reload::None;
         let mut error = false;
@@ -276,15 +275,13 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     };
                     let text = reason.text();
                     BUSY.store(true, Ordering::Relaxed);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
                         retired::VV_FCS_REASON,
-                        text.as_ptr().cast(),
-                        text.to_bytes().len() as isize,
+                        Some(text.to_bytes()),
                     );
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
                         retired::VV_FCS_CHOICE,
-                        c"".as_ptr().cast(),
-                        0,
+                        Some(b""),
                     );
                     reovim_base::editor_globals::set_allbuf_lock(
                         reovim_base::editor_globals::allbuf_lock() + 1,
@@ -302,11 +299,8 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         if !saved.is_live() {
                             message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
                         }
-                        match CStr::from_ptr(
-                            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(
-                                retired::VV_FCS_CHOICE,
-                            )
-                            .cast(),
+                        match crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(
+                            retired::VV_FCS_CHOICE,
                         )
                         .to_bytes()
                         {

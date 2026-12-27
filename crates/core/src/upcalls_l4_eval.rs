@@ -108,11 +108,8 @@ unsafe extern "C-unwind" {
 
     // C6b-2b: value::expression::evaluator::{vars, parser}
     pub safe fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
-    pub fn reovim_upcall_l4e_v_get_str(a: N) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_set_nr(a: N, b: i64);
-    pub fn reovim_upcall_l4e_v_set_str(a: N, b: U, c: isize);
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
-    pub fn reovim_upcall_l4e_v_set_tv(a: N, b: *mut crate::value::Value);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
     pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
@@ -263,6 +260,10 @@ unsafe extern "Rust" {
     ) -> Option<std::ffi::CString>;
     /// Stores a copy of a text, up to its first NUL, in the `v:` variable `index`.
     pub safe fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>);
+    /// The text of the `v:` variable at `index`, `""` for none.
+    pub safe fn reovim_upcall_l4e_v_get_text(index: N) -> std::ffi::CString;
+    /// Copies `value` into the `v:` variable at `index`.
+    pub safe fn reovim_upcall_l4e_v_set_tv(index: N, value: &Tv);
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     /// Reads the here-document whose marker is at byte `at` of the argument of `command`; `None`
     /// when it is wrong.
@@ -613,6 +614,12 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_v_set_text(_: N, _: Option<&[u8]>) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_get_text(_: N) -> std::ffi::CString {
+        std::ffi::CString::default()
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_set_tv(_: N, _: &Tv) {}
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_do_unlet(_: &core::ffi::CStr, _: B) -> B {
@@ -654,13 +661,10 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_diff(U, U, U);
         reovim_upcall_l4e_v_get_list(N) -> *mut crate::value::List;
         reovim_upcall_l4e_v_get_nr(N) -> i64;
-        reovim_upcall_l4e_v_get_str(N) -> *mut u8;
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
         reovim_upcall_l4e_v_internal_str(U, *mut u8);
         reovim_upcall_l4e_v_reset_options();
         reovim_upcall_l4e_v_set_nr(N, i64);
-        reovim_upcall_l4e_v_set_str(N, U, isize);
-        reovim_upcall_l4e_v_set_tv(N, *mut crate::value::Value);
         reovim_upcall_l4e_v_set_type(N, N);
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
