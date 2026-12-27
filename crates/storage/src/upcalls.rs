@@ -188,8 +188,6 @@ unsafe extern "C-unwind" {
         f: *mut i32,
         g: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
-    pub fn reovim_upcall_l2_path_expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub fn reovim_upcall_l2_path_get_cmd_output(
         cmd: *mut u8,
         infile: *mut u8,
@@ -200,9 +198,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
-    // PR A4l (`paths/file_search` 5 submodules)
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
-    pub safe fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> bool;
@@ -368,6 +364,12 @@ pub fn arabic_shaping() -> bool {
 
 // The lists are lent here, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// `source` with `~` and environment variables expanded, up to the longest path name. With
+    /// `one` the text is one file name, so a `~` after a space is kept.
+    pub safe fn reovim_upcall_l2_path_expand_env_save_opt(
+        source: &core::ffi::CStr,
+        one: bool,
+    ) -> Vec<u8>;
     /// What the shell expands `patterns` to.
     pub safe fn reovim_upcall_l2_path_os_expand_wildcards(
         patterns: &[&core::ffi::CStr],

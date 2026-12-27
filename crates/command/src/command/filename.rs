@@ -509,7 +509,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     }
                 }
                 5 => {
-                    result = native::cursor_filename(id(11), 1, ptr::null_mut());
+                    result = native::cursor_filename(id(11));
                     if result.is_null() {
                         *error = c"".as_ptr().cast();
                         return ptr::null_mut();

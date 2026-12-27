@@ -242,6 +242,10 @@ mod c6b {
     e!("Rust" reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
     e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
     e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), ev::retired::set_vim_var_string(a, b, c));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>) {
+        ev::set_vim_string(index, text);
+    }
     e!(safe reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
     e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::set_vim_value(a, &*b));
     e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
@@ -329,7 +333,14 @@ mod c6b {
         ee::lifecycle::eval_init()
     );
     e!(reovim_upcall_l4e_e_eval_to_string, (a: V, b: B, c: B) -> V, ee::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c).cast());
-    e!(reovim_upcall_l4e_e_eval_to_string_safe, (a: V, b: B, c: B) -> V, ep2::reovim_eval_to_string_safe(a.cast(), b, c).cast());
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eval_to_string_safe(
+        expression: &CStr,
+        sandbox: B,
+        simple: B,
+    ) -> Option<std::ffi::CString> {
+        ep2::eval_text_safe(expression, sandbox, simple)
+    }
     e!(safe reovim_upcall_l4e_e_get_echo_hl_id, () -> N, ee::message::get_echo_hl_id());
     e!(safe reovim_upcall_l4e_e_last_set_msg, (a: ScriptContext), ee::message::last_set_msg(a));
     e!(reovim_upcall_l4e_e_set_argv_var, (a: V, b: N), ee::lifecycle::set_argv_var(if a.is_null() || b <= 0 { &[] } else { core::slice::from_raw_parts(a.cast::<*mut u8>(), b as usize) }));

@@ -159,13 +159,16 @@ pub(super) fn reovim_path_resolve(
     use_match: bool,
     parent: Option<&CStr>,
 ) -> *mut u8 {
-    if use_match {
+    let found = if use_match {
         let bytes = text.to_bytes();
         let slice = &bytes[..len.min(bytes.len())];
-        crate::paths::file_search::find_file_name_in_path(slice, FNAME_PATH_FLAGS, 1, parent)
+        crate::paths::file_search::find_file_name_in_path(slice, FNAME_PATH_FLAGS, parent)
     } else {
-        crate::paths::file_search::file_name_in_line(text, 0, FNAME_PATH_FLAGS, 1, parent, None)
-    }
+        crate::paths::file_search::file_name_in_line(text, FNAME_PATH_FLAGS, parent)
+    };
+    found.map_or(core::ptr::null_mut(), |name| {
+        crate::value::duplicate_bytes(name.to_bytes())
+    })
 }
 
 /// Typed UI events emitted during `:ilist` / `:checkpath` / include-file path search.

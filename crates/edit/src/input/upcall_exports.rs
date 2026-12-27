@@ -68,7 +68,10 @@ e!(safe reovim_upcall_l5i_nm_get_vtopline, (window: LiveWindow<'_>) -> N, nm::sc
 e!(safe reovim_upcall_l5i_nm_do_check_scrollbind, (a: B), nmr::entry_do_check_scrollbind(a));
 e!(safe reovim_upcall_l5i_nm_check_scrollbind, (a: N, b: N), nm::scrollbind::direct::check_scrollbind(a, b));
 e!(reovim_upcall_l5i_nm_find_decl, (a: *mut c_char, b: usize, c: B, d: B, e: N) -> B, nmr::entry_find_decl(a, b, c, d, e));
-e!(reovim_upcall_l5i_nm_get_visual_text, (a: V, b: *mut *mut c_char, c: *mut usize) -> B, nmr::entry_get_visual_text(a, b, c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)> {
+    crate::value::normal_mode::visual_commands::visual_text()
+}
 e!(safe reovim_upcall_l5i_nm_may_start_select, (a: N), nmr::entry_may_start_select(a));
 e!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (a: V) -> B, nmr::entry_unadjust_for_sel_inner(a.cast()));
 e!(

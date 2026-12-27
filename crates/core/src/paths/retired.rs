@@ -123,8 +123,6 @@ fname.add(directory::directory_end(
     PLATFORM,
     reovim_base::live_state::arabic_shaping(),
 )));
-entry!("simplify_filename", entry_simplify_filename, (filename: *mut u8) -> usize,
-    identity::reovim_path_simplify(filename, PLATFORM, ptr::null()));
 entry!("path_has_drive_letter", entry_path_has_drive_letter,
     (p: *const u8, path_len: usize) -> bool,
     path_len >= 2 && drive_bytes(core::slice::from_raw_parts(p, path_len)));

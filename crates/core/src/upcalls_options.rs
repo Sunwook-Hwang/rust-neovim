@@ -50,11 +50,6 @@ unsafe extern "C-unwind" {
         value: OptionValue,
         flags: i32,
     );
-    pub fn reovim_upcall_opt_or_c_was_set_insecurely(
-        window: *mut c_void,
-        index: i32,
-        flags: i32,
-    ) -> i32;
     pub fn reovim_upcall_opt_reovim_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
@@ -176,6 +171,12 @@ unsafe extern "C-unwind" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Whether option `index` got its value from a modeline or in the sandbox.
+    pub safe fn reovim_upcall_opt_or_c_was_set_insecurely(
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+        index: i32,
+        flags: i32,
+    ) -> bool;
     pub safe fn reovim_upcall_opt_ret_get_fileformat_name(
         context: &reovim_base::expand::Expand,
         index: i32,

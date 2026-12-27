@@ -152,7 +152,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_eval_has_provider(a: U, b: B) -> B;
     pub safe fn reovim_upcall_l4e_e_eval_init();
     pub fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
-    pub fn reovim_upcall_l4e_e_eval_to_string_safe(a: V, b: B, c: B) -> V;
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
     pub safe fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
     pub fn reovim_upcall_l4e_e_set_argv_var(a: V, b: N);
@@ -255,6 +254,15 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_t_shellescape(text: &[u8], special: B, newline: B) -> Vec<u8>;
     pub safe fn reovim_upcall_l4e_t_strcase_save(text: &[u8], upper: B) -> Vec<u8>;
     pub safe fn reovim_upcall_l4e_t_transstr(text: &[u8], untab: B) -> Vec<u8>;
+    /// The text that `expression` evaluates to, `None` when it fails. Its text is locked, and it
+    /// runs in the sandbox when asked for.
+    pub safe fn reovim_upcall_l4e_e_eval_to_string_safe(
+        expression: &core::ffi::CStr,
+        sandbox: B,
+        simple: B,
+    ) -> Option<std::ffi::CString>;
+    /// Stores a copy of a text, up to its first NUL, in the `v:` variable `index`.
+    pub safe fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>);
     pub fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
     /// Reads the here-document whose marker is at byte `at` of the argument of `command`; `None`
     /// when it is wrong.
@@ -594,6 +602,16 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_eval_to_string_safe(
+        _: &core::ffi::CStr,
+        _: B,
+        _: B,
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_set_text(_: N, _: Option<&[u8]>) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
     #[unsafe(no_mangle)]

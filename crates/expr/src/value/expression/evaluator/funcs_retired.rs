@@ -158,7 +158,6 @@ pub mod native {
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
     use context_builtins::Context;
-    use remaining_builtins::TagCursor;
 
     pub(crate) use crate::event::channel::{
         reovim_channel_create_event_native, reovim_channel_decref_native,
@@ -171,10 +170,9 @@ pub mod native {
     pub(crate) use crate::storage::memline::native::ml_open;
     pub(crate) use crate::storage::memline::native::{decl, incl};
     pub(crate) use crate::upcalls_features::{
-        reovim_upcall_feat_tag_get_tagfname as get_tagfname,
+        reovim_upcall_feat_tag_files as tag_files,
         reovim_upcall_feat_tag_get_tagstack as get_tagstack,
         reovim_upcall_feat_tag_set_tagstack as set_tagstack,
-        reovim_upcall_feat_tag_tagname_free as tagname_free,
     };
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;

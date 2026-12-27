@@ -1,14 +1,10 @@
 //! Path comparisons and rewrites that depend on filesystem identity.
 use super::compare::fnamecmp_cstr;
 use super::resolve::full_name_into;
-use super::retired::{MAXPATHL, expand_env, os_fileid, os_scandir, path_link_id};
+use super::retired::{MAXPATHL, expand_env_save_opt, os_fileid, os_scandir, path_link_id};
 use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
-use core::{
-    ffi::{CStr, c_void},
-    slice,
-};
+use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len_slice;
-use reovim_base::text::{length, strlcpy_bytes};
 use reovim_base::utf8proc::grapheme_break_stateful;
 use std::ffi::CString;
 
@@ -78,14 +74,12 @@ fn remove_range(buf: &mut [u8], end: &mut usize, from: usize, to: usize) {
 /// nvim's `path_full_compare()`: whether `a`, with its variables replaced when `expand`, and `b` are
 /// the same file. `check_name` compares the full names when neither of them exists.
 pub fn full_compare(a: &CStr, b: &CStr, check_name: bool, expand: bool, flags: u32) -> i32 {
-    let mut expanded = [0u8; MAXPATHL];
-    if expand {
-        // SAFETY: `a` ends with a NUL and `expanded` has room for `MAXPATHL` bytes.
-        unsafe { expand_env(a.as_ptr().cast(), expanded.as_mut_ptr(), MAXPATHL as i32) };
+    let expanded = if expand {
+        expand_env_save_opt(a, false)
     } else {
-        strlcpy_bytes(&mut expanded, a.to_bytes());
-    }
-    let expanded = CStr::from_bytes_until_nul(&expanded).unwrap_or_default();
+        a.to_bytes()[..a.count_bytes().min(MAXPATHL - 1)].to_vec()
+    };
+    let expanded = &*CString::new(expanded).expect("a path holds no NUL");
     classify_file_ids(
         os_fileid(expanded).as_ref(),
         os_fileid(b).as_ref(),
@@ -124,16 +118,13 @@ pub fn fix_case(name: &CStr) -> Option<CString> {
     fixed
 }
 
-pub unsafe extern "C" fn reovim_path_simplify(
-    name: *mut u8,
-    flags: u32,
-    _host: *const c_void,
-) -> usize {
-    // SAFETY: Caller passes a valid writable NUL-terminated path string `name`.
-    unsafe {
+/// nvim's `simplify_filename()`: takes `.`, `..` and double separators out of the path that ends at
+/// the first NUL of `name`, and gives its new length.
+pub fn simplify(name: &mut [u8], flags: u32) -> usize {
+    {
         let arabic = crate::upcalls::arabic_shaping();
-        let mut end = length(name);
-        let buf = slice::from_raw_parts_mut(name, end + 1);
+        let mut end = memchr::memchr(0, name).expect("the path ends with a NUL");
+        let buf = &mut name[..=end];
         let sep = |b: &[u8], i: usize| separator(i32::from(b[i]), flags, false);
         let skip_separators = |b: &[u8], end: usize, mut i: usize| {
             while sep(b, i) {
@@ -192,10 +183,7 @@ pub unsafe extern "C" fn reovim_path_simplify(
                     p -= 1;
                     while p > start && !ends_with_separator(&buf[start..p], flags) {
                         p -= 1;
-                        p -= crate::upcalls::reovim_upcall_l3_utf_head_off(
-                            buf[start..].as_ptr(),
-                            buf[p..].as_ptr(),
-                        ) as usize;
+                        p -= crate::memline::head_offset(&buf[start..], p - start) as usize;
                     }
                     if !existed {
                         strip = true;

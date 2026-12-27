@@ -52,17 +52,12 @@ pub mod upcall_exports {
     ) -> Option<reovim_base::found_names::FoundNames> {
         tag::results::complete_tags(pattern, flags, minimum)
     }
-    #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagfname")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
-        tnp: *mut c_void,
-        first: i32,
-        buf: *mut u8,
-    ) -> i32 {
-        tag::enumerate::reovim_tag_next_filename(tnp.cast(), first, buf)
-    }
-    #[unsafe(export_name = "reovim_upcall_feat_tag_tagname_free")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void) {
-        tag::files::reovim_tag_free_name(tnp.cast());
+    #[unsafe(export_name = "reovim_upcall_feat_tag_files")]
+    pub fn reovim_upcall_feat_tag_files() -> Vec<std::ffi::CString> {
+        let mut files = tag::enumerate::TagFiles::default();
+        let names = core::iter::from_fn(|| files.next()).collect();
+        tag::retired::clear_tag_fnames();
+        names
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_expand_tags")]
     pub fn reovim_upcall_feat_tag_expand_tags(

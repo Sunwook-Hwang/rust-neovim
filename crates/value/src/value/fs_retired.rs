@@ -13,8 +13,7 @@ pub(super) use crate::filesystem::windows_links::{
     reovim_os_is_reparse_point_include as os_is_reparse_point_include,
     reovim_os_resolve_shortcut as os_resolve_shortcut,
 };
-pub(super) use crate::paths::file_search::{find_file_in_path_option, vim_findfile_cleanup};
-pub(super) use crate::paths::retired::entry_simplify_filename as simplify_filename;
+pub(super) use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch, Wanted};
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::upcalls_l4_eval::{
@@ -67,12 +66,6 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
 pub(super) fn fs_local_path() -> *const u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::PATH).cast_const()
-    })
-}
-
-pub(super) fn fs_buffer_name() -> *const u8 {
-    crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
-        b.read(reovim_base::typed_refs::buf::FULL_NAME).cast_const()
     })
 }
 

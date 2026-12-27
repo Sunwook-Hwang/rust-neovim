@@ -116,7 +116,7 @@ pub(crate) mod screen_motion;
 pub mod scrollbind;
 pub mod showcmd;
 pub(crate) mod state;
-mod visual_commands;
+pub(crate) mod visual_commands;
 
 /// Position of a mark or the cursor; the next batches use it.
 type Pos = Position;

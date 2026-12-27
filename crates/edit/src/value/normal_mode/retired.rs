@@ -59,7 +59,6 @@ entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisb
 entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(&mut *oap.cast(), dir, dist, skip_conceal));
 entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(&mut *cap.cast()));
 entry!(safe "do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2));
-entry!("get_visual_text",entry_get_visual_text,(cap:*mut c_void,pp:*mut *mut c_char,lenp:*mut usize)->bool,super::visual_commands::reovim_get_visual_text(cap.cast::<Command>().as_mut(), &mut *pp.cast(), &mut *lenp));
 entry!(safe "start_selection",entry_start_selection,()->(),super::reovim_start_selection());
 entry!(safe "may_start_select",entry_may_start_select,(c:i32)->(),super::reovim_may_start_select(c));
 entry!("nv_g_home_m_cmd",entry_nv_g_home_m_cmd,(cap:*mut c_void)->(),super::screen_motion::reovim_nv_g_home_m_cmd(&mut *cap.cast()));

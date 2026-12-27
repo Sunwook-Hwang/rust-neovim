@@ -4488,9 +4488,14 @@ export!(store_cedit_key, () -> *const u8, {
 });
 
 // These short accessors support migrated option callers and are not counted as new bodies.
+/// Whether option `index` got its value from a modeline or in the sandbox.
+pub fn was_set_insecurely(window: Option<LiveWindow<'_>>, index: i32, flags: i32) -> bool {
+    debug_assert_ne!(index, -1);
+    let option = lifecycle::reovim_get_option(index);
+    insecure_word(window, option, flags).load(Relaxed) & (1 << 18) != 0
+}
 export!(reovim_was_set_insecurely, (window:*mut c_void,index:i32,flags:i32) -> i32, {
-    debug_assert_ne!(index,-1);
-    i32::from(insecure_word(LiveWindow::from_raw(window),lifecycle::reovim_get_option(index),flags).load(Relaxed) & (1<<18) != 0)
+    i32::from(was_set_insecurely(LiveWindow::from_raw(window), index, flags))
 });
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {

@@ -151,8 +151,11 @@ pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
 }
 pub(super) use tv_get_lnum as native_edit_lnum;
 pub(super) extern "C" fn native_edit_insecure() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curwin` is live.
-    unsafe { was_set_insecurely(curwin(), OPT_INDENTEXPR, OPT_LOCAL) != 0 }
+    was_set_insecurely(
+        crate::value::window::host::curwin_live(),
+        OPT_INDENTEXPR,
+        OPT_LOCAL,
+    )
 }
 pub(super) extern "C" fn native_edit_set_lnum(n: i64) {
     set_vim_var_nr(VV_LNUM, n);

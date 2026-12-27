@@ -6,16 +6,6 @@ use crate::value::{TypedPayload, ValueMut};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
 
-#[repr(C)]
-pub struct TagCursor {
-    tags: *mut u8,
-    next: *mut u8,
-    initialized: i32,
-    help_index: i32,
-    search: *mut c_void,
-}
-/// `MAXPATHL` (formerly `Host::path_capacity`).
-const PATH_CAPACITY: usize = 4096;
 /// `MENU_ALL_MODES` (formerly `Host::menu_all`).
 const MENU_ALL_MODES: i32 = 127;
 /// `EXPAND_USER_COMMANDS` sentinel (formerly `Host::user_command`).
@@ -24,18 +14,6 @@ const EXPAND_USER_COMMAND: i32 = -1;
 const WILD_NOSPACE: u32 = 16;
 /// `IObuff` capacity (`IOSIZE` in `globals_retired.rs`).
 const IO_BUFFER_SIZE: usize = 1025;
-
-impl TagCursor {
-    const fn empty() -> Self {
-        Self {
-            tags: ptr::null_mut(),
-            next: ptr::null_mut(),
-            initialized: 0,
-            help_index: 0,
-            search: ptr::null_mut(),
-        }
-    }
-}
 
 #[inline(always)]
 fn io() -> *mut u8 {
@@ -135,22 +113,8 @@ pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
     };
-    let mut cursor = TagCursor::empty();
-    let mut filename = [0u8; PATH_CAPACITY];
-    // SAFETY: `cursor` is valid `TagCursor` storage and `filename` is a `PATH_CAPACITY`-byte writable buffer.
-    unsafe {
-        let mut first = 1;
-        while funcs_retired::native::get_tagfname(
-            (&raw mut cursor).cast(),
-            first,
-            filename.as_mut_ptr(),
-        ) == 1
-        {
-            let bytes = CStr::from_bytes_until_nul(&filename).map_or(&[][..], CStr::to_bytes);
-            list.append_bytes(bytes);
-            first = 0;
-        }
-        funcs_retired::native::tagname_free((&raw mut cursor).cast());
+    for name in funcs_retired::native::tag_files() {
+        list.append_bytes(name.to_bytes());
     }
 }
 

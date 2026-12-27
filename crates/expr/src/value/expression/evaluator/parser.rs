@@ -2111,6 +2111,15 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
         eval_to_owned_string(e, unsafe { CStr::from_ptr(source.cast()) }, false, simple)
     })
 });
+/// [`eval_to_string_safe`] for the crates below, which get a copy.
+pub fn eval_text_safe(source: &CStr, sandbox: bool, simple: bool) -> Option<CString> {
+    let frame = EvaluatorFrame::new();
+    with_saved_funccal(|| {
+        let _lock = EvalLockGuard::enter(sandbox, false, None);
+        let text = eval_to_owned_string(&frame, source, false, simple);
+        OwnedXString::from_raw(text).as_cstr().map(CStr::to_owned)
+    })
+}
 /// Pure Safe Rust extractor converting an evaluated `'foldexpr'` `Value` into `(level, prefix)`.
 #[inline]
 fn resolve_foldexpr_value(tv: &Value) -> (i32, i32) {

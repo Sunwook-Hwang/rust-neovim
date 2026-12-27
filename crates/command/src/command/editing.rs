@@ -15,6 +15,7 @@ use super::{
     ranges::Exarg,
 };
 use crate::command::ex_docmd_retired::{editing_native, normal_native};
+use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch};
 use crate::{
     allocation::reovim_xfree,
     garray::string_len,
@@ -262,40 +263,18 @@ fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
         let count = if e.addr_count > 0 { e.line2 } else { 1 };
         findfunc_file(e.arg(), count)
     } else {
-        let len = e.arg().len();
-        // SAFETY: The argument is NUL-terminated text of `len` bytes. The search state is
-        // this function's own, and its parts are freed once.
-        unsafe {
-            let mut file = ptr::null_mut();
-            let mut search = ptr::null_mut();
-            let mut next = |arg, len, first| {
-                super::ex_docmd_retired::find_file_in_path(
-                    arg,
-                    len,
-                    id(10),
-                    first,
-                    live_buffer().read(buf::FULL_NAME),
-                    &mut file,
-                    &mut search,
-                )
-            };
-            let mut name = next(e.arg, len, 1);
-            for _ in 1..nth {
-                if name.is_null() {
-                    break;
-                }
-                reovim_xfree(name.cast());
-                name = next(ptr::null_mut(), 0, 0);
-            }
-            reovim_xfree(file.cast());
-            super::ex_docmd_retired::vim_findfile_cleanup(search);
-            name
+        let related = live_buffer().read_cstr(buf::FULL_NAME);
+        let mut search = PathSearch::in_path(e.arg(), id(10), related, PLATFORM_FLAGS)?;
+        let mut name = search.next(true)?;
+        for _ in 1..nth {
+            name = search.next(true)?;
         }
+        return Some(name.into_bytes_with_nul());
     };
     if name.is_null() {
         return None;
     }
-    // SAFETY: `name` is an owned NUL-terminated allocation from `findfunc_file` or `find_file_in_path`, freed once here.
+    // SAFETY: `name` is an owned NUL-terminated allocation from `findfunc_file`, freed once here.
     let owned = unsafe {
         let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul().to_vec();
         reovim_xfree(name.cast());

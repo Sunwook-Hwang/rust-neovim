@@ -2,13 +2,13 @@
 use super::compare::{fnamecmp_cstr, fnamencmp_cstr};
 use super::directory::directory_end;
 use super::file_search::CBytes;
-use super::identity::reovim_path_simplify;
+use super::identity::simplify;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, os_dirname, path_breakcheck};
 use super::search::{
     cutoff_offset, expand_option, is_unique_suffix, offset_in_directory, previous_separator,
 };
 use super::{is_absolute_bytes, separator};
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 
 fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
@@ -27,9 +27,7 @@ pub(super) fn reovim_path_uniquefy(
     file_opt: Option<&[u8]>,
 ) {
     found.sort_unique_files();
-    // SAFETY: the regex and path calls get text that ends with a NUL, and the program is freed
-    // before returning.
-    unsafe {
+    {
         let prefixed = build_prefixed_pattern(pattern_bytes);
         let Some(regex_pattern) = CStr::from_bytes_until_nul(&prefixed)
             .ok()
@@ -50,7 +48,7 @@ pub(super) fn reovim_path_uniquefy(
             platform,
             PATHSEP_BYTE,
             |b| b.is_ascii_alphabetic(),
-            |buf| reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()),
+            |buf| simplify(buf, platform),
         );
         let mut paths: Vec<CBytes> = found
             .names()
@@ -87,10 +85,7 @@ pub(super) fn reovim_path_uniquefy(
             } else if !paths[i].is_empty() {
                 let mut sep = paths[i].len() - 1;
                 while previous_separator(paths[i].as_bytes(), &mut sep, platform, |pos| {
-                    crate::upcalls::reovim_upcall_l3_utf_head_off(
-                        paths[i].as_ptr(),
-                        paths[i].as_ptr().add(pos),
-                    ) as usize
+                    crate::memline::head_offset(paths[i].as_bytes_with_nul(), pos) as usize
                 }) {
                     let name_off = sep + 1;
                     let cand =

@@ -108,7 +108,14 @@ pub extern "C-unwind" fn reovim_upcall_opt_or_c_set_init_3() {
 upcall_opt_host!(reovim_upcall_opt_or_c_set_option_direct, (index: i32, value: OptionValue, flags: i32, script_id: i32), crate::options::reovim_set_option_direct);
 upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value, (index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value);
 upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value_give_err, (index: i32, value: OptionValue, flags: i32), crate::options::reovim_set_option_value_give_err);
-upcall_opt_host!(reovim_upcall_opt_or_c_was_set_insecurely, (window: *mut c_void, index: i32, flags: i32) -> i32, crate::options::reovim_was_set_insecurely);
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_or_c_was_set_insecurely(
+    window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    index: i32,
+    flags: i32,
+) -> bool {
+    crate::options::was_set_insecurely(window, index, flags)
+}
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_buf_copy_options, (buffer: *mut c_void, flags: i32), crate::options::reovim_buf_copy_options);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_can_bs")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool {

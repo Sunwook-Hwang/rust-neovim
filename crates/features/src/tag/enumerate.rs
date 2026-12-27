@@ -1,10 +1,15 @@
 //! Tag file enumeration snapshots options while retaining file-search callback ownership.
-use super::files::NameState;
+use crate::paths::HOST_PATH_FLAGS;
+use crate::paths::file_search::{Context, OptionParts, Start, split_stopdir_in_place};
+use crate::value::window::host::curbuf_live;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-const BUFFER_TAGS: usize = 10856;
+use reovim_base::option_values::{HELPFILE, TAGS};
+use reovim_base::text::strlcpy_bytes;
+use reovim_state::typed_refs::buf;
+use std::ffi::CString;
 const RUNTIME_FLAGS: i32 = 1;
 unsafe extern "C" fn found_cb(
     count: i32,
@@ -22,9 +27,8 @@ unsafe extern "C" fn found_cb(
                 super::files::adjust_slashes(&mut copy);
             }
             copy.push(0);
-            super::retired::simplify_filename(copy.as_mut_ptr());
-            let new_len = CStr::from_ptr(copy.as_ptr().cast()).to_bytes().len();
-            copy.truncate(new_len + 1);
+            crate::paths::identity::simplify(&mut copy, HOST_PATH_FLAGS);
+            copy.truncate(CStr::from_bytes_until_nul(&copy).map_or(0, CStr::count_bytes) + 1);
             super::retired::push_tag_fname(copy);
             if !all {
                 break;
@@ -33,195 +37,118 @@ unsafe extern "C" fn found_cb(
         count > 0
     }
 }
-/// Unescapes `\;` in-place up to the first unescaped `;` or NUL byte,
-/// NUL-terminates the prefix, and returns the offset of the next segment
-/// after `;` if present.
-fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
-    let mut src = 0usize;
-    let mut dst = 0usize;
-    while src < buf.len() && buf[src] != 0 && buf[src] != b';' {
-        if buf[src] == b'\\' && buf.get(src + 1) == Some(&b';') {
-            src += 1;
-        }
-        buf[dst] = buf[src];
-        dst += 1;
-        src += 1;
-    }
-    let has_next = src < buf.len() && buf[src] == b';';
-    if dst < buf.len() {
-        buf[dst] = 0;
-    }
-    if has_next {
-        buf[src] = 0;
-        Some(src + 1)
-    } else {
-        None
-    }
+/// Goes through the tags files: those of 'tags', or for a help buffer those in the runtime path.
+#[derive(Default)]
+pub struct TagFiles {
+    /// The parts of 'tags' that are not searched yet; `None` before the first file.
+    parts: Option<OptionParts>,
+    /// The search through the last part. It remembers the files that were found.
+    search: Option<Context>,
+    /// Whether `search` can have more files.
+    walking: bool,
+    help_index: usize,
 }
-/// Shifts the NUL-terminated string in `buf` one byte to the right,
-/// inserting a leading NUL byte at `buf[0]`.
-fn shift_right_one(buf: &mut [u8]) {
-    let len = buf
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(buf.len().saturating_sub(1));
-    if len + 1 < buf.len() {
-        buf.copy_within(0..=len, 1);
-        buf[0] = 0;
-    }
-}
-pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid `NameState*` and `MAX_PATH`-sized `buf` on the editor main thread.
-    unsafe {
-        if first != 0 {
-            n.write_bytes(0, 1);
-        }
-        if crate::value::window::host::curbuf_live()
-            .is_some_and(|b| b.read(reovim_state::typed_refs::buf::HELP))
-        {
-            if first != 0 {
-                super::retired::clear_tag_fnames();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
-                    c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
-                    RUNTIME_FLAGS,
-                    found_cb,
-                    ptr::null_mut(),
-                );
-            }
-            let count = super::retired::tag_fnames_len() as i32;
-            if (*n).help_index >= count {
-                if (*n).help_index > count || reovim_base::option_values::HELPFILE.first_byte() == 0
-                {
-                    return 0;
-                }
-                (*n).help_index += 1;
-                crate::text::reovim_text_strlcpy(
-                    buf,
-                    reovim_base::option_values::HELPFILE.read().as_ptr().cast(),
-                    super::files::MAX_PATH - 4,
-                );
-                let tail = crate::paths::path_tail(buf);
-                ptr::copy_nonoverlapping(c"tags".as_ptr().cast::<u8>(), tail, 5);
-                if crate::paths::native::backslash_filenames() {
-                    let len = CStr::from_ptr(buf.cast()).count_bytes();
-                    super::files::adjust_slashes(core::slice::from_raw_parts_mut(buf, len));
-                }
-                super::retired::simplify_filename(buf);
-                let buf_bytes = CStr::from_ptr(buf.cast()).to_bytes();
-                if super::retired::tag_fnames_contains(buf_bytes) {
-                    return 0;
-                }
-            } else if let Some(src) = super::retired::tag_fname_copy((*n).help_index as usize) {
-                (*n).help_index += 1;
-                crate::text::reovim_text_strlcpy(buf, src.as_ptr(), super::files::MAX_PATH);
+
+impl TagFiles {
+    /// The name of the next tags file.
+    pub fn next(&mut self) -> Option<CString> {
+        let started = self.parts.is_some();
+        let parts = self.parts.get_or_insert_with(|| {
+            let local = curbuf_live().map_or(&b""[..], |b| b.read_cstr_bytes(buf::TAGS));
+            if local.is_empty() {
+                OptionParts::new(TAGS.read().to_bytes())
             } else {
-                return 0;
+                OptionParts::new(local)
             }
-            return 1;
+        });
+        if curbuf_live().is_some_and(|b| b.read(buf::HELP)) {
+            if !started {
+                find_help_tags();
+            }
+            return self.next_help();
         }
-        if first != 0 {
-            let local = *(reovim_base::live_state::current_buffer_ptr())
-                .cast::<u8>()
-                .add(BUFFER_TAGS)
-                .cast::<*mut u8>();
-            let tags = reovim_base::option_values::TAGS.read();
-            let src = if *local != 0 {
-                local.cast_const()
-            } else {
-                tags.as_ptr().cast()
-            };
-            let len = crate::text::length(src) + 1;
-            (*n).tags = crate::regex::alloc(len).cast();
-            ptr::copy_nonoverlapping(src, (*n).tags, len);
-            (*n).next = (*n).tags;
-        }
-        let result;
         loop {
-            if (*n).initialized != 0 {
-                let p = crate::paths::file_search::vim_findfile((*n).context.cast());
-                if !p.is_null() {
-                    result = p;
-                    break;
+            if self.walking {
+                let found = self
+                    .search
+                    .as_mut()
+                    .and_then(|search| search.next(HOST_PATH_FLAGS));
+                if found.is_some() {
+                    return found;
                 }
-                (*n).initialized = 0;
-            } else {
-                if *(*n).next == 0 {
-                    crate::paths::file_search::vim_findfile_cleanup((*n).context.cast());
-                    (*n).context = ptr::null_mut();
-                    return 0;
-                }
-                *buf = 0;
-                crate::options::reovim_copy_option_part(
-                    ptr::addr_of_mut!((*n).next),
-                    buf,
-                    super::files::MAX_PATH - 1,
-                    c" ,".as_ptr().cast_mut().cast(),
-                );
-                let buf_len = core::ffi::CStr::from_ptr(buf.cast())
-                    .to_bytes_with_nul()
-                    .len();
-                let buf_slice = core::slice::from_raw_parts_mut(buf, buf_len);
-                let stop = match split_stopdir_in_place(buf_slice) {
-                    Some(off) => {
-                        let full = core::slice::from_raw_parts_mut(buf, super::files::MAX_PATH);
-                        shift_right_one(&mut full[off..]);
-                        buf.add(off + 1)
-                    }
-                    None => ptr::null_mut(),
-                };
-                let tail_off = crate::paths::path_tail(buf).offset_from(buf) as usize;
-                let full = core::slice::from_raw_parts_mut(buf, super::files::MAX_PATH);
-                shift_right_one(&mut full[tail_off..]);
-                let filename = buf.add(tail_off + 1);
-                let relative = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    reovim_base::live_state::current_buffer_ptr(),
-                )
-                .read(reovim_state::typed_refs::buf::FULL_NAME);
-                (*n).context = crate::paths::file_search::vim_findfile_init(
-                    buf,
-                    filename,
-                    crate::text::length(filename),
-                    stop,
-                    100,
-                    0,
-                    0,
-                    (*n).context.cast(),
-                    1,
-                    relative,
-                )
-                .cast();
-                if !(*n).context.is_null() {
-                    (*n).initialized = 1;
-                }
+                self.walking = false;
+            }
+            let Some(mut part) = parts.take(super::files::MAX_PATH - 1) else {
+                self.search = None;
+                return None;
+            };
+            let stops = split_stopdir_in_place(&mut part);
+            let text = |from: usize| CStr::from_bytes_until_nul(&part[from..]).unwrap_or_default();
+            let file = text(0).to_bytes();
+            let tail = crate::paths::native::path_tail_slice(file).len();
+            let (path, name) = file.split_at(file.len() - tail);
+            let owned = |text: &[u8]| CString::new(text).expect("an option holds no NUL");
+            let start = Start {
+                path: &owned(path),
+                name: &owned(name),
+                stops: stops.map(text),
+                level: 100,
+                what: 0,
+                tag: true,
+                related: curbuf_live().and_then(|b| b.read_cstr(buf::FULL_NAME)),
+            };
+            self.search = Context::restarted(self.search.take(), start, HOST_PATH_FLAGS);
+            self.walking = self.search.is_some();
+        }
+    }
+
+    /// The next tags file of the help: those of the runtime path, then the one of 'helpfile'.
+    fn next_help(&mut self) -> Option<CString> {
+        let count = super::retired::tag_fnames_len();
+        if self.help_index > count {
+            return None;
+        }
+        self.help_index += 1;
+        let mut name = vec![0u8; super::files::MAX_PATH];
+        if let Some(found) = super::retired::tag_fname_copy(self.help_index - 1) {
+            strlcpy_bytes(&mut name, found.strip_suffix(&[0]).unwrap_or(&found));
+        } else {
+            let help = HELPFILE.read();
+            let help = help.to_bytes();
+            if help.is_empty() {
+                self.help_index -= 1;
+                return None;
+            }
+            let help = &help[..help.len().min(super::files::MAX_PATH - 5)];
+            let tail = crate::paths::native::path_tail_slice(help).len();
+            let mut path = [&help[..help.len() - tail], b"tags"].concat();
+            if crate::paths::native::backslash_filenames() {
+                super::files::adjust_slashes(&mut path);
+            }
+            strlcpy_bytes(&mut name, &path);
+            let len = crate::paths::identity::simplify(&mut name, HOST_PATH_FLAGS);
+            if super::retired::tag_fnames_contains(&name[..len]) {
+                return None;
             }
         }
-        ptr::copy_nonoverlapping(result, buf, crate::text::length(result) + 1);
-        crate::regex::free(result.cast());
-        1
+        Some(
+            CStr::from_bytes_until_nul(&name)
+                .unwrap_or_default()
+                .to_owned(),
+        )
     }
 }
 
-#[cfg(test)]
-mod stopdir_tests {
-    use super::{shift_right_one, split_stopdir_in_place};
-
-    #[test]
-    fn split_stopdir_unescapes_semicolons_and_splits_on_unescaped() {
-        let mut buf = b"a\\;b;stopdir\0".to_vec();
-        let next = split_stopdir_in_place(&mut buf);
-        assert_eq!(next, Some(5));
-        assert_eq!(&buf[..4], b"a;b\0");
-        assert_eq!(&buf[5..], b"stopdir\0");
-
-        let mut no_semi = b"tags\\;file\0".to_vec();
-        assert_eq!(split_stopdir_in_place(&mut no_semi), None);
-        assert_eq!(&no_semi[..10], b"tags;file\0");
-    }
-
-    #[test]
-    fn shift_right_one_inserts_leading_nul_and_preserves_string() {
-        let mut buf = *b"tags\0\0";
-        shift_right_one(&mut buf);
-        assert_eq!(&buf, b"\0tags\0");
+/// Looks for the tags files of the help in the runtime path.
+fn find_help_tags() {
+    super::retired::clear_tag_fnames();
+    // SAFETY: the pattern is a constant, and `found_cb` gets the names it takes and no cookie.
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
+            c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
+            RUNTIME_FLAGS,
+            found_cb,
+            ptr::null_mut(),
+        );
     }
 }

@@ -1,171 +1,126 @@
 //! Resolve filenames in line text, Visual selections and the include expression.
-use super::{Context, StateCfg, state::reovim_file_search_cleanup};
+use super::find::{PathSearch, until_nul};
 use crate::paths::{drive_bytes, reovim_path_separator, url_bytes};
-use core::{
-    ffi::{CStr, c_long, c_void},
-    ptr, slice,
-};
-use reovim_base::allocation::{reovim_xfree, reovim_xstrnsave};
-use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::length;
+use core::ffi::{CStr, c_long};
+use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::unicode::{CHARTAB, CharTable};
+use reovim_base::utf8proc::grapheme_break_stateful;
+use std::ffi::CString;
 const MESS: i32 = 1;
 const EXP: i32 = 2;
 const HYP: i32 = 4;
 const INCL: i32 = 8;
-const REL: i32 = 16;
-const UNESC: i32 = 32;
 
-#[repr(C)]
-pub struct CursorCfg {
-    pub state: *const StateCfg,
-    pub file: unsafe extern "C" fn() -> *mut u8,
-    pub line: unsafe extern "C" fn() -> *mut u8,
-    pub column: unsafe extern "C" fn() -> i32,
-    pub selection: unsafe extern "C-unwind" fn(*mut c_void, *mut *mut u8, *mut usize) -> bool,
-    pub expr: unsafe extern "C" fn() -> *mut u8,
-    pub expr_script: unsafe extern "C" fn() -> reovim_base::options_consts::OptionContext,
-    pub insecure: unsafe extern "C" fn() -> bool,
-    pub fname: unsafe extern "C-unwind" fn(*const u8, isize),
-    pub eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
-    pub find: unsafe extern "C-unwind" fn(
-        *mut u8,
-        usize,
-        i32,
-        i32,
-        *mut u8,
-        *mut *mut u8,
-        *mut *mut Context,
-    ) -> *mut u8,
-    pub error: unsafe extern "C-unwind" fn(*const u8),
-    pub line_msg: unsafe extern "C" fn() -> *const u8,
+/// Evaluates 'includeexpr' of the current buffer for a name; `None` when it is empty or fails.
+type Include = fn(&[u8]) -> Option<CString>;
+
+/// How a name is looked for.
+#[derive(Clone, Copy)]
+pub struct Lookup<'a> {
+    /// The `FNAME_` flags.
+    pub flags: i32,
+    /// Which match is wanted, from 1.
+    pub count: c_long,
+    /// The file that a relative name can be beside.
+    pub related: Option<&'a CStr>,
+    pub platform: u32,
+    pub include: Include,
 }
 
-fn reovim_file_search_include(p: &[u8], h: &CursorCfg) -> *mut u8 {
-    // SAFETY: `p` is a valid byte slice and `h` holds live `CursorCfg` pointers and callbacks.
-    unsafe {
-        (h.fname)(p.as_ptr(), p.len() as isize);
-        let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter((h.expr_script)());
-        let expr = (h.expr)();
-        let result = (h.eval)(expr, (h.insecure)(), true);
-        (h.fname)(ptr::null(), 0);
-        drop(script);
-        result
+/// The file that `text` names. `text` is a copy, because 'includeexpr' can change the buffer.
+pub fn find_name(mut text: &[u8], lookup: Lookup<'_>) -> Option<CString> {
+    let Lookup {
+        flags,
+        mut count,
+        related,
+        platform,
+        include,
+    } = lookup;
+    if text.is_empty() {
+        return None;
     }
+    if flags & HYP != 0
+        && text.len() > 6
+        && text.starts_with(b"file:/")
+        && !reovim_path_separator(text[6].into(), platform, false)
+    {
+        text = &text[if drive_bytes(&text[6..]) { 6 } else { 5 }..];
+    }
+    let included = (flags & INCL != 0).then(|| include(text)).flatten();
+    let mut text = included.as_deref().map_or(text, CStr::to_bytes);
+    if flags & EXP == 0 {
+        return Some(until_nul(text));
+    }
+    let search = |text: &[u8]| {
+        let mut search = PathSearch::in_path(text, flags, related, platform);
+        let found = search.as_mut().and_then(|search| search.next(false));
+        (search, found)
+    };
+    let (mut searched, mut found) = search(text);
+    let retried;
+    if found.is_none()
+        && flags & INCL == 0
+        && let Some(name) = include(text)
+    {
+        retried = name;
+        text = retried.to_bytes();
+        (searched, found) = search(text);
+    }
+    if found.is_none() && flags & MESS != 0 {
+        reovim_base::upcalls::semsg(&[b"E447: Can't find file \"", text, b"\" in path"].concat());
+    }
+    while found.is_some() && count > 1 {
+        count -= 1;
+        found = searched
+            .as_mut()
+            .and_then(|search| search.next(flags & MESS != 0));
+    }
+    found
 }
 
-pub unsafe fn reovim_file_search_name(
-    mut p: *mut u8,
-    mut size: usize,
-    flags: i32,
-    mut count: c_long,
-    related: *mut u8,
-    platform: u32,
-    h: &CursorCfg,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid `p[..size]`, nullable NUL-terminated `related`, and live `CursorCfg`.
-    unsafe {
-        if size == 0 {
-            return ptr::null_mut();
+/// The file that is named in `line` at or after `col`, and the line number that follows the name.
+pub fn find_in_line(line: &CStr, col: usize, lookup: Lookup<'_>) -> (Option<CString>, Option<i32>) {
+    let line_bytes = line.to_bytes();
+    let arabic = crate::upcalls::arabic_shaping();
+    let Some((start, n)) = scan_filename_span(
+        line_bytes,
+        col,
+        lookup.flags & HYP != 0,
+        |c| CHARTAB.has(c.into(), CharTable::FNAME, true),
+        |off| {
+            cluster_len_slice::<false>(&line.to_bytes_with_nul()[off..], arabic, |a, b, state| {
+                grapheme_break_stateful(a, b, Some(state))
+            })
+        },
+        |off| crate::memline::head_offset(line.to_bytes_with_nul(), off) as usize,
+    ) else {
+        if lookup.flags & MESS != 0 {
+            reovim_base::upcalls::emsg_cstr(c"E446: No file name under cursor");
         }
-        let p_slice = slice::from_raw_parts(p, size);
-        if flags & HYP != 0
-            && size > 6
-            && p_slice.starts_with(b"file:/")
-            && !reovim_path_separator(p_slice[6].into(), platform, false)
-        {
-            let n = if drive_bytes(&p_slice[6..]) { 6 } else { 5 };
-            p = p.add(n);
-            size -= n;
-        }
-        let state = &*h.state;
-        let mut owned = ptr::null_mut();
-        if flags & INCL != 0 && *(h.expr)() != 0 {
-            owned = reovim_file_search_include(slice::from_raw_parts(p, size), h);
-            if !owned.is_null() {
-                p = owned;
-                size = length(p);
-            }
-        }
-        let result = if flags & EXP != 0 {
-            let mut searched = ptr::null_mut();
-            let mut ctx = ptr::null_mut();
-            let mut name = (h.find)(p, size, flags & !MESS, 1, related, &mut searched, &mut ctx);
-            if name.is_null() && flags & INCL == 0 && *(h.expr)() != 0 {
-                owned = reovim_file_search_include(slice::from_raw_parts(p, size), h);
-                if !owned.is_null() {
-                    p = owned;
-                    size = length(p);
-                    name = (h.find)(p, size, flags & !MESS, 1, related, &mut searched, &mut ctx);
-                }
-            }
-            if name.is_null() && flags & MESS != 0 {
-                let end = p.add(size);
-                let saved = *end;
-                *end = 0;
-                (h.error)(p);
-                *end = saved;
-            }
-            while !name.is_null() && count > 1 {
-                count -= 1;
-                reovim_xfree(name.cast());
-                name = (h.find)(p, size, flags, 0, related, &mut searched, &mut ctx);
-            }
-            reovim_xfree(searched.cast());
-            reovim_file_search_cleanup(ctx, state);
-            name
-        } else {
-            reovim_xstrnsave(p, size)
-        };
-        reovim_xfree(owned.cast());
-        result
-    }
+        return (None, None);
+    };
+    let number = parse_line_number_suffix(&line_bytes[start + n..], b" line ");
+    (find_name(&line_bytes[start..start + n], lookup), number)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_file_search_in_line(
-    line: *mut u8,
-    col: i32,
-    flags: i32,
-    count: i32,
-    related: *mut u8,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
-    unsafe {
-        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let arabic = crate::upcalls::arabic_shaping();
-        let Some((start, n)) = scan_filename_span(
-            line_bytes,
-            col as usize,
-            flags & HYP != 0,
-            |c| CHARTAB.has(c.into(), CharTable::FNAME, true),
-            |off| reovim_cluster_len(line.add(off), 0, false, arabic) as usize,
-            |off| crate::upcalls::reovim_upcall_l3_utf_head_off(line, line.add(off)) as usize,
-        ) else {
-            if flags & MESS != 0 {
-                (h.error)(ptr::null());
-            }
-            return ptr::null_mut();
-        };
-        if !lnum.is_null() {
-            let localized = CStr::from_ptr((h.line_msg)().cast()).to_bytes();
-            if let Some(val) = parse_line_number_suffix(&line_bytes[start + n..], localized) {
-                *lnum = val;
-            }
-        }
-        reovim_file_search_name(
-            line.add(start),
-            n,
-            flags,
-            count.into(),
-            related,
-            platform,
-            h,
-        )
-    }
+/// The file whose name is selected: `text` is the line from the start of the selection, of which
+/// `size` bytes are selected.
+pub fn find_selected(
+    text: &[u8],
+    size: usize,
+    lookup: Lookup<'_>,
+) -> (Option<CString>, Option<i32>) {
+    let (name, rest) = text.split_at(size);
+    let number = rest
+        .strip_prefix(b":")
+        .filter(|digits| digits.first().is_some_and(u8::is_ascii_digit))
+        .map(|digits| reovim_base::text::getdigits_i32_bytes(digits, false, 0).0);
+    (find_name(name, lookup), number)
+}
+
+/// A line of a buffer as text of its own.
+pub fn line_text(line: &[u8]) -> CString {
+    until_nul(line)
 }
 
 fn scan_filename_span(
@@ -240,61 +195,6 @@ fn parse_line_number_suffix(suffix: &[u8], localized: &[u8]) -> Option<i32> {
         .is_some_and(u8::is_ascii_digit)
         .then(|| reovim_base::text::getdigits_i64_bytes(rest, 0).0 as i32)
 }
-
-pub unsafe fn reovim_file_search_at_cursor(
-    flags: i32,
-    count: i32,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg,
-) -> *mut u8 {
-    // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
-    unsafe {
-        reovim_file_search_in_line(
-            (h.line)(),
-            (h.column)(),
-            flags,
-            count,
-            (h.file)(),
-            lnum,
-            platform,
-            h,
-        )
-    }
-}
-
-pub unsafe fn reovim_file_search_grab(
-    count: i32,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg,
-) -> *mut u8 {
-    // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
-    unsafe {
-        let flags = MESS | EXP | REL | UNESC;
-        if !reovim_base::editor_globals::visual_active() {
-            return reovim_file_search_at_cursor(flags | HYP, count, lnum, platform, h);
-        }
-        let mut p = ptr::null_mut();
-        let mut size = 0;
-        if !(h.selection)(ptr::null_mut(), &mut p, &mut size) {
-            return ptr::null_mut();
-        }
-        if !lnum.is_null() && *p.add(size) == b':' && (*p.add(size + 1)).is_ascii_digit() {
-            let digits = p.add(size + 1);
-            let (val, _) = reovim_base::text::getdigits_i32_bytes(
-                core::ffi::CStr::from_ptr(digits.cast()).to_bytes(),
-                false,
-                0,
-            );
-            *lnum = val;
-        }
-        reovim_file_search_name(p, size, flags, count.into(), (h.file)(), platform, h)
-    }
-}
-
-// SAFETY: `CursorCfg` holds immutable static callbacks and global pointers.
-unsafe impl Sync for CursorCfg {}
 
 #[cfg(test)]
 mod tests {

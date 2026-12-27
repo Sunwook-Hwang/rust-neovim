@@ -242,14 +242,14 @@ pub fn reovim_upcall_l2_path_link_id(name: &CStr) -> Option<FileId> {
     crate::filesystem::fileinfo_link(name).map(|stat| stat.id())
 }
 
-/// Expands environment variables allocating a copy for `reovim-storage::paths`.
+/// Expands environment variables for `reovim-storage::paths`.
 #[unsafe(export_name = "reovim_upcall_l2_path_expand_env_save_opt")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_expand_env_save_opt(
-    source: *mut u8,
-    one: bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated source string.
-    unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
+pub fn reovim_upcall_l2_path_expand_env_save_opt(source: &CStr, one: bool) -> Vec<u8> {
+    if one {
+        crate::environment::expand::expand_env_file_name(source)
+    } else {
+        crate::environment::expand::expand_env_owned(source)
+    }
 }
 
 /// Checks multibyte `mb_isalpha` for `reovim-storage::paths::tree`.
@@ -308,10 +308,4 @@ pub fn reovim_upcall_l2_path_pattern(
     let compiled = crate::regex::Program::compile(pattern, flags)?;
     let matched = crate::regex::Match::new(Some(compiled.clone()), false);
     Some(Box::new(CompiledPath { compiled, matched }))
-}
-
-/// Returns pointer to `STATE_HOST` for `reovim-storage::paths::file_search`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_state_host_ptr")]
-pub extern "C-unwind" fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void {
-    crate::paths::file_search::state_host_ptr()
 }

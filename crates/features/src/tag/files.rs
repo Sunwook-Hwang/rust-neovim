@@ -1,29 +1,7 @@
 //! Filename results own their copies; tag lines remain borrowed.
 use super::TagLine;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use std::ffi::CString;
-#[repr(C)]
-pub struct NameState {
-    pub tags: *mut u8,
-    pub next: *mut u8,
-    pub initialized: i32,
-    pub help_index: i32,
-    pub context: *mut c_void,
-}
-impl Default for NameState {
-    fn default() -> Self {
-        Self {
-            tags: ptr::null_mut(),
-            next: ptr::null_mut(),
-            initialized: 0,
-            help_index: 0,
-            context: ptr::null_mut(),
-        }
-    }
-}
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 pub(super) const MAX_PATH: usize = 4096;
 fn adjust_slashes_bytes(path: &mut [u8], normal: u8) {
@@ -71,8 +49,7 @@ pub(super) fn expand(filename: &[u8], tag_file: &[u8], wild: bool) -> CString {
     let mut path = [directory, name].concat();
     path.truncate(MAX_PATH - 1);
     path.push(0);
-    // SAFETY: the path ends with a NUL, and making it simpler never makes it longer.
-    unsafe { super::retired::simplify_filename(path.as_mut_ptr()) };
+    crate::paths::identity::simplify(&mut path, PATH_FLAGS);
     // The length it returns can be the one of a longer path: the NUL counts.
     path.truncate(memchr::memchr(0, &path).unwrap_or(path.len()));
     c_string(path)
@@ -104,15 +81,6 @@ pub(super) fn full_filename(tag: &TagLine<'_>, tag_file: &CStr) -> CString {
 }
 pub(crate) fn reovim_tag_free_match() {
     super::retired::clear_tag_match_name();
-}
-pub(crate) fn reovim_tag_free_name(name: *mut NameState) {
-    // SAFETY: Caller owns `name` on the editor main thread.
-    unsafe {
-        crate::regex::free((*name).tags.cast());
-        crate::paths::file_search::vim_findfile_cleanup((*name).context.cast());
-        (*name).context = ptr::null_mut();
-        super::retired::clear_tag_fnames();
-    }
 }
 
 #[cfg(test)]

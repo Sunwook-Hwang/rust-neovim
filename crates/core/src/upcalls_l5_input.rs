@@ -27,7 +27,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub safe fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
     pub fn reovim_upcall_l5i_nm_find_decl(a: *mut c_char, b: usize, c: B, d: B, e: N) -> B;
-    pub fn reovim_upcall_l5i_nm_get_visual_text(a: V, b: *mut *mut c_char, c: *mut usize) -> B;
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
     pub fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: V) -> B;
     pub safe fn reovim_upcall_l5i_nm_set_cursor_for_append();
@@ -241,6 +240,9 @@ pub fn reovim_upcall_l5i_prompt_ask_yesno(_: &CStr) -> i32 {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Ends Visual mode. The current line from where the selection starts, and how many bytes of it
+    /// are selected; `None` when the selection is in more than one line.
+    pub safe fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)>;
     /// The mappings and arguments of a mapping command that match: scored against `fuzzy` when
     /// that is given.
     pub safe fn reovim_upcall_l5i_map_expand(
@@ -279,6 +281,10 @@ unsafe extern "Rust" {
 mod link_test_stubs {
     use super::B;
 
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)> {
+        None
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_map_clear_buffer(_: reovim_base::typed_refs::LiveBuffer<'_>, _: B) {}
 
@@ -389,7 +395,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_end_visual_mode();
         reovim_upcall_l5i_nm_find_decl(*mut c_char, usize, B, B, N) -> B;
         reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut c_char, N, *mut N) -> usize;
-        reovim_upcall_l5i_nm_get_visual_text(V, *mut *mut c_char, *mut usize) -> B;
         reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
         reovim_upcall_l5i_nm_normal_cmd(&mut OperatorArguments, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);

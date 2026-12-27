@@ -24,9 +24,9 @@ check_upcall_feat!(
     (*mut u8, i32, i32, i32, bool)
 );
 check_upcall_feat!(reovim_upcall_feat_tag_freematch, ());
-check_upcall_feat!(reovim_upcall_feat_tag_get_tagfname, (*mut c_void, i32, *mut u8) -> i32);
-check_upcall_feat!(reovim_upcall_feat_tag_tagname_free, (*mut c_void));
 const _: () = {
+    let _: fn() -> Vec<std::ffi::CString> = decls::reovim_upcall_feat_tag_files;
+    let _: fn() -> Vec<std::ffi::CString> = defs::reovim_upcall_feat_tag_files;
     let _: fn(bool, &core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames> =
         decls::reovim_upcall_feat_tag_expand_tags;
     let _: fn(bool, &core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames> =

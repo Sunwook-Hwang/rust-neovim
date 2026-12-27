@@ -6229,13 +6229,10 @@ fn window_goto_file(command: i32, count: i32) {
     if super::host::text_or_buffer_locked() {
         return;
     }
-    let mut line = -1;
-    // SAFETY: `grab_file_name` returns null or an owned C string; `filename` is freed before return.
-    unsafe {
-        let filename = eval_retired::grab_file_name(count, &mut line);
-        if filename.is_null() {
-            return;
-        }
+    let (Some(filename), line) = eval_retired::grab_file_name(count) else {
+        return;
+    };
+    {
         let old_tab_ref = reovim_base::live_state::current_tab();
         let old_window = super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
         super::host::set_previous_context_mark();
@@ -6245,7 +6242,7 @@ fn window_goto_file(command: i32, count: i32) {
             != 0
             && super::host::tab_modifier_val() == 0
         {
-            entered = super::host::find_filename_buffer(CStr::from_ptr(filename.cast()))
+            entered = super::host::find_filename_buffer(&filename)
                 .map(LiveBuffer::raw)
                 .and_then(swbuf_goto_win_with_buf)
                 .is_some();
@@ -6255,7 +6252,7 @@ fn window_goto_file(command: i32, count: i32) {
                 cur_win.write(reovim_base::typed_refs::win::SCROLLBIND, 0);
                 cur_win.write(reovim_base::typed_refs::win::CURSORBIND, 0);
             }
-            if super::host::edit_filename(CStr::from_ptr(filename.cast())) == 0 {
+            if super::host::edit_filename(&filename) == 0 {
                 win_close(super::host::curwin_live(), false, false);
                 if let Some((tab, window)) = old_tab_ref
                     .and_then(TabpageId::listed_in_place)
@@ -6269,7 +6266,7 @@ fn window_goto_file(command: i32, count: i32) {
         }
         if entered
             && command == i32::from(b'F')
-            && line >= 0
+            && let Some(line) = line.filter(|&line| line >= 0)
             && let Some(mut cur_win) = super::host::curwin_live_mut()
         {
             let mut cursor = cur_win.read(reovim_base::typed_refs::win::CURSOR);
@@ -6278,7 +6275,6 @@ fn window_goto_file(command: i32, count: i32) {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(cur_win.as_ref());
             super::host::begin_start_line();
         }
-        crate::allocation::xfree(filename.cast());
     }
 }
 pub fn do_window(command: i32, mut count: i32, mut extra: i32) {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::cursor::{mouse::control::Command, viewport};
 use crate::input::register;
+use crate::storage::memline::with_buf_line;
 use crate::value::textobject;
 use reovim_base::registers;
 
@@ -128,46 +129,66 @@ pub fn reovim_nv_visual(cap: &mut Command) {
 }
 pub(super) use reovim_nv_visual as nv_visual;
 
+/// Where a selection that is inside of one line starts, and its number of bytes. Ends Visual mode.
+/// With a selection in more lines the pending operator of `cap` is cleared, with a beep.
+fn take_selection(cap: Option<&mut Command>) -> Option<(Position, usize)> {
+    if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
+        unadjust_for_sel();
+    }
+    let visual = reovim_base::editor_globals::VISUAL.get();
+    if visual.line != cursor().line {
+        if let Some(cap) = cap {
+            clearopbeep(&mut cap.operator);
+        }
+        return None;
+    }
+    let linewise = reovim_base::editor_globals::visual_mode() == i32::from(b'V');
+    let (mut first, last) = if (cursor().col, cursor().extra) < (visual.col, visual.extra) {
+        (cursor(), visual)
+    } else {
+        (visual, cursor())
+    };
+    let size = with_buf_line(crate::cursor::curbuf(), first.line, |line| {
+        if linewise {
+            first.col = 0;
+            return line.len();
+        }
+        let start = (first.col as usize).min(line.len());
+        let end = (last.col as usize).min(line.len());
+        if start == line.len() {
+            return 0;
+        }
+        end - start
+            + crate::value::normal_mode::retired::callbacks::grapheme_cluster_len(
+                &line[end..],
+                crate::value::mbyte::arabic_shaping(),
+            ) as usize
+    });
+    reset_visual_and_resel();
+    Some((first, size))
+}
+
 pub fn reovim_get_visual_text(
     cap: Option<&mut Command>,
     out: &mut *mut u8,
     length: &mut usize,
 ) -> bool {
-    // SAFETY: Single-threaded editor runtime; visual/cursor/buffer globals are initialized
-    // and any `Some(cap)` carries a live `OperatorArguments` pointer.
-    unsafe {
-        if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
-            unadjust_for_sel();
-        }
-        let visual = reovim_base::editor_globals::VISUAL.get();
-        if visual.line != cursor().line {
-            if let Some(cap) = cap {
-                clearopbeep(&mut cap.operator);
-            }
-            return false;
-        }
-        if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
-            *out = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast();
-            *length = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
-        } else {
-            let (first, last) = if (cursor().col, cursor().extra) < (visual.col, visual.extra) {
-                (cursor(), visual)
-            } else {
-                (visual, cursor())
-            };
-            *out = crate::value::normal_mode::retired::ml_get_pos(&first);
-            *length = if **out == 0 {
-                0
-            } else {
-                let diff = (last.col - first.col) as usize;
-                diff + crate::value::normal_mode::retired::callbacks::char_len(
-                    core::ffi::CStr::from_ptr((*out).add(diff).cast()),
-                ) as usize
-            };
-        }
-        reset_visual_and_resel();
-        true
-    }
+    let Some((first, size)) = take_selection(cap) else {
+        return false;
+    };
+    *out = crate::value::normal_mode::retired::ml_get_pos(&first);
+    *length = size;
+    true
+}
+
+/// The current line from where the selection starts, and how many bytes of it are selected; `None`
+/// when the selection is in more than one line. Ends Visual mode.
+pub(crate) fn visual_text() -> Option<(Vec<u8>, usize)> {
+    let (first, size) = take_selection(None)?;
+    let text = with_buf_line(crate::cursor::curbuf(), first.line, |line| {
+        line[(first.col as usize).min(line.len())..].to_vec()
+    });
+    Some((text, size))
 }
 pub(super) use reovim_get_visual_text as get_visual_text;
 

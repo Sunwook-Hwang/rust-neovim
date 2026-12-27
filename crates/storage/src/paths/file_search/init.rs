@@ -1,10 +1,10 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
-    CBytes, Context, PATHSEPSTR, StackFrame, fs_full_name, resolve_full_name_cbytes, state::*,
-    state_host,
+    CBytes, Context, MAX_PATH, PATHSEPSTR, StackFrame, fs_full_name, resolve_full_name_cbytes,
+    state::*,
 };
 use crate::paths::{BACKSLASH, is_abs_name_bytes, separator, tail_bytes};
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 
 pub fn needs_separator(bytes: &[u8], flags: u32) -> bool {
     bytes
@@ -13,7 +13,6 @@ pub fn needs_separator(bytes: &[u8], flags: u32) -> bool {
 }
 
 fn set_stops(ctx: &mut Context, walker: &CStr, flags: u32) {
-    let state = state_host();
     let bytes_with_nul = walker.to_bytes_with_nul();
     let mut pos = 0;
     while bytes_with_nul[pos] == b';' {
@@ -27,7 +26,7 @@ fn set_stops(ctx: &mut Context, walker: &CStr, flags: u32) {
         let semi = memchr::memchr(b';', tail_bytes);
         let len = semi.unwrap_or(tail_bytes.len());
         let is_abs = is_abs_name_bytes(tail_bytes, flags);
-        let stop = if !tail_bytes.is_empty() && !is_abs && len + 1 < state.maxpath {
+        let stop = if !tail_bytes.is_empty() && !is_abs && len + 1 < MAX_PATH {
             // The native filename resolver receives the remaining stop list.
             resolve_full_name_cbytes(tail_cstr, len != 0).unwrap_or_default()
         } else {
@@ -120,13 +119,12 @@ fn encode_wild_parts(wild: &[u8], flags: u32, maxpath: usize) -> WildEncodeResul
 }
 
 fn parts(ctx: &mut Context, path_bytes: &[u8], flags: u32) -> (bool, Option<&'static [u8]>) {
-    let state = state_host();
     let Some(star_pos) = memchr::memchr(b'*', path_bytes) else {
         ctx.fixed = CBytes::from_bytes(path_bytes);
         return (true, None);
     };
     ctx.fixed = CBytes::from_bytes(&path_bytes[..star_pos]);
-    match encode_wild_parts(&path_bytes[star_pos..], flags, state.maxpath) {
+    match encode_wild_parts(&path_bytes[star_pos..], flags, MAX_PATH) {
         WildEncodeResult::InvalidDepth => {
             const MSG: &[u8] = if cfg!(windows) {
                 b"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '\\'."
@@ -155,13 +153,12 @@ fn prepare(
     level: i32,
     flags: u32,
 ) -> bool {
-    let state = state_host();
-    let cap = state.maxpath;
+    let cap = MAX_PATH;
     let sep = PATHSEPSTR[0];
     let mut path_bytes = path.to_bytes_with_nul();
     if path_bytes[0] == b'.'
         && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
-        && (ctx.tag == 0 || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
+        && (!ctx.tag || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
         && let Some(related_cstr) = related
     {
         let related_bytes = related_cstr.to_bytes();
@@ -255,60 +252,50 @@ fn prepare(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_file_search_init(
-    path: *mut u8,
-    name: *mut u8,
-    name_len: usize,
-    stops: *mut u8,
-    level: i32,
-    free_visited: i32,
-    what: i32,
-    mut ctx: *mut Context,
-    tag: i32,
-    related: *mut u8,
-    flags: u32,
-) -> *mut Context {
-    // SAFETY: Caller supplies valid NUL-terminated path/name/stops/related pointers and nullable `ctx`.
-    unsafe {
-        let state = state_host();
-        if ctx.is_null() {
-            ctx = Box::into_raw(Box::new(Context::new()));
+/// What a search is started with.
+#[derive(Clone, Copy)]
+pub struct Start<'a> {
+    /// The directory, with its wildcards.
+    pub path: &'a CStr,
+    pub name: &'a CStr,
+    /// The directories, separated by `;`, where an upward search stops; `None` for no such search.
+    pub stops: Option<&'a CStr>,
+    pub level: i32,
+    /// 0 for files, 1 for directories, 2 for both.
+    pub what: i32,
+    /// Whether the search is for a tags file.
+    pub tag: bool,
+    /// The file that a path which starts with `.` is relative to.
+    pub related: Option<&'a CStr>,
+}
+
+impl Context {
+    /// Starts a search. The names seen by earlier ones for the same name stay known. When `false` is
+    /// returned there is nothing to walk and the context must not be used again.
+    pub fn start(&mut self, start: Start<'_>, flags: u32) -> bool {
+        self.what = start.what;
+        self.tag = start.tag;
+        self.clear();
+        self.files = Some(get_or_insert_list(start.name, &mut self.file_lists));
+        self.dirs = Some(get_or_insert_list(start.name, &mut self.dir_lists));
+        let ready = prepare(
+            self,
+            start.path,
+            start.stops,
+            start.related,
+            start.level,
+            flags,
+        );
+        if ready {
+            self.file = CBytes::from_bytes(start.name.to_bytes());
         }
-        let ctx_ref = &mut *ctx;
-        let path_cstr = CStr::from_ptr(path.cast());
-        let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        let stops_cstr = (!stops.is_null()).then(|| CStr::from_ptr(stops.cast()));
-        let related_cstr = (!related.is_null()).then(|| CStr::from_ptr(related.cast()));
-        ctx_ref.what = what;
-        ctx_ref.tag = tag;
-        ctx_ref.clear();
-        if free_visited == 1 {
-            ctx_ref.clear_visited();
-        } else {
-            ctx_ref.files = Some(get_or_insert_list(
-                name_cstr,
-                name_len,
-                &mut ctx_ref.file_lists,
-                state,
-            ));
-            ctx_ref.dirs = Some(get_or_insert_list(
-                name_cstr,
-                name_len,
-                &mut ctx_ref.dir_lists,
-                state,
-            ));
-        }
-        if prepare(ctx_ref, path_cstr, stops_cstr, related_cstr, level, flags) {
-            ctx_ref.file = if name.is_null() {
-                CBytes::empty()
-            } else {
-                CBytes::from_bytes(core::slice::from_raw_parts(name, name_len))
-            };
-            return ctx;
-        }
-        reovim_file_search_cleanup(ctx, state);
-        ptr::null_mut()
+        ready
+    }
+
+    /// [`Context::start`] in `previous`, or in a new context; `None` when there is nothing to walk.
+    pub fn restarted(previous: Option<Self>, start: Start<'_>, flags: u32) -> Option<Self> {
+        let mut context = previous.unwrap_or_default();
+        context.start(start, flags).then_some(context)
     }
 }
 

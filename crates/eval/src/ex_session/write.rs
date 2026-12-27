@@ -114,10 +114,8 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
                     if !directory.is_empty()
                         && reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
                     {
-                        if super::retired::vim_chdirfile(
-                            filename.as_ptr().cast(),
-                            super::retired::CD_CAUSE_OTHER,
-                        ) == 1
+                        if super::retired::vim_chdirfile(filename, super::retired::CD_CAUSE_OTHER)
+                            == 1
                         {
                             super::retired::shorten_fnames(1);
                         }

@@ -1,5 +1,5 @@
 //! Top-level tag search owns rounds and restoration; file scanning stays in Rust.
-use super::{files::NameState, matches::TagMatches, stream::State};
+use super::{enumerate::TagFiles, matches::TagMatches, stream::State};
 use core::ffi::CStr;
 use reovim_base::{option_values, typed_refs::buf};
 pub(super) const MANY: i32 = 300;
@@ -109,21 +109,15 @@ pub(super) fn find(search: &Search<'_>) -> Option<TagMatches> {
             && (all || s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get());
         for round in 1..=2 {
             s.linear = s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get() || round == 2;
-            let mut name = NameState::default();
-            let mut first = 1;
-            while super::enumerate::reovim_tag_next_filename(
-                &raw mut name,
-                first,
-                s.filename.as_mut_ptr(),
-            ) == 1
-            {
+            let mut files = TagFiles::default();
+            while let Some(file) = files.next() {
+                reovim_base::text::strlcpy_bytes(&mut s.filename, file.to_bytes());
                 super::collect::reovim_tag_in_file(&mut s, filename);
                 if s.stop {
                     break;
                 }
-                first = 0;
             }
-            super::files::reovim_tag_free_name(&raw mut name);
+            super::retired::clear_tag_fnames();
             if s.stop
                 || s.linear
                 || (!option_values::IGNORECASE.get() && noic)

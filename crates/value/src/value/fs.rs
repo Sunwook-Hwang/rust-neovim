@@ -3,6 +3,8 @@ use super::*;
 use crate::value::TypedPayload;
 use reovim_base::arena::TabpageId;
 use reovim_base::found_names::FoundNames;
+use reovim_base::typed_refs::buf;
+use std::ffi::CStr;
 #[path = "fs_retired.rs"]
 pub mod retired;
 #[repr(C)]
@@ -478,10 +480,9 @@ pub fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     )));
 }
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
-    let mut found: *mut u8 = ptr::null_mut();
+    let mut found = None;
     let global_path = reovim_base::option_values::PATH.read(); let mut path = retired::fs_local_path(); if path.is_null() || *path == 0 { path = global_path.as_ptr().cast(); }
     let mut count = 1i32;
-    let mut first = true;
     let mut error = false;
     (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
     let name = control::reovim_value_get_string(args);
@@ -502,39 +503,28 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
     if count < 0 {
         (*result).alloc_list(-1);
     }
-    if *name != 0 && !error {
-        let mut file = ptr::null_mut();
-        let mut context = ptr::null_mut();
+    let name = CStr::from_ptr(name.cast()).to_bytes();
+    if !name.is_empty() && !error {
+        let buffer = crate::value::window::host::curbuf_live();
+        let text = |field| buffer.map_or(&b""[..], |b| b.read_cstr_bytes(field));
+        let mut search = retired::PathSearch::new(
+            retired::Wanted {
+                name,
+                flags: 0,
+                option: CStr::from_ptr(path.cast()).to_bytes(),
+                what: find_what,
+                related: buffer.and_then(|b| b.read_cstr(buf::FULL_NAME)),
+                suffixes: if find_what == 1 { b"" } else { text(buf::SUFFIXESADD) },
+            },
+            retired::PLATFORM_FLAGS,
+        );
         loop {
-            if (*result).kind == STRING || (*result).kind == LIST {
-                crate::allocation::xfree(found.cast());
-            }
-            found = retired::find_file_in_path_option(
-                if first {
-                    name.cast_mut()
-                } else {
-                    ptr::null_mut()
-                },
-                if first { garray::string_len(name) } else { 0 },
-                0,
-                i32::from(first),
-                path.cast_mut(),
-                find_what,
-                retired::fs_buffer_name().cast_mut(),
-                if find_what == 1 {
-                    c"".as_ptr().cast_mut().cast()
-                } else {
-                    h.suffixes().cast_mut()
-                },
-                &mut file,
-                &mut context,
-            );
-            first = false;
-            if !found.is_null()
-                && (*result).kind == LIST
+            let next = search.as_mut().and_then(|search| search.next(false));
+            if (*result).kind == LIST
+                && let Some(name) = &next
                 && let Some(list) = (*result).list_ptr().as_mut()
             {
-                list.append_text(Some(core::ffi::CStr::from_ptr(found.cast())));
+                list.append_text(Some(name));
             }
             let more = if (*result).kind == LIST {
                 true
@@ -542,15 +532,15 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
                 count = count.wrapping_sub(1);
                 count > 0
             };
-            if !more || found.is_null() {
+            let last = next.is_none();
+            found = next;
+            if !more || last {
                 break;
             }
         }
-        crate::allocation::xfree(file.cast());
-        retired::vim_findfile_cleanup(context.cast());
     }
     if (*result).kind == STRING {
-        (*result).set_owned_string(found);
+        (*result).set_owned_string(found.map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes())));
     }
 });
 filesystem!(reovim_fs_finddir,(h,args:*mut Value,result:*mut Value)->(),{
@@ -1681,12 +1671,23 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             }
         }
     }
-    retired::simplify_filename((*result).text_ptr());
+    simplify_text(&mut *result);
 });
+/// Makes the path in `value` simpler.
+fn simplify_text(value: &mut Value) {
+    let text = value.as_text().unwrap_or_default();
+    let mut path = text.to_bytes_with_nul().to_vec();
+    crate::paths::identity::simplify(&mut path, crate::paths::HOST_PATH_FLAGS);
+    value.clear();
+    value.set_bytes(
+        CStr::from_bytes_until_nul(&path)
+            .unwrap_or_default()
+            .to_bytes(),
+    );
+}
 filesystem!(reovim_fs_simplify,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_owned_string(crate::allocation::reovim_xstrdup(control::reovim_value_get_string(args)));
-    retired::simplify_filename((*result).text_ptr());
-    (*result).kind = STRING;
+    (*result).set_bytes(CStr::from_ptr(control::reovim_value_get_string(args).cast()).to_bytes());
+    simplify_text(&mut *result);
 });
 filesystem!(reovim_fs_tempname,(h,_args:*mut Value,result:*mut Value)->(),{
     (*result).set_payload(TypedPayload::Text(retired::vim_tempname()));
@@ -1737,13 +1738,6 @@ impl Fs {
         window
             .filter(|w| !w.read(reovim_base::typed_refs::win::LOCALDIR).is_null())
             .map(|w| w.read_cstr_bytes(reovim_base::typed_refs::win::LOCALDIR))
-    }
-    #[inline]
-    fn suffixes(&self) -> *const u8 {
-        crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
-            b.read(reovim_base::typed_refs::buf::SUFFIXESADD)
-                .cast_const()
-        })
     }
     #[inline]
     fn fsync_option(&self) -> bool {

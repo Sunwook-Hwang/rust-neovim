@@ -178,8 +178,7 @@ pub(crate) fn reovim_window_path_compare(a: &core::ffi::CStr, b: &core::ffi::CSt
 }
 pub(crate) fn reovim_window_dirchanged(dir: &core::ffi::CStr, scope: i32, pre: bool) {
     let scope = dirchanged_scope(scope);
-    // SAFETY: `dir` is a valid NUL-terminated directory C string on the editor main thread.
-    unsafe { do_autocmd_dirchanged(dir.as_ptr().cast_mut().cast(), scope, CD_CAUSE_WINDOW, pre) }
+    do_autocmd_dirchanged(dir, scope, CD_CAUSE_WINDOW, pre);
 }
 pub extern "C" fn reovim_window_shorten_names() {
     shorten_fnames(1)
@@ -404,8 +403,7 @@ pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
     unsafe { terminal_close(live_buf.field_ptr(buf::TERMINAL).cast(), -1) }
 }
 pub(crate) fn reovim_buffer_chdir_file(name: &core::ffi::CStr) -> i32 {
-    // SAFETY: `name` is a valid NUL-terminated file path C string on the editor main thread.
-    unsafe { crate::paths::file_search::vim_chdirfile(name.as_ptr().cast(), CD_CAUSE_AUTO) }
+    crate::paths::file_search::vim_chdirfile(name, CD_CAUSE_AUTO)
 }
 #[cfg(windows)]
 pub(crate) fn reovim_buffer_resolve_shortcut(name: &core::ffi::CStr) -> *mut u8 {
@@ -566,8 +564,8 @@ pub use crate::autocmd::retired::{
 use crate::filesystem::windows_links::os_resolve_shortcut;
 pub use crate::message::reovim_msg_start as msg_start;
 pub use crate::options::option_retired::c_didset_window_options as didset_window_options;
-use crate::paths::file_search::do_autocmd_dirchanged;
 pub(crate) use crate::paths::file_search::grab_file_name;
+use crate::paths::file_search::reovim_file_search_cd_event as do_autocmd_dirchanged;
 pub use crate::paths::retired::entry_fix_fname as fix_fname;
 pub use crate::paths::retired::{entry_path_fix_case as path_fix_case, entry_pathcmp as pathcmp};
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;

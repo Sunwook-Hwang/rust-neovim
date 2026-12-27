@@ -59,7 +59,10 @@ check_upcall_opt!(
     reovim_upcall_opt_or_c_set_option_value_give_err,
     (i32, OptionValue, i32)
 );
-check_upcall_opt!(reovim_upcall_opt_or_c_was_set_insecurely, (*mut c_void, i32, i32) -> i32);
+const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
+    decls::reovim_upcall_opt_or_c_was_set_insecurely;
+const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
+    defs::reovim_upcall_opt_or_c_was_set_insecurely;
 check_upcall_opt!(
     reovim_upcall_opt_reovim_buf_copy_options,
     (*mut c_void, i32)

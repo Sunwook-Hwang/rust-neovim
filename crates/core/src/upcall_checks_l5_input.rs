@@ -30,7 +30,7 @@ c!(reovim_upcall_l5i_nm_get_vtopline, (reovim_base::typed_refs::LiveWindow<'_>) 
 c!(reovim_upcall_l5i_nm_do_check_scrollbind, (B));
 c!(reovim_upcall_l5i_nm_check_scrollbind, (N, N));
 c!(reovim_upcall_l5i_nm_find_decl, (*mut c_char, usize, B, B, N) -> B);
-c!(reovim_upcall_l5i_nm_get_visual_text, (V, *mut *mut c_char, *mut usize) -> B);
+c!(reovim_upcall_l5i_nm_get_visual_text, rust () -> Option<(Vec<u8>, usize)>);
 c!(reovim_upcall_l5i_nm_may_start_select, (N));
 c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (V) -> B);
 c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());

@@ -1,51 +1,27 @@
-use super::{CBytes, Context, FileId, StateCfg, VisitedEntry, VisitedList};
+//! The names a search has seen and the directories where it stops.
+use super::{CBytes, FileId, MAX_PATH, VisitedEntry, VisitedList};
 use crate::paths::{
-    compare::{fnamecmp_cstr, fnamencmp_cstr},
+    compare::{fnamecmp_cstr, fnamencmp_cstr, ignore_case},
     reovim_path_separator,
-    retired::PLATFORM,
+    retired::{PLATFORM, os_fileid},
     with_url_bytes,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::grapheme::cluster_len_slice;
 use reovim_base::utf8::decode_with_length_slice;
 
-pub unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, _h: &StateCfg) {
-    if !ctx.is_null() {
-        // SAFETY: `ctx` was allocated via `Box::into_raw` in `reovim_file_search_init`.
-        unsafe { drop(Box::from_raw(ctx)) };
-    }
-}
-
-pub fn get_or_insert_list(
-    name: Option<&CStr>,
-    len: usize,
-    lists: &mut Vec<VisitedList>,
-    h: &StateCfg,
-) -> usize {
-    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast::<u8>());
-    // SAFETY: `name_ptr` is either null or a valid NUL-terminated CStr; `h` holds live `StateCfg` callbacks.
-    unsafe {
-        for (idx, list) in lists.iter().enumerate() {
-            if (h.compare)(name_ptr, list.name.as_ptr()) == 0 {
-                if let Some(trace) = h.trace_list {
-                    trace(true, name_ptr);
-                }
-                return idx;
-            }
-        }
-        if let Some(trace) = h.trace_list {
-            trace(false, name_ptr);
-        }
-    }
-    let name_bytes = name.map_or_else(CBytes::empty, |s| {
-        let bytes = s.to_bytes();
-        CBytes::from_bytes(&bytes[..len.min(bytes.len())])
-    });
-    lists.push(VisitedList {
-        name: name_bytes,
-        visited: Vec::new(),
-    });
-    lists.len() - 1
+/// The index of the list of the names seen while `name` was looked for; it is made when there is none.
+pub fn get_or_insert_list(name: &CStr, lists: &mut Vec<VisitedList>) -> usize {
+    let known = lists
+        .iter()
+        .position(|list| fnamecmp_cstr(name, list.name.as_c_str(), PLATFORM) == 0);
+    known.unwrap_or_else(|| {
+        lists.push(VisitedList {
+            name: CBytes::from_bytes(name.to_bytes()),
+            visited: Vec::new(),
+        });
+        lists.len() - 1
+    })
 }
 
 fn wild_equal_bytes(
@@ -75,7 +51,7 @@ fn wild_equal_bytes(
     a.is_empty() == b.is_empty()
 }
 
-fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
+fn wild_equal(a: Option<&CStr>, b: Option<&CStr>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return a.is_none() && b.is_none();
     };
@@ -85,7 +61,7 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
     wild_equal_bytes(
         a.to_bytes(),
         b.to_bytes(),
-        h.ignore_case.get(),
+        ignore_case(),
         crate::upcalls::arabic_shaping(),
         |c| crate::upcalls::reovim_upcall_l3_regex_mb_tolower(c),
         |first, second, state| {
@@ -94,22 +70,17 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
     )
 }
 
-pub fn visit_entry(
-    visited: &mut Vec<VisitedEntry>,
-    name: &CStr,
-    wild: Option<&[u8]>,
-    h: &StateCfg,
-) -> bool {
+pub fn visit_entry(visited: &mut Vec<VisitedEntry>, name: &CStr, wild: Option<&[u8]>) -> bool {
     let name_bytes = name.to_bytes();
     let url = with_url_bytes(name_bytes) != 0;
     let mut id = FileId::default();
     let stored_name = if url {
-        if name_bytes.len() >= h.maxpath {
+        if name_bytes.len() >= MAX_PATH {
             return false;
         }
         CBytes::from_bytes(name_bytes)
     } else {
-        let Some(found) = (h.stat)(name) else {
+        let Some(found) = os_fileid(name) else {
             return false;
         };
         id = found;
@@ -124,7 +95,7 @@ pub fn visit_entry(
             entry.valid && entry.id == id
         };
         let entry_wild = entry.wild.as_ref().map(CBytes::as_c_str);
-        if same && wild_equal(entry_wild, wild_cstr, h) {
+        if same && wild_equal(entry_wild, wild_cstr) {
             return false;
         }
     }
@@ -164,7 +135,7 @@ pub fn in_stoplist(path: &CBytes, len: usize, stops: &[CBytes], platform: u32) -
 ///
 /// Writes a NUL terminator at the end of the first segment (and at the `;` separator if present),
 /// returning the byte index of the start of the next segment, or `None` if there is no `;`.
-pub(super) fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
+pub fn split_stopdir_in_place(bytes: &mut [u8]) -> Option<usize> {
     let mut src = 0usize;
     let mut dst = 0usize;
     while src < bytes.len() && bytes[src] != 0 && bytes[src] != b';' {

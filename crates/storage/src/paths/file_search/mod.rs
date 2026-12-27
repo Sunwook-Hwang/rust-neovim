@@ -64,16 +64,6 @@ impl CBytes {
     }
 
     #[inline]
-    pub fn as_ptr(&self) -> *const u8 {
-        self.buf.as_ptr()
-    }
-
-    #[inline]
-    pub fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.buf.as_mut_ptr()
-    }
-
-    #[inline]
     pub fn as_c_str(&self) -> &core::ffi::CStr {
         core::ffi::CStr::from_bytes_until_nul(&self.buf).expect("CBytes is always NUL-terminated")
     }
@@ -164,7 +154,7 @@ pub struct Context {
     pub level: i32,
     pub stops: Option<Vec<CBytes>>,
     pub what: i32,
-    pub tag: i32,
+    pub tag: bool,
 }
 
 impl Context {
@@ -190,23 +180,8 @@ impl Context {
     }
 }
 
-#[repr(C)]
-pub struct StateCfg {
-    pub maxpath: usize,
-    pub ignore_case: &'static reovim_base::option_values::BoolOption,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub stat: fn(&core::ffi::CStr) -> Option<FileId>,
-    pub trace_list: Option<unsafe extern "C" fn(bool, *const u8)>,
-}
-
-// SAFETY: `StateCfg` holds process-global immutable pointers and callbacks.
-unsafe impl Sync for StateCfg {}
-
-#[inline]
-pub(super) fn state_host() -> &'static StateCfg {
-    // SAFETY: `reovim_upcall_l2_fs_state_host_ptr` returns `&STATE_HOST` with static lifetime.
-    unsafe { &*crate::upcalls::reovim_upcall_l2_fs_state_host_ptr().cast::<StateCfg>() }
-}
+/// The most bytes that a path has, with its NUL.
+pub(super) const MAX_PATH: usize = super::retired::MAXPATHL;
 
 #[inline]
 pub(super) fn resolve_full_name_cbytes(name: &core::ffi::CStr, force: bool) -> Option<CBytes> {

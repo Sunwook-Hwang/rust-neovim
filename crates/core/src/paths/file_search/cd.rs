@@ -139,7 +139,7 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
 }
 
 pub(super) fn reovim_file_search_cd_file(file: &CStr, cause: i32, platform: u32) -> i32 {
-    let maxpath = super::STATE_HOST.maxpath;
+    let maxpath = super::MAXPATHL;
     let src = file.to_bytes();
     let copied = src.len().min(maxpath.saturating_sub(1));
     let tail_len =

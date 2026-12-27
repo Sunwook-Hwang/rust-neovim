@@ -77,6 +77,8 @@ unsafe extern "Rust" {
         text: &core::ffi::CStr,
         column: usize,
     );
+    /// The names of the tags files for the current buffer.
+    pub safe fn reovim_upcall_feat_tag_files() -> Vec<std::ffi::CString>;
     /// The tags that `pattern` matches; the kind and the file of each too, unless only `names`.
     pub safe fn reovim_upcall_feat_tag_expand_tags(
         names: bool,
@@ -120,10 +122,6 @@ unsafe extern "C-unwind" {
     );
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_freematch();
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_get_tagfname(tnp: *mut c_void, first: i32, buf: *mut u8) -> i32;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_tagname_free(tnp: *mut c_void);
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_get_tagstack(wp: *mut c_void, retdict: &mut crate::value::Dict);
     #[cfg(not(test))]
@@ -389,6 +387,9 @@ mod test_stubs {
     ) -> reovim_base::found_names::FoundNames {
         Default::default()
     }
+    pub fn reovim_upcall_feat_tag_files() -> Vec<std::ffi::CString> {
+        Vec::new()
+    }
     pub fn reovim_upcall_feat_tag_expand_tags(
         _: bool,
         _: &core::ffi::CStr,
@@ -485,14 +486,6 @@ mod test_stubs {
     ) {
     }
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagfname(
-        _: *mut c_void,
-        _: i32,
-        _: *mut u8,
-    ) -> i32 {
-        0
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_tagname_free(_: *mut c_void) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
         _: *mut c_void,
         _: &mut crate::value::Dict,

@@ -385,7 +385,6 @@ pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_bufnr as cmdpreview_get_bufnr;
 pub(crate) use crate::completion::ex_getln_retired::c_cmdpreview_get_ns as cmdpreview_get_ns;
-pub(super) use crate::paths::file_search::vim_findfile_cleanup;
 pub(crate) use crate::storage::buffer_retired::buflist_findpat;
 use crate::upcalls_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
@@ -1132,9 +1131,12 @@ pub mod filename_native {
         // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
         unsafe { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(text.cast())) }
     }
-    pub(crate) fn cursor_filename(options: i32, count: i32, lnum: *mut i32) -> *mut u8 {
-        // SAFETY: `file_name_at_cursor` runs on the editor main thread with valid `lnum` out-ptr.
-        unsafe { file_name_at_cursor(options, count, lnum) }
+    /// The file name under the cursor, allocated for the caller; null when there is none.
+    pub(crate) fn cursor_filename(options: i32) -> *mut u8 {
+        let (name, _) = file_name_at_cursor(options, 1);
+        name.map_or(core::ptr::null_mut(), |name| {
+            crate::value::duplicate_bytes(name.to_bytes())
+        })
     }
     pub(crate) fn modify(
         src: *mut u8,
@@ -1348,7 +1350,6 @@ pub(super) use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
 pub(super) use crate::fold::retired::entry_opFoldRange as opFoldRange;
 pub(super) use crate::options::option_retired::c_get_option as get_option;
-pub(super) use crate::paths::file_search::find_file_in_path;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 use crate::script::api_own::{OwnedError, OwnedObject};

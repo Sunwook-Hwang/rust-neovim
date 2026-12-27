@@ -1087,10 +1087,10 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
     // `sandbox`, and `v:` eval variables are live for the duration of `'formatexpr'`.
     unsafe {
         let use_sandbox = retired::was_set_insecurely(
-            reovim_base::live_state::current_window_ptr(),
+            crate::value::window::host::curwin_live(),
             retired::OPT_FORMATEXPR,
             retired::OPT_LOCAL,
-        ) != 0;
+        );
 
         // Set v:lnum to the first line number and v:count to the number of lines.
         // Set v:char to the character to be inserted (can be NUL).

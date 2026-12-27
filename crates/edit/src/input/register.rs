@@ -231,8 +231,8 @@ pub(crate) mod host {
     }
     pub(crate) fn file_name_at_cursor(expand: bool) -> Option<RegisterLine> {
         let options = 1 | 4 | if expand { 2 } else { 0 };
-        // SAFETY: no line number is asked for; the name is allocated for the caller.
-        unsafe { owned_text(retired::file_name_at_cursor(options, 1, ptr::null_mut())) }
+        let (name, _) = retired::file_name_at_cursor(options, 1);
+        name.map(|name| RegisterLine::new(name.to_bytes()))
     }
     /// The name of the alternate file; `None`, with an error when `errors`, when there is none.
     pub(crate) fn alternate_filename(errors: bool) -> Option<RegisterLine> {

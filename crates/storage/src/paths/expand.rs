@@ -1,6 +1,6 @@
 //! Wildcard entry points, result ordering and executable-path discovery.
 use super::compare::has_listed_suffix;
-use super::identity::reovim_path_simplify;
+use super::identity::simplify;
 use super::resolve::save_full_name_bytes;
 use super::retired::{MAXPATHL, PATHSEP_BYTE, globpath, os_can_exe, os_dirname};
 use super::search::expand_option;
@@ -57,8 +57,7 @@ pub(super) fn reovim_path_expand_in(
         platform,
         PATHSEP_BYTE,
         |b| b.is_ascii_alphabetic(),
-        // SAFETY: the buffer ends with a NUL, and simplifying a name only makes it shorter.
-        |buf| unsafe { reovim_path_simplify(buf.as_mut_ptr(), platform, ptr::null()) },
+        |buf| simplify(buf, platform),
     );
     if dirs.is_empty() {
         return 0;

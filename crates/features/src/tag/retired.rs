@@ -2,10 +2,8 @@
 //! file-scope statics previously owned by `tag.c`.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{controller::reovim_tag_control, files::NameState, resources::reovim_tag_option_set};
-pub(super) use crate::paths::retired::{
-    entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
-};
+use super::{controller::reovim_tag_control, resources::reovim_tag_option_set};
+pub(super) use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::{
     options::OptionSet,
     startup::globals_retired,
@@ -112,7 +110,7 @@ pub(super) fn set_tag_match_name(name: &[u8]) {
 }
 
 #[inline]
-pub(super) fn clear_tag_fnames() {
+pub(crate) fn clear_tag_fnames() {
     TAG_STATE.with(|s| s.tag_fnames.borrow_mut().clear());
 }
 

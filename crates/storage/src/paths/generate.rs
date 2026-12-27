@@ -11,7 +11,6 @@ use core::{
     ffi::CStr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
 use reovim_base::text::without_backslashes;
 use std::{borrow::Cow, ffi::CString};
@@ -105,11 +104,10 @@ pub fn generate(patterns: &[&CStr], flags: i32, platform: u32) -> Option<FoundNa
                 platform,
             )?);
         } else {
-            if (pattern.to_bytes().first() == Some(&b'~')
-                || (wild_bytes(pattern.to_bytes(), platform, 2) && flags & NOTENV == 0))
-                && let Some(expanded) = with_environment(&pattern)
+            if pattern.to_bytes().first() == Some(&b'~')
+                || (wild_bytes(pattern.to_bytes(), platform, 2) && flags & NOTENV == 0)
             {
-                pattern = Cow::Owned(expanded);
+                pattern = Cow::Owned(with_environment(&pattern));
                 if platform & UNIX != 0
                     && (wild_bytes(pattern.to_bytes(), platform, 2)
                         || pattern.to_bytes().first() == Some(&b'~'))
@@ -173,13 +171,6 @@ pub fn generate(patterns: &[&CStr], flags: i32, platform: u32) -> Option<FoundNa
 }
 
 /// `pattern` with its environment variables and `~` replaced.
-fn with_environment(pattern: &CStr) -> Option<CString> {
-    // SAFETY: `pattern` ends with a NUL and is only read. The result is null or an allocated
-    // string, which is freed after it was copied.
-    unsafe {
-        let expanded = expand_env_save_opt(pattern.as_ptr().cast_mut().cast(), true);
-        let copy = (!expanded.is_null()).then(|| CStr::from_ptr(expanded.cast()).to_owned());
-        reovim_xfree(expanded.cast());
-        copy
-    }
+fn with_environment(pattern: &CStr) -> CString {
+    CString::new(expand_env_save_opt(pattern, true)).expect("an expanded name holds no NUL")
 }
