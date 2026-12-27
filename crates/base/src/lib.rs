@@ -29,6 +29,7 @@ pub mod array_host;
 pub mod click_table;
 pub mod codec;
 pub mod command_text;
+pub mod command_window;
 pub mod conversion;
 pub mod deleted_text;
 pub mod diff_blocks;

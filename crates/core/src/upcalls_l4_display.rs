@@ -11,7 +11,7 @@ type B = bool;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_buf_add(buf: LiveBuffer<'_>);
-    pub fn reovim_upcall_l4d_diff_invalidate(buf: V);
+    pub safe fn reovim_upcall_l4d_diff_invalidate(buf: V);
     pub fn reovim_upcall_l4d_diff_win_options(wp: V, addbuf: B);
     pub safe fn reovim_upcall_l4d_diff_internal() -> N;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);

@@ -2549,35 +2549,29 @@ fn win_free_mem(
         return ptr::null_mut();
     };
     let window = live_win.as_ptr();
-    // SAFETY: `live_win` and `live_tab` are live pointers on the editor main thread.
-    unsafe {
-        let owner = live_tab.or_else(reovim_base::live_state::current_tab);
-        let alternate;
-        let is_floating = live_win.is_floating();
-        if !is_floating {
-            let frame = live_win.frame();
-            alternate = winframe_remove(Some(live_win), direction, live_tab, None);
-            if let Some(frame) = frame {
-                frame.free();
-            }
-        } else {
-            if let Some(dir) = direction {
-                *dir = i32::from(b'h');
-            }
-            alternate = win_float_find_altwin(WindowRef::from_raw(window), live_tab)
-                .map_or(ptr::null_mut(), WindowRef::as_ptr);
+    let owner = live_tab.or_else(reovim_base::live_state::current_tab);
+    let alternate;
+    let is_floating = live_win.is_floating();
+    if !is_floating {
+        let frame = live_win.frame();
+        alternate = winframe_remove(Some(live_win), direction, live_tab, None);
+        if let Some(frame) = frame {
+            frame.free();
         }
-        let owner = owner.and_then(TabpageId::in_place);
-        let was_current = owner.is_some_and(|owner| is_win(owner.current_win(), window));
-        win_free(LiveWindowMut::find(window), live_tab);
-        if let Some(owner) = owner.filter(|_| was_current) {
-            owner.set_current_win(LiveWindow::find(alternate).and_then(LiveWindow::id));
+    } else {
+        if let Some(dir) = direction {
+            *dir = i32::from(b'h');
         }
-        if window == *super::host::cmdline_win() {
-            *super::host::cmdline_win() = ptr::null_mut();
-        }
-        alternate
+        alternate = win_float_find_altwin(WindowRef::from_raw(window), live_tab)
+            .map_or(ptr::null_mut(), WindowRef::as_ptr);
     }
+    let owner = owner.and_then(TabpageId::in_place);
+    let was_current = owner.is_some_and(|owner| is_win(owner.current_win(), window));
+    win_free(LiveWindowMut::find(window), live_tab);
+    if let Some(owner) = owner.filter(|_| was_current) {
+        owner.set_current_win(LiveWindow::find(alternate).and_then(LiveWindow::id));
+    }
+    alternate
 }
 fn free_wininfo(
     live_info: Option<reovim_base::typed_refs::LiveWinInfoMut<'_>>,
@@ -5669,17 +5663,14 @@ pub fn win_new_float<'a>(
                         true,
                     );
                     return None;
-                } else if LiveWindow::find(*super::host::command_win())
-                    .is_some_and(|cw| !cw.is_floating())
-                {
+                } else if super::host::cmdwin_live().is_some_and(|cw| !cw.is_floating()) {
                     let mut candidate = owner.and_then(first_win_of_tab);
                     let mut other = false;
                     while let Some(cand) = candidate {
                         if cand.is_floating() {
                             break;
                         }
-                        if cand.as_ptr() != existing && cand.as_ptr() != *super::host::command_win()
-                        {
+                        if cand.as_ptr() != existing && Some(cand) != super::host::cmdwin_live() {
                             other = true;
                             break;
                         }

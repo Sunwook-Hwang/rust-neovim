@@ -65,10 +65,6 @@ pub(super) use crate::message::reovim_msgmore as msgmore;
 pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 pub(super) use crate::value::textobject_retired::startPS;
 
-#[inline]
-pub(super) fn cmdwin_buf() -> *mut *mut c_void {
-    crate::startup::globals_retired::cmdwin_buf.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn cmdmod() -> *mut i32 {

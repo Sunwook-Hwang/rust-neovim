@@ -92,7 +92,6 @@ pub static Rows: AtomicI32 = AtomicI32::new(24);
 pub static State: AtomicI32 = AtomicI32::new(1);
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 /// Size of `NativeModifiers` in reovim-command, and where the crates that can not name it read it.
 pub const CMDMOD_SIZE: usize = 80;
 pub const CMDMOD_FLAGS: usize = 0;
@@ -104,9 +103,6 @@ pub const CMDMOD_VERBOSE: usize = 36;
 pub static cmdmod: SyncCell<Align8<CMDMOD_SIZE>> = SyncCell::new(Align8([0; CMDMOD_SIZE]));
 #[unsafe(no_mangle)]
 pub static cmdpreview: AtomicBool = AtomicBool::new(false);
-pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static curbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 #[unsafe(no_mangle)]

@@ -1,5 +1,5 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_command::upcall_exports` (B8).
-use crate::value::abi_types::{Exarg, Replacement};
+use crate::value::abi_types::Replacement;
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -104,7 +104,7 @@ r!(
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
 );
 c!(reovim_upcall_l4e_cmd_can_abandon, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> B);
-c!("Rust" reovim_upcall_l4e_do_ecmd, (N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N);
+r!(reovim_upcall_l4e_do_ecmd, (N, Option<&core::ffi::CStr>, N, N, Option<reovim_base::typed_refs::LiveWindow<'_>>) -> N);
 c!(
     reovim_upcall_l4e_filter_append_redir,
     (*mut u8, usize, U, U)

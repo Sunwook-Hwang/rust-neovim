@@ -2361,15 +2361,6 @@ pub mod host {
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;
 
     #[inline]
-    fn live_global<'a, Tag>(
-        slot: *const *mut c_void,
-    ) -> Option<reovim_base::typed_refs::LiveRef<'a, Tag>> {
-        // SAFETY: Editor global pointer slots (`curwin`, `curbuf`, `firstwin`, `firstbuf`,
-        // `lastbuf`, `curtab`, `firsttab`) always hold null or a live native struct on the main thread.
-        unsafe { reovim_base::typed_refs::LiveRef::from_raw(*slot) }
-    }
-
-    #[inline]
     fn read_global<T: Copy>(slot: *const T) -> T {
         // SAFETY: Editor scalar globals are always initialized and readable on the main thread.
         unsafe { *slot }
@@ -2414,24 +2405,27 @@ pub mod host {
     /// The window of `q:`, `None` when it is not open.
     #[inline]
     pub fn cmdwin_live<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-        live_global(command_win())
+        reovim_base::command_window::open().window?.live()
     }
 
     #[inline]
     pub fn command_win_ptr() -> *mut c_void {
-        read_global(command_win())
+        cmdwin_live().map_or(core::ptr::null_mut(), LiveWindow::as_ptr)
     }
 
     /// The window an ext-cmdline UI draws the command line in: null without one. Not the window of
     /// `q:`, which is [`command_win_ptr`].
     #[inline]
     pub fn cmdline_win_ptr() -> *mut c_void {
-        read_global(cmdline_win())
+        reovim_base::command_window::drawn_in().map_or(core::ptr::null_mut(), LiveWindow::as_ptr)
     }
 
     #[inline]
     pub fn cmdwin_old_win_ptr() -> *mut c_void {
-        read_global(cmdwin_old_win())
+        reovim_base::command_window::open()
+            .old
+            .and_then(WindowId::live)
+            .map_or(core::ptr::null_mut(), LiveWindow::as_ptr)
     }
 
     #[inline]
@@ -2644,7 +2638,10 @@ pub mod host {
 
     #[inline]
     pub fn cmdwin_buffer_ptr() -> *mut c_void {
-        read_global(cmdwin_buffer())
+        reovim_base::command_window::buffer().get().map_or(
+            core::ptr::null_mut(),
+            reovim_base::typed_refs::LiveBuffer::as_ptr,
+        )
     }
 
     #[inline]

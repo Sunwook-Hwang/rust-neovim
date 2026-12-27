@@ -353,12 +353,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
                 getfile_ecmd_flags(super::ex_cmds_retired::buf_hide(Some(curbuf_live())), force);
             if super::file_edit::do_ecmd(
                 number,
-                full,
-                short,
-                ptr::null_mut(),
+                (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
+                (!short.is_null()).then(|| CStr::from_ptr(short.cast())),
+                None,
                 line,
                 flags,
-                curwin_live().as_ptr(),
+                Some(curwin_live()),
             ) == 1
             {
                 id(10)

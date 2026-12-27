@@ -347,25 +347,6 @@ pub(crate) mod file_edit_native {
     pub(crate) fn id(index: usize) -> i32 {
         reovim_file_edit_ids[index]
     }
-    #[inline]
-    pub(crate) fn command_window_buffer() -> *const *mut c_void {
-        crate::startup::globals_retired::cmdwin_buf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
-    #[inline]
-    pub(crate) fn command_window() -> *mut *mut c_void {
-        crate::startup::globals_retired::cmdwin_win
-            .get()
-            .cast::<*mut c_void>()
-    }
-    #[inline]
-    pub(crate) fn command_window_old() -> *mut *mut c_void {
-        crate::startup::globals_retired::cmdwin_old_curwin
-            .get()
-            .cast::<*mut c_void>()
-    }
 }
 
 // ============================================================================
@@ -376,7 +357,6 @@ pub use crate::command::buffer_commands::reovim_cmd_check_filename as retired_ch
 pub(crate) use crate::command::buffer_commands::{
     reovim_cmd_autowrite as retired_autowrite, reovim_cmd_check_changed as retired_check_changed,
 };
-pub use crate::command::file_edit::reovim_do_ecmd as retired_do_ecmd;
 pub(crate) use crate::command::line_editing::reovim_do_move as retired_do_move;
 pub use crate::command::printing::reovim_tag_prepare_preview as retired_prepare_tagpreview;
 pub(crate) use crate::command::printing::{

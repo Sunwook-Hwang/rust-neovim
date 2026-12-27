@@ -5,6 +5,7 @@ use super::{
         reovim_cmd_changed_any, reovim_cmd_check_changed, reovim_cmd_dialog_changed,
     },
     display::reovim_not_exiting,
+    file_edit::do_ecmd,
     filename::findfunc_file,
     lifecycle::{
         exit_editor, quit_is_vetoed, reovim_cmd_before_quit_all, reovim_cmd_check_more,
@@ -102,9 +103,10 @@ pub(crate) fn reovim_ex_quit(e: &mut ExCommand<'_>) {
         0
     } | if force { id(3) } else { 0 }
         | id(4);
-    // SAFETY: `quit_is_vetoed` found the window still open, with a live buffer.
     let stay = (!frame::buf_hide(target.buffer())
-        && unsafe { reovim_cmd_check_changed(target.read(win::BUFFER), flags) })
+        && target
+            .buffer()
+            .is_some_and(|buffer| reovim_cmd_check_changed(buffer, flags)))
         || reovim_cmd_check_more(true, force) == 0
         || (only_one_window() && reovim_cmd_changed_any(force, true));
     if stay {
@@ -316,25 +318,10 @@ pub fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
         }
     }
     let force = if e.forceit != 0 { id(19) } else { 0 };
-    let previous = if old.is_null() {
-        cur_window()
-    } else {
-        ptr::null_mut()
-    };
+    let previous = host::curwin_live().filter(|_| old.is_null());
     if matches_command(e.cmdidx, &[13, 14, 15, 16]) && e.arg().is_empty() {
-        // SAFETY: `e` is the running command and `previous` is null or the current window.
-        unsafe {
-            super::ex_docmd_retired::setpcmark();
-            super::ex_docmd_retired::do_ecmd(
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                e.as_mut_ptr(),
-                id(17),
-                id(18) + force,
-                previous,
-            );
-        }
+        super::ex_docmd_retired::setpcmark();
+        do_ecmd(0, None, None, Some(e), id(17), id(18) + force, previous);
     } else if !matches_command(e.cmdidx, &[20, 21]) || !e.arg().is_empty() {
         if !e.arg().is_empty() && super::ex_docmd_retired::text_or_buf_locked() {
             return;
@@ -384,16 +371,19 @@ fn visit_in_normal_mode(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_msg_scroll(scroll);
 }
 
-fn edit_argument(e: &mut ExCommand<'_>, old: *mut c_void, previous: *mut c_void, force: i32) {
+fn edit_argument(
+    e: &mut ExCommand<'_>,
+    old: *mut c_void,
+    previous: Option<LiveWindow<'_>>,
+    force: i32,
+) {
     let readonly = reovim_base::editor_globals::readonlymode();
     if matches_command(e.cmdidx, &[12, 22]) {
         reovim_base::editor_globals::set_readonlymode(true);
     } else if e.cmdidx == id(23) {
         reovim_base::editor_globals::set_readonlymode(false);
     }
-    // SAFETY: The current buffer is live, the argument is NUL-terminated, `e` is the running
-    // command and `previous` is null or the current window.
-    let edited = unsafe {
+    let edited = {
         if !matches_command(e.cmdidx, &[24, 25]) {
             super::ex_docmd_retired::setpcmark();
         }
@@ -406,19 +396,11 @@ fn edit_argument(e: &mut ExCommand<'_>, old: *mut c_void, previous: *mut c_void,
             + if e.cmdidx == id(25) { id(27) } else { 0 }
             + if e.cmdidx == id(24) { id(28) } else { 0 };
         let name = if e.cmdidx == id(23) {
-            ptr::null_mut()
+            None
         } else {
-            e.arg
+            Some(e.arg_cstr())
         };
-        super::ex_docmd_retired::do_ecmd(
-            0,
-            name,
-            ptr::null_mut(),
-            e.as_mut_ptr(),
-            e.do_ecmd_lnum,
-            flags,
-            previous,
-        ) != 0
+        do_ecmd(0, name, None, Some(e), e.do_ecmd_lnum, flags, previous) != 0
     };
     if !edited {
         if !old.is_null() {

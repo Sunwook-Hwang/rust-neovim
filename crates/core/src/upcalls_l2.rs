@@ -33,7 +33,7 @@ unsafe extern "C-unwind" {
         mtime: i64,
         mtime_ns: i64,
     ) -> bool;
-    pub fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
     pub fn reovim_upcall_l2_filemess(buf: *mut c_void, name: *const u8, s: *const u8);
     pub fn reovim_upcall_l2_need_conversion(fenc: *const u8) -> bool;
     pub fn reovim_upcall_l2_add_quoted_fname(

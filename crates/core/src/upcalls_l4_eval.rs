@@ -1,5 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{CommandExprAst, Exarg, OptionValue, Replacement, ScriptContext};
+use crate::value::abi_types::{CommandExprAst, OptionValue, Replacement, ScriptContext};
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
@@ -206,14 +206,13 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv);
     /// `a` with `b` in place of its `%s`, in the buffer for error texts.
     pub safe fn reovim_upcall_l4e_ex_errmsg(a: &CStr, b: Option<&CStr>) -> *mut u8;
-    pub fn reovim_upcall_l4e_do_ecmd(
-        a: N,
-        b: *mut u8,
-        c: *mut u8,
-        d: *mut Exarg,
-        e: N,
-        f: N,
-        g: V,
+    /// nvim's `do_ecmd()` without a command: buffer `number`, or the file `name` when it is 0.
+    pub safe fn reovim_upcall_l4e_do_ecmd(
+        number: N,
+        name: Option<&CStr>,
+        line: N,
+        flags: N,
+        old_window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     ) -> N;
     /// Expands special names and wildcards in the argument of `command`, whose line is replaced.
     pub safe fn reovim_upcall_l4e_expand_filename(
@@ -552,14 +551,12 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
-    unsafe fn reovim_upcall_l4e_do_ecmd(
+    fn reovim_upcall_l4e_do_ecmd(
         _: N,
-        _: *mut u8,
-        _: *mut u8,
-        _: *mut Exarg,
+        _: Option<&core::ffi::CStr>,
         _: N,
         _: N,
-        _: V,
+        _: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     ) -> N {
         0
     }

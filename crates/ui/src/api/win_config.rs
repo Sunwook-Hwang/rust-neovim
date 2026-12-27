@@ -999,9 +999,7 @@ fn open_window_inner(
             return 0;
         };
         if c.cmdline_offset.is_some() {
-            *crate::startup::globals_retired::cmdline_win
-                .get()
-                .cast::<*mut c_void>() = win;
+            reovim_base::command_window::set_drawn_in(wref.id());
         }
         let id = BufferNumber::of(b);
         if !c.noautocmd {
@@ -1050,7 +1048,6 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     let Some(wref) = helpers::find_window_live(id, e) else {
         return;
     };
-    let win = wref.as_ptr();
     let was_split = !wref.is_floating();
     let mut c = FloatConfig::clone(&wref.config());
     let old_style = c.style;
@@ -1071,22 +1068,10 @@ fn set_config(id: i32, o: &Options, e: &mut Error) {
     if style == WinStyle::Minimal && old_style != style {
         minimal_style(wref);
     }
-    // SAFETY: `cmdline_win` global slot access runs on the editor main thread.
-    unsafe {
-        if cmdline_offset.is_some() {
-            *crate::startup::globals_retired::cmdline_win
-                .get()
-                .cast::<*mut c_void>() = win;
-        } else if win
-            == *crate::startup::globals_retired::cmdline_win
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>()
-        {
-            *crate::startup::globals_retired::cmdline_win
-                .get()
-                .cast::<*mut c_void>() = ptr::null_mut();
-        }
+    if cmdline_offset.is_some() {
+        reovim_base::command_window::set_drawn_in(wref.id());
+    } else if reovim_base::command_window::drawn_in() == Some(wref) {
+        reovim_base::command_window::set_drawn_in(None);
     }
 }
 fn restore_current(wref: LiveWindow<'_>, moving: bool) {

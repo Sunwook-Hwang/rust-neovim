@@ -458,13 +458,13 @@ pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_bang as do_bang;
-pub(super) use crate::command::ex_cmds_retired::retired_do_ecmd as do_ecmd;
 pub(super) use crate::command::ex_cmds_retired::retired_do_move as do_move;
 pub(crate) use crate::command::ex_cmds_retired::retired_do_write as do_write;
 pub(super) use crate::command::ex_cmds_retired::retired_ex_copy as ex_copy;
 pub(crate) use crate::command::ex_cmds_retired::retired_prepare_tagpreview as prepare_tagpreview;
 pub(super) use crate::command::ex_cmds_retired::retired_print_line as print_line;
 pub(super) use crate::command::ex_cmds_retired::retired_print_line_no_prefix as print_line_no_prefix;
+pub(super) use crate::command::file_edit::do_ecmd;
 pub(super) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
 pub(super) use crate::completion::ex_getln_retired::c_text_or_buf_locked as text_or_buf_locked;
 pub(super) use crate::storage::buffer_retired::setaltfname;

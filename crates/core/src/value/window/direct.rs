@@ -1231,20 +1231,7 @@ pub mod host_fns {
         flags: i32,
         window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     ) -> i32 {
-        let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-        let win_ptr = window.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
-        // SAFETY: `name_ptr` is null or NUL-terminated and `win_ptr` is null or a live `win_T` on the main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                number,
-                name_ptr,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                lnum,
-                flags,
-                win_ptr,
-            )
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(number, name, lnum, flags, window)
     }
     #[inline]
     pub(crate) fn edit_filename(name: &CStr) -> i32 {

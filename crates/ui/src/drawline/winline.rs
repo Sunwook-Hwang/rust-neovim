@@ -913,7 +913,7 @@ pub(super) fn reovim_winline_highlights(
             status.line = n;
             status.fold = line.fold;
             status.width = column_offset(live_win)
-                - i32::from(w == *globals::cmdwin_win.get().cast_const().cast::<*mut c_void>());
+                - i32::from(reovim_base::command_window::is_open_in(live_win));
             status.sign_cursorline = if cursorline() {
                 line.sign_cursorline_attribute
             } else {
@@ -995,7 +995,6 @@ pub(super) fn reovim_winline_margins(
     status: &mut crate::statusline::StatusColumn,
     out: &mut Margins,
 ) -> i32 {
-    let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` and all line/status/margin buffers belong to the main editor thread.
     unsafe {
         let live_win = win.as_live();
@@ -1005,7 +1004,7 @@ pub(super) fn reovim_winline_margins(
             line.low_priority_attribute = saved_low_priority;
         }
         debug_assert!(line.offset == 0);
-        if w == *globals::cmdwin_win.get().cast_const().cast::<*mut c_void>() {
+        if reovim_base::command_window::is_open_in(live_win) {
             super::reovim_draw_col_fill(
                 line,
                 super::ascii_cell(reovim_base::editor_globals::cmdwin_type() as u8),

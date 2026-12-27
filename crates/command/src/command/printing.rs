@@ -706,29 +706,17 @@ pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     true
 }
 
-/// # Safety
-/// Swap-command allocations and variable setter retain original borrowed lifetime contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(command: *mut u8, line: i32) -> bool {
-    // SAFETY: `command` is null or a NUL-terminated Ex command string on the editor main thread.
-    unsafe {
-        if *super::ex_cmds_retired::get_vim_var_str(id(10)) != 0 {
-            return false;
-        }
-        let cmd_bytes = if command.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(command.cast()).to_bytes())
-        };
-        let Some(formatted) = format_swapcommand(cmd_bytes, line) else {
-            return false;
-        };
-        crate::value::expression::evaluator::vars::retired::set_vim_var_string(
-            id(10),
-            formatted.as_ptr(),
-            (formatted.len() - 1) as isize,
-        );
-        true
+/// Sets `v:swapcommand` for the file that is opened now, `false` when it has a value already.
+pub(crate) fn reovim_set_swapcommand(command: Option<&CStr>, line: i32) -> bool {
+    use crate::value::expression::evaluator::vars;
+    if !vars::string_variable(vars::StringVariable::SwapCommand).is_empty() {
+        return false;
     }
+    let Some(formatted) = format_swapcommand(command.map(CStr::to_bytes), line) else {
+        return false;
+    };
+    vars::set_vim_string(id(10), Some(&formatted));
+    true
 }
 
 /// Executes `:z` paging and updates cursor/window-height state.

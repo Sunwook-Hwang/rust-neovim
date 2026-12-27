@@ -4,7 +4,7 @@ use crate::{
     autocmd::context::reovim_autocmd_is_window,
     command::{
         buffer_commands::{modifier_tab, reovim_cmd_autowrite, set_modifier_tab},
-        file_edit::reovim_do_ecmd,
+        file_edit::do_ecmd,
     },
     storage::buffer::buffer_empty_live,
     value::window::{
@@ -233,18 +233,8 @@ fn edit_argument(s: &mut State, index: i32) {
     let name = s.args.shown_name(index).unwrap_or_default();
     let buffer = window.buffer();
     let hide = buf_hide(buffer) || buffer.is_some_and(host::is_buffer_changed);
-    // SAFETY: the name is this function's own, and the window is the current one.
-    unsafe {
-        reovim_do_ecmd(
-            0,
-            name.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            1,
-            4 | i32::from(hide),
-            window.as_ptr(),
-        )
-    };
+    let flags = 4 | i32::from(hide);
+    do_ecmd(0, Some(&name), None, None, 1, flags, Some(window));
 }
 
 fn open_windows(s: &mut State, count: i32) {

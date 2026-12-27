@@ -551,6 +551,7 @@ pub extern "C-unwind" fn get_vim_var_str(index: i32) -> *mut u8 {
 #[derive(Clone, Copy)]
 pub enum StringVariable {
     InsertMode = 34,
+    SwapCommand = 49,
     Char = 50,
     Operator = 55,
 }

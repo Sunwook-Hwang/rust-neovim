@@ -107,52 +107,47 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
 }
 
 pub(super) fn nv_gotofile(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` are initialized.
-    unsafe {
-        if state::check_text_or_curbuf_locked(Some(&mut cap.operator)) {
-            return;
-        }
-        if !crate::value::window::reovim_check_can_set_curbuf_disabled() {
-            return;
-        }
-        let (path, line) = crate::value::normal_mode::retired::grab_file_name(cap.count_one);
-        let Some(path) = path else {
-            clearop(&mut cap.operator);
-            return;
-        };
-        if crate::options::host::buffer_is_changed()
-            && crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
-                reovim_state::typed_refs::BufferTag,
-                i32,
-            >::new(136))
-                <= 1
-            && !crate::value::normal_mode::retired::buf_hide(
-                crate::value::window::host::curbuf_live(),
-            )
-        {
-            crate::value::window::eval_retired::reovim_buffer_autowrite(
-                crate::value::window::host::curbuf_live().expect("live curbuf"),
-            );
-        }
-        crate::value::normal_mode::retired::setpcmark();
-        let result = crate::command::file_edit::reovim_do_ecmd(
-            0,
-            path.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            -1,
-            i32::from(crate::value::normal_mode::retired::buf_hide(
-                crate::value::window::host::curbuf_live(),
-            )),
-            reovim_base::live_state::current_window_ptr(),
+    if state::check_text_or_curbuf_locked(Some(&mut cap.operator)) {
+        return;
+    }
+    if !crate::value::window::reovim_check_can_set_curbuf_disabled() {
+        return;
+    }
+    let (path, line) = crate::value::normal_mode::retired::grab_file_name(cap.count_one);
+    let Some(path) = path else {
+        clearop(&mut cap.operator);
+        return;
+    };
+    if crate::options::host::buffer_is_changed()
+        && crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
+            reovim_state::typed_refs::BufferTag,
+            i32,
+        >::new(136))
+            <= 1
+        && !crate::value::normal_mode::retired::buf_hide(crate::value::window::host::curbuf_live())
+    {
+        crate::value::window::eval_retired::reovim_buffer_autowrite(
+            crate::value::window::host::curbuf_live().expect("live curbuf"),
         );
-        if result == 1
-            && cap.next == i32::from(b'F')
-            && let Some(line) = line.filter(|&line| line >= 0)
-        {
-            set_cursor_line(line);
-            crate::value::normal_mode::retired::callbacks::check_lnum();
-            crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
-        }
+    }
+    crate::value::normal_mode::retired::setpcmark();
+    let result = crate::command::file_edit::do_ecmd(
+        0,
+        Some(&path),
+        None,
+        None,
+        -1,
+        i32::from(crate::value::normal_mode::retired::buf_hide(
+            crate::value::window::host::curbuf_live(),
+        )),
+        reovim_base::live_state::current_window(),
+    );
+    if result == 1
+        && cap.next == i32::from(b'F')
+        && let Some(line) = line.filter(|&line| line >= 0)
+    {
+        set_cursor_line(line);
+        crate::value::normal_mode::retired::callbacks::check_lnum();
+        crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
     }
 }

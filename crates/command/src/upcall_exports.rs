@@ -199,7 +199,16 @@ pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
     crate::command::directories::reovim_ex_cd(command);
 }
 e_safe!(reovim_upcall_l4e_cmd_can_abandon, (a: LiveBuffer<'_>, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
-e!("Rust" reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_ecmd(
+    number: N,
+    name: Option<&CStr>,
+    line: N,
+    flags: N,
+    old_window: Option<LiveWindow<'_>>,
+) -> N {
+    cfe::do_ecmd(number, name, None, None, line, flags, old_window)
+}
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
 e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));

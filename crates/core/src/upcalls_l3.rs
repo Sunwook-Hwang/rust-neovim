@@ -51,7 +51,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_spell_check_sps() -> i32;
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l3_spell_delete_wordlist();
-    pub fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;
+    pub safe fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;
 
     // --- syntax ---
     pub fn reovim_upcall_l3_syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;

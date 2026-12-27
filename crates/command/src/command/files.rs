@@ -41,17 +41,14 @@ pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
         | 2
         | if e.forceit != 0 { 4 } else { 0 }
         | 16;
-    // SAFETY: The current buffer is live and the argument is NUL-terminated.
-    let ready = unsafe {
-        !super::ex_docmd_retired::check_changed(buffer(), flags)
-            && (e.arg().is_empty()
-                || crate::value::window::frame::direct::setfname(
-                    crate::value::window::host::curbuf_live_mut(),
-                    Some(e.arg_cstr()),
-                    None,
-                    true,
-                ) == 1)
-    };
+    let ready = !super::ex_docmd_retired::check_changed(super::ranges::live_buffer(), flags)
+        && (e.arg().is_empty()
+            || crate::value::window::frame::direct::setfname(
+                crate::value::window::host::curbuf_live_mut(),
+                Some(e.arg_cstr()),
+                None,
+                true,
+            ) == 1);
     if ready {
         recover(true);
     }

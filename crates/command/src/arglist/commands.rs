@@ -1,7 +1,7 @@
 //! Ex commands that select, display and edit argument-list entries.
 use super::edit::{ArglistAction, reovim_arglist_edit};
 use super::{current_args, may_change, retired};
-use crate::command::{buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd};
+use crate::command::{buffer_commands::reovim_cmd_check_changed, file_edit::do_ecmd};
 use crate::value::window::{
     frame::buf_hide, host, otherfile_buf, reovim_check_can_set_curbuf_forceit, reovim_win_split,
 };
@@ -216,14 +216,8 @@ pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
     } else {
         let hide = buf_hide(Some(buffer));
         let other = !hide || is_other_file(buffer, arg);
-        // SAFETY: the current buffer is live.
         if (!hide || !other)
-            && unsafe {
-                reovim_cmd_check_changed(
-                    buffer.as_ptr(),
-                    argfile_check_changed_flags(other, forceit),
-                )
-            }
+            && reovim_cmd_check_changed(buffer, argfile_check_changed_flags(other, forceit))
         {
             return;
         }
@@ -237,19 +231,7 @@ pub(crate) fn reovim_arglist_argfile(e: &mut ExCommand<'_>, arg: i32) {
     let window = host::curwin_live();
     let flags = argfile_ecmd_flags(buf_hide(window.and_then(LiveWindow::buffer)), forceit);
     let name = args.and_then(|args| args.shown_name(cur_arg_idx()));
-    // SAFETY: the name is this function's own, and the command record and the window are live.
-    let edited = unsafe {
-        reovim_do_ecmd(
-            0,
-            name.as_deref()
-                .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast()),
-            ptr::null_mut(),
-            e.as_mut_ptr(),
-            -1,
-            flags,
-            window.map_or(ptr::null_mut(), LiveWindow::as_ptr),
-        )
-    };
+    let edited = do_ecmd(0, name.as_deref(), None, Some(e), -1, flags, window);
     if edited == 0 {
         set_cur_arg_idx(saved);
     } else if e.cmdidx != CMD_ARGDO {
@@ -282,12 +264,10 @@ pub(crate) fn reovim_arglist_argument(e: &mut ExCommand<'_>) {
 pub(crate) fn reovim_arglist_next(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
     let buffer = host::curbuf_live();
-    // SAFETY: the current buffer is live.
     let blocked = !buf_hide(buffer)
         && e.cmdidx != CMD_SNEXT
-        && buffer.is_some_and(|buffer| unsafe {
-            reovim_cmd_check_changed(buffer.as_ptr(), next_check_flags(e.forceit))
-        });
+        && buffer
+            .is_some_and(|buffer| reovim_cmd_check_changed(buffer, next_check_flags(e.forceit)));
     if blocked {
         return;
     }

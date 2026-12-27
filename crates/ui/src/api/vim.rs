@@ -164,13 +164,6 @@ pub mod vim_hf {
         ([9, 0])
     }
     #[inline(always)]
-    pub(crate) fn command_buffer() -> *const *mut c_void {
-        (crate::startup::globals_retired::cmdwin_buf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>())
-    }
-    #[inline(always)]
     pub(crate) fn command_window_error() -> *const u8 {
         (reovim_base::errors::E_CMDWIN.as_ptr().cast())
     }

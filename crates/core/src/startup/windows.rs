@@ -214,24 +214,12 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             if curbuf_ptr == first_buf
                 || curbuf_live.is_none_or(|b| b.read(bf::FULL_NAME).is_null())
             {
-                let curwin = if let Some(mut live_w) = win_host::curwin_live_mut() {
+                if let Some(mut live_w) = win_host::curwin_live_mut() {
                     live_w.write(wf::ARG_INDEX, arg);
-                    live_w.as_ptr()
-                } else {
-                    ptr::null_mut()
-                };
+                }
                 reovim_base::editor_globals::set_swap_exists_did_quit(false);
                 let name = Args::global().shown_name(arg);
-                do_ecmd(
-                    0,
-                    name.as_deref()
-                        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast()),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    0,
-                    1,
-                    curwin,
-                );
+                do_ecmd(0, name.as_deref(), 0, 1, win_host::curwin_live());
                 if reovim_base::editor_globals::swap_exists_did_quit() {
                     quit_if_last();
                     if let Some(w) = win_host::curwin_live() {

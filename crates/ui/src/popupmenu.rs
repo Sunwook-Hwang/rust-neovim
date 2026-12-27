@@ -1430,7 +1430,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 let mut row;
                 let mut col;
                 if command {
-                    let command_window = LiveWindow::from_raw(cmdline_win_ptr);
+                    let command_window = reovim_base::command_window::drawn_in();
                     let external_command = crate::ui::reovim_ui_has(0);
                     row = if let Some(cw) = command_window {
                         cw.read(win::WROW)
@@ -2109,15 +2109,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             crate::value::window::reovim_buf_clear();
                         } else {
                             result = with_no_u_sync(|| {
-                                crate::command::file_edit::reovim_do_ecmd(
-                                    0,
-                                    ptr::null_mut(),
-                                    ptr::null_mut(),
-                                    ptr::null_mut(),
-                                    1,
-                                    0,
-                                    ptr::null_mut(),
-                                )
+                                crate::command::file_edit::do_ecmd(0, None, None, None, 1, 0, None)
                             });
                             if result == 1 {
                                 for (index, text) in SCRATCH_OPTIONS.into_iter().zip([

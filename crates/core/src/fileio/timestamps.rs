@@ -193,11 +193,11 @@ fn warning(
         (reload, error)
     }
 }
-pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
+pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     use reovim_base::typed_refs::{LiveBufferMut, buf};
-    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
+    // SAFETY: `b` is found among the buffers, and the name of a buffer is NUL-terminated.
     unsafe {
-        let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
+        let Some(mut live_b) = LiveBufferMut::find(b) else {
             return 0;
         };
         let old_size = live_b.read(buf::ORIG_SIZE);

@@ -358,9 +358,7 @@ fn edit_buffer(
     let is_loclist_stack = stack.kind == StackKind::Location;
 
     let (win_arg, need_switch, prev_switchable) = if is_help {
-        let win_arg = window::host::curwin_live()
-            .filter(|w| previous_handle == w.handle())
-            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
+        let win_arg = window::host::curwin_live().filter(|w| previous_handle == w.handle());
         (win_arg, false, None)
     } else {
         let need_switch = force == 0
@@ -379,54 +377,47 @@ fn edit_buffer(
                     && pw
                         .buffer()
                         .is_none_or(|b| !b.has_type(BufferTypeKind::Quickfix))
-            })
-            .map(LiveWindow::as_ptr);
-        (ptr::null_mut(), need_switch, prev_switchable)
+            });
+        (None, need_switch, prev_switchable)
     };
 
-    // SAFETY: Buffer/window handles and FFI editing callbacks operate on live main-thread state.
-    let (early_abort, winfixbuf_err, result) = unsafe {
-        if is_help {
-            if window::host::curbuf_live().is_some_and(|buffer| {
-                !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(buffer, force != 0)
-            }) {
-                reovim_buffer_current_no_write();
-                (true, false, 0)
-            } else {
-                let rc = crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                    entry.buffer,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    1,
-                    1 + 2,
-                    win_arg,
-                );
-                (false, false, rc)
-            }
+    let (early_abort, winfixbuf_err, result) = if is_help {
+        if window::host::curbuf_live().is_some_and(|buffer| {
+            !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(buffer, force != 0)
+        }) {
+            reovim_buffer_current_no_write();
+            (true, false, 0)
         } else {
-            if let Some(pw) = prev_switchable {
-                window::win_goto(reovim_base::typed_refs::LiveWindow::from_raw(pw));
-            }
-            let mut step_ok = 1;
-            let mut winfixbuf_err = false;
-            if need_switch && window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0)
-            {
-                if window::reovim_win_split(0, 0) == 1 {
-                    *opened = true;
-                }
-                if window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
-                    winfixbuf_err = true;
-                    step_ok = 0;
-                }
-            }
-            let rc = if step_ok == 1 {
-                window::reovim_buflist_getfile(entry.buffer, 1, 1 | 4, force)
-            } else {
-                step_ok
-            };
-            (false, winfixbuf_err, rc)
+            let rc = crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
+                entry.buffer,
+                None,
+                1,
+                1 + 2,
+                win_arg,
+            );
+            (false, false, rc)
         }
+    } else {
+        if let Some(pw) = prev_switchable {
+            window::win_goto(Some(pw));
+        }
+        let mut step_ok = 1;
+        let mut winfixbuf_err = false;
+        if need_switch && window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
+            if window::reovim_win_split(0, 0) == 1 {
+                *opened = true;
+            }
+            if window::host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
+                winfixbuf_err = true;
+                step_ok = 0;
+            }
+        }
+        let rc = if step_ok == 1 {
+            window::reovim_buflist_getfile(entry.buffer, 1, 1 | 4, force)
+        } else {
+            step_ok
+        };
+        (false, winfixbuf_err, rc)
     };
     if early_abort {
         return JumpStepStatus::Failed;

@@ -31,7 +31,6 @@ macro_rules! direct {
 direct_export!(reovim_spell_lookup_check_direct,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize,lookup::reovim_spell_lookup_check(w,p,a,c,n));
 direct_export!(reovim_spell_navigation_move_direct,(w:*mut c_void,d:i32,b:i32,c:bool,a:*mut i32)->usize,navigation::reovim_spell_navigation_move(w,d,b,c,a));
 direct_export!(reovim_spell_word_end_direct,(p:*mut u8,w:*mut c_void)->*mut u8,characters::reovim_spell_word_end(p,w));
-direct!(reovim_spell_option_language_direct,(w:*mut c_void)->*const u8,language::reovim_spell_language_parse_direct(w));
 pub extern "C-unwind" fn reovim_spell_option_direct() -> *const u8 {
     language::reovim_spell_language_option()
 }

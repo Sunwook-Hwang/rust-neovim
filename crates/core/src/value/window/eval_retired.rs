@@ -487,11 +487,7 @@ use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 pub(crate) use crate::startup::globals_retired::IObuff;
 pub(crate) use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
-use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::cmdwin_buf;
-use crate::startup::globals_retired::cmdwin_old_curwin;
-use crate::startup::globals_retired::cmdwin_win;
 use crate::startup::globals_retired::empty_string_option;
 pub(crate) use crate::startup::globals_retired::global_alist;
 use crate::startup::main_retired::getout;
@@ -590,14 +586,6 @@ pub mod host_fns {
         crate::value::window::WIN_CURSOR
     }
     #[inline(always)]
-    pub fn command_win() -> *mut *mut c_void {
-        super::cmdwin_win.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_win() -> *mut *mut c_void {
-        super::cmdline_win.get().cast()
-    }
-    #[inline(always)]
     pub fn split_modifiers() -> *const i32 {
         super::cmdmod
             .get()
@@ -606,19 +594,11 @@ pub mod host_fns {
             .cast()
     }
     #[inline(always)]
-    pub fn cmdwin_old_win() -> *mut *mut c_void {
-        super::cmdwin_old_curwin.get().cast()
-    }
-    #[inline(always)]
     pub fn tab_modifier() -> *mut i32 {
         super::cmdmod
             .get()
             .wrapping_byte_add(offset_of!(CmdModHeader, cmod_tab))
             .cast()
-    }
-    #[inline(always)]
-    pub fn cmdwin_buffer() -> *mut *mut c_void {
-        super::cmdwin_buf.get().cast()
     }
     #[inline(always)]
     pub fn empty_option() -> *mut u8 {

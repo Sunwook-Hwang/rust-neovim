@@ -639,11 +639,9 @@ fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
     None
 }
 
-/// # Safety
-/// `w` is null or a live window; main thread only.
-pub unsafe extern "C-unwind" fn reovim_spell_language_parse(w: *mut c_void) -> *mut u8 {
-    // SAFETY: the caller guarantees it.
-    message_ptr(unsafe { LiveWindow::from_raw(w) }.and_then(parse))
+/// Reads `'spelllang'` of a window: an error text, or null when it is right.
+pub extern "C-unwind" fn reovim_spell_language_parse(w: *mut c_void) -> *mut u8 {
+    message_ptr(LiveWindow::find(w).and_then(parse))
 }
 pub use reovim_spell_language_parse as reovim_spell_language_parse_direct;
 

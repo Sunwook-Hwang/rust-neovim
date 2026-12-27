@@ -270,7 +270,7 @@ fn set_options() {
 }
 
 fn open_new(s: &Stack, height: i32) -> i32 {
-    let old = host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    let old = host::curwin_live().and_then(LiveWindow::id);
     let tab = reovim_base::live_state::current_tab();
     let previous = old;
     // SAFETY: Caller supplies a live `Stack*` and editor window/buffer/option globals are live on the main thread.
@@ -286,23 +286,10 @@ fn open_new(s: &Stack, height: i32) -> i32 {
         {
             stacks::keep(&mut curwin, win::LLIST_REF, s);
         }
-        let ecmd_win = if old == host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr) {
-            old
-        } else {
-            ptr::null_mut()
-        };
-        let number = LiveBuffer::from_raw(b).map_or(0, LiveBuffer::number);
+        let ecmd_win = host::curwin_live().filter(|window| window.id() == old);
+        let number = LiveBuffer::find(b).map_or(0, LiveBuffer::number);
         let ecmd_flags = qf_ecmd_flags(!b.is_null());
-        if reovim_do_ecmd(
-            number,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            1,
-            ecmd_flags,
-            ecmd_win,
-        ) == 0
-        {
+        if reovim_do_ecmd(number, None, 1, ecmd_flags, ecmd_win) == 0 {
             return 0;
         }
         if b.is_null()
@@ -322,7 +309,7 @@ fn open_new(s: &Stack, height: i32) -> i32 {
         if let Some(mut curwin) = host::curwin_live_mut() {
             curwin.write(win::FIXHEIGHT, 1);
         }
-        if let Some(window) = host::windows_live_iter().find(|w| w.as_ptr() == previous) {
+        if let Some(window) = host::windows_live_iter().find(|w| w.id() == previous) {
             reovim_base::live_state::set_previous_window(window.id());
         }
         1

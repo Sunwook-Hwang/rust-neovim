@@ -67,9 +67,8 @@ pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void) -> bool {
 pub use reovim_buffer_empty as is_empty;
 pub(crate) use reovim_buffer_empty as buf_is_empty;
 
-/// # Safety
-/// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
-pub unsafe extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
+/// The alternate file of the window takes its last cursor position in that buffer.
+pub extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
     let Some(live_win) = LiveWindow::find(w) else {
         return;
     };
@@ -123,10 +122,8 @@ fn buffer_no_write_live(buf: Option<LiveBuffer<'_>>, bang: bool) {
     super::buffer_retired::storage_no_write_error(no_write_error_code(running, bang));
 }
 
-/// # Safety
-/// Buffer/terminal channel is live; the error primitive preserves the original message.
-pub unsafe extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: bool) {
-    // SAFETY: Caller guarantees `b` is null or a live `buf_T` with initialized terminal/channel fields.
+/// Says that a buffer has changes that are not written, or that its terminal job runs.
+pub extern "C-unwind" fn reovim_buffer_no_write(b: *mut c_void, bang: bool) {
     let buf = LiveBuffer::find(b);
     buffer_no_write_live(buf, bang);
 }
