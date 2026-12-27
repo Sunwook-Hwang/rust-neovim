@@ -6,7 +6,6 @@
 
 #![allow(non_camel_case_types, dead_code)]
 
-pub(super) use core::ffi::c_long;
 use core::ffi::{c_char, c_int};
 
 pub(super) type uid_t = u32;

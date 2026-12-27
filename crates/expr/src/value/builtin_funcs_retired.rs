@@ -28,8 +28,7 @@ pub(super) fn builtin_server_error(result: i32) {
 }
 /// `uv_random(NULL, NULL, bytes, size, 0, NULL)`.
 pub(super) fn builtin_random(bytes: &mut [u8]) -> i32 {
-    // SAFETY: `bytes` is a valid mutable slice writable for `bytes.len()` bytes.
-    unsafe { os::random_into(bytes.as_mut_ptr(), bytes.len()) }.map_or_else(|error| error.0, |()| 0)
+    os::random_into(bytes).map_or_else(|error| error.0, |()| 0)
 }
 /// `uv_kill(pid, SIGINT)`.
 pub(super) fn builtin_interrupt_process(pid: i32) -> i32 {

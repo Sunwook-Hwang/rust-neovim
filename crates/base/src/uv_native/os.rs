@@ -1,16 +1,15 @@
 //! Pure Rust stateless OS, time, memory, environment, and system-query primitives
 //! replacing `libuv` OS functions.
 
-use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use core::ptr;
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::CString;
 use std::time::Duration;
 
 use crate::ffi::libc_ext;
 
 const EINVAL: i32 = 22;
 const ENOENT: i32 = 2;
-const ENOMEM: i32 = 12;
 const ERANGE: i32 = 34;
 const ENOBUFS: i32 = if cfg!(target_os = "macos") { 55 } else { 105 };
 const ENXIO: i32 = 6;
@@ -38,24 +37,6 @@ fn clear_errno() {
             *libc_ext::__errno_location() = 0;
         }
     }
-}
-
-/// Copy `src` into `out` with libuv's exact `EINVAL`/`ENOBUFS` contract:
-/// when `out` is empty, returns `-EINVAL` without modifying `*size`;
-/// on insufficient non-zero capacity, sets `*size = src.len() + 1` and returns `-ENOBUFS`;
-/// on success writes NUL-terminated bytes, sets `*size = src.len()`, and returns `0`.
-fn copy_str_enobufs(src: &[u8], out: &mut [u8], size: &mut usize) -> i32 {
-    if out.is_empty() {
-        return -EINVAL;
-    }
-    if src.len() + 1 > out.len() {
-        *size = src.len() + 1;
-        return -ENOBUFS;
-    }
-    out[..src.len()].copy_from_slice(src);
-    out[src.len()] = 0;
-    *size = src.len();
-    0
 }
 
 #[cfg(target_os = "linux")]
@@ -96,32 +77,30 @@ struct SysRusage {
     ru_nivcsw: c_long,
 }
 
-#[repr(C)]
 #[derive(Default)]
-struct UvTimeval {
-    tv_sec: c_long,
-    tv_usec: c_long,
+pub struct UvTimeval {
+    pub tv_sec: c_long,
+    pub tv_usec: c_long,
 }
 
-#[repr(C)]
 #[derive(Default)]
-struct UvRusage {
-    ru_utime: UvTimeval,
-    ru_stime: UvTimeval,
-    ru_maxrss: u64,
-    ru_ixrss: u64,
-    ru_idrss: u64,
-    ru_isrss: u64,
-    ru_minflt: u64,
-    ru_majflt: u64,
-    ru_nswap: u64,
-    ru_inblock: u64,
-    ru_oublock: u64,
-    ru_msgsnd: u64,
-    ru_msgrcv: u64,
-    ru_nsignals: u64,
-    ru_nvcsw: u64,
-    ru_nivcsw: u64,
+pub struct UvRusage {
+    pub ru_utime: UvTimeval,
+    pub ru_stime: UvTimeval,
+    pub ru_maxrss: u64,
+    pub ru_ixrss: u64,
+    pub ru_idrss: u64,
+    pub ru_isrss: u64,
+    pub ru_minflt: u64,
+    pub ru_majflt: u64,
+    pub ru_nswap: u64,
+    pub ru_inblock: u64,
+    pub ru_oublock: u64,
+    pub ru_msgsnd: u64,
+    pub ru_msgrcv: u64,
+    pub ru_nsignals: u64,
+    pub ru_nvcsw: u64,
+    pub ru_nivcsw: u64,
 }
 
 #[cfg(target_os = "macos")]
@@ -232,23 +211,13 @@ impl Default for Passwd {
     }
 }
 
-#[repr(C)]
-struct UvPasswd {
-    username: *mut c_char,
-    uid: c_ulong,
-    gid: c_ulong,
-    shell: *mut c_char,
-    homedir: *mut c_char,
-}
-
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::{
-    _NSGetExecutablePath, clock_gettime_nsec_np, host_statistics64, mach_host_self, sysctl,
-    task_info, task_self_trap,
+    clock_gettime_nsec_np, host_statistics64, mach_host_self, sysctl, task_info, task_self_trap,
 };
 use crate::ffi::libc_ext::{
-    chdir, getcwd, getenv, gethostname, getloadavg, getppid, getpriority, if_indextoname, realpath,
-    setenv, setpriority, sysconf, unsetenv,
+    gethostname, getloadavg, getppid, getpriority, if_indextoname, setenv, setpriority, sysconf,
+    unsetenv,
 };
 
 // --- Version ---
@@ -425,7 +394,7 @@ pub fn uv_get_available_memory() -> u64 {
 }
 
 /// Query the current process's resident set size in bytes.
-fn resident_set_memory() -> Result<usize, i32> {
+pub fn resident_set_memory() -> Result<usize, i32> {
     #[cfg(target_os = "macos")]
     {
         // libuv 1.52.1 (pinned by 0.12.6): `task_info(TASK_BASIC_INFO)` and its `resident_size`.
@@ -478,26 +447,10 @@ fn resident_set_memory() -> Result<usize, i32> {
     }
 }
 
-/// # Safety
-/// `rss` must point to writable `usize`.
-pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
-    if rss.is_null() {
-        return -EINVAL;
-    }
-    match resident_set_memory() {
-        Ok(bytes) => {
-            // SAFETY: Caller guarantees `rss` is aligned and writable.
-            unsafe { *rss = bytes };
-            0
-        }
-        Err(e) => e,
-    }
-}
-
 // --- System & Paths ---
 
 /// Query system uptime in seconds.
-fn uptime() -> Result<f64, i32> {
+pub fn uptime() -> Result<f64, i32> {
     #[cfg(target_os = "macos")]
     {
         const CTL_KERN: c_int = 1;
@@ -544,35 +497,14 @@ fn uptime() -> Result<f64, i32> {
     }
 }
 
-/// # Safety
-/// `uptime` must point to writable `f64`.
-pub unsafe fn uv_uptime(uptime_out: *mut f64) -> i32 {
-    if uptime_out.is_null() {
-        return -EINVAL;
-    }
-    match uptime() {
-        Ok(secs) => {
-            // SAFETY: Caller guarantees `uptime_out` is aligned and writable.
-            unsafe { *uptime_out = secs };
-            0
-        }
-        Err(e) => e,
-    }
-}
-
-/// # Safety
-/// `avg` must point to 3 writable `f64`s.
-pub unsafe fn uv_loadavg(avg: *mut f64) {
-    if avg.is_null() {
-        return;
-    }
-    // SAFETY: Caller provides `[f64; 3]`.
-    unsafe {
-        if getloadavg(avg, 3) != 3 {
-            *avg = 0.0;
-            *avg.add(1) = 0.0;
-            *avg.add(2) = 0.0;
-        }
+/// The load of the last 1, 5 and 15 minutes; zeros when the system does not say.
+pub fn load_average() -> [f64; 3] {
+    let mut avg = [0.0; 3];
+    // SAFETY: `avg` has room for the three samples that are asked for.
+    if unsafe { getloadavg(avg.as_mut_ptr(), 3) } == 3 {
+        avg
+    } else {
+        [0.0; 3]
     }
 }
 
@@ -580,142 +512,18 @@ pub fn uv_available_parallelism() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
-/// libuv's `UV__PATH_MAX`: the platform `PATH_MAX` (4096 on Linux, 1024 on Darwin and the BSDs).
-const UV_PATH_MAX: usize = if cfg!(any(target_os = "linux", target_os = "android")) {
-    4096
-} else {
-    1024
-};
-
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
-    // libuv `uv_cwd`: `getcwd` straight into the caller's buffer; only when that is too small
-    // (ERANGE) query a scratch buffer to report the required size.
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
-    unsafe {
-        if *size == 0 {
-            return -EINVAL;
-        }
-        let mut scratch = [0u8; 1 + UV_PATH_MAX];
-        let mut out = buf;
-        if getcwd(buf.cast(), *size).is_null() {
-            let err = last_errno();
-            if err != -ERANGE {
-                return err;
-            }
-            out = scratch.as_mut_ptr();
-            if getcwd(out.cast(), 1 + UV_PATH_MAX).is_null() {
-                return last_errno();
-            }
-        }
-        let mut len = CStr::from_ptr(out.cast()).to_bytes().len();
-        if len > 1 && *out.add(len - 1) == b'/' {
-            len -= 1;
-            *out.add(len) = 0;
-        }
-        if out != buf {
-            *size = len + 1;
-            return -ENOBUFS;
-        }
-        *size = len;
-        0
-    }
-}
-
-/// # Safety
-/// `path` must be a valid NUL-terminated string.
-pub unsafe fn uv_chdir(path: *const u8) -> i32 {
-    if path.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies a NUL-terminated path.
-    unsafe {
-        if chdir(path.cast()) != 0 {
-            last_errno()
-        } else {
-            0
-        }
-    }
-}
-
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: `size` is valid and `buf` is writable for `*size` bytes.
-    unsafe {
-        let cap = *size;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            if cap == 1 {
-                *buf = 0;
-                *size = 0;
-                return 0;
-            }
-            // Some emulators report the full /proc/self/exe length even for a short buffer.
-            const PATH_CAPACITY: usize = 4096;
-            let mut scratch = [0u8; PATH_CAPACITY];
-            let path = scratch.as_mut_ptr();
-            let n = libc_ext::readlink(
-                c"/proc/self/exe".as_ptr().cast(),
-                path.cast(),
-                PATH_CAPACITY - 1,
-            );
-            if n < 0 {
-                return last_errno();
-            }
-            let copy_len = (n as usize).min(PATH_CAPACITY - 1).min(cap - 1);
-            ptr::copy_nonoverlapping(path, buf, copy_len);
-            *buf.add(copy_len) = 0;
-            *size = copy_len;
-            0
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let mut raw_buf = vec![0u8; 4096];
-            let mut sz = raw_buf.len() as u32;
-            if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
-                raw_buf.resize(sz as usize + 1, 0);
-                if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
-                    return -EINVAL;
-                }
-            }
-            let mut resolved = [0u8; 4096];
-            let path_bytes =
-                if !realpath(raw_buf.as_ptr().cast(), resolved.as_mut_ptr().cast()).is_null() {
-                    CStr::from_ptr(resolved.as_ptr().cast()).to_bytes().to_vec()
-                } else {
-                    CStr::from_ptr(raw_buf.as_ptr().cast()).to_bytes().to_vec()
-                };
-            let copy_len = path_bytes.len().min(cap - 1);
-            ptr::copy_nonoverlapping(path_bytes.as_ptr(), buf, copy_len);
-            *buf.add(copy_len) = 0;
-            *size = copy_len;
-            0
-        }
-    }
-}
-
-struct PasswdRecord {
-    username: Vec<u8>,
-    uid: u32,
-    gid: u32,
-    shell: Option<Vec<u8>>,
-    homedir: Option<Vec<u8>>,
+/// The account of the user, as the password database gives it.
+pub struct PasswdRecord {
+    pub username: CString,
+    pub uid: u32,
+    pub gid: u32,
+    pub shell: Option<CString>,
+    pub homedir: Option<CString>,
 }
 
 /// Query `getpwuid_r` for the current user with dynamic buffer doubling on `ERANGE`
 /// (matching libuv's `uv__getpwuid_r`).
-fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
+pub fn current_passwd() -> Result<PasswdRecord, i32> {
     let mut pwd = Passwd::default();
     let mut storage = Vec::new();
     let mut cap = 4096usize;
@@ -747,11 +555,11 @@ fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
             if p.pw_name.is_null() {
                 return Err(-ENOENT);
             }
-            let copy_opt = |src: *const c_char| -> Option<Vec<u8>> {
-                (!src.is_null()).then(|| CStr::from_ptr(src).to_bytes().to_vec())
+            let copy_opt = |src: *const c_char| -> Option<CString> {
+                (!src.is_null()).then(|| CStr::from_ptr(src).to_owned())
             };
             return Ok(PasswdRecord {
-                username: CStr::from_ptr(p.pw_name).to_bytes().to_vec(),
+                username: CStr::from_ptr(p.pw_name).to_owned(),
                 uid: p.pw_uid,
                 gid: p.pw_gid,
                 shell: copy_opt(p.pw_shell),
@@ -761,85 +569,15 @@ fn lookup_current_passwd() -> Result<PasswdRecord, i32> {
     }
 }
 
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
+/// The name of this machine.
+pub fn hostname() -> Result<CString, i32> {
+    // Darwin allows 256 bytes; the last byte stays the NUL that a cut name lacks.
+    let mut name = [0u8; 257];
+    // SAFETY: `name` is writable for the length that is given.
+    if unsafe { gethostname(name.as_mut_ptr().cast(), name.len() - 1) } != 0 {
+        return Err(last_errno());
     }
-    let home = std::env::var_os("HOME");
-    let dir_bytes: Vec<u8> = if let Some(h) = home {
-        h.as_bytes().to_vec()
-    } else {
-        match lookup_current_passwd() {
-            Ok(rec) => match rec.homedir {
-                Some(dir) => dir,
-                None => return -ENOENT,
-            },
-            Err(e) => return e,
-        }
-    };
-    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
-    let (size_ref, out) = unsafe {
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
-    };
-    copy_str_enobufs(&dir_bytes, out, size_ref)
-}
-
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    let env_val = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
-        .into_iter()
-        .find_map(std::env::var_os);
-    let mut chosen: &[u8] = env_val.as_ref().map_or(b"/tmp", |v| v.as_bytes());
-    if chosen.len() > 1 && chosen.ends_with(b"/") {
-        chosen = &chosen[..chosen.len() - 1];
-    }
-    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
-    let (size_ref, out) = unsafe {
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
-    };
-    copy_str_enobufs(chosen, out, size_ref)
-}
-
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    let mut tmp = [0u8; 257];
-    // SAFETY: `tmp` is writable for 256 bytes + NUL; caller guarantees `size`/`buf` are valid.
-    let (size_ref, out) = unsafe {
-        if gethostname(tmp.as_mut_ptr().cast(), tmp.len() - 1) != 0 {
-            return last_errno();
-        }
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        (size_ref, core::slice::from_raw_parts_mut(buf, cap))
-    };
-    tmp[256] = 0;
-    let bytes = CStr::from_bytes_until_nul(&tmp)
-        .map(CStr::to_bytes)
-        .unwrap_or(&tmp[..256]);
-    copy_str_enobufs(bytes, out, size_ref)
+    Ok(until_nul(&name))
 }
 
 pub fn uv_os_getpid() -> i32 {
@@ -851,32 +589,6 @@ pub fn uv_os_getppid() -> i32 {
 }
 
 // --- Environment ---
-
-/// # Safety
-/// `name` must be NUL-terminated; `buf` must be writable for `*size` bytes.
-pub unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32 {
-    if name.is_null() || buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller guarantees `name` is NUL-terminated, `size` is valid, and `buf` is writable for `*size` bytes.
-    let (bytes, size_ref, out) = unsafe {
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        let val = getenv(name.cast());
-        if val.is_null() {
-            return -ENOENT;
-        }
-        (
-            CStr::from_ptr(val).to_bytes(),
-            size_ref,
-            core::slice::from_raw_parts_mut(buf, cap),
-        )
-    };
-    copy_str_enobufs(bytes, out, size_ref)
-}
 
 /// # Safety
 /// `name` and `value` must be NUL-terminated C strings.
@@ -913,7 +625,7 @@ pub unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
 // --- Priority, Rusage, Title, Uname, Passwd, Interface Index ---
 
 /// Query process scheduling priority (`PRIO_PROCESS`).
-fn os_getpriority(pid: i32) -> Result<i32, i32> {
+pub fn os_getpriority(pid: i32) -> Result<i32, i32> {
     clear_errno();
     let r = getpriority(0, pid as c_uint);
     if r == -1 {
@@ -923,22 +635,6 @@ fn os_getpriority(pid: i32) -> Result<i32, i32> {
         }
     }
     Ok(r)
-}
-
-/// # Safety
-/// `priority` must point to properly aligned, writable `i32`.
-pub unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
-    if priority.is_null() {
-        return -EINVAL;
-    }
-    match os_getpriority(pid) {
-        Ok(r) => {
-            // SAFETY: Caller guarantees `priority` is aligned and writable.
-            unsafe { *priority = r };
-            0
-        }
-        Err(e) => e,
-    }
 }
 
 pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
@@ -952,18 +648,18 @@ pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
     }
 }
 
-fn fill_rusage(who: c_int, out: &mut UvRusage) -> i32 {
+fn rusage_of(who: c_int) -> Result<UvRusage, i32> {
     let mut s = SysRusage::default();
     // SAFETY: `s` is a valid, properly aligned writable `SysRusage`.
     if unsafe { libc_ext::getrusage(who, (&raw mut s).cast()) } != 0 {
-        return last_errno();
+        return Err(last_errno());
     }
     // macOS `getrusage` reports `ru_maxrss` in bytes; libuv normalizes to KiB.
     #[cfg(target_os = "macos")]
     let maxrss = (s.ru_maxrss as u64) / 1024;
     #[cfg(target_os = "linux")]
     let maxrss = s.ru_maxrss as u64;
-    *out = UvRusage {
+    Ok(UvRusage {
         ru_utime: UvTimeval {
             tv_sec: s.ru_utime.tv_sec as c_long,
             tv_usec: s.ru_utime.tv_usec as c_long,
@@ -986,26 +682,21 @@ fn fill_rusage(who: c_int, out: &mut UvRusage) -> i32 {
         ru_nsignals: s.ru_nsignals as u64,
         ru_nvcsw: s.ru_nvcsw as u64,
         ru_nivcsw: s.ru_nivcsw as u64,
-    };
-    0
+    })
 }
 
-/// # Safety
-/// `rusage` must point to properly aligned, writable `uv_rusage_t`.
-pub unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
-    if rusage.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: `rusage` is non-null, aligned, and writable per caller contract; `RUSAGE_SELF = 0`.
-    let out = unsafe { &mut *rusage.cast::<UvRusage>() };
-    fill_rusage(0, out)
+/// What this process has used.
+pub fn rusage() -> Result<UvRusage, i32> {
+    const RUSAGE_SELF: c_int = 0;
+    rusage_of(RUSAGE_SELF)
 }
 
 /// Populate `out` with per-thread resource usage (matching `uv_getrusage_thread`).
-fn fill_rusage_thread(out: &mut UvRusage) -> i32 {
+/// What the calling thread has used.
+pub fn thread_rusage() -> Result<UvRusage, i32> {
     #[cfg(target_os = "linux")]
     {
-        fill_rusage(1, out)
+        rusage_of(1)
     }
     #[cfg(target_os = "macos")]
     {
@@ -1040,9 +731,9 @@ fn fill_rusage_thread(out: &mut UvRusage) -> i32 {
             kr
         };
         if kr != 0 {
-            return -EINVAL;
+            return Err(-EINVAL);
         }
-        *out = UvRusage {
+        Ok(UvRusage {
             ru_utime: UvTimeval {
                 tv_sec: c_long::from(ti.user_time.seconds),
                 tv_usec: c_long::from(ti.user_time.microseconds),
@@ -1052,204 +743,55 @@ fn fill_rusage_thread(out: &mut UvRusage) -> i32 {
                 tv_usec: c_long::from(ti.system_time.microseconds),
             },
             ..UvRusage::default()
-        };
-        0
+        })
     }
 }
 
-/// # Safety
-/// `rusage` must point to properly aligned, writable `uv_rusage_t`.
-pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
-    if rusage.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: `rusage` is non-null, aligned, and writable per caller contract.
-    let out = unsafe { &mut *rusage.cast::<UvRusage>() };
-    fill_rusage_thread(out)
+/// The title of the process. libuv 1.52.1 gives none when `uv_setup_args` was never called, and Neovim never calls it.
+pub fn process_title() -> Result<CString, i32> {
+    Err(-ENOBUFS)
 }
 
-/// # Safety
-/// `buf` must be writable for `size` bytes.
-pub unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 {
-    if buf.is_null() || size == 0 {
-        return -EINVAL;
-    }
-    // Match libuv 1.52.1 when `uv_setup_args` was never called (Neovim never calls it).
+/// Gives the process a title: refused for the reason that [`process_title`] has none.
+pub fn set_process_title(_title: &CStr) -> i32 {
     -ENOBUFS
 }
 
-/// # Safety
-/// `title` must be a valid NUL-terminated C string.
-pub unsafe fn uv_set_process_title(title: *const c_char) -> i32 {
-    if title.is_null() {
-        return -EINVAL;
-    }
-    // Match libuv 1.52.1 when `uv_setup_args` was never called (Neovim never calls it).
-    -ENOBUFS
-}
-
-/// # Safety
-/// `name` must point to writable `uv_utsname_t` (`[[u8; 256]; 4]`).
-pub unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
-    if name.is_null() {
-        return -EINVAL;
-    }
+/// The names of the system: sysname, release, version and machine.
+pub fn uname() -> Result<[CString; 4], i32> {
     let mut u = Utsname::default();
-    // SAFETY: `u` and `name` are valid writable buffers.
-    let out = unsafe {
-        if libc_ext::uname((&raw mut u).cast()) != 0 {
-            return last_errno();
-        }
-        &mut *name.cast::<[[u8; 256]; 4]>()
-    };
-    for (dst, src) in out.iter_mut().zip([
-        u.sysname.as_slice(),
-        u.release.as_slice(),
-        u.version.as_slice(),
-        u.machine.as_slice(),
-    ]) {
-        dst.fill(0);
-        let bytes = CStr::from_bytes_until_nul(src)
-            .map(CStr::to_bytes)
-            .unwrap_or(src);
-        let n = bytes.len().min(255);
-        dst[..n].copy_from_slice(&bytes[..n]);
+    // SAFETY: `u` has the layout of `struct utsname`.
+    if unsafe { libc_ext::uname((&raw mut u).cast()) } != 0 {
+        return Err(last_errno());
     }
-    0
+    // `uv_utsname_t` has 256 bytes for each, the NUL among them.
+    Ok([
+        &u.sysname[..],
+        &u.release[..],
+        &u.version[..],
+        &u.machine[..],
+    ]
+    .map(|field| until_nul(&field[..field.len().min(255)])))
 }
 
-/// # Safety
-/// `pwd` must point to properly aligned, writable `uv_passwd_t`; freed via [`uv_os_free_passwd`].
-pub unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
-    if pwd.is_null() {
-        return -EINVAL;
+/// The name of the network interface with the number `ifindex`.
+pub fn interface_name(ifindex: u32) -> Result<CString, i32> {
+    let mut name = [0u8; 64];
+    // SAFETY: `name` is larger than `IF_NAMESIZE` (16).
+    if unsafe { if_indextoname(ifindex, name.as_mut_ptr().cast()) }.is_null() {
+        return Err(-ENXIO);
     }
-    let rec = match lookup_current_passwd() {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
-    // SAFETY: Populates `UvPasswd` with `libc_ext::malloc`-owned NUL-terminated copies.
-    unsafe {
-        let dup_bytes = |bytes: &[u8]| -> Result<*mut c_char, i32> {
-            let dst = libc_ext::malloc(bytes.len() + 1).cast::<u8>();
-            if dst.is_null() {
-                return Err(-ENOMEM);
-            }
-            ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-            *dst.add(bytes.len()) = 0;
-            Ok(dst.cast())
-        };
-        let dup_opt = |opt: Option<&[u8]>| -> Result<*mut c_char, i32> {
-            match opt {
-                Some(b) => dup_bytes(b),
-                None => Ok(ptr::null_mut()),
-            }
-        };
-        let username = match dup_bytes(&rec.username) {
-            Ok(ptr) => ptr,
-            Err(e) => return e,
-        };
-        let shell = match dup_opt(rec.shell.as_deref()) {
-            Ok(ptr) => ptr,
-            Err(e) => {
-                libc_ext::free(username.cast());
-                return e;
-            }
-        };
-        let homedir = match dup_opt(rec.homedir.as_deref()) {
-            Ok(ptr) => ptr,
-            Err(e) => {
-                libc_ext::free(username.cast());
-                if !shell.is_null() {
-                    libc_ext::free(shell.cast());
-                }
-                return e;
-            }
-        };
-        pwd.cast::<UvPasswd>().write(UvPasswd {
-            username,
-            uid: c_ulong::from(rec.uid),
-            gid: c_ulong::from(rec.gid),
-            shell,
-            homedir,
-        });
-    }
-    0
+    Ok(until_nul(&name))
 }
 
-/// # Safety
-/// `pwd` must have been populated by [`uv_os_get_passwd`].
-pub unsafe fn uv_os_free_passwd(pwd: *mut c_void) {
-    if pwd.is_null() {
-        return;
-    }
-    // SAFETY: Frees strings allocated by `uv_os_get_passwd`.
-    unsafe {
-        let p = &mut *pwd.cast::<UvPasswd>();
-        for field in [&mut p.username, &mut p.shell, &mut p.homedir] {
-            if !field.is_null() {
-                libc_ext::free((*field).cast());
-                *field = ptr::null_mut();
-            }
-        }
-    }
+/// The bytes of a field that a system call filled, up to its NUL.
+fn until_nul(field: &[u8]) -> CString {
+    CString::new(field.split(|&b| b == 0).next().unwrap_or_default()).unwrap_or_default()
 }
-
-/// # Safety
-/// `buf` must be writable for `*size` bytes.
-pub unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
-    if buf.is_null() || size.is_null() {
-        return -EINVAL;
-    }
-    let mut tmp = [0u8; 64];
-    // SAFETY: `tmp` is larger than `IF_NAMESIZE` (16); caller guarantees `size`/`buf` are valid.
-    let (size_ref, out) = unsafe {
-        if if_indextoname(ifindex, tmp.as_mut_ptr().cast()).is_null() {
-            return -ENXIO;
-        }
-        let size_ref = &mut *size;
-        let cap = *size_ref;
-        if cap == 0 {
-            return -EINVAL;
-        }
-        (size_ref, core::slice::from_raw_parts_mut(buf.cast(), cap))
-    };
-    let bytes = CStr::from_bytes_until_nul(&tmp)
-        .map(CStr::to_bytes)
-        .unwrap_or(&tmp);
-    copy_str_enobufs(bytes, out, size_ref)
-}
-
-/// On Unix, `uv_if_indextoiid` is identical to `uv_if_indextoname`.
-pub use uv_if_indextoname as uv_if_indextoiid;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn exepath_writes_at_most_capacity_and_reports_written_length() {
-        let mut buffer = [0xff; 4];
-        // SAFETY: Each declared capacity is at most the length of the writable buffer.
-        unsafe {
-            let mut size = 0;
-            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), -EINVAL);
-            assert_eq!(size, 0);
-            assert_eq!(buffer, [0xff; 4]);
-
-            size = 1;
-            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), 0);
-            assert_eq!(size, 0);
-            assert_eq!(buffer, [0, 0xff, 0xff, 0xff]);
-
-            size = 3;
-            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), 0);
-            assert_eq!(size, 2);
-            assert_eq!(buffer[0], b'/');
-            assert_eq!(buffer[2..], [0, 0xff]);
-        }
-    }
 
     #[test]
     fn stateless_os_queries_succeed() {
@@ -1260,77 +802,32 @@ mod tests {
         assert!(uv_os_getpid() > 0);
         assert!(uv_os_getppid() > 0);
 
-        let mut rss = 0usize;
-        let mut up = 0.0f64;
-        let mut avg = [0.0f64; 3];
-        let mut cwd_buf = [0u8; 1024];
-        let mut cwd_sz = cwd_buf.len();
-        let mut exe_buf = [0u8; 1024];
-        let mut exe_sz = exe_buf.len();
-        let mut uts = [[0u8; 256]; 4];
-        // SAFETY: All buffers are properly sized and initialized.
-        unsafe {
-            assert_eq!(uv_resident_set_memory(&mut rss), 0);
-            assert!(rss > 0);
-            assert_eq!(uv_uptime(&mut up), 0);
-            assert!(up > 0.0);
-            uv_loadavg(avg.as_mut_ptr());
-            assert_eq!(uv_cwd(cwd_buf.as_mut_ptr(), &mut cwd_sz), 0);
-            assert!(cwd_sz > 0);
-            assert_eq!(uv_exepath(exe_buf.as_mut_ptr(), &mut exe_sz), 0);
-            assert!(exe_sz > 0);
-            assert_eq!(uv_os_uname(uts.as_mut_ptr().cast()), 0);
-            assert!(!CStr::from_ptr(uts[0].as_ptr().cast()).to_bytes().is_empty());
+        let rss = resident_set_memory().unwrap();
+        assert!(rss > 0);
+        assert!(uptime().unwrap() > 0.0);
+        assert!(load_average().iter().all(|load| *load >= 0.0));
+        assert!(uname().unwrap().iter().all(|name| !name.is_empty()));
+        assert!(!hostname().unwrap().is_empty());
+        assert!(!current_passwd().unwrap().username.is_empty());
+        assert_eq!(interface_name(u32::MAX), Err(-ENXIO));
+        assert_eq!(process_title(), Err(-ENOBUFS));
+        assert!(os_getpriority(0).is_ok());
 
-            // `cap == 0` must return `-EINVAL` without modifying `*size`;
-            // `cap == 1` must return `-ENOBUFS` and write `len + 1`.
-            let mut small = [0u8; 4];
-            let mut z = 0usize;
-            assert_eq!(uv_cwd(small.as_mut_ptr(), &mut z), -EINVAL);
-            assert_eq!(z, 0);
-            let mut one = 1usize;
-            assert_eq!(uv_cwd(small.as_mut_ptr(), &mut one), -ENOBUFS);
-            assert!(one > 1);
-
-            let mut ru = UvRusage::default();
-            assert_eq!(uv_getrusage((&raw mut ru).cast()), 0);
-            assert!(ru.ru_maxrss > 0);
-            #[cfg(target_os = "macos")]
-            assert!(ru.ru_maxrss < (rss as u64 / 1024).saturating_mul(64));
-
-            let mut tru = UvRusage::default();
-            assert_eq!(uv_getrusage_thread((&raw mut tru).cast()), 0);
-            #[cfg(target_os = "macos")]
-            assert_eq!(tru.ru_maxrss, 0);
-        }
+        let used = rusage().unwrap();
+        assert!(used.ru_maxrss > 0);
+        #[cfg(target_os = "macos")]
+        assert!(used.ru_maxrss < (rss as u64 / 1024).saturating_mul(64));
+        let thread_used = thread_rusage().unwrap();
+        #[cfg(target_os = "macos")]
+        assert_eq!(thread_used.ru_maxrss, 0);
+        #[cfg(target_os = "linux")]
+        assert!(thread_used.ru_maxrss > 0);
     }
 
     #[test]
-    fn copy_str_enobufs_and_fill_rusage_safe_contracts() {
-        let mut empty = [];
-        let mut size = 7usize;
-        assert_eq!(copy_str_enobufs(b"abc", &mut empty, &mut size), -EINVAL);
-        assert_eq!(size, 7);
-
-        let mut small = [0u8; 3];
-        size = small.len();
-        assert_eq!(copy_str_enobufs(b"abc", &mut small, &mut size), -ENOBUFS);
-        assert_eq!(size, 4);
-
-        let mut exact = [0xffu8; 4];
-        size = exact.len();
-        assert_eq!(copy_str_enobufs(b"abc", &mut exact, &mut size), 0);
-        assert_eq!(size, 3);
-        assert_eq!(&exact, b"abc\0");
-
-        let mut ru = UvRusage::default();
-        assert_eq!(fill_rusage(0, &mut ru), 0);
-        assert!(ru.ru_maxrss > 0);
-
-        let mut tru = UvRusage::default();
-        assert_eq!(fill_rusage_thread(&mut tru), 0);
-        assert!(resident_set_memory().unwrap() > 0);
-        assert!(uptime().unwrap() > 0.0);
-        assert!(os_getpriority(0).is_ok());
+    fn a_field_ends_at_its_nul_or_at_its_end() {
+        assert_eq!(until_nul(b"ab\0c").as_c_str(), c"ab");
+        assert_eq!(until_nul(b"abc").as_c_str(), c"abc");
+        assert_eq!(until_nul(b"").as_c_str(), c"");
     }
 }

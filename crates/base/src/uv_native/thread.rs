@@ -1,6 +1,6 @@
-//! Pure-Rust `libuv` thread, mutex, and CPU affinity/mask primitives.
+//! Pure-Rust `libuv` thread and CPU affinity/mask primitives.
 //!
-//! Replaces stateless `libuv` symbols (`uv_mutex_*`, `uv_thread_*`, `uv_cpumask_size`)
+//! Replaces stateless `libuv` symbols (`uv_thread_*`, `uv_cpumask_size`)
 //! with POSIX `pthread` implementations matching libuv 1.53 semantics on macOS and Linux.
 
 #![allow(dead_code)]
@@ -11,7 +11,6 @@ use core::ptr;
 use crate::ffi::libc_ext;
 
 const EINVAL: i32 = 22;
-const ENOMEM: i32 = 12;
 const ERANGE: i32 = 34;
 
 #[cfg(target_os = "macos")]
@@ -53,51 +52,6 @@ fn neg_err(rc: c_int) -> i32 {
 
 // ---------------------------------------------------------------------------
 // Mutex (`uv_mutex_init`, `uv_mutex_destroy`, `uv_mutex_lock`, `uv_mutex_unlock`)
-// ---------------------------------------------------------------------------
-
-/// # Safety
-/// `mutex` must point to writable storage aligned and sized for `pthread_mutex_t`
-/// (64 bytes on macOS, 40 bytes on Linux).
-pub unsafe fn uv_mutex_init(mutex: *mut c_void) -> i32 {
-    if mutex.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies uninitialized storage sized for `pthread_mutex_t`.
-    neg_err(unsafe { libc_ext::pthread_mutex_init(mutex, ptr::null()) })
-}
-
-/// # Safety
-/// `mutex` must be initialized by `uv_mutex_init` and unlocked with no active waiters.
-pub unsafe fn uv_mutex_destroy(mutex: *mut c_void) {
-    if mutex.is_null() {
-        return;
-    }
-    // SAFETY: Caller owns the unlocked mutex.
-    let rc = unsafe { libc_ext::pthread_mutex_destroy(mutex) };
-    if rc != 0 {
-        std::process::abort();
-    }
-}
-
-/// # Safety
-/// `mutex` must be initialized by `uv_mutex_init`.
-pub unsafe fn uv_mutex_lock(mutex: *mut c_void) {
-    // SAFETY: Caller supplies an initialized mutex.
-    let rc = unsafe { libc_ext::pthread_mutex_lock(mutex) };
-    if rc != 0 {
-        std::process::abort();
-    }
-}
-
-/// # Safety
-/// `mutex` must be initialized and currently locked by the calling thread.
-pub unsafe fn uv_mutex_unlock(mutex: *mut c_void) {
-    // SAFETY: Caller holds the mutex.
-    let rc = unsafe { libc_ext::pthread_mutex_unlock(mutex) };
-    if rc != 0 {
-        std::process::abort();
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Thread lifecycle (`uv_thread_self/create_ex/join/detach`)
@@ -433,14 +387,9 @@ pub unsafe fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size: usize)
     0
 }
 
-/// # Safety
-/// `name` must be a valid NUL-terminated C string.
-pub unsafe fn uv_thread_setname(name: *const c_char) -> i32 {
-    if name.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller supplies a valid NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+/// Names the calling thread; the system cuts a name that is too long for it.
+pub fn uv_thread_setname(name: &core::ffi::CStr) -> i32 {
+    let bytes = name.to_bytes();
     #[cfg(target_os = "macos")]
     const MAX_NAME: usize = 63;
     #[cfg(not(target_os = "macos"))]
@@ -474,18 +423,6 @@ pub unsafe fn uv_thread_setname(name: *const c_char) -> i32 {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicI32, Ordering};
-
-    #[test]
-    fn mutex_lock_unlock_roundtrip() {
-        let mut storage = [0u64; 12];
-        // SAFETY: 96-byte 8-byte-aligned buffer satisfies `pthread_mutex_t` on macOS/Linux.
-        unsafe {
-            assert_eq!(uv_mutex_init(storage.as_mut_ptr().cast()), 0);
-            uv_mutex_lock(storage.as_mut_ptr().cast());
-            uv_mutex_unlock(storage.as_mut_ptr().cast());
-            uv_mutex_destroy(storage.as_mut_ptr().cast());
-        }
-    }
 
     #[test]
     fn priority_and_stack_size_mapping() {
@@ -538,7 +475,7 @@ mod tests {
             let mut prio = 0i32;
             // SAFETY: Stack buffers `buf`, `self_tid`, `prio`, and C literal are valid.
             unsafe {
-                let _ = uv_thread_setname(c"rvi-test-th".as_ptr());
+                let _ = uv_thread_setname(c"rvi-test-th");
                 assert_eq!(
                     uv_thread_getname(&raw mut self_tid, buf.as_mut_ptr(), buf.len()),
                     0

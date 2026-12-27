@@ -43,7 +43,7 @@ fn load_language_object(path: &[u8], name: &[u8], symbol: &[u8]) -> Result<TsLan
     // SAFETY: `path_cstr` and `symbol_cstr` are NUL-terminated; the loaded parser symbol
     // implements the Tree-sitter `extern "C" fn() -> *mut TSLanguage` ABI.
     unsafe {
-        let mut library = DynamicLibrary::open(&path_cstr).map_err(|error| {
+        let library = DynamicLibrary::open(&path_cstr).map_err(|error| {
             [
                 b"Failed to load parser for language '",
                 name,

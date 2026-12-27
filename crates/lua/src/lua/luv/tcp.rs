@@ -280,25 +280,17 @@ fn parse_socketpair_args(s: LuvStack) -> (i32, i32, [i32; 2]) {
 
 fn luv_socketpair(s: LuvStack) -> i32 {
     let (socktype, protocol, flags) = parse_socketpair_args(s);
-    let mut socks = [0i32; 2];
-    // SAFETY: `socks` is a writable 2-element `i32` array.
-    let ret = unsafe {
-        crate::runtime_rs::uv::native::helpers::uv_socketpair(
-            socktype,
-            protocol,
-            socks.as_mut_ptr(),
-            flags[0],
-            flags[1],
-        )
+    let socks = match crate::runtime_rs::uv::native::helpers::socketpair_owned(
+        socktype, protocol, flags[0], flags[1],
+    ) {
+        Ok(socks) => socks,
+        Err(status) => return s.push_error(status),
     };
-    if ret < 0 {
-        return s.push_error(ret);
-    }
     s.create_table(2, 0);
-    s.push_integer(socks[0] as isize);
-    s.raw_seti(-2, 1);
-    s.push_integer(socks[1] as isize);
-    s.raw_seti(-2, 2);
+    for (n, sock) in (1..).zip(socks) {
+        s.push_integer(std::os::fd::IntoRawFd::into_raw_fd(sock) as isize);
+        s.raw_seti(-2, n);
+    }
     1
 }
 

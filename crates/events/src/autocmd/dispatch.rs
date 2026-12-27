@@ -88,9 +88,6 @@ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 pub fn reovim_autocmd_has_event(event: i32) -> bool {
     has_event(event)
 }
-pub fn reovim_autocmd_has_cursorhold() -> bool {
-    cursorhold()
-}
 pub fn reovim_autocmd_trigger_cursorhold() -> bool {
     if !reovim_base::editor_globals::did_cursorhold()
         && cursorhold()

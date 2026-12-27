@@ -95,7 +95,7 @@ pub(crate) extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
         // SAFETY: `OnceLock` guarantees single-threaded one-time initialization; `kernel32.dll`
         // is already loaded in every Windows process, and each slot has pointer layout.
         unsafe {
-            let Ok(mut library) = DynamicLibrary::open(c"kernel32.dll") else {
+            let Ok(library) = DynamicLibrary::open(c"kernel32.dll") else {
                 return false;
             };
             for (name, dest) in [

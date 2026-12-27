@@ -219,9 +219,6 @@ pub(super) fn cleanup() {
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::retired::set_need_clean(false);
 }
-pub fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
-    cleanup();
-}
 pub fn reovim_autocmd_commands(event: i32, _h: *const core::ffi::c_void) -> *mut Commands {
     with_commands(event, |commands| &raw mut *commands)
 }

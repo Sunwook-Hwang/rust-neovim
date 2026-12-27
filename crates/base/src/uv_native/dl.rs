@@ -1,93 +1,53 @@
-//! Pure Rust dynamic library loader (`uv_dlopen`, `uv_dlclose`, `uv_dlsym`, `uv_dlerror`).
+//! Shared libraries (`uv_dlopen`, `uv_dlsym`, `uv_dlclose`), with the error texts of the system.
 
-use core::ffi::{c_char, c_int, c_void};
-use core::ptr;
-
-use crate::ffi::libc_ext;
+use crate::ffi::libc_ext::{dlclose, dlerror, dlopen, dlsym};
+use core::ffi::{CStr, c_int, c_void};
+use core::ptr::NonNull;
+use std::ffi::CString;
 
 const RTLD_LAZY: c_int = 1;
 
-#[repr(C)]
-struct UvLib {
-    handle: *mut c_void,
-    errmsg: *mut c_char,
-}
+/// A library that is open; dropping it closes it.
+pub struct DynamicLibrary(NonNull<c_void>);
 
-use crate::ffi::libc_ext::{dlclose, dlerror, dlopen, dlsym, strdup};
+impl DynamicLibrary {
+    /// # Safety
+    /// Opening a library runs its initializers in this process.
+    pub unsafe fn open(path: &CStr) -> Result<Self, CString> {
+        last_error();
+        // SAFETY: the path ends with a NUL, and the caller answers for the initializers.
+        let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY) };
+        NonNull::new(handle)
+            .map(Self)
+            .ok_or_else(|| last_error().unwrap_or_else(|| c"no error".to_owned()))
+    }
 
-fn set_dlerror(lib: &mut UvLib) -> i32 {
-    // SAFETY: `lib` is an exclusively borrowed `UvLib`; `dlerror` returns NULL or a NUL-terminated message.
-    unsafe {
-        if !lib.errmsg.is_null() {
-            libc_ext::free(lib.errmsg.cast());
-            lib.errmsg = ptr::null_mut();
-        }
-        let msg = dlerror();
-        if !msg.is_null() {
-            lib.errmsg = strdup(msg);
-            -1
-        } else {
-            0
-        }
+    /// The address of `name`. A symbol may have the address NULL: only the error text says that it is missing.
+    pub fn symbol(&self, name: &CStr) -> Result<*mut c_void, CString> {
+        last_error();
+        // SAFETY: the library is open while `self` lives, and the name ends with a NUL.
+        let address = unsafe { dlsym(self.0.as_ptr(), name.as_ptr()) };
+        last_error().map_or(Ok(address), Err)
+    }
+
+    /// Leaves the library open to the end of the process.
+    pub fn keep_loaded(self) {
+        core::mem::forget(self);
     }
 }
 
-/// # Safety
-/// `filename` must be NUL-terminated; `lib` must point to writable `[handle, errmsg]` storage.
-pub unsafe fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32 {
-    // SAFETY: Caller supplies a valid NUL-terminated path and `UvLib` storage.
-    unsafe {
-        let lib = &mut *lib.cast::<UvLib>();
-        let _ = dlerror();
-        lib.errmsg = ptr::null_mut();
-        lib.handle = dlopen(filename.cast(), RTLD_LAZY);
-        if !lib.handle.is_null() {
-            0
-        } else {
-            set_dlerror(lib)
-        }
+impl Drop for DynamicLibrary {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `dlopen` and is closed once.
+        let _ = unsafe { dlclose(self.0.as_ptr()) };
     }
 }
 
-/// # Safety
-/// `lib` must point to a `UvLib` previously initialized by `uv_dlopen`.
-pub unsafe fn uv_dlclose(lib: *mut c_void) {
-    // SAFETY: Caller transfers ownership of `UvLib` for teardown.
+/// Takes the error that waits; the system forgets it with this call.
+fn last_error() -> Option<CString> {
+    // SAFETY: the text is NULL or a C string, valid until the next call of this thread.
     unsafe {
-        let lib = lib.cast::<UvLib>();
-        if !(*lib).errmsg.is_null() {
-            libc_ext::free((*lib).errmsg.cast());
-            (*lib).errmsg = ptr::null_mut();
-        }
-        if !(*lib).handle.is_null() {
-            let _ = dlclose((*lib).handle);
-            (*lib).handle = ptr::null_mut();
-        }
-    }
-}
-
-/// # Safety
-/// `lib` must be opened by `uv_dlopen`; `name` must be NUL-terminated; `ptr_out` writable.
-pub unsafe fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr_out: *mut *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `lib`, `name`, and `ptr_out` are valid.
-    unsafe {
-        let lib = &mut *lib.cast::<UvLib>();
-        let _ = dlerror();
-        *ptr_out = dlsym(lib.handle, name.cast());
-        set_dlerror(lib)
-    }
-}
-
-/// # Safety
-/// `lib` must point to a valid `UvLib`.
-pub unsafe fn uv_dlerror(lib: *const c_void) -> *const u8 {
-    // SAFETY: Caller guarantees `lib` is valid.
-    unsafe {
-        let lib = &*lib.cast::<UvLib>();
-        if !lib.errmsg.is_null() {
-            lib.errmsg.cast()
-        } else {
-            c"no error".as_ptr().cast()
-        }
+        let text = dlerror();
+        (!text.is_null()).then(|| CStr::from_ptr(text).to_owned())
     }
 }

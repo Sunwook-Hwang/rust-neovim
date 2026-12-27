@@ -41,8 +41,6 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn setgid(gid: u32) -> c_int;
 
-    #[cfg(unix)]
-    pub fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     pub fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     #[cfg(unix)]
     pub fn access(path: *const c_char, amode: c_int) -> c_int;
@@ -82,7 +80,6 @@ unsafe extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     pub static stderr: *mut c_void;
     pub fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
-    pub fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
     #[cfg_attr(windows, link_name = "_stricmp")]
     pub fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     pub fn strchr(s: *const u8, c: i32) -> *mut u8;
@@ -94,11 +91,8 @@ unsafe extern "C" {
     pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     pub fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
     pub fn strnlen(s: *const c_char, limit: usize) -> usize;
-    pub fn strrchr(source: *const u8, byte: i32) -> *mut u8;
-    pub fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
     pub fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
     pub fn strtoimax(source: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
-    pub fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
     pub fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
     pub fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
@@ -107,8 +101,6 @@ unsafe extern "C" {
     pub fn toupper(c: i32) -> i32;
     pub safe fn towlower(c: u32) -> u32;
     pub safe fn towupper(c: u32) -> u32;
-    #[cfg(windows)]
-    pub fn wcslen(s: *const u16) -> usize;
     #[cfg(target_vendor = "apple")]
     pub fn _NSGetEnviron() -> *mut *mut *mut u8;
     #[cfg(target_os = "macos")]
@@ -122,15 +114,12 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub safe fn _errno() -> *mut i32;
     #[cfg(windows)]
-    pub fn _fseeki64(stream: *mut c_void, offset: i64, whence: i32) -> i32;
-    #[cfg(windows)]
     pub fn _putenv_s(name: *const u8, value: *const u8) -> i32;
     #[cfg(windows)]
     pub fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub fn ftell(f: *mut c_void) -> c_long;
     pub fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
-    pub fn getc(f: *mut c_void) -> i32;
     pub fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
     pub fn fflush(f: *mut c_void) -> i32;
     pub safe fn strerror(code: i32) -> *mut u8;
@@ -145,8 +134,6 @@ unsafe extern "C" {
     pub fn ptsname(fd: i32) -> *const u8;
     #[cfg(unix)]
     pub fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
-    #[cfg(unix)]
-    pub fn tcsetattr(fd: i32, action: i32, termios: *const c_void) -> i32;
     #[cfg(unix)]
     pub safe fn setsid() -> i32;
     pub fn getrlimit(resource: i32, limit: *mut Limit) -> i32;
@@ -343,7 +330,6 @@ unsafe extern "C" {
     pub fn mi_option_set(option: i32, value: core::ffi::c_long);
     pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);
     pub safe fn mi_option_get(option: i32) -> core::ffi::c_long;
-    pub fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
     pub fn putc(character: i32, file: *mut c_void) -> i32;
     #[cfg(not(windows))]
     pub safe fn killpg(pid: i32, signal: i32) -> i32;
@@ -364,8 +350,6 @@ unsafe extern "C" {
         new: *mut c_void,
         new_len: usize,
     ) -> i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub fn fscanf(file: *mut c_void, format: *const u8, ...) -> i32;
     #[cfg(not(windows))]
     pub fn sigemptyset(set: *mut c_void) -> i32;
     #[cfg(not(windows))]
@@ -389,14 +373,6 @@ unsafe extern "C" {
     pub fn pthread_attr_destroy(attr: *mut c_void) -> c_int;
     #[cfg(unix)]
     pub fn pthread_attr_setstacksize(attr: *mut c_void, stacksize: usize) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_mutex_init(mutex: *mut c_void, attr: *const c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_mutex_destroy(mutex: *mut c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
     #[cfg(unix)]
     pub fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut c_void) -> c_int;
     #[cfg(unix)]
@@ -451,8 +427,6 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub fn strptime(input: *const u8, fmt: *const u8, out: *mut c_void) -> *mut u8;
     #[cfg(windows)]
-    pub fn _time64(t: *mut i64) -> i64;
-    #[cfg(windows)]
     pub fn _localtime64(clock: *const i64) -> *mut c_void;
     pub fn vsnprintf(
         out: *mut u8,
@@ -461,28 +435,6 @@ unsafe extern "C" {
         args: core::ffi::VaList<'_>,
     ) -> i32;
     pub fn isdigit(c: i32) -> i32;
-    pub fn ungetc(c: i32, fd: *mut c_void) -> i32;
-    #[cfg(unix)]
-    pub fn ftello(stream: *mut c_void) -> i64;
-    #[cfg(windows)]
-    pub fn _ftelli64(stream: *mut c_void) -> i64;
-    #[cfg(target_os = "macos")]
-    pub safe fn kqueue() -> c_int;
-    #[cfg(target_os = "macos")]
-    pub fn kevent(
-        kq: c_int,
-        changelist: *const c_void,
-        nchanges: c_int,
-        eventlist: *mut c_void,
-        nevents: c_int,
-        timeout: *const c_void,
-    ) -> c_int;
-    #[cfg(target_os = "linux")]
-    pub safe fn epoll_create1(flags: c_int) -> c_int;
-    #[cfg(target_os = "linux")]
-    pub fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut c_void) -> c_int;
-    #[cfg(target_os = "linux")]
-    pub fn epoll_wait(epfd: c_int, events: *mut c_void, maxevents: c_int, timeout: c_int) -> c_int;
     // Consolidated libuv native stateless OS / IP / dl bindings.
     #[cfg(unix)]
     pub fn if_nametoindex(ifname: *const c_char) -> u32;
@@ -538,8 +490,6 @@ unsafe extern "C" {
     pub safe fn sysconf(name: c_int) -> c_long;
     #[cfg(target_os = "macos")]
     pub safe fn clock_gettime_nsec_np(clk_id: c_int) -> u64;
-    #[cfg(target_os = "macos")]
-    pub fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> c_int;
     #[cfg(target_os = "macos")]
     pub safe fn mach_host_self() -> c_uint;
     #[cfg(target_os = "macos")]

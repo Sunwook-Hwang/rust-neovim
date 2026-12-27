@@ -44,11 +44,6 @@ unsafe fn with_request<T>(call: impl FnOnce(*mut c_void) -> T) -> T {
     result
 }
 
-pub fn error_message(error: i32) -> &'static CStr {
-    // SAFETY: libuv answers with a NUL-terminated text that is never freed.
-    unsafe { CStr::from_ptr(ffi::uv_strerror(error).cast()) }
-}
-
 pub fn translate_sys_error(error: i32) -> i32 {
     ffi::uv_translate_sys_error(error)
 }

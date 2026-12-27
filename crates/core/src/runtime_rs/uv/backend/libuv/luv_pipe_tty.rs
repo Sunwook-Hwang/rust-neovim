@@ -8,12 +8,8 @@ pub const READABLE: i32 = 1;
 pub const WRITABLE: i32 = 2;
 
 pub fn pipe_fds(read_flags: i32, write_flags: i32) -> Result<[i32; 2], i32> {
-    let mut fds = [-1; 2];
-    // SAFETY: fds is writable for two uv_file values; ownership transfers on success.
-    let status = unsafe {
-        crate::runtime_rs::uv::native::helpers::uv_pipe(fds.as_mut_ptr(), read_flags, write_flags)
-    };
-    if status < 0 { Err(status) } else { Ok(fds) }
+    crate::runtime_rs::uv::native::helpers::pipe_owned(read_flags, write_flags)
+        .map(|ends| ends.map(std::os::fd::IntoRawFd::into_raw_fd))
 }
 
 pub fn tty_reset_mode() -> i32 {

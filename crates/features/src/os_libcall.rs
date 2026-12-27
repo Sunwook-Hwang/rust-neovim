@@ -28,13 +28,13 @@ pub(crate) fn entry_os_libcall(
             return false;
         }
         // SAFETY: The libcall ABI allows callers to load the specified local library.
-        let mut library = match DynamicLibrary::open(CStr::from_ptr(libname.cast())) {
+        let library = match DynamicLibrary::open(CStr::from_ptr(libname.cast())) {
             Ok(library) => library,
             Err(error) => return report_error(&error),
         };
         let address = match library.symbol(CStr::from_ptr(funcname.cast())) {
             Ok(address) => address,
-            Err(error) => return report_error(error),
+            Err(error) => return report_error(&error),
         };
         // The caller specifies the argument and return types; the function must
         // implement the matching native C ABI. Copy returned strings before closing.

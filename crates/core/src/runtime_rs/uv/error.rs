@@ -40,7 +40,7 @@ impl UvError {
 
     /// What libuv says about this error.
     pub fn text(self) -> &'static CStr {
-        libuv::error_message(self.0)
+        native::error::strerror(self.0)
     }
 
     pub fn message(self) -> Cow<'static, str> {
@@ -52,7 +52,7 @@ impl UvError {
     }
 
     pub fn name_ptr(self) -> *const u8 {
-        libuv::os::error_name(self.0)
+        native::error::err_name(self.0).as_ptr().cast()
     }
 
     pub fn from_sys_error(error: i32) -> Self {

@@ -1,8 +1,7 @@
 //! Operating-system services shared by editor and script callers.
 
 pub use super::backend::libuv::os::{
-    DynamicLibrary, ThreadId, chdir, current_dir, exepath_into, getenv_into, homedir_into,
-    hrtime_ns, kill, mutex_destroy, mutex_init, mutex_lock, mutex_unlock, now_ms, random_into,
+    DynamicLibrary, ThreadId, chdir, current_dir, exepath, hrtime_ns, kill, now_ms, random_into,
     realtime_ns, setenv, sleep_ms, total_memory, unsetenv, uptime_seconds, wall_clock_millis,
 };
 

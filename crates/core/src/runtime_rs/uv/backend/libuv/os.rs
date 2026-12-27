@@ -20,27 +20,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(unix)]
+/// `ERANGE` of errno(3).
+const ERANGE: i32 = 34;
+
 const LUV_PATH_CAPACITY: usize = 2048;
 
-#[cfg(unix)]
 fn check_luv_path_len(bytes: Vec<u8>) -> UvResult<Vec<u8>> {
     if bytes.len() >= LUV_PATH_CAPACITY {
         return Err(UvError::NO_BUFFER_SPACE);
     }
     Ok(bytes)
-}
-
-fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
-    // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
-    let mut buffer = core::mem::MaybeUninit::<[u8; 2048]>::uninit();
-    let mut size = 2048;
-    let ptr = buffer.as_mut_ptr().cast::<u8>();
-    // SAFETY: The libuv path queries write at most the input capacity bytes and, on success,
-    // set size to the byte length they wrote (without the terminator), so `ptr[..size]` is
-    // initialized. No zero fill: it showed up as most of `uv.cwd()` under QEMU emulation.
-    UvError::from_status(unsafe { query(ptr, &mut size) })?;
-    Ok(unsafe { core::slice::from_raw_parts(ptr, size) }.to_vec())
 }
 
 pub fn hrtime_ns() -> u64 {
@@ -84,29 +73,17 @@ pub fn sleep_ms(ms: u32) {
 }
 
 pub fn uptime_seconds() -> UvResult<f64> {
-    let mut uptime = 0.0;
-    // SAFETY: libuv writes the uptime into the provided f64.
-    UvError::from_status(unsafe { ffi::uv_uptime(&mut uptime) })?;
-    Ok(uptime)
+    ffi::uptime().map_err(UvError)
 }
 
 pub fn total_memory() -> u64 {
     ffi::uv_get_total_memory()
 }
 
-pub use ffi::{uv_exepath as exepath_into, uv_os_setenv as setenv, uv_os_unsetenv as unsetenv};
+pub use ffi::{uv_os_setenv as setenv, uv_os_unsetenv as unsetenv};
 
 pub fn chdir(path: &CStr) -> UvResult<()> {
-    #[cfg(unix)]
-    {
-        std::env::set_current_dir(super::cstr_to_path(path)?).map_err(super::io_to_uv_error)
-    }
-    #[cfg(not(unix))]
-    {
-        // `uv_chdir` also keeps the directory of the drive in the environment.
-        // SAFETY: A CStr supplies a readable NUL-terminated path.
-        UvError::from_status(unsafe { ffi::uv_chdir(path.as_ptr().cast()) }).map(|_| ())
-    }
+    std::env::set_current_dir(super::cstr_to_path(path)?).map_err(super::io_to_uv_error)
 }
 
 /// The current directory, written to `buf`.
@@ -114,13 +91,7 @@ pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
     if buf.is_empty() {
         return Err(UvError::INVALID);
     }
-    #[cfg(unix)]
-    let path = std::env::current_dir()
-        .map_err(super::io_to_uv_error)?
-        .into_os_string()
-        .into_encoded_bytes();
-    #[cfg(not(unix))]
-    let path = cwd()?;
+    let path = working_dir()?;
     if path.len() >= buf.len() {
         return Err(UvError::NO_BUFFER_SPACE);
     }
@@ -129,52 +100,63 @@ pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
     CStr::from_bytes_with_nul(&buf[..=path.len()]).map_err(|_| UvError::INVALID)
 }
 
-/// # Safety
-/// buf must be writable for the capacity passed in size, per the editor ABI.
-pub use ffi::uv_os_homedir as homedir_into;
-
 pub fn cwd() -> UvResult<Vec<u8>> {
-    luv_path(ffi::uv_cwd)
+    // libuv asks again with a buffer of PATH_MAX and says ERANGE for what does not fit there either.
+    const PATH_MAX: usize = if cfg!(target_os = "linux") {
+        4096
+    } else {
+        1024
+    };
+    let path = working_dir()?;
+    if path.len() >= LUV_PATH_CAPACITY && path.len() > PATH_MAX {
+        return Err(UvError(-ERANGE));
+    }
+    check_luv_path_len(path)
+}
+
+/// The file that this process runs, without links.
+pub fn exepath() -> UvResult<Vec<u8>> {
+    let path = std::env::current_exe().map_err(super::io_to_uv_error)?;
+    // Linux gives the target of /proc/self/exe, which has no links left.
+    let path = if cfg!(target_os = "macos") {
+        path.canonicalize().unwrap_or(path)
+    } else {
+        path
+    };
+    Ok(path.into_os_string().into_encoded_bytes())
+}
+
+fn working_dir() -> UvResult<Vec<u8>> {
+    Ok(std::env::current_dir()
+        .map_err(super::io_to_uv_error)?
+        .into_os_string()
+        .into_encoded_bytes())
 }
 
 pub fn homedir() -> UvResult<Vec<u8>> {
-    #[cfg(unix)]
-    {
-        let bytes = if let Some(home) = std::env::var_os("HOME") {
-            home.into_encoded_bytes()
-        } else {
-            get_passwd()?
-                .homedir
-                .ok_or(UvError::NOT_FOUND)?
-                .into_bytes()
-        };
-        check_luv_path_len(bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        luv_path(ffi::uv_os_homedir)
-    }
+    let bytes = if let Some(home) = std::env::var_os("HOME") {
+        home.into_encoded_bytes()
+    } else {
+        get_passwd()?
+            .homedir
+            .ok_or(UvError::NOT_FOUND)?
+            .into_bytes()
+    };
+    check_luv_path_len(bytes)
 }
 
 pub fn tmpdir() -> UvResult<Vec<u8>> {
-    #[cfg(unix)]
-    {
-        let mut bytes = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
-            .into_iter()
-            .find_map(std::env::var_os)
-            .map_or_else(|| b"/tmp".to_vec(), |v| v.into_encoded_bytes());
-        if bytes.len() >= LUV_PATH_CAPACITY {
-            return Err(UvError::NO_BUFFER_SPACE);
-        }
-        if bytes.len() > 1 && bytes.last() == Some(&b'/') {
-            bytes.pop();
-        }
-        Ok(bytes)
+    let mut bytes = ["TMPDIR", "TMP", "TEMP", "TEMPDIR"]
+        .into_iter()
+        .find_map(std::env::var_os)
+        .map_or_else(|| b"/tmp".to_vec(), |v| v.into_encoded_bytes());
+    if bytes.len() >= LUV_PATH_CAPACITY {
+        return Err(UvError::NO_BUFFER_SPACE);
     }
-    #[cfg(not(unix))]
-    {
-        luv_path(ffi::uv_os_tmpdir)
+    if bytes.len() > 1 && bytes.last() == Some(&b'/') {
+        bytes.pop();
     }
+    Ok(bytes)
 }
 
 pub struct Uname {
@@ -185,12 +167,7 @@ pub struct Uname {
 }
 
 pub fn uname() -> UvResult<Uname> {
-    // uv_utsname_t contains four consecutive char[256] fields in this order.
-    let mut fields = [[0u8; 256]; 4];
-    // SAFETY: fields matches uv_utsname_t size and byte alignment.
-    UvError::from_status(unsafe { ffi::uv_os_uname(fields.as_mut_ptr().cast()) })?;
-    let [sysname, release, version, machine] =
-        fields.map(|field| CStr::from_bytes_until_nul(&field).unwrap_or(c"").to_owned());
+    let [sysname, release, version, machine] = ffi::uname().map_err(UvError)?;
     Ok(Uname {
         sysname,
         release,
@@ -262,22 +239,12 @@ pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
         .collect())
 }
 
-/// # Safety
-/// name must be a C string and buf must be writable for the capacity passed in size.
-pub use ffi::uv_os_getenv as getenv_into;
-
 pub fn kill(pid: i32, signal: i32) -> UvResult<()> {
     UvError::from_status(crate::runtime_rs::uv::native::helpers::uv_kill(pid, signal)).map(|_| ())
 }
 
-/// # Safety
-/// bytes must be valid for size bytes of writes.
-pub unsafe fn random_into(bytes: *mut u8, size: usize) -> UvResult<()> {
-    // SAFETY: The caller supplies output storage for synchronous random fill.
-    UvError::from_status(unsafe {
-        crate::runtime_rs::uv::native::helpers::uv_random_sync(bytes.cast(), size, 0)
-    })
-    .map(|_| ())
+pub fn random_into(bytes: &mut [u8]) -> UvResult<()> {
+    UvError::from_status(crate::runtime_rs::uv::native::helpers::random_fill(bytes)).map(|_| ())
 }
 
 #[repr(transparent)]
@@ -296,88 +263,16 @@ impl ThreadId {
     }
 }
 
-pub use crate::runtime_rs::uv::native::thread::{
-    uv_mutex_destroy as mutex_destroy, uv_mutex_init as mutex_init, uv_mutex_lock as mutex_lock,
-    uv_mutex_unlock as mutex_unlock,
-};
-
-pub fn error_name(status: i32) -> *const u8 {
-    ffi::uv_err_name(status)
-}
-
-// uv_lib_t is a native handle and error pointer on Unix and Windows.
-pub struct DynamicLibrary([*mut c_void; 2]);
-
-impl DynamicLibrary {
-    /// # Safety
-    /// The caller must trust code that may execute while the library loads or unloads.
-    pub unsafe fn open(path: &CStr) -> Result<Self, CString> {
-        let mut library = Self([ptr::null_mut(); 2]);
-        // SAFETY: path is NUL-terminated and library provides the uv_lib_t storage.
-        if unsafe { ffi::uv_dlopen(path.as_ptr().cast(), library.0.as_mut_ptr().cast()) } != 0 {
-            return Err(library.error().to_owned());
-        }
-        Ok(library)
-    }
-
-    pub fn symbol(&mut self, name: &CStr) -> Result<*mut c_void, &CStr> {
-        let mut address = ptr::null_mut();
-        // SAFETY: self owns an open library, and name and address storage outlive the call.
-        if unsafe {
-            ffi::uv_dlsym(
-                self.0.as_mut_ptr().cast(),
-                name.as_ptr().cast(),
-                &mut address,
-            )
-        } == 0
-        {
-            Ok(address)
-        } else {
-            Err(self.error())
-        }
-    }
-
-    fn error(&self) -> &CStr {
-        // SAFETY: The error string, when available, is NUL-terminated and owned by self.
-        unsafe {
-            let error = ffi::uv_dlerror(self.0.as_ptr().cast()).cast::<c_char>();
-            if error.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(error)
-            }
-        }
-    }
-
-    /// Retain the module for symbols used by the editor after the wrapper goes out of scope.
-    pub fn keep_loaded(self) {
-        core::mem::forget(self);
-    }
-}
-
-impl Drop for DynamicLibrary {
-    fn drop(&mut self) {
-        // SAFETY: libuv accepts both a successfully opened library and failed-open storage.
-        unsafe { ffi::uv_dlclose(self.0.as_mut_ptr().cast()) }
-    }
-}
+pub use ffi::DynamicLibrary;
 
 pub fn random(size: usize) -> UvResult<Vec<u8>> {
     let mut bytes = vec![0; size];
-    // SAFETY: bytes owns size writable bytes.
-    unsafe { random_into(bytes.as_mut_ptr(), size) }?;
+    random_into(&mut bytes)?;
     Ok(bytes)
 }
 
 pub fn gethostname() -> UvResult<CString> {
-    // Darwin allows 256 hostname bytes plus the terminating NUL.
-    let mut buffer = [0u8; 257];
-    let mut size = buffer.len();
-    // SAFETY: The buffer is writable for the supplied capacity.
-    UvError::from_status(unsafe { ffi::uv_os_gethostname(buffer.as_mut_ptr(), &mut size) })?;
-    CStr::from_bytes_until_nul(&buffer)
-        .map(CStr::to_owned)
-        .map_err(|_| UvError::INVALID)
+    ffi::hostname().map_err(UvError)
 }
 
 pub fn getpid() -> i32 {
@@ -394,45 +289,10 @@ pub fn getgid() -> u32 {
     crate::ffi::libc_ext::getgid()
 }
 
-#[repr(C)]
-struct NativePasswd {
-    username: *const core::ffi::c_char,
-    uid: core::ffi::c_ulong,
-    gid: core::ffi::c_ulong,
-    shell: *const core::ffi::c_char,
-    homedir: *const core::ffi::c_char,
-}
-
-pub struct PasswdInfo {
-    pub username: CString,
-    pub uid: Option<u64>,
-    pub gid: Option<u64>,
-    pub shell: Option<CString>,
-    pub homedir: Option<CString>,
-}
+pub use ffi::PasswdRecord as PasswdInfo;
 
 pub fn get_passwd() -> UvResult<PasswdInfo> {
-    let mut passwd = MaybeUninit::<NativePasswd>::zeroed();
-    // SAFETY: NativePasswd matches uv_passwd_t. On success the four native fields belong to
-    // this call and remain valid until uv_os_free_passwd.
-    unsafe {
-        UvError::from_status(ffi::uv_os_get_passwd(passwd.as_mut_ptr().cast()))?;
-        let mut passwd = passwd.assume_init();
-        let info = PasswdInfo {
-            username: CStr::from_ptr(passwd.username).to_owned(),
-            uid: passwd_id(passwd.uid),
-            gid: passwd_id(passwd.gid),
-            shell: (!passwd.shell.is_null()).then(|| CStr::from_ptr(passwd.shell).to_owned()),
-            homedir: (!passwd.homedir.is_null()).then(|| CStr::from_ptr(passwd.homedir).to_owned()),
-        };
-        ffi::uv_os_free_passwd((&raw mut passwd).cast());
-        Ok(info)
-    }
-}
-
-#[allow(clippy::unnecessary_cast)]
-fn passwd_id(id: core::ffi::c_ulong) -> Option<u64> {
-    (id != core::ffi::c_ulong::MAX).then_some(id as u64)
+    ffi::current_passwd().map_err(UvError)
 }
 
 #[repr(C)]

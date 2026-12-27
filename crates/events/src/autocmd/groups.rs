@@ -335,10 +335,6 @@ pub(crate) fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
     }
 }
 
-pub fn reovim_autocmd_deleted_group(_h: *const c_void) -> *mut u8 {
-    deleted()
-}
-
 pub(super) fn reovim_autocmd_group_add(text: *const u8, _h: *const c_void) -> i32 {
     add_bytes(opt_cstr(text).map_or(&[][..], CStr::to_bytes))
 }

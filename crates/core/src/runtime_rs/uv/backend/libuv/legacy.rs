@@ -42,8 +42,8 @@ pub use ffi::{
 pub use ffi::{uv_thread_create as create_thread, uv_thread_detach as detach_thread};
 
 pub use crate::runtime_rs::uv::native::helpers::{
-    uv_disable_stdio_inheritance as disable_stdio_inheritance, uv_guess_handle as guess_handle,
-    uv_pipe as make_pipe,
+    pipe_owned, uv_disable_stdio_inheritance as disable_stdio_inheritance,
+    uv_guess_handle as guess_handle,
 };
 
 use ffi::{
@@ -57,10 +57,6 @@ fn loop_size() -> usize {
 
 fn handle_size(kind: i32) -> usize {
     ffi::uv_handle_size(kind)
-}
-
-fn request_size(kind: i32) -> usize {
-    ffi::uv_req_size(kind)
 }
 
 pub fn reset_tty_mode() -> i32 {
@@ -104,12 +100,6 @@ pub unsafe fn connect_stream(request: *mut c_void) -> *mut c_void {
 
 fn scratch_words(bytes: usize) -> usize {
     bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
-}
-
-pub fn with_connect_request<T>(run: impl FnOnce(*mut c_void) -> T) -> T {
-    const CONNECT_REQUEST: i32 = 2;
-    let mut request = vec![0u128; scratch_words(request_size(CONNECT_REQUEST))];
-    run(request.as_mut_ptr().cast())
 }
 
 pub unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {

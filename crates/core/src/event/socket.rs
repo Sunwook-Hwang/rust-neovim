@@ -667,27 +667,6 @@ pub use entry_socket_watcher_accept as reovim_event_socket_socket_watcher_accept
 
 export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close_live, (cb: Option<Close>));
 
-/// # Safety
-/// Native layout/scratch and callback payloads remain live until completion and close.
-pub unsafe extern "C" fn reovim_event_socket_alive(
-    loop_: *mut c_void,
-    addr: *const u8,
-    s: *mut c_void,
-    req: *mut c_void,
-) -> bool {
-    if addr.is_null() || s.is_null() {
-        return false;
-    }
-    // SAFETY: Caller passes valid `Loop`, NUL-terminated `addr`, `READ_SIZE` scratch `s`, and `req`.
-    let (addr, Some(st)) = (unsafe {
-        ptr::write_bytes(s.cast::<u8>(), 0, socket_host::READ_SIZE);
-        (CStr::from_ptr(addr.cast()), stream::LiveStream::from_raw(s))
-    }) else {
-        return false;
-    };
-    alive_live(loop_, addr, st, req)
-}
-
 export!(shim reovim_event_socket_connection_cb, handle_socket_connection, (handle: *mut c_void, status: i32) -> ());
 
 /// # Safety

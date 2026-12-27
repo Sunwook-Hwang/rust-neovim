@@ -259,24 +259,16 @@ pub(super) fn luv_os_setenv(s: LuvStack) -> i32 {
     1
 }
 
-pub(super) fn cstr_status<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> c_int {
-    let name = s.check_cstr_ptr(1);
-    // SAFETY: Lua ends the string with a NUL and keeps it on the stack during the call.
-    unsafe { op(name.cast()) }
-}
-
-fn run_cstr_status_op<P>(s: LuvStack, op: unsafe fn(*const P) -> c_int) -> i32 {
-    let status = cstr_status(s, op);
+/// `uv.os_unsetenv(name) -> true | (nil, err, name)`
+pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
+    let name = s.check_cstr(1);
+    // SAFETY: the name is a C string, which Lua keeps on the stack during the call.
+    let status = unsafe { os::unsetenv(name.as_ptr().cast()) };
     if status < 0 {
         return s.push_uv_error(status, None);
     }
     s.push_bool(true);
     1
-}
-
-/// `uv.os_unsetenv(name) -> true | (nil, err, name)`
-pub(super) fn luv_os_unsetenv(s: LuvStack) -> i32 {
-    run_cstr_status_op(s, crate::ffi::libuv::uv_os_unsetenv)
 }
 
 /// `uv.os_uname() -> table | (nil, err, name)`
@@ -300,12 +292,8 @@ pub(super) fn luv_os_get_passwd(s: LuvStack) -> i32 {
         Ok(info) => {
             s.create_table(0, 5);
             s.set_str_field(c"username", info.username.as_bytes());
-            if let Some(uid) = info.uid {
-                s.set_int_field(c"uid", uid as isize);
-            }
-            if let Some(gid) = info.gid {
-                s.set_int_field(c"gid", gid as isize);
-            }
+            s.set_int_field(c"uid", info.uid as isize);
+            s.set_int_field(c"gid", info.gid as isize);
             if let Some(shell) = info.shell {
                 s.set_str_field(c"shell", shell.as_bytes());
             }
@@ -403,12 +391,9 @@ pub(super) fn luv_version_string(s: LuvStack) -> i32 {
 
 /// `uv.loadavg() -> n1, n5, n15`
 pub(super) fn luv_loadavg(s: LuvStack) -> i32 {
-    let mut avg = [0.0f64; 3];
-    // SAFETY: `avg` has 3 writable `f64` elements as required by `uv_loadavg`.
-    unsafe { crate::ffi::libuv::uv_loadavg(avg.as_mut_ptr()) };
-    s.push_number(avg[0]);
-    s.push_number(avg[1]);
-    s.push_number(avg[2]);
+    for load in crate::ffi::libuv::load_average() {
+        s.push_number(load);
+    }
     3
 }
 
@@ -432,14 +417,13 @@ pub(super) fn luv_get_available_memory(s: LuvStack) -> i32 {
 
 /// `uv.resident_set_memory() -> number | (nil, err, name)`
 pub(super) fn luv_resident_set_memory(s: LuvStack) -> i32 {
-    let mut rss = 0usize;
-    // SAFETY: `rss` is a valid writable `usize`.
-    let status = unsafe { crate::ffi::libuv::uv_resident_set_memory(&mut rss) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
+    match crate::ffi::libuv::resident_set_memory() {
+        Ok(rss) => {
+            s.push_number(rss as f64);
+            1
+        }
+        Err(status) => s.push_uv_error(status, None),
     }
-    s.push_number(rss as f64);
-    1
 }
 
 /// `uv.os_getppid() -> integer`
@@ -484,34 +468,29 @@ pub(super) fn luv_guess_handle(s: LuvStack) -> i32 {
 
 /// `uv.get_process_title() -> string | (nil, err, name)`
 pub(super) fn luv_get_process_title(s: LuvStack) -> i32 {
-    let mut buf = [0u8; 512];
-    // SAFETY: `buf` is writable for `buf.len()` bytes; on success `uv_get_process_title` NUL-terminates.
-    let status =
-        unsafe { crate::ffi::libuv::uv_get_process_title(buf.as_mut_ptr().cast(), buf.len()) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
-    }
-    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    s.push_bytes(&buf[..len]);
-    1
+    push_name(s, crate::ffi::libuv::process_title())
 }
 
 /// `uv.set_process_title(title) -> true | (nil, err, name)`
 pub(super) fn luv_set_process_title(s: LuvStack) -> i32 {
-    run_cstr_status_op(s, crate::ffi::libuv::uv_set_process_title)
+    let status = crate::ffi::libuv::set_process_title(s.check_cstr(1));
+    if status < 0 {
+        return s.push_uv_error(status, None);
+    }
+    s.push_bool(true);
+    1
 }
 
 /// `uv.os_getpriority(pid) -> integer | (nil, err, name)`
 pub(super) fn luv_os_getpriority(s: LuvStack) -> i32 {
     let pid = s.check_integer(1) as i32;
-    let mut prio = 0i32;
-    // SAFETY: `prio` is a valid writable `i32`.
-    let status = unsafe { crate::ffi::libuv::uv_os_getpriority(pid, &mut prio) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
+    match crate::ffi::libuv::os_getpriority(pid) {
+        Ok(priority) => {
+            s.push_integer(priority as isize);
+            1
+        }
+        Err(status) => s.push_uv_error(status, None),
     }
-    s.push_integer(prio as isize);
-    1
 }
 
 /// `uv.os_setpriority(pid, priority) -> true | (nil, err, name)`
@@ -546,30 +525,26 @@ pub(super) fn luv_os_environ(s: LuvStack) -> i32 {
     1
 }
 
-fn if_index_query(
-    s: LuvStack,
-    op: unsafe fn(u32, *mut core::ffi::c_char, *mut usize) -> i32,
-) -> i32 {
-    let idx = s.check_integer(1) as u32;
-    let mut buf = [0u8; 64];
-    let mut size = buf.len();
-    // SAFETY: `buf` is writable for `size` bytes; on success libuv writes `size` bytes.
-    let status = unsafe { op(idx, buf.as_mut_ptr().cast(), &mut size) };
-    if status < 0 {
-        return s.push_uv_error(status, None);
+fn push_name(s: LuvStack, name: Result<CString, i32>) -> i32 {
+    match name {
+        Ok(name) => {
+            s.push_bytes(name.as_bytes());
+            1
+        }
+        Err(status) => s.push_uv_error(status, None),
     }
-    s.push_bytes(&buf[..size.min(buf.len())]);
-    1
 }
 
 /// `uv.if_indextoname(ifindex) -> string | (nil, err, name)`
 pub(super) fn luv_if_indextoname(s: LuvStack) -> i32 {
-    if_index_query(s, crate::ffi::libuv::uv_if_indextoname)
+    let index = s.check_integer(1) as u32;
+    push_name(s, crate::ffi::libuv::interface_name(index))
 }
 
 /// `uv.if_indextoiid(ifindex) -> string | (nil, err, name)`
 pub(super) fn luv_if_indextoiid(s: LuvStack) -> i32 {
-    if_index_query(s, crate::ffi::libuv::uv_if_indextoiid)
+    // libuv gives the name of the interface for its identifier on Unix.
+    luv_if_indextoname(s)
 }
 
 #[cfg(unix)]
@@ -589,35 +564,7 @@ pub(super) fn luv_setgid(s: LuvStack) -> i32 {
     set_posix_id(s, gid, libc::setgid, "Error setting GID")
 }
 
-#[derive(Default)]
-#[repr(C)]
-struct UvTimeval {
-    tv_sec: libc::c_long,
-    tv_usec: libc::c_long,
-}
-
-#[derive(Default)]
-#[repr(C)]
-struct UvRusage {
-    ru_utime: UvTimeval,
-    ru_stime: UvTimeval,
-    ru_maxrss: u64,
-    ru_ixrss: u64,
-    ru_idrss: u64,
-    ru_isrss: u64,
-    ru_minflt: u64,
-    ru_majflt: u64,
-    ru_nswap: u64,
-    ru_inblock: u64,
-    ru_oublock: u64,
-    ru_msgsnd: u64,
-    ru_msgrcv: u64,
-    ru_nsignals: u64,
-    ru_nvcsw: u64,
-    ru_nivcsw: u64,
-}
-
-fn push_rusage_table(s: LuvStack, r: &UvRusage) {
+fn push_rusage_table(s: LuvStack, r: &crate::ffi::libuv::UvRusage) {
     s.create_table(0, 16);
     for (name, tv) in [(c"utime", &r.ru_utime), (c"stime", &r.ru_stime)] {
         s.create_table(0, 2);
@@ -645,25 +592,24 @@ fn push_rusage_table(s: LuvStack, r: &UvRusage) {
     }
 }
 
-fn rusage_query(s: LuvStack, op: unsafe fn(*mut core::ffi::c_void) -> i32) -> i32 {
-    let mut rusage = UvRusage::default();
-    // SAFETY: `UvRusage` matches libuv's `uv_rusage_t` ABI and is initialized to zeroes.
-    let ret = unsafe { op((&raw mut rusage).cast()) };
-    if ret < 0 {
-        return s.push_uv_error(ret, None);
+fn push_rusage(s: LuvStack, used: Result<crate::ffi::libuv::UvRusage, i32>) -> i32 {
+    match used {
+        Ok(used) => {
+            push_rusage_table(s, &used);
+            1
+        }
+        Err(status) => s.push_uv_error(status, None),
     }
-    push_rusage_table(s, &rusage);
-    1
 }
 
 /// `uv.getrusage() -> table | (nil, err, name)`
 pub(super) fn luv_getrusage(s: LuvStack) -> i32 {
-    rusage_query(s, crate::ffi::libuv::uv_getrusage)
+    push_rusage(s, crate::ffi::libuv::rusage())
 }
 
 /// `uv.getrusage_thread() -> table | (nil, err, name)`
 pub(super) fn luv_getrusage_thread(s: LuvStack) -> i32 {
-    rusage_query(s, crate::ffi::libuv::uv_getrusage_thread)
+    push_rusage(s, crate::ffi::libuv::thread_rusage())
 }
 
 /// `uv.gettimeofday() -> sec, usec | (nil, err, name)`

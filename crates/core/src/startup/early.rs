@@ -10,7 +10,6 @@ use crate::{
         identity::os_hint_priority,
         locale::{init_locale, set_lang_var},
     },
-    filesystem::operations::os_exepath,
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
     paths::{path_tail, retired::entry_path_guess_exepath},
@@ -68,13 +67,17 @@ pub(super) fn resolve_exepath(
         let capacity = exepath.len();
         let key = c"REOVIM_PORTABLE_LAUNCHER";
         let launcher = os_getenv(key.as_ptr().cast());
-        let mut len = capacity;
         if !launcher.is_null() && *launcher != 0 {
             xstrlcpy(path.cast(), launcher, capacity);
             if unset_launcher {
                 os_unsetenv(key.as_ptr().cast());
             }
-        } else if os_exepath(path.cast(), &mut len) != 0 {
+        } else if let Ok(found) = crate::runtime_rs::uv::os::exepath() {
+            let found = found.iter().take(capacity - 1).chain(&[0]);
+            for (to, from) in exepath.iter_mut().zip(found) {
+                *to = *from as c_char;
+            }
+        } else {
             entry_path_guess_exepath(exename.as_ptr().cast(), path.cast(), capacity);
         }
         xfree(launcher.cast());

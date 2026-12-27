@@ -1,6 +1,6 @@
 //! Layout adapter for the embedded process, options and stdio in an editor LibuvProc.
 
-use super::{make_pipe, open_pipe, raw_loop, set_handle_data, spawn_process};
+use super::{open_pipe, pipe_owned, raw_loop, set_handle_data, spawn_process};
 use crate::{
     environment::reovim_os_free_fullenv,
     event::{
@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use std::os::fd::IntoRawFd;
 
 const OVERLAPPED: usize = 1442;
 const NOINHERIT: usize = 1444;
@@ -69,9 +70,7 @@ pub unsafe fn stdio(
         } else {
             0
         };
-        let mut pair = [-1i32; 2];
-        make_pipe(
-            pair.as_mut_ptr(),
+        let pair = pipe_owned(
             if readable {
                 child_flags
             } else {
@@ -82,7 +81,8 @@ pub unsafe fn stdio(
             } else {
                 child_flags
             },
-        );
+        )
+        .map_or([-1; 2], |ends| ends.map(IntoRawFd::into_raw_fd));
         let child = pair[usize::from(!readable)];
         let parent_fd = pair[usize::from(readable)];
         write(slot, STDIO_FLAGS, INHERIT_FD);

@@ -1,6 +1,6 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
 use crate::paths::is_pathsep;
-use crate::runtime_rs::uv::{error::UvError, fs, os};
+use crate::runtime_rs::uv::{error::UvError, fs};
 use core::ffi::CStr;
 use std::ffi::CString;
 
@@ -32,7 +32,6 @@ pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
 
-pub(crate) use os::exepath_into as reovim_os_exepath;
 pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
     let status = UvError::status(fs::fsync(fd));
     *calls += 1;
@@ -176,7 +175,6 @@ pub fn os_rmdir(path: &CStr) -> i32 {
 pub fn os_remove(path: &CStr) -> i32 {
     UvError::status(fs::unlink(path))
 }
-pub(crate) use reovim_os_exepath as os_exepath;
 pub use reovim_os_fchown as os_fchown;
 
 #[cfg(test)]
