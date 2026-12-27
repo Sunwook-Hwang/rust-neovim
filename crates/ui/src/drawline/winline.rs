@@ -1334,7 +1334,7 @@ pub(super) unsafe fn kernel_area(
                 out.recheck = false;
             }
             out.extmark = crate::decoration::decor_redraw_col(
-                Some(w).expect("non-null window"),
+                w,
                 position.offset_from(text) as i32,
                 if inline { -3 } else { line.offset },
                 selected,

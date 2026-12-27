@@ -63,7 +63,7 @@ pub(super) unsafe fn kernel_paint(
             if ext != 0 {
                 if has_decor && *position == 0 && eol == 0 && eol_pending {
                     crate::decoration::decor_redraw_col(
-                        Some(w).expect("non-null window"),
+                        w,
                         byte_column as i32,
                         -1,
                         false,
@@ -234,7 +234,7 @@ pub(super) unsafe fn kernel_paint(
         if has_decor && line.filler_todo <= 0 && line.column >= width {
             if wrapped && line.extra_count == 0 {
                 crate::decoration::decor_redraw_col(
-                    Some(w).expect("non-null window"),
+                    w,
                     byte_column as i32,
                     -3,
                     false,
@@ -243,13 +243,7 @@ pub(super) unsafe fn kernel_paint(
                 out.decoration_recheck = true;
             } else if !wrapped {
                 crate::decoration::recheck_draw_col(-1, true);
-                crate::decoration::decor_redraw_col(
-                    Some(w).expect("non-null window"),
-                    i32::MAX,
-                    -1,
-                    true,
-                    provider_end - 1,
-                );
+                crate::decoration::decor_redraw_col(w, i32::MAX, -1, true, provider_end - 1);
             }
         }
     }
