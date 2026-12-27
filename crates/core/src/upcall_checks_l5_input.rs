@@ -61,10 +61,10 @@ c!(reovim_upcall_l5i_os_line_breakcheck, ());
 c!(reovim_upcall_l5i_os_fast_breakcheck, ());
 c!(reovim_upcall_l5i_os_input_blocking, () -> B);
 c!(reovim_upcall_l5i_os_input_available, () -> usize);
-const _: () = {
-    let _: fn(&mut dyn reovim_base::input_mode::InputMode) = decls::reovim_upcall_l5i_st_enter;
-    let _: fn(&mut dyn reovim_base::input_mode::InputMode) = defs::reovim_upcall_l5i_st_enter;
-};
+c!(
+    reovim_upcall_l5i_st_enter,
+    rust(&mut dyn reovim_base::input_mode::InputMode) -> ()
+);
 c!(reovim_upcall_l5i_st_may_trigger_safestate, (B));
 c!(reovim_upcall_l5i_st_handle_k_event, ());
 c!(reovim_upcall_l5i_st_may_trigger_modechanged, ());

@@ -55,6 +55,12 @@ macro_rules! rrt {
         const _: fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
     };
 }
+/// The same for a downcall whose definition is in `reovim-text`.
+macro_rules! rtx {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = reovim_text::upcalls::$n;
+    };
+}
 rrt!(reovim_upcall_l4e_expand_runtime_cmd, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
 rrt!(reovim_upcall_l4e_expand_packadd_dir, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
 rrt!(reovim_upcall_l4e_expand_rt_dir, (&core::ffi::CStr, N, &[&core::ffi::CStr]) -> Option<reovim_base::found_names::FoundNames>);
@@ -63,9 +69,7 @@ rrt!(
     (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
-type EachRuntimeFile<'a> = &'a mut (dyn FnMut(&[&core::ffi::CStr], B) + 'a);
-const _: fn(&core::ffi::CStr, N, EachRuntimeFile<'_>) -> N =
-    reovim_text::upcalls::reovim_upcall_l4e_do_in_runtimepath;
+rtx!(reovim_upcall_l4e_do_in_runtimepath, (&core::ffi::CStr, N, &mut dyn FnMut(&[&core::ffi::CStr], B)) -> N);
 crt!(reovim_upcall_l4e_runtime_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());
 
@@ -76,12 +80,15 @@ macro_rules! cfr {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_features::$n;
     };
 }
+/// The same for the ones with a Rust signature.
+macro_rules! rfr {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;
+        const _: fn($($t),*) $(-> $r)? = reovim_features::$n;
+    };
+}
 cfr!(reovim_upcall_l4e_should_abort, (N) -> B);
-type ThrowOfError = fn(&core::ffi::CStr, B, B, B, &mut B) -> B;
-const _: [ThrowOfError; 2] = [
-    crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow,
-    reovim_features::reovim_upcall_l4e_cause_errthrow,
-];
+rfr!(reovim_upcall_l4e_cause_errthrow, (&core::ffi::CStr, B, B, B, &mut B) -> B);
 cfr!(reovim_upcall_l4e_enter_cleanup, (V));
 cfr!(reovim_upcall_l4e_leave_cleanup, (V));
 cfr!(reovim_upcall_l4e_profile_dump, ());

@@ -844,7 +844,7 @@ pub(super) fn reovim_winline_highlights(
         line.virtual_line_count = line.virtual_line_count.min(line.filler_lines);
     }
     line.filler_todo = line.filler_lines;
-    let flags = w.read(win_fields::CURSORLINEOPT_FLAGS);
+    let flags = u32::from(w.read(win_fields::CURSORLINEOPT_FLAGS));
     let visual_active = reovim_base::editor_globals::visual_active();
     if live_win.read(win_fields::CURSORLINE) != 0
         && flags != CURSORLINE_NUMBER_FLAG

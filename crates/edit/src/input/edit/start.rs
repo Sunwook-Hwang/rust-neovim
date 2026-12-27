@@ -119,7 +119,10 @@ pub fn reovim_insert_enter(s: &mut InsertState) {
     if crate::input::edit::lifecycle::cursor_character() == 9
         || crate::input::edit::retired::reovim_insert_inline_text()
     {
-        crate::cursor::win_flags_and_not(crate::cursor::curwin(), 7);
+        let columns = reovim_base::typed_refs::w_valid::VALID_WROW
+            | reovim_base::typed_refs::w_valid::VALID_WCOL
+            | reovim_base::typed_refs::w_valid::VALID_VIRTCOL;
+        crate::cursor::win_flags_and_not(crate::cursor::curwin(), columns);
     }
     if crate::cursor::curbuf().read(buf::INSERT_MODE) == 1 {
         reovim_base::live_state::replace_mode_state(reovim_base::live_state::mode_state() | 32);

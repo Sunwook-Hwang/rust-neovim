@@ -343,10 +343,10 @@ pub fn update_window_hl(mut live: LiveWindowMut<'_>, invalid: bool) {
             attrs
         }
     };
-    if !live.read(win::HL_NEEDS_UPDATE) && !invalid {
+    if live.read(win::HL_NEEDS_UPDATE) == 0 && !invalid {
         return;
     }
-    live.write(win::HL_NEEDS_UPDATE, false);
+    live.write(win::HL_NEEDS_UPDATE, 0);
     let floating = live.read(win::FLOATING);
     let facts = live.as_ref().float_facts();
     let internal_float = floating && !facts.external;
