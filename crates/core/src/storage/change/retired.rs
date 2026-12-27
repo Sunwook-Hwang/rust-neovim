@@ -39,9 +39,7 @@ fn marktree_meta_slot(kind: i32) -> usize {
 
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`.
 pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
-    // SAFETY: Caller passes a live `buf_T*`.
-    unsafe { LiveBuffer::from_raw(buffer) }
-        .map_or(0, |b| b.extmark_meta()[marktree_meta_slot(kind)])
+    LiveBuffer::find(buffer).map_or(0, |b| b.extmark_meta()[marktree_meta_slot(kind)])
 }
 #[inline]
 fn curbuf_ptr() -> *mut c_void {
@@ -86,7 +84,7 @@ macro_rules! entry {
 entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
 entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
 entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
-entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),if let Some(buf)=LiveBuffer::from_raw(buf) { views::invalidate_buffer(buf,lnum,col,lnume,xtra); });
+entry!(safe "changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),if let Some(buf)=LiveBuffer::find(buf) { views::invalidate_buffer(buf,lnum,col,lnume,xtra); });
 entry!(safe "changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(lnum,col));
 entry!(safe "inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::inserted_bytes(lnum,start_col,old_col,new_col));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
@@ -97,7 +95,7 @@ entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_d
 entry!(safe "deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true));
 entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
 entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
-entry!("save_file_ff",save_file_ff,(buf:*mut c_void),if let Some(mut buffer)=reovim_base::typed_refs::LiveBufferMut::from_raw(buf){super::change_save_format(&mut buffer)});
+entry!(safe "save_file_ff",save_file_ff,(buf:*mut c_void),if let Some(mut buffer)=reovim_base::typed_refs::LiveBufferMut::find(buf){super::change_save_format(&mut buffer)});
 entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
 entry!("ins_bytes",ins_bytes,(p:*mut u8),super::insert_bytes(CStr::from_ptr(p.cast()).to_bytes()));
 entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::insert_bytes(from_raw_parts(p,len)));
@@ -144,7 +142,7 @@ pub(crate) mod l2_upcall_exports {
         lnum: i32,
     ) {
         // SAFETY: The caller passes a live window or null.
-        if let Some(win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(buf) } {
+        if let Some(win) = reovim_base::typed_refs::LiveWindow::find(buf) {
             crate::value::window::eval_retired::reovim_window_redraw_line(win, lnum);
         }
     }

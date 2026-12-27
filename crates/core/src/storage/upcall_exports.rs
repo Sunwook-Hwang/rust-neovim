@@ -127,7 +127,7 @@ upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBuffer
 upcall_export!(
     reovim_upcall_l2s_storage_preserve,
     (b: *mut c_void, fsync: bool),
-    if let Some(mut live) = reovim_base::typed_refs::LiveBufferMut::from_raw(b) {
+    if let Some(mut live) = reovim_base::typed_refs::LiveBufferMut::find(b) {
         super::memline::lifecycle::preserve_before_write(&mut live, fsync);
     }
 );

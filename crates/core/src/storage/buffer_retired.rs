@@ -123,8 +123,7 @@ macro_rules! buffer_type {
         /// `buffer` is NULL or a live `buf_T`.
         #[unsafe(export_name = stringify!($name))]
         pub unsafe extern "C" fn $name(buffer: *mut c_void) -> bool {
-            // SAFETY: Caller passes NULL or a live `buf_T*`.
-            unsafe { LiveBuffer::from_raw(buffer) }
+            LiveBuffer::find(buffer)
                 .is_some_and(|buffer| buffer.has_type(BufferTypeKind::$kind))
         }
     )*};

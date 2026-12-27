@@ -273,7 +273,7 @@ fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
 /// Buffer owns update channels; duplicate matches are all removed before detach notification.
 pub unsafe extern "C-unwind" fn reovim_update_unregister(b: *mut c_void, channel: u64) {
     // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` owning its channel vector.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+    if let Some(mut buf) = LiveBufferMut::find(b) {
         unregister_live(&mut buf, channel);
     }
 }
@@ -348,9 +348,7 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
     cb: Callbacks,
     send: bool,
 ) -> bool {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` on the main thread.
-    unsafe { LiveBufferMut::from_raw(b) }
-        .is_some_and(|mut buf| register_live(&mut buf, channel, cb, send))
+    LiveBufferMut::find(b).is_some_and(|mut buf| register_live(&mut buf, channel, cb, send))
 }
 
 pub(crate) fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
@@ -567,7 +565,7 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
     removed: i64,
 ) {
     // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` on the main thread.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+    if let Some(mut buf) = LiveBufferMut::find(b) {
         changes_live(&mut buf, line, added, removed);
     }
 }
@@ -618,7 +616,7 @@ fn tick_live(buf: &mut LiveBufferMut<'_>) {
 /// Callback/channel vectors and changedtick remain live through each event; sizes are reloaded after calls.
 pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
     // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+    if let Some(mut buf) = LiveBufferMut::find(b) {
         tick_live(&mut buf);
     }
 }
@@ -667,7 +665,7 @@ pub unsafe extern "C-unwind" fn buf_updates_send_changes(
 ) {
     let t0 = crate::key_trace::enter_stage();
     // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
-    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+    if let Some(mut buf) = LiveBufferMut::find(b) {
         changes_live(&mut buf, line, added, removed);
     }
     crate::key_trace::record_on_bytes(t0);

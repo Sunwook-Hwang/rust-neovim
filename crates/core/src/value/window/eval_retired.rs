@@ -138,12 +138,10 @@ pub extern "C" fn reovim_window_block(block: bool) {
     }
 }
 pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
-    // SAFETY: `p` is NULL (redraw all) or a live `win_T*`.
-    unsafe {
-        match LiveWindow::from_raw(p) {
-            None => redraw_all_later(level),
-            Some(win) => redraw_later(win, level),
-        }
+    if p.is_null() {
+        redraw_all_later(level);
+    } else if let Some(win) = LiveWindow::find(p) {
+        redraw_later(win, level);
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {
@@ -151,9 +149,8 @@ pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool
     // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
     unsafe { event_ignored(window_resize_event_id(resize), eiw) }
 }
-pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
-    // SAFETY: Caller passes a valid `Terminal*`.
-    unsafe { terminal_check_size(terminal) }
+pub extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
+    terminal_check_size(terminal);
 }
 pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
     if ui_has(UI_MULTIGRID) {
@@ -631,9 +628,8 @@ pub(crate) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave as reovim_api_indirect_reovim_window_try_leave,
 };
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
-pub unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
-    // SAFETY: Caller passes a valid (or NULL) `Terminal*`.
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
+pub extern "C" fn terminal_running(a0: *const c_void) -> bool {
+    crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut())
 }
 pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.

@@ -311,10 +311,7 @@ pub(crate) mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_bt_dontwrite")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe {
-            crate::value::window::bt_dontwrite(reovim_base::typed_refs::LiveBuffer::from_raw(buf))
-        }
+        crate::value::window::bt_dontwrite(reovim_base::typed_refs::LiveBuffer::find(buf))
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_update_tick")]

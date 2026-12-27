@@ -364,7 +364,7 @@ pub(super) fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
 /// `b` is a live buffer without a memline that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live writable `buf_T` on the main thread.
-    let mut buf_mut = unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer");
+    let mut buf_mut = LiveBufferMut::find(b).expect("live buffer");
     i32::from(open(&mut buf_mut))
 }
 
@@ -593,7 +593,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     fsync: bool,
 ) {
     // SAFETY: Caller passes a live `buf_T` (or null) on the editor main thread.
-    if let Some(mut live) = unsafe { LiveBufferMut::from_raw(b) } {
+    if let Some(mut live) = LiveBufferMut::find(b) {
         preserve(&mut live, message, fsync, false);
     }
 }
@@ -745,7 +745,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
 ) {
     for buf_ref in crate::value::window::host::buffers_live_iter() {
         // SAFETY: `buf_ref` is a buffer of the buffer list, which nothing borrows.
-        let Some(mut buf_mut) = (unsafe { LiveBufferMut::from_raw(buf_ref.as_ptr()) }) else {
+        let Some(mut buf_mut) = LiveBufferMut::find(buf_ref.as_ptr()) else {
             continue;
         };
         if !sync_buffer(&mut buf_mut, check_file != 0, check_char != 0, fsync) {
@@ -824,7 +824,7 @@ fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
 /// `b` is a live buffer that is not borrowed, used on the main thread.
 pub unsafe extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
     // SAFETY: Caller passes a live `buf_T` on the main thread.
-    set_flags(&mut unsafe { LiveBufferMut::from_raw(b) }.expect("live buffer"));
+    set_flags(&mut LiveBufferMut::find(b).expect("live buffer"));
 }
 pub fn reovim_storage_goto_byte(count: i32) {
     let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");

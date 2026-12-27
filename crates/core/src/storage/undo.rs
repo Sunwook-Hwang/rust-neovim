@@ -73,7 +73,7 @@ pub mod metadata {
             let live_b = if args.kind == 0 {
                 crate::value::window::host::curbuf_live()
             } else {
-                LiveBuffer::from_raw(retired::get_buf_arg(core::ptr::from_ref(args).cast_mut()))
+                LiveBuffer::find(retired::get_buf_arg(core::ptr::from_ref(args).cast_mut()))
             };
             let Some(live_b) = live_b else {
                 return;

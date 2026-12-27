@@ -2058,8 +2058,7 @@ pub fn ex_luado(command: &crate::value::abi_types::Exarg) {
                 break;
             }
             lua.push_value(-1);
-            let old_length = // SAFETY: `line` is a line of the live buffer.
-                unsafe { retired::ml_get_buf_len(live_buf.as_ptr(), line) };
+            let old_length = retired::ml_get_buf_len(live_buf.as_ptr(), line);
             // SAFETY: The line ends with a NUL, and Lua copies it before the buffer can change.
             let old =
                 unsafe { CStr::from_ptr(retired::ml_get_buf(live_buf.as_ptr(), line).cast()) };

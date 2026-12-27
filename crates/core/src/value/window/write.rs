@@ -681,8 +681,6 @@ fn buf_write_do_autocmds(
     let saved_scroll = reovim_base::editor_globals::msg_scroll();
     let empty_memline = !live_buf.is_loaded();
     let reference = BufferNumber::of(live_buf);
-    // SAFETY: `live_buf` is a live `buf_T`, and editor globals are accessed on the main thread.
-    unsafe {
         let name_cstr = Some(name);
         let (did_command, nofile_error) = super::host::with_aucmd_buf(live_buf, || {
             let mut did_command = false;
@@ -774,12 +772,12 @@ fn buf_write_do_autocmds(
             buffer = ptr::null_mut();
         }
         if buffer.is_null()
-            || (LiveBuffer::from_raw(buffer).is_none_or(|b| !b.is_loaded()) && !empty_memline)
+            || (LiveBuffer::find(buffer).is_none_or(|b| !b.is_loaded()) && !empty_memline)
             || did_command
             || nofile_error
             || super::host::script_aborting()
         {
-            if let Some(mut live_buf) = LiveBufferMut::from_raw(buffer)
+            if let Some(mut live_buf) = LiveBufferMut::find(buffer)
                 && super::host::command_flags_val() & crate::value::window::LOCK_MARKS_FLAG != 0
             {
                 live_buf.write(buf::OP_START, original_start);
@@ -797,7 +795,7 @@ fn buf_write_do_autocmds(
                 return 0;
             }
             if did_command {
-                let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
+                let Some(mut live_buf) = LiveBufferMut::find(buffer) else {
                     return 1;
                 };
                 if overwriting {
@@ -828,7 +826,7 @@ fn buf_write_do_autocmds(
             }
             return 0;
         }
-        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
+        let Some(live_buf) = LiveBuffer::find(buffer) else {
             return 0;
         };
         let count = live_buf.read(buf::LINES);
@@ -848,7 +846,6 @@ fn buf_write_do_autocmds(
             }
         }
         2
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1240,7 +1237,7 @@ pub fn buf_write(
             }
             buffer = reovim_base::live_state::current_buffer_ptr();
         }
-        let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
+        let Some(mut live_buf) = LiveBufferMut::find(buffer) else {
             return 0;
         };
         let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
@@ -1324,7 +1321,7 @@ pub fn buf_write(
         let success = 'operation: {
             let fname_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
             if get_fileinfo(
-                LiveBuffer::from_raw(buffer),
+                LiveBuffer::find(buffer),
                 fname_cstr,
                 overwriting,
                 force,
@@ -1666,7 +1663,7 @@ pub fn buf_write(
                     && state.fd >= 0
                     && !mac
                     && start <= end
-                    && LiveBuffer::from_raw(buffer).is_some_and(reovim_storage::large_file::is_active)
+                    && LiveBuffer::find(buffer).is_some_and(reovim_storage::large_file::is_active)
                 {
                     // Flush any buffered header bytes (e.g. BOM) before streaming directly to `fd`.
                     let mut flush_ok = true;
@@ -1689,7 +1686,7 @@ pub fn buf_write(
                                     && live_buf.read(buf::EOL) == 0));
                         // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
                         // before streaming directly from its piece-table spans.
-                        if let Some(mut written) = LiveBufferMut::from_raw(buffer) {
+                        if let Some(mut written) = LiveBufferMut::find(buffer) {
                             reovim_storage::memline::sync_dirty_large_file_line(&mut written);
                         }
                         let want_dos = file_format == super::WRITE_EOL_DOS;
@@ -1858,9 +1855,9 @@ pub fn buf_write(
                             let _ = crate::runtime_rs::uv::fs::chmod(dst_cstr, permissions);
                         }
                     }
-                    buf_set_file_id(LiveBufferMut::from_raw(buffer));
+                    buf_set_file_id(LiveBufferMut::find(buffer));
                 } else if !live_buf.read(buf::FILE_ID_VALID) {
-                    buf_set_file_id(LiveBufferMut::from_raw(buffer));
+                    buf_set_file_id(LiveBufferMut::find(buffer));
                 }
                 let close_error = crate::runtime_rs::uv::error::UvError::status(
                     crate::runtime_rs::uv::fs::close(descriptor),
@@ -2121,12 +2118,12 @@ pub fn buf_write(
         reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         if status == 1 && undo_file {
             let hash = super::host::write_hash_finish(&mut hash_context);
-            if let Some(live_buf) = LiveBuffer::from_raw(buffer) {
+            if let Some(live_buf) = LiveBuffer::find(buffer) {
                 super::host::write_undo(live_buf, &hash);
             }
         }
         if !super::host::write_should_abort(status) {
-            if let Some(live_buf) = LiveBuffer::from_raw(buffer) {
+            if let Some(live_buf) = LiveBuffer::find(buffer) {
                 buf_write_do_post_autocmds(
                     live_buf,
                     (!nameless).then(|| CStr::from_ptr(filename.cast())),

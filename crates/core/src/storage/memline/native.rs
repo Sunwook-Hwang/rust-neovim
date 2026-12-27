@@ -263,7 +263,7 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
             // SAFETY: Called on the main thread; `buf` is a live `buf_T` and `get_trans_bufname`
             // writes a NUL-terminated path into `NameBuff`.
             let text = unsafe {
-                LiveBuffer::from_raw(buf).map(|buf_ref| {
+                LiveBuffer::find(buf).map(|buf_ref| {
                     get_trans_bufname(buf_ref);
                     crate::paths::native::shorten_dir(
                         &mut *NameBuff.get().cast::<[u8; crate::paths::MAXPATHL]>(),
@@ -896,10 +896,14 @@ safe_entry! {
     "incl" fn incl(lp: &mut Position) -> i32 = reovim_ml_increment_skip(lp);
     "dec" fn dec(lp: &mut Position) -> i32 = reovim_ml_decrement(lp);
     "decl" fn decl(lp: &mut Position) -> i32 = reovim_ml_decrement_skip(lp);
+    "ml_open_file" fn ml_open_file(buf: *mut c_void) = if let Some(mut buffer) = reovim_base::typed_refs::LiveBufferMut::find(buf) { open_file(&mut buffer) };
+    "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
+        LiveBuffer::find(buf).map_or(ptr::null_mut(), |buf| buf_line_ptr(buf, lnum));
+    "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
+        LiveBuffer::find(buf).map_or(0, |buf| buf_line_len(buf, lnum));
 }
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
-    "ml_open_file" fn ml_open_file(buf: *mut c_void) = if let Some(mut buffer) = reovim_base::typed_refs::LiveBufferMut::from_raw(buf) { open_file(&mut buffer) };
     "recover_names" fn recover_names(
         fname: *mut u8,
         do_list: bool,
@@ -927,12 +931,8 @@ entry! {
         reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
-    "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        LiveBuffer::from_raw(buf).map_or(ptr::null_mut(), |buf| buf_line_ptr(buf, lnum));
     "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
         reovim_ml_get_mut(buf, lnum);
-    "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
-        LiveBuffer::from_raw(buf).map_or(0, |buf| buf_line_len(buf, lnum));
     // newfile ? ML_APPEND_NEW : 0
     "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: usize, newfile: bool) -> i32 =
         reovim_ml_append_current(lnum, line, len, i32::from(newfile));
@@ -991,7 +991,7 @@ entry! {
         lnum: i32,
         offp: *mut i32,
         no_ff: bool
-    ) -> i32 = LiveBuffer::from_raw(buf)
+    ) -> i32 = LiveBuffer::find(buf)
         .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp.as_mut(), no_ff));
 }
 

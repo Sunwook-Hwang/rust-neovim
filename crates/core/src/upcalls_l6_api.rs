@@ -192,7 +192,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
         error: E,
     ) -> i32;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(handle: i32) -> V;
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(
+        handle: i32,
+    ) -> V;
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
         handle: i32,
         error: E,

@@ -140,7 +140,7 @@ export!(
     (window: *mut c_void) -> (),
     {
         // SAFETY: Caller guarantees `window` is a live writable `win_T*` on the main thread.
-        if let Some(mut w) = unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) } {
+        if let Some(mut w) = reovim_base::typed_refs::LiveWindowMut::find(window) {
             win_set_minimal_style_live(&mut w);
         }
     }
@@ -166,7 +166,7 @@ fn mouse_find_win_live<'a>(
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
     // SAFETY: `grid`, `row`, and `col` are valid writable scalars and the upcall returns null or a live `win_T*`.
     unsafe {
-        reovim_base::typed_refs::LiveWindow::from_raw(
+        reovim_base::typed_refs::LiveWindow::find(
             crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(grid, row, col),
         )
     }
@@ -174,12 +174,9 @@ fn mouse_find_win_live<'a>(
 
 #[inline]
 fn find_api_window_live<'a>(handle: i32) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    // SAFETY: Main-thread upcall returns null or a live `win_T*` for `handle`.
-    unsafe {
-        reovim_base::typed_refs::LiveWindow::from_raw(
+        reovim_base::typed_refs::LiveWindow::find(
             eval_retired::reovim_api_indirect_reovim_window_find_api_window(handle),
         )
-    }
 }
 
 #[inline]
@@ -345,7 +342,7 @@ export!(
     (anchor: *mut c_void) -> (),
     {
         // SAFETY: Caller guarantees `anchor` is a live `win_T*` for the duration of this call.
-        if let Some(anchor_win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) } {
+        if let Some(anchor_win) = reovim_base::typed_refs::LiveWindow::find(anchor) {
             win_check_anchored_floats(anchor_win);
         }
     }
@@ -520,7 +517,7 @@ fn find_preview_buffer_live<'a>(
 ) -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
     // SAFETY: `error` is writable and the upcall returns null or a live writable `buf_T*`.
     unsafe {
-        reovim_base::typed_refs::LiveBufferMut::from_raw(
+        reovim_base::typed_refs::LiveBufferMut::find(
             eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(
                 number,
                 ptr::from_mut(error).cast(),
@@ -594,8 +591,7 @@ export!(
     entry_win_border_height,
     (window: *mut c_void) -> i32,
     {
-        // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
-        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+        reovim_base::typed_refs::LiveWindow::find(window)
             .map_or(0, reovim_base::typed_refs::LiveWindow::border_height)
     }
 );
@@ -604,8 +600,7 @@ export!(
     entry_win_border_width,
     (window: *mut c_void) -> i32,
     {
-        // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
-        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+        reovim_base::typed_refs::LiveWindow::find(window)
             .map_or(0, reovim_base::typed_refs::LiveWindow::border_width)
     }
 );

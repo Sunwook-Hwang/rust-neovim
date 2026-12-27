@@ -6,8 +6,7 @@ macro_rules! control {
  /// # Safety
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
  pub unsafe fn $name($($arg:$ty),*)->$ret {
-  // SAFETY: Caller guarantees borrowed pointers satisfy the frame controller's live-object contract.
-  unsafe {$body}
+$body
  }
  };
 }
@@ -116,7 +115,7 @@ pub fn default_scroll_live(window: reovim_base::typed_refs::LiveWindow<'_>) -> i
 pub fn curwin_default_scroll() -> i64 {
     super::host::curwin_live().map_or(1, default_scroll_live)
 }
-control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::from_raw(window),i32::from(sync)|8|16)});
+control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::find(window),i32::from(sync)|8|16)});
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {
     WindowRef::from_raw(window)
         .and_then(find_live_window)
