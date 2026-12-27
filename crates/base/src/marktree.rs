@@ -633,7 +633,7 @@ pub fn invalid_key() -> Key {
     }
 }
 pub fn lookup_id(namespace: u32, id: u32, end: bool) -> u64 {
-    (namespace as u64) << 33 | (id << 1) as u64 | u64::from(end)
+    u64::from(namespace) << 33 | u64::from(id) << 1 | u64::from(end)
 }
 pub fn lookup_key(key: &Key) -> u64 {
     lookup_id(key.namespace, key.id, key.flags & END != 0)
