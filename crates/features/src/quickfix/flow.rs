@@ -13,7 +13,7 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::typed_refs::buf;
+use reovim_base::typed_refs::{buf, win};
 use std::{borrow::Cow, ffi::CString};
 
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
@@ -253,22 +253,16 @@ fn file_prefix(code: i32, f: &mut Fields, list: &mut List, has_tail: bool) -> Fi
     }
     FilePrefix::Done
 }
-/// The file of a `%P` line, for an entry without a name of its own. The list can lose it while
-/// autocommands run.
-fn pushed_file(list: &List, f: &Fields) -> Option<CString> {
-    let own = f.has_filename() || !list.directories.is_empty() || !f.valid;
-    if own {
-        None
+/// The file of an entry: the one in its line, or the one that `%P` named. In a directory that `%D`
+/// entered an entry without a file has the empty name. The list can change while autocommands run.
+fn filename<'a>(list: &List, f: &'a Fields) -> Option<Cow<'a, CStr>> {
+    if f.has_filename() || !list.directories.is_empty() {
+        Some(Cow::Borrowed(f.filename()))
+    } else if f.valid {
+        list.files.last().cloned().map(Cow::Owned)
     } else {
-        list.files.last().cloned()
+        None
     }
-}
-
-/// The file of an entry: one that `%P` named, or the one in its line.
-fn filename<'a>(pushed: &'a Option<CString>, f: &'a Fields) -> Option<&'a CStr> {
-    pushed
-        .as_deref()
-        .or_else(|| f.has_filename().then(|| f.filename()))
 }
 
 /// Adds a `%C` or `%Z` line to the last entry of the list.
@@ -291,8 +285,8 @@ fn multiline(code: i32, list: &ListHandle, f: &Fields) -> ParsedLine {
         };
         if buffer == 0 {
             // The autocommands of a new buffer can free the entry.
-            let file = list.with(|list| pushed_file(list, f));
-            let number = file_number(list, true, filename(&file, f));
+            let file = list.with(|list| filename(list, f));
+            let number = file_number(list, true, file.as_deref());
             list.with(|list| {
                 if e.is_in(list) {
                     list.entries[e.at].buffer = number;
@@ -428,26 +422,28 @@ pub(super) struct NewEntry<'a> {
 /// This can make a buffer, and its autocommands can change the list: the entry goes to what is in
 /// the place of the list then.
 pub(super) fn reovim_qf_add_entry(list: &ListHandle, new: NewEntry<'_>) {
-    let (number, buffer) = if new.buffer != 0 {
-        let mut buffer = BufferNumber::from(new.buffer).get_mut();
-        if let Some(b) = &mut buffer {
+    let number = if new.buffer != 0 {
+        if let Some(mut b) = BufferNumber::from(new.buffer).get_mut() {
             b.write(
                 buf::HAS_QF_ENTRY,
                 b.read(buf::HAS_QF_ENTRY) | entry_flag(list),
             );
         }
-        (new.buffer, buffer)
+        new.buffer
     } else {
-        let number = file_number(list, new.in_directory, new.name);
-        (number, BufferNumber::from(number).get_mut())
+        file_number(list, new.in_directory, new.name)
     };
-    // The name matters only when it is another one than that of the buffer.
+    // The name matters only when it is another one than that of the buffer. An entry without a buffer
+    // can get one from a later line; until then number 0 is the alternate file, as everywhere.
     let filename = new.name.and_then(|name| {
+        let buffer = if number != 0 {
+            BufferNumber::from(number).get()
+        } else {
+            BufferNumber::from(window::host::curwin_live()?.read(win::ALT_FNUM)).get()
+        };
+        let known = buffer.as_ref()?.read_cstr(buf::FULL_NAME)?;
         let full = crate::paths::native::fix_name_text(name);
-        buffer
-            .as_ref()?
-            .read_cstr(buf::FULL_NAME)
-            .is_some_and(|known| !crate::paths::native::same_name(&full, known))
+        (!crate::paths::native::same_name(&full, known))
             .then(|| super::try_shorten_fname(&full).to_owned())
     });
     let given = |text: Option<&CStr>| text.filter(|text| !text.is_empty()).map(CStr::to_owned);
@@ -493,10 +489,10 @@ pub(super) fn reovim_qf_process_line(
         ParsedLine::Ignored => return NextLine::Ignored,
         ParsedLine::Failed => return NextLine::Failed,
     }
-    let file = list.with(|list| pushed_file(list, f));
+    let file = list.with(|list| filename(list, f));
     let new = NewEntry {
         buffer: f.buffer,
-        name: filename(&file, f),
+        name: file.as_deref(),
         in_directory: true,
         module: Some(f.module()),
         text: Cow::Borrowed(f.message()),
