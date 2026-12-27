@@ -407,7 +407,6 @@ pub(super) use crate::profile::script_line_start;
 pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(super) use crate::ffi::libc_ext::fclose;
-use crate::runtime::retired::exestack;
 
 pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::event::channel::reovim_channel_find_native;
@@ -419,7 +418,6 @@ pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scro
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
 use crate::options::retired::get_fileformat_name;
 pub(super) use crate::profile_retired::script_line_exec;
-use crate::runtime::retired::c_estack_sfile as estack_sfile;
 pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
 pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
 pub(crate) use crate::storage::memline::native::goto_byte;
@@ -487,7 +485,6 @@ pub(crate) use crate::storage::buffer_retired::maketitle;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
-use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 pub(crate) use crate::value::window::retired::close_others;
 pub(crate) use crate::value::window::retired::tabpage_move;
 pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
@@ -654,55 +651,6 @@ use reovim_base::expand::Expand;
 pub(super) fn reovim_filename_oldfiles() -> *mut List {
     get_vim_var_list(VV_OLDFILES)
 }
-
-pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as reovim_filename_stack;
-
-const _: () = assert!(core::mem::size_of::<crate::value::expr_types::StackEntry>() == 32);
-const _: () = assert!(core::mem::offset_of!(crate::value::expr_types::StackEntry, line) == 0);
-
-#[inline]
-fn exestack_top() -> Option<crate::value::expr_types::StackEntry> {
-    // SAFETY: Main-thread `exestack` holds `len` initialized `StackEntry` records in `data`.
-    unsafe {
-        let stack = &*exestack.get();
-        let len = usize::try_from(stack.len).ok()?;
-        if stack.data.is_null() || len == 0 {
-            return None;
-        }
-        let entries = core::slice::from_raw_parts(
-            stack.data.cast::<crate::value::expr_types::StackEntry>(),
-            len,
-        );
-        entries.last().copied()
-    }
-}
-
-#[inline]
-fn exestack_top_line_ptr() -> *mut i32 {
-    // SAFETY: Main-thread `exestack` has at least one active `StackEntry` whose `line` is writable.
-    unsafe {
-        let stack = &*exestack.get();
-        let len = usize::try_from(stack.len).unwrap_or(0);
-        if stack.data.is_null() || len == 0 {
-            return ptr::null_mut();
-        }
-        let entry = stack
-            .data
-            .cast::<crate::value::expr_types::StackEntry>()
-            .add(len - 1);
-        ptr::addr_of_mut!((*entry).line)
-    }
-}
-
-pub(crate) fn reovim_filename_source_name() -> *const u8 {
-    exestack_top().map_or(ptr::null(), |entry| entry.name.cast_const())
-}
-
-pub(super) fn reovim_filename_source_line() -> i32 {
-    exestack_top().map_or(0, |entry| entry.line)
-}
-
-pub(super) fn reovim_normal_command_stack_check(_expected: i32) {}
 
 pub(super) fn reovim_ui_command_console() {
     #[cfg(windows)]
@@ -932,14 +880,6 @@ pub(super) fn reovim_command_execution_ask() -> i32 {
     ask_yesno(c"Backwards range given, OK to swap")
 }
 
-pub(super) fn reovim_commandline_source_name() -> *mut u8 {
-    exestack_top().map_or(ptr::null_mut(), |entry| entry.name)
-}
-
-pub(super) fn reovim_commandline_source_line() -> *mut i32 {
-    exestack_top_line_ptr()
-}
-
 pub(super) fn reovim_commandline_has_ui() -> bool {
     has_ui_capability(UiCapability::Cmdline)
 }
@@ -1030,12 +970,6 @@ pub(super) const ARGOPT_GETTERS: [crate::options::OptionGetter; 4] = [
 
 pub(crate) mod line_native {
     use super::*;
-    pub(crate) fn stack() -> *mut GArray {
-        exestack.get()
-    }
-    pub(crate) const STACK_ENTRY_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
-    pub(crate) const STACK_LINE_OFFSET: usize =
-        core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 }
 
 /// Former `SettingHost` callback and scalar fields, called or read directly at their use sites.
@@ -1202,7 +1136,6 @@ pub mod filename_native {
         // SAFETY: `file_name_at_cursor` runs on the editor main thread with valid `lnum` out-ptr.
         unsafe { file_name_at_cursor(options, count, lnum) }
     }
-    pub(crate) use super::reovim_filename_source_name as sourcing_name;
     pub(crate) fn modify(
         src: *mut u8,
         tilde: bool,
@@ -1344,18 +1277,12 @@ pub(crate) mod editing_native {
 /// Former `CommandlineHost` fields, read directly from Native globals/callbacks.
 pub(crate) mod commandline_native {
     use super::*;
+    pub(crate) use crate::value::expression::evaluator::debugger::retired::{
+        dbg_find_breakpoint as find_breakpoint, entry_dbg_breakpoint as breakpoint,
+    };
     #[inline]
     pub(crate) fn recursive() -> *mut i32 {
         commandline_recursive_ptr()
-    }
-    #[inline]
-    pub(crate) fn find_breakpoint(file: bool, name: *const u8, line: i32) -> i32 {
-        // SAFETY: `dbg_find_breakpoint` accepts a NUL-terminated name on the editor main thread.
-        unsafe { dbg_find_breakpoint(file, name.cast_mut(), line) }
-    }
-    #[inline]
-    pub(crate) fn breakpoint(name: *const u8, line: i32) {
-        dbg_breakpoint(name.cast_mut(), line);
     }
     pub(crate) use crate::message::reovim_wait_return as wait_return;
 }
@@ -1459,7 +1386,6 @@ pub(super) use crate::upcalls_l5_input::{
     reovim_upcall_l5i_reg_write_contents as write_reg_contents,
 };
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as draw_tabline;
-use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::next_copy_id as get_copyID;
 pub(super) use crate::value::expression::evaluator::retired::skip_expr;
 use crate::value::mbyte::retired::utf8len_tab;

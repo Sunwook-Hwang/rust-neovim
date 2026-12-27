@@ -16,9 +16,10 @@ use std::ffi::CString;
 use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
 use crate::message::emsg_cstr;
 use crate::paths::retired::entry_fix_fname as fix_fname;
-use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+use crate::runtime::retired::estack_sfile;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
+use std::rc::Rc;
 
 // RE_MAGIC + RE_STRING
 const REGEX_FLAGS: i32 = 3;
@@ -37,13 +38,11 @@ pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
 // MAXPATHL
 const MAXPATHL: usize = 4096;
 /// Offsets the ported callbacks read, for the layout test: `offsetof(buf_T, b_ffname)`,
-/// `offsetof(win_T, w_cursor)` (`lnum` first), `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)`.
+/// `offsetof(win_T, w_cursor)` (`lnum` first).
 #[allow(dead_code)]
 pub static reovim_debugger_native_offsets: [usize; 4] = [160, 136, 32, 0];
 const BUFFER_FULLNAME: usize = 160;
 const WINDOW_CURSOR: usize = 136;
-const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
-const ESTACK_LINE: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 
 /// Typed debugger message catalog (replaces C magic integer message kinds `0..=16`).
 pub(super) enum DebugMsg<'a> {
@@ -83,10 +82,10 @@ thread_local! {
     static DEBUG_GREEDY: Cell<bool> = const { Cell::new(false) };
     static DEBUG_OLDVAL: RefCell<Option<OwnedCStr>> = const { RefCell::new(None) };
     static DEBUG_NEWVAL: RefCell<Option<OwnedCStr>> = const { RefCell::new(None) };
-    static DEBUG_BREAKPOINT_NAME: Cell<*mut u8> = const { Cell::new(ptr::null_mut()) };
+    static DEBUG_BREAKPOINT_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static DEBUG_BREAKPOINT_LNUM: Cell<i32> = const { Cell::new(0) };
     static DEBUG_SKIPPED: Cell<bool> = const { Cell::new(false) };
-    static DEBUG_SKIPPED_NAME: Cell<*mut u8> = const { Cell::new(ptr::null_mut()) };
+    static DEBUG_SKIPPED_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static LAST_BREAKP: Cell<i32> = const { Cell::new(0) };
     static HAS_EXPR_BREAKPOINT: Cell<bool> = const { Cell::new(false) };
     static BREAKPOINTS: RefCell<Vec<BreakpointEntry>> = const { RefCell::new(Vec::new()) };
@@ -138,11 +137,11 @@ pub(super) fn take_debug_newval() -> Option<OwnedCStr> {
     DEBUG_NEWVAL.with(|cell| cell.borrow_mut().take())
 }
 #[inline]
-pub(super) fn debug_breakpoint_name_get() -> *mut u8 {
-    DEBUG_BREAKPOINT_NAME.get()
+pub(super) fn debug_breakpoint_name_take() -> Option<Rc<CStr>> {
+    DEBUG_BREAKPOINT_NAME.take()
 }
 #[inline]
-pub(super) fn debug_breakpoint_name_set(v: *mut u8) {
+pub(super) fn debug_breakpoint_name_set(v: Option<Rc<CStr>>) {
     DEBUG_BREAKPOINT_NAME.set(v);
 }
 #[inline]
@@ -162,11 +161,11 @@ pub(super) fn debug_skipped_set(v: bool) {
     DEBUG_SKIPPED.set(v);
 }
 #[inline]
-pub(super) fn debug_skipped_name_get() -> *mut u8 {
-    DEBUG_SKIPPED_NAME.get()
+pub(super) fn debug_skipped_name_take() -> Option<Rc<CStr>> {
+    DEBUG_SKIPPED_NAME.take()
 }
 #[inline]
-pub(super) fn debug_skipped_name_set(v: *mut u8) {
+pub(super) fn debug_skipped_name_set(v: Option<Rc<CStr>>) {
     DEBUG_SKIPPED_NAME.set(v);
 }
 #[inline]
@@ -190,25 +189,19 @@ pub(super) fn debug_last_command_set(v: i32) {
 
 const _: () = assert!(size_of::<super::Entry>() == 48);
 
-/// Safe Rust wrapper around `estack_sfile(ESTACK_NONE)` returning an RAII `OwnedCStr`.
-pub(super) fn stack_name() -> Option<OwnedCStr> {
-    // SAFETY: `estack_sfile` runs on the main editor thread and returns an `xmalloc`-owned C string or null.
-    OwnedCStr::from_raw(unsafe { estack_sfile(0) })
+/// All that runs, as one text.
+pub(super) fn stack_name() -> Option<std::ffi::CString> {
+    estack_sfile(crate::value::execution_stack::SourceName::Here)
 }
 
-/// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
+/// `SOURCING_LNUM`.
 pub extern "C" fn reovim_debugger_native_source_line() -> i32 {
     source_line()
 }
 
 /// Safe Rust query for `SOURCING_LNUM` on the main editor thread.
 pub(super) fn source_line() -> i32 {
-    // SAFETY: `exestack` is a non-empty main-thread grow array whose last entry starts with `es_lnum: i32`.
-    unsafe {
-        let stack = exestack.get().cast_const();
-        let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
-        *entry.add(ESTACK_LINE).cast::<i32>()
-    }
+    crate::value::execution_stack::line()
 }
 
 /// Safe Rust message emitter for all debugger messages.
@@ -415,15 +408,13 @@ pub unsafe extern "C-unwind" fn do_debug(cmd: *mut u8) {
 ///
 /// # Safety
 /// `fname` is a C string.
-#[unsafe(export_name = "dbg_find_breakpoint")]
-pub unsafe extern "C-unwind" fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32 {
+pub fn dbg_find_breakpoint(file: bool, name: &CStr, after: i32) -> i32 {
     if no_breakpoints() {
         return 0;
     }
-    // SAFETY: the caller passes a C string.
-    reovim_debug_find_breakpoint(file, unsafe { CStr::from_ptr(fname.cast()) }, after)
+    reovim_debug_find_breakpoint(file, name, after)
 }
 
-pub fn entry_dbg_breakpoint(name: *mut u8, lnum: i32) {
+pub fn entry_dbg_breakpoint(name: &CStr, lnum: i32) {
     reovim_debug_breakpoint(name, lnum);
 }

@@ -32,8 +32,6 @@ pub use crate::message::{
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 
-pub(crate) use crate::runtime::retired::exestack;
-
 #[inline]
 pub(crate) fn called_emsg() -> i32 {
     reovim_base::editor_globals::called_emsg()

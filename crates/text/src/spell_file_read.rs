@@ -7,9 +7,9 @@ use crate::{
     spell_models::{RepEntry, SalRule, SalTable, Slang, SpellTrie},
     spell_wordfile::verbose_level,
     upcalls::{
+        reovim_upcall_l3_spell_source_begin, reovim_upcall_l3_spell_source_end,
         reovim_upcall_l3_verbose_enter as verbose_enter,
-        reovim_upcall_l3_verbose_leave as verbose_leave, reovim_upcall_rt_estack_pop as estack_pop,
-        reovim_upcall_rt_estack_push as estack_push,
+        reovim_upcall_l3_verbose_leave as verbose_leave,
     },
 };
 use core::{ffi::CStr, mem};
@@ -1008,17 +1008,14 @@ struct EStackGuard;
 
 impl EStackGuard {
     fn push(name: &CStr) -> Self {
-        // SAFETY: `name` is NUL-terminated and `estack_push`/`estack_pop` are paired on the main thread.
-        unsafe {
-            let _ = estack_push(9, name.as_ptr().cast_mut().cast(), 0);
-        }
+        reovim_upcall_l3_spell_source_begin(name);
         Self
     }
 }
 
 impl Drop for EStackGuard {
     fn drop(&mut self) {
-        estack_pop();
+        reovim_upcall_l3_spell_source_end();
     }
 }
 

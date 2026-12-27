@@ -4,6 +4,7 @@ use super::{
     registration::{self, ActiveCommand},
     registry,
 };
+use crate::value::execution_stack;
 use crate::{script::api_object::ApiObject, value::abi_types::SavedCall};
 use core::{
     ffi::{CStr, c_void},
@@ -227,8 +228,7 @@ pub(super) fn apply(
             reovim_base::editor_globals::AUTOCMD_MATCH.replace(match_name.clone());
             FIRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
-            super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
-            let stack_length = (*crate::autocmd::registration::STACK).len;
+            execution_stack::push(execution_stack::Kind::Autocmd, None, 0);
             let saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             let mut wait = 0u64;
             if reovim_base::editor_globals::do_profiling() == 1 {
@@ -264,12 +264,6 @@ pub(super) fn apply(
                 tail: super::retired::path_tail(fname),
                 group,
                 event,
-                script: crate::value::abi_types::ScriptContext {
-                    id: 0,
-                    sequence: 0,
-                    line: 0,
-                    channel: 0,
-                },
                 buffer: reovim_base::editor_globals::autocmd_bufnr(),
                 data: ptr::null_mut(),
                 next: ptr::null_mut(),
@@ -316,8 +310,7 @@ pub(super) fn apply(
             super::retired::set_shell_busy(false);
             super::retired::set_nested(saved_nested);
             execution::release_stack_name(&apc);
-            super::retired::reovim_autocmd_stack_check(stack_length);
-            super::retired::estack_pop();
+            execution_stack::pop();
             reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_fname);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
             reovim_base::editor_globals::set_autocmd_bufnr(saved_number);
@@ -373,7 +366,6 @@ fn free_wiped_out() {
 /// `MAXPATHL`
 pub(crate) const MAX_PATH: usize = 4096;
 /// `ETYPE_AUCMD`
-pub(crate) const STACK_TYPE: i32 = 3;
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT`
 pub(crate) const CMD_FLAGS: i32 = 7;
 

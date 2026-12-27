@@ -635,16 +635,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_l4e_enter_cleanup
 );
 check_upcall_same!(
-    reovim_upcall_l4e_estack_init,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_init,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_init
-);
-check_upcall_same!(
-    reovim_upcall_l4e_estack_push,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_push,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_push
-);
-check_upcall_same!(
     reovim_upcall_l4e_expand_packadd_dir,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir,
     reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_packadd_dir
@@ -793,21 +783,6 @@ check_upcall_same!(
     reovim_upcall_rt_do_source_str,
     reovim_state::upcalls_runtime::reovim_upcall_rt_do_source_str,
     reovim_runtime::upcall_exports::reovim_upcall_rt_do_source_str
-);
-check_upcall_same!(
-    reovim_upcall_rt_estack_pop,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_pop,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_pop
-);
-check_upcall_same!(
-    reovim_upcall_rt_estack_push,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_push,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_push
-);
-check_upcall_same!(
-    reovim_upcall_rt_estack_push_ufunc,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_push_ufunc,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_push_ufunc
 );
 check_upcall_same!(
     reovim_upcall_rt_estack_sfile,

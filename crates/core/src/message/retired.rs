@@ -126,7 +126,6 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as estack_sfile;
-use crate::value::abi_types::exestack;
 
 pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
@@ -385,10 +384,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 12] {
         IGNORED_KEYS
-    }
-    #[inline(always)]
-    pub(crate) fn source_stack() -> *const crate::garray::GArray {
-        super::exestack.get().cast_const()
     }
     #[inline(always)]
     pub(crate) fn source_recursive() -> &'static AtomicBool {

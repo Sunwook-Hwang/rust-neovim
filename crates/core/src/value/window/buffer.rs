@@ -1471,7 +1471,7 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
         };
         let tail = &full_line[start..];
         let commands = extract_modeline_commands(tail);
-        let depth = super::host::modeline_push(line_number);
+        super::host::modeline_push(line_number);
         let mut status = 1;
         for mut cmd in commands {
             let secure = reovim_base::editor_globals::secure();
@@ -1490,7 +1490,7 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
                 break;
             }
         }
-        super::host::modeline_pop(depth);
+        super::host::modeline_pop();
         status
     }
 }

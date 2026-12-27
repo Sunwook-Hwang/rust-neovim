@@ -11,6 +11,10 @@ use crate::{
     paths::{full_name_save, native::path_tail_slice},
     value::{BOOL, Callback, LIST, List, STRING, TypedPayload, Value, owned::OwnedList},
 };
+use crate::{
+    upcalls_runtime::reovim_upcall_rt_estack_sfile,
+    value::execution_stack::{self, SourceName},
+};
 use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
@@ -424,6 +428,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut skip_mod = false;
         let mut number = [0u8; 65];
         let held_name;
+        let held_stack;
         let mut length;
         if matches!(spec, 2..=4) {
             length = super::ex_docmd_retired::find_ident_under_cursor(
@@ -542,24 +547,24 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     result = name.as_c_str().as_ptr().cast_mut().cast();
                 }
                 6 | 8 | 9 => {
-                    result = super::ex_docmd_retired::reovim_filename_stack(id(match spec {
-                        6 => 12,
-                        8 => 13,
-                        _ => 14,
-                    }));
-                    if result.is_null() {
+                    held_stack = reovim_upcall_rt_estack_sfile(match spec {
+                        6 => SourceName::File,
+                        8 => SourceName::Stack,
+                        _ => SourceName::Script,
+                    });
+                    let Some(stack) = &held_stack else {
                         *error = filename_error_text(match spec {
                             6 => 4,
                             8 => 5,
                             _ => 6,
                         });
                         return ptr::null_mut();
-                    }
-                    owned = result;
+                    };
+                    result = stack.as_ptr().cast_mut().cast();
                 }
                 7 => {
-                    let l = super::ex_docmd_retired::reovim_filename_source_line();
-                    if native::sourcing_name().is_null() || l == 0 {
+                    let l = execution_stack::line();
+                    if !execution_stack::has_name() || l == 0 {
                         *error = filename_error_text(7);
                         return ptr::null_mut();
                     }
@@ -568,7 +573,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 }
                 13 => {
                     let l = reovim_base::editor_globals::CURRENT_SCRIPT.get().line
-                        + super::ex_docmd_retired::reovim_filename_source_line();
+                        + execution_stack::line();
                     if l == 0 {
                         *error = filename_error_text(8);
                         return ptr::null_mut();

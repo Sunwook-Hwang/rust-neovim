@@ -22,23 +22,16 @@ pub use scripts::reovim_free_scriptnames;
 pub mod retired;
 pub(crate) mod search;
 pub mod source;
-use crate::value::expr_types::Function;
-use crate::{
-    allocation::{xmemdupz, xstrdup},
-    garray::ga_grow,
-    options::{field, load},
-    value::{
-        self, List, TypedPayload, Value,
-        {abi_types::ScriptContext, expr_types::StackEntry},
-    },
+use crate::value::{
+    self, List, TypedPayload, Value,
+    abi_types::ScriptContext,
+    execution_stack::{self, Kind, SourceName},
 };
 pub use cache::reovim_runtime_search_path_validate;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use retired::{exestack, script_items};
+use core::ffi::CStr;
+use retired::script_items;
 pub(crate) use source::reovim_do_in_runtimepath;
+use std::ffi::CString;
 /// `&IObuff`
 const IOBUFF: *mut u8 = crate::startup::globals_retired::IObuff.get().cast();
 /// `&NameBuff`
@@ -49,119 +42,48 @@ const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
     .cast_const()
     .cast();
 
-fn push(kind: i32, name: *mut u8, line: i32, reserve: usize) -> *mut StackEntry {
-    // SAFETY: Main-thread mutation of global `exestack`.
-    unsafe {
-        ga_grow(exestack.get(), reserve);
-        let slot = (*exestack.get())
-            .data
-            .cast::<StackEntry>()
-            .add((*exestack.get()).len as usize);
-        slot.write(StackEntry {
-            line,
-            name,
-            kind,
-            info: ptr::null_mut(),
-        });
-        (*exestack.get()).len += 1;
-        slot
+/// `estack_sfile()`.
+pub(crate) fn reovim_estack_sfile(which: SourceName) -> Option<CString> {
+    let entries = execution_stack::frames();
+    let last = entries.last()?;
+    if which == SourceName::File && last.kind != Kind::Function {
+        return last.name.as_deref().map(CStr::to_owned);
     }
-}
-pub(crate) fn reovim_estack_init() {
-    push(0, ptr::null_mut(), 0, 10);
-}
-pub(crate) fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
-    push(kind, name, line, 1)
-}
-pub(crate) fn reovim_estack_push_ufunc(function: &Function, line: i32) {
-    let name = function.display_name().as_ptr().cast_mut().cast();
-    let entry = push(2, name, line, 1);
-    // SAFETY: the new entry is there until the call that pushed it pops it.
-    unsafe { (*entry).info = ptr::from_ref(function).cast_mut().cast() };
-}
-pub(crate) fn reovim_estack_pop() {
-    // SAFETY: Main-thread pop from global `exestack`.
-    unsafe {
-        if (*exestack.get()).len > 1 {
-            (*exestack.get()).len -= 1;
+    if which == SourceName::Script {
+        return entries.iter().rev().find_map(|entry| match entry.kind {
+            Kind::Function | Kind::Autocmd => Some(scripts::name_text(entry.definition().id)),
+            Kind::Script => Some(entry.name.as_deref().map(CStr::to_owned)),
+            _ => None,
+        })?;
+    }
+    let mut text = Vec::new();
+    let mut previous = Kind::Script;
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(name) = &entry.name else {
+            continue;
+        };
+        if previous != entry.kind {
+            match entry.kind {
+                Kind::Script => text.extend_from_slice(b"script "),
+                Kind::Function => text.extend_from_slice(b"function "),
+                _ => {}
+            }
+            previous = entry.kind;
         }
-    }
-}
-
-fn context(entry: StackEntry) -> ScriptContext {
-    // SAFETY: `entry.info` points to the `Function` of a call that runs or to an `ActiveCommand` for
-    // kinds 2 and 3.
-    unsafe {
-        if entry.kind == 2 {
-            (*entry.info.cast::<Function>()).script
-        } else {
-            load(entry.info, crate::value::expr_types::ACTIVE_COMMAND_SCRIPT)
+        text.extend_from_slice(name.to_bytes());
+        let bottom = i + 1 == entries.len();
+        if (!bottom || which == SourceName::Stack) && entry.line() != 0 {
+            text.extend_from_slice(format!("[{}]", entry.line()).as_bytes());
+        }
+        if !bottom {
+            text.extend_from_slice(b"..");
         }
     }
-}
-
-pub(crate) fn reovim_estack_sfile(which: i32) -> *mut u8 {
-    // SAFETY: `exestack` is initialized with at least one entry on the main thread.
-    unsafe {
-        let entries = core::slice::from_raw_parts(
-            (*exestack.get()).data.cast::<StackEntry>(),
-            (*exestack.get()).len as usize,
-        );
-        let last = entries.last().unwrap();
-        if which == 1 && last.kind != 2 {
-            return if last.name.is_null() {
-                ptr::null_mut()
-            } else {
-                xstrdup(last.name)
-            };
-        }
-        if which == 3 {
-            for &entry in entries.iter().rev() {
-                let name = match entry.kind {
-                    2 | 3 => {
-                        let sid = context(entry).id;
-                        if sid <= 0 {
-                            return ptr::null_mut();
-                        }
-                        scripts::name(sid)
-                    }
-                    1 => entry.name,
-                    _ => continue,
-                };
-                return xstrdup(name);
-            }
-            return ptr::null_mut();
-        }
-        let mut text = Vec::new();
-        let mut previous = 1;
-        let mut named = false;
-        for (i, entry) in entries.iter().enumerate() {
-            if entry.name.is_null() {
-                continue;
-            }
-            named = true;
-            if previous != entry.kind {
-                match entry.kind {
-                    1 => text.extend_from_slice(b"script "),
-                    2 => text.extend_from_slice(b"function "),
-                    _ => {}
-                }
-                previous = entry.kind;
-            }
-            text.extend_from_slice(CStr::from_ptr(entry.name.cast()).to_bytes());
-            let bottom = i + 1 == entries.len();
-            if (!bottom || which == 2) && entry.line != 0 {
-                text.extend_from_slice(format!("[{}]", entry.line).as_bytes());
-            }
-            if !bottom {
-                text.extend_from_slice(b"..");
-            }
-        }
-        if !named {
-            return ptr::null_mut();
-        }
-        xmemdupz(text.as_ptr().cast(), text.len()).cast()
+    if entries.iter().all(|entry| entry.name.is_none()) {
+        return None;
     }
+    // Names have no NUL.
+    CString::new(text).ok()
 }
 
 fn reovim_stacktrace_push_item(
@@ -188,58 +110,39 @@ fn reovim_stacktrace_push_item(
     list.append_clone(&tv);
 }
 
-fn build_stacktrace() -> &'static mut List {
-    // SAFETY: `exestack` is valid on the main thread.
-    unsafe {
-        let entries = core::slice::from_raw_parts(
-            (*exestack.get()).data.cast::<StackEntry>(),
-            (*exestack.get()).len as usize,
-        );
-        let list = List::alloc_new(entries.len() as isize);
-        for &entry in entries {
-            match entry.kind {
-                1 => reovim_stacktrace_push_item(
-                    list,
-                    None,
-                    None,
-                    entry.line,
-                    (!entry.name.is_null()).then(|| CStr::from_ptr(entry.name.cast())),
-                ),
-                2 | 3 => {
-                    let ctx = context(entry);
-                    let path = if ctx.id > 0 {
-                        let p = scripts::reovim_get_scriptname(ctx, ptr::null_mut());
-                        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
-                    } else {
-                        Some(c"")
-                    };
-                    let (function_name, event) = if entry.kind == 2 {
-                        let function = &*entry.info.cast::<Function>();
-                        (Some(function.name.to_bytes()), None)
-                    } else {
-                        (
-                            None,
-                            (!entry.name.is_null()).then(|| CStr::from_ptr(entry.name.cast())),
-                        )
-                    };
-                    reovim_stacktrace_push_item(
-                        list,
-                        function_name,
-                        event,
-                        entry.line + ctx.line,
-                        path,
-                    );
-                }
-                _ => {}
-            }
-        }
-        list
-    }
-}
-
 /// The running scripts and functions.
 pub(crate) fn stacktrace() -> value::owned::OwnedList {
-    value::owned::OwnedList::share(build_stacktrace())
+    let entries = execution_stack::frames();
+    let list = List::alloc_new(entries.len() as isize);
+    for entry in &entries {
+        match entry.kind {
+            Kind::Script => {
+                reovim_stacktrace_push_item(list, None, None, entry.line(), entry.name.as_deref())
+            }
+            Kind::Function | Kind::Autocmd => {
+                let ctx = entry.definition();
+                let path = if ctx.id > 0 {
+                    scripts::name_text(ctx.id)
+                } else {
+                    Some(CString::default())
+                };
+                let function = entry.function().map(|function| function.name.to_bytes());
+                let event = match function {
+                    Some(_) => None,
+                    None => entry.name.as_deref(),
+                };
+                reovim_stacktrace_push_item(
+                    list,
+                    function,
+                    event,
+                    entry.line() + ctx.line,
+                    path.as_deref(),
+                );
+            }
+            _ => {}
+        }
+    }
+    value::owned::OwnedList::share(list)
 }
 
 pub fn reovim_f_getstacktrace(result: &mut Value) {

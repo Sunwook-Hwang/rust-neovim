@@ -1,6 +1,6 @@
 //! Provider dispatch preserves caller scope across reentrant Vimscript calls.
 use super::*;
-pub use crate::value::expr_types::StackEntry;
+use crate::value::execution_stack::{self, Frame};
 use crate::value::expression::safe_tv;
 use crate::value::{ListMut, ScalarSnapshot, TypedPayload};
 use core::cell::RefCell;
@@ -13,7 +13,8 @@ use reovim_features::safe_facade::TypvalRef;
 #[derive(Clone)]
 pub struct CallerScope {
     pub(super) script: parser::ScriptContext,
-    pub(super) entry: StackEntry,
+    /// The entry of the execution stack that made the call.
+    pub(super) entry: Option<Frame>,
     pub(super) filename: Option<SharedCStr>,
     pub(super) pattern: Option<SharedCStr>,
     pub(super) full: bool,
@@ -25,12 +26,7 @@ thread_local! {
     pub(super) static CALLER_SCOPE: RefCell<CallerScope> = const {
         RefCell::new(CallerScope {
             script: empty_script_context(),
-            entry: StackEntry {
-                line: 0,
-                name: ptr::null_mut(),
-                kind: 0,
-                info: ptr::null_mut(),
-            },
+            entry: None,
             filename: None,
             pattern: None,
             full: false,
@@ -190,24 +186,11 @@ fn provider_call(
     let current_funccal = userfunc::reovim_user_get_current_funccal().cast();
     let mut ret = Value::unknown();
 
-    // SAFETY: Main-thread provider dispatch; `hosts::*` globals, `exestack`, `arg_ptr`, and `args` are live.
+    // SAFETY: Main-thread provider dispatch; `arg_ptr`, and `args` are live.
     unsafe {
-        let stack = &*hosts::exestack.get().cast_const().cast::<GArray>();
-        let stack_len = usize::try_from(stack.len).unwrap_or(0);
-        let stack_entries = if stack.data.is_null() || stack_len == 0 {
-            &[]
-        } else {
-            std::slice::from_raw_parts(stack.data.cast::<StackEntry>(), stack_len)
-        };
-        let top_entry = stack_entries.last().copied().unwrap_or(StackEntry {
-            line: 0,
-            name: ptr::null_mut(),
-            kind: 0,
-            info: ptr::null_mut(),
-        });
         let saved = CALLER_SCOPE.replace(CallerScope {
             script: reovim_base::editor_globals::CURRENT_SCRIPT.get(),
-            entry: top_entry,
+            entry: execution_stack::top(),
             filename: reovim_base::editor_globals::AUTOCMD_FNAME.get(),
             pattern: reovim_base::editor_globals::AUTOCMD_MATCH.get(),
             full: autocmd_full,

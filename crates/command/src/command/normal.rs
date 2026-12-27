@@ -5,6 +5,7 @@ use super::{
 };
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::value::abi_types::OperatorArguments;
+use crate::value::execution_stack::{self, Kind, Name};
 use crate::{
     allocation::reovim_xfree,
     message::{FormatArg, emsg_cstr, smsg_fmt},
@@ -598,9 +599,9 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
             }
             _ => ThrownPayload::Empty,
         };
-        crate::runtime::reovim_estack_push(id(22), exception.throw_name, exception.throw_line);
-        let stack_len = (*super::ex_docmd_retired::line_native::stack()).len;
-        exception.throw_name = ptr::null_mut();
+        let name = (!exception.throw_name.is_null())
+            .then(|| Name::Shared(CStr::from_ptr(exception.throw_name.cast()).into()));
+        execution_stack::push(Kind::Exception, name, exception.throw_line);
         crate::ex_eval::lifecycle::reovim_discard_current_exception();
         if reovim_base::editor_globals::emsg_silent() == 0 {
             reovim_base::editor_globals::set_suppress_errthrow(true);
@@ -629,13 +630,7 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
             }
             ThrownPayload::Empty => {}
         }
-        reovim_xfree(
-            crate::command::ex_docmd_retired::filename_native::sourcing_name()
-                .cast_mut()
-                .cast(),
-        );
-        super::ex_docmd_retired::reovim_normal_command_stack_check(stack_len);
-        crate::runtime::reovim_estack_pop();
+        execution_stack::pop();
     }
 }
 

@@ -52,17 +52,6 @@ const fn is_unreachable_copy_id(item_copy_id: i32, current_id: i32) -> bool {
     (item_copy_id & !1) != (current_id & !1)
 }
 
-/// Pure Safe Rust shrink calculation for `exestack` when unused capacity exceeds 500 slots.
-#[inline]
-fn exestack_shrink_target(len: i32, maxlen: i32, growsize: i32) -> Option<i32> {
-    if maxlen - len <= 500 {
-        return None;
-    }
-    let growth = (len / 2).max(growsize);
-    let target = len + growth;
-    (target < maxlen).then_some(target)
-}
-
 pub(super) fn callback(
     cb: &Callback,
     id: i32,
@@ -280,21 +269,6 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
     gc_collect_inner(testing)
 }
 
-fn maybe_shrink_exestack() {
-    // SAFETY: `hosts::exestack` is the initialized main-thread `GArray` stack.
-    unsafe {
-        let stack = hosts::exestack.get().cast::<GArray>();
-        if let Some(target) =
-            exestack_shrink_target((*stack).len, (*stack).maxlen, (*stack).growsize)
-        {
-            let bytes = (*stack).itemsize as usize * target as usize;
-            let resized = reovim_base::array_host::realloc((*stack).data.cast(), bytes);
-            (*stack).maxlen = target;
-            (*stack).data = resized.cast();
-        }
-    }
-}
-
 fn gc_mark_scope_tv<Tag>(
     owner: LiveRef<'_, Tag>,
     dict: FieldOffset<Tag, *mut c_void>,
@@ -334,7 +308,7 @@ fn gc_collect_inner(testing: bool) -> bool {
         reovim_base::editor_globals::set_may_garbage_collect(false);
         reovim_base::editor_globals::set_garbage_collect_at_exit(false);
     }
-    maybe_shrink_exestack();
+    crate::value::execution_stack::shrink();
     let id = super::next_copy_id();
     let mut abort = userfunc::reovim_user_set_ref_in_previous_funccal(id);
     abort = abort || reovim_gc_scripts(id);
@@ -413,14 +387,6 @@ mod tests {
         assert!(!is_unreachable_copy_id(5, 4));
         assert!(is_unreachable_copy_id(2, 4));
         assert!(is_unreachable_copy_id(6, 4));
-    }
-
-    #[test]
-    fn exestack_shrink_target_only_shrinks_when_slack_exceeds_500() {
-        assert_eq!(exestack_shrink_target(100, 600, 10), None);
-        assert_eq!(exestack_shrink_target(100, 601, 10), Some(150));
-        assert_eq!(exestack_shrink_target(10, 600, 20), Some(30));
-        assert_eq!(exestack_shrink_target(100, 601, 600), None);
     }
 
     #[test]

@@ -518,3 +518,14 @@ pub extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
         crate::storage::buffer::reovim_buffer_empty(buf)
     }
 }
+
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_source_begin(name: &core::ffi::CStr) {
+    use crate::value::execution_stack::{Kind, Name, push};
+    push(Kind::Spell, Some(Name::Shared(name.into())), 0);
+}
+
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_source_end() {
+    crate::value::execution_stack::pop();
+}

@@ -1,6 +1,7 @@
 //! The sources of command lines, and the lines a loop keeps to run them again.
 use super::ex_docmd_retired::line_native as native;
 use crate::completion::boundary::reovim_getcmdline;
+use crate::value::execution_stack;
 use core::{
     cell::{Cell, RefCell},
     ffi::CStr,
@@ -24,18 +25,10 @@ impl StoredLine {
 }
 /// The number of the line that runs, after it became `number` when there is one.
 fn source_line(number: Option<i32>) -> i32 {
-    // SAFETY: Main-thread execution stack has an active entry.
-    unsafe {
-        let stack = native::stack();
-        let line: *mut i32 = (*stack)
-            .data
-            .add(((*stack).len - 1) as usize * native::STACK_ENTRY_SIZE + native::STACK_LINE_OFFSET)
-            .cast();
-        if let Some(number) = number {
-            *line = number;
-        }
-        *line
+    if let Some(number) = number {
+        execution_stack::set_line(number);
     }
+    execution_stack::line()
 }
 /// The lines of a `:while` or `:for` loop: those kept so far, then those of the source the loop is in.
 pub(super) struct LoopSource<'a> {

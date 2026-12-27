@@ -1,5 +1,6 @@
 //! Evaluator entrypoints and EXITFREE cleanup preserve native service order.
 use super::*;
+use crate::value::execution_stack;
 
 /// `VV_ARGV`
 const ARGV_INDEX: i32 = 89;
@@ -80,22 +81,10 @@ pub(crate) fn eval_fmt_source_name_line(out: &mut [u8]) {
     if out.is_empty() {
         return;
     }
-    // SAFETY: `exestack` is non-empty during execution on the main thread.
-    unsafe {
-        let stack = super::retired::hosts::exestack
-            .get()
-            .cast_const()
-            .cast::<GArray>();
-        let entry = (*stack)
-            .data
-            .cast::<provider::StackEntry>()
-            .add(((*stack).len - 1) as usize);
-        let source = (*entry).name;
-        let text = if source.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(source.cast()).to_bytes())
-        };
-        format_source_name_line_bytes(text, (*entry).line, out);
-    }
+    let source = execution_stack::name();
+    format_source_name_line_bytes(
+        source.as_deref().map(core::ffi::CStr::to_bytes),
+        execution_stack::line(),
+        out,
+    );
 }

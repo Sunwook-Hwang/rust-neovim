@@ -145,7 +145,7 @@ fn check_backtrace_level() {
     let stack_name = retired::stack_name();
     let maximum = stack_name
         .as_ref()
-        .map_or(0, |s| count_backtrace_frames(s.as_bytes()));
+        .map_or(0, |s| count_backtrace_frames(s.to_bytes()));
     if reovim_base::editor_globals::debug_backtrace_level() > maximum {
         reovim_base::editor_globals::set_debug_backtrace_level(maximum);
         retired::emit_message(DebugMsg::FrameAtHighest(maximum));
@@ -173,7 +173,7 @@ fn set_backtrace_level(arg: &[u8]) {
 
 fn show_backtrace(command: &CStr) {
     if let Some(stack_name) = retired::stack_name() {
-        let frames = split_backtrace_frames(stack_name.as_bytes());
+        let frames = split_backtrace_frames(stack_name.to_bytes());
         let maximum = (frames.len().saturating_sub(1)) as i32;
         let active_idx = maximum.wrapping_sub(reovim_base::editor_globals::debug_backtrace_level());
         for (idx, frame) in frames.into_iter().enumerate() {
@@ -246,15 +246,15 @@ fn tv_to_owned_cstr(tv: Option<&mut OwnedTv>) -> Option<OwnedCStr> {
     OwnedCStr::from_raw(parser::typval_to_string_owned(value, true))
 }
 
-pub(crate) fn reovim_debug_breakpoint(name: *mut u8, line: i32) {
-    retired::debug_breakpoint_name_set(name);
+pub(crate) fn reovim_debug_breakpoint(name: &CStr, line: i32) {
+    retired::debug_breakpoint_name_set(Some(name.into()));
     retired::debug_breakpoint_lnum_set(line);
 }
 
 pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
     retired::debug_skipped_set(false);
-    let name = retired::debug_breakpoint_name_get();
-    let should_break = !name.is_null()
+    let name = retired::debug_breakpoint_name_take();
+    let should_break = name.is_some()
         || reovim_base::editor_globals::ex_nesting_level()
             <= reovim_base::editor_globals::debug_break_level();
     if !should_break {
@@ -263,15 +263,10 @@ pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
     if command.skip != 0 {
         retired::debug_skipped_set(true);
         retired::debug_skipped_name_set(name);
-        if !name.is_null() {
-            retired::debug_breakpoint_name_set(ptr::null_mut());
-        }
         return;
     }
-    // SAFETY: `name` is null or a valid NUL-terminated C string.
-    let name_cstr = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
     let cmd_cstr = command.command_text();
-    if let Some(name_cstr) = name_cstr {
+    if let Some(name_cstr) = name.as_deref() {
         let (prefix, suffix) = if name_cstr.to_bytes().starts_with(&SNR) {
             let tail =
                 CStr::from_bytes_with_nul(&name_cstr.to_bytes_with_nul()[3..]).unwrap_or(name_cstr);
@@ -284,7 +279,6 @@ pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
             prefix,
             name: suffix,
         });
-        retired::debug_breakpoint_name_set(ptr::null_mut());
     }
     reovim_debug_loop(cmd_cstr);
 }
@@ -295,7 +289,7 @@ pub fn reovim_debug_check_skipped(command: &mut ExCommand<'_>) -> bool {
     }
     let interrupted = reovim_base::editor_globals::got_int();
     reovim_base::editor_globals::set_got_int(false);
-    retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
+    retired::debug_breakpoint_name_set(retired::debug_skipped_name_take());
     command.set_skip(0);
     reovim_debug_check_breakpoint(command);
     command.set_skip(1);
@@ -964,7 +958,7 @@ pub fn reovim_debug_loop(cmd_cstr: &CStr) {
         retired::emit_message(DebugMsg::NewVal(newval.as_cstr()));
     }
     if let Some(name) = retired::stack_name() {
-        retired::emit_message(DebugMsg::Plain(name.as_cstr()));
+        retired::emit_message(DebugMsg::Plain(&name));
     }
     emit_source_message(cmd_cstr);
     loop {

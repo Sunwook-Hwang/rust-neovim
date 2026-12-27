@@ -8,7 +8,7 @@ use core::ffi::c_void;
 
 pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 pub(super) use crate::message::emsg_cstr;
-pub(super) use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+pub(super) use crate::runtime::retired::estack_sfile;
 pub(super) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
 pub(super) use crate::value::expression::evaluator::gc::collect as garbage_collect;
 pub(super) use crate::value::expression::evaluator::vars::assert_error;
@@ -23,8 +23,6 @@ pub(super) use crate::message::reovim_msg_reset_scroll as msg_reset_scroll;
 pub(super) const VV_ERRMSG: i32 = 3;
 pub(super) const VV_EXCEPTION: i32 = 30;
 pub(super) const VV_TESTING: i32 = 76;
-/// `ESTACK_NONE` of `estack_arg_T`.
-pub(super) const ESTACK_NONE: i32 = 0;
 
 /// `test_garbagecollect_now()`: takes no argument and gives no result.
 #[unsafe(no_mangle)]

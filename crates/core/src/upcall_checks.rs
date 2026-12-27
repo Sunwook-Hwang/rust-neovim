@@ -479,9 +479,8 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_log_open_memline_err;
     let _: unsafe extern "C-unwind" fn(u32) =
         crate::upcall_exports_l3::reovim_upcall_l3_log_open_memline_err;
-    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32) -> *mut c_void =
-        reovim_text::upcalls::reovim_upcall_rt_estack_push;
-    let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_rt_estack_pop;
+    let _: fn(&core::ffi::CStr) = crate::upcall_exports_l3::reovim_upcall_l3_spell_source_begin;
+    let _: fn() = crate::upcall_exports_l3::reovim_upcall_l3_spell_source_end;
     let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_verbose_enter;
     let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_verbose_enter;
     let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_verbose_leave;

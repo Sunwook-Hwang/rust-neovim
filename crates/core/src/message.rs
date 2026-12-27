@@ -3,7 +3,10 @@ mod kind;
 pub mod retired;
 use crate::script::api_object::ApiString;
 use crate::unicode::CHARTAB;
-use crate::value::TypedPayload;
+use crate::value::{
+    TypedPayload,
+    execution_stack::{self, SourceName},
+};
 use core::{ffi::c_void, ptr};
 use kind::MessageId;
 pub use kind::PendingKind;
@@ -492,13 +495,6 @@ impl ConfirmState {
             self.buttons.clone()
         }
     }
-}
-#[repr(C)]
-pub struct SourceFrame {
-    pub line: i32,
-    pub name: *mut u8,
-    pub kind: i32,
-    pub info: *mut c_void,
 }
 #[repr(C)]
 pub struct MessageData {
@@ -3563,30 +3559,13 @@ struct SourceLocation<'a> {
     line: i32,
 }
 
-/// Runs `f` with the script line on top of the execution stack; `f` must not change that stack.
+/// Runs `f` with the name and the line of the script that runs.
 fn with_source_location<R>(f: impl FnOnce(SourceLocation<'_>) -> R) -> R {
-    // SAFETY: the stack is an array of `SourceFrame` that only the main thread uses, and a name that
-    // is not null ends with a NUL and lives as long as its frame.
-    let location = unsafe {
-        let stack = &*host::source_stack();
-        if stack.data.is_null() || stack.len <= 0 {
-            SourceLocation {
-                name: None,
-                line: 0,
-            }
-        } else {
-            let frame = &*stack
-                .data
-                .cast::<SourceFrame>()
-                .add((stack.len - 1) as usize);
-            SourceLocation {
-                name: (!frame.name.is_null())
-                    .then(|| core::ffi::CStr::from_ptr(frame.name.cast()).to_bytes()),
-                line: frame.line,
-            }
-        }
-    };
-    f(location)
+    let name = execution_stack::name();
+    f(SourceLocation {
+        name: name.as_deref().map(core::ffi::CStr::to_bytes),
+        line: execution_stack::line(),
+    })
 }
 /// Whether `name` is not the script that the last message named.
 fn other_source(name: &[u8]) -> bool {
@@ -3597,18 +3576,8 @@ fn error_source_bytes(location: SourceLocation<'_>) -> Option<Vec<u8>> {
     if !other_source(fallback) {
         return None;
     }
-    // SAFETY: `retired::estack_sfile(0)` returns null or an owned NUL-terminated C string to free.
-    let name_owned = unsafe {
-        let owned = retired::estack_sfile(0);
-        if owned.is_null() {
-            None
-        } else {
-            let bytes = core::ffi::CStr::from_ptr(owned.cast()).to_bytes().to_vec();
-            reovim_base::allocation::ops::free(owned.cast());
-            Some(bytes)
-        }
-    };
-    let name_bytes = name_owned.as_deref().unwrap_or(fallback);
+    let stack = retired::estack_sfile(SourceName::Here);
+    let name_bytes = stack.as_deref().map_or(fallback, core::ffi::CStr::to_bytes);
     let capacity = name_bytes.len() + b"Error in :".len() + 1;
     let mut out = vec![0u8; capacity];
     let len = format_error_in_name(name_bytes, &mut out);

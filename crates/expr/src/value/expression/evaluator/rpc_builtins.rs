@@ -1,8 +1,8 @@
 //! API/RPC builtin control keeps Native dispatch but owns argument and caller-scope lifetime.
-#[allow(unused_imports)]
 use self::rpc_builtins_funcs_retired::*;
 use super::builtin_table::ApiCall;
 use super::*;
+use crate::value::execution_stack;
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
@@ -170,9 +170,9 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     let mut saved_full = false;
     let mut saved_buffer_number = 0;
     let mut saved_entry = empty_saved_call();
+    let mut pushed = false;
     // SAFETY: `method`, `array`, `result`, and global caller-scope state are valid on the editor main thread.
     unsafe {
-        let stack = super::retired::hosts::exestack.get().cast::<GArray>();
         if nesting != 0 {
             saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
@@ -180,15 +180,10 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             userfunc::reovim_user_save_funccal(&mut saved_entry);
             let scope = provider::CALLER_SCOPE.with_borrow(Clone::clone);
             reovim_base::editor_globals::CURRENT_SCRIPT.set(scope.script);
-            garray::reovim_ga_grow(stack, 1);
-            let stack_ref = &mut *stack;
-            let slot = usize::try_from(stack_ref.len).unwrap_or(0);
-            stack_ref
-                .data
-                .cast::<provider::StackEntry>()
-                .add(slot)
-                .write(scope.entry);
-            stack_ref.len += 1;
+            if let Some(entry) = scope.entry {
+                execution_stack::push_again(entry);
+                pushed = true;
+            }
             saved_filename = reovim_base::editor_globals::AUTOCMD_FNAME.replace(scope.filename);
             saved_pattern = reovim_base::editor_globals::AUTOCMD_MATCH.replace(scope.pattern);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(scope.full));
@@ -205,7 +200,9 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
         drop(arena);
         if nesting != 0 {
             reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_script);
-            (*stack).len -= 1;
+            if pushed {
+                execution_stack::pop();
+            }
             reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_filename);
             reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_pattern);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));

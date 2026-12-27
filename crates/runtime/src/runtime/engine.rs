@@ -1,7 +1,6 @@
 //! Source files, buffer ranges and strings under a nestable script context.
-use super::{
-    ScriptContext, reader::ScriptSource, reovim_estack_pop, reovim_estack_push, retired, scripts,
-};
+use super::{ScriptContext, reader::ScriptSource, retired, scripts};
+use crate::value::execution_stack::{self, Kind, Name};
 use crate::{
     allocation::{xfree, xstrdup},
     environment::expand::expand_env_owned,
@@ -312,7 +311,7 @@ pub(crate) fn reovim_do_source_ext(
         cookie.state = BodyState::start(
             reovim_expr::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
                 true,
-                name.as_mut_ptr(),
+                name_cstr(&name),
                 0,
             ),
         );
@@ -352,13 +351,14 @@ pub(crate) fn reovim_do_source_ext(
             next_context.line = 0;
             reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
         }
-        reovim_estack_push(
-            1,
-            if sid > 0 {
-                scripts::name(sid)
-            } else {
-                name.as_mut_ptr()
-            },
+        let script_name = if sid > 0 {
+            scripts::name_text(sid)
+        } else {
+            Some(name_cstr(&name).to_owned())
+        };
+        execution_stack::push(
+            Kind::Script,
+            script_name.map(|name| Name::Shared(name.into())),
             0,
         );
         struct SourceCleanup {
@@ -374,7 +374,7 @@ pub(crate) fn reovim_do_source_ext(
                 if !self.armed {
                     return;
                 }
-                reovim_estack_pop();
+                execution_stack::pop();
                 if self.timed {
                     crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
                 }
@@ -426,7 +426,7 @@ pub(crate) fn reovim_do_source_ext(
         if reovim_base::editor_globals::got_int() {
             retired::source_message(4, None);
         }
-        reovim_estack_pop();
+        execution_stack::pop();
         verbose(3, fname);
         if timed {
             retired::source_time_message(fname, &mut start);

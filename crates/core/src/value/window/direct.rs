@@ -19,7 +19,6 @@ const FIND_ANY: i32 = 1;
 const FIND_DEFINE: i32 = 2;
 const ACTION_SPLIT: i32 = 3;
 const MAXLNUM: i32 = 0x7fff_ffff;
-const ETYPE_MODELINE: i32 = 4;
 const UV_FS_COPYFILE_FICLONE: i32 = 2;
 const RE_MAGIC: i32 = 1;
 
@@ -1053,20 +1052,13 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup as cleanup_enter;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup as cleanup_leave;
     #[inline]
-    pub(crate) fn modeline_push(line: i32) -> i32 {
-        // SAFETY: Pushes a static `"modelines"` entry onto the editor execution stack on the main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push(
-                ETYPE_MODELINE,
-                c"modelines".as_ptr().cast_mut().cast(),
-                line,
-            );
-        }
-        0
+    pub(crate) fn modeline_push(line: i32) {
+        use crate::value::execution_stack::{Kind, Name, push};
+        push(Kind::Modeline, Some(Name::Fixed(c"modelines")), line);
     }
     #[inline]
-    pub(crate) fn modeline_pop(_length: i32) {
-        crate::upcalls_runtime::reovim_upcall_rt_estack_pop()
+    pub(crate) fn modeline_pop() {
+        crate::value::execution_stack::pop()
     }
     #[inline]
     pub(crate) fn exit_editor() {

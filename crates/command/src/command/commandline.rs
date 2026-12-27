@@ -10,6 +10,7 @@ use super::{
 };
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
+use crate::value::execution_stack;
 use crate::value::expr_types::{Call, Function};
 use crate::{
     allocation::reovim_xfree,
@@ -90,22 +91,19 @@ fn has_ended(body: &RunningBody) -> bool {
             && !reovim_features::reovim_upcall_feat_ex_aborted_in_try())
 }
 
-/// The name by which breakpoints are set in `body`.
-fn debugger_name(body: &RunningBody) -> *const u8 {
+/// Runs `work` with the name by which breakpoints are set in `body`.
+fn with_debugger_name<R>(body: &RunningBody, work: impl FnOnce(&CStr) -> R) -> R {
     match body.kind {
-        BodyKind::Script => super::ex_docmd_retired::reovim_commandline_source_name().cast_const(),
-        BodyKind::Function { name, .. } => name.as_ptr().cast(),
+        BodyKind::Script => work(execution_stack::name().as_deref().unwrap_or_default()),
+        BodyKind::Function { name, .. } => work(name),
     }
 }
 
 /// Looks up the breakpoint of `body` that comes after `line`.
 fn find_next_breakpoint(body: &RunningBody, line: i32) {
-    body.state
-        .set_breakpoint(commandline_native::find_breakpoint(
-            body.is_script(),
-            debugger_name(body),
-            line,
-        ));
+    body.state.set_breakpoint(with_debugger_name(body, |name| {
+        commandline_native::find_breakpoint(body.is_script(), name, line)
+    }));
 }
 
 /// Runs the commands of `cmdline`, or of `source` when there is none, and those that `source` adds.
@@ -244,25 +242,18 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                         break;
                     }
                     if body.state.is_outdated() {
-                        find_next_breakpoint(
-                            body,
-                            *super::ex_docmd_retired::reovim_commandline_source_line(),
-                        );
+                        find_next_breakpoint(body, execution_stack::line());
                     }
                 }
                 let stored = &in_loop.lines.get_mut()[current_line];
                 let number = stored.number;
                 (next, line_end) = copy.hold(stored.text());
-                *super::ex_docmd_retired::reovim_commandline_source_line() = number;
+                execution_stack::set_line(number);
                 if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
-                    commandline_native::breakpoint(
-                        debugger_name(body),
-                        *super::ex_docmd_retired::reovim_commandline_source_line(),
-                    );
-                    find_next_breakpoint(
-                        body,
-                        *super::ex_docmd_retired::reovim_commandline_source_line(),
-                    );
+                    with_debugger_name(body, |name| {
+                        commandline_native::breakpoint(name, execution_stack::line());
+                    });
+                    find_next_breakpoint(body, execution_stack::line());
                 }
                 if reovim_base::editor_globals::do_profiling() == PROF_YES {
                     if is_function {
@@ -331,7 +322,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 if current_line == in_loop.lines.get_mut().len() {
                     in_loop.lines.get_mut().push(StoredLine::new(
                         CStr::from_ptr(next.cast()),
-                        *super::ex_docmd_retired::reovim_commandline_source_line(),
+                        execution_stack::line(),
                     ));
                 }
                 before = current_line as i32;
@@ -351,14 +342,10 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 did_inc = true;
             }
-            if (reovim_base::option_values::VERBOSE.get() >= 15
-                && !super::ex_docmd_retired::reovim_commandline_source_name().is_null())
+            if (reovim_base::option_values::VERBOSE.get() >= 15 && execution_stack::has_name())
                 || reovim_base::option_values::VERBOSE.get() >= 16
             {
-                reovim_verbose_command(
-                    *super::ex_docmd_retired::reovim_commandline_source_line(),
-                    next,
-                );
+                reovim_verbose_command(execution_stack::line(), next);
             }
             *commandline_native::recursive() += 1;
             let kept = next;
@@ -426,7 +413,7 @@ pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags:
             if stack.loop_level == 0 {
                 let kept = in_loop.lines.get_mut();
                 if let Some(last) = kept.last() {
-                    *super::ex_docmd_retired::reovim_commandline_source_line() = last.number;
+                    execution_stack::set_line(last.number);
                     kept.clear();
                     in_loop.current.set(0);
                 }

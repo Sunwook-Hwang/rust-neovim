@@ -26,7 +26,6 @@ use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 
-use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
 macro_rules! retired_shim {
     (safe $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {

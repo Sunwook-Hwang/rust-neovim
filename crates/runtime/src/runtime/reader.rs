@@ -3,6 +3,7 @@ use super::{
     engine::Cookie,
     lines::{LineContinuation, classify_continued_line, reovim_concat_continued_line},
 };
+use crate::value::execution_stack;
 use crate::{
     allocation::reovim_xcalloc as xcalloc,
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
@@ -28,7 +29,10 @@ fn byte_array(growsize: i32) -> GArray {
 }
 
 fn source_line(set: Option<i32>) -> i32 {
-    super::retired::exestack_top(set).map_or(0, |(line, _)| line)
+    if let Some(line) = set {
+        execution_stack::set_line(line);
+    }
+    execution_stack::line()
 }
 
 fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
@@ -185,7 +189,7 @@ fn read_script_line(cookie: &mut Cookie, concat: bool) -> *mut u8 {
         if cookie.state.is_outdated() && !from_buffer {
             cookie.state.set_breakpoint(dbg_find_breakpoint(
                 true,
-                cookie.filename,
+                CStr::from_ptr(cookie.filename.cast()),
                 source_line(None),
             ));
         }
@@ -238,7 +242,7 @@ fn read_script_line(cookie: &mut Cookie, concat: bool) -> *mut u8 {
             }
         }
         if !from_buffer && cookie.state.stops_at(|| source_line(None)) {
-            let name = cookie.filename;
+            let name = CStr::from_ptr(cookie.filename.cast());
             let lnum = source_line(None);
             dbg_breakpoint(name, lnum);
             cookie

@@ -7,6 +7,7 @@ use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
+use crate::value::execution_stack;
 use crate::value::expr_types::FunctionProfile;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, Deferred, FC_NATIVE_REF, Function};
@@ -1834,51 +1835,47 @@ impl LineSource for FunctionSource<'_> {
             return None;
         };
         let state = self.body.state;
-        let name = name.as_ptr().cast_mut().cast();
-        // SAFETY: The lines are texts of the running function; `name` is its name and `call` runs it.
-        unsafe {
-            let next_breakpoint = || {
-                state.set_breakpoint(
-                    crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
-                        false,
-                        name,
-                        *retired::reovim_userfunc_source_line(),
-                    ),
-                );
-            };
-            if state.is_outdated() {
-                next_breakpoint();
-            }
-            let profiling = reovim_base::editor_globals::do_profiling() == 1;
-            let profiled = self.function.filter(|_| profiling);
-            if let Some(function) = profiled {
-                crate::profile::reovim_profile_function_line_end(function);
-            }
-            let mut line = None;
-            if !error_ends(aborts) && !state.finished.get() {
-                let mut read = self.read.get();
-                while let Some(text) = self.lines.get(read) {
-                    read += 1;
-                    if let Some(text) = text {
-                        line = Some(SourceLine::copy_of(text.to_bytes()));
-                        break;
-                    }
-                }
-                self.read.set(read);
-                if line.is_some() {
-                    FUNC_LINE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                    *retired::reovim_userfunc_source_line() = read as i32;
-                    if let Some(function) = profiled {
-                        crate::profile::reovim_profile_function_line_start(function);
-                    }
-                }
-            }
-            if state.stops_at(|| *retired::reovim_userfunc_source_line()) {
-                retired::reovim_userfunc_breakpoint(name, *retired::reovim_userfunc_source_line());
-                next_breakpoint();
-            }
-            line
+        let next_breakpoint = || {
+            state.set_breakpoint(
+                crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(
+                    false,
+                    name,
+                    execution_stack::line(),
+                ),
+            );
+        };
+        if state.is_outdated() {
+            next_breakpoint();
         }
+        let profiling = reovim_base::editor_globals::do_profiling() == 1;
+        let profiled = self.function.filter(|_| profiling);
+        if let Some(function) = profiled {
+            crate::profile::reovim_profile_function_line_end(function);
+        }
+        let mut line = None;
+        if !error_ends(aborts) && !state.finished.get() {
+            let mut read = self.read.get();
+            while let Some(text) = self.lines.get(read) {
+                read += 1;
+                if let Some(text) = text {
+                    line = Some(SourceLine::copy_of(text.to_bytes()));
+                    break;
+                }
+            }
+            self.read.set(read);
+            if line.is_some() {
+                FUNC_LINE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                execution_stack::set_line(read as i32);
+                if let Some(function) = profiled {
+                    crate::profile::reovim_profile_function_line_start(function);
+                }
+            }
+        }
+        if state.stops_at(execution_stack::line) {
+            retired::reovim_userfunc_breakpoint(name, execution_stack::line());
+            next_breakpoint();
+        }
+        line
     }
     fn kind(&self) -> SourceKind {
         SourceKind::Function
@@ -2912,7 +2909,7 @@ unsafe fn get_function_body(
             if show {
                 retired::ui_ext_cmdline_block_append(indent as usize, line);
             }
-            let current = *retired::reovim_userfunc_source_line();
+            let current = execution_stack::line();
             let sourced = command
                 .source
                 .get()
@@ -3261,8 +3258,7 @@ fn new_lambda(args: Vec<CString>, body: &[u8], uses_locals: bool) -> Option<Part
     }
     function.varargs = true;
     function.flags.set(flags);
-    // SAFETY: the source line lives on the main thread.
-    function.script.line += unsafe { *retired::reovim_userfunc_source_line() } - 1;
+    function.script.line += execution_stack::line() - 1;
     let function = FunctionRef::from(function);
     functions::list(&function);
     if is_closure {
@@ -3463,7 +3459,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
         fn_host::set_depth(depth + 1);crate::search::patterns::retired::entry_save_search_patterns();
         let redo=(!retired::ins_compl_active()).then(reovim_base::key_input::save_redo);
         fp.calls.update(|calls| calls + 1);crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp.clone(),result);
-        (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, fp.name.as_ptr().cast_mut().cast(), 0));
+        (*fc).state=BodyState::start(crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint(false, &fp.name, 0));
         let lambda=fp.name.to_bytes().starts_with(b"<lambda>");
         (*fc).locals.start_scope(2);
         if !selfdict.is_null(){
@@ -3518,7 +3514,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
             index+=1;
         }
         reovim_base::editor_globals::adjust_redrawing_disabled(1);let sandbox=fp.flags.get() & FC_SANDBOX != 0;if sandbox{reovim_base::editor_globals::adjust_sandbox(1);}
-        retired::estack_push_ufunc(fp,1);
+        execution_stack::push(execution_stack::Kind::Function,Some(execution_stack::Name::Function(fp.clone())),1);
         if host_verbose()>=12{
             reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(0,None,0);
             if host_verbose() >= 14 {
@@ -3572,11 +3568,11 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
             if safe_tv::is_aborting(){retired::print_message(1,None,0);}else if let Some(crate::value::ScalarSnapshot::Number(n)) = (*(*fc).result).scalar_snapshot(){retired::print_message(2,None,n);}else{verbose_value(&mut *(*fc).result,true);}
             crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
-        retired::estack_pop();
+        execution_stack::pop();
         drop(context);
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{reovim_base::editor_globals::adjust_sandbox(-1);}
-        if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
+        if host_verbose()>=12 && execution_stack::has_name(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         fp.calls.update(|calls| calls - 1);
         if let Some(redo)=redo{reovim_base::key_input::restore_redo(redo);}crate::search::patterns::retired::entry_restore_search_patterns();
@@ -3767,7 +3763,7 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 }
                 reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
-            let top = *retired::reovim_userfunc_source_line();
+            let top = execution_stack::line();
             let entry = dictionary
                 .item
                 .as_ref()
@@ -3855,15 +3851,15 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 && !redefines
                 && find_byte_offset(key_bytes, b'#').is_some()
             {
-                let source = retired::reovim_userfunc_source_name();
+                let source = execution_stack::name();
                 let mut matches = false;
-                if !source.is_null() {
+                if let Some(source) = &source {
                     let script = OwnedXString::from_raw(crate::runtime::reovim_autoload_name(
                         key.as_ptr(),
                         key_bytes.len(),
                     ));
                     let script_bytes = CStr::from_ptr(script.as_ptr().cast()).to_bytes();
-                    let source_bytes = CStr::from_ptr(source.cast()).to_bytes();
+                    let source_bytes = source.to_bytes();
                     if let Some((suffix, tail)) =
                         autoload_tail_candidate(source_bytes, script_bytes)
                         && crate::paths::retired::entry_path_fnamecmp(

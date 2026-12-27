@@ -33,7 +33,7 @@ use core::{ffi::c_void, mem::size_of};
 /// The evaluator and `:for` hosts live in L4 `reovim-expr`; the L4 shims below supply them.
 type EvaluatorHost = c_void;
 type IterationHost = c_void;
-use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
+use crate::runtime::retired::estack_sfile;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as get_return_cmd;
 
@@ -65,14 +65,11 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as reovim_pending
 /// Where the script is now: its name, which the caller frees and which is null outside of one, and
 /// the line.
 pub(super) fn source_place() -> (*mut u8, i32) {
-    // SAFETY: The bottom entry of the execution stack stays for the life of the editor, so the
-    // stack has a last one.
-    unsafe {
-        let stack = &*exestack.get();
-        let entries = stack.data.cast::<crate::value::expr_types::StackEntry>();
-        let line = (*entries.add(stack.len as usize - 1)).line;
-        (estack_sfile(ESTACK_NONE), line)
-    }
+    let name = estack_sfile(crate::value::execution_stack::SourceName::Here);
+    let name = name.map_or(core::ptr::null_mut(), |name| {
+        reovim_base::line_source::SourceLine::copy_of(name.to_bytes()).into_raw()
+    });
+    (name, crate::value::execution_stack::line())
 }
 
 extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, length: isize) {

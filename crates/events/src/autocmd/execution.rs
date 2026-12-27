@@ -3,6 +3,7 @@ use super::{
     registration::{ActiveCommand, FastPatternKind},
     registry,
 };
+use crate::value::execution_stack::{self, Name};
 use crate::{
     script::api_object::{ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
@@ -232,31 +233,6 @@ pub(super) fn duplicate_with_size(text: Option<&CStr>) -> (*mut u8, usize) {
         }
     }
 }
-#[repr(C)]
-struct EstackEntry {
-    lnum: i32,
-    _pad: u32,
-    name: *mut u8,
-    etype: i32,
-    _pad2: u32,
-    info: *mut ActiveCommand,
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<EstackEntry>() == crate::autocmd::registration::STACK_ITEM);
-    assert!(core::mem::offset_of!(EstackEntry, name) == STACK_NAME);
-    assert!(core::mem::offset_of!(EstackEntry, info) == STACK_INFO);
-};
-
-fn with_stack_entry<R>(f: impl FnOnce(&mut EstackEntry) -> R) -> R {
-    // SAFETY: Main-thread autocmd execution always has an active `estack` frame.
-    let entry = unsafe {
-        let stack = &*crate::autocmd::registration::STACK;
-        assert!(stack.len > 0);
-        &mut *stack.data.cast::<EstackEntry>().add(stack.len as usize - 1)
-    };
-    f(entry)
-}
 #[inline]
 fn match_pattern(
     pat: &mut Pattern,
@@ -298,15 +274,7 @@ fn match_pattern(
 /// Clears the current entry's borrowed name and drops the reference it held
 /// on `(*apc).last_pattern`.
 pub(super) fn release_stack_name(apc: &ActiveCommand) {
-    let had_name = with_stack_entry(|entry| {
-        if entry.name.is_null() {
-            false
-        } else {
-            entry.name = ptr::null_mut();
-            true
-        }
-    });
-    if had_name {
+    if execution_stack::replace_name(None) {
         crate::autocmd::registry::unref_pattern(apc.last_pattern);
     }
 }
@@ -340,7 +308,7 @@ pub(super) fn next(apc: &mut ActiveCommand) {
             if !matches {
                 return ControlFlow::Continue(false);
             }
-            if pat.name.is_null() {
+            let name = pat.name.get_or_insert_with(|| {
                 let name_bytes = event_name_bytes(apc.event);
                 let format = super::retired::reovim_autocmd_translate(
                     c"%s Autocommands for \"%s\"".as_ptr().cast(),
@@ -350,10 +318,13 @@ pub(super) fn next(apc: &mut ActiveCommand) {
                 let mut buf = vec![0u8; size];
                 let written = format_two_str_template(fmt_bytes, name_bytes, pat_bytes, &mut buf);
                 NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                pat.name = duplicate_bytes(&buf[..written]);
-            }
+                CStr::from_bytes_until_nul(&buf[..=written])
+                    .unwrap_or_default()
+                    .into()
+            });
+            let name = name.clone();
             pat.refs += 1;
-            ControlFlow::Break(Some((i, pat_ptr, Some(pat.name))))
+            ControlFlow::Break(Some((i, pat_ptr, Some(name))))
         },
         |_| ControlFlow::Continue(()),
     )
@@ -362,18 +333,12 @@ pub(super) fn next(apc: &mut ActiveCommand) {
         if let Some(text) = new_name {
             if reovim_base::option_values::VERBOSE.get() >= 8 {
                 super::retired::reovim_autocmd_execution_verbose(0, None);
-                super::retired::reovim_autocmd_execution_verbose(1, super::groups::opt_cstr(text));
+                super::retired::reovim_autocmd_execution_verbose(1, Some(&text));
                 super::retired::reovim_autocmd_execution_verbose(2, None);
             }
-            // The entry borrows the pattern's name and holds a reference
-            // on it, so deleting the autocmd mid-fire cannot free it.
-            let had_old = with_stack_entry(|entry| {
-                let had_old = !entry.name.is_null();
-                entry.name = text;
-                entry.info = apc;
-                had_old
-            });
-            if had_old {
+            // The active command keeps a reference on the pattern, so deleting the autocommand
+            // while it runs cannot free it.
+            if execution_stack::replace_name(Some(Name::Shared(text))) {
                 crate::autocmd::registry::unref_pattern(apc.last_pattern);
             }
         }
@@ -383,7 +348,6 @@ pub(super) fn next(apc: &mut ActiveCommand) {
         return;
     }
     release_stack_name(apc);
-    with_stack_entry(|entry| entry.info = ptr::null_mut());
     apc.last_pattern = ptr::null_mut();
     apc.index = usize::MAX;
 }
@@ -541,7 +505,7 @@ fn getnext(apc: &mut ActiveCommand) -> Option<SourceLine> {
         }
         super::retired::set_nested(ac.nested);
         reovim_base::editor_globals::CURRENT_SCRIPT.set(ac.script);
-        apc.script = ac.script;
+        execution_stack::set_definition(ac.script);
         if let Some(command) = super::groups::opt_cstr(ac.command) {
             let cmd = SourceLine::copy_of(command.to_bytes());
             if oneshot {
@@ -667,12 +631,6 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `offsetof(estack_T, es_name)`
-pub(crate) const STACK_NAME: usize =
-    core::mem::offset_of!(crate::value::expr_types::StackEntry, name);
-/// `offsetof(estack_T, es_info)`
-pub(crate) const STACK_INFO: usize =
-    core::mem::offset_of!(crate::value::expr_types::StackEntry, info);
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;
 

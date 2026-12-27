@@ -6,9 +6,11 @@ use crate::{
     value::abi_types::{ScriptContext, ScriptItem},
 };
 use core::{
+    ffi::CStr,
     fmt, ptr,
     sync::atomic::{AtomicI32, Ordering},
 };
+use std::ffi::CString;
 
 /// `snprintf` into `buf`: the text is cut to fit and always ends in a NUL.
 fn write_fmt_cstr(buf: &mut [u8], args: fmt::Arguments<'_>) {
@@ -45,6 +47,13 @@ pub(super) fn with_script<R>(id: i32, work: impl FnOnce(&mut ScriptItem) -> R) -
 
 pub(super) fn name(id: i32) -> *mut u8 {
     with_script(id, |script| script.name).unwrap_or(ptr::null_mut())
+}
+
+/// The name of the script `id`, none for a text that has no file.
+pub(super) fn name_text(id: i32) -> Option<CString> {
+    let name = name(id);
+    // SAFETY: a name that is not null ends in a NUL and stays as long as the editor.
+    (!name.is_null()).then(|| unsafe { CStr::from_ptr(name.cast()) }.to_owned())
 }
 
 pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut ScriptItem {

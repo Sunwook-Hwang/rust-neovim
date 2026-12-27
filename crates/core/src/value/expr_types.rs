@@ -4,7 +4,7 @@
 use crate::value::function::PartialFunction;
 use crate::value::*;
 use core::cell::{Cell, RefCell};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use core::ptr;
 use std::ffi::CString;
 
@@ -231,17 +231,6 @@ impl Function {
         (self.flags.get() & FC_NATIVE_REF != 0).then(|| (ScriptEngine::Native, self.lua_ref.get()))
     }
 }
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct StackEntry {
-    pub line: i32,
-    pub name: *mut u8,
-    pub kind: i32,
-    pub info: *mut c_void,
-}
-/// Where the script context is in the `info` of an autocommand's entry. The autocommands check it.
-pub const ACTIVE_COMMAND_SCRIPT: usize = 64;
 
 #[repr(C)]
 pub struct SavedCall {

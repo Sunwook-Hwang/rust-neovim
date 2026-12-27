@@ -44,7 +44,10 @@ mod upcall_exports {
         ()
     );
     ac_export!(safe reovim_upcall_ev_ac_aucmd_del_for_event_and_group, ar::aucmd_del_for_event_and_group, (event: i32, group: i32));
-    ac_export!(safe reovim_upcall_ev_ac_au_get_autocmds_for_event, ar::au_get_autocmds_for_event, (event: i32) -> *mut Commands);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands {
+        ar::au_get_autocmds_for_event(event)
+    }
     ac_export!(safe reovim_upcall_ev_ac_aubuflocal_remove, crate::autocmd::registration::reovim_autocmd_remove_buffer, (buffer: BufferNumber));
     ac_export!(reovim_upcall_ev_ac_augroup_add, ar::augroup_add, (name: *const u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_augroup_del, ar::augroup_del, (name: *const u8, stupid_legacy_mode: bool));

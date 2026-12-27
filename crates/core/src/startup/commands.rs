@@ -3,11 +3,12 @@
 
 use super::{main_retired as host, params::StartupParams};
 use crate::{
-    allocation::xfree, environment::access::os_getenv,
+    allocation::xfree,
+    environment::access::os_getenv,
     upcalls_features::reovim_upcall_feat_qf_jump as qf_jump,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
-    upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push,
-    upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop, value::abi_types::ScriptContext,
+    value::abi_types::ScriptContext,
+    value::execution_stack::{self, Kind, Name},
 };
 use core::ffi::{CStr, c_int};
 use reovim_base::editor_globals::CURRENT_SCRIPT;
@@ -19,7 +20,7 @@ pub(super) fn execute_env(env: &CStr) -> c_int {
         if cmd.is_null() {
             return 0;
         }
-        estack_push(7, env.as_ptr().cast_mut().cast(), 0);
+        execution_stack::push(Kind::Environment, Some(Name::Shared(env.into())), 0);
         let context = CURRENT_SCRIPT.get();
         let script = CURRENT_SCRIPT.enter(ScriptContext {
             id: -4,
@@ -28,7 +29,7 @@ pub(super) fn execute_env(env: &CStr) -> c_int {
             ..context
         });
         do_cmdline_cmd(CStr::from_ptr(cmd.cast()));
-        estack_pop();
+        execution_stack::pop();
         drop(script);
         xfree(cmd.cast());
         1
@@ -44,12 +45,16 @@ pub(super) fn exe_pre_commands(params: &StartupParams) {
         }
         let cmds = params.pre_commands.as_ptr();
         host::set_startup_cursor_lnum(0);
-        estack_push(6, c"pre-vimrc command line".as_ptr().cast_mut().cast(), 0);
+        execution_stack::push(
+            Kind::Arguments,
+            Some(Name::Fixed(c"pre-vimrc command line")),
+            0,
+        );
         CURRENT_SCRIPT.set_id(-2);
         for i in 0..count as usize {
             do_cmdline_cmd(CStr::from_ptr((*cmds.add(i)).cast()));
         }
-        estack_pop();
+        execution_stack::pop();
         CURRENT_SCRIPT.set_id(0);
         host::startup_time_msg(c"--cmd commands");
     }
@@ -67,7 +72,7 @@ pub(super) fn exe_commands(params: &StartupParams) {
         if tagname.is_null() && host::startup_cursor_lnum() <= 1 {
             host::set_startup_cursor_lnum(0);
         }
-        estack_push(6, c"command line".as_ptr().cast_mut().cast(), 0);
+        execution_stack::push(Kind::Arguments, Some(Name::Fixed(c"command line")), 0);
         CURRENT_SCRIPT.set(ScriptContext {
             id: -3,
             sequence: 0,
@@ -79,7 +84,7 @@ pub(super) fn exe_commands(params: &StartupParams) {
                 xfree((*cmds.add(i)).cast());
             }
         }
-        estack_pop();
+        execution_stack::pop();
         CURRENT_SCRIPT.set_id(0);
         // A command may have switched windows or entered Ex mode.
         if host::startup_cursor_lnum() == 0 {

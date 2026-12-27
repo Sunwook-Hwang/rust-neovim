@@ -37,11 +37,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_profile_setlimit(a: i64, b: Clock) -> u64;
     pub fn reovim_upcall_l4e_time_init(a: U, b: U);
     pub fn reovim_upcall_l4e_time_start(a: U);
-    pub fn reovim_upcall_l4e_estack_push(a: N, b: *mut u8, c: N) -> V;
     pub fn reovim_upcall_l4e_runtimepath_default(a: B) -> *mut u8;
     pub fn reovim_upcall_l4e_do_in_runtimepath(a: *mut u8, b: N, c: RtpCb, d: V) -> N;
     pub safe fn reovim_upcall_l4e_runtime_init();
-    pub safe fn reovim_upcall_l4e_estack_init();
     pub safe fn reovim_upcall_l4e_load_plugins();
     pub safe fn reovim_upcall_l4e_list_version();
     pub safe fn reovim_upcall_l4e_min_vim_version() -> N;
@@ -703,7 +701,6 @@ mod link_test_stubs_split {
         reovim_upcall_l3_regex_is_file(N) -> B;
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
-        reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;
         reovim_upcall_l4e_uc_clear(V);
     }
     crate::upcall_link_test_stubs! {

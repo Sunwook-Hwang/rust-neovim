@@ -1908,6 +1908,7 @@ pub mod dict_walk;
 pub mod dict_watch;
 pub mod equal;
 pub mod event;
+pub mod execution_stack;
 pub mod list_change;
 pub mod list_items;
 pub mod list_walk;

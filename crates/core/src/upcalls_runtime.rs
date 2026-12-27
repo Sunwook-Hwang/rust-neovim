@@ -2,7 +2,7 @@
 
 use crate::allocation::Arena;
 use crate::script::api_object::ApiArray as Array;
-use crate::value::{abi_types::ScriptContext, expr_types::StackEntry};
+use crate::value::{abi_types::ScriptContext, execution_stack::SourceName};
 use core::ffi::c_void;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -37,9 +37,6 @@ unsafe extern "C-unwind" {
         ret_sid: *mut i32,
     ) -> i32;
     pub fn reovim_upcall_rt_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32;
-    pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry;
-    pub safe fn reovim_upcall_rt_estack_pop();
-    pub fn reovim_upcall_rt_estack_sfile(which: i32) -> *mut u8;
     pub fn reovim_upcall_rt_get_lib_dir() -> *mut u8;
     pub fn reovim_upcall_rt_get_scriptname(
         script_ctx: ScriptContext,
@@ -72,11 +69,8 @@ unsafe extern "C-unwind" {
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
-    /// A call of `function` starts, which holds it until the entry is popped.
-    pub safe fn reovim_upcall_rt_estack_push_ufunc(
-        function: &crate::value::expr_types::Function,
-        lnum: i32,
-    );
+    /// `estack_sfile()`: a text for what runs, none where nothing has a name.
+    pub safe fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList;
 }
 
@@ -101,10 +95,9 @@ mod test_stubs {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C-unwind" fn reovim_upcall_rt_estack_pop() {}
-
-    #[unsafe(no_mangle)]
-    pub fn reovim_upcall_rt_estack_push_ufunc(_: &crate::value::expr_types::Function, _: i32) {}
+    pub fn reovim_upcall_rt_estack_sfile(_: SourceName) -> Option<std::ffi::CString> {
+        None
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
@@ -140,8 +133,6 @@ mod test_stubs {
     stub_zero! {
         reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;
-        reovim_upcall_rt_estack_push(i32, *mut u8, i32) -> *mut StackEntry;
-        reovim_upcall_rt_estack_sfile(i32) -> *mut u8;
         reovim_upcall_rt_get_lib_dir() -> *mut u8;
         reovim_upcall_rt_get_scriptname(ScriptContext, *mut bool) -> *mut u8;
         reovim_upcall_rt_new_script_item(*mut u8, *mut i32) -> *mut c_void;

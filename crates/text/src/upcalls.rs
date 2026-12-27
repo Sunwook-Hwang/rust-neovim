@@ -18,6 +18,9 @@ pub enum VisualWord {
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// The spell file `name` is read until [`reovim_upcall_l3_spell_source_end`].
+    pub safe fn reovim_upcall_l3_spell_source_begin(name: &core::ffi::CStr);
+    pub safe fn reovim_upcall_l3_spell_source_end();
     /// Adds a match that is found in `filename`, none for the current buffer.
     pub safe fn reovim_upcall_l5i_compl_add_infercase(
         text: &[u8],
@@ -109,8 +112,6 @@ unsafe extern "C-unwind" {
         delete: bool,
     );
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
-    pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
-    pub safe fn reovim_upcall_rt_estack_pop();
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;

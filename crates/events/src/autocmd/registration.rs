@@ -2,10 +2,9 @@
 use super::{field, local_number, normalize, registry};
 use crate::regex::SharedRegex;
 use crate::{
-    garray::GArray,
     script::api_object::ApiObject,
     value::abi_types::{Command, Pattern, PatternRegex, PatternScope},
-    value::{Callback, abi_types::ScriptContext, mbyte::Position},
+    value::{Callback, mbyte::Position},
 };
 use core::{
     ffi::CStr,
@@ -211,14 +210,10 @@ pub struct ActiveCommand {
     pub tail: *mut u8,
     pub group: i32,
     pub event: i32,
-    pub script: ScriptContext,
     pub buffer: i32,
     pub data: *mut ApiObject,
     pub next: *mut ActiveCommand,
 }
-const _: () = assert!(
-    core::mem::offset_of!(ActiveCommand, script) == crate::value::expr_types::ACTIVE_COMMAND_SCRIPT
-);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i8)]
 pub(crate) enum FastPatternKind {
@@ -359,7 +354,7 @@ fn register_bytes(
                         PatternScope::FILE_NAMES
                     },
                     allow_dirs,
-                    name: ptr::null_mut(),
+                    name: None,
                 }));
                 if event == EVENTS[0] && !registry::has_commands(EVENTS[0]) {
                     let mut mode = [0u8; 4];
@@ -421,9 +416,7 @@ fn register_bytes(
                 ac.callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&*cb);
             }
             ac.script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
-            let stack = &*STACK;
-            let item = stack.data.add((stack.len - 1) as usize * STACK_ITEM);
-            ac.script.line += *field::<i32>(item.cast(), STACK_LINE);
+            ac.script.line += crate::value::execution_stack::line();
             crate::upcalls::reovim_lua_set_sctx(&mut ac.script);
             ac.once = once;
             ac.nested = nested;
@@ -643,7 +636,6 @@ crate::foundations::layout!(
         tail,
         group,
         event,
-        script,
         buffer,
         data,
         next
@@ -666,12 +658,6 @@ crate::foundations::layout!(
 pub(crate) const EVENTS: [i32; 5] = [84, 39, 41, 144, 143];
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-/// `&exestack`
-pub(crate) const STACK: *const GArray = crate::value::abi_types::exestack.get().cast_const();
-/// `sizeof(estack_T)`
-pub(crate) const STACK_ITEM: usize = size_of::<crate::value::expr_types::StackEntry>();
-/// `offsetof(estack_T, es_lnum)`
-pub(crate) const STACK_LINE: usize = 0;
 /// `&active_apc_list`
 pub(crate) const ACTIVE: *const *mut ActiveCommand =
     crate::autocmd::retired::active_apc_list.get().cast_const();

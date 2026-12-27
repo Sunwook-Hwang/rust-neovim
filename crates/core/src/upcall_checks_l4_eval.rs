@@ -46,7 +46,6 @@ macro_rules! crt {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = reovim_runtime::upcall_exports::$n;
     };
 }
-crt!(reovim_upcall_l4e_estack_push, (N, *mut u8, N) -> V);
 /// A downcall both sides declare as a safe Rust function.
 macro_rules! rrt {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
@@ -64,7 +63,6 @@ rrt!(
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
 crt!(reovim_upcall_l4e_do_in_runtimepath, (*mut u8, N, RtpCb, V) -> N);
 crt!(reovim_upcall_l4e_runtime_init, ());
-crt!(reovim_upcall_l4e_estack_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());
 
 /// Downcalls defined at the `reovim-features` crate root (ex_eval, profile).

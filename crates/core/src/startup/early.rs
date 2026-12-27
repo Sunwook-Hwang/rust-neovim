@@ -18,7 +18,6 @@ use crate::{
     upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
     upcalls_l4_eval::{
         reovim_upcall_l4e_e_set_vim_var as set_vim_var,
-        reovim_upcall_l4e_estack_init as estack_init,
         reovim_upcall_l4e_runtime_init as runtime_init,
         reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
         reovim_upcall_l4e_v_set_str as set_vim_var_string,
@@ -36,7 +35,7 @@ use std::ffi::CString;
 
 pub(super) fn early_init(clean: bool, argv0: Option<&core::ffi::CStr>) {
     os_hint_priority();
-    estack_init();
+    crate::value::execution_stack::push(crate::value::execution_stack::Kind::Top, None, 0);
     eval_init();
     set_vim_var_nr(host::VV_STARTTIME, os_realtime());
     init_path(argv0.unwrap_or(c"nvim"));

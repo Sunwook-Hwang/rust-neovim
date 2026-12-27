@@ -9,7 +9,7 @@ use crate::{
     decoration::ApiString, startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
-    value::abi_types::ScriptContext, value::abi_types::exestack,
+    value::abi_types::ScriptContext,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
@@ -56,9 +56,6 @@ const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
 const WIN_NS_HL_ACTIVE: usize = 32;
-const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
-const ESTACK_LNUM: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
-const ESTACK_NAME: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, name);
 
 // Thread-local highlight-group state previously held in `static mut` globals.
 
@@ -3259,41 +3256,6 @@ pub(crate) fn put_uname_slice(name: impl Into<Box<[u8]>>, id: i32) {
     });
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct EstackFrame {
-    lnum: i32,
-    _pad: u32,
-    name: *const u8,
-    _rest: [u8; ESTACK_SIZE - 8 - core::mem::size_of::<*const u8>()],
-}
-
-const _: () = assert!(core::mem::size_of::<EstackFrame>() == ESTACK_SIZE);
-const _: () = assert!(core::mem::offset_of!(EstackFrame, lnum) == ESTACK_LNUM);
-const _: () = assert!(core::mem::offset_of!(EstackFrame, name) == ESTACK_NAME);
-
-fn top_estack_frame() -> Option<EstackFrame> {
-    // SAFETY: `exestack` is a live global grow-array of `EstackFrame` entries.
-    unsafe {
-        let es = &*exestack.get().cast_const();
-        let len = usize::try_from(es.len).ok()?;
-        if len == 0 || es.data.is_null() {
-            return None;
-        }
-        slice::from_raw_parts(es.data.cast::<EstackFrame>(), len)
-            .last()
-            .copied()
-    }
-}
-
-pub(crate) fn reovim_highlight_source_line() -> i32 {
-    top_estack_frame().map_or(0, |frame| frame.lnum)
-}
-
-pub(crate) fn reovim_highlight_sourcing_named() -> bool {
-    top_estack_frame().is_some_and(|frame| !frame.name.is_null())
-}
-
 /// Triggers `ColorSchemePre` when `before`, `ColorScheme` otherwise, for the scheme `name`.
 pub(crate) fn reovim_highlight_colors_autocmd(before: bool, name: &CStr) -> bool {
     let event = if before {
@@ -3329,8 +3291,6 @@ pub(super) mod host_fns {
         reovim_highlight_colors_autocmd as colors_autocmd,
         reovim_highlight_group_event as group_event,
         reovim_highlight_source_colors as source_colors,
-        reovim_highlight_source_line as source_line,
-        reovim_highlight_sourcing_named as sourcing_named,
     };
     #[inline(always)]
     pub(crate) fn numbers_8() -> &'static [i32] {

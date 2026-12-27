@@ -14,8 +14,7 @@ pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
         if (*pat).refs == 0 {
             reovim_base::array_host::free((*pat).pattern.cast());
             (*pat).pattern = ptr::null_mut();
-            reovim_base::array_host::free((*pat).name.cast());
-            (*pat).name = ptr::null_mut();
+            (*pat).name = None;
             if let Some(regex) = (*pat).regex.take() {
                 super::registration::release_regex(regex);
             }

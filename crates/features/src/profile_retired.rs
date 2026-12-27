@@ -19,7 +19,6 @@ pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
-use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
@@ -30,9 +29,6 @@ pub use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 use crate::ffi::libc_ext::stderr;
 
-/// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).
-const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
-const ESTACK_LNUM: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 /// `VV_PROFILING` (eval_defs.h).
 const VV_PROFILING: i32 = 37;
 /// `IOSIZE` (globals.h).
@@ -149,14 +145,7 @@ static pexpand_cmds: Commands = Commands([
 // was `_(message)`, so the startup table names `reovim_text_gettext`.
 /// `SOURCING_LNUM`.
 pub(crate) fn reovim_profile_source_line() -> i32 {
-    // SAFETY: Main-thread exestack has at least one active sourcing entry.
-    unsafe {
-        (*exestack.get())
-            .data
-            .add(((*exestack.get()).len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
-            .cast::<i32>()
-            .read()
-    }
+    crate::value::execution_stack::line()
 }
 pub(crate) fn reovim_profile_stderr() -> *mut c_void {
     // SAFETY: C `stderr` stream global is process-initialized.
@@ -190,9 +179,7 @@ pub static reovim_profile_native_callbacks: [Address; 5] = [
 ];
 /// The constants the callbacks and entry points use, in the order the verify test expects.
 #[allow(dead_code)]
-pub static reovim_profile_native_constants: [usize; 9] = [
-    ESTACK_SIZE,
-    ESTACK_LNUM,
+pub static reovim_profile_native_constants: [usize; 7] = [
     VV_PROFILING as usize,
     EXPAND_CONTEXTS[0] as usize,
     EXPAND_CONTEXTS[1] as usize,

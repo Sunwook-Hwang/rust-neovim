@@ -9,6 +9,7 @@
 //! fall back transparently to `do_cmdline`.
 
 use super::*;
+use crate::value::execution_stack;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalMut;
 use std::cell::RefCell;
@@ -585,10 +586,7 @@ impl Drop for SlotFrameGuard {
 
 #[inline]
 fn set_source_line(line: i32) {
-    // SAFETY: Updates the active `exestack` frame source line on the main editor thread.
-    unsafe {
-        *retired::reovim_userfunc_source_line() = line;
-    }
+    execution_stack::set_line(line);
 }
 
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.

@@ -1,4 +1,4 @@
-//! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
+//! Direct C entry points, globals (`script_items`), and host structs for retired `runtime.c`.
 use super::{IOBUFF, NAMEBUFF, cache, complete, script_info, source};
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     script::{Call, Keep, api_object::integer, api_own::OwnedError},
     value::Value,
     value::abi_types::{Exarg, ScriptContext},
-    value::expr_types::StackEntry,
+    value::execution_stack,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -33,7 +33,7 @@ pub(super) const OPEN_FLAGS: i32 = 0; // O_RDONLY
 #[cfg(windows)]
 pub(super) const OPEN_FLAGS: i32 = 0x8080; // O_RDONLY | O_BINARY | O_NOINHERIT
 
-pub use crate::value::abi_types::{exestack, script_items};
+pub use crate::value::abi_types::script_items;
 
 static LAST_CURRENT_SID_SEQ: AtomicI32 = AtomicI32::new(0);
 static RUNTIME_EXPAND_FLAGS: AtomicI32 = AtomicI32::new(0);
@@ -244,70 +244,41 @@ pub(super) fn source_range_is_lua(e: &Exarg) -> bool {
     !error.has_error() && lua.is_true()
 }
 
-pub(super) fn exestack_top(set_line: Option<i32>) -> Option<(i32, *const u8)> {
-    // SAFETY: Main-thread access to the top `StackEntry` in global `exestack`.
-    unsafe {
-        let len = (*exestack.get()).len;
-        if len <= 0 || (*exestack.get()).data.is_null() {
-            return None;
-        }
-        let entries = core::slice::from_raw_parts_mut(
-            (*exestack.get()).data.cast::<StackEntry>(),
-            len as usize,
-        );
-        let top = entries.last_mut()?;
-        if let Some(line) = set_line {
-            top.line = line;
-        }
-        Some((top.line, top.name.cast_const()))
-    }
-}
-
-fn sourcing_top() -> (*const u8, i64) {
-    exestack_top(None).map_or((ptr::null(), 0), |(line, name)| (name, i64::from(line)))
-}
-
 pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
-    // SAFETY: `sourcing_top()` returns a valid pointer on the main thread.
-    unsafe {
-        let (sname, slnum) = sourcing_top();
-        match kind {
-            0 => {
-                smsg_fmt(0, c"Cannot source a directory: \"%s\"", &[name.into()]);
-            }
-            1 => {
-                if sname.is_null() {
-                    smsg_fmt(0, c"could not source \"%s\"", &[name.into()]);
-                } else {
-                    smsg_fmt(
-                        0,
-                        c"line %llu: could not source \"%s\"",
-                        &[FormatArg::Unsigned(slnum as u64), name.into()],
-                    );
-                }
-            }
-            2 => {
-                if sname.is_null() {
-                    smsg_fmt(0, c"sourcing \"%s\"", &[name.into()]);
-                } else {
-                    smsg_fmt(
-                        0,
-                        c"line %llu: sourcing \"%s\"",
-                        &[FormatArg::Unsigned(slnum as u64), name.into()],
-                    );
-                }
-            }
-            3 => {
-                smsg_fmt(0, c"finished sourcing %s", &[name.into()]);
-                if !sname.is_null() {
-                    smsg_fmt(0, c"continuing in %s", &[FormatArg::from_ptr(sname)]);
-                }
-            }
-            4 => {
-                crate::message::emsg_interrupted();
-            }
-            _ => {}
+    let in_script = execution_stack::has_name();
+    let line = FormatArg::Unsigned(i64::from(execution_stack::line()) as u64);
+    match kind {
+        0 => {
+            smsg_fmt(0, c"Cannot source a directory: \"%s\"", &[name.into()]);
         }
+        1 => {
+            if !in_script {
+                smsg_fmt(0, c"could not source \"%s\"", &[name.into()]);
+            } else {
+                smsg_fmt(
+                    0,
+                    c"line %llu: could not source \"%s\"",
+                    &[line, name.into()],
+                );
+            }
+        }
+        2 => {
+            if !in_script {
+                smsg_fmt(0, c"sourcing \"%s\"", &[name.into()]);
+            } else {
+                smsg_fmt(0, c"line %llu: sourcing \"%s\"", &[line, name.into()]);
+            }
+        }
+        3 => {
+            smsg_fmt(0, c"finished sourcing %s", &[name.into()]);
+            if let Some(outer) = execution_stack::name() {
+                smsg_fmt(0, c"continuing in %s", &[FormatArg::Str(&outer)]);
+            }
+        }
+        4 => {
+            crate::message::emsg_interrupted();
+        }
+        _ => {}
     }
 }
 

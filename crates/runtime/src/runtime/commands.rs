@@ -1,5 +1,6 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
 use super::{CMDMOD, lines, retired};
+use crate::value::execution_stack;
 use crate::{
     allocation::{xfree, xstrdup},
     garray::{ga_append_via_ptr, ga_init},
@@ -71,12 +72,14 @@ pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
     // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
     unsafe {
         let mut buffer = [0u8; 256];
-        if let Some((caller_line, caller_name)) = retired::exestack_top(None)
-            && !caller_name.is_null()
-        {
+        if let Some(caller) = execution_stack::name() {
             let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-            let caller_bytes = CStr::from_ptr(caller_name.cast()).to_bytes();
-            format_source_str_name(&mut buffer, name_bytes, caller_bytes, caller_line);
+            format_source_str_name(
+                &mut buffer,
+                name_bytes,
+                caller.to_bytes(),
+                execution_stack::line(),
+            );
             name = buffer.as_mut_ptr();
         }
         super::engine::reovim_do_source_ext(

@@ -54,7 +54,6 @@ pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_tim
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_buflist_findnr as buflist_findnr;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_expand_sfile as expand_sfile,
@@ -67,7 +66,6 @@ pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as 
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_object_to_vim as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
-pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_pop as estack_pop;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::check_lnums_nested;
 pub(super) use crate::value::window::retired::close_tabpage;
@@ -497,8 +495,6 @@ pub(super) fn reovim_autocmd_set_bang(number: i64) {
 pub(super) fn reovim_autocmd_deep_error() {
     emsg_cstr(c"E218: Autocommand nesting too deep");
 }
-
-pub(super) fn reovim_autocmd_stack_check(_before: i32) {}
 
 pub(super) fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
     text

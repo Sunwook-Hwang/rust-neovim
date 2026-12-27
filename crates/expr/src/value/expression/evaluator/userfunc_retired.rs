@@ -4,6 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::*;
 use crate::startup::globals_retired;
+use crate::value::execution_stack;
 use crate::value::expression::evaluator::EvalArg;
 use crate::value::expression::evaluator::FuncExec;
 use crate::value::expression::evaluator::parser::ScriptContext;
@@ -19,8 +20,6 @@ const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
 use crate::message::internal_error;
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
-pub(super) use crate::runtime::retired::c_estack_push_ufunc as estack_push_ufunc;
-use crate::runtime::retired::exestack;
 use crate::runtime::retired::script_items;
 use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::message::last_set_msg;
@@ -68,64 +67,29 @@ pub(crate) fn reovim_user_testing() -> bool {
     super::super::vars::vim_var_number(VV_TESTING) != 0
 }
 
-#[inline]
-fn estack_top() -> *mut crate::value::expr_types::StackEntry {
-    // SAFETY: `exestack` holds at least one active frame during user-function execution.
-    unsafe {
-        (*exestack.get())
-            .data
-            .cast::<crate::value::expr_types::StackEntry>()
-            .add((*exestack.get()).len as usize - 1)
-    }
-}
-
-pub(super) fn reovim_userfunc_source_line() -> *mut i32 {
-    estack_top()
-        .wrapping_byte_add(core::mem::offset_of!(
-            crate::value::expr_types::StackEntry,
-            line
-        ))
-        .cast()
-}
-
-pub(super) fn reovim_userfunc_source_name() -> *const u8 {
-    // SAFETY: `estack_top` gives a live entry.
-    unsafe { (*estack_top()).name }
-}
-
 pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_userfunc_breakpoint;
 
 pub(super) fn print_message(code: i32, text: Option<&core::ffi::CStr>, number: i64) {
-    // SAFETY: Formats a verbose user-function trace message with valid NUL-terminated strings on the main thread.
-    unsafe {
-        let name = reovim_userfunc_source_name();
-        use crate::message::{FormatArg, smsg_fmt};
-        match code {
-            0 => {
-                smsg_fmt(0, c"calling %s", &[FormatArg::from_ptr(name)]);
-            }
-            1 => {
-                smsg_fmt(0, c"%s aborted", &[FormatArg::from_ptr(name)]);
-            }
-            2 => {
-                smsg_fmt(
-                    0,
-                    c"%s returning #%lld",
-                    &[FormatArg::from_ptr(name), FormatArg::Signed(number)],
-                );
-            }
-            3 => {
-                smsg_fmt(
-                    0,
-                    c"%s returning %s",
-                    &[FormatArg::from_ptr(name), text.into()],
-                );
-            }
-            4 => {
-                smsg_fmt(0, c"continuing in %s", &[FormatArg::from_ptr(name)]);
-            }
-            _ => {}
+    let name = execution_stack::name();
+    let name = FormatArg::from(name.as_deref());
+    use crate::message::{FormatArg, smsg_fmt};
+    match code {
+        0 => {
+            smsg_fmt(0, c"calling %s", &[name]);
         }
+        1 => {
+            smsg_fmt(0, c"%s aborted", &[name]);
+        }
+        2 => {
+            smsg_fmt(0, c"%s returning #%lld", &[name, FormatArg::Signed(number)]);
+        }
+        3 => {
+            smsg_fmt(0, c"%s returning %s", &[name, text.into()]);
+        }
+        4 => {
+            smsg_fmt(0, c"continuing in %s", &[name]);
+        }
+        _ => {}
     }
 }
 
@@ -140,7 +104,6 @@ pub(super) use crate::profile_retired::{
     prof_def_func, profile_end, profile_start, profile_sub_wait, script_prof_restore,
     script_prof_save,
 };
-pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 
 pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;

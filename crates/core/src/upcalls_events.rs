@@ -21,6 +21,7 @@ unsafe extern "Rust" {
         request: AutoEvent<'_>,
         command: Option<&Exarg>,
     ) -> bool;
+    pub safe fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands;
     pub safe fn reovim_autocmd_fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool;
     pub safe fn reovim_autocmd_fire_group(
         request: AutoEvent<'_>,
@@ -34,7 +35,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_autocmd_init();
     pub fn reovim_upcall_ev_ac_autocmd_free_all_mem();
     pub safe fn reovim_upcall_ev_ac_aucmd_del_for_event_and_group(event: i32, group: i32);
-    pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(event: i32) -> *mut Commands;
     pub safe fn reovim_upcall_ev_ac_aubuflocal_remove(buffer: BufferNumber);
     pub fn reovim_upcall_ev_ac_augroup_add(name: *const u8) -> i32;
     pub fn reovim_upcall_ev_ac_augroup_del(name: *const u8, stupid_legacy_mode: bool);
@@ -290,6 +290,11 @@ mod test_stubs {
     }
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_get_autocmds_for_event(_: i32) -> *mut Commands {
+        core::ptr::null_mut()
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_get_event_name_no_group(
         _: i32,
         _: bool,
@@ -318,7 +323,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_autocmd_init();
         reovim_upcall_ev_ac_autocmd_free_all_mem();
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group(i32, i32);
-        reovim_upcall_ev_ac_au_get_autocmds_for_event(i32) -> *mut Commands;
         reovim_upcall_ev_ac_aubuflocal_remove(BufferNumber);
         reovim_upcall_ev_ac_augroup_add(*const u8) -> i32;
         reovim_upcall_ev_ac_augroup_del(*const u8, bool);

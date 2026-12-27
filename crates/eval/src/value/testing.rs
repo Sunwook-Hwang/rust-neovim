@@ -3,6 +3,7 @@ use super::*;
 use crate::value::TypedPayload;
 use crate::value::arg_check::ArgType;
 use crate::value::control::reovim_value_string_buffer_checked as checked_text;
+use crate::value::execution_stack::{self, SourceName};
 use crate::value::expression::evaluator::{encode, pattern_match};
 use core::ffi::CStr;
 mod retired;
@@ -293,30 +294,21 @@ const fn wrong_argument_msg(argument: i32) -> &'static core::ffi::CStr {
     }
 }
 
-/// # Safety
-/// Native stack source string is allocated and source-line service is valid.
-pub(super) unsafe fn reovim_testing_prepare(out: &mut Vec<u8>) {
-    // SAFETY: Caller guarantees execution stack is initialized.
-    unsafe {
-        let source = retired::estack_sfile(retired::ESTACK_NONE);
-        let line = (*(*retired::exestack.get())
-            .data
-            .cast::<expression::evaluator::provider::StackEntry>()
-            .offset((*retired::exestack.get()).len as isize - 1))
-        .line;
-        if !source.is_null() {
-            out.extend_from_slice(core::ffi::CStr::from_ptr(source.cast()).to_bytes());
-            if line > 0 {
-                out.push(b' ');
-            }
-        }
+/// Begins the message of a failed assertion with the place of the script.
+pub(super) fn reovim_testing_prepare(out: &mut Vec<u8>) {
+    let source = retired::estack_sfile(SourceName::Here);
+    let line = execution_stack::line();
+    if let Some(source) = &source {
+        out.extend_from_slice(source.to_bytes());
         if line > 0 {
-            out.extend_from_slice(format!("line {line}").as_bytes());
+            out.push(b' ');
         }
-        if !source.is_null() || line > 0 {
-            out.extend_from_slice(b": ");
-        }
-        crate::allocation::xfree(source.cast());
+    }
+    if line > 0 {
+        out.extend_from_slice(format!("line {line}").as_bytes());
+    }
+    if source.is_some() || line > 0 {
+        out.extend_from_slice(b": ");
     }
 }
 /// Appends a single character (1-byte ASCII or multi-byte UTF-8 sequence) to `out`,

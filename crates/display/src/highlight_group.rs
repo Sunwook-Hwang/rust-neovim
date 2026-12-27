@@ -818,7 +818,9 @@ pub extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
 }
 fn update_script(context: &mut ScriptContext) {
     *context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
-    context.line = context.line.wrapping_add(host::source_line());
+    context.line = context
+        .line
+        .wrapping_add(crate::value::execution_stack::line());
     crate::upcalls::reovim_lua_set_sctx(context);
 }
 /// # Safety
@@ -2144,7 +2146,7 @@ pub fn highlight_command(line: &CStr, force: bool, init: bool) {
                         if !init || g.set == 0 {
                             host::set_group(from_id - 1, g);
                             if to_id > 0 && !force && !init && has_settings(from_id - 1, default) {
-                                if !host::sourcing_named() && !default {
+                                if !crate::value::execution_stack::has_name() && !default {
                                     command_error(3, None);
                                 }
                             } else {

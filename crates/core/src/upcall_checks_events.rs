@@ -34,7 +34,8 @@ check_upcall_ev!(
     reovim_upcall_ev_ac_aucmd_del_for_event_and_group,
     (i32, i32)
 );
-check_upcall_ev!(reovim_upcall_ev_ac_au_get_autocmds_for_event, (i32) -> *mut Commands);
+const _: fn(i32) -> *mut Commands =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_au_get_autocmds_for_event;
 check_upcall_ev!(reovim_upcall_ev_ac_aubuflocal_remove, (BufferNumber));
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_add, (*const u8) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_augroup_del, (*const u8, bool));

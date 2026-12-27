@@ -533,7 +533,8 @@ pub struct Pattern {
     pub allow_dirs: i8,
     /// `<event> Autocommands for "<pattern>"`, built when the pattern first
     /// fires; the execution stack borrows it while holding a reference.
-    pub name: *mut u8,
+    /// What the execution stack shows while a command of it runs, made at the first match.
+    pub name: Option<std::rc::Rc<core::ffi::CStr>>,
 }
 
 #[repr(C)]
@@ -639,15 +640,6 @@ pub struct ExCleanup {
     pub pending: i32,
     pub exception: *mut c_void,
 }
-
-#[allow(non_upper_case_globals)]
-pub static exestack: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<crate::value::expr_types::StackEntry>() as i32,
-    growsize: 50,
-    data: core::ptr::null_mut(),
-});
 
 /// What the editor knows of a script: an entry of [`script_items`].
 #[repr(C)]

@@ -7,7 +7,7 @@ use crate::script::api_object::ApiArray as Array;
 use crate::value::{
     List, Value,
     abi_types::{EvalFuncData, Exarg, ScriptContext},
-    expr_types::StackEntry,
+    execution_stack::SourceName,
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::found_names::FoundNames;
@@ -36,7 +36,6 @@ macro_rules! e {
 }
 
 // Moved directly from upcall_exports_l4.rs:
-e!(reovim_upcall_l4e_estack_push, (a: i32, b: *mut u8, c: i32) -> *mut c_void, rt::reovim_estack_push(a, b, c).cast());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_expand_runtime_cmd(pattern: &CStr) -> Option<FoundNames> {
     rtr::expand_runtime_cmd(pattern)
@@ -64,7 +63,6 @@ e!(
     (),
     rt::cache::reovim_runtime_init()
 );
-e!(safe reovim_upcall_l4e_estack_init, (), rt::reovim_estack_init());
 e!(
     safe reovim_upcall_l4e_load_plugins,
     (),
@@ -85,16 +83,10 @@ pub fn reovim_upcall_rt_do_finish(
 }
 e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32, rt::commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid));
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
-e!(reovim_upcall_rt_estack_push, (kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry, rt::reovim_estack_push(kind, name, lnum));
-e!(safe reovim_upcall_rt_estack_pop, (), rt::reovim_estack_pop());
 #[unsafe(no_mangle)]
-pub fn reovim_upcall_rt_estack_push_ufunc(
-    function: &crate::value::expr_types::Function,
-    lnum: i32,
-) {
-    rt::reovim_estack_push_ufunc(function, lnum);
+pub fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString> {
+    rt::reovim_estack_sfile(which)
 }
-e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfile(which));
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
 e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out).cast());
