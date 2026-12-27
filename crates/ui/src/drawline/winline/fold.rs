@@ -27,7 +27,7 @@ pub(super) fn reovim_winline_fold(
     eol: u32,
     out: &mut State,
 ) {
-    // SAFETY: `w` is a live `WindowRef`, `scratch` is a 51-byte buffer, and `out` line pointers are valid on entry.
+    // SAFETY: `w` is a window handle, `scratch` is a 51-byte buffer, and `out` line pointers are valid on entry.
     unsafe {
         if draw_folded && has_foldtext && line.extra_count == 0 && line.column == column_offset {
             let offset = out.position.offset_from(out.text) as i32;

@@ -206,7 +206,7 @@ pub(super) fn reovim_winline_visual(
     out: &mut Visual,
 ) {
     let w = win;
-    // SAFETY: `win` is a live `WindowRef`, `line`/`out` are valid, and editor visual state is on the main thread.
+    // SAFETY: `win` is a window handle, `line`/`out` are valid, and editor visual state is on the main thread.
     unsafe {
         let live_win = win;
         let n = line.line;
@@ -453,7 +453,7 @@ pub(super) fn reovim_winline_spell(
     if n == sp.checked_line {
         out.checked = sp.checked_column;
     }
-    // SAFETY: `win` is a live `WindowRef`, `nextline` has >= 300 bytes, and spell state runs on the main thread.
+    // SAFETY: `win` is a window handle, `nextline` has >= 300 bytes, and spell state runs on the main thread.
     let line_bytes = unsafe {
         if sp.capital_line == 0
             && crate::spell::incoming::reovim_spell_need_cap_direct(w.as_ptr(), n, 0)
@@ -965,7 +965,7 @@ pub(super) fn reovim_winline_margins(
     status: &mut crate::statusline::StatusColumn,
     out: &mut Margins,
 ) -> i32 {
-    // SAFETY: `win` is a live `WindowRef` and all line/status/margin buffers belong to the main editor thread.
+    // SAFETY: `win` is a window handle and all line/status/margin buffers belong to the main editor thread.
     unsafe {
         let live_win = win;
         if cursorline_screen {

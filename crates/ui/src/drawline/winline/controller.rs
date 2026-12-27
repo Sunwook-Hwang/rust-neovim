@@ -85,7 +85,7 @@ fn completion(w: LiveWindow<'_>, n: i32, current: bool) -> bool {
         && (current || crate::input::complete::reovim_ins_compl_lnum_in_range(n))
 }
 fn reload(w: LiveWindow<'_>, n: i32, offset: i32) -> (*mut u8, *mut u8) {
-    // SAFETY: `w` is a live `WindowRef` and `offset` is a valid byte offset into line `n`.
+    // SAFETY: `w` is a window handle and `offset` is a valid byte offset into line `n`.
     unsafe {
         let buffer = w.buffer().expect("live w_buffer");
         let text = crate::storage::memline::buf_line_ptr(buffer, n);
@@ -106,7 +106,7 @@ pub(crate) fn reovim_win_line<'w>(
     changes: &mut Option<DiffLine>,
     break_context: &mut Option<(crate::decoration::CharacterSizeContext<'w>, bool)>,
 ) -> i32 {
-    // SAFETY: `w` is a live `WindowRef`, `shared` is valid on the main thread.
+    // SAFETY: `w` is a window handle, `shared` is valid on the main thread.
     unsafe {
         let width = w.read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let height = w.read(reovim_state::typed_refs::win::VIEW_HEIGHT);

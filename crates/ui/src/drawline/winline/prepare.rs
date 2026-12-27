@@ -19,7 +19,7 @@ pub(super) fn reovim_winline_prepare(
     foldtext: bool,
     out: &mut State,
 ) {
-    // SAFETY: `w` is a live `WindowRef` on the main editor thread; syntax/colorcolumn fields follow Neovim invariants.
+    // SAFETY: `w` is a window handle on the main editor thread; syntax/colorcolumn fields follow Neovim invariants.
     unsafe {
         out.extra = w.read(reovim_state::typed_refs::win::LINEBREAK) != 0;
         if crate::syntax::reovim_syntax_present(w) {

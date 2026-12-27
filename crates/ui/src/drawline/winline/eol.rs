@@ -24,7 +24,7 @@ pub(super) fn reovim_winline_eol_highlight(
     offset: &mut i32,
     matches: &DrawnMatches,
 ) {
-    // SAFETY: `w` is a live `WindowRef`, `line` is valid, and screen line buffers are sized for the window width.
+    // SAFETY: `w` is a window handle, `line` is valid, and screen line buffers are sized for the window width.
     unsafe {
         let previous =
             crate::matches::get_prevcol_hl_flag(w, &*screen_search(), matches, column - 1);

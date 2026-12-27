@@ -2016,7 +2016,7 @@ pub(crate) fn reovim_win_update_modified_range(
     *modified_top = win.read(win::REDRAW_TOP);
     let bottom = win.read(win::REDRAW_BOT);
     *modified_bottom = if bottom != 0 { bottom + 1 } else { 0 };
-    // SAFETY: `win_ptr`, `SEARCH_HIGHLIGHT`, decoration, and syntax globals are live on the main thread.
+    // SAFETY: `SEARCH_HIGHLIGHT`, decoration, and syntax globals are live on the main thread.
     unsafe {
         if buffer.read(buf::MOD_SET) {
             let top = buffer.read(buf::MOD_TOP);
@@ -2349,7 +2349,7 @@ pub(crate) fn reovim_win_update_visual(
                         cw.write(win::VIRTUAL_FLAGS, VIRTUALEDIT_ALL);
                     }
                 }
-                // SAFETY: `win_ptr`, `curwin_ptr`, and `buf_ptr` are live on the main thread;
+                // SAFETY: the windows and the buffer are live on the main thread;
                 // `visual_pos` is a local copy.
                 unsafe {
                     (first_column, last_column) = crate::cursor::plines::vcols(
