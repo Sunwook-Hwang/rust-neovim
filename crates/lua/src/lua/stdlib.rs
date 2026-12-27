@@ -557,7 +557,10 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             }
             (*item).value.clear();
         }
-        input.clone_into(&mut (*item).value);
+        // A name with a NUL is added as what stands before that, which can be taken: E685 was given.
+        if !item.is_null() {
+            input.clone_into(&mut (*item).value);
+        }
         if watched {
             value::expression::reovim_tv_dict_watcher_notify(
                 dict,
