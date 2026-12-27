@@ -627,15 +627,10 @@ pub unsafe extern "C" fn entry_file_open(
     }
 }
 
-/// # Safety
-/// Retains Neovim's `file_open_stdin` C entry point contract.
-pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
+/// Stdin, or the descriptor that `stdin_fd` names, to read from without waiting for a full block.
+pub fn open_stdin() -> Descriptor {
     let fd = reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO);
-    // SAFETY: caller provides a writable `Descriptor`.
-    unsafe {
-        fp.write(Descriptor::new_fd(fd, READ | NONBLOCK));
-    }
-    0
+    Descriptor::new_fd(fd, READ | NONBLOCK)
 }
 
 /// # Safety

@@ -242,11 +242,6 @@ fn compute_message_row(rows: c_int, cmdheight: i64) -> c_int {
 }
 
 #[inline]
-fn script_output_open_mode(append: bool) -> &'static core::ffi::CStr {
-    if append { c"ab" } else { c"wb" }
-}
-
-#[inline]
 fn has_unnamed_clipboard_flag(flags: u32) -> bool {
     (flags & (K_OPT_CB_FLAG_UNNAMED | K_OPT_CB_FLAG_UNNAMEDPLUS)) != 0
 }
@@ -518,17 +513,7 @@ pub(super) fn entry_save_window_height() {
     }
 }
 
-pub(super) fn entry_open_script_output(path: &CStr, append: bool) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated path CStr; stores resulting `FILE*` in `scriptout`.
-    unsafe {
-        let fp = crate::filesystem::descriptors::reovim_os_fopen(
-            path.as_ptr().cast(),
-            script_output_open_mode(append).as_ptr().cast(),
-        );
-        *globals_retired::scriptout.get().cast::<*mut c_void>() = fp;
-        !fp.is_null()
-    }
-}
+pub(super) use reovim_base::script_output::open as entry_open_script_output;
 
 pub(super) fn entry_script_output_error(path: &CStr) {
     write_stderr_parts(&[
@@ -823,8 +808,6 @@ mod tests {
     fn startup_and_exit_pure_helpers() {
         assert_eq!(compute_message_row(24, 1), 23);
         assert_eq!(compute_message_row(40, 0), 40);
-        assert_eq!(script_output_open_mode(false), c"wb");
-        assert_eq!(script_output_open_mode(true), c"ab");
         assert!(!has_unnamed_clipboard_flag(0));
         assert!(has_unnamed_clipboard_flag(K_OPT_CB_FLAG_UNNAMED));
         assert!(has_unnamed_clipboard_flag(K_OPT_CB_FLAG_UNNAMEDPLUS));

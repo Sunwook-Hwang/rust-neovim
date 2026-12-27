@@ -275,12 +275,7 @@ impl Tui {
 impl CursorShape {
     /// The normal mode's shape, which every mode starts from.
     fn initial() -> Self {
-        // SAFETY: `shape_table` is a static table; its first row is plain data.
-        let normal = unsafe {
-            &*crate::cursor::shape_retired::shape_table
-                .get()
-                .cast::<crate::cursor::shape::Entry>()
-        };
+        let normal = crate::cursor::shape::mode_shape(0).expect("normal mode is the first row");
         Self {
             shape: normal.shape,
             blinkon: normal.blinkon,

@@ -117,7 +117,6 @@ e!(
 );
 e!(safe reovim_upcall_l5i_os_input_blocking, () -> B, iosr::input_blocking());
 e!(safe reovim_upcall_l5i_os_input_available, () -> usize, ios::reovim_input_available());
-e!(reovim_upcall_l5i_st_enter, (a: V), ist::reovim_state_enter(&mut *a.cast()));
 e!(safe reovim_upcall_l5i_st_may_trigger_safestate, (a: B), ist::reovim_may_trigger_safestate(a));
 e!(
     safe reovim_upcall_l5i_st_handle_k_event,
@@ -187,6 +186,10 @@ e!(safe reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(safe reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
 e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));
 e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
+#[unsafe(export_name = "reovim_upcall_l5i_st_enter")]
+pub fn reovim_upcall_l5i_st_enter(mode: &mut dyn reovim_base::input_mode::InputMode) {
+    ist::reovim_state_enter(mode);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_prompt_ask_yesno(question: &CStr) -> N {
     crate::input::prompt::reovim_ask_yesno(question)

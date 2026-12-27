@@ -870,6 +870,8 @@ macro_rules! entry {
 }
 safe_entry! {
     "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
+    "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
+        reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
     "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
         reovim_ml_delete_current(lnum, flags);
@@ -924,8 +926,6 @@ entry! {
     ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name);
     "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
         reovim_storage_swap_dictionary(fname, d);
-    "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
-        reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
     "makeswapname" fn makeswapname(

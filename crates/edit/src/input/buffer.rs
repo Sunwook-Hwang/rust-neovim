@@ -1,7 +1,9 @@
 //! Stuffed keys, redo text and typeahead: what is read by `vgetc()`.
 #![allow(clippy::while_immutable_condition, unused_variables)]
+use super::script_files;
 use super::state::reovim_state_no_longer_safe;
 use crate::event::loop_state::NothingDue;
+use crate::filesystem::descriptors;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
 pub use crate::value::abi_types::OperatorArguments;
@@ -17,41 +19,11 @@ use reovim_state::typed_refs::win;
 pub const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;
-pub(crate) const MAXIMUM_SCRIPTS: i32 = 15;
-pub(crate) const SCRIPT_FILE_STRIDE: usize = 48;
-pub(crate) const NAME_CAPACITY: i32 = 4096;
-pub(crate) const READ_ONLY: i32 = 1;
-pub(crate) const NONBLOCKING: i32 = 128;
+pub(crate) const NAME_CAPACITY: usize = 4096;
 pub use retired::buffer_hf;
 pub(crate) mod host {
     use super::*;
-    pub(crate) use crate::environment::expand::reovim_expand_env as expand_environment;
-    #[inline]
-    pub(crate) fn open_file(fp: *mut c_void, fname: &CStr, flags: i32, mode: i32) -> i32 {
-        // SAFETY: `fp` is a valid `FileDescriptor` slot from `script_files`/`script_file` and `fname` is NUL-terminated.
-        unsafe {
-            crate::filesystem::buffered::entry_file_open(
-                fp.cast(),
-                fname.as_ptr().cast(),
-                flags,
-                mode,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) fn close_file(fp: *mut c_void) {
-        // SAFETY: `fp` is an open `FileDescriptor` slot from `script_file()`.
-        unsafe {
-            crate::filesystem::buffered::entry_file_close(fp.cast(), false);
-        }
-    }
-    #[inline]
-    pub(crate) fn read_script_byte(fp: *mut c_void) -> (isize, u8) {
-        let mut byte = 0u8;
-        // SAFETY: `fp` is a live open `FileDescriptor` slot from `script_file()`.
-        let read = unsafe { crate::filesystem::buffered::entry_file_read(fp.cast(), &mut byte, 1) };
-        (read, byte)
-    }
+
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_character;
     #[inline]
     pub(crate) fn paste_lines(bytes: &mut [u8], count: i32) {
@@ -125,23 +97,9 @@ pub(crate) mod host {
             report_lua_error(message);
         }
     }
+    pub(crate) use super::super::os::reovim_input_get as read_input;
     pub(crate) use crate::decoration::clear_api_error as clear_error;
     pub(crate) use crate::input::mapping::host::report_lua_error;
-    #[inline]
-    pub(crate) fn read_input(
-        bytes: Option<&mut [u8]>,
-        wait: i32,
-        change: i32,
-        events: Option<crate::event::multiqueue::Queue>,
-        polled: Option<NothingDue>,
-    ) -> i32 {
-        let (ptr, len) = match bytes {
-            Some(slice) => (slice.as_mut_ptr(), slice.len() as i32),
-            None => (ptr::null_mut(), 0),
-        };
-        // SAFETY: `ptr` (when `Some`) is writable for `len` bytes.
-        unsafe { super::super::os::reovim_input_get(ptr, len, wait, change, events, polled) }
-    }
     #[inline]
     pub(crate) fn on_key(character: i32, typed: &mut [u8]) -> bool {
         crate::upcalls::reovim_lua_execute_on_key(character, typed)
@@ -158,8 +116,6 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as cursor;
     pub(crate) use crate::value::expression::evaluator::vars::set_vim_number as set_variable;
 }
-
-use crate::ffi::libc_ext::fputc;
 
 /// Takes the recorded text, without the keys that ended the recording.
 pub(crate) fn take_recorded() -> Vec<u8> {
@@ -405,30 +361,17 @@ pub fn reovim_flush_buffers(flush: i32) {
 }
 
 fn update_script(character: i32) {
-    // SAFETY: `scriptout` holds null or the `FILE*` of `-w`, written at startup on this thread.
-    let scriptout = unsafe {
-        *reovim_base::globals_retired::scriptout
-            .get()
-            .cast::<*mut c_void>()
-    };
-    let idle = character == 0;
-    let sync = if idle {
-        true
-    } else {
-        let uc = reovim_base::option_values::UPDATECOUNT.get();
-        retired::with_getchar_state(|s| s.bump_script_count(uc))
-    };
-    let do_fsync = reovim_base::option_values::FSYNC.get() || idle;
-    // SAFETY: Single-threaded editor runtime; `scriptout` is null or a live `FILE*` handle.
-    unsafe {
-        if character != 0 && !scriptout.is_null() {
-            fputc(character, scriptout);
-        }
-        if sync {
-            host::file_sync(i32::from(idle), 1, do_fsync);
-        }
+    if character != 0 {
+        reovim_base::script_output::write(character as u8);
     }
+    let idle = character == 0;
+    let sync = idle
+        || retired::with_getchar_state(|s| {
+            s.bump_script_count(reovim_base::option_values::UPDATECOUNT.get())
+        });
     if sync {
+        let do_fsync = reovim_base::option_values::FSYNC.get() || idle;
+        host::file_sync(i32::from(idle), 1, do_fsync);
         retired::with_getchar_state(|s| s.script_count = 0);
     }
 }
@@ -437,7 +380,7 @@ pub fn reovim_updatescript(character: i32) {
 }
 fn sync_undo() {
     if (mode_state() & (16 | 8) == 0 || reovim_base::editor_globals::arrow_used())
-        && retired::with_getchar_state(|s| s.curscript < 0)
+        && !script_files::is_open()
     {
         host::undo_sync(false);
     }
@@ -580,7 +523,7 @@ pub fn reovim_before_blocking() {
 }
 
 pub(super) fn fix_input_buffer_slice(buf: &mut [u8], length: i32) -> i32 {
-    if length <= 0 || retired::with_getchar_state(|s| s.curscript < 0) {
+    if length <= 0 || !script_files::is_open() {
         if length >= 0
             && let Some(slot) = buf.get_mut(length as usize)
         {
@@ -617,70 +560,54 @@ pub fn reovim_at_ins_compl_key() -> bool {
     (special && super::complete::reovim_vim_is_ctrl_x_key(key)) || (local && matches!(key, 14 | 16))
 }
 
-fn script_file() -> *mut c_void {
-    let idx = retired::with_getchar_state(|s| s.curscript) as usize;
-    assert!(idx < MAXIMUM_SCRIPTS as usize);
-    buffer_hf::script_files()
-        .cast::<u8>()
-        .wrapping_add(idx * SCRIPT_FILE_STRIDE)
-        .cast()
-}
 pub fn reovim_closescript() {
-    let script = retired::with_getchar_state(|s| s.curscript);
-    assert!((0..MAXIMUM_SCRIPTS).contains(&script));
+    assert!(script_files::is_open());
     key_input::with(|keys| keys.end_script());
-    host::close_file(script_file());
-    retired::with_getchar_state(|s| s.curscript -= 1);
+    script_files::pop();
 }
 pub fn reovim_close_all_scripts() {
-    while retired::with_getchar_state(|s| s.curscript >= 0) {
+    while script_files::is_open() {
         reovim_closescript();
     }
 }
 /// Reads keys from file `name`, or from stdin for "-" (`-s` and `-` arguments).
 pub fn reovim_open_scriptin(name: &CStr) -> bool {
-    assert_eq!(retired::with_getchar_state(|s| s.curscript), -1);
-    retired::with_getchar_state(|s| s.curscript += 1);
-    let file = buffer_hf::script_files();
-    let error = if name.to_bytes() == b"-" {
-        // SAFETY: `file` is the slot of the first script, which is closed.
-        unsafe { crate::filesystem::buffered::entry_file_open_stdin(file.cast()) }
+    assert!(!script_files::is_open());
+    let file = if name.to_bytes() == b"-" {
+        descriptors::open_stdin()
     } else {
-        host::open_file(file, name, READ_ONLY | NONBLOCKING, 0)
+        descriptors::open_to_read(name)
     };
-    if error != 0 {
-        retired::reovim_script_stdin_error(name, error);
-        retired::with_getchar_state(|s| s.curscript -= 1);
-        return false;
+    match file {
+        Ok(file) => {
+            script_files::push(file);
+            key_input::with(|keys| keys.start_script());
+            true
+        }
+        Err(error) => {
+            retired::reovim_script_stdin_error(name, error);
+            false
+        }
     }
-    key_input::with(|keys| keys.start_script());
-    true
 }
 /// `:source!`: reads keys from file `name`; `directly`: runs them before it returns.
 pub fn reovim_openscript(name: &CStr, directly: bool) {
-    if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {
+    if script_files::count() == script_files::MAXIMUM {
         host::error(c"E22: Scripts nested too deep");
         return;
     }
     if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {
         return;
     }
-    retired::with_getchar_state(|s| s.curscript += 1);
-    let mut expanded = [0u8; NAME_CAPACITY as usize];
-    // SAFETY: `name` ends with a NUL and `expanded` has room for the length given.
-    unsafe {
-        host::expand_environment(
-            name.as_ptr().cast_mut().cast(),
-            expanded.as_mut_ptr(),
-            NAME_CAPACITY,
-        );
-    }
+    let mut expanded = [0u8; NAME_CAPACITY];
+    crate::environment::expand::expand_env_to(name, &mut expanded);
     let path = CStr::from_bytes_until_nul(&expanded).unwrap_or_default();
-    let error = host::open_file(script_file(), path, READ_ONLY, 0);
-    if error != 0 {
-        host::open_error(name, error);
-        retired::with_getchar_state(|s| s.curscript -= 1);
-        return;
+    match descriptors::open_to_read(path) {
+        Ok(file) => script_files::push(file),
+        Err(error) => {
+            host::open_error(name, error);
+            return;
+        }
     }
     key_input::with(|keys| keys.start_script());
     if !directly {
@@ -695,12 +622,12 @@ pub fn reovim_openscript(name: &CStr, directly: bool) {
     reovim_base::editor_globals::set_msg_scroll(0);
     reovim_base::editor_globals::set_restart_edit(0);
     reovim_base::editor_globals::set_finish_op(false);
-    let old_script = retired::with_getchar_state(|s| s.curscript);
+    let old_script = script_files::count();
     loop {
         host::update_topline();
         crate::value::normal_mode::state::reovim_normal_cmd(&mut operator, false);
         reovim_vpeekc();
-        if retired::with_getchar_state(|s| s.curscript < old_script) {
+        if script_files::count() < old_script {
             break;
         }
     }
@@ -948,7 +875,7 @@ fn drain_interrupted_input() {
     let mut discarded = [0u8; 154];
     loop {
         let count = host::read_input(
-            Some(&mut discarded[..(MAX_MAPPING * 3 + 3) as usize]),
+            &mut discarded[..(MAX_MAPPING * 3 + 3) as usize],
             0,
             0,
             None,
@@ -974,32 +901,28 @@ pub(super) fn inchar_slice(buf: &mut [u8], wait: isize, polled: Option<NothingDu
         reovim_base::editor_globals::set_did_outofmem_msg(false);
         reovim_base::editor_globals::set_did_swapwrite_msg(false);
     }
-    let mut read = -1;
-    while retired::with_getchar_state(|s| s.curscript >= 0)
-        && read <= 0
-        && !reovim_base::editor_globals::ignore_script()
-    {
-        let (nread, byte) = if reovim_base::editor_globals::got_int() {
-            (-1, 0)
+    let mut from_script = false;
+    while !from_script && script_files::is_open() && !reovim_base::editor_globals::ignore_script() {
+        let byte = if reovim_base::editor_globals::got_int() {
+            None
         } else {
-            host::read_script_byte(script_file())
+            script_files::read_byte()
         };
-        read = nread;
-        if reovim_base::editor_globals::got_int() || read != 1 {
+        if reovim_base::editor_globals::got_int() {
             reovim_closescript();
-            if reovim_base::editor_globals::got_int() {
-                escape = true;
-            } else {
-                return -1;
-            }
-        } else {
+            escape = true;
+        } else if let Some(byte) = byte {
             if let Some(first) = buf.first_mut() {
                 *first = byte;
             }
             length = 1;
+            from_script = true;
+        } else {
+            reovim_closescript();
+            return -1;
         }
     }
-    if read <= 0 {
+    if !from_script {
         if reovim_base::editor_globals::got_int() {
             drain_interrupted_input();
             return i32::from(escape);
@@ -1008,13 +931,7 @@ pub(super) fn inchar_slice(buf: &mut [u8], wait: isize, polled: Option<NothingDu
             host::flush_ui();
         }
         let max_read = (buf.len().saturating_sub(1)) / 3;
-        length = host::read_input(
-            Some(&mut buf[..max_read]),
-            wait as i32,
-            change,
-            None,
-            polled,
-        );
+        length = host::read_input(&mut buf[..max_read], wait as i32, change, None, polled);
     }
     if reovim_typebuf_changed(change) {
         return 0;
@@ -1218,7 +1135,7 @@ fn getchar_common(args: &[Value], result: &mut Value, mut allow_number: bool) {
             if !reovim_char_avail() {
                 host::flush_ui();
                 let events = crate::event::loop_state::main_events();
-                host::read_input(None, -1, typeahead_change(), events, None);
+                host::read_input(&mut [], -1, typeahead_change(), events, None);
                 if super::os::reovim_input_available() == 0 && !super::state::main_queue_empty() {
                     super::state::reovim_state_handle_k_event();
                     continue;

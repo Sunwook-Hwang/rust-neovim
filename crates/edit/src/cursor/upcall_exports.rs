@@ -136,4 +136,4 @@ e!(
 e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::inner(&mut *a, &mut *b, &mut *c).map_or(core::ptr::null_mut(), |w| w.as_ptr()));
 e!(reovim_upcall_l5c_jump_to_mouse, (a: N, b: *mut B, c: N) -> N, ms::jump::reovim_jump_to_mouse(a, b.as_mut(), c));
 e!(safe reovim_upcall_l5c_cursor_mode_uses_syn_id, (a: N) -> B, sh::reovim_cursor_mode_uses_syn_id(a));
-e!(safe reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, sh::reovim_parse_shape_opt(a));
+e!(safe reovim_upcall_l5c_parse_shape_opt, (a: N) -> U, shr::entry_parse_shape_opt(a));

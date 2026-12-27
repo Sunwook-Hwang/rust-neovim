@@ -483,9 +483,7 @@ fn replacement_of_expression(action: &mapping::Action) -> Option<Vec<u8>> {
 }
 
 pub extern "C" fn reovim_using_script() -> i32 {
-    i32::from(super::buffer::retired::with_getchar_state(|s| {
-        s.curscript >= 0
-    }))
+    i32::from(super::script_files::is_open())
 }
 
 /// Flush input buffers and beep unless silent.

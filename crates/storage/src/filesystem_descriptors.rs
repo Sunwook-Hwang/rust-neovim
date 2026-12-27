@@ -11,6 +11,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::fs::File;
 
 #[cfg(unix)]
 const UV_EINVAL: i32 = -22;
@@ -318,6 +319,39 @@ pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32) -> i32 {
 /// Opens or returns the saved stdin descriptor.
 pub extern "C" fn os_open_stdin_fd() -> i32 {
     reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO)
+}
+
+/// Opens the file `name` to read it. The error is that of libuv.
+pub fn open_to_read(name: &CStr) -> Result<File, i32> {
+    File::open(reovim_base::text_file::path_of(name)).map_err(uv_error)
+}
+
+/// Opens stdin to read it, or takes the descriptor that `stdin_fd` names over.
+pub fn open_stdin() -> Result<File, i32> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::{AsFd, FromRawFd};
+        let saved = reovim_base::editor_globals::stdin_fd();
+        if saved > 0 {
+            // SAFETY: the descriptor was handed over by the UI that set `stdin_fd`, for one reader.
+            return Ok(unsafe { File::from_raw_fd(saved) });
+        }
+        let copy = std::io::stdin().as_fd().try_clone_to_owned();
+        copy.map(File::from).map_err(uv_error)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        let copy = std::io::stdin().as_handle().try_clone_to_owned();
+        replace_stdin_to_conin();
+        copy.map(File::from).map_err(uv_error)
+    }
+}
+
+fn uv_error(error: std::io::Error) -> i32 {
+    error
+        .raw_os_error()
+        .map_or(UV_EINVAL, |error| uv_from_sys_error(error))
 }
 
 /// # Safety

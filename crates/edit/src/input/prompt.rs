@@ -126,7 +126,7 @@ pub extern "C" fn reovim_get_keystroke(events: Option<crate::event::multiqueue::
         // Escaping makes up to three bytes of each, and a NUL follows them.
         read.resize(3 * maximum + 1, 0);
         let wait = if typed.is_empty() { -1 } else { 100 };
-        let count = buffer::host::read_input(Some(&mut read[..maximum]), wait, 0, events, None);
+        let count = buffer::host::read_input(&mut read[..maximum], wait, 0, events, None);
         if count > 0 {
             let count = buffer::fix_input_buffer_slice(&mut read, count);
             typed.append(&read[..count as usize]);

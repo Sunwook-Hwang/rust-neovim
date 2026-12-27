@@ -1,15 +1,11 @@
 //! Insert controller state dispatches completion and indent decisions directly in Rust.
-use crate::input::{complete, state::VimState};
+use crate::input::complete;
 use crate::value::expression::evaluator::vars::{StringVariable, set_string_variable};
-use core::ffi::c_void;
 use reovim_base::live_state::{mode_state, replace_mode_state};
+use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{cursor, set_cursor_col, update_cursor};
-/// Every former `ControllerHost` field is a constant or a direct reference now; the type stays as an
-/// address token because exports and other hosts still pass `&ControllerHost` pointers.
-#[repr(C)]
+/// Insert mode, from its start to its end.
 pub struct InsertState {
-    pub state: VimState,
-    pub command: *mut c_void,
     pub minimum_column: i32,
     pub command_character: i32,
     pub pending_command: i32,
@@ -101,38 +97,30 @@ pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
 
 /// Apply insert-mode autocommands for `event`, saving undo if buffer changedtick moved.
 pub fn reovim_ins_apply_autocmds(event: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; current buffer and autocommand dispatch are live.
-    unsafe {
-        let tick = *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>();
-        let result = crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
-        if event != LEAVE_EVENT && tick != *super::buffer().add(CHANGED_TICK_OFFSET).cast::<i64>() {
-            let line = cursor().line;
-            crate::storage::undo::reovim_undo_save_current(line, line + 1);
-        }
-        i32::from(result)
+    let tick = crate::cursor::curbuf().changedtick();
+    let result = crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
+    if event != LEAVE_EVENT && tick != crate::cursor::curbuf().changedtick() {
+        let line = cursor().line;
+        crate::storage::undo::reovim_undo_save_current(line, line + 1);
     }
+    i32::from(result)
 }
 /// Toggle language mappings (`<C-^>`) in Insert mode.
 pub fn reovim_ins_ctrl_hat() {
-    // SAFETY: Single-threaded editor runtime; language mapping and option globals are live.
-    unsafe {
-        if crate::input::mapping::map_to_exists_mode(b"", 32, false) {
-            if reovim_base::live_state::mode_state() & 32 != 0 {
-                *super::buffer().add(INPUT_MODE_OFFSET).cast::<i64>() = 0;
-                reovim_base::live_state::replace_mode_state(
-                    reovim_base::live_state::mode_state() & !32,
-                );
-            } else {
-                *super::buffer().add(INPUT_MODE_OFFSET).cast::<i64>() = 1;
-                reovim_base::live_state::replace_mode_state(
-                    reovim_base::live_state::mode_state() | 32,
-                );
-            }
+    if crate::input::mapping::map_to_exists_mode(b"", 32, false) {
+        if reovim_base::live_state::mode_state() & 32 != 0 {
+            crate::cursor::curbuf().to_mut().write(buf::INSERT_MODE, 0);
+            reovim_base::live_state::replace_mode_state(
+                reovim_base::live_state::mode_state() & !32,
+            );
+        } else {
+            crate::cursor::curbuf().to_mut().write(buf::INSERT_MODE, 1);
+            reovim_base::live_state::replace_mode_state(reovim_base::live_state::mode_state() | 32);
         }
-        crate::options::lifecycle::reovim_set_iminsert_global(super::buffer().cast());
-        show_mode();
-        status_buffer();
     }
+    reovim_base::option_values::IMINSERT.set(crate::cursor::curbuf().read(buf::INSERT_MODE));
+    show_mode();
+    status_buffer();
 }
 /// Toggle reverse-insert mode (`<C-_>`).
 pub fn reovim_ins_ctrl_() {

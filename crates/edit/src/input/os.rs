@@ -718,15 +718,18 @@ fn try_read(dst: &mut [u8], change: i32) -> Option<i32> {
     let count = OS_INPUT_BUF.with_borrow_mut(|buf| buf.read_into(dst));
     Some(count as i32)
 }
-export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,events:Option<Queue>,polled:Option<NothingDue>)->i32,h,{
+/// nvim's `input_get`: waits up to `milliseconds` (-1: without an end) for typed keys and puts
+/// them into `dst`, or the key of an event when `dst` has room. Gives the number of bytes.
+pub fn reovim_input_get(
+    dst: &mut [u8],
+    milliseconds: i32,
+    change: i32,
+    events: Option<Queue>,
+    polled: Option<NothingDue>,
+) -> i32 {
     if change != with_os_state(|s| s.cursorhold_tb_change_cnt) {
         reovim_reset_cursorhold_wait(change);
     }
-    let dst = if maximum > 0 && !bytes.is_null() {
-        core::slice::from_raw_parts_mut(bytes, maximum as usize)
-    } else {
-        &mut []
-    };
     if let Some(count) = try_read(dst, change) {
         return count;
     }
@@ -735,11 +738,11 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         reovim_state::typed_refs::BufferTag,
         i32,
     > = reovim_state::typed_refs::FieldOffset::new(BUFFER_MAPPED_OFFSET);
-    let mapped = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-        reovim_base::live_state::current_buffer_ptr(),
-    )
-    .read(BUF_MAPPED_CTRL_C);
-    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state() != 0 {
+    let mapped = crate::cursor::curbuf().read(BUF_MAPPED_CTRL_C);
+    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped)
+        & super::state::reovim_get_real_state()
+        != 0
+    {
         reovim_base::editor_globals::set_ctrl_c_interrupts(false);
     }
     let mut result;
@@ -779,7 +782,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if let Some(count) = try_read(dst, change) {
         return count;
     }
-    if maximum != 0 && events_wait(events) {
+    if !dst.is_empty() && events_wait(events) {
         return with_os_state(|s| {
             push_event_key_slice(&mut s.event_index, dst, os_hf::event_key()) as i32
         });
@@ -788,7 +791,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         reovim_read_error_exit();
     }
     0
-});
+}
 
 pub(crate) use reovim_input_start as input_start;
 pub(crate) use reovim_line_breakcheck as line_breakcheck;

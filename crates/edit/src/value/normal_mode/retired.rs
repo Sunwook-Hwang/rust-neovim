@@ -8,7 +8,6 @@
 pub(crate) mod callbacks;
 use super::Pos;
 use crate::cursor::mouse::control::Command;
-use crate::input::state::VimState;
 use crate::startup::globals_retired as globals;
 use core::ffi::{c_char, c_void};
 use core::ptr;
@@ -68,12 +67,6 @@ entry!(safe "set_cursor_for_append_to_line",entry_set_cursor_for_append_to_line,
 entry!("normal_cmd",entry_normal_cmd,(oap:*mut c_void,toplevel:bool)->(),super::state::reovim_normal_cmd(&mut *oap.cast(), toplevel));
 
 // The static C functions `normal.c` named in `nv_cmds` and the host table.
-pub(super) unsafe extern "C" fn normal_execute(state: *mut VimState, key: i32) -> i32 {
-    unsafe { super::state::commands::reovim_normal_execute(state.cast(), key) }
-}
-pub(super) unsafe extern "C" fn normal_check(state: *mut VimState) -> i32 {
-    unsafe { super::state::reovim_normal_check(state.cast()) }
-}
 use super::brackets::reovim_nv_brackets as nv_brackets;
 use super::ex_commands::reovim_nv_colon as nv_colon;
 use super::ex_commands::reovim_nv_zet_upper as nv_Zet;
@@ -1492,11 +1485,9 @@ static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
 pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
-/// The ported static C functions (76) then the host callbacks (104),
+/// The ported static C functions (74) then the host callbacks (104),
 /// in this order, for `tests/normal_retired_normal_verify.py`.
-pub static reovim_normal_native_callbacks: [Callback; 180] = [
-    Callback(normal_execute as *const ()),
-    Callback(normal_check as *const ()),
+pub static reovim_normal_native_callbacks: [Callback; 178] = [
     Callback(nv_ignore as *const ()),
     Callback(nv_nop as *const ()),
     Callback(nv_error as *const ()),

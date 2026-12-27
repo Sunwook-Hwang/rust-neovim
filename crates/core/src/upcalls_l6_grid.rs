@@ -147,13 +147,13 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_terminal_close(p0: *mut V, p1: i32);
     pub fn reovim_upcall_l6g_terminal_destroy(p0: *mut V);
     pub fn reovim_upcall_l6g_terminal_alloc(p0: V, p1: TerminalOptions) -> V;
-    pub fn reovim_upcall_l6g_terminal_enter() -> bool;
+    pub safe fn reovim_upcall_l6g_terminal_enter() -> bool;
     pub fn reovim_upcall_l6g_terminal_paste(p0: i32, p1: *const ApiString, p2: usize);
     pub fn reovim_upcall_l6g_on_scrollback_option_changed(p0: V);
     pub fn reovim_upcall_l6g_terminal_notify_theme(p0: V, p1: bool);
     pub fn reovim_upcall_l6g_terminal_buf(p0: V) -> i32;
     pub fn reovim_upcall_l6g_terminal_open(p0: *mut V, p1: V);
-    pub fn reovim_upcall_l6g_terminal_check_refresh();
+    pub safe fn reovim_upcall_l6g_terminal_check_refresh();
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
     #[cfg(not(test))]

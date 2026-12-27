@@ -4,13 +4,9 @@ use crate::value::event::EventScope;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_base::editor_globals::VirtualOp;
+pub use reovim_base::input_mode::InputMode;
 use reovim_base::live_state::mode_state;
 use reovim_state::typed_refs::{LiveWindow, buf};
-#[repr(C)]
-pub struct VimState {
-    pub check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
-    pub execute: unsafe extern "C" fn(*mut VimState, i32) -> i32,
-}
 pub(crate) const TERMINAL_OFFSET: usize = 12480;
 pub(crate) const EVENT_KEY: i32 = -26365;
 pub(crate) const MODE_CHANGED_EVENT: i32 = 84;
@@ -40,24 +36,6 @@ pub(crate) fn command_one_key() -> bool {
 pub(crate) use crate::completion::boundary::reovim_cmdline_overstrike as command_overstrike;
 
 #[inline]
-fn run_state_check(state: &mut VimState) -> i32 {
-    let Some(callback) = state.check else {
-        return 1;
-    };
-    let state_ptr = &raw mut *state;
-    // SAFETY: `state` is a valid mutable `VimState` whose `check` callback follows the VimState contract.
-    unsafe { callback(state_ptr) }
-}
-
-#[inline]
-fn run_state_execute(state: &mut VimState, key: i32) -> i32 {
-    let execute = state.execute;
-    let state_ptr = &raw mut *state;
-    // SAFETY: `state` is a valid mutable `VimState` whose `execute` callback follows the VimState contract.
-    unsafe { execute(state_ptr, key) }
-}
-
-#[inline]
 fn redraw_and_flush_screen() {
     update_screen();
     set_cursor();
@@ -70,22 +48,13 @@ fn flush_ui() {
 
 #[inline]
 fn wait_for_input(typeahead_change: i32) {
-    // SAFETY: No room is given for the keys.
-    unsafe {
-        super::os::reovim_input_get(
-            ptr::null_mut(),
-            0,
-            -1,
-            typeahead_change,
-            main_events(),
-            None,
-        );
-    }
+    super::os::reovim_input_get(&mut [], -1, typeahead_change, main_events(), None);
 }
 
-pub fn reovim_state_enter(state: &mut VimState) {
+/// Gives `mode` one key after the other until it ends.
+pub fn reovim_state_enter(mode: &mut dyn InputMode) {
     'check: loop {
-        let check = run_state_check(state);
+        let check = mode.check();
         if check == 0 {
             break;
         }
@@ -125,7 +94,7 @@ pub fn reovim_state_enter(state: &mut VimState) {
                 super::buffer::reovim_may_sync_undo();
             }
             log_key(key);
-            let result = run_state_execute(state, key);
+            let result = mode.execute(key);
             if result == 0 {
                 break 'check;
             }
@@ -434,12 +403,6 @@ pub fn reovim_get_was_safe_state() -> bool {
     is_was_safe()
 }
 
-/// # Safety
-/// `state` must point to a valid `VimState` that outlives the state loop.
-pub unsafe fn state_enter(state: *mut VimState) {
-    // SAFETY: Caller guarantees `state` is a valid mutable `VimState` pointer.
-    reovim_state_enter(unsafe { &mut *state });
-}
 pub use reovim_may_trigger_modechanged as may_trigger_modechanged;
 pub use reovim_state_handle_k_event as state_handle_k_event;
 

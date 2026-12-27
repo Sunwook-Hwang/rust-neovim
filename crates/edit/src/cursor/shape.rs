@@ -1,4 +1,4 @@
-//! Cursor style parsing and mode publication share the Native shape table.
+//! The look of the cursor in each mode: 'guicursor' parsed into one table, and who reads it.
 use crate::allocation::Arena;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::script::{
@@ -6,16 +6,17 @@ use crate::script::{
     api_object::dictionary,
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     ptr,
 };
 /// `SHAPE_IDX_COUNT`.
 const MODE_COUNT: usize = 18;
 
-#[repr(C)]
+/// The look of the cursor and the mouse pointer in one mode.
 #[derive(Clone, Copy)]
 pub struct Entry {
-    pub full_name: *mut u8,
+    pub full_name: &'static CStr,
     pub shape: i32,
     pub mouse_shape: i32,
     pub percentage: i32,
@@ -24,19 +25,77 @@ pub struct Entry {
     pub blinkoff: i32,
     pub id: i32,
     pub language_id: i32,
-    pub name: *mut u8,
+    pub name: &'static CStr,
     pub used_for: u8,
 }
-#[inline]
-fn table_ptr() -> *mut Entry {
-    super::shape_retired::shape_table.get().cast()
+
+// SHAPE_MOUSE, SHAPE_CURSOR
+const M: u8 = 1;
+const C: u8 = 2;
+
+/// A mode without a 'guicursor' part.
+const fn row(
+    full_name: &'static CStr,
+    [blinkwait, blinkon, blinkoff]: [i32; 3],
+    name: &'static CStr,
+    used_for: u8,
+) -> Cell<Entry> {
+    Cell::new(Entry {
+        full_name,
+        shape: 0,
+        mouse_shape: 0,
+        percentage: 0,
+        blinkwait,
+        blinkon,
+        blinkoff,
+        id: 0,
+        language_id: 0,
+        name,
+        used_for,
+    })
 }
 
-/// Lets `look` read the rows of the table, one per mode, in place. `look` must not set
-/// 'guicursor'.
-fn with_rows<R>(look: impl FnOnce(&[Entry; MODE_COUNT]) -> R) -> R {
-    // SAFETY: the static table has `MODE_COUNT` rows and nothing changes it during `look`.
-    look(unsafe { &*table_ptr().cast() })
+thread_local! {
+    /// nvim's `shape_table`. A row is read and replaced as a value.
+    static TABLE: [Cell<Entry>; MODE_COUNT] = const {
+        [
+            row(c"normal", [700, 400, 250], c"n", C + M),
+            row(c"visual", [700, 400, 250], c"v", C + M),
+            row(c"insert", [700, 400, 250], c"i", C + M),
+            row(c"replace", [700, 400, 250], c"r", C + M),
+            row(c"cmdline_normal", [700, 400, 250], c"c", C + M),
+            row(c"cmdline_insert", [700, 400, 250], c"ci", C + M),
+            row(c"cmdline_replace", [700, 400, 250], c"cr", C + M),
+            row(c"operator", [700, 400, 250], c"o", C + M),
+            row(c"visual_select", [700, 400, 250], c"ve", C + M),
+            row(c"cmdline_hover", [0; 3], c"e", M),
+            row(c"statusline_hover", [0; 3], c"s", M),
+            row(c"statusline_drag", [0; 3], c"sd", M),
+            row(c"vsep_hover", [0; 3], c"vs", M),
+            row(c"vsep_drag", [0; 3], c"vd", M),
+            row(c"more", [0; 3], c"m", M),
+            row(c"more_lastline", [0; 3], c"ml", M),
+            row(c"showmatch", [100; 3], c"sm", C),
+            row(c"terminal", [0; 3], c"t", C),
+        ]
+    };
+}
+
+/// The row of a mode, `None` when there is no such mode.
+pub fn mode_shape(mode: usize) -> Option<Entry> {
+    TABLE.with(|rows| rows.get(mode).map(Cell::get))
+}
+
+/// Replaces the row of a mode by what `change` makes of it, and returns what `change` returns.
+pub fn change_mode_shape<R>(mode: usize, change: impl FnOnce(&mut Entry) -> R) -> Option<R> {
+    let mut entry = mode_shape(mode)?;
+    let result = change(&mut entry);
+    TABLE.with(|rows| rows[mode].set(entry));
+    Some(result)
+}
+
+fn table() -> [Entry; MODE_COUNT] {
+    TABLE.with(|rows| rows.each_ref().map(Cell::get))
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseError {
@@ -150,7 +209,6 @@ fn apply_attrs(
 fn parse_guicursor_into(
     input: &[u8],
     what: i32,
-    names: &[&[u8]; 18],
     table: &mut [Entry; 18],
     mut lookup_hl: impl FnMut(&[u8]) -> i32,
 ) -> Result<(), ParseError> {
@@ -197,9 +255,11 @@ fn parse_guicursor_into(
                     }
                 } else {
                     let mode_tok = &mode_part[m_pos..m_pos + len];
-                    let found = names
+                    let found = table
                         .iter()
-                        .position(|name| starts_with_ignore_ascii_case(name, mode_tok))
+                        .position(|row| {
+                            starts_with_ignore_ascii_case(row.name.to_bytes(), mode_tok)
+                        })
                         .ok_or(ParseError::IllegalMode)?;
                     if i32::from(table[found].used_for) & what == 0 {
                         return Err(ParseError::IllegalMode);
@@ -238,31 +298,26 @@ fn parse_guicursor_into(
     Ok(())
 }
 
-pub fn reovim_parse_shape_opt(what: i32) -> *const u8 {
-    // SAFETY: `p_guicursor` and `shape_table` are initialized NUL-terminated/fixed-size globals.
-    unsafe {
-        let guicursor = reovim_base::option_values::GUICURSOR.read();
-        let input = guicursor.to_bytes();
-        let table = &mut *table_ptr().cast::<[Entry; 18]>();
-        let names: [&[u8]; 18] = core::array::from_fn(|i| {
-            let p = table[i].name;
-            if p.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(p.cast()).to_bytes()
-            }
-        });
-        let res = parse_guicursor_into(input, what, &names, table, |group| {
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group)
-        });
-        match res {
-            Ok(()) => {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
-                ptr::null()
-            }
-            Err(err) => err.as_cstr().as_ptr().cast(),
+/// Puts 'guicursor' into the table. `what`: the uses (mouse, cursor) that a mode of it may have.
+///
+/// # Errors
+/// The message for a value that is refused; the table stays as it was.
+pub fn parse_shape_opt(what: i32) -> Result<(), &'static CStr> {
+    let mut shapes = table();
+    parse_guicursor_into(
+        reovim_base::option_values::GUICURSOR.read().to_bytes(),
+        what,
+        &mut shapes,
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group,
+    )
+    .map_err(ParseError::as_cstr)?;
+    TABLE.with(|rows| {
+        for (row, shape) in rows.iter().zip(shapes) {
+            row.set(shape);
         }
-    }
+    });
+    crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
+    Ok(())
 }
 fn number(n: i32) -> ApiObject {
     ApiObject {
@@ -285,62 +340,48 @@ fn string(p: &CStr) -> ApiObject {
 }
 /// The 'guicursor' table as an API value: one dict per mode.
 pub fn mode_style_array(mut arena: Option<&mut Arena>) -> ApiArray {
-    let styles = with_rows(|rows| {
-        rows.each_ref().map(|row| {
-            // SAFETY: the names of every row are static NUL-terminated strings.
-            let [name, short_name] =
-                [row.full_name, row.name].map(|name| unsafe { CStr::from_ptr(name.cast()) });
-            let mut pairs = vec![
-                pair(c"name", string(name)),
-                pair(c"short_name", string(short_name)),
-            ];
-            if row.used_for & 1 != 0 {
-                pairs.push(pair(c"mouse_shape", number(row.mouse_shape)));
-            }
-            if row.used_for & 2 != 0 {
-                let shape = match row.shape {
-                    0 => c"block",
-                    2 => c"vertical",
-                    1 => c"horizontal",
-                    _ => c"unknown",
-                };
-                let attr = |id| match id {
-                    0 => 0,
-                    id => crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(id),
-                };
-                pairs.extend([
-                    pair(c"cursor_shape", string(shape)),
-                    pair(c"cell_percentage", number(row.percentage)),
-                    pair(c"blinkwait", number(row.blinkwait)),
-                    pair(c"blinkon", number(row.blinkon)),
-                    pair(c"blinkoff", number(row.blinkoff)),
-                    pair(c"hl_id", number(row.id)),
-                    pair(c"id_lm", number(row.language_id)),
-                    pair(c"attr_id", number(attr(row.id))),
-                    pair(c"attr_id_lm", number(attr(row.language_id))),
-                ]);
-            }
-            pairs
-        })
+    let styles = table().map(|row| {
+        let mut pairs = vec![
+            pair(c"name", string(row.full_name)),
+            pair(c"short_name", string(row.name)),
+        ];
+        if row.used_for & 1 != 0 {
+            pairs.push(pair(c"mouse_shape", number(row.mouse_shape)));
+        }
+        if row.used_for & 2 != 0 {
+            let shape = match row.shape {
+                0 => c"block",
+                2 => c"vertical",
+                1 => c"horizontal",
+                _ => c"unknown",
+            };
+            let attr = |id| match id {
+                0 => 0,
+                id => crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(id),
+            };
+            pairs.extend([
+                pair(c"cursor_shape", string(shape)),
+                pair(c"cell_percentage", number(row.percentage)),
+                pair(c"blinkwait", number(row.blinkwait)),
+                pair(c"blinkon", number(row.blinkon)),
+                pair(c"blinkoff", number(row.blinkoff)),
+                pair(c"hl_id", number(row.id)),
+                pair(c"id_lm", number(row.language_id)),
+                pair(c"attr_id", number(attr(row.id))),
+                pair(c"attr_id_lm", number(attr(row.language_id))),
+            ]);
+        }
+        pairs
     });
     let styles =
         styles.map(|pairs| dictionary(arena_dict_of(arena.as_deref_mut(), pairs.len(), &pairs)));
     arena_array_of(arena, &styles)
 }
 pub fn reovim_cursor_is_block_during_visual(exclusive: bool) -> bool {
-    with_rows(|rows| {
-        let row = &rows[if exclusive { 8 } else { 1 }];
-        row.shape == 0 && row.blinkon == 0
-    })
+    mode_shape(if exclusive { 8 } else { 1 }).is_some_and(|row| row.shape == 0 && row.blinkon == 0)
 }
 pub fn reovim_cursor_mode_str2int(mode: &CStr) -> i32 {
-    let found = with_rows(|rows| {
-        rows.iter().position(|row| {
-            // SAFETY: `full_name` of every row is a static NUL-terminated string.
-            unsafe { CStr::from_ptr(row.full_name.cast()) == mode }
-        })
-    });
-    match found {
+    match table().iter().position(|row| row.full_name == mode) {
         Some(idx) => idx as i32,
         None => {
             super::shape_retired::unknown_mode(mode);
@@ -353,8 +394,8 @@ pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
         return false;
     }
     // Nearly always no row has it: without a stop at the first one the rows are compared together.
-    with_rows(|rows| {
-        rows.iter().fold(false, |used, row| {
+    TABLE.with(|rows| {
+        rows.iter().map(Cell::get).fold(false, |used, row| {
             used | (row.id == id) | (row.language_id == id)
         })
     })
@@ -403,30 +444,21 @@ pub fn reovim_cursor_get_mode_idx() -> i32 {
     )
 }
 
-pub use reovim_parse_shape_opt as parse_shape_opt;
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TEST_NAMES: [&[u8]; 18] = [
-        b"n", b"v", b"i", b"r", b"c", b"ci", b"cr", b"o", b"ve", b"sm", b"e", b"s", b"m", b"me",
-        b"mr", b"d", b"t", b"l",
-    ];
-
     fn make_table() -> [Entry; 18] {
-        core::array::from_fn(|_| Entry {
-            full_name: ptr::null_mut(),
+        table().map(|row| Entry {
             shape: 99,
-            mouse_shape: 0,
             percentage: 99,
             blinkwait: 99,
             blinkon: 99,
             blinkoff: 99,
             id: 99,
             language_id: 99,
-            name: ptr::null_mut(),
             used_for: 1,
+            ..row
         })
     }
 
@@ -442,10 +474,7 @@ mod tests {
     #[test]
     fn empty_input_clears_table() {
         let mut table = make_table();
-        assert_eq!(
-            parse_guicursor_into(b"", 1, &TEST_NAMES, &mut table, fake_hl),
-            Ok(())
-        );
+        assert_eq!(parse_guicursor_into(b"", 1, &mut table, fake_hl), Ok(()));
         assert!(
             table
                 .iter()
@@ -458,10 +487,7 @@ mod tests {
         let mut table = make_table();
         let spec =
             b"n-v-c:block-Cursor/lCursor,i-ci:ver25-blinkwait700-blinkoff400-blinkon250,r-cr:hor20";
-        assert_eq!(
-            parse_guicursor_into(spec, 1, &TEST_NAMES, &mut table, fake_hl),
-            Ok(())
-        );
+        assert_eq!(parse_guicursor_into(spec, 1, &mut table, fake_hl), Ok(()));
         // n (0), v (1), c (4)
         for idx in [0, 1, 4] {
             assert_eq!(table[idx].shape, 0);
@@ -491,13 +517,7 @@ mod tests {
     fn explicit_ve_is_not_overwritten_by_v() {
         let mut table = make_table();
         assert_eq!(
-            parse_guicursor_into(
-                b"v:block,ve:ver35-TermCursor",
-                1,
-                &TEST_NAMES,
-                &mut table,
-                fake_hl
-            ),
+            parse_guicursor_into(b"v:block,ve:ver35-TermCursor", 1, &mut table, fake_hl),
             Ok(())
         );
         assert_eq!(table[1].shape, 0);
@@ -511,7 +531,7 @@ mod tests {
     fn all_mode_sets_every_entry_case_insensitively() {
         let mut table = make_table();
         assert_eq!(
-            parse_guicursor_into(b"A:HOR15-BlinkOn100", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"A:HOR15-BlinkOn100", 1, &mut table, fake_hl),
             Ok(())
         );
         for entry in &table {
@@ -525,27 +545,27 @@ mod tests {
     fn rejects_invalid_specs_without_mutating_table() {
         let mut table = make_table();
         assert_eq!(
-            parse_guicursor_into(b"n-v", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"n-v", 1, &mut table, fake_hl),
             Err(ParseError::MissingColon)
         );
         assert_eq!(
-            parse_guicursor_into(b"n,v:block", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"n,v:block", 1, &mut table, fake_hl),
             Err(ParseError::MissingColon)
         );
         assert_eq!(
-            parse_guicursor_into(b":block", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b":block", 1, &mut table, fake_hl),
             Err(ParseError::IllegalMode)
         );
         assert_eq!(
-            parse_guicursor_into(b"zz:block", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"zz:block", 1, &mut table, fake_hl),
             Err(ParseError::IllegalMode)
         );
         assert_eq!(
-            parse_guicursor_into(b"n:ver", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"n:ver", 1, &mut table, fake_hl),
             Err(ParseError::DigitExpected)
         );
         assert_eq!(
-            parse_guicursor_into(b"n:ver0", 1, &TEST_NAMES, &mut table, fake_hl),
+            parse_guicursor_into(b"n:ver0", 1, &mut table, fake_hl),
             Err(ParseError::IllegalPercentage)
         );
         // Round-1 validation failure must leave table untouched.

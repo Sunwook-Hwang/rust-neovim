@@ -422,11 +422,3 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
     normal_finish_command(s);
     1
 }
-
-/// # Safety
-/// `state` is the `VimState` header of a live `NormalState`.
-pub unsafe fn reovim_normal_execute(state: *mut VimState, key: i32) -> i32 {
-    // SAFETY: `state` is the `VimState` header of a live `NormalState`.
-    let s = unsafe { &mut *state.cast::<NormalState>() };
-    normal_execute_state(s, key)
-}

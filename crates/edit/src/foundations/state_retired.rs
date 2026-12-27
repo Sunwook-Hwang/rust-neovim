@@ -4,7 +4,7 @@
 //! `tests/core_retired_state_cmdhist_debugger_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::input::state::{
-    VimState, reovim_get_mode, reovim_get_real_state, reovim_get_was_safe_state,
+    InputMode, reovim_get_mode, reovim_get_real_state, reovim_get_was_safe_state,
     reovim_may_trigger_modechanged, reovim_may_trigger_safestate, reovim_state_enter,
     reovim_state_handle_k_event, reovim_state_no_longer_safe, reovim_virtual_active,
 };
@@ -15,6 +15,25 @@ use core::ffi::c_void;
 pub extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
 /// `reovim_state_log_safe_reset`: `DLOG(...)`, empty without NVIM_LOG_DEBUG.
 pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
+
+/// The mode of a C caller: `VimState` of `state_defs.h`.
+#[repr(C)]
+pub struct VimState {
+    check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
+    execute: unsafe extern "C" fn(*mut VimState, i32) -> i32,
+}
+
+impl InputMode for VimState {
+    fn check(&mut self) -> i32 {
+        // SAFETY: the caller of `state_enter` gave the callback for this record.
+        self.check.map_or(1, |check| unsafe { check(self) })
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        // SAFETY: as for `check`.
+        unsafe { (self.execute)(self, key) }
+    }
+}
 
 macro_rules! entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {

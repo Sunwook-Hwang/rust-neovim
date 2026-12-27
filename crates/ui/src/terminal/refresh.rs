@@ -43,11 +43,9 @@ thread_local! {
     static TIMER_EVENTS: Cell<Option<Queue>> = const { Cell::new(None) };
 }
 
-/// Changes the `shape_table` entry of terminal mode.
+/// Changes the look of the cursor in terminal mode.
 pub(super) fn with_shape<R>(access: impl FnOnce(&mut Entry) -> R) -> R {
-    // SAFETY: the table is used on the main thread only, and `access` runs no editor code.
-    let table = unsafe { &mut *shape_table.get() };
-    access(&mut table[SHAPE_IDX_TERM])
+    crate::cursor::shape::change_mode_shape(SHAPE_IDX_TERM, access).expect("terminal mode is a row")
 }
 
 /// Runs `visit` on what each window that showed `buffer` remembers of it.

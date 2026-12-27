@@ -735,14 +735,7 @@ fn is_original_changed(buf_ref: LiveBuffer<'_>) -> bool {
 
 /// Writes the swap files of all buffers. `check_file` preserves a buffer whose file changed,
 /// `check_char` stops when a character was typed.
-///
-/// # Safety
-/// Called on the main thread while no buffer is borrowed.
-pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
-    check_file: i32,
-    check_char: i32,
-    fsync: bool,
-) {
+pub extern "C-unwind" fn reovim_storage_sync_all(check_file: i32, check_char: i32, fsync: bool) {
     for buf_ref in crate::value::window::host::buffers_live_iter() {
         // SAFETY: `buf_ref` is a buffer of the buffer list, which nothing borrows.
         let Some(mut buf_mut) = LiveBufferMut::find(buf_ref.as_ptr()) else {

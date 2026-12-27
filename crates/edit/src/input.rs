@@ -9,6 +9,7 @@ pub mod history;
 pub mod mapping;
 pub mod os;
 pub mod reader;
+pub(crate) mod script_files;
 pub mod state;
 pub mod tui;
 use crate::value::TypedPayload;

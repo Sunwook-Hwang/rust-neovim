@@ -58,7 +58,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
     pub safe fn reovim_upcall_l5i_os_input_blocking() -> B;
     pub safe fn reovim_upcall_l5i_os_input_available() -> usize;
-    pub fn reovim_upcall_l5i_st_enter(a: V);
     pub safe fn reovim_upcall_l5i_st_may_trigger_safestate(a: B);
     pub safe fn reovim_upcall_l5i_st_handle_k_event();
     pub safe fn reovim_upcall_l5i_st_may_trigger_modechanged();
@@ -145,6 +144,8 @@ unsafe extern "C-unwind" {
 // The text is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Gives `mode` one key after the other until it ends.
+    pub safe fn reovim_upcall_l5i_st_enter(mode: &mut dyn reovim_base::input_mode::InputMode);
     /// Asks the question until the answer is `y` or `n`.
     pub safe fn reovim_upcall_l5i_prompt_ask_yesno(a: &CStr) -> N;
     /// Reads a line of [`crate::key_lines::CommandKeys`]; none when it is not complete.
@@ -279,6 +280,8 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
 #[cfg(test)]
 mod link_test_stubs {
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_st_enter(_: &mut dyn reovim_base::input_mode::InputMode) {}
     use super::B;
 
     #[unsafe(no_mangle)]
@@ -432,7 +435,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_write_contents(N, U, isize, N);
         reovim_upcall_l5i_reg_write_contents_ex(N, U, isize, B, N, N);
         reovim_upcall_l5i_reg_write_contents_lst(N, *mut *mut u8, B, N, N);
-        reovim_upcall_l5i_st_enter(V);
         reovim_upcall_l5i_st_get_mode(*mut u8);
         reovim_upcall_l5i_st_get_real_state() -> N;
         reovim_upcall_l5i_st_get_was_safe_state() -> B;

@@ -50,10 +50,17 @@ const EVENT_CMDWINLEAVE: i32 = 31;
 const K_UI_POPUPMENU: i32 = 1;
 pub(super) const K_OPT_WOP_FLAG_PUM: u32 = 4;
 
-#[repr(C)]
-struct VimState {
-    check: unsafe extern "C" fn(*mut c_void) -> i32,
-    execute: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+/// The command line that the key loop runs: a live `CommandLineState`.
+struct CommandLineMode(*mut c_void);
+
+impl reovim_base::input_mode::InputMode for CommandLineMode {
+    fn check(&mut self) -> i32 {
+        command_line_check(self.0)
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        command_line_execute(self.0, key)
+    }
 }
 
 // Editor-thread statics of retired `ex_getln.c`.
@@ -273,16 +280,10 @@ pub(super) fn only_edits(key: i32) -> bool {
 }
 
 /// # Safety
-/// Installs `command_line_check`/`command_line_execute` into `CommandLineState::state` and enters the state loop.
-pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
-    // SAFETY: Caller passes a valid `CommandLineState` pointer whose prefix is `VimState`.
-    unsafe {
-        let vim_state = state.cast::<VimState>();
-        (*vim_state).check = command_line_check;
-        (*vim_state).execute = command_line_execute;
-        let _keys = reovim_base::own_work::Keys::are_read();
-        state_enter(state.cast());
-    }
+/// `state` is a `CommandLineState` that lives until the command line ends.
+pub unsafe fn c_reovim_cmdline_state_enter(state: *mut c_void) {
+    let _keys = reovim_base::own_work::Keys::are_read();
+    state_enter(&mut CommandLineMode(state));
 }
 
 /// Triggers `EVENT_CMDWINENTER` or `EVENT_CMDWINLEAVE`.

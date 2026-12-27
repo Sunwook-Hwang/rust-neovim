@@ -15,14 +15,7 @@ use core::{
 
 use crate::ffi::libc_ext::{fprintf, stderr};
 
-const NSCRIPT: usize = 15;
 const ON_KEY_INIT_CAP: usize = 51;
-const FILE_DESCRIPTOR_SIZE: usize = 48;
-
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct FileDescriptor([u8; FILE_DESCRIPTOR_SIZE]);
-const _: () = assert!(size_of::<FileDescriptor>() == FILE_DESCRIPTOR_SIZE);
 
 /// Safe Rust keystroke accumulator for `vim.on_key` (`on_key_buf`), replacing
 /// the manual `xmalloc`/`xrealloc`/`xfree` + `kv_roundup32` C dynamic array.
@@ -70,7 +63,6 @@ impl OnKeyBuffer {
 /// Safe Rust runtime state for `getchar` / `input/buffer` / `input/reader`, replacing 18
 /// `SyncCell` globals in `getchar_retired.rs`.
 pub(crate) struct GetcharRuntimeState {
-    pub(crate) curscript: i32,
     pub(crate) on_key_ignore_len: usize,
     pub(crate) typeahead_char: i32,
     pub(crate) key_noremap: i32,
@@ -86,7 +78,6 @@ pub(crate) struct GetcharRuntimeState {
 impl GetcharRuntimeState {
     const fn new() -> Self {
         Self {
-            curscript: -1,
             on_key_ignore_len: 0,
             typeahead_char: 0,
             key_noremap: 0,
@@ -183,11 +174,6 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-thread_local! {
-    static SCRIPTIN: UnsafeCell<[FileDescriptor; NSCRIPT]> =
-        const { UnsafeCell::new([FileDescriptor([0; FILE_DESCRIPTOR_SIZE]); NSCRIPT]) };
-}
-
 pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
     // SAFETY: `name` is a valid NUL-terminated path and `error` is a libuv error code.
     unsafe {
@@ -203,10 +189,6 @@ pub mod buffer_hf {
     #[inline(always)]
     pub(crate) fn ignored_keys() -> [i32; 4] {
         [-13821, -22777, -22776, -25853]
-    }
-    #[inline(always)]
-    pub(crate) fn script_files() -> *mut c_void {
-        SCRIPTIN.with(|cell| cell.get().cast())
     }
     #[inline(always)]
     pub(crate) fn command_keys() -> [i32; 2] {

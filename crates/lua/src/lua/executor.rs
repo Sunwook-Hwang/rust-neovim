@@ -4,7 +4,7 @@ use crate::api::incoming::{
     reovim_api_direct_ns_initialized, reovim_api_indirect_reovim_lua_context,
 };
 use crate::builtin_definitions::{DEFINITIONS, find};
-use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
+use crate::filesystem::buffered::{entry_file_close, entry_file_read, open_stdin};
 use crate::lua::stack::{LuaStack, OwnedLuaState, late_error_waits};
 use crate::script::{Call, Keep, api_build::Slots, api_own::set_error, api_value::truncate_at_nul};
 use crate::value::TypedPayload;
@@ -1086,24 +1086,18 @@ extern "C-unwind" fn rvim_load_embedded_stdlib(lua: LuaStack) -> i32 {
     i32::from(try_load_embedded_stdlib(lua, &path_bytes))
 }
 
-#[repr(C, align(16))]
-struct StreamStorage([u8; 256]);
 /// All of stdin; `None` after an error or an interrupt.
 fn read_stdin() -> Option<Vec<u8>> {
-    let mut stream = StreamStorage([0u8; 256]);
-    let file = stream.0.as_mut_ptr().cast();
+    let mut file = open_stdin();
     let mut data = Vec::new();
-    // SAFETY: `stream` is the storage of a file, which is closed before it goes.
+    // SAFETY: `file` is open until it is closed here.
     unsafe {
-        if entry_file_open_stdin(file) != 0 {
-            return None;
-        }
         let whole = loop {
             let mut part = [0u8; 64];
             if reovim_base::editor_globals::got_int() {
                 break false;
             }
-            let read = entry_file_read(file, part.as_mut_ptr(), part.len());
+            let read = entry_file_read(&mut file, part.as_mut_ptr(), part.len());
             let Ok(read) = usize::try_from(read) else {
                 break false;
             };
@@ -1112,7 +1106,7 @@ fn read_stdin() -> Option<Vec<u8>> {
                 break true;
             }
         };
-        entry_file_close(file, false);
+        entry_file_close(&mut file, false);
         whole.then_some(data)
     }
 }

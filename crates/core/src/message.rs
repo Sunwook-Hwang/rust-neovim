@@ -8,7 +8,7 @@ use crate::value::{
     TypedPayload,
     execution_stack::{self, SourceName},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
 use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
@@ -3353,20 +3353,18 @@ fn is_wait_return_cmdline_key(code: i32) -> bool {
 struct WaitReturnInputScope {
     _keys: reovim_base::live_state::UnmappedKeys,
     saved_recording: i32,
-    saved_scriptout: *mut c_void,
+    _script_output: reovim_base::script_output::Paused,
 }
 
 impl WaitReturnInputScope {
     fn enter() -> Self {
         let keys = reovim_base::live_state::UnmappedKeys::enter();
         let saved_recording = reovim_base::editor_globals::reg_recording();
-        let saved_scriptout = host::scriptout_ptr();
         reovim_base::editor_globals::set_reg_recording(0);
-        host::set_scriptout_ptr(ptr::null_mut());
         Self {
             _keys: keys,
             saved_recording,
-            saved_scriptout,
+            _script_output: reovim_base::script_output::Paused::start(),
         }
     }
 }
@@ -3374,7 +3372,6 @@ impl WaitReturnInputScope {
 impl Drop for WaitReturnInputScope {
     fn drop(&mut self) {
         reovim_base::editor_globals::set_reg_recording(self.saved_recording);
-        host::set_scriptout_ptr(self.saved_scriptout);
     }
 }
 
@@ -5268,12 +5265,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn write_global<T: Copy>(slot: *mut T, value: T) {
-        // SAFETY: Main-thread editor global scalar slot is exclusively accessed on the main thread.
-        unsafe { *slot = value }
-    }
-
-    #[inline]
     pub(super) fn ui_count_val() -> usize {
         read_global(ui_count())
     }
@@ -5321,26 +5312,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_wait_return(value: bool) {
         reovim_base::editor_globals::set_need_wait_return(value);
-    }
-
-    #[inline]
-    pub(super) fn scriptout_ptr() -> *mut core::ffi::c_void {
-        read_global(
-            crate::startup::globals_retired::scriptout
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>(),
-        )
-    }
-
-    #[inline]
-    pub(super) fn set_scriptout_ptr(ptr: *mut core::ffi::c_void) {
-        write_global(
-            crate::startup::globals_retired::scriptout
-                .get()
-                .cast::<*mut core::ffi::c_void>(),
-            ptr,
-        );
     }
 
     #[inline]

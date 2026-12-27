@@ -1099,65 +1099,55 @@ pub fn reovim_ui_flush() {
         return;
     }
     let trace_t0 = crate::key_trace::enter_stage();
-    // SAFETY: Main-thread UI flush accesses live editor globals, windows, and UI dispatchers.
-    unsafe {
-        debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
-        let win_busy = crate::value::window::host::curwin_live()
-            .is_some_and(|w| w.is_floating() && w.is_hidden());
-        let should_be_busy = (reovim_base::live_state::mode_state() & 8) == 0 && win_busy;
-        match with_ui_state(|s| s.sync_flush_busy(should_be_busy)) {
-            Some(true) => retired::ui_call_busy_start(),
-            Some(false) => retired::ui_call_busy_stop(),
-            None => {}
-        }
+    debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
+    let win_busy =
+        crate::value::window::host::curwin_live().is_some_and(|w| w.is_floating() && w.is_hidden());
+    let should_be_busy = (reovim_base::live_state::mode_state() & 8) == 0 && win_busy;
+    match with_ui_state(|s| s.sync_flush_busy(should_be_busy)) {
+        Some(true) => retired::ui_call_busy_start(),
+        Some(false) => retired::ui_call_busy_stop(),
+        None => {}
+    }
+    crate::value::window::reovim_win_ui_flush(false);
+    if reovim_base::live_state::textlock() == 0 && reovim_base::editor_globals::expr_map_lock() == 0
+    {
+        crate::completion::reovim_cmdline_ui_flush();
+        crate::message::reovim_msg_ext_ui_flush();
+    }
+    crate::message::reovim_msg_scroll_flush();
+    if let Some((grid, row, col)) = with_ui_state(UiRuntimeState::take_pending_cursor) {
+        retired::reovim_ui_cursor_event(grid, row, col);
         crate::value::window::reovim_win_ui_flush(false);
-        if reovim_base::live_state::textlock() == 0
-            && reovim_base::editor_globals::expr_map_lock() == 0
-        {
-            crate::completion::reovim_cmdline_ui_flush();
-            crate::message::reovim_msg_ext_ui_flush();
+    }
+    if with_ui_state(UiRuntimeState::take_pending_mode_info) {
+        crate::api::helpers::with_scratch_arena(|arena| {
+            retired::ui_call_mode_info_set(
+                reovim_base::option_values::GUICURSOR.first_byte() != 0,
+                crate::cursor::shape::mode_style_array(Some(arena)),
+            );
+        });
+    }
+    let obscured = reovim_ui_cursor_is_behind_floatwin();
+    let starting = reovim_base::editor_globals::starting() != 0;
+    if let Some(index) = with_ui_state(|s| s.take_flush_mode_change(obscured, starting)) {
+        let name_str = usize::try_from(index)
+            .ok()
+            .and_then(crate::cursor::shape::mode_shape)
+            .map_or(EMPTY_API_STRING, |entry| api_string(entry.full_name));
+        retired::ui_call_mode_change(name_str, index as i64);
+    }
+    if let Some(enabled) = with_ui_state(UiRuntimeState::sync_mouse_event) {
+        if enabled {
+            retired::ui_call_mouse_on();
+        } else {
+            retired::ui_call_mouse_off();
         }
-        crate::message::reovim_msg_scroll_flush();
-        if let Some((grid, row, col)) = with_ui_state(UiRuntimeState::take_pending_cursor) {
-            retired::reovim_ui_cursor_event(grid, row, col);
-            crate::value::window::reovim_win_ui_flush(false);
-        }
-        if with_ui_state(UiRuntimeState::take_pending_mode_info) {
-            crate::api::helpers::with_scratch_arena(|arena| {
-                retired::ui_call_mode_info_set(
-                    reovim_base::option_values::GUICURSOR.first_byte() != 0,
-                    crate::cursor::shape::mode_style_array(Some(arena)),
-                );
-            });
-        }
-        let obscured = reovim_ui_cursor_is_behind_floatwin();
-        let starting = reovim_base::editor_globals::starting() != 0;
-        if let Some(index) = with_ui_state(|s| s.take_flush_mode_change(obscured, starting)) {
-            let shape_table = &*crate::cursor::shape_retired::shape_table.get();
-            let name = usize::try_from(index)
-                .ok()
-                .and_then(|idx| shape_table.get(idx))
-                .map_or(core::ptr::null(), |entry| entry.full_name.cast_const());
-            let name_str = if name.is_null() {
-                EMPTY_API_STRING
-            } else {
-                api_string(core::ffi::CStr::from_ptr(name.cast()))
-            };
-            retired::ui_call_mode_change(name_str, index as i64);
-        }
-        if let Some(enabled) = with_ui_state(UiRuntimeState::sync_mouse_event) {
-            if enabled {
-                retired::ui_call_mouse_on();
-            } else {
-                retired::ui_call_mouse_off();
-            }
-        }
-        retired::ui_call_flush();
-        crate::key_trace::record_ui_flush(trace_t0);
-        let wd = reovim_base::option_values::WRITEDELAY.get();
-        if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_FLUSH) {
-            sleep_ms_u64(wd.unsigned_abs());
-        }
+    }
+    retired::ui_call_flush();
+    crate::key_trace::record_ui_flush(trace_t0);
+    let wd = reovim_base::option_values::WRITEDELAY.get();
+    if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_FLUSH) {
+        sleep_ms_u64(wd.unsigned_abs());
     }
 }
 

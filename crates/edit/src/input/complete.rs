@@ -5145,7 +5145,7 @@ fn check_elapsed_time() {
 
 pub fn reovim_ins_compl_check_keys(frequency: i32, in_function: bool) {
     if !in_function
-        && (crate::input::buffer::retired::with_getchar_state(|s| s.curscript >= 0)
+        && (crate::input::script_files::is_open()
             || reovim_base::editor_globals::ex_normal_busy() != 0)
     {
         return;

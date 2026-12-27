@@ -1,17 +1,18 @@
 //! Insert key dispatch composes Rust controllers; viewport and command services keep their owners.
 use super::{controller::InsertState, current_buffer_has_type};
 use crate::input::{buffer, complete};
-use reovim_base::{typed_refs::BufferTypeKind, window_cursor::cursor};
+use reovim_base::{
+    typed_refs::{BufferTag, BufferTypeKind, FieldOffset, WindowTag, buf},
+    window_cursor::cursor,
+};
 /// Every former `DispatchHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&DispatchHost` pointers.
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(crate) const QUICKFIX_FLAGS: i32 = 11;
-/// `offsetof(buf_T,b_p_cpt)`.
-pub(crate) const COMPLETION_OPTION: usize = 10256;
 /// `offsetof(buf_T,b_u_synced)`.
-pub(crate) const UNDO_SYNCED: usize = 7780;
+const UNDO_SYNCED: FieldOffset<BufferTag, bool> = FieldOffset::new(7780);
 /// `offsetof(win_T,w_llist_ref)`.
-pub(crate) const LOCATION_LIST: usize = 10936;
+const LOCATION_LIST: FieldOffset<WindowTag, *mut core::ffi::c_void> = FieldOffset::new(10936);
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(crate) const KEYS: [i32; 61] = [
     -18795, -20477, -22773, -12581, -12651, -14845, -22783, -17515, -20733, -25195, -11517, -17917,
@@ -95,135 +96,117 @@ const K_KPAGEDOWN: i64 = -100058;
 const K_S_TAB: i64 = -100059;
 const K_KENTER: i64 = -100060;
 fn autocomplete(s: &mut InsertState, after_delete: bool) {
-    // SAFETY: Single-threaded editor runtime; `s` and completion services are live.
-    unsafe {
-        let s: *mut InsertState = core::ptr::from_mut(s);
-        if complete::reovim_ins_compl_has_autocomplete() && !buffer::reovim_char_avail() {
-            if after_delete {
-                if cursor().col <= 0 {
-                    return;
-                }
-                (*s).character = crate::cursor::reovim_char_before_cursor();
+    if complete::reovim_ins_compl_has_autocomplete() && !buffer::reovim_char_avail() {
+        if after_delete {
+            if cursor().col <= 0 {
+                return;
             }
-            if crate::unicode::CHARTAB.is_printable((*s).character) {
-                crate::input::edit::movement::redraw(
-                    crate::cursor::curwin(),
-                    crate::input::edit::movement::REDRAW_VALID,
-                );
-                crate::input::edit::redraw::screen();
-                flush();
-                complete::tail::reovim_ins_compl_enable_autocomplete();
-                super::controller::reovim_insert_do_complete(&*s);
-            }
+            s.character = crate::cursor::reovim_char_before_cursor();
+        }
+        if crate::unicode::CHARTAB.is_printable(s.character) {
+            crate::input::edit::movement::redraw(
+                crate::cursor::curwin(),
+                crate::input::edit::movement::REDRAW_VALID,
+            );
+            crate::input::edit::redraw::screen();
+            flush();
+            complete::tail::reovim_ins_compl_enable_autocomplete();
+            super::controller::reovim_insert_do_complete(s);
         }
     }
 }
 fn normal(s: &mut InsertState) {
-    // SAFETY: Single-threaded editor runtime; `s` and insert text services are live.
-    unsafe {
-        let s: *mut InsertState = core::ptr::from_mut(s);
-        if !reovim_base::option_values::PASTE.get() {
-            let text = super::text::reovim_do_insert_char_pre((*s).character);
-            if let Some(text) = text {
-                if !text.is_empty() && super::arrow::reovim_stop_arrow() {
-                    for character in reovim_base::typed_text::base_characters(
-                        &text,
-                        crate::value::mbyte::arabic_shaping(),
-                    ) {
-                        (*s).character = character;
-                        if (*s).character == 13
-                            || (*s).character == KEYS[60]
-                            || (*s).character == 10
-                        {
-                            super::lifecycle::reovim_ins_eol((*s).character);
-                        } else {
-                            crate::storage::change::insert_char((*s).character);
-                        }
+    if !reovim_base::option_values::PASTE.get() {
+        let text = super::text::reovim_do_insert_char_pre(s.character);
+        if let Some(text) = text {
+            if !text.is_empty() && super::arrow::reovim_stop_arrow() {
+                for character in reovim_base::typed_text::base_characters(
+                    &text,
+                    crate::value::mbyte::arabic_shaping(),
+                ) {
+                    s.character = character;
+                    if s.character == 13 || s.character == KEYS[60] || s.character == 10 {
+                        super::lifecycle::reovim_ins_eol(s.character);
+                    } else {
+                        crate::storage::change::insert_char(s.character);
                     }
-                    buffer::append_to_redobuff_literally(&text);
                 }
-                (*s).character = 0;
+                buffer::append_to_redobuff_literally(&text);
             }
-            if (*s).character == 0 {
-                return;
-            }
+            s.character = 0;
         }
-        smart_indent((*s).character);
-        if (*s).character == 32 {
-            (*s).inserted_space = 1;
-            if crate::value::indent::reovim_inindent(0) {
-                super::with_edit_state(|st| st.can_cindent = false);
-            }
-            if super::with_edit_state(|st| st.insstart_blank_vcol)
-                == crate::input::edit::movement::MAX_COLUMN
-                && cursor().line == reovim_base::editor_globals::INSSTART.get().line
-            {
-                let vcol = super::ui::reovim_get_nolist_virtcol();
-                super::with_edit_state(|st| st.insstart_blank_vcol = vcol);
-            }
+        if s.character == 0 {
+            return;
         }
-        if crate::value::expression::text::is_word_char((*s).character)
-            || (!super::arrow::reovim_echeck_abbr(if (*s).character >= 256 {
-                (*s).character + 256
-            } else {
-                (*s).character
-            }) && (*s).character != 29)
-        {
-            super::text::reovim_insert_special((*s).character, false, false);
-            super::with_edit_state(|st| st.revins.record_char());
-        }
-        crate::input::edit::lifecycle::auto_format(false, true);
-        crate::input::edit::arrow::open_fold();
-        autocomplete(&mut *s, false);
     }
+    smart_indent(s.character);
+    if s.character == 32 {
+        s.inserted_space = 1;
+        if crate::value::indent::reovim_inindent(0) {
+            super::with_edit_state(|st| st.can_cindent = false);
+        }
+        if super::with_edit_state(|st| st.insstart_blank_vcol)
+            == crate::input::edit::movement::MAX_COLUMN
+            && cursor().line == reovim_base::editor_globals::INSSTART.get().line
+        {
+            let vcol = super::ui::reovim_get_nolist_virtcol();
+            super::with_edit_state(|st| st.insstart_blank_vcol = vcol);
+        }
+    }
+    if crate::value::expression::text::is_word_char(s.character)
+        || (!super::arrow::reovim_echeck_abbr(if s.character >= 256 {
+            s.character + 256
+        } else {
+            s.character
+        }) && s.character != 29)
+    {
+        super::text::reovim_insert_special(s.character, false, false);
+        super::with_edit_state(|st| st.revins.record_char());
+    }
+    crate::input::edit::lifecycle::auto_format(false, true);
+    crate::input::edit::arrow::open_fold();
+    autocomplete(s, false);
 }
 fn popup(s: &mut InsertState) {
-    // SAFETY: Single-threaded editor runtime; `pum_want` and completion state are live.
-    unsafe {
-        let s: *mut InsertState = core::ptr::from_mut(s);
-        if reovim_base::editor_globals::PUM_WANT.get().active {
-            if crate::input::complete::host::popup_visible() {
-                reovim_base::editor_globals::set_edit_submode(
-                    reovim_base::editor_globals::EditSubmode::Extra,
-                    None,
-                );
-                super::controller::reovim_insert_do_complete(&*s);
-                if reovim_base::editor_globals::PUM_WANT.get().finish {
-                    complete::reovim_ins_compl_prep(25);
-                }
+    if reovim_base::editor_globals::PUM_WANT.get().active {
+        if crate::input::complete::host::popup_visible() {
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Extra,
+                None,
+            );
+            super::controller::reovim_insert_do_complete(s);
+            if reovim_base::editor_globals::PUM_WANT.get().finish {
+                complete::reovim_ins_compl_prep(25);
             }
-            reovim_base::editor_globals::PUM_WANT.clear_active();
         }
-        if *super::buffer().add(UNDO_SYNCED).cast::<bool>() {
-            super::with_edit_state(|st| st.ins_need_undo = true);
-        }
+        reovim_base::editor_globals::PUM_WANT.clear_active();
+    }
+    if crate::cursor::curbuf().read(UNDO_SYNCED) {
+        super::with_edit_state(|st| st.ins_need_undo = true);
     }
 }
 /// Dispatch a single key event in Insert/Replace mode.
 pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `s` and insert services are live.
-    unsafe {
-        let s: *mut InsertState = core::ptr::from_mut(s);
-        let trace_t0 = crate::key_trace::enter_edit();
-        let raw = (*s).character;
-        let key = if raw >= 0 {
-            i64::from(raw)
-        } else {
-            KEYS.iter()
-                .position(|k| *k == raw)
-                .map_or(i64::MIN, |index| -100000 - index as i64)
-        };
-        match key {
-            27 | 3 => {
-                if raw != 27 || !super::arrow::reovim_echeck_abbr(283) {
-                    if raw == 3 && reovim_base::editor_globals::cmdwin_type() != 0 {
-                        reovim_base::editor_globals::set_cmdwin_result(KEYS[32]);
-                        reovim_base::editor_globals::set_got_int(false);
-                        (*s).no_move = true;
-                        return 0;
-                    }
-                    if raw == 3 && current_buffer_has_type(BufferTypeKind::Prompt) {
-                        if crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(
+    let trace_t0 = crate::key_trace::enter_edit();
+    let raw = s.character;
+    let key = if raw >= 0 {
+        i64::from(raw)
+    } else {
+        KEYS.iter()
+            .position(|k| *k == raw)
+            .map_or(i64::MIN, |index| -100000 - index as i64)
+    };
+    match key {
+        27 | 3 => {
+            if raw != 27 || !super::arrow::reovim_echeck_abbr(283) {
+                if raw == 3 && reovim_base::editor_globals::cmdwin_type() != 0 {
+                    reovim_base::editor_globals::set_cmdwin_result(KEYS[32]);
+                    reovim_base::editor_globals::set_got_int(false);
+                    s.no_move = true;
+                    return 0;
+                }
+                if raw == 3 && current_buffer_has_type(BufferTypeKind::Prompt) {
+                    if crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(
                             (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                         ) {
                             if !current_buffer_has_type(BufferTypeKind::Prompt) {
@@ -232,298 +215,291 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                         } else {
                             return 0;
                         }
-                    } else {
-                        return 0;
-                    }
-                }
-            }
-            15 => {
-                if complete::tail::reovim_ctrl_x_mode_omni() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else if !super::arrow::reovim_echeck_abbr(271) {
-                    super::lifecycle::reovim_ins_ctrl_o();
-                    if reovim_base::window_cursor::current().virtual_edit_flags()
-                        & crate::input::edit::motion::ONEMORE
-                        != 0
-                    {
-                        reovim_base::editor_globals::set_ins_at_eol(false);
-                        (*s).no_move = true;
-                    }
-                    (*s).count = 0;
+                } else {
                     return 0;
                 }
             }
-            K_INS | K_KINS => super::controller::reovim_ins_insert((*s).replace_state),
-            K_SELECT => {}
-            K_HELP | K_F1 | K_XF1 => {
-                buffer::reovim_stuff_char(KEYS[3]);
+        }
+        15 => {
+            if complete::tail::reovim_ctrl_x_mode_omni() {
+                super::controller::reovim_insert_do_complete(s);
+            } else if !super::arrow::reovim_echeck_abbr(271) {
+                super::lifecycle::reovim_ins_ctrl_o();
+                if reovim_base::window_cursor::current().virtual_edit_flags()
+                    & crate::input::edit::motion::ONEMORE
+                    != 0
+                {
+                    reovim_base::editor_globals::set_ins_at_eol(false);
+                    s.no_move = true;
+                }
+                s.count = 0;
                 return 0;
             }
-            32 | K_ZERO | 0 | 1 => {
-                if raw == 32 && reovim_base::editor_globals::mod_mask() != 4 {
-                    normal(&mut *s);
-                } else {
-                    if !super::text::reovim_stuff_inserted(0, 1, raw == 1) && raw != 1 {
-                        return 0;
-                    }
-                    (*s).inserted_space = 0;
-                }
-            }
-            18 => {
-                if complete::tail::reovim_ctrl_x_mode_register()
-                    && !complete::tail::reovim_ins_compl_active()
-                {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    super::register::reovim_ins_reg();
-                    crate::input::edit::lifecycle::auto_format(false, true);
-                    (*s).inserted_space = 0;
-                }
-            }
-            7 => super::controller::reovim_ins_ctrl_g(),
-            30 => super::controller::reovim_ins_ctrl_hat(),
-            31 => {
-                if !reovim_base::option_values::ALLOWREVINS.get() {
-                    normal(&mut *s);
-                } else {
-                    super::controller::reovim_ins_ctrl_();
-                }
-            }
-            4 | 20 => {
-                if raw == 4 && complete::tail::reovim_ctrl_x_mode_path_defines() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else if raw == 20 && complete::tail::reovim_ctrl_x_mode_thesaurus() {
-                    if complete::reovim_check_compl_option(false) {
-                        super::controller::reovim_insert_do_complete(&*s);
-                    }
-                } else {
-                    super::text::reovim_ins_shift(raw, (*s).last_character);
-                    crate::input::edit::lifecycle::auto_format(false, true);
-                    (*s).inserted_space = 0;
-                }
-            }
-            K_DEL | K_KDEL => {
-                super::controller::reovim_ins_del();
-                crate::input::edit::lifecycle::auto_format(false, true);
-            }
-            K_BS | 8 => {
-                (*s).did_backspace =
-                    super::backspace::reovim_ins_bs(raw, 1, &mut (*s).inserted_space);
-                crate::input::edit::lifecycle::auto_format(false, true);
-                if (*s).did_backspace {
-                    autocomplete(&mut *s, true);
-                }
-            }
-            23 => {
-                if current_buffer_has_type(BufferTypeKind::Prompt)
-                    && reovim_base::editor_globals::mod_mask() & 2 == 0
-                {
-                    buffer::reovim_stuff_char(23);
-                    reovim_base::editor_globals::set_restart_edit(65);
-                    (*s).no_move = true;
-                    (*s).count = 0;
+        }
+        K_INS | K_KINS => super::controller::reovim_ins_insert(s.replace_state),
+        K_SELECT => {}
+        K_HELP | K_F1 | K_XF1 => {
+            buffer::reovim_stuff_char(KEYS[3]);
+            return 0;
+        }
+        32 | K_ZERO | 0 | 1 => {
+            if raw == 32 && reovim_base::editor_globals::mod_mask() != 4 {
+                normal(s);
+            } else {
+                if !super::text::reovim_stuff_inserted(0, 1, raw == 1) && raw != 1 {
                     return 0;
                 }
-                (*s).did_backspace =
-                    super::backspace::reovim_ins_bs(raw, 2, &mut (*s).inserted_space);
+                s.inserted_space = 0;
+            }
+        }
+        18 => {
+            if complete::tail::reovim_ctrl_x_mode_register()
+                && !complete::tail::reovim_ins_compl_active()
+            {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                super::register::reovim_ins_reg();
                 crate::input::edit::lifecycle::auto_format(false, true);
-                if (*s).did_backspace {
-                    autocomplete(&mut *s, true);
+                s.inserted_space = 0;
+            }
+        }
+        7 => super::controller::reovim_ins_ctrl_g(),
+        30 => super::controller::reovim_ins_ctrl_hat(),
+        31 => {
+            if !reovim_base::option_values::ALLOWREVINS.get() {
+                normal(s);
+            } else {
+                super::controller::reovim_ins_ctrl_();
+            }
+        }
+        4 | 20 => {
+            if raw == 4 && complete::tail::reovim_ctrl_x_mode_path_defines() {
+                super::controller::reovim_insert_do_complete(s);
+            } else if raw == 20 && complete::tail::reovim_ctrl_x_mode_thesaurus() {
+                if complete::reovim_check_compl_option(false) {
+                    super::controller::reovim_insert_do_complete(s);
+                }
+            } else {
+                super::text::reovim_ins_shift(raw, s.last_character);
+                crate::input::edit::lifecycle::auto_format(false, true);
+                s.inserted_space = 0;
+            }
+        }
+        K_DEL | K_KDEL => {
+            super::controller::reovim_ins_del();
+            crate::input::edit::lifecycle::auto_format(false, true);
+        }
+        K_BS | 8 => {
+            s.did_backspace = super::backspace::reovim_ins_bs(raw, 1, &mut s.inserted_space);
+            crate::input::edit::lifecycle::auto_format(false, true);
+            if s.did_backspace {
+                autocomplete(s, true);
+            }
+        }
+        23 => {
+            if current_buffer_has_type(BufferTypeKind::Prompt)
+                && reovim_base::editor_globals::mod_mask() & 2 == 0
+            {
+                buffer::reovim_stuff_char(23);
+                reovim_base::editor_globals::set_restart_edit(65);
+                s.no_move = true;
+                s.count = 0;
+                return 0;
+            }
+            s.did_backspace = super::backspace::reovim_ins_bs(raw, 2, &mut s.inserted_space);
+            crate::input::edit::lifecycle::auto_format(false, true);
+            if s.did_backspace {
+                autocomplete(s, true);
+            }
+        }
+        21 => {
+            if complete::tail::reovim_ctrl_x_mode_function() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                s.did_backspace = super::backspace::reovim_ins_bs(raw, 4, &mut s.inserted_space);
+                crate::input::edit::lifecycle::auto_format(false, true);
+                s.inserted_space = 0;
+                if s.did_backspace {
+                    autocomplete(s, true);
                 }
             }
-            21 => {
-                if complete::tail::reovim_ctrl_x_mode_function() {
-                    super::controller::reovim_insert_do_complete(&*s);
+        }
+        K_LEFTMOUSE | K_LEFTMOUSE_NM | K_LEFTDRAG | K_LEFTRELEASE | K_LEFTRELEASE_NM
+        | K_MOUSEMOVE | K_MIDDLEMOUSE | K_MIDDLEDRAG | K_MIDDLERELEASE | K_RIGHTMOUSE
+        | K_RIGHTDRAG | K_RIGHTRELEASE | K_X1MOUSE | K_X1DRAG | K_X1RELEASE | K_X2MOUSE
+        | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(raw),
+        K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(0),
+        K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(1),
+        K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(-1),
+        K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(-2),
+        K_IGNORE => {}
+        K_PASTE_START => {
+            buffer::reovim_paste_repeat(1);
+            popup(s);
+        }
+        K_EVENT => {
+            crate::input::state::reovim_state_handle_k_event();
+            super::with_edit_state(|st| st.undo_sync.preserve_across_event());
+            popup(s);
+        }
+        K_COMMAND => {
+            command();
+            popup(s);
+        }
+        K_LUA => {
+            buffer::reovim_map_execute_lua(false, false);
+            popup(s);
+        }
+        K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw),
+        K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw),
+        K_LEFT => {
+            if reovim_base::editor_globals::mod_mask() & 6 != 0 {
+                super::movement::reovim_ins_s_left();
+            } else {
+                super::movement::reovim_ins_left();
+            }
+        }
+        K_S_LEFT | K_C_LEFT => super::movement::reovim_ins_s_left(),
+        K_RIGHT => {
+            if reovim_base::editor_globals::mod_mask() & 6 != 0 {
+                super::movement::reovim_ins_s_right();
+            } else {
+                super::movement::reovim_ins_right();
+            }
+        }
+        K_S_RIGHT | K_C_RIGHT => super::movement::reovim_ins_s_right(),
+        K_UP => {
+            if crate::input::complete::host::popup_visible() {
+                super::controller::reovim_insert_do_complete(s);
+            } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
+                super::movement::reovim_ins_pageup();
+            } else {
+                super::movement::reovim_ins_up(false);
+            }
+        }
+        K_S_UP | K_PAGEUP | K_KPAGEUP => {
+            if crate::input::complete::host::popup_visible() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                super::movement::reovim_ins_pageup();
+            }
+        }
+        K_DOWN => {
+            if crate::input::complete::host::popup_visible() {
+                super::controller::reovim_insert_do_complete(s);
+            } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
+                super::movement::reovim_ins_pagedown();
+            } else {
+                super::movement::reovim_ins_down(false);
+            }
+        }
+        K_S_DOWN | K_PAGEDOWN | K_KPAGEDOWN => {
+            if crate::input::complete::host::popup_visible() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                super::movement::reovim_ins_pagedown();
+            }
+        }
+        K_S_TAB | 9 => {
+            if key == K_S_TAB {
+                s.character = 9;
+            }
+            if complete::tail::reovim_ctrl_x_mode_path_patterns() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                s.inserted_space = 0;
+                if super::spacing::reovim_ins_tab() {
+                    normal(s);
                 } else {
-                    (*s).did_backspace =
-                        super::backspace::reovim_ins_bs(raw, 4, &mut (*s).inserted_space);
                     crate::input::edit::lifecycle::auto_format(false, true);
-                    (*s).inserted_space = 0;
-                    if (*s).did_backspace {
-                        autocomplete(&mut *s, true);
-                    }
                 }
             }
-            K_LEFTMOUSE | K_LEFTMOUSE_NM | K_LEFTDRAG | K_LEFTRELEASE | K_LEFTRELEASE_NM
-            | K_MOUSEMOVE | K_MIDDLEMOUSE | K_MIDDLEDRAG | K_MIDDLERELEASE | K_RIGHTMOUSE
-            | K_RIGHTDRAG | K_RIGHTRELEASE | K_X1MOUSE | K_X1DRAG | K_X1RELEASE | K_X2MOUSE
-            | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(raw),
-            K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(0),
-            K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(1),
-            K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(-1),
-            K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(-2),
-            K_IGNORE => {}
-            K_PASTE_START => {
-                buffer::reovim_paste_repeat(1);
-                popup(&mut *s);
+        }
+        K_KENTER | 13 | 10 => {
+            if key == K_KENTER {
+                s.character = 13;
             }
-            K_EVENT => {
-                crate::input::state::reovim_state_handle_k_event();
-                super::with_edit_state(|st| st.undo_sync.preserve_across_event());
-                popup(&mut *s);
-            }
-            K_COMMAND => {
-                command();
-                popup(&mut *s);
-            }
-            K_LUA => {
-                buffer::reovim_map_execute_lua(false, false);
-                popup(&mut *s);
-            }
-            K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw),
-            K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw),
-            K_LEFT => {
-                if reovim_base::editor_globals::mod_mask() & 6 != 0 {
-                    super::movement::reovim_ins_s_left();
+            if current_buffer_has_type(BufferTypeKind::Quickfix) && s.character == 13 {
+                let command = if crate::cursor::curwin().read(LOCATION_LIST).is_null() {
+                    c".cc"
                 } else {
-                    super::movement::reovim_ins_left();
-                }
-            }
-            K_S_LEFT | K_C_LEFT => super::movement::reovim_ins_s_left(),
-            K_RIGHT => {
-                if reovim_base::editor_globals::mod_mask() & 6 != 0 {
-                    super::movement::reovim_ins_s_right();
-                } else {
-                    super::movement::reovim_ins_right();
-                }
-            }
-            K_S_RIGHT | K_C_RIGHT => super::movement::reovim_ins_s_right(),
-            K_UP => {
-                if crate::input::complete::host::popup_visible() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
-                    super::movement::reovim_ins_pageup();
-                } else {
-                    super::movement::reovim_ins_up(false);
-                }
-            }
-            K_S_UP | K_PAGEUP | K_KPAGEUP => {
-                if crate::input::complete::host::popup_visible() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    super::movement::reovim_ins_pageup();
-                }
-            }
-            K_DOWN => {
-                if crate::input::complete::host::popup_visible() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
-                    super::movement::reovim_ins_pagedown();
-                } else {
-                    super::movement::reovim_ins_down(false);
-                }
-            }
-            K_S_DOWN | K_PAGEDOWN | K_KPAGEDOWN => {
-                if crate::input::complete::host::popup_visible() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    super::movement::reovim_ins_pagedown();
-                }
-            }
-            K_S_TAB | 9 => {
-                if key == K_S_TAB {
-                    (*s).character = 9;
-                }
-                if complete::tail::reovim_ctrl_x_mode_path_patterns() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    (*s).inserted_space = 0;
-                    if super::spacing::reovim_ins_tab() {
-                        normal(&mut *s);
-                    } else {
-                        crate::input::edit::lifecycle::auto_format(false, true);
-                    }
-                }
-            }
-            K_KENTER | 13 | 10 => {
-                if key == K_KENTER {
-                    (*s).character = 13;
-                }
-                if current_buffer_has_type(BufferTypeKind::Quickfix) && (*s).character == 13 {
-                    let command = if (*(reovim_base::live_state::current_window_ptr())
-                        .cast::<u8>()
-                        .add(LOCATION_LIST)
-                        .cast::<*mut core::ffi::c_void>())
-                    .is_null()
-                    {
-                        c".cc"
-                    } else {
-                        c".ll"
-                    };
-                    quickfix(command);
-                } else if reovim_base::editor_globals::cmdwin_type() != 0 {
-                    reovim_base::editor_globals::set_cmdwin_result(13);
-                    return 0;
-                } else if reovim_base::editor_globals::mod_mask() & 2 == 0
-                    && current_buffer_has_type(BufferTypeKind::Prompt)
-                {
-                    crate::value::expression::evaluator::prompt::reovim_prompt_submit(
+                    c".ll"
+                };
+                quickfix(command);
+            } else if reovim_base::editor_globals::cmdwin_type() != 0 {
+                reovim_base::editor_globals::set_cmdwin_result(13);
+                return 0;
+            } else if reovim_base::editor_globals::mod_mask() & 2 == 0
+                && current_buffer_has_type(BufferTypeKind::Prompt)
+            {
+                crate::value::expression::evaluator::prompt::reovim_prompt_submit(
                         (&raw const crate::value::expression::evaluator::retired::hosts::reovim_prompt_host).cast(),
                     );
-                    if !current_buffer_has_type(BufferTypeKind::Prompt) {
-                        return 0;
-                    }
-                } else {
-                    if !super::lifecycle::reovim_ins_eol((*s).character) {
-                        return 0;
-                    }
-                    crate::input::edit::lifecycle::auto_format(false, false);
-                    (*s).inserted_space = 0;
+                if !current_buffer_has_type(BufferTypeKind::Prompt) {
+                    return 0;
                 }
-            }
-            11 => {
-                if complete::tail::reovim_ctrl_x_mode_dictionary() {
-                    if complete::reovim_check_compl_option(true) {
-                        super::controller::reovim_insert_do_complete(&*s);
-                    }
-                } else {
-                    (*s).character = super::text::reovim_ins_digraph();
-                    if (*s).character != 0 {
-                        normal(&mut *s);
-                    }
+            } else {
+                if !super::lifecycle::reovim_ins_eol(s.character) {
+                    return 0;
                 }
+                crate::input::edit::lifecycle::auto_format(false, false);
+                s.inserted_space = 0;
             }
-            24 => complete::reovim_ins_ctrl_x(),
-            29 => {
-                if complete::tail::reovim_ctrl_x_mode_tags() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    normal(&mut *s);
-                }
-            }
-            6 => {
-                if complete::tail::reovim_ctrl_x_mode_files() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    normal(&mut *s);
-                }
-            }
-            115 | 19 => {
-                if complete::tail::reovim_ctrl_x_mode_spell() {
-                    super::controller::reovim_insert_do_complete(&*s);
-                } else {
-                    normal(&mut *s);
-                }
-            }
-            12 | 16 | 14 => {
-                if (raw == 12 && !complete::tail::reovim_ctrl_x_mode_whole_line())
-                    || (**super::buffer().add(COMPLETION_OPTION).cast::<*mut u8>() == 0
-                        && (complete::tail::reovim_ctrl_x_mode_normal()
-                            || complete::tail::reovim_ctrl_x_mode_whole_line())
-                        && !complete::reovim_compl_status_local())
-                {
-                    normal(&mut *s);
-                } else {
-                    super::controller::reovim_insert_do_complete(&*s);
-                }
-            }
-            25 | 5 => {
-                (*s).character = super::text::reovim_ins_ctrl_ey(raw);
-            }
-            _ => normal(&mut *s),
         }
-        super::controller::reovim_insert_handle_key_post(&mut *s);
-        crate::key_trace::record_edit(trace_t0);
-        1
+        11 => {
+            if complete::tail::reovim_ctrl_x_mode_dictionary() {
+                if complete::reovim_check_compl_option(true) {
+                    super::controller::reovim_insert_do_complete(s);
+                }
+            } else {
+                s.character = super::text::reovim_ins_digraph();
+                if s.character != 0 {
+                    normal(s);
+                }
+            }
+        }
+        24 => complete::reovim_ins_ctrl_x(),
+        29 => {
+            if complete::tail::reovim_ctrl_x_mode_tags() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                normal(s);
+            }
+        }
+        6 => {
+            if complete::tail::reovim_ctrl_x_mode_files() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                normal(s);
+            }
+        }
+        115 | 19 => {
+            if complete::tail::reovim_ctrl_x_mode_spell() {
+                super::controller::reovim_insert_do_complete(s);
+            } else {
+                normal(s);
+            }
+        }
+        12 | 16 | 14 => {
+            if (raw == 12 && !complete::tail::reovim_ctrl_x_mode_whole_line())
+                || (crate::cursor::curbuf()
+                    .read_cstr_bytes(buf::COMPLETE_TEXT)
+                    .is_empty()
+                    && (complete::tail::reovim_ctrl_x_mode_normal()
+                        || complete::tail::reovim_ctrl_x_mode_whole_line())
+                    && !complete::reovim_compl_status_local())
+            {
+                normal(s);
+            } else {
+                super::controller::reovim_insert_do_complete(s);
+            }
+        }
+        25 | 5 => {
+            s.character = super::text::reovim_ins_ctrl_ey(raw);
+        }
+        _ => normal(s),
     }
+    super::controller::reovim_insert_handle_key_post(s);
+    crate::key_trace::record_edit(trace_t0);
+    1
 }

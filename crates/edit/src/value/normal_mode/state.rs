@@ -2,15 +2,13 @@
 pub(super) mod commands;
 use super::*;
 use crate::cursor::mouse::control::Command;
-use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
+use crate::input::{buffer, buffer::OperatorArguments, state::InputMode};
 use crate::startup::globals_retired as globals;
 use crate::value::normal_mode::retired::callbacks::{self, read_global, swap_global, write_global};
-use core::mem::{offset_of, size_of};
+use core::mem::size_of;
 use core::ptr::NonNull;
 
-#[repr(C)]
-pub struct NormalState {
-    state: VimState,
+struct NormalState {
     command_finished: bool,
     ctrl_w: bool,
     need_flushbuf: bool,
@@ -28,17 +26,9 @@ pub struct NormalState {
     old_pos: Position,
 }
 
-const _: () = {
-    assert!(offset_of!(NormalState, state) == 0);
-};
-
 impl NormalState {
     fn new() -> Self {
         Self {
-            state: VimState {
-                check: Some(crate::value::normal_mode::retired::normal_check),
-                execute: crate::value::normal_mode::retired::normal_execute,
-            },
             command_finished: false,
             ctrl_w: false,
             need_flushbuf: false,
@@ -93,7 +83,7 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
     let _oap_guard = super::CurrentOapGuard::push((&raw mut storage.ca.operator).cast());
     let _keys = reovim_base::own_work::Keys::are_read();
-    crate::input::state::reovim_state_enter(&mut storage.state);
+    crate::input::state::reovim_state_enter(&mut storage);
 }
 
 fn replace_mode_state(new_state: i32) -> i32 {
@@ -571,10 +561,7 @@ fn exception_thrown() -> bool {
 }
 
 fn terminal_check_refresh() {
-    // SAFETY: Single-threaded editor runtime; terminal UI refresh callback is live.
-    unsafe {
-        crate::value::normal_mode::retired::terminal_check_refresh();
-    }
+    crate::value::normal_mode::retired::terminal_check_refresh();
 }
 
 fn check_change_events() {
@@ -637,12 +624,14 @@ fn normal_check_inner(s: &mut NormalState) -> i32 {
     1
 }
 
-/// # Safety
-/// `state` is the `VimState` header of a live `NormalState`.
-pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
-    // SAFETY: `state` is the `VimState` header of a live `NormalState` owned by `reovim_normal_enter`.
-    let s = unsafe { &mut *state.cast::<NormalState>() };
-    normal_check_inner(s)
+impl InputMode for NormalState {
+    fn check(&mut self) -> i32 {
+        normal_check_inner(self)
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        commands::normal_execute_state(self, key)
+    }
 }
 
 #[cfg(test)]

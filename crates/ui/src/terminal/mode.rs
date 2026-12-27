@@ -14,7 +14,7 @@ use crate::{
     cursor::{shape::parse_shape_opt, viewport::validate_cursor_win},
     input::{
         buffer::{map_execute_lua, paste_repeat},
-        state::{VimState, may_trigger_modechanged, state_enter, state_handle_k_event},
+        state::{InputMode, may_trigger_modechanged, reovim_state_enter, state_handle_k_event},
     },
     options::strings::free_string_option,
     screen::{
@@ -79,10 +79,8 @@ struct SavedOptions {
     culopt_flags: u8,
 }
 
-// The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
-#[repr(C)]
+/// Terminal mode, from its first key to its last.
 struct Mode {
-    state: VimState,
     term: Rc<TermData>,
     save_rd: i32,
     close: bool,
@@ -216,10 +214,6 @@ pub(crate) fn reovim_terminal_enter() -> bool {
     );
     reovim_base::editor_globals::set_redrawing_disabled(0);
     let mut s = Mode {
-        state: VimState {
-            check: Some(reovim_terminal_check),
-            execute: reovim_terminal_execute,
-        },
         saved: set_terminal_winopts(),
         term,
         save_rd,
@@ -242,8 +236,7 @@ pub(crate) fn reovim_terminal_enter() -> bool {
     if s.term.buf_handle.get() == 0 {
         s.close = true;
     }
-    // SAFETY: `state` is the first field of the `repr(C)` `Mode`, whose handlers cast it back.
-    unsafe { state_enter((&raw mut s).cast()) };
+    reovim_state_enter(&mut s);
     if !s.got_bsl_o {
         reovim_base::editor_globals::set_restart_edit(0);
     }
@@ -252,7 +245,7 @@ pub(crate) fn reovim_terminal_enter() -> bool {
     if !s.visible {
         ui_busy_stop();
     }
-    parse_shape_opt(SHAPE_CURSOR);
+    let _ = parse_shape_opt(SHAPE_CURSOR);
     leave(s)
 }
 /// The end of [`reovim_terminal_enter`], after its loop.
@@ -310,13 +303,14 @@ fn check_focus(s: &mut Mode) -> bool {
     }
     true
 }
-unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
-    // SAFETY: `reovim_terminal_enter` passes its `Mode` to the state loop.
-    i32::from(check(unsafe { &mut *state.cast::<Mode>() }))
-}
-unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> i32 {
-    // SAFETY: as in `reovim_terminal_check`.
-    i32::from(execute(unsafe { &mut *state.cast::<Mode>() }, key))
+impl InputMode for Mode {
+    fn check(&mut self) -> i32 {
+        i32::from(check(self))
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        i32::from(execute(self, key))
+    }
 }
 /// Before each key: refreshes, runs the pending events and redraws. False ends terminal mode.
 fn check(s: &mut Mode) -> bool {
