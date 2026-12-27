@@ -2649,6 +2649,8 @@ fn call_func_rettv<'a>(
         ..FuncExec::at_line(eval_host::cursor_line())
     };
     let called = parser::get_func_tv(e, name, ret, cursor, context, &mut call);
+    // `function` is the last holder, as in C: clearing it reports a bound argument without a value.
+    drop(call);
     if evaluate {
         safe_tv::clear_val(&mut function);
     }

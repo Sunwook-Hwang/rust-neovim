@@ -25,6 +25,7 @@ use reovim_base::command_window;
 use reovim_base::expand::{self, Expand};
 use reovim_base::found_names::{FoundNames, NameMatches};
 use reovim_base::menu_items::MenuItems;
+use reovim_base::option_text::OptionText;
 use reovim_base::paths;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::borrow::Cow;
@@ -3602,11 +3603,17 @@ safe_export!(reovim_command_line_not_changed, (line:&CommandLine,state:*mut c_vo
 });
 
 // Each row describes the corresponding native buffer and saved-undo field.
-// These fields are copied as bytes to retain native pointer/integer layouts.
+// These fields are copied as bytes to retain native pointer/integer layouts, but for the text of the
+// line that `U` brings back: that text has an owner, which is the saved state until it is restored.
 safe_export!(reovim_cmdpreview_save_undo, (saved:*mut c_void,buffer:*mut c_void) -> (), {
     let layout = crate::completion::ex_getln_retired::c_reovim_preview_undo_fields();
     for index in 0..13 {
         let row = layout.add(index*3);
+        if *row == buf::U_LINE_PTR.offset() {
+            let line = LiveBufferMut::find(buffer).and_then(|mut buf| buf.replace_text(buf::U_LINE_PTR, None));
+            *field::<*mut u8>(saved, *row.add(1)) = line.map_or(ptr::null_mut(), OptionText::into_raw);
+            continue;
+        }
         ptr::copy_nonoverlapping(buffer.cast::<u8>().add(*row),
             saved.cast::<u8>().add(*row.add(1)),*row.add(2));
     }
@@ -3615,6 +3622,13 @@ safe_export!(reovim_cmdpreview_restore_undo, (saved:*const c_void,buffer:*mut c_
     let layout = crate::completion::ex_getln_retired::c_reovim_preview_undo_fields();
     for index in 1..13 {
         let row = layout.add(index*3);
+        if *row == buf::U_LINE_PTR.offset() {
+            let line = load::<*mut u8>(saved.cast_mut(), *row.add(1));
+            if let Some(mut buf) = LiveBufferMut::find(buffer) {
+                buf.set_text(buf::U_LINE_PTR, (!line.is_null()).then(|| OptionText::from_raw(line)));
+            }
+            continue;
+        }
         ptr::copy_nonoverlapping(saved.cast::<u8>().add(*row.add(1)),
             buffer.cast::<u8>().add(*row),*row.add(2));
     }

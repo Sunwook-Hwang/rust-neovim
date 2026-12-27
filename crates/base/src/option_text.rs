@@ -41,11 +41,14 @@ fn free_parked() {
     // was parked.
     if READERS.load(Ordering::SeqCst) == 0 {
         ANY_PARKED.store(false, Ordering::Relaxed);
-        for text in parked.drain(..) {
-            // SAFETY: only `OptionText::drop` parks, and it gives up the one owner of the text.
-            unsafe { xfree(text.into_inner().cast()) };
-        }
+        parked.drain(..).for_each(free_text);
     }
+}
+
+/// Frees a text that left its slot, when no reader is left.
+fn free_text(text: AtomicPtr<u8>) {
+    // SAFETY: `OptionText::drop` gives up the one owner of the text, here or to `PARKED`.
+    unsafe { xfree(text.into_inner().cast()) };
 }
 
 /// An option value outside its slot: owned heap text, or the shared empty text.
@@ -105,6 +108,11 @@ impl Drop for OptionText {
     fn drop(&mut self) {
         let text = *self.0.get_mut();
         if text.is_null() || text == shared_empty() {
+            return;
+        }
+        // The same look at the readers as in `free_parked`: the text had left its slot before.
+        if READERS.load(Ordering::SeqCst) == 0 {
+            free_text(AtomicPtr::new(text));
             return;
         }
         PARKED

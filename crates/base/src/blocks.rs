@@ -29,6 +29,8 @@ fn locate(index: u32) -> (usize, usize) {
 /// Blocks of `WORDS` words each. A chunk is zero pages until a block in it is used.
 pub(crate) struct Blocks<const WORDS: usize> {
     chunks: [Cell<Option<&'static Words>>; CHUNKS],
+    /// The block that [`Blocks::at`] found last. It stays right: a place is never given back.
+    last: Cell<*mut c_void>,
 }
 
 impl<const WORDS: usize> Blocks<WORDS> {
@@ -37,6 +39,7 @@ impl<const WORDS: usize> Blocks<WORDS> {
     pub(crate) const fn new() -> Self {
         Self {
             chunks: [const { Cell::new(None) }; CHUNKS],
+            last: Cell::new(ptr::null_mut()),
         }
     }
 
@@ -66,6 +69,16 @@ impl<const WORDS: usize> Blocks<WORDS> {
     /// The block that begins at `address`, `None` for null and for an address of anything else.
     #[inline]
     pub(crate) fn at(&self, address: *const c_void) -> Option<*mut c_void> {
+        let last = self.last.get();
+        if ptr::eq(last, address) && !last.is_null() {
+            return Some(last);
+        }
+        self.search(address)
+    }
+
+    /// [`Blocks::at`] for another block than the last time.
+    #[inline(never)]
+    fn search(&self, address: *const c_void) -> Option<*mut c_void> {
         for chunk in &self.chunks {
             let words = chunk.get()?;
             let distance = address.addr().wrapping_sub(words.as_ptr().addr());
@@ -74,7 +87,9 @@ impl<const WORDS: usize> Blocks<WORDS> {
                     return None;
                 }
                 let block = words.get(distance / size_of::<*mut c_void>()..)?;
-                return Some(block.as_ptr().cast_mut().cast());
+                let block = block.as_ptr().cast_mut().cast();
+                self.last.set(block);
+                return Some(block);
             }
         }
         None

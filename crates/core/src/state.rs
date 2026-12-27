@@ -149,3 +149,16 @@ pub mod upcalls_runtime;
 include!(concat!(env!("OUT_DIR"), "/nvim_version.rs"));
 
 pub const RVI_VERSION_CSTR: &[u8] = concat!("rvim ", env!("RVI_VERSION"), "\0").as_bytes();
+
+/// The entry of a higher crate that the text crate calls and the unit tests here link.
+#[cfg(test)]
+mod test_stubs {
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_do_in_runtimepath(
+        _: &core::ffi::CStr,
+        _: i32,
+        _: &mut dyn FnMut(&[&core::ffi::CStr], bool),
+    ) -> i32 {
+        0
+    }
+}

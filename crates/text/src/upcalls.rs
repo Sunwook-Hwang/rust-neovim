@@ -203,3 +203,16 @@ unsafe extern "C-unwind" {
 pub fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
 }
+
+/// The entries that a unit test of this crate links and that another crate defines.
+#[cfg(test)]
+mod test_stubs {
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_do_in_runtimepath(
+        _: &core::ffi::CStr,
+        _: i32,
+        _: &mut dyn FnMut(&[&core::ffi::CStr], bool),
+    ) -> i32 {
+        0
+    }
+}

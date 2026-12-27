@@ -18,7 +18,7 @@ pub struct Limit {
 }
 
 #[allow(clashing_extern_declarations, dead_code)]
-#[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
+#[cfg_attr(target_os = "macos", link(name = "iconv"))]
 unsafe extern "C" {
     pub safe fn abort() -> !;
     pub safe fn atan2(a: f64, b: f64) -> f64;

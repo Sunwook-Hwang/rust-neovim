@@ -174,9 +174,9 @@ fn prepare(save: &mut AutoCommandSave, target: LiveBuffer<'_>) {
             super::retired::win_init_empty(reovim_base::typed_refs::LiveWindowMut::from_raw(
                 temporary,
             ));
-            let directory = field::<*mut u8>(temporary, WINDOW[2]);
-            reovim_base::array_host::free((*directory).cast());
-            *directory = ptr::null_mut();
+            if let Some(mut window) = LiveWindowMut::from_raw(temporary) {
+                window.set_text(reovim_base::typed_refs::win::LOCALDIR, None);
+            }
             save.directories = stash_directories();
             dispatch::reovim_autocmd_block();
             if append {

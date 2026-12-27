@@ -1260,7 +1260,9 @@ impl ExposedArguments {
     #[cold]
     #[inline(never)]
     fn list(args: &[Value]) -> Self {
-        let copies: Vec<Value> = args.iter().map(Value::duplicate).collect();
+        // An end mark or the result of a failed call has nothing to keep, and a copy of it is an error.
+        let kept = args.iter().filter(|arg| arg.kind != UNKNOWN);
+        let copies: Vec<Value> = kept.map(Value::duplicate).collect();
         EXPOSED_ARGUMENTS.with_borrow_mut(|listed| {
             let before = listed.len();
             listed.extend(copies);
