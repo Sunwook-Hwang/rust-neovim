@@ -294,6 +294,19 @@ mod link_test_stubs {
         singleton reovim_upcall_l6u_count() -> *mut usize;
         reovim_upcall_l6u_ext() -> *mut B;
     }
+    // Rust values are lent to these two, so they have the Rust ABI.
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_menu_get_cmd_modes(_: &core::ffi::CStr, _: B) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_menu_get(
+        _: &core::ffi::CStr,
+        _: N,
+        _: &mut crate::value::List,
+    ) -> B {
+        false
+    }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6u_active() -> usize;
         reovim_upcall_l6u_busy_start();
@@ -348,8 +361,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_syn_maybe_enable();
         reovim_upcall_l6u_syn_stack_free_all(V);
         reovim_upcall_l6u_sign_free_all();
-        reovim_upcall_l6u_menu_get_cmd_modes(&core::ffi::CStr, B) -> N;
-        reovim_upcall_l6u_menu_get(&core::ffi::CStr, N, &mut crate::value::List) -> B;
         reovim_upcall_l2_buf_has_signs(V) -> B;
         reovim_upcall_l2_get_buffer_signs(V) -> V;
         reovim_upcall_l2_get_shada_parameter(N) -> N;
