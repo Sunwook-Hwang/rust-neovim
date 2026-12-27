@@ -77,7 +77,8 @@ macro_rules! cfr {
     };
 }
 cfr!(reovim_upcall_l4e_should_abort, (N) -> B);
-const _: [fn(&core::ffi::CStr, B, B, B, &mut B) -> B; 2] = [
+type ThrowOfError = fn(&core::ffi::CStr, B, B, B, &mut B) -> B;
+const _: [ThrowOfError; 2] = [
     crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow,
     reovim_features::reovim_upcall_l4e_cause_errthrow,
 ];

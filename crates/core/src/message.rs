@@ -17,7 +17,6 @@ use crate::value::{
     TypedPayload,
     execution_stack::{self, SourceName},
 };
-use core::ptr;
 use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
@@ -3711,7 +3710,7 @@ pub fn show_chunks(
             Some(string_bytes(&data.title)),
             text_bytes(&data.status),
             data.percent,
-            |group| crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group),
+            crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group,
         )
     } else {
         Vec::new()
@@ -4744,12 +4743,6 @@ pub extern "C-unwind" fn reovim_msgmore(n: i32) {
 
 pub mod host {
     pub use super::retired::host_fns::*;
-
-    #[inline]
-    pub(super) fn read_global<T: Copy>(slot: *const T) -> T {
-        // SAFETY: Main-thread editor global scalar slot is initialized for the lifetime of the process.
-        unsafe { *slot }
-    }
 
     #[inline]
     pub(super) fn ui_count_val() -> usize {
