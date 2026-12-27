@@ -160,13 +160,15 @@ fn parse_some_modifiers(
             moved.push(b':');
             moved.extend_from_slice(VISUAL);
             e.overwrite_cmd(&moved);
-            at -= start;
+            // Only the modifiers move, not the pattern of a last `:filter` that has no command.
+            let moved_end = |end| if end < at { end - start } else { end };
             // A pattern that ended in that blank has no end now, as in nvim.
             ends = match ends {
                 Some((first, _)) if first == colon => None,
                 Some((first, last)) if last == colon => Some((first - start, first - start)),
-                ends => ends.map(|(first, last)| (first - start, last - start)),
+                ends => ends.map(|(first, last)| (moved_end(first), moved_end(last))),
             };
+            at -= start;
         }
         AfterModifiers::Next(next) => e.set_next_in_cmd(next),
         _ => {}
