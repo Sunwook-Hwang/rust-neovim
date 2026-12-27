@@ -4978,6 +4978,12 @@ fn find_literal(
     let first_len = char_bytes(first);
     let mut col = 0;
     loop {
+        let here = line
+            .get(col)
+            .is_some_and(|&b| b < 128 && i32::from(b) == first);
+        if !here {
+            col += find_char_known_len_slice(line.get(col..)?, ic, first, arabic)?;
+        }
         let mut first_bytes = first_len;
         if first_bytes > 1 && utf8::byte_length_slice(line.get(col..)?) != first_bytes {
             first_bytes = char_bytes(fold(first))
@@ -4994,7 +5000,6 @@ fn find_literal(
             }
         }
         col += first_len;
-        col += find_char_known_len_slice(line.get(col..)?, ic, first, arabic)?;
     }
 }
 
@@ -5067,15 +5072,23 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
     }
     Some(int_length(from as usize + found))
 });
-safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i32, {
+safe_kernel!(find_match_text,(start:&mut i32,p:&NfaProgram,text:&core::ffi::CStr)->i32, {
     let r = rex();
     let ic = (*r).ic;
     let arabic = arabic_enabled();
     let from = (*r).line.offset(*start as isize);
-    let find = |line: &[u8]| find_literal(line, first, text.to_bytes(), ic, arabic);
+    let find = |line: &[u8]| find_literal(line, p.first, text.to_bytes(), ic, arabic);
     let found = if (*r).single.is_null() {
-        let len = current_line_len() - *start;
-        find(stored_text(core::slice::from_raw_parts(from, len as usize)))
+        let Ok(len) = usize::try_from(current_line_len() - *start) else {
+            return 0;
+        };
+        let line = stored_text(core::slice::from_raw_parts(from, len));
+        match p.ascii_literal() {
+            Some(whole) if !ic && line.is_ascii() => {
+                whole.find(line).map(|at| (at, at + whole.needle().len()))
+            }
+            _ => find(line),
+        }
     } else {
         terminated::settle(from, |line| find(line).map(|(start, end)| (end, (start, end))))
     };
@@ -5148,11 +5161,14 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
     (*r).clear_z = (*r).zgroups;
     let past_maxcol = |col| (*r).maxcol > 0 && col >= (*r).maxcol;
     if p.first != 0 {
-        if skip_to_start(p.first, &mut col) == 0 {
+        let text = p.text.as_deref().filter(|text| !text.is_empty() && !(*r).icombine);
+        // The search for the text of a buffer line looks for its first character itself.
+        let searched = text.is_some() && (*r).single.is_null();
+        if !searched && skip_to_start(p.first, &mut col) == 0 {
             return 0;
         }
-        if let Some(text) = p.text.as_deref().filter(|text| !text.is_empty() && !(*r).icombine) {
-            let result = find_match_text(&mut col, p.first, text);
+        if let Some(text) = text {
+            let result = find_match_text(&mut col, p, text);
             if (*r).single.is_null() {
                 (*(*r).multi).col = col
             } else {

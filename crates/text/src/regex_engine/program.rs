@@ -1,7 +1,8 @@
 //! A compiled pattern: what both engines share and the code of the engine that compiled it.
 
 use super::{State, nfa::FirstBytes};
-use core::cell::Cell;
+use core::cell::{Cell, OnceCell};
+use memchr::memmem::Finder;
 use std::{
     ffi::{CStr, CString},
     rc::Rc,
@@ -31,6 +32,8 @@ pub(crate) struct NfaProgram {
     pub first: i32,
     /// What follows `first`, when the whole pattern is literal text.
     pub text: Option<CString>,
+    /// `first` and `text` in one piece, made for the first buffer line that is searched.
+    pub whole: OnceCell<Option<Box<Finder<'static>>>>,
     pub zend: i32,
     pub backref: i32,
     pub zgroups: bool,
@@ -44,6 +47,19 @@ pub(crate) struct NfaProgram {
     /// Whether what a thread does depends only on that thread, so that one that is certain to end
     /// can be left out. Back-references and look-arounds look at which threads there are.
     pub independent: bool,
+}
+
+impl NfaProgram {
+    /// The whole pattern when it is ASCII text. An ASCII line has it only where its bytes are; in
+    /// other lines a character can be stored with more bytes than it needs.
+    pub fn ascii_literal(&self) -> Option<&Finder<'static>> {
+        let find = || {
+            let first = u8::try_from(self.first).ok()?;
+            let needle = [&[first], self.text.as_ref()?.to_bytes()].concat();
+            (needle.is_ascii()).then(|| Box::new(Finder::new(&needle).into_owned()))
+        };
+        self.whole.get_or_init(find).as_deref()
+    }
 }
 
 pub(crate) struct BtProgram {

@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 use super::*;
 use crate::regex_nfa_op as op;
+use core::cell::OnceCell;
 use op::*;
 
 /// Pure Safe Rust comparison of two NFA multi-line capture lists.
@@ -425,10 +426,10 @@ fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
                 *length = 0;
                 return 1;
             }
-            len = text_distance(pos.start, pos.end);
             if pos.end == LinePos::NOT_ENDED {
                 return 0;
             }
+            len = text_distance(pos.start, pos.end);
             start = pos.start;
         }
         if cstrncmp(start, (*rex()).input, &mut len) == 0 {
@@ -1245,6 +1246,7 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
             anchored: nfa_get_reganch(start.as_ref(), 0) != 0,
             first,
             text: nfa_get_match_text(&*start),
+            whole: OnceCell::new(),
             zend,
             backref,
             zgroups: re_has_z_get() == 1,
