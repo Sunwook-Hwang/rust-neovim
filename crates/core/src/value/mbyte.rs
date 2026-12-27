@@ -723,6 +723,31 @@ impl ActiveConversion {
     }
 }
 
+/// Converts text from one encoding to another; `None` for text that has no form in the other one.
+pub type TextConversion = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
+
+/// How to turn text in encoding `from` into `to`: `Ok(None)` when it is the same, an error when no
+/// conversion is known.
+pub fn text_conversion(
+    from: &core::ffi::CStr,
+    to: &core::ffi::CStr,
+) -> Result<Option<TextConversion>, ()> {
+    let mut conversion = ActiveConversion::new();
+    if conversion.setup(Some(from), true, Some(to), true) == 0 {
+        return Err(());
+    }
+    if conversion.0.kind == 0 {
+        return Ok(None);
+    }
+    conversion.0.fail = true;
+    Ok(Some(Box::new(move |text| conversion.0.convert(text))))
+}
+
+/// The canonical name of the encoding `name`.
+pub fn canonical_encoding(name: &core::ffi::CStr) -> Vec<u8> {
+    enc_canonize_bytes(name.to_bytes()).unwrap_or_else(default_encoding_bytes)
+}
+
 impl Drop for ActiveConversion {
     fn drop(&mut self) {
         convert_setup_ext_live(&mut self.0, None, true, None, true);

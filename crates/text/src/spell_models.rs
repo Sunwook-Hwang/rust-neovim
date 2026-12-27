@@ -379,46 +379,11 @@ pub struct Syllable {
     pub sy_len: i32,
 }
 
-/// ABI-compatible slot placing Neovim's `Conversion` struct (`vimconv_T`) at byte offset 112
-/// (`SI_CONV` in `crates/core/src/spell/retired.rs`), so the 3 conversion upcalls can access
-/// `si_conv` while every other `SpellInfo` field lives in idiomatic Safe Rust.
-#[repr(C)]
-pub struct SpellConvSlot {
-    _pad: [u64; 14],
-    pub conv_kind: i32,
-    pub conv_factor: i32,
-    pub conv_fd: *mut c_void,
-    pub conv_fail: bool,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SpellConvSlot, conv_kind) == 112);
-    assert!(core::mem::offset_of!(SpellConvSlot, conv_fail) == 112 + 16);
-    assert!(core::mem::size_of::<SpellConvSlot>() == 136);
-};
-
-impl Default for SpellConvSlot {
-    fn default() -> Self {
-        Self {
-            _pad: [0; 14],
-            conv_kind: 0,
-            conv_factor: 0,
-            conv_fd: ptr::null_mut(),
-            conv_fail: false,
-        }
-    }
-}
-
-impl SpellConvSlot {
-    pub fn as_spin_ptr(&mut self) -> *mut c_void {
-        (&raw mut *self).cast()
-    }
-}
-
 /// Safe Rust builder state for `:mkspell` and `.add.spl` compilation (replaces raw 736-byte
 /// `spellinfo_T` blob, 35 `OFF_SI_*` byte offsets, 6 `GArray`s, and `si_commonwords` `HashTable`).
 pub struct SpellInfo {
-    pub conv_slot: SpellConvSlot,
+    /// Turns the text of the file that is read into 'encoding'.
+    pub conversion: Option<crate::upcalls::LineConversion>,
     pub arena: WordTreeArena,
     pub foldroot: Option<NodeId>,
     pub foldwcount: i32,
@@ -469,7 +434,7 @@ pub struct SpellInfo {
 impl SpellInfo {
     pub fn new(verbose: bool, ascii: bool) -> Self {
         Self {
-            conv_slot: SpellConvSlot::default(),
+            conversion: None,
             arena: WordTreeArena::new(),
             foldroot: None,
             foldwcount: 0,

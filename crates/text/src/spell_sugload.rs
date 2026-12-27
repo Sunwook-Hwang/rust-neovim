@@ -5,10 +5,10 @@ use crate::spell_files::with_slang_mut;
 use crate::spell_models::SpellTrie;
 use crate::spell_sugtable as sugtable;
 use crate::spell_window::SpellBlock;
-use crate::spell_wordfile::CFileGuard;
 use crate::upcalls::reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append;
 use core::ffi::{CStr, c_void};
 use reovim_base::live_state;
+use reovim_base::text_file::LineReader;
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
@@ -154,10 +154,10 @@ pub fn load() {
         let Ok(sug_cstr) = CStr::from_bytes_until_nul(&sug_fname) else {
             continue;
         };
-        let Some(fd) = CFileGuard::open(sug_cstr) else {
+        let Some(mut fd) = LineReader::open(sug_cstr) else {
             continue;
         };
-        let mut reader = Reader::read_all(&fd);
+        let mut reader = Reader::read_all(&mut fd);
         drop(fd);
         let Some(mut ftrie) = with_slang_mut(slang, |slang| slang.sl_ftrie.clone()) else {
             continue;

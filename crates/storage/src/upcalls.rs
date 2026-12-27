@@ -24,6 +24,7 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
     pub safe fn reovim_upcall_l2_path_pattern(
         pattern: &core::ffi::CStr,
         flags: i32,
@@ -166,7 +167,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     pub fn reovim_upcall_l3_utfc_ptr2len(text: *const u8) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
     pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;

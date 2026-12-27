@@ -10,7 +10,6 @@ use crate::spell_suggest_sound::{self as suggest_sound, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::spell_window::SpellBlock;
-use crate::spell_wordfile::CFileGuard;
 use crate::upcalls::{
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
     reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
@@ -18,8 +17,9 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use core::{ffi::CStr, ffi::c_void, ptr};
+use core::{ffi::CStr, ptr};
 use reovim_base::text::option_parts;
+use reovim_base::text_file::LineReader;
 use reovim_base::{found_names::FoundNames, hlf::HLF_COUNT, text, utf8};
 use std::ffi::CString;
 
@@ -111,17 +111,7 @@ fn finish_list(su: &mut SugInfo) {
     suggest_list::cleanup(&mut su.ga, maxscore, maxcount);
 }
 
-unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32) {
-    // SAFETY: `ctx` is a live `SugInfo` pointer and `word` is null or a NUL-terminated string
-    // passed by `reovim_spell_sugdrive_expr_each`.
-    let (su, word_bytes) = unsafe {
-        let word_bytes = if word.is_null() {
-            &[]
-        } else {
-            CStr::from_ptr(word.cast()).to_bytes()
-        };
-        (&mut *ctx.cast::<SugInfo>(), word_bytes)
-    };
+fn visit(su: &mut SugInfo, word_bytes: &[u8], score: i32) {
     if score >= 0 && score <= su.maxscore {
         let badlen = su.badlen;
         let sallang = su.sallang;
@@ -149,7 +139,7 @@ fn suggest_file(su: &mut SugInfo, fname: &CStr) {
     let mut line = [0u8; MAXWLEN * 2];
     let mut cword = [0u8; MAXWLEN];
     // Open the file.
-    let Some(mut fd) = CFileGuard::open(fname) else {
+    let Some(mut fd) = LineReader::open(fname) else {
         crate::spell_affix::semsg_fmt(
             b"E484: Can't open file %s",
             &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
@@ -157,7 +147,7 @@ fn suggest_file(su: &mut SugInfo, fname: &CStr) {
         return;
     };
     // Read it line by line.
-    while !fd.read_line_eof(&mut line) && !reovim_base::editor_globals::got_int() {
+    while !fd.read_line(&mut line) && !reovim_base::editor_globals::got_int() {
         line_breakcheck();
         let Some(slash) = characters::cstr_slice(&line)
             .iter()
@@ -430,12 +420,11 @@ pub(crate) fn find_suggest(
             let item = &buf[..buf.len() - 1];
             if item.starts_with(b"expr:") {
                 if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
-                    reovim_spell_sugdrive_expr_each(
-                        su_ref.badword.as_mut_ptr(),
-                        buf[5..].as_mut_ptr(),
-                        visit,
-                        (su_ref as *mut SugInfo).cast(),
-                    );
+                    let badword = CString::new(su_ref.badword_bytes()).unwrap_or_default();
+                    let expr = CStr::from_bytes_with_nul(&buf[5..]).unwrap_or_default();
+                    reovim_spell_sugdrive_expr_each(&badword, expr, &mut |word, score| {
+                        visit(su_ref, word, score);
+                    });
                     finish_list(su_ref);
                     EXPR_BUSY.store(false, Ordering::Relaxed);
                 }

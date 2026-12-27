@@ -6,18 +6,15 @@ use crate::spell_file_read::count_clusters_slice;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree as wordtree;
 use crate::upcalls::{
-    reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_os_fopen as os_fopen,
-    reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
-    reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
-    reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
-    reovim_upcall_l3_vim_fgets as vim_fgets,
+    reovim_upcall_l3_canonical_encoding as canonical_encoding,
+    reovim_upcall_l3_line_conversion as line_conversion,
+    reovim_upcall_l3_spell_wordfile_progress as wordfile_progress,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use core::ffi::{CStr, c_void};
-use reovim_base::allocation;
-use reovim_base::libc_ext::fclose;
-use reovim_base::upcalls::os_time_secs as os_time;
+use core::ffi::CStr;
+use reovim_base::{text_file::LineReader, upcalls::os_time_secs as os_time};
 use std::collections::HashSet;
+use std::ffi::CString;
 use wordtree::store_word as store;
 
 const OK: i32 = 1;
@@ -60,48 +57,6 @@ enum MessageKind {
     Flags,
 }
 
-/// Unwind-safe RAII owner for a C `FILE *` opened with `os_fopen`.
-pub(crate) struct CFileGuard(*mut c_void);
-
-impl CFileGuard {
-    pub(crate) fn open(fname: &CStr) -> Option<Self> {
-        // SAFETY: `fname` and the mode literal are valid NUL-terminated C strings.
-        let fd = unsafe { os_fopen(fname.as_ptr().cast(), c"r".as_ptr().cast()) };
-        if fd.is_null() { None } else { Some(Self(fd)) }
-    }
-
-    pub(crate) fn as_ptr(&self) -> *mut c_void {
-        self.0
-    }
-
-    /// Read the next line into `buf`; returns `true` at EOF (matching `vim_fgets`).
-    pub(crate) fn read_line_eof(&mut self, buf: &mut [u8]) -> bool {
-        // SAFETY: `self.0` is an open C `FILE *` and `buf` has capacity `buf.len()`.
-        unsafe { vim_fgets(buf.as_mut_ptr(), buf.len() as i32, self.0) }
-    }
-}
-
-impl Drop for CFileGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was opened by `os_fopen` and has not been closed yet.
-        unsafe {
-            fclose(self.0);
-        }
-    }
-}
-
-/// Unwind-safe RAII owner for a C buffer allocated via Vim's `xmalloc` family.
-struct XFreeGuard(*mut u8);
-
-impl Drop for XFreeGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is either null or an `xmalloc`-family allocation owned by this guard.
-        unsafe {
-            allocation::reovim_xfree(self.0.cast());
-        }
-    }
-}
-
 pub(crate) fn verbose_level() -> i64 {
     reovim_base::live_state::verbose()
 }
@@ -121,23 +76,15 @@ fn say_bytes(spin: &SpellInfo, prefix: &[u8], body: &[u8], suffix: &[u8]) {
     }
 }
 
-/// Convert a NUL-terminated line buffer via `spin.conv_slot` when encoding conversion is active.
-/// Returns `Ok(None)` when no conversion is needed, `Ok(Some(vec))` with a NUL-terminated
-/// converted copy on success, or `Err(())` when conversion failed.
-fn convert_line_if_needed(spin: &mut SpellInfo, line: &mut [u8]) -> Result<Option<Vec<u8>>, ()> {
-    if spin.conv_slot.conv_kind == 0 {
+/// The text of `line` in 'encoding' with a NUL. `Ok(None)` when no conversion is needed, an error when
+/// the line cannot be converted.
+fn convert_line_if_needed(spin: &SpellInfo, line: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    let Some(convert) = &spin.conversion else {
         return Ok(None);
-    }
-    let spin_ptr = spin.conv_slot.as_spin_ptr();
-    // SAFETY: `spin.conv_slot` is initialized and `line` is NUL-terminated.
-    let raw = unsafe { reovim_spell_affix_convert(spin_ptr, line.as_mut_ptr()) };
-    if raw.is_null() {
-        return Err(());
-    }
-    let _guard = XFreeGuard(raw);
-    // SAFETY: `raw` is a non-null NUL-terminated string returned by `reovim_spell_affix_convert`.
-    let bytes = unsafe { CStr::from_ptr(raw.cast()).to_bytes_with_nul() };
-    Ok(Some(bytes.to_vec()))
+    };
+    let mut text = convert(cstr_bytes(line)).ok_or(())?;
+    text.push(0);
+    Ok(Some(text))
 }
 
 /// Slice up to the first NUL byte in `buf` (or the entire slice if none).
@@ -760,7 +707,7 @@ pub fn read_dic(spin: &mut SpellInfo, fname: &CStr, affile: &AffFile) -> i32 {
     let mut last_msg_time = 0u64;
     let ascii = spin.ascii;
 
-    let Some(mut fd) = CFileGuard::open(fname) else {
+    let Some(mut fd) = LineReader::open(fname) else {
         report_message(MessageKind::NotOpen, fname, 0, None, 0);
         return FAIL;
     };
@@ -772,13 +719,13 @@ pub fn read_dic(spin: &mut SpellInfo, fname: &CStr, affile: &AffFile) -> i32 {
     spin.msg_count = 999_999;
 
     // The first line is the word count, which is not used.
-    let missing = fd.read_line_eof(&mut line);
+    let missing = fd.read_line(&mut line);
     if missing || !has_leading_word_count(cstr_bytes(&line)) {
         report_message(MessageKind::NoCount, fname, 0, None, 0);
     }
 
     // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-    while !fd.read_line_eof(&mut line) && !reovim_base::editor_globals::got_int() {
+    while !fd.read_line(&mut line) && !reovim_base::editor_globals::got_int() {
         check_interrupt();
         lnum += 1;
         if line[0] == b'#' || line[0] == b'/' {
@@ -790,7 +737,7 @@ pub fn read_dic(spin: &mut SpellInfo, fname: &CStr, affile: &AffFile) -> i32 {
         }
         line[l] = 0;
 
-        let converted = match convert_line_if_needed(spin, &mut line) {
+        let converted = match convert_line_if_needed(spin, &line) {
             Ok(v) => v,
             Err(()) => {
                 let line_cstr = CStr::from_bytes_until_nul(&line).ok();
@@ -822,10 +769,8 @@ pub fn read_dic(spin: &mut SpellInfo, fname: &CStr, affile: &AffFile) -> i32 {
             if now > last_msg_time {
                 last_msg_time = now;
                 let count = spin.foldwcount + spin.keepwcount;
-                // SAFETY: `word_z` is NUL-terminated.
-                unsafe {
-                    reovim_spell_wordfile_progress(lnum, count, word_z.as_ptr());
-                }
+                let word = CStr::from_bytes_until_nul(&word_z).unwrap_or_default();
+                wordfile_progress(lnum, count, word);
             }
         }
 
@@ -930,13 +875,13 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
     let mut non_ascii = 0i32;
     let ascii = spin.ascii;
 
-    let Some(mut fd) = CFileGuard::open(fname) else {
+    let Some(mut fd) = LineReader::open(fname) else {
         report_message(MessageKind::NotOpen, fname, 0, None, 0);
         return FAIL;
     };
     say_bytes(spin, b"Reading word file ", fname.to_bytes(), b"...");
 
-    while !fd.read_line_eof(&mut rline) && !reovim_base::editor_globals::got_int() {
+    while !fd.read_line(&mut rline) && !reovim_base::editor_globals::got_int() {
         check_interrupt();
         lnum += 1;
         if rline[0] == b'#' {
@@ -949,7 +894,7 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
         rline[l] = 0;
 
         // Convert from "/encoding={encoding}" to 'encoding' when needed.
-        let mut converted = match convert_line_if_needed(spin, &mut rline) {
+        let mut converted = match convert_line_if_needed(spin, &rline) {
             Ok(v) => v,
             Err(()) => {
                 let line_cstr = CStr::from_bytes_until_nul(&rline).ok();
@@ -965,7 +910,7 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
         if line_buf[0] == b'/' {
             let directive = cstr_bytes(&line_buf[1..]);
             if directive.starts_with(b"encoding=") {
-                if spin.conv_slot.conv_kind != 0 {
+                if spin.conversion.is_some() {
                     report_message(
                         MessageKind::EncodingDuplicate,
                         fname,
@@ -984,25 +929,20 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
                 } else {
                     // Set up conversion from the file's encoding to 'encoding'.
                     let enc_arg_z = &line_buf[1 + 9..];
-                    // SAFETY: `enc_arg_z` is NUL-terminated and `spin.conv_slot` is initialized.
-                    let enc = XFreeGuard(unsafe { enc_canonize(enc_arg_z.as_ptr()) });
-                    let failed = if ascii {
-                        false
-                    } else {
-                        let spin_ptr = spin.conv_slot.as_spin_ptr();
-                        // SAFETY: `spin.conv_slot` is initialized and `enc.0` is from `enc_canonize`.
-                        unsafe { reovim_spell_affix_conv_setup_failed(spin_ptr, enc.0) }
-                    };
-                    if failed {
-                        report_message(
-                            MessageKind::EncodingUnsupported,
-                            fname,
-                            0,
-                            CStr::from_bytes_until_nul(enc_arg_z).ok(),
-                            0,
-                        );
+                    if !ascii {
+                        let name = CStr::from_bytes_until_nul(enc_arg_z).unwrap_or_default();
+                        let encoding = CString::new(canonical_encoding(name)).unwrap_or_default();
+                        match line_conversion(&encoding) {
+                            Ok(conversion) => spin.conversion = conversion,
+                            Err(()) => report_message(
+                                MessageKind::EncodingUnsupported,
+                                fname,
+                                0,
+                                Some(name),
+                                0,
+                            ),
+                        }
                     }
-                    spin.conv_slot.conv_fail = true;
                 }
                 continue;
             }

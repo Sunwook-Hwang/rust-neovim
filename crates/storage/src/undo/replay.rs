@@ -47,7 +47,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         let msg = b"Already at oldest change";
-                        crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
+                        crate::upcalls::reovim_upcall_l3_smsg(msg);
                         return;
                     }
                     break;
@@ -58,7 +58,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         let msg = b"Already at newest change";
-                        crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
+                        crate::upcalls::reovim_upcall_l3_smsg(msg);
                         return;
                     }
                     break;

@@ -221,7 +221,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     } else {
                         b"Already at oldest change"
                     };
-                    crate::upcalls::reovim_upcall_l3_smsg_bytes(msg.as_ptr(), msg.len());
+                    crate::upcalls::reovim_upcall_l3_smsg(msg);
                     return;
                 }
                 target = closest_sequence;

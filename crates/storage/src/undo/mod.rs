@@ -630,7 +630,7 @@ pub fn reovim_undo_unchanged(buf: &mut LiveBufferMut<'_>) {
 }
 
 /// Frees and clears each named mark's owned `additional` allocation.
-fn undo_buffer_changed(buf: LiveBuffer<'_>) -> bool {
+pub fn undo_buffer_changed(buf: LiveBuffer<'_>) -> bool {
     // SAFETY: `buf` is a live loaded `buf_T*`.
     unsafe {
         if buf.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt) {

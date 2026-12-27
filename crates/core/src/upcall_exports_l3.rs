@@ -1,6 +1,8 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
+use reovim_text::upcalls::{LineConversion, VisualWord};
+use std::ffi::CString;
 
 /// # Safety
 /// Forwards `utfc_ptr2len` for `reovim-text::spell_wordtree`.
@@ -58,17 +60,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_head_off(
     unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
 }
 
-/// # Safety
-/// Forwards `reovim_os_fopen` for `reovim-text::spell_write`.
-#[unsafe(export_name = "reovim_upcall_l3_os_fopen")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
-    path: *const u8,
-    flags: *const u8,
-) -> *mut c_void {
-    // SAFETY: caller guarantees NUL-terminated `path` and `flags`.
-    unsafe { crate::filesystem::reovim_os_fopen(path, flags) }
-}
-
 /// Removes the file `path`; 0 or a negative libuv code.
 #[unsafe(export_name = "reovim_upcall_l3_os_remove")]
 pub fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32 {
@@ -87,67 +78,37 @@ pub extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
 }
 
 /// # Safety
-/// Forwards `fileio::vim_fgets` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_vim_fgets")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_vim_fgets(
-    buf: *mut u8,
-    size: i32,
-    fp: *mut c_void,
-) -> bool {
-    // SAFETY: caller guarantees `buf` holds `size` bytes and `fp` is a valid `FILE*`.
-    unsafe { crate::fileio::vim_fgets(buf, size, fp) }
-}
-
-/// # Safety
-/// Forwards `reovim_enc_canonize` for `reovim-text::spell_affix`.
+/// `name` is a C string. The caller of `reovim-storage` frees the canonical name.
 #[unsafe(export_name = "reovim_upcall_l3_enc_canonize")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8 {
-    // SAFETY: caller guarantees NUL-terminated `enc`.
-    unsafe { crate::value::mbyte::reovim_enc_canonize(enc.cast_mut()) }
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8 {
+    // SAFETY: the caller gives a C string.
+    unsafe { crate::value::mbyte::reovim_enc_canonize(name.cast_mut()) }
 }
 
-/// # Safety
-/// Forwards `reovim_spell_affix_convert` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_affix_convert")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_convert(
-    spin: *mut c_void,
-    line: *mut u8,
-) -> *mut u8 {
-    // SAFETY: caller guarantees valid `spin` and NUL-terminated `line`.
-    unsafe { crate::spell::retired::reovim_spell_affix_convert(spin, line) }
+/// The canonical name of the encoding `name`.
+#[unsafe(export_name = "reovim_upcall_l3_canonical_encoding")]
+pub fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8> {
+    crate::value::mbyte::canonical_encoding(name)
 }
 
-/// # Safety
-/// Forwards `reovim_spell_affix_conv_setup_failed` for `reovim-text::spell_affix`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_setup_failed")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_setup_failed(
-    spin: *mut c_void,
-    enc: *mut u8,
-) -> bool {
-    // SAFETY: caller guarantees valid `spin` and NUL-terminated `enc`.
-    unsafe { crate::spell::retired::reovim_spell_affix_conv_setup_failed(spin, enc) }
+/// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error when no
+/// conversion is known.
+#[unsafe(export_name = "reovim_upcall_l3_line_conversion")]
+pub fn reovim_upcall_l3_line_conversion(from: &CStr) -> Result<Option<LineConversion>, ()> {
+    let to = reovim_base::option_values::ENCODING.read();
+    crate::value::mbyte::text_conversion(from, &to)
 }
 
-/// # Safety
-/// Forwards `message::smsg_bytes` for `reovim-text`.
-#[unsafe(export_name = "reovim_upcall_l3_smsg_bytes")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize) {
-    // SAFETY: caller guarantees `[ptr, ptr + len)` is a valid byte slice.
-    unsafe {
-        crate::message::smsg_bytes(0, core::slice::from_raw_parts(ptr, len));
-    }
+/// Shows `text` as a message.
+#[unsafe(export_name = "reovim_upcall_l3_smsg")]
+pub fn reovim_upcall_l3_smsg(text: &[u8]) {
+    crate::message::smsg_bytes(0, text);
 }
 
-/// # Safety
-/// Forwards `reovim_spell_wordfile_progress` for `reovim-text::spell_wordfile`.
+/// Shows how far `:mkspell` is.
 #[unsafe(export_name = "reovim_upcall_l3_spell_wordfile_progress")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_progress(
-    lnum: i32,
-    count: i32,
-    w: *const u8,
-) {
-    // SAFETY: caller guarantees NUL-terminated word `w`.
-    unsafe { crate::spell::retired::reovim_spell_wordfile_progress(lnum, count, w) }
+pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr) {
+    crate::spell::retired::reovim_spell_wordfile_progress(lnum, count, word);
 }
 
 /// Forwards `verbose_enter` for `reovim-text::spell_sugfile`.
@@ -174,38 +135,27 @@ pub fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool {
     crate::filesystem::os_isdir(path)
 }
 
-/// # Safety
-/// Forwards `reovim_spell_sugfile_show` for `reovim-text::spell_sugfile`.
+/// Shows `text` at once.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_show")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_show(text: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `text`.
-    unsafe { crate::spell::retired::reovim_spell_sugfile_show(text) }
+pub fn reovim_upcall_l3_spell_sugfile_show(text: &CStr) {
+    crate::message::msg_cstr(text, 0);
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
-/// # Safety
-/// Forwards `reovim_spell_builder_conv_reset` for `reovim-text::spell_builder`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_builder_conv_reset")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void) {
-    // SAFETY: caller guarantees valid `spin`.
-    unsafe { crate::spell::retired::reovim_spell_builder_conv_reset(spin) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_sugdrive_expr_each` for `reovim-text::spell_suggest_drive`.
+/// Hands each word that `expr` of 'spellsuggest' gives for `badword` to `visit`, with its score.
 #[unsafe(export_name = "reovim_upcall_l3_spell_sugdrive_expr_each")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
-    badword: *mut u8,
-    expr: *mut u8,
-    visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
-    ctx: *mut c_void,
+pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
+    badword: &CStr,
+    expr: &CStr,
+    visit: &mut dyn FnMut(&[u8], i32),
 ) {
-    // SAFETY: caller guarantees valid NUL-terminated strings, callback, and context pointer.
-    unsafe { crate::spell::retired::reovim_spell_sugdrive_expr_each(badword, expr, visit, ctx) }
+    crate::spell::retired::reovim_spell_sugdrive_expr_each(badword, expr, visit);
 }
 
-#[unsafe(export_name = "reovim_upcall_l3_get_xdg_home")]
-pub extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
-    crate::environment::reovim_get_xdg_home(kind as usize)
+/// The directory of the user for data.
+#[unsafe(export_name = "reovim_upcall_l3_data_home")]
+pub fn reovim_upcall_l3_data_home() -> Option<Vec<u8>> {
+    crate::environment::stdpaths::get_xdg_home_bytes(1)
 }
 
 /// Makes `path` and what is missing above it for `reovim-text::spell_wordlist`; true when it is there.
@@ -214,10 +164,10 @@ pub fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> b
     crate::filesystem::operations::mkdir_recurse(path, mode).is_ok()
 }
 
-/// Forwards `filesystem::tempdir::tempname` for `reovim-text::spell_wordlist`.
+/// A name for a temporary file.
 #[unsafe(export_name = "reovim_upcall_l3_tempname")]
-pub extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
-    crate::filesystem::tempdir::tempname()
+pub fn reovim_upcall_l3_tempname() -> Option<std::ffi::CString> {
+    crate::filesystem::tempdir::next_name()
 }
 
 /// Whether the directory of the file `path` exists.
@@ -226,52 +176,36 @@ pub fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool {
     crate::paths::native::directory_exists(path)
 }
 
-/// # Safety
-/// Forwards `reovim_spell_wordlist_message` for `reovim-text::spell_wordlist`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_message")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_message(
-    kind: i32,
-    fname: *const u8,
-    word: *const u8,
-    len: i32,
-    n: i32,
-) {
-    // SAFETY: caller guarantees valid message kind and NUL-terminated strings when non-null.
-    unsafe { crate::spell::retired::reovim_spell_wordlist_message(kind, fname, word, len, n) }
+/// `name` with the home directory as `~`.
+#[unsafe(export_name = "reovim_upcall_l3_home_replaced")]
+pub fn reovim_upcall_l3_home_replaced(name: &CStr) -> Vec<u8> {
+    let mut short = vec![0; 4096];
+    let len = crate::environment::home::home_replace_into(name.to_bytes(), &mut short, true);
+    short.truncate(len);
+    short
 }
 
-/// # Safety
-/// Forwards `reovim_spell_wordlist_find_buffer` for `reovim-text::spell_wordlist`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_find_buffer")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_find_buffer(
-    fname: *mut u8,
-) -> *mut c_void {
-    // SAFETY: caller guarantees NUL-terminated `fname`.
-    unsafe { crate::spell::retired::reovim_spell_wordlist_find_buffer(fname) }
+/// The number of the loaded buffer of the file `name`, and whether it is changed.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_buffer")]
+pub fn reovim_upcall_l3_spell_wordlist_buffer(name: &CStr) -> Option<(i32, bool)> {
+    crate::storage::buffer_retired::buflist_findname_exp(Some(name))
+        .filter(|buffer| buffer.is_loaded())
+        .map(|buffer| {
+            let changed = crate::storage::undo::undo_buffer_changed(buffer);
+            (buffer.number(), changed)
+        })
 }
 
-/// # Safety
-/// Forwards `reovim_spell_wordlist_changed` for `reovim-text::spell_wordlist`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_changed")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_changed(buf: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `buf` is a live buffer pointer.
-    unsafe { crate::spell::retired::reovim_spell_wordlist_changed(buf) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_wordlist_reload` for `reovim-text::spell_wordlist`.
+/// Reads the file of buffer number `buffer` again; nothing when the buffer is gone.
 #[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_reload")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_reload(buf: *mut c_void) {
-    // SAFETY: caller guarantees `buf` is a live buffer pointer.
-    unsafe { crate::spell::retired::reovim_spell_wordlist_reload(buf) }
+pub fn reovim_upcall_l3_spell_wordlist_reload(buffer: i32) {
+    crate::spell::retired::reovim_spell_wordlist_reload(buffer);
 }
 
-/// # Safety
-/// Forwards `reovim_spell_wordlist_set` for `reovim-text::spell_wordlist`.
+/// Sets the local 'spellfile'.
 #[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_set")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_set(name: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `name`.
-    unsafe { crate::spell::retired::reovim_spell_wordlist_set(name) }
+pub fn reovim_upcall_l3_spell_wordlist_set(name: &CStr) {
+    crate::spell::retired::reovim_spell_wordlist_set(name);
 }
 
 /// # Safety
@@ -318,49 +252,25 @@ pub extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
     }
 }
 
-/// # Safety
-/// Starts the `z=` suggestion list display and returns whether `'rightleft'` is active.
+/// Starts the list of `z=` for the word `bad` and returns whether 'rightleft' is set.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_begin")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
-    badlen: i32,
-    badptr: *const u8,
-) -> bool {
-    // SAFETY: accesses live `curwin` and `reovim_message_core_host`.
-    unsafe {
-        let rl = *(reovim_base::live_state::current_window_ptr())
-            .cast::<u8>()
-            .add(crate::options::RIGHTLEFT_WINDOW)
-            .cast::<i32>()
-            != 0;
-        reovim_base::editor_globals::set_cmdmsg_rl(rl);
-        crate::message::reovim_msg_start();
-        reovim_base::editor_globals::set_msg_row(reovim_base::live_state::screen_rows() - 1);
-        reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
-        let slice = if badptr.is_null() || badlen <= 0 {
-            &[][..]
-        } else {
-            let cap = badlen as usize;
-            let mut len = 0;
-            while len < cap && *badptr.add(len) != 0 {
-                len += 1;
-            }
-            core::slice::from_raw_parts(badptr, len)
-        };
-        let (prefix, suffix) = if rl {
-            (b":ot \"".as_slice(), b"\" egnahC".as_slice())
-        } else {
-            (b"Change \"".as_slice(), b"\" to:".as_slice())
-        };
-        let mut out = Vec::with_capacity(prefix.len() + slice.len() + suffix.len());
-        out.extend_from_slice(prefix);
-        out.extend_from_slice(slice);
-        out.extend_from_slice(suffix);
-        crate::message::msg_puts_bytes(&out);
-        crate::message::reovim_msg_clr_eos();
-        crate::message::reovim_msg_putchar(i32::from(b'\n'));
-        reovim_base::editor_globals::set_msg_scroll(1);
-        rl
-    }
+pub fn reovim_upcall_l3_sugcmd_choose_begin(bad: &[u8]) -> bool {
+    let rl = reovim_base::live_state::current_window()
+        .is_some_and(|window| window.read(reovim_base::typed_refs::win::RIGHTLEFT) != 0);
+    reovim_base::editor_globals::set_cmdmsg_rl(rl);
+    crate::message::reovim_msg_start();
+    reovim_base::editor_globals::set_msg_row(reovim_base::live_state::screen_rows() - 1);
+    reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
+    let (prefix, suffix) = if rl {
+        (b":ot \"".as_slice(), b"\" egnahC".as_slice())
+    } else {
+        (b"Change \"".as_slice(), b"\" to:".as_slice())
+    };
+    crate::message::msg_puts_bytes(&[prefix, bad, suffix].concat());
+    crate::message::reovim_msg_clr_eos();
+    crate::message::reovim_msg_putchar(i32::from(b'\n'));
+    reovim_base::editor_globals::set_msg_scroll(1);
+    rl
 }
 
 /// Prints a part of a message.
@@ -403,70 +313,49 @@ pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
     }
 }
 
-/// # Safety
-/// Reads `(scroll, rows, verbose_level)` from the global message host.
-#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_state")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_state(
-    scroll_out: *mut i32,
-    rows_out: *mut i32,
-    verbose_out: *mut i32,
-) {
-    // SAFETY: caller provides writable non-null out pointers.
-    unsafe {
-        *scroll_out = reovim_base::editor_globals::msg_scroll();
-        *rows_out = reovim_base::live_state::screen_rows();
-        *verbose_out = reovim_base::option_values::VERBOSE.get() as i32;
-    }
-}
-
-/// # Safety
-/// Handles active visual selection for `z=`: returns 0 if inactive, 1 if valid, -1 if multiline.
+/// Takes the Visual area as the word for `z=`: ends Visual mode with the cursor at its start.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_visual_select")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_visual_select(
-    cursor_lnum: i32,
-    cursor_col: *mut i32,
-    badlen_out: *mut i32,
-) -> i32 {
-    // SAFETY: caller provides writable `cursor_col` and `badlen_out`.
-    unsafe {
-        if !reovim_base::editor_globals::visual_active() {
-            return 0;
-        }
-        let visual = reovim_base::editor_globals::VISUAL.get();
-        if cursor_lnum != visual.line {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(
-                crate::message::host::shell_bell() << 1,
-            );
-            return -1;
-        }
-        let mut badlen = *cursor_col - visual.col;
-        if badlen < 0 {
-            badlen = -badlen;
-        } else {
-            *cursor_col = visual.col;
-        }
-        badlen += 1;
-        (crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode)();
-        badlen = badlen
-            .min((crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() - *cursor_col);
-        *badlen_out = badlen;
-        1
+pub fn reovim_upcall_l3_sugcmd_visual_select() -> VisualWord {
+    use reovim_base::{
+        Position, editor_globals,
+        live_state::{current_window, current_window_mut},
+        typed_refs::win,
+    };
+    if !editor_globals::visual_active() {
+        return VisualWord::Inactive;
     }
+    let visual = editor_globals::VISUAL.get();
+    let Some(mut window) = current_window_mut() else {
+        return VisualWord::Inactive;
+    };
+    let cursor = window.read(win::CURSOR);
+    if cursor.line != visual.line {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(crate::message::host::shell_bell() << 1);
+        return VisualWord::SeveralLines;
+    }
+    let col = cursor.col.min(visual.col);
+    window.write(win::CURSOR, Position { col, ..cursor });
+    let len = (cursor.col - visual.col).abs() + 1;
+    // ModeChanged runs here: the cursor is read again.
+    crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode();
+    let col = current_window().map_or(0, |window| window.read(win::CURSOR).col);
+    VisualWord::Selected(
+        len.min(crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len() - col),
+    )
 }
 
-/// # Safety
-/// Returns the current cursor line pointer and writes its length into `len_out` if non-null.
+/// A copy of the cursor line.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_cursor_line")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_cursor_line(
-    len_out: *mut usize,
-) -> *const u8 {
-    // SAFETY: L5 input upcalls read the active cursor line.
-    unsafe {
-        if !len_out.is_null() {
-            *len_out = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
-        }
-        (crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr)().cast::<u8>()
-    }
+pub fn reovim_upcall_l3_sugcmd_cursor_line() -> CString {
+    let line = reovim_base::live_state::current_window().map_or(0, |window| {
+        window.read(reovim_base::typed_refs::win::CURSOR).line
+    });
+    reovim_base::live_state::current_buffer_mut()
+        .and_then(|mut buffer| {
+            let text = crate::storage::memline::ml_get_line_bytes(&mut buffer, line);
+            CString::new(crate::storage::memline::line_text(text)).ok()
+        })
+        .unwrap_or_default()
 }
 
 /// Saves undo state at cursor and returns whether `u_save_cursor` succeeded (`OK == 1`).
@@ -475,29 +364,25 @@ pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool {
     crate::storage::undo::reovim_undo_save_cursor() == 1
 }
 
-/// # Safety
-/// Updates redo buffer, replaces current line `lnum` with `new_line`, and notifies change tracking.
+/// Puts the change into the redo buffer and makes `new_line` the text of line `lnum`.
 #[unsafe(export_name = "reovim_upcall_l3_sugcmd_apply_replace")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
+pub fn reovim_upcall_l3_sugcmd_apply_replace(
     lnum: i32,
-    new_line: *mut u8,
+    new_line: &CStr,
     col: i32,
     redo_len: i32,
     orglen: i32,
     wordlen: i32,
 ) {
-    // SAFETY: caller transfers ownership of `new_line` to `ml_replace_current`.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
-        let changed = core::ffi::CStr::from_ptr(new_line.add(col as usize).cast()).to_bytes();
-        let length = usize::try_from(redo_len).map_or(changed.len(), |len| len.min(changed.len()));
-        reovim_base::key_input::change_redo(|redo| {
-            redo.append(b"ciw");
-            redo.append_literally(&changed[..length], length == changed.len());
-        });
-        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(27);
-        crate::storage::memline::reovim_ml_replace_current(lnum, new_line, false);
-    }
+    crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
+    let changed = new_line.to_bytes().get(col as usize..).unwrap_or_default();
+    let length = usize::try_from(redo_len).map_or(changed.len(), |len| len.min(changed.len()));
+    reovim_base::key_input::change_redo(|redo| {
+        redo.append(b"ciw");
+        redo.append_literally(&changed[..length], length == changed.len());
+    });
+    crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(27);
+    crate::storage::memline::replace_current_line(lnum, new_line.to_bytes());
     crate::storage::change::inserted_bytes(lnum, col, orglen, wordlen);
 }
 
@@ -577,25 +462,30 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
     }
 }
 
-/// Runs `do_search` for `:spellrepall` in `reovim-text::spell_output`.
+/// Searches forward for `pattern`, for `:spellrepall`.
 #[unsafe(export_name = "reovim_upcall_l3_out_do_search")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_do_search(
-    pattern: *const u8,
-    len: usize,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated search pattern and byte length.
-    unsafe {
+pub fn reovim_upcall_l3_out_do_search(pattern: &CStr) -> bool {
+    let len = pattern.count_bytes();
+    // SAFETY: the pattern is a C string of `len` bytes that is only read; the other pointers are null.
+    let found = unsafe {
         crate::search::patterns::reovim_do_search(
             core::ptr::null_mut(),
             47,
             47,
-            pattern.cast_mut(),
+            pattern.as_ptr().cast_mut().cast(),
             len,
             1,
             0x400,
             core::ptr::null_mut(),
         )
-    }
+    };
+    found != 0
+}
+
+/// Makes `text` line `lnum` of the current buffer.
+#[unsafe(export_name = "reovim_upcall_l3_out_replace_line")]
+pub fn reovim_upcall_l3_out_replace_line(lnum: i32, text: &[u8]) -> bool {
+    crate::storage::memline::replace_current_line(lnum, text)
 }
 
 /// Emits a single character via `msg_putchar` for `reovim-text::spell_output`.

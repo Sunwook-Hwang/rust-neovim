@@ -1,6 +1,20 @@
 //! Link-time upcall imports resolved by `reovim-state` / `reovim-core` (`R1b`).
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
+use std::ffi::CString;
+
+/// Converts a line of a file to 'encoding'; `None` when it cannot be converted.
+pub type LineConversion = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
+
+/// What `z=` found when it looked for a Visual area.
+pub enum VisualWord {
+    /// Visual mode is not active.
+    Inactive,
+    /// The area has more than one line.
+    SeveralLines,
+    /// The area starts at the cursor and has this many bytes.
+    Selected(i32),
+}
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
@@ -28,6 +42,44 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool;
+    /// The canonical name of the encoding `name`.
+    pub safe fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8>;
+    /// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error
+    /// when no conversion is known.
+    pub safe fn reovim_upcall_l3_line_conversion(from: &CStr)
+    -> Result<Option<LineConversion>, ()>;
+    pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
+    pub safe fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr);
+    pub safe fn reovim_upcall_l3_spell_sugfile_show(text: &CStr);
+    /// Hands each word that `expr` of 'spellsuggest' gives for `badword` to `visit`, with its score.
+    pub safe fn reovim_upcall_l3_spell_sugdrive_expr_each(
+        badword: &CStr,
+        expr: &CStr,
+        visit: &mut dyn FnMut(&[u8], i32),
+    );
+    pub safe fn reovim_upcall_l3_data_home() -> Option<Vec<u8>>;
+    pub safe fn reovim_upcall_l3_tempname() -> Option<CString>;
+    /// `name` with the home directory as `~`.
+    pub safe fn reovim_upcall_l3_home_replaced(name: &CStr) -> Vec<u8>;
+    /// The number of the loaded buffer of the file `name`, and whether it is changed.
+    pub safe fn reovim_upcall_l3_spell_wordlist_buffer(name: &CStr) -> Option<(i32, bool)>;
+    pub safe fn reovim_upcall_l3_spell_wordlist_reload(buffer: i32);
+    pub safe fn reovim_upcall_l3_spell_wordlist_set(name: &CStr);
+    /// Starts the list of `z=` for the word `bad` and returns whether 'rightleft' is set.
+    pub safe fn reovim_upcall_l3_sugcmd_choose_begin(bad: &[u8]) -> bool;
+    pub safe fn reovim_upcall_l3_sugcmd_visual_select() -> VisualWord;
+    pub safe fn reovim_upcall_l3_sugcmd_cursor_line() -> CString;
+    pub safe fn reovim_upcall_l3_sugcmd_apply_replace(
+        lnum: i32,
+        new_line: &CStr,
+        col: i32,
+        redo_len: i32,
+        orglen: i32,
+        wordlen: i32,
+    );
+    pub safe fn reovim_upcall_l3_out_do_search(pattern: &CStr) -> bool;
+    /// Makes `text` line `lnum` of the current buffer.
+    pub safe fn reovim_upcall_l3_out_replace_line(lnum: i32, text: &[u8]) -> bool;
     pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
 }
 
@@ -48,7 +100,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_text_fname(c: i32) -> bool;
-    pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
     pub safe fn reovim_upcall_l2s_storage_open_file(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -58,41 +109,14 @@ unsafe extern "C-unwind" {
         delete: bool,
     );
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
-    pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
-    pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
-    pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
-    pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
-    pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
     pub fn reovim_upcall_rt_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut c_void;
     pub safe fn reovim_upcall_rt_estack_pop();
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
-    pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
-    pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
-        badword: *mut u8,
-        expr: *mut u8,
-        visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
-        ctx: *mut c_void,
-    );
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
-    pub safe fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
-    pub safe fn reovim_upcall_l3_tempname() -> *mut u8;
-    pub fn reovim_upcall_l3_spell_wordlist_message(
-        kind: i32,
-        fname: *const u8,
-        word: *const u8,
-        len: i32,
-        n: i32,
-    );
-    pub fn reovim_upcall_l3_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void;
-    pub fn reovim_upcall_l3_spell_wordlist_changed(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l3_spell_wordlist_reload(buf: *mut c_void);
-    pub fn reovim_upcall_l3_spell_wordlist_set(name: *const u8);
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     #[cfg(not(unix))]
     pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
@@ -117,31 +141,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_decor_state_push() -> *mut c_void;
     pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
     pub safe fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
-    pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
     pub safe fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
     pub safe fn reovim_upcall_l6u_has(ext: i32) -> bool;
     pub safe fn reovim_upcall_l3_sugcmd_choose_prompt(count: i32, msg_scroll_save: i32) -> i32;
-    pub fn reovim_upcall_l3_sugcmd_msg_state(
-        scroll_out: *mut i32,
-        rows_out: *mut i32,
-        verbose_out: *mut i32,
-    );
-    pub fn reovim_upcall_l3_sugcmd_visual_select(
-        cursor_lnum: i32,
-        cursor_col: *mut i32,
-        badlen_out: *mut i32,
-    ) -> i32;
-    pub fn reovim_upcall_l3_sugcmd_cursor_line(len_out: *mut usize) -> *const u8;
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
     pub safe fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool;
-    pub fn reovim_upcall_l3_sugcmd_apply_replace(
-        lnum: i32,
-        new_line: *mut u8,
-        col: i32,
-        redo_len: i32,
-        orglen: i32,
-        wordlen: i32,
-    );
     // Track C already-exported L4/L5 upcalls reused directly by `regex_engine`.
     pub safe fn reovim_upcall_l4e_profile_passed_limit(limit: u64) -> bool;
     pub fn reovim_upcall_l4e_setting_eval(
@@ -195,7 +199,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
     pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
     pub safe fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
-    pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
     pub safe fn reovim_upcall_l2_undo_msg_start();
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);
     pub safe fn reovim_upcall_l2_undo_msg_end() -> bool;

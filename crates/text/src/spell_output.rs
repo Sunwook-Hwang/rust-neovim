@@ -13,12 +13,11 @@ use crate::{
         reovim_upcall_l2s_inserted_bytes as change_inserted,
         reovim_upcall_l2s_ml_append_current as ml_append_current,
         reovim_upcall_l2s_ml_delete_current as ml_delete_current,
-        reovim_upcall_l2s_ml_get_buf as ml_get_buf,
-        reovim_upcall_l2s_ml_get_buf_len as ml_get_length,
-        reovim_upcall_l2s_ml_replace_current as ml_replace_current,
         reovim_upcall_l3_out_do_search as do_search,
         reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
         reovim_upcall_l3_out_msg_putchar as msg_putchar,
+        reovim_upcall_l3_out_replace_line as replace_line,
+        reovim_upcall_l3_sugcmd_cursor_line as cursor_line,
         reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
         reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
         reovim_upcall_l4e_sub_message as sub_message,
@@ -28,9 +27,9 @@ use crate::{
         reovim_upcall_l6s_redraw_later as redraw_later,
     },
 };
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, win};
-use reovim_base::{allocation, editor_globals, render, unicode, utf8, utf8proc};
+use reovim_base::{editor_globals, render, unicode, utf8, utf8proc};
 
 const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
@@ -40,10 +39,6 @@ const COUNT: i32 = 2;
 const ICASE: i32 = 4;
 const ONE: i32 = 8;
 const ALL: i32 = 16;
-
-pub(crate) fn buffer() -> *mut c_void {
-    reovim_base::live_state::current_buffer_ptr()
-}
 
 fn line_count() -> i32 {
     reovim_base::live_state::current_buffer().map_or(0, LiveBuffer::line_count)
@@ -614,8 +609,8 @@ fn replace() {
     let fromlen = from_bytes.len();
     let tolen = to_bytes.len();
     let difference = tolen as i64 - fromlen as i64;
-    let mut pattern_buf = build_search_pattern(from_bytes);
-    let length = pattern_buf.len() - 1;
+    let pattern =
+        std::ffi::CString::from_vec_with_nul(build_search_pattern(from_bytes)).unwrap_or_default();
     let mut previous = 0;
 
     editor_globals::set_sub_nsubs(0);
@@ -624,52 +619,43 @@ fn replace() {
         w.write(win::CURSOR, Position { line: 0, ..saved });
     });
 
-    // SAFETY: Caller invokes `:spellrepall` on a live editor buffer and window.
-    unsafe {
-        let wrap = reovim_base::live_state::replace_wrapscan(false);
-        loop {
-            if reovim_base::editor_globals::got_int()
-                || do_search(pattern_buf.as_mut_ptr(), length) == 0
-                || !undo_save_cursor()
-            {
-                break;
-            }
-            let cur = with_curwin_mut(|w| w.read(win::CURSOR)).unwrap_or(saved);
-            let old_ptr = ml_get_buf(buffer(), cur.line);
-            let old_len = ml_get_length(buffer(), cur.line).max(0) as usize;
-            let old_bytes = core::slice::from_raw_parts(old_ptr, old_len);
-            if difference <= 0
-                || !crate::spell_lookup::cstr_prefix_eq(
-                    old_bytes.get(cur.col as usize..).unwrap_or(&[]),
-                    to_bytes,
-                    tolen,
-                )
-            {
-                let new_bytes = build_replaced_line(old_bytes, cur.col as usize, fromlen, to_bytes);
-                let new = allocation::reovim_xmemdupz(new_bytes.as_ptr().cast(), new_bytes.len())
-                    .cast::<u8>();
-                let _ = ml_replace_current(cur.line, new, false);
-                change_inserted(cur.line, cur.col, fromlen as i32, tolen as i32);
-                if cur.line != previous {
-                    editor_globals::add_sub_nlines(1);
-                    previous = cur.line;
-                }
-                editor_globals::add_sub_nsubs(1);
-            }
-            with_curwin_mut(|w| {
-                w.write(
-                    win::CURSOR,
-                    Position {
-                        col: cur.col + tolen as i32,
-                        ..cur
-                    },
-                );
-            });
+    let wrap = reovim_base::live_state::replace_wrapscan(false);
+    loop {
+        if reovim_base::editor_globals::got_int() || !do_search(&pattern) || !undo_save_cursor() {
+            break;
         }
-        reovim_base::live_state::replace_wrapscan(wrap);
-        if editor_globals::sub_nsubs() != 0 {
-            sub_message(false);
+        let cur = with_curwin_mut(|w| w.read(win::CURSOR)).unwrap_or(saved);
+        let old = cursor_line();
+        let old_bytes = old.to_bytes();
+        if difference <= 0
+            || !crate::spell_lookup::cstr_prefix_eq(
+                old_bytes.get(cur.col as usize..).unwrap_or(&[]),
+                to_bytes,
+                tolen,
+            )
+        {
+            let new_bytes = build_replaced_line(old_bytes, cur.col as usize, fromlen, to_bytes);
+            replace_line(cur.line, &new_bytes);
+            change_inserted(cur.line, cur.col, fromlen as i32, tolen as i32);
+            if cur.line != previous {
+                editor_globals::add_sub_nlines(1);
+                previous = cur.line;
+            }
+            editor_globals::add_sub_nsubs(1);
         }
+        with_curwin_mut(|w| {
+            w.write(
+                win::CURSOR,
+                Position {
+                    col: cur.col + tolen as i32,
+                    ..cur
+                },
+            );
+        });
+    }
+    reovim_base::live_state::replace_wrapscan(wrap);
+    if editor_globals::sub_nsubs() != 0 {
+        sub_message(false);
     }
 
     with_curwin_mut(|w| w.write(win::CURSOR, saved));

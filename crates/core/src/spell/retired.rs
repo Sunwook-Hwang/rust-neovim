@@ -5,23 +5,18 @@
 
 use super::{characters, commands, dictionary, language, lookup, suggest_command, suggest_drive};
 use crate::{
-    environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
-    garray::string_len,
-    message::{emsg_cstr, reovim_msg_clr_eos, reovim_msg_start},
-    startup::globals_retired,
-    storage::buffer_retired::buflist_findname_exp as buffer_findname_exp,
+    message::{reovim_msg_clr_eos, reovim_msg_start},
     upcalls_l4_eval::{
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
-    value::mbyte::{self, Conversion},
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
+use reovim_base::typed_refs::{LiveSynBlock, LiveWindow, buf, synblock, win};
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
@@ -33,15 +28,6 @@ fn navigation_warning_text(backwards: bool) -> &'static CStr {
         c"search hit TOP, continuing at BOTTOM"
     } else {
         c"search hit BOTTOM, continuing at TOP"
-    }
-}
-
-/// Returns the prefix of `bytes` before the first NUL byte.
-#[inline]
-fn prefix_until_nul(bytes: &[u8]) -> &[u8] {
-    match bytes.iter().position(|&b| b == 0) {
-        Some(n) => &bytes[..n],
-        None => bytes,
     }
 }
 
@@ -63,25 +49,9 @@ fn format_wordfile_progress(buf: &mut [u8], lnum: i32, count: i32, word: &[u8]) 
     total
 }
 
-/// Formats the status message for adding or removing a word from a spellfile.
-fn format_wordlist_word_msg(added: bool, word: &[u8], path: &[u8]) -> Vec<u8> {
-    let verb = if added {
-        b"' added to ".as_slice()
-    } else {
-        b"' removed from ".as_slice()
-    };
-    let mut out = Vec::with_capacity(6 + word.len() + verb.len() + path.len());
-    out.extend_from_slice(b"Word '");
-    out.extend_from_slice(word);
-    out.extend_from_slice(verb);
-    out.extend_from_slice(path);
-    out
-}
-
 /// Formats the suggestion prompt or trailing suffix for `:spell` / `z=`.
 // Constants verified against macOS arm64 Neovim C headers.
 pub const IOSIZE: usize = 1025;
-const MAXPATHL: usize = 4096;
 pub const HLF_SPB: i32 = 37;
 pub const HLF_SPC: i32 = 38;
 pub const HLF_SPR: i32 = 39;
@@ -90,9 +60,6 @@ const OPT_SPELLFILE: i32 = crate::options::ids::K_OPT_SPELLFILE;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
 const FAIL: i32 = 0;
-
-// Struct field offset verified against macOS arm64 Neovim C headers.
-const SI_CONV: usize = 112;
 
 // ============================================================================
 // Exported C globals from spell.c (6 symbols)
@@ -124,62 +91,15 @@ pub(crate) extern "C" fn reovim_spell_wordtree_compressing() {
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_affix_convert(
-    spin: *mut c_void,
-    line: *mut u8,
-) -> *mut u8 {
-    // SAFETY: `spin` is a valid `spellinfo_T` and `line` is NUL-terminated.
-    unsafe {
-        let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
-        mbyte::string_convert(conv, line, ptr::null_mut())
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
-    spin: *mut c_void,
-    enc: *mut u8,
-) -> bool {
-    // SAFETY: `spin` is a valid `spellinfo_T` and `enc` is a NUL-terminated encoding name.
-    unsafe {
-        let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
-        mbyte::convert_setup(
-            conv,
-            enc,
-            reovim_base::option_values::ENCODING
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-        ) == FAIL
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
-    lnum: i32,
-    count: i32,
-    w: *const u8,
-) {
+pub(crate) fn reovim_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr) {
     let mut message = [0u8; 500 + 254];
-    // SAFETY: `message` is a valid stack buffer and `w` is a valid C string from the caller.
-    unsafe {
-        let word_bytes = if w.is_null() {
-            b"".as_slice()
-        } else {
-            CStr::from_ptr(w.cast()).to_bytes()
-        };
-        let _ = format_wordfile_progress(&mut message, lnum, count, word_bytes);
-        reovim_msg_start();
-        crate::message::msg_outtrans_long_bytes(
-            core::ffi::CStr::from_bytes_until_nul(&message)
-                .unwrap_or(c"")
-                .to_bytes(),
-            0,
-        );
-        reovim_msg_clr_eos();
-        reovim_base::editor_globals::set_msg_didout(false);
-        reovim_base::editor_globals::set_msg_col(0);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+    let len = format_wordfile_progress(&mut message, lnum, count, word.to_bytes());
+    reovim_msg_start();
+    crate::message::msg_outtrans_long_bytes(&message[..len], 0);
+    reovim_msg_clr_eos();
+    reovim_base::editor_globals::set_msg_didout(false);
+    reovim_base::editor_globals::set_msg_col(0);
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
@@ -192,119 +112,27 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-    unsafe {
-        crate::message::msg_cstr(core::ffi::CStr::from_ptr(text.cast()), 0);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+/// Reads the file of buffer number `buffer` again, unless the buffer is gone: the messages before this
+/// can run autocommands.
+pub(crate) fn reovim_spell_wordlist_reload(buffer: i32) {
+    let Some(buffer) = reovim_base::live_state::buffers().find(|found| found.number() == buffer)
+    else {
+        return;
+    };
+    let mode = buffer.read(buf::ORIG_MODE);
+    // SAFETY: a buffer that its number finds is in use.
+    unsafe { buf_reload(buffer.as_ptr(), mode, false) };
 }
 
-pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {
-    // SAFETY: `spin` points to a valid `spellinfo_T` whose `si_conv` is at `SI_CONV`.
-    unsafe {
-        let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
-        mbyte::convert_setup(conv, ptr::null_mut(), ptr::null_mut());
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
-    kind: i32,
-    fname: *const u8,
-    word: *const u8,
-    len: i32,
-    n: i32,
-) {
-    // SAFETY: Caller supplies valid C strings (`fname`, `word`) for the selected `kind`.
-    unsafe {
-        match kind {
-            1 => {
-                emsg_cstr(c"E1280: Illegal character in word");
-            }
-            2 => {
-                crate::message::semsg_bytes(b"E764: Option 'spellfile' is not set");
-            }
-            3 => {
-                let mut buf = [0u8; 64];
-                let written = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E765: 'spellfile' does not have {n} entries"),
-                );
-                crate::message::semsg_bytes(&buf[..written]);
-            }
-            4 => {
-                emsg_cstr(c"E139: File is loaded in another buffer");
-            }
-            5 | 8 => {
-                let nb = globals_retired::NameBuff.get().cast::<u8>();
-                home_replace_c(ptr::null(), fname, nb, MAXPATHL, true);
-                let word_bytes = match usize::try_from(len) {
-                    Ok(cap) if !word.is_null() && cap > 0 => {
-                        prefix_until_nul(core::slice::from_raw_parts(word, cap))
-                    }
-                    _ => &[],
-                };
-                let out = format_wordlist_word_msg(
-                    kind == 8,
-                    word_bytes,
-                    CStr::from_ptr(nb.cast()).to_bytes(),
-                );
-                crate::message::smsg_bytes(0, &out);
-            }
-            6 => {
-                let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-                crate::message::semsg_fmt(
-                    c"%s: %s",
-                    &[
-                        crate::message::FormatArg::Str(c"Seek error in spellfile"),
-                        crate::message::FormatArg::from_ptr(
-                            crate::ffi::libc_ext::strerror(err).cast::<u8>(),
-                        ),
-                    ],
-                );
-            }
-            7 => {
-                crate::message::semsg_fmt(
-                    c"E484: Can't open file %s",
-                    &[crate::message::FormatArg::from_ptr(fname)],
-                );
-            }
-            _ => {}
-        }
-    }
-}
-
-pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
-    // SAFETY: Caller passes a valid NUL-terminated path on the main thread.
-    unsafe {
-        buffer_findname_exp((!fname.is_null()).then(|| core::ffi::CStr::from_ptr(fname.cast())))
-    }
-    .filter(|b| b.is_loaded())
-    .map_or(ptr::null_mut(), |b| b.as_ptr())
-}
-
-pub(crate) use crate::storage::undo::retired::entry_bufIsChanged as reovim_spell_wordlist_changed;
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf_ptr: *mut c_void) {
-    // SAFETY: `buf_ptr` is null or a live `buf_T*` on the main thread.
-    unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buf_ptr) else {
-            return;
-        };
-        let orig_mode = live_buf.read(buf::ORIG_MODE);
-        buf_reload(live_buf.as_ptr(), orig_mode, false);
-    }
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated option string on the main thread.
+pub(crate) fn reovim_spell_wordlist_set(name: &CStr) {
+    // SAFETY: the option copies the text of `name`.
     unsafe {
         let val = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
             data: crate::options::OptionData {
                 string: crate::options::OptionString {
-                    data: name.cast_mut(),
-                    size: string_len(name),
+                    data: name.as_ptr().cast_mut().cast(),
+                    size: name.count_bytes(),
                 },
             },
         };
@@ -312,24 +140,25 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
-    badword: *mut u8,
-    expr: *mut u8,
-    visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
-    ctx: *mut c_void,
+pub(crate) fn reovim_spell_sugdrive_expr_each(
+    badword: &CStr,
+    expr: &CStr,
+    visit: &mut dyn FnMut(&[u8], i32),
 ) {
-    // SAFETY: Evaluates `expr` against `badword` and walks the returned `List` before unreffing.
+    // SAFETY: the evaluated list is owned here, and each word is copied before anything else runs.
     unsafe {
-        let list = entry_eval_spell_expr(badword.cast_const(), expr).cast::<crate::value::List>();
-        if !list.is_null() {
-            for tv in &*list {
-                if tv.kind == crate::value::LIST {
-                    let mut p: *const u8 = ptr::null();
-                    let score = entry_get_spellword(tv.list_ptr().cast(), &mut p);
-                    visit(ctx, p, score);
-                }
+        let list = entry_eval_spell_expr(badword.as_ptr().cast(), expr.as_ptr().cast_mut().cast())
+            .cast::<crate::value::List>();
+        let Some(list) = crate::value::owned::OwnedList::from_raw(list) else {
+            return;
+        };
+        let items: &crate::value::List = &list;
+        for item in items.iter().filter(|item| item.kind == crate::value::LIST) {
+            let mut word: *const u8 = ptr::null();
+            let score = entry_get_spellword(item.list_ptr().cast(), &mut word);
+            if !word.is_null() {
+                visit(CStr::from_ptr(word.cast()).to_bytes(), score);
             }
-            drop(crate::value::owned::OwnedList::from_raw(list));
         }
     }
 }
@@ -386,10 +215,7 @@ pub fn ex_spell(command: &crate::value::abi_types::Exarg) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        format_wordfile_progress, format_wordlist_word_msg, navigation_warning_text,
-        prefix_until_nul,
-    };
+    use super::{format_wordfile_progress, navigation_warning_text};
 
     #[test]
     fn spell_navigation_and_count_formatters() {
@@ -405,19 +231,5 @@ mod tests {
         let n = format_wordfile_progress(&mut buf, 12, 345, b"hello");
         assert_eq!(&buf[..n], b"line     12, word    345 - hello");
         assert_eq!(buf[n], 0);
-        assert_eq!(prefix_until_nul(b"abc\0def"), b"abc");
-        assert_eq!(prefix_until_nul(b"xyz"), b"xyz");
-    }
-
-    #[test]
-    fn formats_wordlist_add_and_remove_messages() {
-        assert_eq!(
-            format_wordlist_word_msg(true, b"reovim", b"~/.config/spell/en.add"),
-            b"Word 'reovim' added to ~/.config/spell/en.add"
-        );
-        assert_eq!(
-            format_wordlist_word_msg(false, b"typo", b"en.add"),
-            b"Word 'typo' removed from en.add"
-        );
     }
 }

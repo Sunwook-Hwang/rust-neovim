@@ -32,17 +32,14 @@ const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
 
 pub fn say(spin: &SpellInfo, text: &CStr) {
-    // SAFETY: Global verbose level pointer is initialized and `text` is a valid `CStr`.
-    unsafe {
-        let verbose = spin.verbose;
-        if verbose || reovim_base::live_state::verbose() > 2 {
-            if !verbose {
-                verbose_enter();
-            }
-            reovim_spell_sugfile_show(text.as_ptr().cast());
-            if !verbose {
-                verbose_leave();
-            }
+    let verbose = spin.verbose;
+    if verbose || reovim_base::live_state::verbose() > 2 {
+        if !verbose {
+            verbose_enter();
+        }
+        reovim_spell_sugfile_show(text);
+        if !verbose {
+            verbose_leave();
         }
     }
 }
@@ -173,7 +170,7 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
     // Trailing sentinel byte.
     enc.put_u8(0);
 
-    match write::write_bytes_to_cfile(fname, &enc.into_bytes()) {
+    match write::write_file(fname, &enc.into_bytes()) {
         Ok(()) => {
             let mem_msg = format!("Estimated runtime memory use: {} bytes\0", spin.memtot);
             if let Ok(mem_cstr) = CStr::from_bytes_until_nul(mem_msg.as_bytes()) {

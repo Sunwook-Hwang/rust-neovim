@@ -10,8 +10,7 @@ use crate::spell_wordtree as wordtree;
 use crate::spell_write as write;
 use crate::upcalls::{
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
-    reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
-    reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
+    reovim_upcall_l3_smsg as smsg,
 };
 use core::ffi::CStr;
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
@@ -146,7 +145,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 if error {
                     break;
                 }
-                spin.conv_slot.conv_kind = 0;
+                spin.conversion = None;
                 spin.region = 1 << i;
                 let input_cstr = fnames[first_in + i];
                 let input = input_cstr.to_bytes();
@@ -172,15 +171,11 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                     // the trees.
                     error = true;
                 }
-                // Free any conversion stuff.
-                reovim_spell_builder_conv_reset(spin.conv_slot.as_spin_ptr());
+                spin.conversion = None;
             }
 
             if spin.compflags.is_some() && spin.nobreak {
-                {
-                    let b: &[u8] = b"Warning: both compounding and NOBREAK specified";
-                    smsg_bytes_raw(b.as_ptr(), b.len());
-                };
+                smsg(b"Warning: both compounding and NOBREAK specified");
             }
 
             if !error && !reovim_base::editor_globals::got_int() {

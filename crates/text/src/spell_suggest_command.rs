@@ -11,7 +11,7 @@ use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
 use crate::spell_window::SpellBlock;
 use crate::upcalls::{
-    reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
+    VisualWord, reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l3_out_msg_putchar as msg_putchar,
     reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
     reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
@@ -19,14 +19,13 @@ use crate::upcalls::{
     reovim_upcall_l3_sugcmd_cursor_line as sugcmd_cursor_line,
     reovim_upcall_l3_sugcmd_msg_advance as sugcmd_msg_advance,
     reovim_upcall_l3_sugcmd_msg_puts as sugcmd_msg_puts,
-    reovim_upcall_l3_sugcmd_msg_state as sugcmd_msg_state,
     reovim_upcall_l3_sugcmd_undo_save_cursor as sugcmd_undo_save_cursor,
     reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
     reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush, reovim_upcall_l6u_has as ui_has,
 };
 use core::{ptr, sync::atomic::Ordering};
 use reovim_base::{
-    Position, allocation, live_state,
+    Position, editor_globals, live_state,
     typed_refs::{LiveWindowMut, win},
 };
 use std::ffi::{CStr, CString};
@@ -41,14 +40,8 @@ const SMT_ALL: i32 = 0;
 /// Show the numbered list of suggestions and return the number the user picked.
 fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     let flags = sps_flags.load(Ordering::Relaxed);
-    let bad_ptr = if sug.badline.is_empty() {
-        c"".as_ptr().cast()
-    } else {
-        sug.badline.as_ptr()
-    };
-    // SAFETY: `bad_ptr` is a valid NUL-terminated string for `sugcmd_choose_begin`.
-    let rl = unsafe { sugcmd_choose_begin(sug.badlen, bad_ptr) };
     let badline = sug.badline_bytes();
+    let rl = sugcmd_choose_begin(&badline[..badline.len().min(sug.badlen.max(0) as usize)]);
     let count = sug.ga.len();
     let mut text = Vec::with_capacity(IOSIZE);
     let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
@@ -124,13 +117,6 @@ fn set_cursor_col(col: usize) {
     window.write(win::CURSOR, Position { col, ..cursor });
 }
 
-/// A copy of the cursor line, which autocommands can free.
-fn cursor_line() -> CString {
-    // SAFETY: the current line is NUL-terminated.
-    let line = unsafe { CStr::from_ptr(sugcmd_cursor_line(ptr::null_mut()).cast()) };
-    line.to_owned()
-}
-
 /// The start of the word at `col`, or of the first one behind it.
 fn word_at(line: &CStr, col: usize) -> Option<usize> {
     let bytes = line.to_bytes();
@@ -152,20 +138,16 @@ fn word_at(line: &CStr, col: usize) -> Option<usize> {
 /// Puts the cursor on the word to replace: the Visual area, the bad word at the cursor, or else the
 /// word under or after it. Returns the length in bytes of a Visual area, zero for a word.
 fn select_word(old_cursor: Position) -> Option<i32> {
-    let mut badlen = 0;
-    let cursor = curwin().field_ptr(win::CURSOR);
-    // SAFETY: `cursor` is the cursor of the live current window; the call moves it and ends Visual
-    // mode, which does not close the window.
-    let selected =
-        unsafe { sugcmd_visual_select(old_cursor.line, &raw mut (*cursor).col, &mut badlen) };
-    if selected != 0 {
-        return (selected > 0).then_some(badlen);
+    match sugcmd_visual_select() {
+        VisualWord::SeveralLines => return None,
+        VisualWord::Selected(len) => return Some(len),
+        VisualWord::Inactive => {}
     }
     let found = navigation::move_to(curwin(), FORWARD, SMT_ALL, true, ptr::null_mut());
     if found == 0 || curwin().read(win::CURSOR).col > old_cursor.col {
         // No bad word, or it starts after the cursor.
         curwin().write(win::CURSOR, old_cursor);
-        let Some(col) = word_at(&cursor_line(), old_cursor.col as usize) else {
+        let Some(col) = word_at(&sugcmd_cursor_line(), old_cursor.col as usize) else {
             sugcmd_beep_flush();
             return None;
         };
@@ -196,24 +178,21 @@ fn replace(line: &CStr, col: usize, sug: &SugInfo, suggestion: &Suggest) {
     let after = bad.get(suggestion.orglen as usize..).unwrap_or_default();
     let new_line = [before, suggestion.word_bytes(), after].concat();
     set_cursor_col(col);
-    // SAFETY: the copy is NUL-terminated, and the call takes it over as the text of the line.
-    unsafe {
-        sugcmd_apply_replace(
-            curwin().read(win::CURSOR).line,
-            allocation::reovim_xmemdupz(new_line.as_ptr().cast(), new_line.len()).cast(),
-            col as i32,
-            suggestion.wordlen + sug.badlen - suggestion.orglen,
-            suggestion.orglen,
-            suggestion.wordlen,
-        );
-    }
+    sugcmd_apply_replace(
+        curwin().read(win::CURSOR).line,
+        &CString::new(new_line).unwrap_or_default(),
+        col as i32,
+        suggestion.wordlen + sug.badlen - suggestion.orglen,
+        suggestion.orglen,
+        suggestion.wordlen,
+    );
 }
 
 /// Lists the suggestions for the word at the cursor, or takes number `count`, and replaces the word.
 fn suggest_word(count: i32, badlen: i32, old_cursor: Position, messages: MessageState) {
     let cursor = curwin().read(win::CURSOR);
     let need_cap = navigation::needs_cap(curwin().as_ref(), cursor.line, cursor.col);
-    let line = cursor_line();
+    let line = sugcmd_cursor_line();
     let col = (cursor.col as usize).min(line.count_bytes());
     let mut sug = SugInfo::default();
     spell_suggest_timeout.store(5000, Ordering::Relaxed);
@@ -249,7 +228,7 @@ fn suggest_word(count: i32, badlen: i32, old_cursor: Position, messages: Message
     suggest_list::find_cleanup(&mut sug);
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct MessageState {
     scroll: i32,
     rows: i32,
@@ -260,15 +239,11 @@ struct MessageState {
 /// replacement (or take suggestion `count`) and make it.
 fn suggest_at_cursor(count: i32) {
     let old_cursor = curwin().read(win::CURSOR);
-    let mut messages = MessageState::default();
-    // SAFETY: the out parameters are writable.
-    unsafe {
-        sugcmd_msg_state(
-            &mut messages.scroll,
-            &mut messages.rows,
-            &mut messages.verbose,
-        );
-    }
+    let messages = MessageState {
+        scroll: editor_globals::msg_scroll(),
+        rows: live_state::screen_rows(),
+        verbose: live_state::verbose() as i32,
+    };
     let old_spell = curwin().read(win::SPELL);
     if old_spell == 0 {
         parse(curwin().as_ref());

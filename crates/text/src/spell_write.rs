@@ -3,15 +3,14 @@ use crate::spell_characters as characters;
 use crate::spell_models::SpellInfo;
 use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree::{self as wordtree, NodeId, WordTreeArena};
-use crate::upcalls::reovim_upcall_l3_os_fopen as os_fopen;
 use core::ffi::CStr;
-use reovim_base::libc_ext::{fclose, fwrite};
+use reovim_base::text_file::path_of;
 use reovim_base::upcalls::emsg_cstr;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs::File, io::Write};
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;
-const EOF: i32 = -1;
 const VIMSPELLMAGIC: &[u8; 8] = b"VIMspell";
 const VIMSPELLVERSION: u8 = 50;
 const SN_REGION: u8 = 0;
@@ -92,26 +91,11 @@ impl SpellEncoder {
     }
 }
 
-/// Write `data` to `fname` via `os_fopen(..., "w")`, `fwrite`, and `fclose` (single FFI boundary).
-pub(crate) fn write_bytes_to_cfile(fname: &CStr, data: &[u8]) -> Result<(), SpellFileWriteError> {
-    // SAFETY: `fname` and the mode literal are valid NUL-terminated C strings; `data` is readable.
-    unsafe {
-        let fd = os_fopen(fname.as_ptr().cast(), c"w".as_ptr().cast());
-        if fd.is_null() {
-            return Err(SpellFileWriteError::OpenFailed);
-        }
-        let wrote_ok = if data.is_empty() {
-            true
-        } else {
-            fwrite(data.as_ptr().cast(), data.len(), 1, fd) == 1
-        };
-        let closed_ok = fclose(fd) != EOF;
-        if wrote_ok && closed_ok {
-            Ok(())
-        } else {
-            Err(SpellFileWriteError::WriteFailed)
-        }
-    }
+/// Makes `data` the content of the file `fname`.
+pub(crate) fn write_file(fname: &CStr, data: &[u8]) -> Result<(), SpellFileWriteError> {
+    let mut file = File::create(path_of(fname)).map_err(|_| SpellFileWriteError::OpenFailed)?;
+    file.write_all(data)
+        .map_err(|_| SpellFileWriteError::WriteFailed)
 }
 
 /// Pure Safe Rust encoder for the `SN_PREFCOND` section payload.
@@ -468,7 +452,7 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
     } else {
         encode_spell_file(spin, None, now_secs)
     };
-    match write_bytes_to_cfile(fname, &data) {
+    match write_file(fname, &data) {
         Ok(()) => OK,
         Err(SpellFileWriteError::OpenFailed) => {
             // Nothing was written, so the file needs no memory at run time.

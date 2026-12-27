@@ -5,7 +5,7 @@ use crate::{
     spell_characters::{Table, did_set_spelltab, spelltab},
     spell_dictionary as dictionary,
     spell_models::{RepEntry, SalRule, SalTable, Slang, SpellTrie},
-    spell_wordfile::{CFileGuard, verbose_level},
+    spell_wordfile::verbose_level,
     upcalls::{
         reovim_upcall_l3_verbose_enter as verbose_enter,
         reovim_upcall_l3_verbose_leave as verbose_leave, reovim_upcall_rt_estack_pop as estack_pop,
@@ -14,11 +14,8 @@ use crate::{
 };
 use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
-use reovim_base::{
-    grapheme,
-    libc_ext::{ferror, fread, strerror},
-    unicode, utf8, utf8proc,
-};
+use reovim_base::{grapheme, libc_ext::strerror, text_file::LineReader, unicode, utf8, utf8proc};
+use std::io::Read as _;
 
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;
@@ -40,26 +37,14 @@ impl Reader {
             error: 0,
         }
     }
-    pub(crate) fn read_all(file: &CFileGuard) -> Self {
-        let fd = file.as_ptr();
-        const CHUNK: usize = 1 << 16;
-        let mut data = Vec::<u8>::new();
-        loop {
-            let old_len = data.len();
-            data.resize(old_len + CHUNK, 0);
-            // SAFETY: `fd` is an open stream from `reovim_os_fopen`, and `&mut data[old_len..]`
-            // is a valid initialized `CHUNK`-byte buffer.
-            let n = unsafe { fread(data[old_len..].as_mut_ptr().cast(), 1, CHUNK, fd) };
-            data.truncate(old_len + n);
-            if n < CHUNK {
-                break;
-            }
-        }
+    pub(crate) fn read_all(file: &mut LineReader) -> Self {
+        let mut data = Vec::new();
+        // What was read before an error is used.
+        let error = i32::from(file.read_to_end(&mut data).is_err());
         Self {
             data,
             pos: 0,
-            // SAFETY: `fd` is the same open stream the loop above read from.
-            error: unsafe { ferror(fd) },
+            error,
         }
     }
     fn short(&self) -> i32 {
@@ -1063,7 +1048,7 @@ pub(crate) fn read(name: &CStr, lang: Option<&CStr>, silent: bool) -> Option<Box
 /// Reads the spell file `name` into `slang`, which holds no words; false after an error message.
 pub(crate) fn read_into(name: &CStr, slang: &mut Slang, silent: bool) -> bool {
     let name_bytes = name.to_bytes();
-    let Some(file) = CFileGuard::open(name) else {
+    let Some(mut file) = LineReader::open(name) else {
         if !silent {
             semsg_fmt(b"E484: Can't open file %s", &[FormatArg::Bytes(name_bytes)]);
         } else {
@@ -1074,7 +1059,7 @@ pub(crate) fn read_into(name: &CStr, slang: &mut Slang, silent: bool) -> bool {
     verbose_msg(b"Reading spell file \"%s\"", name_bytes);
 
     let _estack = EStackGuard::push(name);
-    let mut reader = Reader::read_all(&file);
+    let mut reader = Reader::read_all(&mut file);
     drop(file);
     contents(&mut reader, slang, name)
 }
