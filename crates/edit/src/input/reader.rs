@@ -67,29 +67,29 @@ fn language_of_key(character: i32, condition: bool, mapped: impl FnOnce() -> i32
     }
 }
 
-/// The most of the typeahead that is compared with mappings: more than any mapping has.
+/// The most of the typeahead that is compared with nearly all mappings. Only mapset() makes longer ones.
 const COMPARED: usize = 64;
 const _: () = assert!(COMPARED > MAX_MAPPING as usize);
 
 /// Typed keys decoded once per mapping lookup (RS-059): the `K_SPECIAL` state machine, merged
 /// modifiers and 'langmap' give the same result for every candidate map.
-struct TypedKeys<'a> {
+struct TypedKeys<'a, D> {
     bytes: &'a [u8],
     /// Bytes of `bytes` that come from a mapping.
     mapped: i32,
-    /// `decoded[i]` is the decoded key at typeahead position `i + 1`, for `i < known`.
-    decoded: [i32; COMPARED],
+    /// `decoded[i]` is the decoded key at typeahead position `i + 1`, for `i < known`. As long as `bytes`.
+    decoded: D,
     known: usize,
     special: i32,
     modifiers: i32,
 }
 
-impl<'a> TypedKeys<'a> {
-    fn new(bytes: &'a [u8], mapped: i32, special: i32) -> Self {
+impl<'a, D: AsRef<[i32]> + AsMut<[i32]>> TypedKeys<'a, D> {
+    fn new(bytes: &'a [u8], decoded: D, mapped: i32, special: i32) -> Self {
         Self {
             bytes,
             mapped,
-            decoded: [0; COMPARED],
+            decoded,
             known: 0,
             special,
             modifiers: 0,
@@ -113,7 +113,7 @@ impl<'a> TypedKeys<'a> {
             }
             self.modifiers = 0;
         }
-        self.decoded[self.known] = character;
+        self.decoded.as_mut()[self.known] = character;
         self.known += 1;
     }
 
@@ -126,7 +126,7 @@ impl<'a> TypedKeys<'a> {
         let mut at = 1;
         loop {
             let end = compared.min(self.known + 1);
-            let decoded = &self.decoded[at - 1..end - 1];
+            let decoded = &self.decoded.as_ref()[at - 1..end - 1];
             let different = |(&key, &typed): (&u8, &i32)| i32::from(key) != typed;
             if let Some(same) = keys[at..end].iter().zip(decoded).position(different) {
                 return at + same;
@@ -215,7 +215,7 @@ impl Typed<'_> {
         let mut maximum_match = 0;
         let mut best: Option<Candidate> = None;
         // Made for the first candidate.
-        let mut typed: Option<TypedKeys> = None;
+        let mut typed = None;
         let mut needs_more = false;
         mapping::visit_candidates(real_mode, first, |entry| {
             let keys = entry.keys();
@@ -225,8 +225,12 @@ impl Typed<'_> {
             {
                 return ControlFlow::Continue(());
             }
-            let typed = typed.get_or_insert_with(|| TypedKeys::new(bytes, mapped, special));
-            let mut matched = typed.matched(keys);
+            let mut matched = if keys.len() > COMPARED {
+                TypedKeys::new(text, vec![0; text.len()], mapped, special).matched(keys)
+            } else {
+                let new = || TypedKeys::new(bytes, [0; COMPARED], mapped, special);
+                typed.get_or_insert_with(new).matched(keys)
+            };
             // ASCII lead bytes cannot exceed a nonempty decoded cluster.
             if !(0..128).contains(&first) && is_part_of_character(first, keys) {
                 matched = 0;
@@ -294,13 +298,12 @@ fn look_up(timed_out: bool) -> Found {
         let Some(&first_byte) = text.first() else {
             return Found::Nothing;
         };
-        let bytes = &text[..text.len().min(COMPARED)];
         let mapped = typeahead.mapped();
         let mode = mode_state();
         let mut first = i32::from(first_byte);
         let mut maximum_match = 0;
         let mut selected = None;
-        let plug = bytes.starts_with(&[128, 253, 83]);
+        let plug = text.starts_with(&[128, 253, 83]);
         if !mappings_off
             && (reovim_base::editor_globals::no_zero_mapping() == 0 || first_byte != b'0')
             && (mapped == 0 || plug || flags[0] & 5 == 0)
@@ -345,8 +348,7 @@ fn look_up(timed_out: bool) -> Found {
                 return Found::Incomplete { key: true };
             }
             if first_byte == 128
-                || (maximum_match != 0
-                    && bytes[..bytes.len().min(maximum_match + 1)].contains(&128))
+                || (maximum_match != 0 && text[..text.len().min(maximum_match + 1)].contains(&128))
             {
                 return Found::Modified {
                     compared: maximum_match as i32,
@@ -381,8 +383,14 @@ fn is_part_of_character(first: i32, keys: &[u8]) -> bool {
 
 /// Notes that these keys of the typeahead, typed and the keys of a mapping, were read.
 fn record_waiting(typed: Range<usize>) {
-    let mut keys = [0; MAX_MAPPING as usize];
-    let keys = &mut keys[..typed.len()];
+    let (mut short, mut long) = ([0; MAX_MAPPING as usize], Vec::new());
+    let keys = match short.get_mut(..typed.len()) {
+        Some(keys) => keys,
+        None => {
+            long.resize(typed.len(), 0);
+            &mut long[..]
+        }
+    };
     key_input::with(|input| keys.copy_from_slice(&input.typeahead.text()[typed]));
     buffer::record(keys);
 }
