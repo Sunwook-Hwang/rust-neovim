@@ -202,6 +202,8 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         };
         let old_size = live_b.read(buf::ORIG_SIZE);
         let old_mode = live_b.read(buf::ORIG_MODE);
+        // The address of the buffer that was found.
+        let b = live_b.as_ptr();
         let saved = BufferNumber::of(live_b.as_ref());
         let full = live_b.read(buf::FULL_NAME);
         if !live_b.read(buf::TERMINAL).is_null()
