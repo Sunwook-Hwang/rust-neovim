@@ -1,16 +1,19 @@
 //! Native stream buffers and request storage borrowed from editor streams and sockets.
 
-use super::super::handles::Request;
-use super::{
-    callbacks, ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_native_buffers,
+use super::super::{handles::stream::decode_sockaddr_bytes, raw_main_loop};
+use super::{ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_native_buffers};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
 };
-use core::{ffi::c_void, ptr};
-use std::rc::Rc;
+use std::net::SocketAddr;
 
 // Verified C struct layouts and libuv/OS constants (macOS arm64 / LP64).
 const UV_GETADDRINFO_ADDRINFO_OFFSET: usize = 144;
 const AI_SIZE: usize = 48;
-const AI_ADDRESS_OFFSET: usize = 32;
+const AI_LENGTH_OFFSET: usize = 16;
+// glibc and musl have the address before the canonical name.
+const AI_ADDRESS_OFFSET: usize = if cfg!(target_os = "linux") { 24 } else { 32 };
 const AI_NEXT_OFFSET: usize = 40;
 #[cfg(target_os = "macos")]
 const AI_NUMERICSERV: i32 = 4096;
@@ -43,7 +46,7 @@ impl AddrInfoHints {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Buffer {
+pub(in crate::runtime_rs::uv) struct Buffer {
     #[cfg(unix)]
     base: *mut c_void,
     #[cfg(unix)]
@@ -54,7 +57,7 @@ struct Buffer {
     base: *mut c_void,
 }
 impl Buffer {
-    fn new(base: *mut c_void, len: usize) -> Self {
+    pub(in crate::runtime_rs::uv) fn new(base: *mut c_void, len: usize) -> Self {
         Self {
             base,
             #[cfg(unix)]
@@ -65,20 +68,14 @@ impl Buffer {
     }
 }
 
-pub unsafe fn fill_buffer(buf: *mut c_void, data: *mut u8, size: usize) {
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
-    unsafe {
-        buf.cast::<Buffer>().write(Buffer::new(data.cast(), size));
-    }
-}
-
-pub unsafe fn read_file(loop_: *mut c_void, fd: i32, space: &mut [u8], position: i64) -> isize {
+/// Reads a block of a file, and answers how many bytes that were or an error.
+pub fn read_file(fd: i32, space: &mut [u8], position: i64) -> isize {
     let buf = Buffer::new(space.as_mut_ptr().cast(), space.len());
-    // SAFETY: The caller provides an initialized loop; libuv writes into `space` before it returns.
+    // SAFETY: Without a callback libuv does not use the loop, and it writes into `space` before it returns.
     unsafe {
         let mut req = [0u64; 55];
         ffi::uv_fs_read(
-            loop_,
+            raw_main_loop(),
             req.as_mut_ptr().cast(),
             fd,
             (&raw const buf).cast_mut().cast(),
@@ -92,69 +89,14 @@ pub unsafe fn read_file(loop_: *mut c_void, fd: i32, space: &mut [u8], position:
     }
 }
 
-const UV_WRITE: i32 = 3;
-
-/// A write that libuv has not finished: the bytes it reads from, and what runs when it is done with them.
-struct Write {
-    bytes: Rc<[u8]>,
-    done: Box<dyn FnOnce(i32)>,
-}
-
-/// Queues `bytes[from..]` on `stream`. The request has its own reference to the bytes, which goes before
-/// `done` runs with the status. When libuv refuses the request its error is the result, and `done` never runs.
-///
-/// # Safety
-/// `stream` is an open libuv stream of the main loop, and `done` may run until its handle is closed.
-pub unsafe fn write_shared(
-    stream: *mut c_void,
-    bytes: Rc<[u8]>,
-    from: usize,
-    done: impl FnOnce(i32) + 'static,
-) -> i32 {
-    let rest = &bytes[from..];
-    let buf = Buffer::new(rest.as_ptr().cast_mut().cast(), rest.len());
-    let write = Write {
-        bytes,
-        done: Box::new(done),
-    };
-    Request::submit(UV_WRITE, write, |request| {
-        // SAFETY: the caller has the open stream. The request owns the bytes until `written` takes it, and
-        // libuv copies the buffer record.
-        unsafe {
-            write_native_buffers(
-                request,
-                stream,
-                (&raw const buf).cast(),
-                1,
-                written as *const c_void,
-            )
-        }
-    })
-    .map_or_else(|error| error.0, |()| 0)
-}
-
-unsafe extern "C" fn written(request: *mut c_void, status: i32) {
-    callbacks::run_trampoline(|| {
-        // SAFETY: libuv completes each request that `write_shared` submitted exactly once.
-        let write = unsafe { Request::<Write>::take(request) }.data;
-        drop(write.bytes);
-        (write.done)(status);
-    });
-}
-
-pub unsafe fn try_write_stream(stream: *mut c_void, bytes: &[u8]) -> i32 {
+/// Writes a block of a file: the error of the call, and how many bytes were written.
+pub fn write_file(fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
     let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
-    // SAFETY: The caller provides an initialized `uv_stream_t`; libuv only reads the bytes.
-    unsafe { crate::ffi::libuv::uv_try_write(stream, (&raw const buf).cast(), 1) }
-}
-
-pub unsafe fn write_file(loop_: *mut c_void, fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
-    let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
-    // SAFETY: The caller provides an initialized loop; libuv only reads the bytes.
+    // SAFETY: Without a callback libuv does not use the loop, and it only reads the bytes, before it returns.
     unsafe {
         let mut req = [0u64; 55];
         let error = ffi::uv_fs_write(
-            loop_,
+            raw_main_loop(),
             req.as_mut_ptr().cast(),
             fd,
             (&raw const buf).cast(),
@@ -196,6 +138,33 @@ pub unsafe fn resolve_socket(
         } else {
             Err(status)
         }
+    }
+}
+
+/// The addresses of a host and port to connect to, in the order of the resolver.
+pub fn resolve_stream_addresses(host: &CStr, port: &CStr) -> Result<Vec<SocketAddr>, i32> {
+    // SAFETY: the main loop is initialized and both names are C strings. The list of the resolver is read
+    // while it is live, each address with the length that it comes with, and freed once.
+    unsafe {
+        let head = resolve_socket(
+            raw_main_loop(),
+            host.as_ptr().cast(),
+            port.as_ptr().cast(),
+            true,
+        )?;
+        let mut addresses = Vec::new();
+        let mut node = head;
+        while !node.is_null() {
+            let len = node.byte_add(AI_LENGTH_OFFSET).cast::<u32>().read() as usize;
+            let address = node.byte_add(AI_ADDRESS_OFFSET).cast::<*const u8>().read();
+            if !address.is_null() {
+                let bytes = core::slice::from_raw_parts(address, len);
+                addresses.extend(decode_sockaddr_bytes(bytes));
+            }
+            node = node.byte_add(AI_NEXT_OFFSET).cast::<*mut c_void>().read();
+        }
+        ffi::uv_freeaddrinfo(head);
+        Ok(addresses)
     }
 }
 

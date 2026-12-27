@@ -1,5 +1,9 @@
 //! Shell input from buffer ranges, captured byte streams and line-ending handling.
-use crate::{event::stream, message::FormatArg, storage::memline};
+use crate::{
+    event::stream::{self, StreamId},
+    message::FormatArg,
+    storage::memline,
+};
 use core::ffi::c_void;
 
 use crate::runtime_rs::uv::error::UvError;
@@ -124,7 +128,7 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     start
 }
-pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32) {
+pub(super) fn reovim_shell_write_cb(input: StreamId, status: i32) {
     if status != 0 {
         crate::message::schedule_semsg_fmt(
             false,
@@ -132,8 +136,7 @@ pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32) {
             &[FormatArg::Bytes(UvError(status).name().as_bytes())],
         );
     }
-    // SAFETY: Caller passes a valid libuv `stream` pointer.
-    unsafe { stream::reovim_event_stream_stream_may_close(stream) };
+    stream::may_close(Some(input));
 }
 
 #[cfg(test)]

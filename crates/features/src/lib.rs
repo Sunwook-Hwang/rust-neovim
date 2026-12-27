@@ -690,15 +690,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_init(
 ) {
     crate::os_pty::reovim_pty_proc_init(out, loop_, data);
 }
-#[cfg(windows)]
-#[unsafe(export_name = "reovim_upcall_feat_handle_win_pty_connect_complete")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_handle_win_pty_connect_complete(
-    req: *mut core::ffi::c_void,
-    status: i32,
-) {
-    crate::os_win_pty::handle_win_pty_connect_complete(req, status)
-}
-
 #[unsafe(export_name = "reovim_upcall_feat_os_libcall")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_libcall(
     libname: *const u8,

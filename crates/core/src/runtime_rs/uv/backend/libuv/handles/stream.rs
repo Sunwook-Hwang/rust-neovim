@@ -22,10 +22,10 @@ impl Completion {
 const UV_CONNECT: i32 = 2;
 
 #[repr(C, align(16))]
-struct SocketStorage([u8; 128]);
+pub(super) struct SocketStorage([u8; 128]);
 
 impl SocketStorage {
-    fn for_address(address: SocketAddr) -> Self {
+    pub(super) fn for_address(address: SocketAddr) -> Self {
         let mut storage = Self([0; 128]);
         match address {
             SocketAddr::V4(addr) => {
@@ -46,7 +46,7 @@ impl SocketStorage {
         storage
     }
 
-    fn ptr(&self) -> *const c_void {
+    pub(super) fn ptr(&self) -> *const c_void {
         self.0.as_ptr().cast()
     }
 }

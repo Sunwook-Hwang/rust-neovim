@@ -7,7 +7,8 @@ use crate::{
         libuv_proc::init_proc_object,
         libuv_proc_host,
         loop_state::{read, schedule_fast, write},
-        proc_host, rstream_host, runtime, stream_host,
+        proc_host, runtime,
+        stream::StreamId,
     },
     os_win_conpty::{
         reovim_os_conpty_free, reovim_os_conpty_init, reovim_os_conpty_set_size,
@@ -15,9 +16,11 @@ use crate::{
     },
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     ptr,
 };
+use std::rc::Rc;
 
 pub(super) type Handle = *mut c_void;
 #[repr(C)]
@@ -28,8 +31,6 @@ pub(super) struct Layout {
     pub(super) conpty: usize,
     pub(super) finish_wait: usize,
     pub(super) process: usize,
-    pub(super) connect_size: usize,
-    pub(super) connect_handle: usize,
     pub(super) uv_once: i32,
     pub(super) unavailable: i32,
 }
@@ -101,17 +102,6 @@ unsafe fn reovim_pty_proc_finish(ended: Ended) {
         cb(p);
     }
 }
-pub(crate) fn handle_win_pty_connect_complete(req: Handle, status: i32) {
-    // SAFETY: `req` is a live `uv_connect_t*` callback handle on the editor thread.
-    unsafe {
-        debug_assert_eq!(status, 0);
-        write(
-            req,
-            reovim_win_pty.connect_handle,
-            ptr::null_mut::<c_void>(),
-        );
-    }
-}
 fn run_once(p: Handle) {
     // SAFETY: `p` is a live `PtyProcess*` with an initialized libuv loop pointer.
     unsafe {
@@ -119,47 +109,42 @@ fn run_once(p: Handle) {
         legacy::run_loop(legacy::raw_loop(loop_), reovim_win_pty.uv_once);
     }
 }
-unsafe extern "C" fn reovim_pty_proc_close_console(stream: Handle, _data: Handle) {
+/// Runs right before the output pipe of a pseudo console closes.
+///
+/// # Safety
+/// `p` is a live `PtyProcess`, and `output` its output.
+unsafe fn close_console(p: Handle, output: StreamId) {
+    // SAFETY: as above.
     unsafe {
         let l = &reovim_win_pty;
-        let p: Handle = read(stream, stream_host::INTERNAL_DATA);
         let conpty: Handle = read(p, l.conpty);
         if conpty.is_null() {
             return;
         }
-        let output = p.byte_add(proc_host::OUT);
-        if read::<usize>(output, rstream_host::NUM_BYTES) == 0 {
+        if output.bytes_read() == 0 {
             TerminateProcess(read(p, l.process), 0);
         }
         let closed = super::close::close_and_drain(conpty, || {
-            if read::<bool>(output, rstream_host::DID_EOF) {
+            if output.is_at_end() {
                 return false;
             }
             run_once(p);
             true
         });
         if !closed {
-            // stream_close_handle closes the output pipe as soon as this callback returns.
-            // Its ordinary on_proc_stream_close callback owns the stream's process reference.
-            write(
-                stream,
-                stream_host::INTERNAL_CLOSE_CB,
-                release_after_pipe_close as unsafe extern "C" fn(Handle, Handle),
-            );
+            // The output pipe closes as soon as this returns. What runs then owns the reference that the
+            // stream has to the process.
+            output.on_closed(move || {
+                // SAFETY: that reference kept the process until here.
+                unsafe {
+                    let slot = &mut *p.byte_add(reovim_win_pty.conpty).cast::<Handle>();
+                    super::close::finish_after_pipe_close(slot);
+                    crate::event::proc::reovim_event_proc_decref(p);
+                }
+            });
             return;
         }
         write(p, l.conpty, ptr::null_mut::<c_void>());
-    }
-}
-unsafe extern "C" fn release_after_pipe_close(stream: Handle, p: Handle) {
-    unsafe {
-        let slot = &mut *p.byte_add(reovim_win_pty.conpty).cast::<Handle>();
-        super::close::finish_after_pipe_close(slot);
-        crate::event::proc::reovim_event_proc_on_proc_stream_close(
-            stream,
-            p,
-            proc_host::native_host(),
-        );
     }
 }
 
@@ -167,7 +152,8 @@ struct Startup {
     conpty: Handle,
     process: Handle,
     names: [*mut u8; 2],
-    connects: [Handle; 2],
+    /// How many pipes are not connected yet.
+    connecting: Rc<Cell<usize>>,
     cmd: *mut u16,
     cwd: *mut u16,
     env: Option<Vec<u16>>,
@@ -178,7 +164,7 @@ impl Default for Startup {
             conpty: ptr::null_mut(),
             process: ptr::null_mut(),
             names: [ptr::null_mut(); 2],
-            connects: [ptr::null_mut(); 2],
+            connecting: Rc::default(),
             cmd: ptr::null_mut(),
             cwd: ptr::null_mut(),
             env: None,
@@ -188,32 +174,22 @@ impl Default for Startup {
 fn connect(p: Handle, s: &mut Startup) {
     // SAFETY: `p` is a live `PtyProcess*` and `s.names` holds valid named-pipe C strings.
     unsafe {
-        let l = &reovim_win_pty;
         for (i, offset) in [proc_host::INPUT, proc_host::OUT].into_iter().enumerate() {
-            let stream = p.byte_add(offset);
-            if !read::<bool>(stream, stream_host::CLOSED) {
-                let req = xmalloc(l.connect_size);
-                s.connects[i] = req;
-                legacy::connect_pipe(
-                    req,
-                    stream.byte_add(stream_host::UV),
-                    s.names[i],
-                    legacy::win_pty_connect_complete,
-                );
+            if let Some(stream) = read::<Option<StreamId>>(p, offset) {
+                let connecting = s.connecting.clone();
+                connecting.set(connecting.get() + 1);
+                let status = stream.connect(CStr::from_ptr(s.names[i].cast()), move |status| {
+                    debug_assert_eq!(status, 0);
+                    connecting.set(connecting.get() - 1);
+                });
+                debug_assert_eq!(status, 0);
             }
         }
     }
 }
 fn drain_connects(p: Handle, s: &Startup) {
-    // SAFETY: `p` is a live `PtyProcess*` and `s.connects` holds valid `uv_connect_t*` entries.
-    unsafe {
-        while s
-            .connects
-            .iter()
-            .any(|&r| !r.is_null() && !read::<Handle>(r, reovim_win_pty.connect_handle).is_null())
-        {
-            run_once(p);
-        }
+    while s.connecting.get() != 0 {
+        run_once(p);
     }
 }
 fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
@@ -282,11 +258,9 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
         drain_connects(p, &startup);
         let status = match result {
             Ok(()) => {
-                write(
-                    p.byte_add(proc_host::OUT),
-                    stream_host::BEFORE_CLOSE_CB,
-                    reovim_pty_proc_close_console as unsafe extern "C" fn(Handle, Handle),
-                );
+                if let Some(output) = read::<Option<StreamId>>(p, proc_host::OUT) {
+                    output.before_close(move || close_console(p, output));
+                }
                 write(p, l.conpty, startup.conpty);
                 write(p, l.process, startup.process);
                 0
@@ -313,9 +287,9 @@ pub unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
             }
         };
         for p in startup
-            .connects
+            .names
+            .map(|p| p.cast())
             .into_iter()
-            .chain(startup.names.map(|p| p.cast()))
             .chain([startup.cwd.cast(), startup.cmd.cast()])
         {
             xfree(p);

@@ -8,8 +8,8 @@
     clippy::missing_safety_doc
 )]
 
-use super::reovim_input_read_cb;
-use core::{cell::UnsafeCell, ffi::c_void, ptr};
+use crate::event::stream::StreamId;
+use core::cell::Cell;
 
 pub(super) const EVENT_CURSORHOLD: i32 = 37;
 pub(super) const EVENT_CURSORHOLDI: i32 = 38;
@@ -37,68 +37,14 @@ pub(super) const KE_EVENT: u8 = 102;
 
 const UV_TTY: i32 = 14;
 
-/// Storage matching `RStream` (`sizeof(RStream) == 464`, `alignof(RStream) == 8`,
-/// `offsetof(RStream, s.closed) == 0`).
-#[repr(C, align(8))]
-pub(super) struct ReadStreamStorage {
-    closed: bool,
-    rest: [u8; 463],
-}
-
-const _: () = assert!(core::mem::size_of::<ReadStreamStorage>() == 464);
-const _: () = assert!(core::mem::align_of::<ReadStreamStorage>() == 8);
-const _: () = assert!(core::mem::offset_of!(ReadStreamStorage, closed) == 0);
-
-impl ReadStreamStorage {
-    pub(super) const fn closed_default() -> Self {
-        Self {
-            closed: true,
-            rest: [0; 463],
-        }
-    }
-}
-
-// Thread-local `RStream` storage (0 `SyncCell`s in `os_retired.rs`).
 thread_local! {
-    static OS_READ_STREAM: UnsafeCell<ReadStreamStorage> =
-        const { UnsafeCell::new(ReadStreamStorage::closed_default()) };
-}
-
-#[inline]
-pub(super) fn read_stream_ptr() -> *mut c_void {
-    OS_READ_STREAM.with(|cell| cell.get().cast())
-}
-
-#[inline]
-pub(super) fn read_stream_closed_ptr() -> *const bool {
-    OS_READ_STREAM.with(|cell| cell.get().cast_const().cast())
+    /// The input of an editor that reads its keys from a descriptor and not from a terminal.
+    pub(crate) static STDIN: Cell<Option<StreamId>> = const { Cell::new(None) };
 }
 
 pub(super) use crate::event::lifecycle::leave::getout;
 
 use crate::runtime_rs::uv::legacy;
-
-unsafe extern "C" fn input_read_cb(
-    stream: *mut c_void,
-    buf: *const u8,
-    c: usize,
-    data: *mut c_void,
-    at_eof: bool,
-) -> usize {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_input_read_cb(stream, buf, c, data, at_eof) }
-}
-
-pub(super) fn reovim_os_stream_start() {
-    // SAFETY: Single-threaded editor runtime; global stdin `RStream` was initialized by `stream_initialize`.
-    unsafe {
-        crate::event::rstream::reovim_event_rstream_rstream_start(
-            crate::input::os::os_hf::stream(),
-            Some(input_read_cb),
-            ptr::null_mut(),
-        )
-    }
-}
 
 pub(super) fn reovim_os_is_terminal(descriptor: i32) -> bool {
     legacy::guess_handle(descriptor) == UV_TTY
@@ -110,18 +56,3 @@ pub use super::{
     reovim_os_breakcheck as os_breakcheck, reovim_os_char_avail as os_char_avail,
     reovim_os_isatty as os_isatty,
 };
-
-#[cfg(test)]
-mod tests {
-    use super::{ReadStreamStorage, read_stream_closed_ptr, read_stream_ptr};
-
-    #[test]
-    fn read_stream_storage_defaults_closed_and_stable_address() {
-        let storage = ReadStreamStorage::closed_default();
-        assert!(storage.closed);
-        assert!(storage.rest.iter().all(|&b| b == 0));
-        let p = read_stream_ptr();
-        assert!(!p.is_null());
-        assert_eq!(p.cast_const(), read_stream_closed_ptr().cast());
-    }
-}

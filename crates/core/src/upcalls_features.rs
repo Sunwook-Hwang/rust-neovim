@@ -334,11 +334,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_feat_pty_proc_flush_master(ptyproc: *mut core::ffi::c_void);
     pub fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut core::ffi::c_void);
     pub fn reovim_upcall_feat_pty_proc_close_master(ptyproc: *mut core::ffi::c_void);
-    #[cfg(windows)]
-    pub fn reovim_upcall_feat_handle_win_pty_connect_complete(
-        req: *mut core::ffi::c_void,
-        status: i32,
-    );
     pub fn reovim_upcall_feat_pty_proc_init(
         out: *mut core::ffi::c_void,
         loop_: *mut core::ffi::c_void,

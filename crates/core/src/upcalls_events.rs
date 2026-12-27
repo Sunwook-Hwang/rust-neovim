@@ -177,15 +177,6 @@ unsafe extern "C-unwind" {
         timeout: i32,
         error: *mut *const u8,
     ) -> u64;
-    pub fn reovim_upcall_ev_ch_connect_raw(
-        tcp: bool,
-        address: *const u8,
-        rpc_mode: bool,
-        out: *const Reader,
-        timeout: i32,
-        error: *mut *const u8,
-        req: *mut c_void,
-    ) -> u64;
     pub fn reovim_upcall_ev_rpc_send_event(id: u64, name: *const u8, args: Array) -> bool;
     pub fn reovim_upcall_ev_rpc_send_call(
         id: u64,
@@ -231,7 +222,7 @@ pub use test_stubs::*;
 // Rust ABI is used.
 unsafe extern "Rust" {
     /// Writes `bytes` to a channel as they are. False when it is closed or refuses them.
-    pub safe fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<[u8]>) -> bool;
+    pub safe fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool;
     pub safe fn reovim_upcall_ev_ac_expand_get_augroup_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
@@ -386,7 +377,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
         reovim_upcall_ev_ch_connect(bool, *const u8, bool, Reader, i32, *mut *const u8) -> u64;
-        reovim_upcall_ev_ch_connect_raw(bool, *const u8, bool, *const Reader, i32, *mut *const u8, *mut c_void) -> u64;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
         reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
     }

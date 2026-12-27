@@ -2,7 +2,7 @@
 #[path = "ui_client_retired.rs"]
 pub(crate) mod retired;
 use crate::event::unpacker::GridEvent;
-use crate::event::{channel, rpc_channel, socket, stream_host};
+use crate::event::{channel, rpc_channel, socket};
 use crate::script::api_own::ApiOwned;
 use crate::{
     api::helpers::{array_items, dict_pairs, string_bytes},

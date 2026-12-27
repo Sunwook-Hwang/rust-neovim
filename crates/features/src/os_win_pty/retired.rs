@@ -18,14 +18,12 @@ pub use super::process::{
 //   width=2344, height=2346, conpty=2352, finish_wait=2360, proc_handle=2368, size=2376
 // - `UV_RUN_ONCE` = 1, `UV_ENOSYS` = -4054 (Windows `UV__ENOSYS` in `uv/errno.h`)
 pub static reovim_win_pty: Layout = Layout {
-    size: 2376,          // sizeof(PtyProc)
-    width: 2344,         // offsetof(PtyProc, width)
-    height: 2346,        // offsetof(PtyProc, height)
-    conpty: 2352,        // offsetof(PtyProc, conpty)
-    finish_wait: 2360,   // offsetof(PtyProc, finish_wait)
-    process: 2368,       // offsetof(PtyProc, proc_handle)
-    connect_size: 128,   // sizeof(uv_connect_t)
-    connect_handle: 120, // offsetof(uv_connect_t, handle)
-    uv_once: 1,          // UV_RUN_ONCE
-    unavailable: -4054,  // UV_ENOSYS
+    size: 2376,         // sizeof(PtyProc)
+    width: 2344,        // offsetof(PtyProc, width)
+    height: 2346,       // offsetof(PtyProc, height)
+    conpty: 2352,       // offsetof(PtyProc, conpty)
+    finish_wait: 2360,  // offsetof(PtyProc, finish_wait)
+    process: 2368,      // offsetof(PtyProc, proc_handle)
+    uv_once: 1,         // UV_RUN_ONCE
+    unavailable: -4054, // UV_ENOSYS
 };

@@ -140,10 +140,9 @@ check_upcall_ev!(reovim_upcall_ev_ch_from_stdio_native, (bool, Reader, *mut *con
 check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> ApiDict);
 check_upcall_ev!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Array);
 check_upcall_ev!(reovim_upcall_ev_ch_connect, (bool, *const u8, bool, Reader, i32, *mut *const u8) -> u64);
-check_upcall_ev!(reovim_upcall_ev_ch_connect_raw, (bool, *const u8, bool, *const Reader, i32, *mut *const u8, *mut c_void) -> u64);
 check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject);
-const _: fn(u64, std::rc::Rc<[u8]>) -> bool =
+const _: fn(u64, std::rc::Rc<Vec<u8>>) -> bool =
     reovim_state::upcalls_events::reovim_upcall_ev_rpc_write_raw;
 const _: fn(u64, reovim_state::script::api_own::ApiOwned<ApiDict>) =
     reovim_state::upcalls_events::reovim_upcall_ev_rpc_set_client_info;

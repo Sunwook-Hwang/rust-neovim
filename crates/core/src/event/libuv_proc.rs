@@ -116,8 +116,6 @@ fn init_proc_live(lp: LiveProc<'_>, loop_: *mut c_void, data: *mut c_void, kind:
     raw.data.set(data);
     raw.loop_.set(loop_);
     raw.status.set(-1);
-    lp.out_stream().as_live_stream().raw().fd.set(1);
-    lp.err_stream().as_live_stream().raw().fd.set(2);
 }
 
 pub unsafe fn init_proc_object(

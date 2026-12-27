@@ -3,7 +3,8 @@ use super::{
     libuv_proc_host,
     loop_state::{self, MainLoop, main_loop},
     multiqueue::{Queue, put_or_run},
-    proc_host, rstream, rstream_host, stream,
+    proc_host,
+    stream::{self, StreamId},
 };
 use crate::os_shell::reovim_shell_free_argv;
 use crate::runtime_rs::uv::legacy;
@@ -60,9 +61,12 @@ pub(crate) struct NativeProc {
     pub(crate) argv: Cell<*mut c_void>,
     _exepath: Cell<*mut c_void>,
     _env: Cell<*mut c_void>,
-    pub(crate) input: stream::NativeStream,
-    pub(crate) out: rstream::NativeRStream,
-    pub(crate) err: rstream::NativeRStream,
+    pub(crate) input: Cell<Option<StreamId>>,
+    _input_rest: [u64; 49],
+    pub(crate) out: Cell<Option<StreamId>>,
+    _out_rest: [u64; 57],
+    pub(crate) err: Cell<Option<StreamId>>,
+    _err_rest: [u64; 57],
     pub(crate) cb: Cell<Option<Exit>>,
     _pad2: [MaybeUninit<u8>; 8],
     pub(crate) internal_exit_cb: Cell<Option<Internal>>,
@@ -155,21 +159,6 @@ impl<'a> LiveProc<'a> {
         r.set(next);
         next
     }
-
-    #[inline(always)]
-    pub(crate) fn input_stream(self) -> stream::LiveStream<'a> {
-        stream::LiveStream::from_ref(&self.raw().input)
-    }
-
-    #[inline(always)]
-    pub(crate) fn out_stream(self) -> rstream::LiveRStream<'a> {
-        rstream::LiveRStream::from_ref(&self.raw().out)
-    }
-
-    #[inline(always)]
-    pub(crate) fn err_stream(self) -> rstream::LiveRStream<'a> {
-        rstream::LiveRStream::from_ref(&self.raw().err)
-    }
 }
 
 fn advance_wait_remaining(remaining: i64, before_ns: u64, now_ns: u64) -> Option<i64> {
@@ -247,12 +236,9 @@ fn until(loop_: MainLoop, queue: Option<Queue>, ms: i64, mut done: impl FnMut() 
     }
 }
 fn close_streams_live(lp: LiveProc<'_>) {
-    for st in [
-        lp.input_stream(),
-        lp.out_stream().as_live_stream(),
-        lp.err_stream().as_live_stream(),
-    ] {
-        stream::may_close_live(st);
+    let raw = lp.raw();
+    for stream in [&raw.input, &raw.out, &raw.err] {
+        stream::may_close(stream.get());
     }
 }
 fn free_live(lp: LiveProc<'_>) {
@@ -376,37 +362,42 @@ pub(crate) fn handle_process_kill_timer() {
         }
     });
 }
+/// Closes the streams of a process that did not start.
+fn discard_streams(raw: &NativeProc) {
+    for stream in [&raw.input, &raw.out, &raw.err] {
+        if let Some(stream) = stream.take() {
+            stream.discard();
+        }
+    }
+}
 fn spawn_live(lp: LiveProc<'static>, input: bool, out: bool, err: bool) -> i32 {
     let raw = lp.raw();
     assert!(!(err && raw.fwd_err.get()));
-    let Some(ev_loop) = main_loop() else {
+    if main_loop().is_none() {
         return -1;
-    };
+    }
     let kind = lp.kind().expect("unknown proc kind");
-    let streams = [
-        (lp.input_stream(), input),
-        (lp.out_stream().as_live_stream(), out),
-        (lp.err_stream().as_live_stream(), err),
-    ];
+    // A stream that the process does not have is none, and none counts as closed.
+    let mut pipes = 0;
+    for (slot, enabled) in [(&raw.input, input), (&raw.out, out), (&raw.err, err)] {
+        let pipe = enabled.then(StreamId::pipe).transpose();
+        pipes = pipes.min(pipe.as_ref().map_or_else(|error| error.0, |_| 0));
+        slot.set(pipe.unwrap_or(None));
+    }
+    if pipes != 0 {
+        discard_streams(raw);
+        free_live(lp);
+        raw.status.set(-1);
+        return pipes;
+    }
     // SAFETY: `lp` is a live initialized `Proc` on the event loop thread.
     let status = unsafe {
-        for (st, enabled) in streams {
-            if enabled {
-                legacy::init_pipe(legacy::raw_loop(ev_loop.as_ptr()), st.uv_ptr(), 0);
-            } else {
-                st.raw().closed.set(true);
-            }
-        }
         let status = match kind {
             ProcKind::Uv => super::libuv_proc::spawn(lp.as_ptr()),
             ProcKind::Pty => super::libuv_proc::retired::pty_proc_spawn(lp.as_ptr()),
         };
         if status != 0 {
-            for (st, enabled) in streams {
-                if enabled {
-                    legacy::close_handle(st.uv_ptr(), None);
-                }
-            }
+            discard_streams(raw);
             if kind == ProcKind::Uv {
                 legacy::close_handle(legacy::process_slot(lp.as_ptr()), None);
             } else {
@@ -420,12 +411,11 @@ fn spawn_live(lp: LiveProc<'static>, input: bool, out: bool, err: bool) -> i32 {
         raw.status.set(-1);
         return status;
     }
-    for (st, enabled) in streams {
-        if enabled {
-            stream::init_live(ptr::null_mut(), st, -1, st.uv_ptr());
-            let st_raw = st.raw();
-            st_raw.internal_data.set(lp.as_ptr());
-            st_raw.internal_close_cb.set(Some(stream_close_native));
+    for stream in [&raw.input, &raw.out, &raw.err] {
+        if let Some(stream) = stream.get() {
+            let process = lp.as_ptr();
+            // SAFETY: the reference that is counted here keeps the process until the stream gives it back.
+            stream.on_closed(move || unsafe { reovim_event_proc_decref(process) });
             lp.inc_ref();
         }
     }
@@ -499,45 +489,35 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: Option<Queue>) -> i32 {
     }
     raw.status.get()
 }
-fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
-    let st = rs.as_live_stream();
-    let st_raw = st.raw();
-    let rs_raw = rs.raw();
-    if st_raw.closed.get() {
+/// Reads what a process that ended has left in `stream`.
+fn flush_live(lp: LiveProc<'_>, stream: Option<StreamId>) {
+    let Some(stream) = stream.and_then(StreamId::get) else {
+        return;
+    };
+    if stream.closed.get() {
         return;
     }
     let is_pty = lp.kind() == Some(ProcKind::Pty);
     let mut maximum = usize::MAX;
-    // SAFETY: `lp` is a live `Proc` and `rs` is its open stdout/stderr `RStream`.
-    unsafe {
-        if proc_host::WINDOWS
-            || !is_pty
-            || proc_host::proc_hf::tearing_down().load(Ordering::Relaxed)
-        {
-            let mut size = 0i32;
-            if legacy::receive_buffer_size(st.uv_ptr(), &mut size) != 0 {
-                size = rstream_host::BLOCK_SIZE as i32;
-            }
-            maximum = rs_raw.num_bytes.get().wrapping_add(size as usize);
+    if proc_host::WINDOWS || !is_pty || proc_host::proc_hf::tearing_down().load(Ordering::Relaxed) {
+        let size = stream
+            .handle
+            .receive_buffer_size()
+            .map_or(legacy::BLOCK_SIZE, |size| size as usize);
+        maximum = stream.read_count().wrapping_add(size);
+    }
+    while !stream.closed.get() && stream.read_count() < maximum {
+        let before = stream.read_count();
+        if is_pty && !stream.did_eof() {
+            // SAFETY: `lp` is a live PTY process on the event loop thread.
+            unsafe { super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr()) };
         }
-        while !st_raw.closed.get() && rs_raw.num_bytes.get() < maximum {
-            let before = rs_raw.num_bytes.get();
-            if is_pty && !rs_raw.did_eof.get() {
-                super::libuv_proc::retired::pty_proc_flush_master(lp.as_ptr());
-            }
-            if let Some(ev_loop) = main_loop() {
-                loop_state::poll_live(ev_loop, 0);
-            }
-            let events = st_raw.events.get();
-            loop_state::run_waiting(events);
-            if before == rs_raw.num_bytes.get() {
-                if let Some(cb) = rs_raw.read_cb.get()
-                    && !rs_raw.did_eof.get()
-                {
-                    cb(rs.as_ptr(), rs.unread_ptr(), 0, st_raw.cb_data.get(), true);
-                }
-                break;
-            }
+        if let Some(ev_loop) = main_loop() {
+            loop_state::poll_live(ev_loop, 0);
+        }
+        if before == stream.read_count() {
+            stream.tell_end();
+            break;
         }
     }
 }
@@ -551,8 +531,8 @@ unsafe fn close_handles(process: *mut c_void) {
         return;
     };
     proc_host::proc_hf::exit_delay().fetch_add(1, Ordering::Relaxed);
-    flush_live(lp, lp.out_stream());
-    flush_live(lp, lp.err_stream());
+    flush_live(lp, lp.raw().out.get());
+    flush_live(lp, lp.raw().err.get());
     close_streams_live(lp);
     close_live(lp);
     proc_host::proc_hf::exit_delay().fetch_sub(1, Ordering::Relaxed);
@@ -603,12 +583,6 @@ unsafe extern "C" fn on_exit_native(p: *mut c_void) {
         };
         let process = lp.as_ptr();
         put_or_run(target_queue, move || close_handles(process));
-    }
-}
-unsafe extern "C" fn stream_close_native(_s: *mut c_void, data: *mut c_void) {
-    // SAFETY: Invoked when a process stdio stream finishes closing with `data = Proc*`.
-    unsafe {
-        reovim_event_proc_decref(data);
     }
 }
 macro_rules! export {

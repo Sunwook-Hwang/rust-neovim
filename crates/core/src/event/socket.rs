@@ -2,15 +2,21 @@
 use super::{
     loop_state,
     multiqueue::{Queue, put_or_run},
-    socket_host, stream,
+    socket_host,
+    stream::{self, StreamId},
 };
-use crate::runtime_rs::uv::{error::UvError, fs, legacy};
+use crate::runtime_rs::uv::{
+    error::UvError,
+    fs,
+    legacy::{self, StreamHandle},
+};
 use core::{
     cell::{Cell, UnsafeCell},
     ffi::{CStr, c_void},
     mem::{MaybeUninit, offset_of},
     ptr,
 };
+use std::rc::Rc;
 type Connection = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 type Close = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
@@ -318,15 +324,7 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
                 socket_host::NO_TRUNCATE as u32,
             );
             if result == socket_host::ACCESS || result == socket_host::IN_USE {
-                let loop_ = legacy::handle_loop_owner(handle);
-                let mut stream_scratch =
-                    [0u64; socket_host::READ_SIZE / core::mem::size_of::<u64>()];
-                let mut req_scratch = [0u64; 12];
-                let is_alive = stream::LiveStream::from_raw(stream_scratch.as_mut_ptr().cast())
-                    .is_some_and(|st| {
-                        alive_live(loop_, addr_cstr, st, req_scratch.as_mut_ptr().cast())
-                    });
-                if !is_alive {
+                if !is_alive(addr_cstr) {
                     if remove_stale_pipe_socket(addr_cstr) {
                         let uv_loop = legacy::handle_loop(uv);
                         let closed = Cell::new(false);
@@ -368,29 +366,16 @@ fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
     }
     result
 }
-fn accept_live(sw: LiveSocketWatcher<'_>, st: stream::LiveStream<'_>) -> i32 {
+fn accept_live(sw: LiveSocketWatcher<'_>) -> Result<StreamId, i32> {
     let parent = sw.raw().stream.get();
-    let client = st.uv_ptr();
-    // SAFETY: `sw` is a listening `SocketWatcher` and `st` is live writable `Stream` storage.
-    let status = unsafe {
-        let loop_ = legacy::handle_loop(sw.uv_ptr());
-        if legacy::handle_kind(parent) == socket_host::TCP_TYPE {
-            legacy::init_tcp(loop_, client);
-            legacy::set_tcp_nodelay(client, 1);
-        } else {
-            legacy::init_pipe(loop_, client, 0);
-        }
-        let status = legacy::accept_stream(parent, client);
-        if status != 0 {
-            legacy::close_handle(client, None);
-        }
-        status
+    // SAFETY: `sw` is a listening `SocketWatcher`, and `parent` is its pipe or socket.
+    let client = unsafe {
+        let tcp = legacy::handle_kind(parent) == socket_host::TCP_TYPE;
+        StreamHandle::accept(parent, tcp)
     };
-    if status != 0 {
-        return status;
-    }
-    stream::init_live(ptr::null_mut(), st, -1, client);
-    0
+    client
+        .map(|client| stream::add(client, None))
+        .map_err(|error| error.0)
 }
 fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
     let raw = sw.raw();
@@ -435,139 +420,76 @@ pub(crate) unsafe fn handle_socket_closed(handle: *mut c_void) {
         }
     }
 }
-pub(crate) unsafe fn handle_socket_connect_complete(req: *mut c_void, status: i32) {
-    // SAFETY: Invoked by libuv once a connect request completes with `req->data` pointing to `Cell<i32>`.
-    unsafe {
-        let ret = legacy::request_data(req).cast::<Cell<i32>>();
-        (*ret).set(status);
-        if status != 0 {
-            let handle = legacy::connect_stream(req);
-            if let Some(st) = stream::LiveStream::from_raw(legacy::handle_data(handle)) {
-                stream::may_close_live(st);
-            }
-        }
-    }
-}
-unsafe extern "C" fn closed_native(_s: *mut c_void, data: *mut c_void) {
-    if !data.is_null() {
-        // SAFETY: `data` points to the stack-local `Cell<bool>` drained before returning.
-        unsafe { &*data.cast::<Cell<bool>>() }.set(true);
-    }
-}
 pub(crate) unsafe fn handle_socket_retry_closed(handle: *mut c_void) {
     // SAFETY: Invoked by libuv when a retry pipe handle finishes closing.
     unsafe {
         (*legacy::handle_data(handle).cast::<Cell<bool>>()).set(true);
     }
 }
-fn connect_live(
-    loop_: *mut c_void,
-    st: stream::LiveStream<'_>,
-    tcp: bool,
-    address: &CStr,
-    timeout: i32,
-    req: *mut c_void,
-) -> Result<(), &'static CStr> {
-    let status = Cell::new(1i32);
-    let mut info = ptr::null_mut();
-    let mut error: Option<&'static CStr> = None;
-    let host_port = if tcp {
-        match split_host_port(address) {
-            Some(pair) => Some(pair),
-            None => {
-                error = Some(c"tcp address must be host:port");
-                None
-            }
-        }
-    } else {
-        None
+/// Connects to a server, and waits until that is done: for `timeout` milliseconds at each address of a host.
+pub fn connect(tcp: bool, address: &CStr, timeout: i32) -> Result<StreamId, &'static CStr> {
+    const REFUSED: &CStr = c"connection refused";
+    if !tcp {
+        return StreamHandle::pipe()
+            .ok()
+            .and_then(|pipe| connected(pipe, timeout, |done| pipe.connect_pipe(address, done)))
+            .ok_or(REFUSED);
+    }
+    let Some((host_port, index)) = split_host_port(address) else {
+        return Err(c"tcp address must be host:port");
     };
-    let mut success = false;
-    // SAFETY: Caller passes valid `Loop`, live `Stream`, NUL-terminated `address`, and `req`.
-    unsafe {
-        legacy::set_request_data(req, status.as_ptr().cast());
-        if let Some((ref buf, index)) = host_port {
-            match legacy::resolve_socket(
-                legacy::raw_loop(loop_),
-                buf.as_ptr(),
-                buf[index + 1..].as_ptr(),
-                true,
-            ) {
-                Ok(resolved) => info = resolved,
-                Err(_) => error = Some(c"failed to lookup host or port"),
-            }
-        }
-        if !tcp || !info.is_null() {
-            let mut addrs = legacy::iter_addresses(info);
-            loop {
-                let uv = st.uv_ptr();
-                if tcp {
-                    let Some(addr) = addrs.next() else {
-                        error = Some(c"connection refused");
-                        break;
-                    };
-                    legacy::init_tcp(legacy::raw_loop(loop_), uv);
-                    legacy::set_tcp_nodelay(uv, 1);
-                    legacy::connect_tcp(req, uv, addr, legacy::socket_connect_complete);
-                } else {
-                    legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
-                    legacy::connect_pipe(
-                        req,
-                        uv,
-                        address.as_ptr().cast(),
-                        legacy::socket_connect_complete,
-                    );
-                }
-                stream::init_live(ptr::null_mut(), st, -1, uv);
-                let is_closed = Cell::new(false);
-                let st_raw = st.raw();
-                st_raw.internal_close_cb.set(Some(closed_native));
-                st_raw
-                    .internal_data
-                    .set(is_closed.as_ptr().cast::<c_void>());
-                status.set(1);
-                until(timeout as i64, || status.get() != 1);
-                if status.get() == 0 {
-                    success = true;
-                    break;
-                }
-                stream::may_close_live(st);
-                until(-1, || is_closed.get());
-                if tcp {
-                    continue;
-                }
-                error = Some(c"connection refused");
-                break;
-            }
-        }
-        legacy::free_addresses(info);
-    }
-    let st_raw = st.raw();
-    st_raw.internal_close_cb.set(None);
-    st_raw.internal_data.set(ptr::null_mut());
-    if success {
-        Ok(())
-    } else {
-        Err(error.unwrap_or(c"connection refused"))
-    }
+    let (host, port) = host_port.split_at(index + 1);
+    let name = |bytes| CStr::from_bytes_until_nul(bytes).unwrap_or(c"");
+    legacy::resolve_stream_addresses(name(host), name(port))
+        .map_err(|_| c"failed to lookup host or port")?
+        .into_iter()
+        .find_map(|address| {
+            let socket = StreamHandle::tcp().ok()?;
+            connected(socket, timeout, |done| socket.connect_tcp(address, done))
+        })
+        .ok_or(REFUSED)
 }
-fn alive_live(
-    loop_: *mut c_void,
-    addr: &CStr,
-    st: stream::LiveStream<'_>,
-    req: *mut c_void,
-) -> bool {
-    if connect_live(loop_, st, false, addr, 500, req).is_err() {
-        return false;
+/// The stream over `handle` once `connect` succeeded. Otherwise the handle is closed, and None.
+fn connected(
+    handle: StreamHandle,
+    timeout: i32,
+    connect: impl FnOnce(Box<dyn FnOnce(i32)>) -> i32,
+) -> Option<StreamId> {
+    let stream = stream::add(handle, None);
+    let status = Rc::new(Cell::new(1i32));
+    let closed = closed_flag(stream);
+    let answer = status.clone();
+    // Nothing was started when this fails, so the wait for the answer ends with the timeout.
+    connect(Box::new(move |status| {
+        answer.set(status);
+        if status != 0 {
+            stream::may_close(Some(stream));
+        }
+    }));
+    until(timeout as i64, || status.get() != 1);
+    if status.get() == 0 {
+        stream.forget_on_closed();
+        return Some(stream);
     }
-    let is_closed = Cell::new(false);
-    let st_raw = st.raw();
-    st_raw.internal_close_cb.set(Some(closed_native));
-    st_raw
-        .internal_data
-        .set(is_closed.as_ptr().cast::<c_void>());
-    stream::may_close_live(st);
-    until(-1, || is_closed.get());
+    stream::may_close(Some(stream));
+    until(-1, || closed.get());
+    None
+}
+/// Is set when `stream` is closed.
+fn closed_flag(stream: StreamId) -> Rc<Cell<bool>> {
+    let closed = Rc::new(Cell::new(false));
+    let told = closed.clone();
+    stream.on_closed(move || told.set(true));
+    closed
+}
+/// Whether a server answers at the pipe `address`.
+fn is_alive(address: &CStr) -> bool {
+    let Ok(stream) = connect(false, address, 500) else {
+        return false;
+    };
+    let closed = closed_flag(stream);
+    stream::may_close(Some(stream));
+    until(-1, || closed.get());
     true
 }
 
@@ -648,61 +570,18 @@ pub use entry_socket_watcher_init as reovim_event_socket_socket_watcher_init;
 
 export!(op_ret "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start_live, (backlog: i32, cb: Connection) -> i32, socket_host::INVALID);
 
+/// The next client of the watcher as a stream, or the error of libuv.
+///
 /// # Safety
-/// Retains Neovim's C `socket_watcher_accept` entry point contract.
-#[unsafe(export_name = "socket_watcher_accept")]
-pub unsafe extern "C" fn entry_socket_watcher_accept(w: *mut c_void, s: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a live initialized `SocketWatcher` and writable `Stream` storage.
-    let (Some(sw), Some(st)) = (unsafe {
-        (
-            LiveSocketWatcher::from_raw(w),
-            stream::LiveStream::from_raw(s),
-        )
-    }) else {
-        return socket_host::INVALID;
-    };
-    accept_live(sw, st)
+/// `w` is null or a listening `SocketWatcher`.
+pub unsafe fn accept(w: *mut c_void) -> Result<StreamId, i32> {
+    // SAFETY: as above.
+    unsafe { LiveSocketWatcher::from_raw(w) }.map_or(Err(socket_host::INVALID), accept_live)
 }
-pub use entry_socket_watcher_accept as reovim_event_socket_socket_watcher_accept;
 
 export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close_live, (cb: Option<Close>));
 
 export!(shim reovim_event_socket_connection_cb, handle_socket_connection, (handle: *mut c_void, status: i32) -> ());
-
-/// # Safety
-/// Caller passes valid `Loop`, `Stream`, NUL-terminated `address`, `error`, and `req`.
-pub unsafe fn reovim_event_socket_connect(
-    loop_: *mut c_void,
-    s: *mut c_void,
-    tcp: bool,
-    address: *const u8,
-    timeout: i32,
-    error: *mut *const u8,
-    req: *mut c_void,
-) -> bool {
-    if address.is_null() {
-        return false;
-    }
-    // SAFETY: Caller passes valid `Stream`, NUL-terminated `address`, and optional writable `error`.
-    let (Some(st), address, error_slot) = (unsafe {
-        (
-            stream::LiveStream::from_raw(s),
-            CStr::from_ptr(address.cast()),
-            error.as_mut(),
-        )
-    }) else {
-        return false;
-    };
-    match connect_live(loop_, st, tcp, address, timeout, req) {
-        Ok(()) => true,
-        Err(msg) => {
-            if let Some(slot) = error_slot {
-                *slot = msg.as_ptr().cast();
-            }
-            false
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

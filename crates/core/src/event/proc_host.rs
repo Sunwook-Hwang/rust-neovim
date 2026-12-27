@@ -1,5 +1,4 @@
 //! Process layout and external backend services.
-use super::rstream_host;
 pub const KIND: usize = 0;
 pub(crate) const REFCOUNT: usize = 32;
 pub const CB: usize = 1408;
@@ -27,12 +26,7 @@ pub const STOPPED_TIME: usize = 40;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub type Host = u8;
 pub mod proc_hf {
-    use super::rstream_host;
     use core::ffi::c_void;
-    #[inline(always)]
-    pub fn read() -> *const rstream_host::Host {
-        &0u8 as *const u8
-    }
     #[inline(always)]
     pub fn tearing_down() -> &'static core::sync::atomic::AtomicBool {
         &crate::event::libuv_proc::retired::REOVIM_PROC_IS_TEARING_DOWN

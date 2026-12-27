@@ -14,7 +14,8 @@ use crate::{
     event::{
         libuv_proc_host,
         loop_state::{read, write},
-        proc_host, stream_host,
+        proc_host,
+        stream::StreamId,
     },
     filesystem::descriptors::os_set_cloexec,
 };
@@ -254,12 +255,6 @@ impl<'a> LivePtyProc<'a> {
     }
 
     #[inline(always)]
-    fn open_stream_uv_ptr(self, stream_offset: usize) -> Option<*mut c_void> {
-        let closed = self.read_field::<bool>(stream_offset + stream_host::CLOSED);
-        (!closed).then(|| self.field_ptr(stream_offset + stream_host::UV))
-    }
-
-    #[inline(always)]
     fn state_cb(self) -> unsafe extern "C" fn(*mut c_void, bool, *mut c_void) {
         self.read_field(reovim_unix_pty_spawn.state_cb)
     }
@@ -361,8 +356,8 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
     }
 }
 
-fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
-    // SAFETY: `fd` is a valid open descriptor and `pipe` points to an initialized `uv_pipe_t`.
+fn duplicate_descriptor_to_pipe(fd: i32, pipe: StreamId) -> Result<(), i32> {
+    // SAFETY: `fd` is a valid open descriptor which this function closes unless the pipe takes it.
     unsafe {
         let copy = dup(fd);
         if copy < 0 {
@@ -382,7 +377,7 @@ fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
             );
             -err
         } else {
-            let code = legacy::open_pipe(pipe, copy);
+            let code = pipe.open(copy);
             if code == 0 {
                 return Ok(());
             }
@@ -430,8 +425,8 @@ fn attach_master(proc: LivePtyProc<'_>, fd: i32) -> Result<(), i32> {
         }
     }
     for offset in [proc_host::INPUT, proc_host::OUT] {
-        if let Some(uv_ptr) = proc.open_stream_uv_ptr(offset) {
-            duplicate_descriptor_to_pipe(fd, uv_ptr)?;
+        if let Some(stream) = proc.read_field::<Option<StreamId>>(offset) {
+            duplicate_descriptor_to_pipe(fd, stream)?;
         }
     }
     Ok(())

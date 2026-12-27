@@ -65,11 +65,6 @@ thread_local! {
 pub(crate) struct MainLoop(PhantomData<*mut ()>);
 
 impl MainLoop {
-    /// The address that the handles get which are not in the registry yet.
-    pub(crate) fn as_ptr(self) -> *mut c_void {
-        crate::runtime_rs::uv::raw_main_loop()
-    }
-
     pub(crate) fn events(self) -> Option<Queue> {
         LOOP.with(|state| state.events.get())
     }

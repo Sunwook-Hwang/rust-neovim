@@ -1,12 +1,13 @@
 //! Layout adapter for the embedded process, options and stdio in an editor LibuvProc.
 
-use super::{open_pipe, pipe_owned, raw_loop, set_handle_data, spawn_process};
+use super::{pipe_owned, raw_loop, set_handle_data, spawn_process};
 use crate::{
     environment::reovim_os_free_fullenv,
     event::{
         libuv_proc_host,
         loop_state::{read, write},
-        proc_host, stream_host,
+        proc_host,
+        stream::StreamId,
     },
 };
 use core::{ffi::c_void, ptr};
@@ -47,7 +48,7 @@ pub fn process_slot(process: *mut c_void) -> *mut c_void {
 pub unsafe fn stdio(
     p: *mut c_void,
     index: i32,
-    parent: *mut c_void,
+    parent: StreamId,
     readable: bool,
     overlapped: bool,
     create: bool,
@@ -62,7 +63,7 @@ pub unsafe fn stdio(
                 flags |= OVERLAPPED_PIPE | READABLE;
             }
             write(slot, STDIO_FLAGS, flags);
-            write(slot, STDIO_DATA, parent);
+            write(slot, STDIO_DATA, parent.as_raw());
             return;
         }
         let child_flags = if proc_host::WINDOWS && readable && overlapped {
@@ -88,7 +89,7 @@ pub unsafe fn stdio(
         write(slot, STDIO_FLAGS, INHERIT_FD);
         write(slot, STDIO_DATA, child);
         *to_close.add(index as usize) = child;
-        open_pipe(parent, parent_fd);
+        parent.open(parent_fd);
     }
 }
 pub unsafe fn spawn(p: *mut c_void, on_exit: unsafe extern "C" fn(*mut c_void, i64, i32)) -> i32 {
@@ -152,12 +153,11 @@ pub unsafe fn spawn(p: *mut c_void, on_exit: unsafe extern "C" fn(*mut c_void, i
             (1, crate::event::proc_host::OUT, false, true),
             (2, crate::event::proc_host::ERR, false, noinherit),
         ] {
-            let s = p.byte_add(offset);
-            if !read::<bool>(s, stream_host::CLOSED) {
+            if let Some(parent) = read::<Option<StreamId>>(p, offset) {
                 stdio(
                     p,
                     index,
-                    s.byte_add(stream_host::UV),
+                    parent,
                     readable,
                     overlapped,
                     create,

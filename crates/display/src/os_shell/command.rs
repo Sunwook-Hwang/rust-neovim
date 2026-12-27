@@ -129,7 +129,7 @@ fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
             extra.map_or(ptr::null(), |s| s.as_ptr().cast()),
         )
     };
-    let (code, mut output) = run_system(argv, &input, output_mode, emsg_silent != 0);
+    let (code, mut output) = run_system(argv, input, output_mode, emsg_silent != 0);
     if !output.is_empty() {
         reovim_write_output(&mut output, true);
     }

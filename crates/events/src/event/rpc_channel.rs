@@ -3,7 +3,7 @@
 use super::{
     channel,
     loop_state::{self, read},
-    multiqueue, packer, proc, rstream, unpacker, wstream,
+    multiqueue, packer, proc, unpacker,
 };
 use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
@@ -382,7 +382,7 @@ pub(crate) fn start(ch: Channel) {
     unsafe {
         unpacker::reovim_unpacker_init(unpacker);
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let (kind, out) = live.with_mut(|ch_ref| {
+        let out = live.with_mut(|ch_ref| {
             ch_ref.is_rpc = true;
             ch_ref.rpc = State {
                 closed: Cell::new(false),
@@ -394,14 +394,16 @@ pub(crate) fn start(ch: Channel) {
                 client: Cell::new(ch_ref.rpc.client.get()),
             };
             let out = if ch_ref.kind != StreamKind::Internal as i32 {
-                ch_ref.outstream_ptr()
+                ch_ref.outstream()
             } else {
-                ptr::null_mut()
+                None
             };
-            (ch_ref.kind, out)
+            out
         });
-        if kind != StreamKind::Internal as i32 {
-            rstream::reovim_event_rstream_rstream_start(out, Some(receive), ch);
+        if let Some(out) = out {
+            out.start(Some(Rc::new(move |bytes: &[u8], eof| {
+                receive(ch, bytes, eof)
+            })));
         }
     }
 }
@@ -479,21 +481,18 @@ pub(crate) fn send_call(
         if errored { EMPTY } else { result }
     }
 }
-unsafe extern "C" fn receive(
-    _stream: *mut c_void,
-    buf: *const u8,
-    count: usize,
-    ch: Channel,
-    eof: bool,
-) -> usize {
-    // SAFETY: Rstream callback receives a live RPC `Channel` and `count` readable bytes at `buf`.
+/// # Safety
+/// `ch` is a live RPC channel, whose stream calls this.
+unsafe fn receive(ch: Channel, bytes: &[u8], eof: bool) -> usize {
+    let count = bytes.len();
+    // SAFETY: as above, and the unpacker of the channel reads `bytes` until `parse` ends.
     let (live, consumed) = unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         channel::incref(ch);
         let mut consumed = 0;
         if count > 0 {
             let p = live.with(|c| c.rpc.unpacker.get());
-            (*p).data = buf;
+            (*p).data = bytes.as_ptr();
             (*p).size = count;
             parse(live);
             if (*p).state >= 0 {
@@ -649,10 +648,12 @@ unsafe fn request_event(mut e: Request) {
         clear_error(&mut err);
     }
 }
-pub(crate) fn write_raw(channel_id: u64, bytes: Rc<[u8]>) -> bool {
+pub(crate) fn write_raw(channel_id: u64, bytes: Rc<Vec<u8>>) -> bool {
     channel_write(find(channel_id), bytes)
 }
-fn channel_write(ch: Channel, bytes: Rc<[u8]>) -> bool {
+/// `UV_UNKNOWN`, for a write to a stream that is gone.
+const UV_UNKNOWN: i32 = -4094;
+fn channel_write(ch: Channel, bytes: Rc<Vec<u8>>) -> bool {
     // SAFETY: `ch` is null or a live RPC `Channel`.
     unsafe {
         let Some(live) = LiveChannel::from_raw(ch) else {
@@ -660,9 +661,9 @@ fn channel_write(ch: Channel, bytes: Rc<[u8]>) -> bool {
         };
         let (closed, kind, events, instream, ch_id) = live.with_mut(|ch_ref| {
             let instream = if ch_ref.kind == StreamKind::Internal as i32 {
-                ptr::null_mut()
+                None
             } else {
-                ch_ref.instream_ptr()
+                ch_ref.instream()
             };
             (
                 ch_ref.rpc.closed.get(),
@@ -680,7 +681,7 @@ fn channel_write(ch: Channel, bytes: Rc<[u8]>) -> bool {
             multiqueue::put_or_run(events, move || internal_read(ch, bytes));
             0
         } else {
-            wstream::reovim_event_wstream_wstream_write_try(instream, bytes)
+            instream.map_or(UV_UNKNOWN, |stream| stream.write_now(bytes))
         };
         if err != 0 {
             let mut msg = Message::new();
@@ -694,7 +695,7 @@ fn channel_write(ch: Channel, bytes: Rc<[u8]>) -> bool {
 }
 /// # Safety
 /// `ch` is a live channel, and one of its references goes to this event.
-unsafe fn internal_read(ch: Channel, bytes: Rc<[u8]>) {
+unsafe fn internal_read(ch: Channel, bytes: Rc<Vec<u8>>) {
     // SAFETY: As above.
     unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
@@ -843,7 +844,7 @@ fn buffer_finish(buffer: &mut packer::Buffer) {
     unsafe {
         let len = buffer.cursor.addr().saturating_sub(buffer.start.addr());
         if len > 0 {
-            let bytes: Rc<[u8]> = core::slice::from_raw_parts(buffer.start, len).into();
+            let bytes = Rc::new(core::slice::from_raw_parts(buffer.start, len).to_vec());
             reovim_xfree(buffer.start.cast());
             let chans =
                 core::slice::from_raw_parts(buffer.data.cast::<Channel>(), buffer.integer as usize);

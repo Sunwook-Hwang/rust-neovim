@@ -8,7 +8,6 @@ pub const DATA: usize = 544;
 pub(super) const CALLBACK: usize = 552;
 pub(super) const CLOSE_CALLBACK: usize = 560;
 pub const EVENTS: usize = 568;
-pub(super) const READ_SIZE: usize = 464;
 pub(super) const TCP_TYPE: i32 = 12;
 pub(super) const INVALID: i32 = -22;
 pub(super) const ACCESS: i32 = -13;

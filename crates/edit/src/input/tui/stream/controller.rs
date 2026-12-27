@@ -1,10 +1,14 @@
 //! Own the terminal read stream, libtermkey decoder, and its escape timeout.
 use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
 use super::*;
-use crate::event::{loop_state, rstream as rs, rstream_host, runtime};
+use crate::event::{
+    loop_state, runtime,
+    stream::{self, StreamId},
+};
 use crate::runtime_rs::uv::timer::{timer_close, timer_new, timer_start, timer_stop};
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
+use std::rc::Rc;
 
 use super::super::termkey::{
     CANON_DELBS, FLAG_KEEPC0, FLAG_NOSTART, FLAG_UTF8, TermKey, terminfo::KeyStrings,
@@ -23,7 +27,6 @@ pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
         write(input, h.in_fd, stdin_fd);
         write(input, h.timeout, timeout);
         write(input, h.timeoutlen, timeoutlen);
-        rs::reovim_event_rstream_rstream_init_fd(loop_, input.byte_add(h.stream), stdin_fd);
         let mut tk = Box::new(TermKey::new_abstract(
             FLAG_UTF8 | FLAG_NOSTART | FLAG_KEEPC0,
         ));
@@ -33,6 +36,7 @@ pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
         tk.set_canonflags(canon | CANON_DELBS);
         write(input, h.tk, Box::into_raw(tk));
         let input = InputRef::from_raw(input);
+        input.write(STREAM, StreamId::from_fd(stdin_fd).ok());
         for field in [TIMER, BG_TIMER] {
             input.write(field, timer_new().ok());
         }
@@ -49,7 +53,7 @@ pub unsafe extern "C" fn tinput_destroy(input: Input) {
                 timers.write(field, None);
             }
         }
-        rs::reovim_event_rstream_rstream_may_close(input.byte_add(h.stream));
+        stream::may_close(timers.read(STREAM));
         let tk: *mut TermKey = read(input, h.tk);
         if !tk.is_null() {
             drop(Box::from_raw(tk));
@@ -61,19 +65,21 @@ pub unsafe extern "C" fn tinput_destroy(input: Input) {
 
 pub unsafe extern "C" fn tinput_start(input: Input) {
     unsafe {
-        rs::reovim_event_rstream_rstream_start(
-            input.byte_add(tinput_layout().stream),
-            Some(read_cb),
-            input,
-        );
+        let input = InputRef::from_raw(input);
+        if let Some(stream) = input.read(STREAM) {
+            stream.start(Some(Rc::new(move |bytes: &[u8], eof| {
+                read_cb(input, bytes, eof)
+            })));
+        }
     }
 }
 
 pub unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
-        let h = tinput_layout();
-        rs::reovim_event_rstream_rstream_stop(input.byte_add(h.stream));
         let input = InputRef::from_raw(input);
+        if let Some(stream) = input.read(STREAM) {
+            stream.stop();
+        }
         for timer in [input.read(TIMER), input.read(BG_TIMER)]
             .into_iter()
             .flatten()
@@ -159,47 +165,25 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
 }
 
 fn handle_tui_input_timeout(input: InputRef) {
-    let stream = input.sub_ptr(STREAM);
-    // SAFETY: `input` is a validated live `TermInput` handle of the TUI.
-    unsafe {
-        let data = rs::rstream_unread(stream);
-        if !data.is_empty() {
-            let used = reovim_tinput_raw(input, true, &data);
-            rs::reovim_event_rstream_rstream_consume(stream, used);
-        }
+    if let Some(stream) = input.read(STREAM) {
+        stream.consume_unread(|data| reovim_tinput_raw(input, true, data));
     }
     getkeys(input, true);
     reovim_tinput_flush(input);
 }
 
-unsafe extern "C" fn read_cb(
-    _: Input,
-    buf: *const u8,
-    count: usize,
-    input: Input,
-    eof: bool,
-) -> usize {
-    // SAFETY: libuv read callback provides `count` readable bytes at `buf` and a live `TermInput`.
-    unsafe {
-        let input_ref = InputRef::from_raw(input);
-        let data = if count == 0 {
-            &[][..]
+fn read_cb(input: InputRef, data: &[u8], eof: bool) -> usize {
+    let consumed = reovim_tinput_raw(input, false, data);
+    reovim_tinput_flush(input);
+    if eof {
+        loop_state::schedule_fast(|| os_exit(1));
+    } else if consumed < data.len() {
+        let ms = if input.read(TIMEOUT) {
+            input.read(TIMEOUTLEN).max(0)
         } else {
-            slice::from_raw_parts(buf, count)
+            0
         };
-        let consumed = reovim_tinput_raw(input_ref, false, data);
-        reovim_tinput_flush(input_ref);
-        if eof {
-            loop_state::schedule_fast(|| os_exit(1));
-        } else if consumed < count {
-            let h = tinput_layout();
-            let ms = if read::<bool>(input, h.timeout) {
-                read::<i64>(input, h.timeoutlen).max(0)
-            } else {
-                0
-            };
-            arm_timeout(input_ref, u64::from(ms as u32));
-        }
-        consumed
+        arm_timeout(input, u64::from(ms as u32));
     }
+    consumed
 }

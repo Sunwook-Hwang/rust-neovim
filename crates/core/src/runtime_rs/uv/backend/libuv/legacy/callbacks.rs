@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub(super) fn run_trampoline(f: impl FnOnce()) {
+pub(in crate::runtime_rs::uv) fn run_trampoline(f: impl FnOnce()) {
     if catch_unwind(AssertUnwindSafe(f)).is_err() {
         // This legacy C ABI aborts on a panic already. Returning is unsafe for e.g.
         // a buffer allocation callback whose output may be uninitialized.
@@ -25,16 +25,9 @@ macro_rules! trampoline {
 
 trampoline!(process_closed(handle: *mut c_void) => crate::event::libuv_proc::handle_process_closed);
 trampoline!(process_exited(handle: *mut c_void, status: i64, signal: i32) => crate::event::libuv_proc::handle_process_exited);
-trampoline!(read_buffer(handle: *mut c_void, suggested: usize, buf: *mut c_void) => crate::event::rstream::handle_read_buffer);
-trampoline!(read_complete(handle: *mut c_void, count: isize, buf: *const c_void) => crate::event::rstream::handle_read_complete);
-trampoline!(read_file_idle(handle: *mut c_void) => crate::event::rstream::handle_read_file_idle);
-trampoline!(stream_closed(handle: *mut c_void) => crate::event::stream::handle_stream_closed);
 trampoline!(socket_connection(handle: *mut c_void, status: i32) => crate::event::socket::handle_socket_connection);
 trampoline!(socket_closed(handle: *mut c_void) => crate::event::socket::handle_socket_closed);
-trampoline!(socket_connect_complete(req: *mut c_void, status: i32) => crate::event::socket::handle_socket_connect_complete);
 trampoline!(socket_retry_closed(handle: *mut c_void) => crate::event::socket::handle_socket_retry_closed);
-#[cfg(windows)]
-trampoline!(win_pty_connect_complete(req: *mut c_void, status: i32) => crate::upcalls_features::reovim_upcall_feat_handle_win_pty_connect_complete);
 
 #[cfg(windows)]
 trampoline!(win_pty_free_console(console: *mut c_void) => crate::os_win_conpty::reovim_os_conpty_free);

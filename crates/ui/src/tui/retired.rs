@@ -1,5 +1,5 @@
 //! Layout of the input stream state inside the TUI, read by offset from `reovim-edit`.
-use crate::event::rstream_host;
+use crate::event::stream::StreamId;
 use crate::runtime_rs::uv::timer::TimerId;
 use core::{
     ffi::{CStr, c_void},
@@ -21,7 +21,7 @@ pub(super) struct TermInput {
     pub(super) bg_query_timer: Option<TimerId>,
     pub(super) timer_handle: Option<TimerId>,
     pub(super) loop_: *mut c_void,
-    pub(super) read_stream: [u64; 128],
+    pub(super) read_stream: Option<StreamId>,
     pub(super) key_buffer: [u8; KEY_BUFFER_SIZE],
     pub(super) key_buffer_len: usize,
     pub(super) tui_data: *mut c_void,
@@ -40,7 +40,7 @@ impl TermInput {
             bg_query_timer: None,
             timer_handle: None,
             loop_: ptr::null_mut(),
-            read_stream: [0; 128],
+            read_stream: None,
             key_buffer: [0; KEY_BUFFER_SIZE],
             key_buffer_len: 0,
             tui_data: ptr::null_mut(),
@@ -50,14 +50,13 @@ impl TermInput {
 
     /// Whether the terminal closed its end of the input.
     pub(super) fn did_eof(&self) -> bool {
-        let bytes = self.read_stream[rstream_host::DID_EOF / 8].to_ne_bytes();
-        bytes[rstream_host::DID_EOF % 8] != 0
+        self.read_stream.is_some_and(StreamId::is_at_end)
     }
 
     /// Set whether reads from the terminal block, as other programs sharing it expect.
     pub(super) fn set_blocking(&self, blocking: bool) {
         // SAFETY: `in_fd` is the open descriptor the input stream reads.
-        unsafe { crate::event::stream::entry_stream_set_blocking(self.in_fd, blocking) };
+        unsafe { crate::event::stream::set_blocking(self.in_fd, blocking) };
     }
 
     /// The tty's erase character as it was at the first call, or no text when it has none.

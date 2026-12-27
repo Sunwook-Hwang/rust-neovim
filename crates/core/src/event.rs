@@ -9,12 +9,10 @@ pub mod packer_retired;
 pub mod proc;
 pub mod proc_host;
 pub mod rstream;
-pub mod rstream_host;
 pub mod runtime;
 pub mod socket;
 pub mod socket_host;
 pub mod stream;
-pub mod stream_host;
 pub mod wstream;
 
 pub mod server;

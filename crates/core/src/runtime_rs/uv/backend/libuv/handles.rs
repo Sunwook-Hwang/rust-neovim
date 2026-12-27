@@ -1,5 +1,6 @@
 //! Owned libuv handles and requests. The legacy editor loop drives completion.
 
+pub(in crate::runtime_rs::uv) mod pipe;
 pub(in crate::runtime_rs::uv) mod signal;
 pub(in crate::runtime_rs::uv) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
@@ -35,8 +36,11 @@ pub fn status(code: i32) -> UvResult<()> {
 #[repr(i32)]
 pub(in crate::runtime_rs::uv) enum HandleKind {
     Async = 1,
+    Idle = 6,
+    Pipe = 7,
     Tcp = 12,
     Timer = 13,
+    Tty = 14,
     Signal = 16,
 }
 
@@ -106,6 +110,8 @@ struct Entry {
     closed: Option<Box<dyn FnOnce()>>,
     /// What other threads wake this handle with.
     waker: Option<wakeup::Waker>,
+    /// Set for a byte stream of the editor.
+    stream: Option<pipe::StreamPart>,
 }
 
 struct MainRegistry {
@@ -142,7 +148,9 @@ pub fn close_if_main(editor_loop: *mut c_void) {
         }
         state.closing = true;
         for entry in state.handles.entries_mut() {
-            begin_close(entry);
+            if !entry.is_stream() {
+                begin_close(entry);
+            }
         }
         true
     });
@@ -212,6 +220,7 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     event: CallbackSlot::new(),
                     closed: None,
                     waker: None,
+                    stream: None,
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))

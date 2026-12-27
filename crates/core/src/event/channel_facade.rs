@@ -28,7 +28,6 @@ pub use ue::{
     reovim_upcall_ev_ch_all_info_native as reovim_channel_channel_all_info,
     reovim_upcall_ev_ch_alloc as reovim_channel_channel_alloc,
     reovim_upcall_ev_ch_close_native as reovim_channel_close_native,
-    reovim_upcall_ev_ch_connect_raw as reovim_channel_channel_connect,
     reovim_upcall_ev_ch_create_event_native as reovim_channel_create_event_native,
     reovim_upcall_ev_ch_decref_native as reovim_channel_channel_decref,
     reovim_upcall_ev_ch_decref_native as reovim_channel_decref_native,

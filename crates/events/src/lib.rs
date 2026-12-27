@@ -223,26 +223,13 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_ch_from_stdio_native, ch::from_stdio, (rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64);
     safe_export!(safe reovim_upcall_ev_ch_info_native, ch::info, (id: u64, arena: Option<&mut Arena>) -> ApiDict);
     safe_export!(safe reovim_upcall_ev_ch_all_info_native, ch::all_info, (arena: Option<&mut Arena>) -> Array);
-    safe_export!(reovim_upcall_ev_ch_connect, ch::connect_with_stack_req, (tcp: bool, address: *const u8, rpc: bool, on_output: Reader, timeout: i32, error: *mut *const u8) -> u64);
-
-    #[unsafe(export_name = "reovim_upcall_ev_ch_connect_raw")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ch_connect_raw(
-        tcp: bool,
-        address: *const u8,
-        rpc_mode: bool,
-        out: *const Reader,
-        timeout: i32,
-        error: *mut *const u8,
-        req: *mut c_void,
-    ) -> u64 {
-        ch::connect(tcp, address, rpc_mode, out, timeout, error, req)
-    }
+    safe_export!(reovim_upcall_ev_ch_connect, ch::connect, (tcp: bool, address: *const u8, rpc: bool, on_output: Reader, timeout: i32, error: *mut *const u8) -> u64);
 
     safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
     safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: *mut Error) -> ApiObject);
     /// The bytes are given away here, so the Rust ABI is used.
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<[u8]>) -> bool {
+    pub fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool {
         rpc::write_raw(id, bytes)
     }
     #[unsafe(no_mangle)]

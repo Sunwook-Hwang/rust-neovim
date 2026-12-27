@@ -3,6 +3,7 @@
 pub mod retired;
 
 use crate::event::loop_state::NothingDue;
+use crate::event::stream::{self, StreamId};
 use crate::event::{
     loop_state::{before_blocking, main_events, run_waiting},
     multiqueue::Queue,
@@ -12,6 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::rc::Rc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseClicks {
@@ -349,15 +351,8 @@ fn with_os_state<R>(f: impl FnOnce(&mut OsInputRuntimeState) -> R) -> R {
 
 pub(crate) mod os_hf {
     use super::retired;
+    pub(crate) use super::retired::STDIN;
     use core::ffi::c_void;
-    #[inline(always)]
-    pub(crate) fn stream() -> *mut c_void {
-        retired::read_stream_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn stream_closed() -> *const bool {
-        retired::read_stream_closed_ptr()
-    }
     #[inline(always)]
     pub(crate) fn loop_state() -> *mut c_void {
         crate::startup::globals_retired::main_loop
@@ -417,9 +412,6 @@ pub(crate) mod os_hf {
         crate::profile_retired::reovim_profile_wait_time.as_ptr()
     }
 
-    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_init_fd as stream_initialize;
-    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_may_close as stream_close;
-    pub(crate) use crate::event::rstream::reovim_event_rstream_rstream_stop as stream_stop;
     #[inline(always)]
     pub(crate) fn apply_event(event: i32) {
         crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
@@ -465,10 +457,26 @@ macro_rules! export {
         }
     };
 }
-export!(safe reovim_input_start,()->(),_h,{
-    if !*os_hf::stream_closed() {return;}reovim_base::editor_globals::set_used_stdin(true);os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start();
-});
-export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
+pub fn reovim_input_start() {
+    if !stream::is_closed(os_hf::STDIN.get()) {
+        return;
+    }
+    reovim_base::editor_globals::set_used_stdin(true);
+    let stdin = StreamId::from_fd(0).ok();
+    os_hf::STDIN.set(stdin);
+    if let Some(stdin) = stdin {
+        stdin.start(Some(Rc::new(reovim_input_read_cb)));
+    }
+}
+pub fn reovim_input_stop() {
+    if let Some(stdin) = os_hf::STDIN
+        .get()
+        .filter(|&stdin| !stream::is_closed(Some(stdin)))
+    {
+        stdin.stop();
+        stream::may_close(Some(stdin));
+    }
+}
 
 pub(crate) use reovim_input_stop as stop;
 fn cursorhold_event() {
@@ -677,16 +685,16 @@ pub fn reovim_inbuf_poll(
         0
     }
 }
-export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_data:*mut c_void,eof:bool)->usize,h,{
+fn reovim_input_read_cb(bytes: &[u8], eof: bool) -> usize {
     if eof {
         with_os_state(|s| s.eof = true);
     }
-    debug_assert!(reovim_input_space() >= count);
-    if count > 0 {
-        enqueue_raw(core::slice::from_raw_parts(bytes, count));
+    debug_assert!(reovim_input_space() >= bytes.len());
+    if !bytes.is_empty() {
+        enqueue_raw(bytes);
     }
-    count
-});
+    bytes.len()
+}
 pub fn reovim_process_ctrl_c() {
     if !reovim_base::editor_globals::ctrl_c_interrupts() {
         return;
@@ -749,7 +757,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         });
         result = reovim_inbuf_poll(wait_ms, events, None);
         if result == 0 {
-            if *os_hf::stream_closed() && reovim_base::editor_globals::silent_mode() {
+            if stream::is_closed(os_hf::STDIN.get()) && reovim_base::editor_globals::silent_mode() {
                 reovim_read_error_exit();
             }
             reovim_reset_cursorhold_wait(change);

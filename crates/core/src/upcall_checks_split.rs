@@ -302,12 +302,6 @@ check_upcall_same!(
     reovim_state::upcalls_features::reovim_upcall_feat_fold_update,
     reovim_features::reovim_upcall_feat_fold_update
 );
-#[cfg(windows)]
-check_upcall_same!(
-    reovim_upcall_feat_handle_win_pty_connect_complete,
-    reovim_state::upcalls_features::reovim_upcall_feat_handle_win_pty_connect_complete,
-    reovim_features::reovim_upcall_feat_handle_win_pty_connect_complete
-);
 check_upcall_same!(
     reovim_upcall_feat_prof_add,
     reovim_state::upcalls_features::reovim_upcall_feat_prof_add,

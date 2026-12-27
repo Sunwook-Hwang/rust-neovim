@@ -38,7 +38,8 @@ pub(super) const KEY_BUFFER: InputSubPtr = InputSubPtr(|h| h.key_buffer);
 /// The timers live from `tinput_init` to `tinput_destroy`.
 pub(super) const BG_TIMER: InputField<Option<TimerId>> = InputField(|h| h.bg_timer, PhantomData);
 pub(super) const TIMER: InputField<Option<TimerId>> = InputField(|h| h.timer, PhantomData);
-pub(super) const STREAM: InputSubPtr = InputSubPtr(|h| h.stream);
+pub(super) const STREAM: InputField<Option<crate::event::stream::StreamId>> =
+    InputField(|h| h.stream, PhantomData);
 
 /// Validated live `TermInput *` handle constructed at the TUI FFI boundary.
 #[derive(Clone, Copy)]

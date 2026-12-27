@@ -495,7 +495,7 @@ fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
     // goes back to the pool here, and the packer forgets it before anything can use it again.
     let bytes = unsafe {
         let start = core::mem::replace(&mut ui.packer.start, ptr::null_mut());
-        let bytes: Rc<[u8]> = slice::from_raw_parts(start, size).into();
+        let bytes = Rc::new(slice::from_raw_parts(start, size).to_vec());
         allocation::reovim_free_block(start.cast());
         bytes
     };
