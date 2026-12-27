@@ -8,6 +8,8 @@ use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::ClickArea;
 use reovim_base::float_config::{FloatConfig, RelativeTo, WinStyle, border_differs};
 use reovim_base::live_state;
+use reovim_base::option_text::OptionText;
+use reovim_base::typed_refs::Link;
 use reovim_base::typed_refs::{
     BufferRef, BufferTypeKind, FrameLayout, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef,
 };
@@ -1411,7 +1413,7 @@ pub fn win_fdccol_count(live_win: Option<LiveWindow<'_>>) -> i32 {
         return 0;
     };
     let bytes = live_win.read_cstr_bytes(win::FOLDCOLUMN);
-    parse_foldcolumn_width(bytes, || super::host::deepest_nesting(live_win))
+    parse_foldcolumn_width(&bytes, || super::host::deepest_nesting(live_win))
 }
 fn snapshot_windows_scroll_size() {
     use reovim_base::typed_refs::win;
@@ -2470,7 +2472,7 @@ fn enter_tabpage(
 }
 
 fn win_init_empty_live(live_win: &mut LiveWindowMut<'_>) {
-    use reovim_base::typed_refs::{buf, win};
+    use reovim_base::typed_refs::win;
     super::host::redraw_live(Some(live_win.as_ref()));
     live_win.write(win::LINES_VALID, 0);
     live_win.write(win::CURSWANT, 0);
@@ -2478,8 +2480,8 @@ fn win_init_empty_live(live_win: &mut LiveWindowMut<'_>) {
     live_win.write(win::TOPFILL, 0);
     live_win.write(win::BOTLINE, 2);
     live_win.write(win::VALID, 0);
-    if let Some(live_buf) = live_win.as_ref().buffer() {
-        live_win.write(win::SYNTAX, live_buf.field_ptr(buf::SYNBLOCK));
+    if live_win.as_ref().buffer().is_some() {
+        live_win.share_syntax();
     }
     live_win.write(
         win::CURSOR,
@@ -2505,14 +2507,12 @@ pub fn win_init_empty(live_win: Option<LiveWindowMut<'_>>) {
     }
 }
 fn win_init_some_live(live_new: &mut LiveWindowMut<'_>, live_old: LiveWindow<'_>) {
-    use reovim_base::typed_refs::{AlistTag, alist, win};
+    use reovim_base::typed_refs::win;
     let old = live_old.as_ptr();
     let new = live_new.as_ptr();
-    let arguments = live_old.read(win::ALIST);
-    live_new.write(win::ALIST, arguments);
-    if let Some(mut live_alist) = live_new.linked_mut::<AlistTag>(win::ALIST) {
-        let refs = live_alist.read(alist::REFS);
-        live_alist.write(alist::REFS, refs + 1);
+    if let Some(arguments) = live_old.args() {
+        arguments.share();
+        live_new.set_args(&arguments);
     }
     live_new.write(win::ARG_INDEX, live_old.read(win::ARG_INDEX));
     // SAFETY: `old` and `new` are live `win_T` pointers on the editor main thread.
@@ -2689,8 +2689,8 @@ pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<
     let textwidth = live_win
         .and_then(|lw| lw.buffer())
         .map_or(0, |lb| lb.read(buf::TEXTWIDTH));
-    let input = text
-        .unwrap_or_else(|| live_win.map_or(&[], |window| window.read_cstr_bytes(win::COLORCOLUMN)));
+    let own = live_win.map(|window| window.read_cstr_bytes(win::COLORCOLUMN));
+    let input = text.or(own.as_deref()).unwrap_or_default();
     let mut columns = [0i32; 256];
     let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
         return reovim_base::errors::E_INVARG.as_ptr().cast();
@@ -3177,24 +3177,21 @@ export!(safe reovim_make_windows,make_windows,(count:i32,vertical:bool)->i32);
 fn copy_live_string<Tag>(
     new: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
     old: reovim_base::typed_refs::LiveRef<'_, Tag>,
-    field_off: reovim_base::typed_refs::FieldOffset<Tag, *mut u8>,
+    field: reovim_base::typed_refs::FieldOffset<Tag, reovim_base::option_text::StringOption>,
 ) {
-    let copied = if old.read(field_off).is_null() {
-        ptr::null_mut()
-    } else {
-        duplicate_bytes(old.read_cstr_bytes(field_off))
-    };
-    new.write(field_off, copied);
+    let text = old.read_cstr(field);
+    let copy = text.map(|text| reovim_base::option_text::OptionText::copy_of(text.to_bytes()));
+    new.set_text(field, copy);
 }
 fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags: i32) {
-    use reovim_base::typed_refs::{LiveBufferMut, buf, win};
+    use reovim_base::typed_refs::{buf, win};
     let new = new_win.as_ptr();
     let old = old_win.as_ptr();
     // SAFETY: `new_win` is a newly allocated `win_T` and `old_win` is a live `win_T` on the main thread.
     unsafe {
-        let mut live_buf = LiveBufferMut::find(old_win.read(win::BUFFER)).expect("win buffer");
+        let mut live_buf = old_win.buffer().expect("win buffer").to_mut();
         new_win.set_buffer(Some(live_buf.raw()));
-        new_win.write(win::SYNTAX, live_buf.field_ptr(buf::SYNBLOCK));
+        new_win.share_syntax();
         live_buf.write(buf::WINDOWS, live_buf.read(buf::WINDOWS) + 1);
         new_win.write(win::CURSOR, old_win.read(win::CURSOR));
         new_win.write(win::VALID, 0);
@@ -3884,7 +3881,7 @@ fn close_last_window_tabpage(
 fn current_local_dir() -> Option<CString> {
     let window = super::host::curwin_live()?;
     let window_dir = window.read_cstr_bytes(win::LOCALDIR);
-    if !window.read(win::LOCALDIR).is_null() {
+    if !window.text_ptr(win::LOCALDIR).is_null() {
         return CString::new(window_dir).ok();
     }
     reovim_base::live_state::current_tab()?.local_dir()
@@ -3892,7 +3889,7 @@ fn current_local_dir() -> Option<CString> {
 
 /// `DirChanged` scope of the local directory. A `DirChangedPre` autocommand can change it.
 fn local_dir_scope() -> i32 {
-    i32::from(super::host::curwin_live().is_none_or(|w| w.read(win::LOCALDIR).is_null()))
+    i32::from(super::host::curwin_live().is_none_or(|w| w.text_ptr(win::LOCALDIR).is_null()))
 }
 
 /// Changes to `dir`. The events are left out when it already is the working directory.
@@ -3943,7 +3940,7 @@ fn with_aucmd_slot<R>(index: usize, f: impl FnOnce(&mut *mut c_void) -> R) -> Op
         }
         let entries = core::slice::from_raw_parts_mut(items, count);
         let entry = LiveAucmdWinMut::from_raw(ptr::from_mut(&mut entries[index]).cast())?;
-        let slot = &mut *entry.field_ptr(aucmd_win::WINDOW);
+        let slot = &mut *entry.field_ptr(aucmd_win::WINDOW).cast::<*mut c_void>();
         Some(f(slot))
     }
 }
@@ -4036,7 +4033,7 @@ fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
                     return 0;
                 };
                 cw.set_buffer(Some(cb.raw()));
-                cw.write(win::SYNTAX, cb.field_ptr(buf::SYNBLOCK));
+                cw.share_syntax();
                 cb.write(buf::WINDOWS, 1);
                 cw.write(win::ALIST, super::GLOBAL_ALIST);
                 win_init_empty_live(&mut cw);
@@ -4124,7 +4121,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             page = live_tab.next();
         }
         for dir_field in [win::LOCALDIR, win::PREVDIR] {
-            crate::allocation::xfree(live_win.read(dir_field).cast());
+            live_win.set_text(dir_field, None);
         }
         let win_style = live_win.as_ref().float_facts().style;
         let mut buffer = LiveBufferMut::find(reovim_base::live_state::first_buffer_ptr());
@@ -4149,7 +4146,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
                 }
             }
             if let Some(mut wi) = LiveWinInfoMut::from_raw(matched) {
-                wi.write(wininfo::WINDOW, ptr::null_mut());
+                wi.write(wininfo::WINDOW, Link::NONE);
                 if win_style == WinStyle::Minimal && wi.read(wininfo::OPTSET) {
                     super::host::clear_options(wi.field_ptr(wininfo::OPTIONS));
                     super::host::drop_saved_folds(&mut wi);
@@ -4471,7 +4468,7 @@ pub fn close_others(message: i32, force: i32) {
                 window = next;
                 continue;
             }
-            if !buf_valid(live_win.read(win::BUFFER))
+            if !buf_valid(live_win.read(win::BUFFER).as_ptr())
                 && reovim_base::live_state::current_tab()
                     .is_some_and(|ct| super::tabpage_win_valid(ct, w_ref))
             {
@@ -5028,7 +5025,7 @@ pub fn win_close_othertab(
         if !buffer.is_null() {
             decremented = close_buffer(
                 LiveWindow::find(window),
-                reovim_base::typed_refs::LiveBufferMut::find(buffer),
+                reovim_base::typed_refs::LiveBufferMut::find(buffer.as_ptr()),
                 if free_buffer != 0 {
                     super::UNLOAD_BUFFER
                 } else {
@@ -5359,7 +5356,7 @@ pub fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: boo
             }
         }
         reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::find(
-            super::host::curwin_live().map_or(ptr::null_mut(), |cw| cw.read(win::BUFFER)),
+            super::host::curwin_live().map_or(ptr::null_mut(), |cw| cw.read(win::BUFFER).as_ptr()),
         ));
         close_current = true;
         if let Some(cw) = super::host::curwin_live() {
@@ -5619,17 +5616,11 @@ pub fn win_new_float<'a>(
                     redraw_level_live(None, super::UPDATE_VALID);
                     return None;
                 };
-                let bar = live_win.read(win::LOCALBAR);
-                if !bar.is_null() && cfg.height == 1 {
-                    if bar != super::host::empty_option() {
-                        super::host::free_string_option(bar);
-                    }
-                    live_win.write(win::LOCALBAR, super::host::empty_option());
+                if live_win.has_text(win::LOCALBAR) && cfg.height == 1 {
+                    live_win.set_text(win::LOCALBAR, Some(OptionText::unset()));
                 }
-                let status = live_win.read(win::STATUSLINE);
-                if !status.is_null() && status != super::host::empty_option() {
-                    super::host::free_string_option(status);
-                    live_win.write(win::STATUSLINE, super::host::empty_option());
+                if live_win.has_text(win::STATUSLINE) {
+                    live_win.set_text(win::STATUSLINE, Some(OptionText::unset()));
                 }
                 live_win
             }
@@ -5689,7 +5680,7 @@ pub fn win_new_float<'a>(
             }
         };
         live_win.write(win::FLOATING, true);
-        let status = live_win.read(win::STATUSLINE);
+        let status = live_win.text_ptr(win::STATUSLINE);
         live_win.write(
             win::STATUS_HEIGHT,
             i32::from(

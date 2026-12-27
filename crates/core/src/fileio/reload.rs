@@ -14,10 +14,7 @@ use crate::{
     value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 use reovim_base::buffer_store::BufferNumber;
 
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
@@ -92,11 +89,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 || buf != reovim_base::live_state::current_buffer_ptr()
                 || !backup_live.is_some_and(|to| super::read_support::move_lines(live_buf, to))
             {
-                let fname = live_buf.read(bf::FNAME);
-                retired::reload_error(
-                    retired::ReloadError::PrepareFailed,
-                    (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-                );
+                let name = live_buf.read_cstr(bf::FNAME);
+                retired::reload_error(retired::ReloadError::PrepareFailed, name.as_deref());
                 saved = 0;
             }
         }
@@ -106,10 +100,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 cur_b.write(bf::FLAGS, bf_flags | 2); // BF_CHECK_RO
                 cur_b.write(bf::KEEP_FILETYPE, true);
             }
-            let old_name = live_buf.read_cstr(bf::FNAME).map(CStr::to_owned);
+            let old_name = live_buf.read_cstr(bf::FNAME);
             let status = super::read::reovim_fileio_read(
-                live_buf.read(bf::FULL_NAME),
-                live_buf.read(bf::FNAME),
+                live_buf.text_ptr(bf::FULL_NAME),
+                live_buf.text_ptr(bf::FNAME),
                 0,
                 0,
                 i32::MAX,
@@ -122,9 +116,9 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
                     let name = match target.get() {
                         Some(live) => live.read_cstr(bf::FNAME),
-                        None => old_name.as_deref(),
+                        None => old_name,
                     };
-                    retired::reload_error(retired::ReloadError::ReloadFailed, name);
+                    retired::reload_error(retired::ReloadError::ReloadFailed, name.as_deref());
                 }
                 if let Some(backup_live) = backup_id.get()
                     && is_current

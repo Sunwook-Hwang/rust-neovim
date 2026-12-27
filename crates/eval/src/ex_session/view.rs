@@ -36,7 +36,7 @@ fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
     if !buffer.read(buf::TERMINAL).is_null() {
         return true;
     }
-    !super::is_non_editable_buftype(buffer.read_cstr_bytes(buf::BUFTYPE))
+    !super::is_non_editable_buftype(&buffer.read_cstr_bytes(buf::BUFTYPE))
 }
 
 pub(super) fn put_view(
@@ -64,7 +64,7 @@ pub(super) fn put_view(
             options.is_view()
                 || options.bits() & 4096 == 0
                 || tab.has_local_dir()
-                || !window.read(win::LOCALDIR).is_null(),
+                || !window.text_ptr(win::LOCALDIR).is_null(),
         ) {
             return false;
         }
@@ -95,13 +95,11 @@ pub(super) fn put_view(
                 {
                     return false;
                 }
-            } else if !win_buf.read(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
-                let Some(escaped) = ses_escape_fname(ses_get_fname(
-                    win_buf,
-                    options.is_session(),
-                    options.bits(),
-                    autochdir,
-                )) else {
+            } else if !win_buf.text_ptr(buf::FULL_NAME).is_null() && editable_buffer(win_buf) {
+                let Some(escaped) = ses_escape_fname(
+                    ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
+                        .as_deref(),
+                ) else {
                     return false;
                 };
                 let eb = escaped.to_bytes();
@@ -121,13 +119,11 @@ pub(super) fn put_view(
                 if !out.put_line("enew") {
                     return false;
                 }
-                if !win_buf.read(buf::FULL_NAME).is_null() {
-                    let Some(escaped) = ses_escape_fname(ses_get_fname(
-                        win_buf,
-                        options.is_session(),
-                        options.bits(),
-                        autochdir,
-                    )) else {
+                if !win_buf.text_ptr(buf::FULL_NAME).is_null() {
+                    let Some(escaped) = ses_escape_fname(
+                        ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
+                            .as_deref(),
+                    ) else {
                         return false;
                     };
                     if !out.put_bytes(b"file ")
@@ -189,7 +185,7 @@ pub(super) fn put_view(
         }
         if options.bits() & 8192 != 0
             && let Some(win_buf) = window.buffer()
-            && !win_buf.read(buf::FULL_NAME).is_null()
+            && !win_buf.text_ptr(buf::FULL_NAME).is_null()
             && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
             && super::retired::put_folds(out.as_ptr(), window.as_ptr()) == 0
         {
@@ -255,7 +251,7 @@ pub(super) fn put_view(
         if (!options.is_view() || options.bits() & 4096 != 0)
             && let Some(localdir) = window.read_cstr(win::LOCALDIR)
         {
-            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(localdir)) || !out.put_eol() {
+            if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(&localdir)) || !out.put_eol() {
                 return false;
             }
             super::retired::set_did_lcd(true);

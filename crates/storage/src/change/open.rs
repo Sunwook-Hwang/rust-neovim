@@ -437,7 +437,7 @@ fn comment(
         if w.lead_len <= 0 {
             return;
         }
-        let comments_ptr = buf.read(buf::COMMENTS);
+        let comments_ptr = buf.text_ptr(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let lead_flags_off = lead_flags.offset_from(comments_ptr).max(0) as usize;
         let saved_bytes = CStr::from_ptr(w.saved.cast()).to_bytes();
@@ -698,7 +698,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
         w.truncate = dir == retired::FORWARD && reovim_base::editor_globals::did_ai();
         smart(&mut w, curbuf, dir, flags, second, do_si);
         let do_cindent = !reovim_base::live_state::paste()
-            && (curbuf.read(buf::CINDENT) != 0 || *curbuf.read(buf::INDENTEXPR) != 0)
+            && (curbuf.read(buf::CINDENT) != 0 || *curbuf.text_ptr(buf::INDENTEXPR) != 0)
             && retired::open_cinkeys(dir, retired::linewhite(cursor().line))
             && flags & 64 == 0;
         comment(

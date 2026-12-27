@@ -102,7 +102,7 @@ pub extern "C-unwind" fn check(focus: i32) -> i32 {
                 b = reovim_base::live_state::first_buffer_ptr();
             }
         }
-        b = LiveBuffer::find(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));
+        b = LiveBuffer::find(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT).as_ptr());
     }
     reovim_base::editor_globals::adjust_no_wait_return(-1);
     reovim_base::editor_globals::set_need_check_timestamps(false);
@@ -121,7 +121,7 @@ fn warning(
 ) -> (Reload, bool) {
     use reovim_base::typed_refs::buf;
     let is_help = live_b.read(buf::HELP);
-    let fname = live_b.read(buf::FNAME);
+    let fname = live_b.text_ptr(buf::FNAME);
     // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
     unsafe {
         let name = reovim_home_replace_save(is_help, fname);
@@ -200,7 +200,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         // The address of the buffer that was found.
         let b = live_b.as_ptr();
         let saved = BufferNumber::of(live_b.as_ref());
-        let full = live_b.read(buf::FULL_NAME);
+        let full = live_b.text_ptr(buf::FULL_NAME);
         if !live_b.read(buf::TERMINAL).is_null()
             || full.is_null()
             || live_b.read(buf::MEMFILE).is_null()
@@ -243,7 +243,10 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             }
             let auto = live_b.read(buf::AUTOREAD);
             let changed = || undo::reovim_undo_buffer_changed(b);
-            if !live_b.read_cstr(buf::FNAME).is_some_and(os_isdir) {
+            if !live_b
+                .read_cstr(buf::FNAME)
+                .is_some_and(|name| os_isdir(&name))
+            {
                 if (if auto >= 0 {
                     auto
                 } else {
@@ -332,7 +335,9 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             }
         } else if *flags & 0x10 != 0
             && *flags & 0x20 == 0
-            && live_b.read_cstr(buf::FULL_NAME).is_some_and(os_path_exists)
+            && live_b
+                .read_cstr(buf::FULL_NAME)
+                .is_some_and(|name| os_path_exists(&name))
         {
             result = 1;
             *flags |= 0x20;
@@ -352,7 +357,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             reload::reload(b, old_mode, reload_kind == Reload::Detect);
             if saved.is_live()
                 && live_b.read(buf::UNDOFILE) != 0
-                && !live_b.read(buf::FULL_NAME).is_null()
+                && !live_b.text_ptr(buf::FULL_NAME).is_null()
             {
                 let mut hash = [0; 32];
                 reovim_undo_hash(b, hash.as_mut_ptr());

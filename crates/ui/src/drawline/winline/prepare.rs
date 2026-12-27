@@ -24,8 +24,8 @@ pub(super) fn reovim_winline_prepare(
         out.extra = w.read(reovim_state::typed_refs::win::LINEBREAK) != 0;
         if crate::syntax::reovim_syntax_present(w) {
             let block = w.read(reovim_state::typed_refs::win::SYNTAX);
-            if !*field::<bool>(block, SYNTAX_ERROR)
-                && !*field::<bool>(block, SYNTAX_SLOW)
+            if !*field::<bool>(block.as_ptr(), SYNTAX_ERROR)
+                && !*field::<bool>(block.as_ptr(), SYNTAX_SLOW)
                 && !foldtext
             {
                 let saved = reovim_base::editor_globals::did_emsg();
@@ -33,10 +33,10 @@ pub(super) fn reovim_winline_prepare(
                 crate::syntax::reovim_syntax_start(w, line.line);
                 let block = w.read(reovim_state::typed_refs::win::SYNTAX);
                 if reovim_base::editor_globals::did_emsg() != 0 {
-                    *field::<bool>(block, SYNTAX_ERROR) = true;
+                    *field::<bool>(block.as_ptr(), SYNTAX_ERROR) = true;
                 } else {
                     reovim_base::editor_globals::set_did_emsg(saved);
-                    if !*field::<bool>(block, SYNTAX_SLOW) {
+                    if !*field::<bool>(block.as_ptr(), SYNTAX_SLOW) {
                         out.syntax = true;
                         out.extra = true;
                     }

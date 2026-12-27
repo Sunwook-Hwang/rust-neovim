@@ -141,18 +141,18 @@ fn stat_matches_recorded(
 pub(super) fn reovim_storage_add_encoding(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
     set_encoding_trailer(
         &mut zero.filename,
-        buf_ref.read_cstr_bytes(buf::FILEENCODING),
+        &buf_ref.read_cstr_bytes(buf::FILEENCODING),
     );
 }
 pub(super) fn reovim_storage_directory_flag(zero: &mut ZeroBlock, buf_ref: LiveBuffer<'_>) {
     let swap = buffer_file(&buf_ref).and_then(MemFile::name);
     let same_dir = swap
         .zip(buf_ref.read_cstr(buf::FULL_NAME))
-        .is_some_and(|(swap, file)| super::native::same_directory(swap, file));
+        .is_some_and(|(swap, file)| super::native::same_directory(swap, &file));
     set_directory_flag(&mut zero.filename, same_dir);
 }
 pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut LiveBufferMut<'_>) {
-    let full = buf_mut.read(buf::FULL_NAME);
+    let full = buf_mut.text_ptr(buf::FULL_NAME);
     if full.is_null() {
         zero.filename[0] = 0;
     } else {
@@ -182,7 +182,7 @@ pub(super) fn reovim_storage_header_name(zero: &mut ZeroBlock, buf_mut: &mut Liv
         {
             copy_cstr_truncated(
                 &mut zero.filename[..890],
-                buf_mut.read_cstr_bytes(buf::FULL_NAME),
+                &buf_mut.read_cstr_bytes(buf::FULL_NAME),
             );
         }
         let st = st_opt.unwrap_or_default();
@@ -763,7 +763,7 @@ fn sync_buffer(
     if crate::value::window::host::is_buffer_changed(buf_ref)
         && check_file
         && (needs_translation(buf_mut) || reovim_storage::large_file::swap_needs_original(buf_ref))
-        && !buf_ref.read(buf::FULL_NAME).is_null()
+        && !buf_ref.text_ptr(buf::FULL_NAME).is_null()
         && is_original_changed(buf_ref)
     {
         preserve(buf_mut, false, fsync, false);

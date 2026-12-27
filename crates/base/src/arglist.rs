@@ -11,7 +11,8 @@ use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 use crate::buffer_store::BufferNumber;
-use crate::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, alist, buf, win};
+use crate::option_text::LentText;
+use crate::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 use crate::{editor_globals, globals_retired, live_state};
 
 /// One argument (nvim's `aentry_T`).
@@ -47,10 +48,10 @@ impl Argument {
     }
 
     /// The name of the buffer, which can have changed, or the given name without one.
-    pub fn shown_name(&self) -> &CStr {
+    pub fn shown_name(&self) -> LentText<'_> {
         self.buffer()
             .and_then(|buffer| buffer.read_cstr(buf::FNAME))
-            .unwrap_or(&self.name)
+            .map_or(LentText::Given(&self.name), LentText::Kept)
     }
 }
 
@@ -263,7 +264,7 @@ impl LiveWindow<'_> {
 
     /// How many arguments the list of the window has.
     pub fn arg_count(self) -> i32 {
-        self.alist().map_or(0, |list| list.read(alist::COUNT))
+        self.args().map_or(0, |list| list.len())
     }
 }
 

@@ -46,8 +46,8 @@ impl Names {
         use reovim_base::typed_refs::buf;
         crate::value::window::host::curbuf_live().is_none_or(|lb| {
             BufferNumber::of(lb) != self.buffer
-                || (self.uses_full && self.full != lb.read(buf::FULL_NAME))
-                || (self.uses_short && self.short != lb.read(buf::FNAME))
+                || (self.uses_full && self.full != lb.text_ptr(buf::FULL_NAME))
+                || (self.uses_short && self.short != lb.text_ptr(buf::FNAME))
         })
     }
 }
@@ -103,7 +103,7 @@ impl Reader {
             if let Some(mut lb) = LiveBufferMut::find(b) {
                 lb.write(buf::AU_DID_FILETYPE, false);
                 lb.write(buf::NOEOL_LINE, 0);
-                if lb.read(buf::FULL_NAME).is_null()
+                if lb.text_ptr(buf::FULL_NAME).is_null()
                     && !self.i.filter()
                     && !self.i.name.is_null()
                     && reovim_base::option_values::CPOPTIONS.has_flag(b'f')
@@ -119,7 +119,7 @@ impl Reader {
             let b = reovim_base::live_state::current_buffer_ptr();
             let current = LiveBuffer::find(b);
             let (full, short) = current.map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
-                (lb.read(buf::FULL_NAME), lb.read(buf::FNAME))
+                (lb.text_ptr(buf::FULL_NAME), lb.text_ptr(buf::FNAME))
             });
             let names = Names {
                 buffer: BufferNumber::of_opt(current),

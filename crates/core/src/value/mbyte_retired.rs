@@ -202,7 +202,7 @@ pub extern "C" fn bomb_size() -> i32 {
     if !bomb || bin {
         return 0;
     }
-    bom_size_bytes(live_buf.read_cstr_bytes(buf::FILEENCODING), bomb, bin)
+    bom_size_bytes(&live_buf.read_cstr_bytes(buf::FILEENCODING), bomb, bin)
 }
 
 #[unsafe(no_mangle)]

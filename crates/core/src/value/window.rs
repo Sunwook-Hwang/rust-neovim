@@ -1023,8 +1023,8 @@ pub fn win_execute_before(
     let cur_win = host::curwin_live().expect("live curwin");
     let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
     if cur_win != target_win
-        && (!cur_win.read(win::LOCALDIR).is_null()
-            || !target_win.read(win::LOCALDIR).is_null()
+        && (!cur_win.text_ptr(win::LOCALDIR).is_null()
+            || !target_win.text_ptr(win::LOCALDIR).is_null()
             || (Some(cur_tab) != target_tab
                 && (cur_tab.has_local_dir() || target_tab.is_some_and(TabpageId::has_local_dir)))
             || host::acd_val())
@@ -1034,9 +1034,9 @@ pub fn win_execute_before(
     }
     if ctx.status == 1 && host::acd_val() {
         let cur_buf = host::curbuf_live().expect("live curbuf");
-        let short = cur_buf.read(buf::SFNAME);
-        if !short.is_null() && cur_buf.read(buf::FNAME) == short {
-            ctx.short_name = duplicate_bytes(cur_buf.read_cstr_bytes(buf::SFNAME));
+        let short = cur_buf.text_ptr(buf::SFNAME);
+        if !short.is_null() && cur_buf.text_ptr(buf::FNAME) == short {
+            ctx.short_name = duplicate_bytes(&cur_buf.read_cstr_bytes(buf::SFNAME));
         }
         host::autochdir();
         let mut autocwd = vec![0u8; ctx.cwd.len()];
@@ -1071,12 +1071,10 @@ pub fn win_execute_after(ctx: &mut ExecuteContext) {
         }
         if !saved.is_null() {
             let mut cur_buf = host::curbuf_live_mut().expect("live curbuf");
-            // SAFETY: Replacing the owned `b_sfname`/`b_fname` allocation with `saved`.
-            unsafe {
-                crate::allocation::xfree(cur_buf.read(buf::SFNAME).cast());
-            }
-            cur_buf.write(buf::SFNAME, saved);
-            cur_buf.write(buf::FNAME, saved);
+            // SAFETY: `saved` is an owned `xmemdupz` copy from `win_execute_before`.
+            let saved = unsafe { reovim_base::option_text::OptionText::from_raw(saved) };
+            cur_buf.set_text(buf::SFNAME, Some(saved));
+            cur_buf.show_name(reovim_base::typed_refs::WhichName::Short);
         }
     }
     if let Some(wref) = WindowRef::from_raw(ctx.window)

@@ -7,6 +7,7 @@ use crate::upcalls::{
 };
 use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
+use reovim_base::option_text::OptionBytes;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::typed_refs::{LiveWindow, buf};
 use reovim_base::{grapheme, render, unicode, utf8, utf8proc};
@@ -221,7 +222,7 @@ pub(crate) fn is_word_char_curwin(c: i32) -> bool {
 struct WindowWordTable<'a> {
     table: &'static Table,
     mid_ascii: &'a [bool; 256],
-    mid_mb: Option<&'a [u8]>,
+    mid_mb: Option<OptionBytes>,
     cjk: bool,
     arabic: bool,
 }
@@ -247,7 +248,7 @@ impl<'a> WindowWordTable<'a> {
             bytes,
             self.table,
             self.mid_ascii,
-            self.mid_mb,
+            self.mid_mb.as_deref(),
             self.cjk,
             self.arabic,
             class,
@@ -258,7 +259,7 @@ impl<'a> WindowWordTable<'a> {
         let Some(&first) = slice.first() else {
             return false;
         };
-        let next = if is_midword_codepoint(first, self.mid_ascii, self.mid_mb) {
+        let next = if is_midword_codepoint(first, self.mid_ascii, self.mid_mb.as_deref()) {
             slice.get(1).copied().unwrap_or(0)
         } else {
             first

@@ -35,9 +35,10 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     }
     crate::value::window::host::buffers_live_iter().find(|&buf| {
         let s_bytes = buf.read_cstr_bytes(buf::SFNAME);
-        !buf.read(buf::SFNAME).is_null()
+        !buf.text_ptr(buf::SFNAME).is_null()
             && s_bytes == target_bytes
-            && (reovim_base::paths::with_url_bytes(s_bytes) != 0 || retired::native_nofilename(buf))
+            && (reovim_base::paths::with_url_bytes(&s_bytes) != 0
+                || retired::native_nofilename(buf))
     })
 }
 
@@ -143,8 +144,8 @@ pub fn f_bufname(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     if let Some(buf) = live_buf {
         let bytes = buf.read_cstr_bytes(buf::FNAME);
-        if !buf.read(buf::FNAME).is_null() {
-            ret.set_bytes(bytes);
+        if !buf.text_ptr(buf::FNAME).is_null() {
+            ret.set_bytes(&bytes);
         }
     }
 }
@@ -226,7 +227,7 @@ fn get_buffer_info_windows_live(
     let mut d = DictMut::alloc()?;
     let b = live_buf.as_ptr();
     d.add_number(b"bufnr", i64::from(live_buf.number()));
-    d.add_string(b"name", live_buf.read_cstr_bytes(buf::FULL_NAME));
+    d.add_string(b"name", &live_buf.read_cstr_bytes(buf::FULL_NAME));
     let is_curbuf = crate::value::window::host::curbuf_live() == Some(live_buf);
     let lnum = if is_curbuf {
         crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
@@ -801,11 +802,8 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
                     cur_b.write(buf::PROMPT_APPEND, true);
                 }
             }
-            let old_prompt_slice = if live_buf.as_ref().read(buf::PROMPT_TEXT).is_null() {
-                b"% "
-            } else {
-                live_buf.as_ref().read_cstr_bytes(buf::PROMPT_TEXT)
-            };
+            let old_prompt = live_buf.read_cstr(buf::PROMPT_TEXT);
+            let old_prompt_slice = old_prompt.as_deref().unwrap_or(c"% ").to_bytes();
             let cur_col =
                 crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
             let old_column = start.col;
@@ -868,11 +866,8 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
             );
             retired::native_clear_undo(&mut live_buf);
         }
-        crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
-        live_buf.write(
-            buf::PROMPT_TEXT,
-            crate::value::duplicate_bytes(prompt_bytes),
-        );
+        let prompt = reovim_base::option_text::OptionText::copy_of(prompt_bytes);
+        live_buf.set_text(buf::PROMPT_TEXT, Some(prompt));
         live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).col = length);
     }
 }

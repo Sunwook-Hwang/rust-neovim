@@ -446,7 +446,7 @@ pub fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     let mut from = None;
     if scope == 0 {
-        from = h.window_local(window).map(<[u8]>::to_vec);
+        from = h.window_local(window).map(|dir| dir.to_bytes().to_vec());
     }
     if from.is_none() && (scope == 0 || scope == 1) {
         from = tab
@@ -506,15 +506,18 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
     let name = CStr::from_ptr(name.cast()).to_bytes();
     if !name.is_empty() && !error {
         let buffer = crate::value::window::host::curbuf_live();
-        let text = |field| buffer.map_or(&b""[..], |b| b.read_cstr_bytes(field));
+        let full_name = buffer.and_then(|b| b.read_cstr(buf::FULL_NAME));
+        let suffixes = buffer
+            .filter(|_| find_what != 1)
+            .map(|b| b.read_cstr_bytes(buf::SUFFIXESADD));
         let mut search = retired::PathSearch::new(
             retired::Wanted {
                 name,
                 flags: 0,
                 option: CStr::from_ptr(path.cast()).to_bytes(),
                 what: find_what,
-                related: buffer.and_then(|b| b.read_cstr(buf::FULL_NAME)),
-                suffixes: if find_what == 1 { b"" } else { text(buf::SUFFIXESADD) },
+                related: full_name.as_deref(),
+                suffixes: suffixes.as_deref().unwrap_or_default(),
             },
             retired::PLATFORM_FLAGS,
         );
@@ -1703,7 +1706,8 @@ impl Fs {
     #[inline]
     fn window_directory(&self) -> *const u8 {
         crate::value::window::host::curwin_live().map_or(ptr::null(), |w| {
-            w.read(reovim_base::typed_refs::win::LOCALDIR).cast_const()
+            w.text_ptr(reovim_base::typed_refs::win::LOCALDIR)
+                .cast_const()
         })
     }
     #[inline]
@@ -1721,13 +1725,11 @@ impl Fs {
         crate::value::window::host::curwin_live()
     }
     #[inline]
-    fn window_local<'a>(
+    fn window_local(
         &self,
-        window: Option<reovim_base::typed_refs::LiveWindow<'a>>,
-    ) -> Option<&'a [u8]> {
-        window
-            .filter(|w| !w.read(reovim_base::typed_refs::win::LOCALDIR).is_null())
-            .map(|w| w.read_cstr_bytes(reovim_base::typed_refs::win::LOCALDIR))
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    ) -> Option<reovim_base::option_text::OptionTextRef> {
+        window?.read_cstr(reovim_base::typed_refs::win::LOCALDIR)
     }
     #[inline]
     fn fsync_option(&self) -> bool {

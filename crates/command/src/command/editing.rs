@@ -157,7 +157,7 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
     // SAFETY: A live window shows a live buffer. The dialog may delete it, which the reference
     // tells.
     let hide = unsafe {
-        let mut hide = super::ex_cmds_retired::bufIsChanged(buffer)
+        let mut hide = super::ex_cmds_retired::bufIsChanged(buffer.as_ptr())
             && win.buffer().is_some_and(|b| b.read(buf::WINDOWS) <= 1);
         if hide && !frame::buf_hide(win.buffer()) && !force {
             let ask = reovim_base::option_values::CONFIRM.get()
@@ -166,10 +166,10 @@ pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
                 super::ex_cmds_retired::no_write_message();
                 return;
             }
-            let asked = LiveBuffer::from_raw(buffer).expect("a buffer of the list");
+            let asked = LiveBuffer::from_raw(buffer.as_ptr()).expect("a buffer of the list");
             let held = BufferNumber::of(asked);
             reovim_cmd_dialog_changed(asked, false);
-            if held.is_live() && super::ex_cmds_retired::bufIsChanged(buffer) {
+            if held.is_live() && super::ex_cmds_retired::bufIsChanged(buffer.as_ptr()) {
                 return;
             }
             hide = false;
@@ -266,7 +266,7 @@ fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
         findfunc_file(e.arg(), count)
     } else {
         let related = live_buffer().read_cstr(buf::FULL_NAME);
-        let mut search = PathSearch::in_path(e.arg(), id(10), related, PLATFORM_FLAGS)?;
+        let mut search = PathSearch::in_path(e.arg(), id(10), related.as_deref(), PLATFORM_FLAGS)?;
         let mut name = search.next(true)?;
         for _ in 1..nth {
             name = search.next(true)?;

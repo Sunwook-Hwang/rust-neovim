@@ -18,6 +18,7 @@ use core::{
     ptr::{self, NonNull},
 };
 use matches::{MatchFile, MatchId, NewMatch, add_match, clear_matches, menu_of};
+use reovim_base::option_text::{LentText, OptionText, StringOption};
 use reovim_base::{
     buffer_store::BufferNumber,
     expand::Expand,
@@ -828,7 +829,7 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_cpt() -> FieldOffset<BufferTag, *mut u8> {
+    pub(super) fn buf_cpt() -> FieldOffset<BufferTag, StringOption> {
         FieldOffset::new(complete_option_offset())
     }
 
@@ -848,22 +849,22 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn buf_dict() -> FieldOffset<BufferTag, *mut u8> {
+    pub(super) fn buf_dict() -> FieldOffset<BufferTag, StringOption> {
         FieldOffset::new(dictionary_offsets()[0])
     }
 
     #[inline]
-    pub(super) fn buf_tsr() -> FieldOffset<BufferTag, *mut u8> {
+    pub(super) fn buf_tsr() -> FieldOffset<BufferTag, StringOption> {
         FieldOffset::new(dictionary_offsets()[1])
     }
 
     #[inline]
-    pub(super) fn buf_tagfunc() -> FieldOffset<BufferTag, *mut u8> {
+    pub(super) fn buf_tagfunc() -> FieldOffset<BufferTag, StringOption> {
         FieldOffset::new(10328)
     }
 
     #[inline]
-    pub(super) fn buf_func_str(index: usize) -> FieldOffset<BufferTag, *mut u8> {
+    pub(super) fn buf_func_str(index: usize) -> FieldOffset<BufferTag, StringOption> {
         FieldOffset::new(function_offsets()[index])
     }
 
@@ -1085,25 +1086,15 @@ pub(crate) mod host {
     }
 
     #[inline]
-    fn buf_spname_bytes<'a>(buffer: BufferRef) -> &'a [u8] {
-        // SAFETY: `BufferRef` guarantees `buffer` is a live `buf_T`.
-        let buffer = unsafe { buffer.as_live() };
-        crate::value::window::buf_spname(Some(buffer)).map_or(&[], CStr::to_bytes)
-    }
-
-    #[inline]
     pub(crate) fn scan_buffer_message(buffer: BufferRef) {
         let mut buf = [0u8; 1025];
         let lb = live_ref(buffer);
-        let name = lb.read_cstr_bytes(buf::FNAME);
-        let short = lb.read_cstr_bytes(buf::SFNAME);
-        let name_bytes = if name.is_empty() && lb.read(buf::FNAME).is_null() {
-            buf_spname_bytes(buffer)
-        } else if lb.read(buf::SFNAME).is_null() {
-            name
-        } else {
-            short
-        };
+        let name = lb
+            .read_cstr(buf::FNAME)
+            .map(|name| lb.read_cstr(buf::SFNAME).unwrap_or(name))
+            .map(LentText::Kept)
+            .or_else(|| crate::value::window::buf_spname(Some(lb)));
+        let name_bytes = name.as_deref().map_or(&[][..], CStr::to_bytes);
         let _ = super::format_scan_progress_into(&mut buf, b"Scanning: ", Some(name_bytes));
         emit_scan_progress(&mut buf);
     }
@@ -2208,7 +2199,7 @@ fn get_cpt_sources_count() -> i32 {
     if source.is_empty() {
         return 0;
     }
-    count_cpt_sources_bytes(source)
+    count_cpt_sources_bytes(&source)
 }
 
 fn populate_match_dict(dict: &mut Dict, entry: MatchId, include_match: Option<bool>) {
@@ -2378,10 +2369,10 @@ fn ins_compl_update_sequence_numbers() {
 }
 
 pub(super) fn local_function(buffer: BufferRef, index: usize) -> *mut u8 {
-    host::live_ref(buffer).read(host::buf_func_str(index))
+    host::live_ref(buffer).text_ptr(host::buf_func_str(index))
 }
 
-fn local_function_bytes<'a>(buffer: BufferRef, index: usize) -> &'a [u8] {
+fn local_function_bytes(buffer: BufferRef, index: usize) -> reovim_base::option_text::OptionBytes {
     host::live_ref(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
 
@@ -3594,10 +3585,10 @@ fn get_next_bufname_token() {
     let orig_bytes = compl_original();
     let add_flags = if g.ignore_case { 16 } else { 0 };
     for lb in host::all_buffers() {
-        if lb.read(buf::LISTED) != 0 && !lb.read(buf::SFNAME).is_null() {
+        if lb.read(buf::LISTED) != 0 && !lb.text_ptr(buf::SFNAME).is_null() {
             let name_bytes = lb.read_cstr_bytes(buf::SFNAME);
             let tail =
-                crate::paths::tail_bytes(name_bytes, crate::value::abi_types::PATH_FLAGS, |b| {
+                crate::paths::tail_bytes(&name_bytes, crate::value::abi_types::PATH_FLAGS, |b| {
                     b.is_ascii_alphabetic()
                 });
             if prefix_eq_n(tail, &orig_bytes, orig_bytes.len()) {
@@ -4148,8 +4139,7 @@ fn completion_length() -> i32 {
 fn cpt_only_builtin_word_sources() -> bool {
     let cur = curbuf();
     let lb = host::live_curbuf();
-    let source = lb.read(host::buf_cpt());
-    if source.is_null() {
+    if !lb.has_text(host::buf_cpt()) {
         return false;
     }
     let cpt = lb.read_cstr_bytes(host::buf_cpt());
@@ -4157,7 +4147,7 @@ fn cpt_only_builtin_word_sources() -> bool {
         || reovim_base::option_values::TAGFUNC.first_byte() != 0;
     let has_thesaurusfunc = !local_function_bytes(cur.raw(), 2).is_empty()
         || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0;
-    cpt_only_builtin_word_sources_bytes(cpt, has_tagfunc, has_thesaurusfunc)
+    cpt_only_builtin_word_sources_bytes(&cpt, has_tagfunc, has_thesaurusfunc)
 }
 
 pub fn reovim_ins_compl_refresh_always() -> bool {
@@ -5654,7 +5644,7 @@ fn get_next_dict_tsr_completion(kind: i32, dictionary: Option<&[u8]>, flags: i32
     let source = match dictionary {
         Some(d) => d,
         None if local_bytes.is_empty() => global.to_bytes(),
-        None => local_bytes,
+        None => &local_bytes,
     };
     let eff_flags = if dictionary.is_none() { 0 } else { flags };
     ins_compl_dictionaries(source, &compl_pattern(), eff_flags, thesaurus);
@@ -6332,8 +6322,8 @@ fn ins_compl_start() -> i32 {
             );
         }
         if matches!(mode, 3 | 16) {
-            let old_comments = host::live_curbuf().read(buf::COMMENTS);
-            host::live_curbuf_mut().write(buf::COMMENTS, c"".as_ptr().cast_mut().cast());
+            let old_comments =
+                host::live_curbuf_mut().replace_text(buf::COMMENTS, Some(OptionText::unset()));
             let c1 = cursor_pos(curwin());
             compl_state(|s| {
                 s.update_start_position(|p| {
@@ -6342,7 +6332,7 @@ fn ins_compl_start() -> i32 {
                 })
             });
             crate::input::edit::lifecycle::reovim_ins_eol(13);
-            host::live_curbuf_mut().write(buf::COMMENTS, old_comments);
+            host::live_curbuf_mut().set_text(buf::COMMENTS, old_comments);
             let c2 = cursor_pos(curwin());
             compl_state(|s| {
                 s.length.set(0);
@@ -6919,7 +6909,7 @@ fn process_next_cpt_value(
                 mode = 0;
             } else {
                 state.update(|ns| ns.found_all = true);
-                if lb.read(buf::FNAME).is_null() {
+                if lb.text_ptr(buf::FNAME).is_null() {
                     *kind = mode;
                     return 2;
                 }
@@ -7151,12 +7141,10 @@ fn get_next_default_completion(
         if current && cont & 1 != 0 && start.line == cur_pos.line && start.col == cur_pos.col {
             continue;
         }
-        let filename_opt: Option<&[u8]> = if current {
-            None
-        } else {
-            let lb = host::live_ref(buf_ref);
-            (!lb.read(buf::SFNAME).is_null()).then(|| lb.read_cstr_bytes(buf::SFNAME))
-        };
+        let filename = (!current)
+            .then(|| host::live_ref(buf_ref).read_cstr(buf::SFNAME))
+            .flatten();
+        let filename_opt = filename.as_deref().map(CStr::to_bytes);
         let ic_now = host::ComplGlobals::read().ignore_case;
         let preinsert_now = reovim_ins_compl_has_preinsert();
         let add_candidate = |bytes: &[u8], score_val: i32, is_continued: bool| -> i32 {
@@ -7437,7 +7425,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
 fn get_next_filename_completion() {
     let original = leader_text();
     let slash_mode = if host::backslash_paths() {
-        let slash_off = FieldOffset::<BufferTag, *mut u8>::new(host::complete_slash_offset());
+        let slash_off = FieldOffset::<BufferTag, StringOption>::new(host::complete_slash_offset());
         let b = host::live_curbuf().read_cstr_bytes(slash_off);
         CompleteSlashMode::from_opt_byte(b.first().copied().unwrap_or(0))
     } else {

@@ -12,7 +12,7 @@ option_cb!(reovim_free_string_option,(value:*mut u8)->(),{free_option(value)});
 option_cb!(reovim_valid_filetype,(value:*const u8)->bool,{super::parse::is_valid_option_name(bytes(value),b".-_")});
 pub extern "C" fn reovim_did_set_bufhidden(args: &mut OptionSet<'_>) -> *const u8 {
     let value = args.buffer.read_cstr_bytes(buf::HIDDEN);
-    if string_flags(value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {
+    if string_flags(&value, super::option_retired::table::OPT_BH_VALUES, false).is_some() {
         ptr::null()
     } else {
         crate::options::host::invalid_argument()
@@ -38,7 +38,7 @@ pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX))});
+option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX).as_ptr())});
 
 pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"nvic")

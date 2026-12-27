@@ -1171,16 +1171,13 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
         crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
     } else {
         let live_buf = buffer.live().expect("a live buffer");
-        if live_buf
-            .read(reovim_state::typed_refs::buf::FNAME)
-            .is_null()
-        {
+        if !live_buf.has_text(reovim_state::typed_refs::buf::FNAME) {
             report_plain_error(SignError::NoBufferName);
             return -1;
         }
         let name_bytes = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FNAME);
         let mut cmd = vec![0u8; name_bytes.len() + 24];
-        let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
+        let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), &name_bytes);
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
             core::ffi::CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
         );

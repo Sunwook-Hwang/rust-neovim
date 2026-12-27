@@ -119,7 +119,22 @@ impl Drop for OptionText {
 /// A read of an option value. The text stays valid until this is dropped, also when the option
 /// gets a new value meanwhile; the reader then still sees the value it started with.
 #[derive(Debug)]
-pub struct OptionTextRef(NonNull<CStr>);
+pub struct OptionTextRef {
+    text: NonNull<CStr>,
+    _reader: Reader,
+}
+
+/// Counts as one of [`READERS`] while it is there.
+#[derive(Debug)]
+struct Reader;
+
+impl Reader {
+    #[inline]
+    fn begin() -> Self {
+        READERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
 
 impl Deref for OptionTextRef {
     type Target = CStr;
@@ -128,17 +143,108 @@ impl Deref for OptionTextRef {
     fn deref(&self) -> &CStr {
         // SAFETY: `StringOption::read` counted this reader before it loaded the text, so the
         // text is not freed before `self` is dropped.
-        unsafe { self.0.as_ref() }
+        unsafe { self.text.as_ref() }
     }
 }
 
-impl Drop for OptionTextRef {
+impl Default for OptionTextRef {
+    fn default() -> Self {
+        Self {
+            text: NonNull::from(c""),
+            _reader: Reader::begin(),
+        }
+    }
+}
+
+impl AsRef<CStr> for OptionTextRef {
+    #[inline]
+    fn as_ref(&self) -> &CStr {
+        self
+    }
+}
+
+impl<T: AsRef<CStr> + ?Sized> PartialEq<T> for OptionTextRef {
+    #[inline]
+    fn eq(&self, other: &T) -> bool {
+        **self == *other.as_ref()
+    }
+}
+
+impl Drop for Reader {
     #[inline]
     fn drop(&mut self) {
         let last = READERS.fetch_sub(1, Ordering::SeqCst) == 1;
         if last && ANY_PARKED.load(Ordering::Relaxed) {
             free_parked();
         }
+    }
+}
+
+/// A text that is there for `'a`, or one of a field that is kept while this is.
+#[derive(Debug)]
+pub enum LentText<'a> {
+    Given(&'a CStr),
+    Kept(OptionTextRef),
+}
+
+impl Deref for LentText<'_> {
+    type Target = CStr;
+
+    fn deref(&self) -> &CStr {
+        match self {
+            Self::Given(text) => text,
+            Self::Kept(text) => text,
+        }
+    }
+}
+
+/// The bytes of a text, without its NUL. They stay valid and the same until this is dropped, as with
+/// [`OptionTextRef`].
+#[derive(Debug)]
+pub struct OptionBytes {
+    bytes: NonNull<[u8]>,
+    /// `None` when `bytes` is the empty constant.
+    _reader: Option<Reader>,
+}
+
+impl From<OptionBytes> for Vec<u8> {
+    fn from(text: OptionBytes) -> Self {
+        text.to_vec()
+    }
+}
+
+impl Default for OptionBytes {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            bytes: NonNull::from(&[]),
+            _reader: None,
+        }
+    }
+}
+
+impl Deref for OptionBytes {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        // SAFETY: `bytes` is a constant, or text that `StringOption::read_bytes` loaded after it had
+        // counted `_reader`, so it is not freed before `self` is dropped.
+        unsafe { self.bytes.as_ref() }
+    }
+}
+
+impl AsRef<[u8]> for OptionBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl<T: AsRef<[u8]> + ?Sized> PartialEq<T> for OptionBytes {
+    #[inline]
+    fn eq(&self, other: &T) -> bool {
+        **self == *other.as_ref()
     }
 }
 
@@ -166,9 +272,26 @@ impl StringOption {
     /// The current value.
     #[inline]
     pub fn read(&self) -> OptionTextRef {
-        READERS.fetch_add(1, Ordering::SeqCst);
         // Counted first, so the text loaded here outlives the reference this returns.
-        OptionTextRef(NonNull::from(self.0.text(Ordering::SeqCst)))
+        let reader = Reader::begin();
+        OptionTextRef {
+            text: NonNull::from(self.0.text(Ordering::SeqCst)),
+            _reader: reader,
+        }
+    }
+
+    /// The bytes of the current value.
+    #[inline]
+    pub fn read_bytes(&self) -> OptionBytes {
+        // Most string options are empty: no length to look for then, and nothing to keep.
+        if self.first_byte() == 0 {
+            return OptionBytes::default();
+        }
+        let reader = Reader::begin();
+        OptionBytes {
+            bytes: NonNull::from(self.0.text(Ordering::SeqCst).to_bytes()),
+            _reader: Some(reader),
+        }
     }
 
     /// Whether the value contains the flag character `flag`.
@@ -232,6 +355,13 @@ impl StringOption {
         OptionText(AtomicPtr::new(
             self.0.0.swap(text.into_raw(), Ordering::SeqCst),
         ))
+    }
+
+    /// Store `text`, `None` for a null slot, and return what was there, `None` for null.
+    pub fn exchange(&self, text: Option<OptionText>) -> Option<OptionText> {
+        let new = text.map_or(ptr::null_mut(), OptionText::into_raw);
+        let old = self.0.0.swap(new, Ordering::SeqCst);
+        (!old.is_null()).then(|| OptionText(AtomicPtr::new(old)))
     }
 
     /// Make the option empty until the returned guard puts the value back:

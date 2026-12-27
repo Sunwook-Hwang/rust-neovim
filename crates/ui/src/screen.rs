@@ -396,7 +396,7 @@ pub(crate) fn conceal_cursor_line(live_win: LiveWindow<'_>) -> bool {
     let real_state = crate::input::state::reovim_get_real_state();
     let concealcursor = live_win.read_cstr_bytes(win::CONCEALCURSOR);
     let state = reovim_base::live_state::mode_state();
-    conceal_cursor_mode_matches(concealcursor, real_state, state)
+    conceal_cursor_mode_matches(&concealcursor, real_state, state)
 }
 /// Whether the cursor line in `live_win` should stand out.
 pub(crate) fn win_cursorline_standout(live_win: LiveWindow<'_>) -> bool {
@@ -1456,7 +1456,7 @@ pub fn reovim_update_screen() -> i32 {
             if curwin.read(win::REDRAW_TYPE) < 40 {
                 let width = if curwin.read(win::NUMBER) != 0
                     || curwin.read(win::RELATIVENUMBER) != 0
-                    || *curwin.read(win::STATUSCOLUMN) != 0
+                    || *curwin.text_ptr(win::STATUSCOLUMN) != 0
                 {
                     number_width_live(&mut curwin)
                 } else {

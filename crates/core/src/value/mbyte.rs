@@ -412,11 +412,11 @@ fn utf_find_illegal() {
     let saved = curwin.read(win::CURSOR);
     let mut conv = Conversion::None;
     let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
-    if encoding::props(fenc_bytes) & 1 != 0 {
+    if encoding::props(&fenc_bytes) & 1 != 0 {
         // "enc" is utf-8 and "fenc" is an 8-bit encoding: look for what cannot be written.
         conv = Conversion::new(
             reovim_base::option_values::ENCODING.read().to_bytes(),
-            fenc_bytes,
+            &fenc_bytes,
         )
         .unwrap_or_default();
     }

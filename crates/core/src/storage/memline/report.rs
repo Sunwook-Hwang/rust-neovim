@@ -235,7 +235,7 @@ pub fn attention(
         .expect("b_fname is non-null");
     let fname_bytes = fname_cstr.to_bytes();
     let mut date = [0u8; 50];
-    let file_date = if let Some((time, _uid)) = native::report_stat_pair(fname_cstr) {
+    let file_date = if let Some((time, _uid)) = native::report_stat_pair(&fname_cstr) {
         let date_bytes = crate::os_time::format_ctime_into(time, &mut date, true);
         Some((date_bytes, swap_time != 0 && time > swap_time))
     } else {

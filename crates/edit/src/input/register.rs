@@ -192,7 +192,6 @@ impl Drop for YankPostGuard {
         REG_STATE.with(|s| s.yank_post_active.set(false));
     }
 }
-pub(crate) const FILENAME_OFFSET: usize = 176;
 
 /// Takes over a C string that the editor allocated for the caller; `None` for a null pointer.
 ///
@@ -1049,8 +1048,8 @@ pub(super) fn special_register(name: i32, errors: bool) -> SpecialRegister {
                 host::check_filename();
             }
             crate::value::window::host::curbuf_live()
-                .and_then(|buffer| buffer.read_cstr(buf::FNAME).map(CStr::to_bytes))
-                .map(RegisterLine::new)
+                .and_then(|buffer| buffer.read_cstr(buf::FNAME))
+                .map(|name| RegisterLine::new(name.to_bytes()))
         }
         35 => host::alternate_filename(errors),
         61 => expression_result(),

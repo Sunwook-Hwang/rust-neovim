@@ -191,13 +191,11 @@ pub(super) unsafe fn kernel_special(
             line.attribute_count = 1;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell);
         } else if state.cell != 0 {
-            let buffer = w.read(reovim_state::typed_refs::win::BUFFER);
+            let buffer = w.buffer();
             let translated = crate::text::translate_char(
                 state.code,
                 &crate::unicode::CHARTAB,
-                reovim_base::typed_refs::buffer_file_format(
-                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
-                ),
+                reovim_base::typed_refs::buffer_file_format(buffer),
                 reovim_base::editor_globals::DY_FLAGS.intersects(UHEX_FLAG),
             );
             let translated = reovim_base::hashtab::cstr_prefix(&translated).0;

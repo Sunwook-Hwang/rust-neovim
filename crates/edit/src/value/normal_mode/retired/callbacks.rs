@@ -463,7 +463,7 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     let cur_syn = with_curwin(|w| w.read(win::SYNTAX));
     // SAFETY: `cur_syn` is `curwin`'s live syntax block.
     unsafe {
-        syn_stack_free_all(cur_syn.cast());
+        syn_stack_free_all(cur_syn.as_ptr().cast());
     }
     // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
     let mut win_opt = crate::value::window::host::firstwin_live_mut();

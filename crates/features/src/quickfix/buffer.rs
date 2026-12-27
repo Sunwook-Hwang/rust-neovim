@@ -40,11 +40,9 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
         reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
             w,
         ));
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-        ));
+        reovim_base::live_state::set_current_buffer(
+            reovim_base::typed_refs::LiveWindow::find(w).and_then(|window| window.buffer()),
+        );
         let pos = field::<Position>(
             reovim_base::live_state::current_window_ptr(),
             crate::value::window::host::win_cursor(),
@@ -70,13 +68,7 @@ pub(crate) fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
         reovim_base::live_state::set_current_window(reovim_base::typed_refs::LiveWindow::from_raw(
             old,
         ));
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                reovim_base::live_state::current_window_ptr(),
-            )
-            .field(reovim_state::typed_refs::win::BUFFER)
-            .cast(),
-        ));
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveWindow::find(reovim_base::live_state::current_window_ptr()).and_then(|window| window.buffer()));
     }
 }
 /// Shows the current entry of `s` in its window; false without a window.

@@ -143,7 +143,7 @@ pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) 
     }
 }
 pub(crate) fn reovim_window_event_ignored(live_win: LiveWindow<'_>, resize: bool) -> bool {
-    let eiw = live_win.read(win::P_EIW);
+    let eiw = live_win.text_ptr(win::P_EIW);
     // SAFETY: `live_win` is a live `win_T` whose `w_p_eiw` field is a valid NUL-terminated C string.
     unsafe { event_ignored(window_resize_event_id(resize), eiw) }
 }

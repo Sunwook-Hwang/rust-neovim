@@ -463,7 +463,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             }
         }
         let local: *const u8 = crate::cursor::curbuf()
-            .read(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
+            .text_ptr(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
             .cast_const();
         let kp = if *local == 0 {
             reovim_base::option_values::KEYWORDPRG

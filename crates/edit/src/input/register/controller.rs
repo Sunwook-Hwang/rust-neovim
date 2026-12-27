@@ -397,20 +397,13 @@ pub fn reovim_ex_display(command: &crate::value::abi_types::Exarg) {
         let insert = super::super::edit::reovim_get_last_insert();
         let last_cmdline = reovim_base::editor_globals::LAST_CMDLINE.get();
         let text_of = |text: *mut u8| (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
+        let file_name = reovim_base::live_state::current_buffer()
+            .and_then(|buffer| buffer.read_cstr(reovim_base::typed_refs::buf::FNAME));
         for index in 0..3 {
             let (name, text, skip, prefix) = match index {
                 0 => (b'.', text_of(insert.data), true, &b"\n  c  \".   "[..]),
                 1 => (b':', last_cmdline.as_deref(), false, &b"\n  c  \":   "[..]),
-                _ => (
-                    b'%',
-                    text_of(
-                        *current_buffer()
-                            .add(super::FILENAME_OFFSET)
-                            .cast::<*mut u8>(),
-                    ),
-                    false,
-                    &b"\n  c  \"%   "[..],
-                ),
+                _ => (b'%', file_name.as_deref(), false, &b"\n  c  \"%   "[..]),
             };
             if let Some(text) = text
                 && wanted(name)

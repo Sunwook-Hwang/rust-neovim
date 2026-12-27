@@ -220,15 +220,17 @@ pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
 ) -> *mut u8 {
     const FOLDEXPR: reovim_state::typed_refs::FieldOffset<
         reovim_state::typed_refs::WindowTag,
-        *mut u8,
+        reovim_base::option_text::StringOption,
     > = reovim_state::typed_refs::FieldOffset::new(W_P_FDE);
     // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut());
         if text {
-            win_ref.read(reovim_state::typed_refs::win::FOLDTEXT)
+            win_ref
+                .as_live()
+                .text_ptr(reovim_state::typed_refs::win::FOLDTEXT)
         } else {
-            win_ref.read(FOLDEXPR)
+            win_ref.as_live().text_ptr(FOLDEXPR)
         }
     }
 }

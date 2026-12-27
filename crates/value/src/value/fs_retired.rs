@@ -65,7 +65,7 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
 /// The buffer's own `'path'`, null or empty when the global value applies.
 pub(super) fn fs_local_path() -> *const u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
-        b.read(reovim_base::typed_refs::buf::PATH).cast_const()
+        b.text_ptr(reovim_base::typed_refs::buf::PATH).cast_const()
     })
 }
 

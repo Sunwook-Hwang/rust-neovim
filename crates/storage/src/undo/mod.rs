@@ -4,6 +4,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::option_text::OptionText;
 use reovim_base::{
     Mark, Position,
     allocation::{self},
@@ -373,7 +374,7 @@ fn undo_clear(buf: &mut LiveBufferMut<'_>) {
     buf.write(buf::U_CURHEAD, ptr::null_mut());
     buf.write(buf::UNDO_SYNCED, true);
     buf.write(buf::U_NUMHEAD, 0);
-    buf.write(buf::U_LINE_PTR, ptr::null_mut());
+    buf.set_text(buf::U_LINE_PTR, None);
     buf.write(buf::U_LINE_LNUM, 0);
 }
 
@@ -415,14 +416,9 @@ pub fn clear_undo(buf: &mut LiveBufferMut<'_>) {
 
 /// Forgets the line that `U` brings back.
 pub fn clear_line(buf: &mut LiveBufferMut<'_>) {
-    let line_ptr = buf.as_ref().read(buf::U_LINE_PTR);
-    if line_ptr.is_null() {
-        return;
+    if buf.replace_text(buf::U_LINE_PTR, None).is_some() {
+        buf.write(buf::U_LINE_LNUM, 0);
     }
-    // SAFETY: Buffer exclusively owns `U_LINE_PTR`.
-    unsafe { allocation::reovim_xfree(line_ptr.cast()) };
-    buf.write(buf::U_LINE_PTR, ptr::null_mut());
-    buf.write(buf::U_LINE_LNUM, 0);
 }
 
 /// Saved line pointer is NULL or an owned allocation; no live borrow survives freeing.
@@ -452,8 +448,8 @@ fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
         }
     });
     buf.write(buf::U_LINE_COLNR, col);
-    let dup = memline::ml_dup_line(buf, line);
-    buf.write(buf::U_LINE_PTR, dup);
+    let saved = memline::with_buf_line(buf.as_ref(), line, OptionText::copy_of);
+    buf.set_text(buf::U_LINE_PTR, Some(saved));
 }
 
 /// Buffer owns its saved U line and current window's cursor is readable.
@@ -697,7 +693,7 @@ pub fn reovim_undo_line() {
         return;
     };
     let line = buf.as_ref().read(buf::U_LINE_LNUM);
-    if buf.as_ref().read(buf::U_LINE_PTR).is_null() || line > buf.as_ref().line_count() {
+    if buf.as_ref().text_ptr(buf::U_LINE_PTR).is_null() || line > buf.as_ref().line_count() {
         crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
         return;
     }
@@ -705,23 +701,20 @@ pub fn reovim_undo_line() {
         return;
     }
     let line = buf.as_ref().read(buf::U_LINE_LNUM);
-    let saved_ptr = buf.as_ref().read(buf::U_LINE_PTR);
-    let old = memline::ml_dup_line(&mut buf, line);
-    // SAFETY: `curbuf`, `curwin`, and saved U-line allocation are live across host reentry.
-    unsafe {
-        memline::replace_current_line(line, CStr::from_ptr(saved_ptr.cast()).to_bytes());
-        crate::upcalls::reovim_upcall_l4d_em_splice_cols(
-            &mut buf,
-            line - 1,
-            0,
-            string_len(old) as i32,
-            string_len(saved_ptr.cast_const()) as i32,
-            1,
-        );
-        retired::change_bytes(line, 0);
-        allocation::reovim_xfree(saved_ptr.cast());
-    }
-    buf.write(buf::U_LINE_PTR, old);
+    let saved = buf.read_cstr(buf::U_LINE_PTR).unwrap_or_default();
+    let old = memline::with_buf_line(buf.as_ref(), line, OptionText::copy_of);
+    // `saved` keeps the text it reads, also when user code runs here.
+    memline::replace_current_line(line, saved.to_bytes());
+    crate::upcalls::reovim_upcall_l4d_em_splice_cols(
+        &mut buf,
+        line - 1,
+        0,
+        old.count_bytes() as i32,
+        saved.count_bytes() as i32,
+        1,
+    );
+    retired::change_bytes(line, 0);
+    buf.set_text(buf::U_LINE_PTR, Some(old));
     let col = buf.as_ref().read(buf::U_LINE_COLNR);
     if let Some(mut win) = current_window_mut() {
         let mut cur = win.as_ref().read(win::CURSOR);

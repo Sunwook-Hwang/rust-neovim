@@ -22,7 +22,7 @@ pub(super) fn indent_level(info: &mut FoldLine) {
         return;
     };
     let buf_ptr = buffer.as_ptr();
-    let fdi = w.read(reovim_state::typed_refs::win::FOLDIGNORE);
+    let fdi = w.text_ptr(reovim_state::typed_refs::win::FOLDIGNORE);
     let nestmax = w.read(reovim_state::typed_refs::win::FOLDNESTMAX).max(0) as i32;
     // SAFETY: `buf_ptr` is a live `buf_T` with a NUL-terminated line at `line` and live `foldignore`.
     unsafe {

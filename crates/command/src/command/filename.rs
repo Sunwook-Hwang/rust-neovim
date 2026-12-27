@@ -361,7 +361,7 @@ pub fn reovim_replace_makeprg(e: &mut ExCommand<'_>) {
     let program = if local.is_empty() {
         global.to_bytes()
     } else {
-        local
+        &local
     };
     e.advance_arg(super::arguments::skipwhite_offset(e.arg()));
     let line = format_makeprg_command(program, e.arg());
@@ -449,7 +449,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 0 => {
                     let cur =
                         crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-                    let fname = cur.read(buf::FNAME);
+                    let fname = cur.text_ptr(buf::FNAME);
                     if fname.is_null() {
                         result = c"".as_ptr().cast_mut().cast();
                         valid = 0;
@@ -497,7 +497,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             if !line.is_null() {
                                 *line = id(10);
                             }
-                            let fname = live_b.read(buf::FNAME);
+                            let fname = live_b.text_ptr(buf::FNAME);
                             if fname.is_null() {
                                 result = c"".as_ptr().cast_mut().cast();
                                 valid = 0;

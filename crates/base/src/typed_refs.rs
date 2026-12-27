@@ -11,6 +11,7 @@ use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::arena::{FrameId, WindowId};
+use crate::option_text::{OptionBytes, OptionText, OptionTextRef, StringOption};
 
 /// Marker tag for Neovim `buf_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,26 +234,26 @@ pub type LiveSynBlock<'a> = LiveRef<'a, SynBlockTag>;
 
 /// Typed `synblock_T` field offsets.
 pub mod synblock {
-    use super::{FieldOffset, SynBlockTag};
+    use super::{FieldOffset, StringOption, SynBlockTag};
     use crate::garray::GArray;
     use crate::window_consts as window;
 
     pub const LANGUAGES: FieldOffset<SynBlockTag, GArray> =
         FieldOffset::new(window::SYNTAX_LANGUAGES);
-    pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, *mut u8> =
+    pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_SPELL_LANGUAGE);
     pub const MIDWORDS: FieldOffset<SynBlockTag, [bool; 256]> =
         FieldOffset::new(window::SYNTAX_MIDWORDS);
-    pub const MIDWORDS_MULTIBYTE: FieldOffset<SynBlockTag, *mut u8> =
+    pub const MIDWORDS_MULTIBYTE: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_MIDWORDS_MULTIBYTE);
-    pub const CAP_PATTERN: FieldOffset<SynBlockTag, *mut u8> =
+    pub const CAP_PATTERN: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_CAP_PATTERN);
-    pub const SPELL_FILE: FieldOffset<SynBlockTag, *mut u8> =
+    pub const SPELL_FILE: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_SPELL_FILE);
     pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =
         FieldOffset::new(crate::options_consts::SYNTAX_SPELL_FLAGS);
     pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
-    pub const SPELLOPTIONS: FieldOffset<SynBlockTag, *mut u8> = FieldOffset::new(1112);
+    pub const SPELLOPTIONS: FieldOffset<SynBlockTag, StringOption> = FieldOffset::new(1112);
 }
 
 /// Marker tag for Neovim `aucmd_win_T` pointers.
@@ -265,22 +266,22 @@ pub type LiveAucmdWinMut<'a> = LiveRefMut<'a, AucmdWinTag>;
 
 /// Typed `aucmd_win_T` field offsets.
 pub mod aucmd_win {
-    use super::{AucmdWinTag, FieldOffset};
+    use super::{AucmdWinTag, FieldOffset, Link, WindowTag};
     use crate::window_consts as window;
-    use core::ffi::c_void;
 
-    pub const WINDOW: FieldOffset<AucmdWinTag, *mut c_void> =
+    pub const WINDOW: FieldOffset<AucmdWinTag, Link<WindowTag>> =
         FieldOffset::new(window::AUCMD_WINDOW);
 }
 
 /// Typed `wininfo_T` field offsets.
 pub mod wininfo {
-    use super::{FieldOffset, WinInfoTag};
+    use super::{FMarkTag, FieldOffset, Inline, Link, WinInfoTag, WindowTag};
     use crate::window_consts as window;
     use core::ffi::c_void;
 
-    pub const WINDOW: FieldOffset<WinInfoTag, *mut c_void> = FieldOffset::new(window::INFO_WINDOW);
-    pub const MARK: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_MARK);
+    pub const WINDOW: FieldOffset<WinInfoTag, Link<WindowTag>> =
+        FieldOffset::new(window::INFO_WINDOW);
+    pub const MARK: FieldOffset<WinInfoTag, Inline<FMarkTag>> = FieldOffset::new(window::INFO_MARK);
     pub const OPTSET: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_OPTSET);
     pub const OPTIONS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_OPTIONS);
     pub const DIFF: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_DIFF);
@@ -331,6 +332,157 @@ impl<Tag, T> FieldOffset<Tag, T> {
     #[inline(always)]
     pub const fn offset(self) -> usize {
         self.offset
+    }
+}
+
+/// A field that names another record, or none.
+///
+/// A link is made from a live handle only, and the records it can name (windows, buffers and the
+/// syntax blocks in them) lie in places that are never given back: see [`crate::blocks`]. So what a
+/// link names can be read at any time. When it was freed, it reads blank.
+#[repr(transparent)]
+pub struct Link<Tag>(Option<TypedRef<Tag>>);
+
+impl<Tag> Clone for Link<Tag> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Tag> Copy for Link<Tag> {}
+
+impl<Tag> PartialEq for Link<Tag> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<Tag> Eq for Link<Tag> {}
+
+impl<Tag> PartialEq<*mut c_void> for Link<Tag> {
+    #[inline(always)]
+    fn eq(&self, other: &*mut c_void) -> bool {
+        self.as_ptr() == *other
+    }
+}
+
+impl<Tag> PartialEq<Link<Tag>> for *mut c_void {
+    #[inline(always)]
+    fn eq(&self, other: &Link<Tag>) -> bool {
+        *self == other.as_ptr()
+    }
+}
+
+impl<Tag> core::fmt::Debug for Link<Tag> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<Tag> Link<Tag> {
+    pub const NONE: Self = Self(None);
+
+    #[inline(always)]
+    pub fn as_ptr(self) -> *mut c_void {
+        self.0.map_or(core::ptr::null_mut(), TypedRef::as_ptr)
+    }
+
+    #[inline(always)]
+    pub fn is_null(self) -> bool {
+        self.0.is_none()
+    }
+}
+
+macro_rules! link_from {
+    ($($tag:ident),*) => {$(
+        impl From<LiveRef<'_, $tag>> for Link<$tag> {
+            #[inline(always)]
+            fn from(record: LiveRef<'_, $tag>) -> Self {
+                Self(Some(record.raw))
+            }
+        }
+
+        impl From<Option<LiveRef<'_, $tag>>> for Link<$tag> {
+            #[inline(always)]
+            fn from(record: Option<LiveRef<'_, $tag>>) -> Self {
+                Self(record.map(LiveRef::raw))
+            }
+        }
+    )*};
+}
+link_from!(BufferTag, WindowTag, SynBlockTag);
+
+/// The type of a field that is itself a record with typed fields.
+pub struct Inline<Tag>(PhantomData<Tag>);
+
+/// A field type that others may store to behind a shared reference: an atomic with the layout of the
+/// C field.
+pub trait SharedCell: sealed::SharedCell {}
+impl<T: sealed::SharedCell> SharedCell for T {}
+
+mod sealed {
+    pub trait SharedCell {}
+    impl SharedCell for crate::option_values::BoolOption {}
+    impl SharedCell for crate::option_values::NumberOption {}
+    impl SharedCell for super::StringOption {}
+    impl SharedCell for core::sync::atomic::AtomicU32 {}
+}
+
+/// A field that holds a text of its own, or says which one counts.
+pub trait TextField<Tag> {
+    fn cell<'a>(self, record: LiveRef<'a, Tag>) -> Option<&'a StringOption>;
+}
+
+impl<Tag> TextField<Tag> for FieldOffset<Tag, StringOption> {
+    #[inline(always)]
+    fn cell<'a>(self, record: LiveRef<'a, Tag>) -> Option<&'a StringOption> {
+        Some(record.cell(self))
+    }
+}
+
+/// The field [`buf::FNAME`]. C has a pointer there to the text of one of the two other names; here it
+/// says which one, so the name cannot outlive its text.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownName;
+
+/// Which of its names a buffer shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WhichName {
+    None = 0,
+    /// [`buf::FULL_NAME`]
+    Full = 1,
+    /// [`buf::SFNAME`]
+    Short = 2,
+}
+
+impl TextField<BufferTag> for ShownName {
+    #[inline]
+    fn cell<'a>(self, record: LiveRef<'a, BufferTag>) -> Option<&'a StringOption> {
+        match record.read(buf::SHOWN_NAME) {
+            WhichName::None => None,
+            WhichName::Full => Some(record.cell(buf::FULL_NAME)),
+            WhichName::Short => Some(record.cell(buf::SFNAME)),
+        }
+    }
+}
+
+/// Any of the texts of a buffer, for code that chooses between them.
+#[derive(Clone, Copy)]
+pub enum BufferText {
+    Shown,
+    Own(FieldOffset<BufferTag, StringOption>),
+}
+
+impl TextField<BufferTag> for BufferText {
+    #[inline]
+    fn cell<'a>(self, record: LiveRef<'a, BufferTag>) -> Option<&'a StringOption> {
+        match self {
+            Self::Shown => ShownName.cell(record),
+            Self::Own(field) => field.cell(record),
+        }
     }
 }
 
@@ -494,9 +646,6 @@ macro_rules! typed_getter {
     ($(#[$meta:meta])* $name:ident -> $ret:ty, $field:path) => {
         typed_getter!(@impl $(#[$meta])* $name() -> $ret, $field, |_, v| v);
     };
-    (opt_ref $(#[$meta:meta])* $name:ident -> $target:ident, $field:path) => {
-        typed_getter!(@impl $(#[$meta])* $name() -> Option<$target>, $field, |_, v| $target::from_raw(v));
-    };
     (@impl $(#[$meta:meta])* $name:ident($($arg:ident: $arg_ty:ty),*) -> $ret:ty, $field:path, $map:expr) => {
         $(#[$meta])*
         #[inline(always)]
@@ -514,11 +663,11 @@ macro_rules! typed_getter {
 /// Tag types whose native structs form an intrusive singly-linked list via a `NEXT` pointer.
 pub trait LinkedListTag: Sized + 'static {
     /// Byte offset of the `*_next` pointer field within the native struct.
-    const NEXT: FieldOffset<Self, *mut c_void>;
+    const NEXT: FieldOffset<Self, Link<Self>>;
 }
 
 impl LinkedListTag for BufferTag {
-    const NEXT: FieldOffset<Self, *mut c_void> = buf::NEXT;
+    const NEXT: FieldOffset<Self, Link<Self>> = buf::NEXT;
 }
 
 /// Safe iterator over a native intrusive linked list (`buf_T` or `win_T`).
@@ -634,51 +783,75 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         unsafe { self.raw.read(offset) }
     }
 
-    /// The first byte of a NUL-terminated string field, 0 if it is empty or null.
+    /// The cell of a field that is stored to behind other readers of the object.
     #[inline(always)]
-    pub fn first_byte(self, offset: FieldOffset<Tag, *mut u8>) -> u8 {
-        let ptr = self.read(offset);
-        if ptr.is_null() {
-            return 0;
-        }
-        // SAFETY: `LiveRef<'a, Tag>` guarantees that a string field that is not null has a NUL.
-        unsafe { *ptr }
+    pub fn cell<T: SharedCell>(self, field: FieldOffset<Tag, T>) -> &'a T {
+        // SAFETY: the object has a `T` at `field` for `'a`. A `SharedCell` is made of atomics, so a
+        // shared reference to it stays valid while others store to the field.
+        unsafe { &*self.field_ptr(field) }
     }
 
-    /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
+    /// The text cell of `field`; `None` for the shown name of a buffer that has none.
     #[inline(always)]
-    pub fn read_cstr_bytes(self, offset: FieldOffset<Tag, *mut u8>) -> &'a [u8] {
-        // Most string options are empty: no length to look for then.
-        if self.first_byte(offset) == 0 {
-            return &[];
-        }
-        self.read_cstr(offset)
-            .map_or(&[], core::ffi::CStr::to_bytes)
+    pub fn text(self, field: impl TextField<Tag>) -> Option<&'a StringOption> {
+        field.cell(self)
     }
 
-    /// Safely borrows a NUL-terminated `*mut u8` string field; `None` if null.
+    /// The first byte of a text, 0 if it is empty or not set.
     #[inline(always)]
-    pub fn read_cstr(self, offset: FieldOffset<Tag, *mut u8>) -> Option<&'a core::ffi::CStr> {
-        let ptr = self.read(offset);
-        // SAFETY: `LiveRef<'a, Tag>` guarantees non-null string fields are valid NUL-terminated C strings.
-        (!ptr.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(ptr.cast()) })
+    pub fn first_byte(self, field: impl TextField<Tag>) -> u8 {
+        self.text(field).map_or(0, StringOption::first_byte)
+    }
+
+    /// Whether the text is set: C `field != NULL`. An empty text is set.
+    #[inline(always)]
+    pub fn has_text(self, field: impl TextField<Tag>) -> bool {
+        self.text(field).is_some_and(StringOption::is_initialized)
+    }
+
+    /// The text without its NUL, empty when it is not set. What this returns stays as it is when the
+    /// field gets another text.
+    #[inline(always)]
+    pub fn read_cstr_bytes(self, field: impl TextField<Tag>) -> OptionBytes {
+        self.text(field)
+            .map_or_else(OptionBytes::default, StringOption::read_bytes)
+    }
+
+    /// The text, `None` when it is not set. What this returns stays as it is when the field gets
+    /// another text.
+    #[inline(always)]
+    pub fn read_cstr(self, field: impl TextField<Tag>) -> Option<OptionTextRef> {
+        self.text(field)
+            .filter(|text| text.is_initialized())
+            .map(StringOption::read)
+    }
+
+    /// The address of the text, null when it is not set, for a caller that still works on raw text.
+    /// Nothing keeps the text behind it alive.
+    #[inline(always)]
+    pub fn text_ptr(self, field: impl TextField<Tag>) -> *mut u8 {
+        self.text(field)
+            .map_or(core::ptr::null_mut(), StringOption::address)
     }
 
     /// Safely follows a typed nullable pointer field to another live native struct.
     #[inline(always)]
     pub fn read_linked<OtherTag>(
         self,
-        offset: FieldOffset<Tag, *mut c_void>,
+        field: impl ReadableField<Tag, Value = Link<OtherTag>>,
     ) -> Option<LiveRef<'a, OtherTag>> {
-        TypedRef::from_raw(self.read(offset)).map(|raw| LiveRef {
+        self.read(field).0.map(|raw| LiveRef {
             raw,
             _life: PhantomData,
         })
     }
 
-    /// Safely borrows an inline embedded native struct at `offset` within `self`.
+    /// The record that lies inside of this one at `offset`.
     #[inline(always)]
-    pub fn sub_ref<OtherTag, T>(self, offset: FieldOffset<Tag, T>) -> LiveRef<'a, OtherTag> {
+    pub fn sub_ref<OtherTag>(
+        self,
+        offset: FieldOffset<Tag, Inline<OtherTag>>,
+    ) -> LiveRef<'a, OtherTag> {
         LiveRef {
             raw: TypedRef::from_raw(self.field_ptr(offset).cast())
                 .expect("embedded field of live struct is non-null"),
@@ -742,16 +915,44 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         self.as_ref().read(offset)
     }
 
-    /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
+    /// See [`LiveRef::read_cstr_bytes`].
     #[inline(always)]
-    pub fn read_cstr_bytes(&self, offset: FieldOffset<Tag, *mut u8>) -> &[u8] {
-        self.as_ref().read_cstr_bytes(offset)
+    pub fn read_cstr_bytes(&self, field: impl TextField<Tag>) -> OptionBytes {
+        self.as_ref().read_cstr_bytes(field)
     }
 
-    /// Safely borrows a NUL-terminated `*mut u8` string field; `None` if null.
+    /// See [`LiveRef::read_cstr`].
     #[inline(always)]
-    pub fn read_cstr(&self, offset: FieldOffset<Tag, *mut u8>) -> Option<&core::ffi::CStr> {
-        self.as_ref().read_cstr(offset)
+    pub fn read_cstr(&self, field: impl TextField<Tag>) -> Option<OptionTextRef> {
+        self.as_ref().read_cstr(field)
+    }
+
+    /// See [`LiveRef::has_text`].
+    #[inline(always)]
+    pub fn has_text(&self, field: impl TextField<Tag>) -> bool {
+        self.as_ref().has_text(field)
+    }
+
+    /// See [`LiveRef::text_ptr`].
+    #[inline(always)]
+    pub fn text_ptr(&self, field: impl TextField<Tag>) -> *mut u8 {
+        self.as_ref().text_ptr(field)
+    }
+
+    /// Gives the field `text` and frees the one it had, as soon as nobody reads it.
+    #[inline]
+    pub fn set_text(&mut self, field: FieldOffset<Tag, StringOption>, text: Option<OptionText>) {
+        drop(self.replace_text(field, text));
+    }
+
+    /// Gives the field `text` and returns the one it had, `None` when it was not set.
+    #[inline]
+    pub fn replace_text(
+        &mut self,
+        field: FieldOffset<Tag, StringOption>,
+        text: Option<OptionText>,
+    ) -> Option<OptionText> {
+        self.as_ref().cell(field).exchange(text)
     }
 
     /// Safely writes a value to the field described by `offset`.
@@ -784,9 +985,9 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     #[inline(always)]
     pub fn into_linked_mut<OtherTag>(
         self,
-        offset: FieldOffset<Tag, *mut c_void>,
+        field: impl ReadableField<Tag, Value = Link<OtherTag>>,
     ) -> Option<LiveRefMut<'a, OtherTag>> {
-        let raw = self.as_ref().read_linked::<OtherTag>(offset)?.raw();
+        let raw = self.as_ref().read_linked(field)?.raw();
         Some(LiveRefMut {
             raw,
             _life: PhantomData,
@@ -797,9 +998,9 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
     #[inline(always)]
     pub fn linked_mut<OtherTag>(
         &mut self,
-        offset: FieldOffset<Tag, *mut c_void>,
+        field: impl ReadableField<Tag, Value = Link<OtherTag>>,
     ) -> Option<LiveRefMut<'_, OtherTag>> {
-        let raw = self.as_ref().read_linked::<OtherTag>(offset)?.raw();
+        let raw = self.as_ref().read_linked(field)?.raw();
         Some(LiveRefMut {
             raw,
             _life: PhantomData,
@@ -829,6 +1030,28 @@ impl BufferTypeKind {
             Self::Prompt => buftype.starts_with(b"p"),
             Self::Nofile => buftype.starts_with(b"nof"),
         }
+    }
+}
+
+impl LiveBuffer<'_> {
+    /// Which of its names the buffer shows.
+    #[inline]
+    pub fn shown_name(self) -> WhichName {
+        self.read(buf::SHOWN_NAME)
+    }
+}
+
+impl LiveBufferMut<'_> {
+    /// Shows the full name, the short one or none.
+    #[inline]
+    pub fn show_name(&mut self, which: WhichName) {
+        self.write(buf::SHOWN_NAME, which);
+    }
+
+    /// Takes the names away: full, short.
+    pub fn take_names(&mut self) -> [Option<OptionText>; 2] {
+        self.show_name(WhichName::None);
+        [buf::FULL_NAME, buf::SFNAME].map(|field| self.replace_text(field, None))
     }
 }
 
@@ -918,7 +1141,7 @@ impl<'a> LiveBuffer<'a> {
     pub fn has_type(self, kind: BufferTypeKind) -> bool {
         match kind {
             BufferTypeKind::Help => self.is_help(),
-            _ => kind.matches(self.read_cstr_bytes(buf::BUFTYPE)),
+            _ => kind.matches(&self.read_cstr_bytes(buf::BUFTYPE)),
         }
     }
 
@@ -935,11 +1158,6 @@ impl<'a> LiveBuffer<'a> {
     #[inline(always)]
     pub fn terminal_channel(self) -> Option<u64> {
         (!self.read(buf::TERMINAL).is_null()).then(|| self.read(buf::CHANNEL) as u64)
-    }
-
-    #[inline(always)]
-    pub fn buftype_ptr(self) -> *const u8 {
-        self.read(buf::BUFTYPE).cast_const()
     }
 }
 
@@ -1178,11 +1396,6 @@ impl<'a> LiveWindow<'a> {
     pub fn prev(self) -> Option<LiveWindow<'a>> {
         self.read(win::PREV)?.live()
     }
-
-    #[inline(always)]
-    pub fn alist(self) -> Option<LiveAlist<'a>> {
-        self.read_linked(win::ALIST)
-    }
 }
 
 impl<'a> LiveWinInfo<'a> {
@@ -1374,6 +1587,14 @@ pub(crate) fn listed_buffer_mut<'a>(raw: BufferRef) -> LiveBufferMut<'a> {
     }
 }
 
+/// The syntax block that `window_store` keeps for a window of its own.
+pub(crate) fn own_syntax_block<'a>(raw: TypedRef<SynBlockTag>) -> LiveSynBlock<'a> {
+    LiveRef {
+        raw,
+        _life: PhantomData,
+    }
+}
+
 /// A window a tab page names. Windows leave their tab page before they are freed.
 pub(crate) fn listed_window<'a>(raw: WindowRef) -> LiveWindow<'a> {
     LiveRef {
@@ -1391,20 +1612,6 @@ pub(crate) fn listed_window_mut<'a>(raw: WindowRef) -> LiveWindowMut<'a> {
 }
 
 impl BufferRef {
-    typed_getter!(opt_ref
-        /// Returns the next buffer in the global buffer linked list (`b_next`), if any.
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
-        next -> BufferRef, buf::NEXT
-    );
-    typed_getter!(opt_ref
-        /// Returns the previous buffer in the global buffer linked list (`b_prev`), if any.
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
-        prev -> BufferRef, buf::PREV
-    );
     typed_getter!(
         /// Returns the buffer handle/number (`b_fnum`).
         ///
@@ -1436,13 +1643,6 @@ impl BufferRef {
 }
 
 impl WindowRef {
-    typed_getter!(opt_ref
-        /// Returns the buffer displayed by this window (`w_buffer`), if non-null.
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
-        buffer -> BufferRef, win::BUFFER
-    );
     typed_getter!(
         /// Returns the window handle (`handle`).
         ///
@@ -1489,19 +1689,25 @@ impl WindowRef {
 
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
 pub mod buf {
-    use super::{BufferTag, FieldOffset, ReadOnlyField};
+    use super::{
+        BufferTag, FieldOffset, Inline, Link, ReadOnlyField, ShownName, StringOption, SynBlockTag,
+        WhichName,
+    };
     use crate::deleted_text::DeletedCounts;
     use crate::options_consts as oc;
     use crate::window_consts as window;
     use core::ffi::c_void;
 
-    pub const NEXT: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_NEXT);
-    pub const PREV: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_PREV);
+    pub const NEXT: FieldOffset<BufferTag, Link<BufferTag>> = FieldOffset::new(window::BUFFER_NEXT);
+    pub const PREV: FieldOffset<BufferTag, Link<BufferTag>> = FieldOffset::new(window::BUFFER_PREV);
     pub const NUMBER: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_NUMBER);
     /// Written by `memline::Lines` only, together with the "no lines" flag.
     pub const LINES: ReadOnlyField<BufferTag, i32> = ReadOnlyField::new(window::BUF_LINES);
-    pub const SFNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_SFNAME);
-    pub const FNAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(window::BUF_FNAME);
+    pub const SFNAME: FieldOffset<BufferTag, StringOption> = FieldOffset::new(window::BUF_SFNAME);
+    /// The name that is shown (`b_fname`): one of the two others.
+    pub const FNAME: ShownName = ShownName;
+    pub(super) const SHOWN_NAME: FieldOffset<BufferTag, WhichName> =
+        FieldOffset::new(window::BUF_FNAME);
     pub const WINDOWS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_WINDOWS);
     /// See `has_no_lines`; written by `memline::Lines` only.
     pub(super) const MLFLAGS: ReadOnlyField<BufferTag, i32> =
@@ -1516,32 +1722,38 @@ pub mod buf {
     pub const UNDO_SYNCED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_UNDO_SYNCED);
     pub const VARS: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(window::BUFFER_VARS);
-    pub const BACKUPCOPY: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_BACKUPCOPY);
+    pub const BACKUPCOPY: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_BACKUPCOPY);
     pub const BACKUP_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_BACKUP_FLAGS);
     pub const BINARY: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_BINARY);
-    pub const FILEFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FORMAT);
+    pub const FILEFORMAT: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_FORMAT);
     pub const CHANGED: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_CHANGED);
-    pub const COMPLETE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_COMPLETE);
+    pub const COMPLETE: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_COMPLETE);
     pub const COMPLETE_FLAGS: FieldOffset<BufferTag, u32> =
         FieldOffset::new(oc::BUFFER_COMPLETE_FLAGS);
-    pub const EQUAL_PROGRAM: FieldOffset<BufferTag, *mut u8> =
+    pub const EQUAL_PROGRAM: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_EQUAL_PROGRAM);
-    pub const FILETYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FILETYPE);
-    pub const FIND_FUNCTION: FieldOffset<BufferTag, *mut u8> =
+    pub const FILETYPE: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_FILETYPE);
+    pub const FIND_FUNCTION: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_FIND_FUNCTION);
     pub const FLAGS: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_FLAGS);
-    pub const FORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FORMAT);
-    pub const FORMATLIST: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FORMATLIST);
+    pub const FORMAT: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_FORMAT);
+    pub const FORMATLIST: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_FORMATLIST);
     pub const HELP: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_HELP);
-    pub const HIDDEN: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_HIDDEN);
+    pub const HIDDEN: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_HIDDEN);
     pub const INITIALIZED: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
     pub const INSERT_MODE: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_INSERT_MODE);
-    pub const KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_KEYMAP);
+    pub const KEYMAP: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_KEYMAP);
     /// 'iskeyword' (`b_p_isk`).
-    pub const ISKEYWORD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_ISKEYWORD);
+    pub const ISKEYWORD: FieldOffset<BufferTag, StringOption> =
+        FieldOffset::new(oc::BUFFER_ISKEYWORD);
     /// 'keywordprg' (`b_p_kp`).
-    pub const KEYWORD_PROGRAM: FieldOffset<BufferTag, *mut u8> =
+    pub const KEYWORD_PROGRAM: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_KEYWORD_PROGRAM);
     pub const LISTED: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_LISTED);
     pub const MEMFILE: FieldOffset<BufferTag, *mut c_void> =
@@ -1558,24 +1770,25 @@ pub mod buf {
     pub const SHIFTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SHIFTWIDTH);
     pub const SOFT_TABSTOPS: FieldOffset<BufferTag, *mut i32> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOPS);
-    pub const SOFT_TABSTOP_SAVED: FieldOffset<BufferTag, *mut u8> =
+    pub const SOFT_TABSTOP_SAVED: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOP_SAVED);
-    pub const SOFT_TABSTOP_TEXT: FieldOffset<BufferTag, *mut u8> =
+    pub const SOFT_TABSTOP_TEXT: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOP_TEXT);
     pub const SWAPFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_SWAPFILE);
     pub const SYNMAXCOL: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SYNMAXCOL);
-    pub const SYNBLOCK: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUF_SYNTAX);
-    pub const SYNTAX_OPTION: FieldOffset<BufferTag, *mut u8> =
+    pub const SYNBLOCK: FieldOffset<BufferTag, Inline<SynBlockTag>> =
+        FieldOffset::new(window::BUF_SYNTAX);
+    pub const SYNTAX_OPTION: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_SYNTAX_OPTION);
     pub const TABSTOPS: FieldOffset<BufferTag, *mut i32> = FieldOffset::new(oc::BUFFER_TABSTOPS);
-    pub const TABSTOP_TEXT: FieldOffset<BufferTag, *mut u8> =
+    pub const TABSTOP_TEXT: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_TABSTOP_TEXT);
     pub const TABSTOP_VALUE: FieldOffset<BufferTag, i64> =
         FieldOffset::new(oc::BUFFER_TABSTOP_VALUE);
-    pub const TAGCASE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_TAGCASE);
+    pub const TAGCASE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_TAGCASE);
     pub const TAG_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(oc::BUFFER_TAG_FLAGS);
     pub const TERMINAL: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(oc::BUFFER_TERMINAL);
-    pub const TYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_TYPE);
+    pub const TYPE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(oc::BUFFER_TYPE);
     pub const UNDOLEVELS: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_UNDOLEVELS);
     pub const UNDO_FILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_UNDO_FILE);
     pub const WARNED: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_WARNED);
@@ -1629,14 +1842,14 @@ pub mod buf {
     pub const UNDOFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_UNDOFILE);
     pub const PROMPT_APPEND: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_PROMPT_APPEND);
-    pub const PROMPT_TEXT: FieldOffset<BufferTag, *mut u8> =
+    pub const PROMPT_TEXT: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(window::BUFFER_PROMPT_TEXT);
     pub const SAVING: FieldOffset<BufferTag, bool> = FieldOffset::new(window::BUFFER_SAVING);
     pub const SCOPE_VARIABLE: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_SCOPE_VARIABLE);
     pub const SPLIT_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_SPLIT_LOCK);
     pub const START_BOM: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_BOM);
-    pub const START_ENCODING: FieldOffset<BufferTag, *mut u8> =
+    pub const START_ENCODING: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(window::BUFFER_START_ENCODING);
     pub const START_EOF: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOF);
     pub const START_EOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOL);
@@ -1658,12 +1871,12 @@ pub mod buf {
 
     // Wave 2B `buf_T` descriptors (1:1 verified against `spec/buffer_defs.h`).
     /// `offsetof(buf_T, b_ffname)` (`char *`)
-    pub const FULL_NAME: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(160);
-    pub const BUFTYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10152);
+    pub const FULL_NAME: FieldOffset<BufferTag, StringOption> = FieldOffset::new(160);
+    pub const BUFTYPE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10152);
     /// `offsetof(buf_T, b_p_inf)` (`int`)
     pub const INFERCASE: FieldOffset<BufferTag, i32> = FieldOffset::new(10440);
     /// `offsetof(buf_T, b_p_mps)` (`char *`)
-    pub const MATCHPAIRS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10568);
+    pub const MATCHPAIRS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10568);
     /// `offsetof(buf_T, b_changed_invalid)` (`bool`)
     pub const CHANGED_INVALID: FieldOffset<BufferTag, bool> = FieldOffset::new(212);
     /// `offsetof(buf_T, changedtick_di.di_tv.vval.v_number)` (`varnumber_T` / `i64`)
@@ -1717,7 +1930,7 @@ pub mod buf {
     /// `offsetof(buf_T, b_u_save_nr_cur)` (`int`)
     pub const U_SAVE_NR_CUR: FieldOffset<BufferTag, i32> = FieldOffset::new(7808);
     /// `offsetof(buf_T, b_u_line_ptr)` (`char *`)
-    pub const U_LINE_PTR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(7816);
+    pub const U_LINE_PTR: FieldOffset<BufferTag, StringOption> = FieldOffset::new(7816);
     /// `offsetof(buf_T, b_u_line_lnum)` (`linenr_T` / `i32`)
     pub const U_LINE_LNUM: FieldOffset<BufferTag, i32> = FieldOffset::new(7824);
     /// `offsetof(buf_T, b_u_line_colnr)` (`colnr_T` / `i32`)
@@ -1729,19 +1942,19 @@ pub mod buf {
     /// `offsetof(buf_T, b_p_cin)` (`int`)
     pub const CINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10184);
     /// `offsetof(buf_T, b_p_com)` (`char *`)
-    pub const COMMENTS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10224);
+    pub const COMMENTS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10224);
     /// `offsetof(buf_T, b_p_cms)` (`char *`)
-    pub const COMMENTSTRING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10232);
+    pub const COMMENTSTRING: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10232);
     /// `offsetof(buf_T, b_p_tfu)` (`char *`)
-    pub const TAGFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10328);
+    pub const TAGFUNC: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10328);
     /// `offsetof(buf_T, b_p_et)` (`int`)
     pub const EXPANDTAB: FieldOffset<BufferTag, i32> = FieldOffset::new(10388);
     /// `offsetof(buf_T, b_p_fo)` (`char *`)
-    pub const FORMATOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10424);
+    pub const FORMATOPTIONS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10424);
     /// `offsetof(buf_T, b_p_inde)` (`char *`)
-    pub const INDENTEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10488);
+    pub const INDENTEXPR: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10488);
     /// `offsetof(buf_T, b_p_fex)` (`char *`)
-    pub const FORMATEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10520);
+    pub const FORMATEXPR: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10520);
     /// `offsetof(buf_T, b_p_lisp)` (`int`)
     pub const LISP: FieldOffset<BufferTag, i32> = FieldOffset::new(10544);
     /// `offsetof(buf_T, b_p_pi)` (`int`)
@@ -1751,11 +1964,11 @@ pub mod buf {
     /// `offsetof(buf_T, b_p_sts)` (`OptInt` / `i64`)
     pub const SOFT_TABSTOP: FieldOffset<BufferTag, i64> = FieldOffset::new(10648);
     /// `offsetof(buf_T, b_p_sua)` (`char *`)
-    pub const SUFFIXESADD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10664);
+    pub const SUFFIXESADD: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10664);
     /// `offsetof(buf_T, b_p_path)` (`char *`)
-    pub const PATH: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10840);
+    pub const PATH: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10840);
     /// `offsetof(buf_T, b_p_tags)` (`char *`)
-    pub const TAGS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10856);
+    pub const TAGS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10856);
     /// `offsetof(buf_T, b_ind_maxparen)` (`int`)
     pub const IND_MAXPAREN: FieldOffset<BufferTag, i32> = FieldOffset::new(11052);
     /// `offsetof(buf_T, b_ind_maxcomment)` (`int`)
@@ -1779,9 +1992,9 @@ pub mod buf {
     /// `offsetof(buf_T, b_p_bomb)` (`int`)
     pub const BOMB: FieldOffset<BufferTag, i32> = FieldOffset::new(10140);
     /// `offsetof(buf_T, b_p_def)` (`char *`)
-    pub const DEFINE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10456);
+    pub const DEFINE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10456);
     /// `offsetof(buf_T, b_p_inc)` (`char *`)
-    pub const INCLUDE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10464);
+    pub const INCLUDE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10464);
     /// `offsetof(buf_T, b_p_fs)` (`int`)
     pub const FSYNC: FieldOffset<BufferTag, i32> = FieldOffset::new(10532);
     /// `offsetof(buf_T, flush_count)` (`int`)
@@ -1799,37 +2012,37 @@ pub mod buf {
     /// `offsetof(buf_T, b_orig_mode)` (`int`)
     pub const ORIG_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(368);
     /// `offsetof(buf_T, b_p_fenc)` (`char *`)
-    pub const FILEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10400);
+    pub const FILEENCODING: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10400);
     /// `offsetof(buf_T, b_p_menc)` (`char *`, buffer-local 'makeencoding')
-    pub const MAKEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10560);
+    pub const MAKEENCODING: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10560);
     /// `offsetof(buf_T, b_spell)` (`bool`)
     pub const SPELL: FieldOffset<BufferTag, bool> = FieldOffset::new(11171);
     pub const AUTOCOMPLETE: FieldOffset<BufferTag, i32> = FieldOffset::new(10104);
     pub const BUSY: FieldOffset<BufferTag, i64> = FieldOffset::new(10160);
-    pub const CINKEYS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10200);
-    pub const CINOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10192);
-    pub const CINSCOPEDECLS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10216);
-    pub const CINWORDS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10208);
-    pub const COMPLETE_TEXT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10256);
-    pub const COMPLETEFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10280);
+    pub const CINKEYS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10200);
+    pub const CINOPTIONS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10192);
+    pub const CINSCOPEDECLS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10216);
+    pub const CINWORDS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10208);
+    pub const COMPLETE_TEXT: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10256);
+    pub const COMPLETEFUNC: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10280);
     pub const COPYINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10132);
-    pub const DICTIONARY: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10880);
-    pub const DIFFANCHORS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10888);
-    pub const ERRORFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10824);
-    pub const FORMATPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10512);
-    pub const GREPFORMAT: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10800);
-    pub const GREPPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10808);
-    pub const INCLUDEEXPR: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10472);
-    pub const INDENTKEYS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10504);
-    pub const LISPOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10552);
-    pub const LISPWORDS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10944);
-    pub const MAKEPRG: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10816);
-    pub const NRFORMATS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10592);
-    pub const OMNIFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10304);
-    pub const QUOTEESCAPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10608);
+    pub const DICTIONARY: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10880);
+    pub const DIFFANCHORS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10888);
+    pub const ERRORFORMAT: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10824);
+    pub const FORMATPRG: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10512);
+    pub const GREPFORMAT: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10800);
+    pub const GREPPRG: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10808);
+    pub const INCLUDEEXPR: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10472);
+    pub const INDENTKEYS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10504);
+    pub const LISPOPTIONS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10552);
+    pub const LISPWORDS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10944);
+    pub const MAKEPRG: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10816);
+    pub const NRFORMATS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10592);
+    pub const OMNIFUNC: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10304);
+    pub const QUOTEESCAPE: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10608);
     pub const SCROLLBACK: FieldOffset<BufferTag, i64> = FieldOffset::new(10632);
-    pub const THESAURUS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10896);
-    pub const THESAURUSFUNC: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10904);
+    pub const THESAURUS: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10896);
+    pub const THESAURUSFUNC: FieldOffset<BufferTag, StringOption> = FieldOffset::new(10904);
     // How the value was set: `P_INSECURE` and the like, for the options that have it per buffer.
     pub const INCLUDEEXPR_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(10480);
     pub const INDENTEXPR_FLAGS: FieldOffset<BufferTag, u32> = FieldOffset::new(10496);
@@ -1851,7 +2064,10 @@ pub mod w_valid {
 }
 
 pub mod win {
-    use super::{FieldOffset, FrameId, WindowId, WindowTag};
+    use super::{
+        BufferTag, FieldOffset, FrameId, Link, ReadOnlyField, StringOption, SynBlockTag, WindowId,
+        WindowTag,
+    };
     use crate::char_options::GlyphRun;
     use crate::options_consts as oc;
     use crate::window_consts as window;
@@ -1879,7 +2095,11 @@ pub mod win {
     pub const HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_HANDLE);
     /// Read this with [`super::LiveWindow::buffer`] and write it with
     /// [`super::LiveWindowMut::set_buffer`], which also tells the buffer.
-    pub const BUFFER: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_BUFFER);
+    pub const BUFFER: ReadOnlyField<WindowTag, Link<BufferTag>> =
+        ReadOnlyField::new(window::WIN_BUFFER);
+    /// [`BUFFER`] for `LiveWindowMut::set_buffer`, which also lists the window in the buffer.
+    pub(crate) const SHOWN_BUFFER: FieldOffset<WindowTag, Link<BufferTag>> =
+        FieldOffset::new(window::WIN_BUFFER);
     pub const TOPLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPLINE);
     pub const BOTLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_BOTLINE);
     pub const TOPFILL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_TOPFILL);
@@ -1920,14 +2140,14 @@ pub mod win {
     /// `offsetof(win_T, w_ns_set)` (`Set(uint32_t)`).
     pub const NS_SET: FieldOffset<WindowTag, c_void> = FieldOffset::new(48);
     /// `offsetof(win_T, w_p_eiw)` (`'eventignorewin'` C string).
-    pub const P_EIW: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(840);
+    pub const P_EIW: FieldOffset<WindowTag, StringOption> = FieldOffset::new(840);
     /// Number of outermost folds. The folds themselves: [`LiveWindow::with_folds`].
     ///
     /// [`LiveWindow::with_folds`]: super::LiveWindow::with_folds
     pub const FOLD_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WINDOW_FOLDS);
     pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
-    pub const STATUSLINE: FieldOffset<WindowTag, *mut u8> =
+    pub const STATUSLINE: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(window::WIN_STATUSLINE);
     pub const CURSWANT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSWANT);
     pub const FLOATING_WIN: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
@@ -1943,11 +2163,12 @@ pub mod win {
         FieldOffset::new(window::WIN_SET_CURSWANT);
     pub const SKIPCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SKIPCOL);
     pub const SPELL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SPELL);
-    pub const STATUSCOLUMN: FieldOffset<WindowTag, *mut u8> =
+    pub const STATUSCOLUMN: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(window::WIN_STATUSCOLUMN);
     pub const STATUS_HEIGHT: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_STATUS_HEIGHT);
-    pub const SYNTAX: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_SYNTAX);
+    pub const SYNTAX: FieldOffset<WindowTag, Link<SynBlockTag>> =
+        FieldOffset::new(window::WIN_SYNTAX);
     pub const VIEW_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VIEW_HEIGHT);
     pub const WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WIDTH);
     pub const WRAP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_WRAP);
@@ -1957,23 +2178,26 @@ pub mod win {
     pub const ALL_SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
         FieldOffset::new(oc::WINDOW_ALL_SCRIPT_CONTEXTS);
     pub const BLEND: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_BLEND);
-    pub const BRIOPT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_BRIOPT);
+    pub const BRIOPT: FieldOffset<WindowTag, StringOption> = FieldOffset::new(oc::WINDOW_BRIOPT);
     pub const BRIOPT_LIST: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_BRIOPT_LIST);
     pub const CURSORLINE_FLAGS: FieldOffset<WindowTag, u8> =
         FieldOffset::new(oc::WINDOW_CURSORLINE_FLAGS);
-    pub const CURSORLINE_OPTION: FieldOffset<WindowTag, *mut u8> =
+    pub const CURSORLINE_OPTION: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(oc::WINDOW_CURSORLINE_OPTION);
     pub const DIFF: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_DIFF);
-    pub const FILLCHARS: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_FILLCHARS);
+    pub const FILLCHARS: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(oc::WINDOW_FILLCHARS);
     pub const FILL_CHAR_STATE: FieldOffset<WindowTag, oc::FillChars> =
         FieldOffset::new(oc::WINDOW_FILL_CHAR_STATE);
     pub const FLOATING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
-    pub const HIGHLIGHT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_HIGHLIGHT);
+    pub const HIGHLIGHT: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(oc::WINDOW_HIGHLIGHT);
     pub const HIGHLIGHT_DIRTY: FieldOffset<WindowTag, bool> =
         FieldOffset::new(oc::WINDOW_HIGHLIGHT_DIRTY);
     pub const HIGHLIGHT_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_HIGHLIGHT_NAMESPACE);
-    pub const LISTCHARS: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_LISTCHARS);
+    pub const LISTCHARS: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(oc::WINDOW_LISTCHARS);
     pub const LIST_CHAR_STATE: FieldOffset<WindowTag, oc::ListChars> =
         FieldOffset::new(oc::WINDOW_LIST_CHAR_STATE);
     /// The offset of one of the characters of 'listchars'. Code that draws many characters reads the
@@ -2018,22 +2242,25 @@ pub mod win {
     pub const SCROLLBIND_POS: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_SCROLLBIND_POS);
     pub const SCROLLOFF: FieldOffset<WindowTag, i64> = FieldOffset::new(oc::WINDOW_SCROLLOFF);
-    pub const SHOWBREAK: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_SHOWBREAK);
+    pub const SHOWBREAK: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(oc::WINDOW_SHOWBREAK);
     pub const SIDE_SCROLL: FieldOffset<WindowTag, i64> =
         FieldOffset::new(window::WIN_SIDESCROLLOFF);
-    pub const SIGN_OPTION: FieldOffset<WindowTag, *mut u8> =
+    pub const SIGN_OPTION: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(oc::WINDOW_SIGN_OPTION);
-    pub const HIGHLIGHTS: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_HIGHLIGHT);
+    pub const HIGHLIGHTS: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(oc::WINDOW_HIGHLIGHT);
     pub const SIGN_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_SIGN_WIDTH);
     pub const SMOOTHSCROLL: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_SMOOTHSCROLL);
-    pub const VIRTUALEDIT: FieldOffset<WindowTag, *mut u8> =
+    pub const VIRTUALEDIT: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(oc::WINDOW_VIRTUALEDIT);
     pub const VIRTUAL_COLUMN: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_VIRTUAL_COLUMN);
     pub const VIRTUAL_FLAGS: FieldOffset<WindowTag, u32> =
         FieldOffset::new(oc::WINDOW_VIRTUAL_FLAGS);
-    pub const WINBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_WINBAR);
-    pub const LOCALBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALBAR);
+    pub const WINBAR: FieldOffset<WindowTag, StringOption> = FieldOffset::new(oc::WINDOW_WINBAR);
+    pub const LOCALBAR: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(window::WIN_LOCALBAR);
     pub const WINHL_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_WINHL_NAMESPACE);
     pub const BORDER_ADJ: FieldOffset<WindowTag, [i32; 4]> =
@@ -2045,7 +2272,7 @@ pub mod win {
     pub const CURSORBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORBIND);
     pub const FILL_EOB: FieldOffset<WindowTag, u32> = FieldOffset::new(window::WIN_FILL_EOB);
     pub const FLOAT_INFO: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOAT_INFO);
-    pub const FOLDCOLUMN: FieldOffset<WindowTag, *mut u8> =
+    pub const FOLDCOLUMN: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(window::WIN_FOLDCOLUMN);
     pub const FRAME: FieldOffset<WindowTag, Option<FrameId>> = FieldOffset::new(window::WIN_FRAME);
     pub const HEIGHT_REQUEST: FieldOffset<WindowTag, i32> =
@@ -2066,7 +2293,7 @@ pub mod win {
     pub const ALT_FNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ALT_FNUM);
     pub const CHANGELIST_INDEX: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CHANGELIST_INDEX);
-    pub const COLORCOLUMN: FieldOffset<WindowTag, *mut u8> =
+    pub const COLORCOLUMN: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(window::WIN_COLORCOLUMN);
     pub const COLORCOLUMNS: FieldOffset<WindowTag, *mut i32> =
         FieldOffset::new(window::WIN_COLORCOLUMNS);
@@ -2092,7 +2319,8 @@ pub mod win {
     pub const LAST_TOPLINE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_LAST_TOPLINE);
     pub const LAST_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LAST_WIDTH);
-    pub const LOCALDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALDIR);
+    pub const LOCALDIR: FieldOffset<WindowTag, StringOption> =
+        FieldOffset::new(window::WIN_LOCALDIR);
     pub const NORMALNC_ATTR: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_NORMALNC_ATTR);
     pub const NORMAL_ATTR: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NORMAL_ATTR);
@@ -2102,7 +2330,7 @@ pub mod win {
     pub const PCMARK: FieldOffset<WindowTag, crate::Position> =
         FieldOffset::new(window::WIN_PCMARK);
     pub const POS_CHANGED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_POS_CHANGED);
-    pub const PREVDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_PREVDIR);
+    pub const PREVDIR: FieldOffset<WindowTag, StringOption> = FieldOffset::new(window::WIN_PREVDIR);
     pub const PREV_FRACTION_ROW: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_PREV_FRACTION_ROW);
     pub const PREV_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_PREV_HEIGHT);
@@ -2222,17 +2450,17 @@ pub mod win {
     /// `offsetof(win_T, w_onebuf_opt.wo_fen)` (`int`)
     pub const FOLDENABLE: FieldOffset<WindowTag, i32> = FieldOffset::new(856);
     /// `offsetof(win_T, w_onebuf_opt.wo_fdi)` (`char *`)
-    pub const FOLDIGNORE: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(864);
+    pub const FOLDIGNORE: FieldOffset<WindowTag, StringOption> = FieldOffset::new(864);
     /// `offsetof(win_T, w_onebuf_opt.wo_fdm)` (`char *`)
-    pub const FOLDMETHOD: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(888);
+    pub const FOLDMETHOD: FieldOffset<WindowTag, StringOption> = FieldOffset::new(888);
     /// `offsetof(win_T, w_onebuf_opt.wo_fml)` (`OptInt` / `i64`)
     pub const FOLDMINLINES: FieldOffset<WindowTag, i64> = FieldOffset::new(904);
     /// `offsetof(win_T, w_onebuf_opt.wo_fdn)` (`OptInt` / `i64`)
     pub const FOLDNESTMAX: FieldOffset<WindowTag, i64> = FieldOffset::new(912);
     /// `offsetof(win_T, w_onebuf_opt.wo_fdt)` (`char *`)
-    pub const FOLDTEXT: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(928);
+    pub const FOLDTEXT: FieldOffset<WindowTag, StringOption> = FieldOffset::new(928);
     /// `offsetof(win_T, w_onebuf_opt.wo_fmr)` (`char *`)
-    pub const FOLDMARKER: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(936);
+    pub const FOLDMARKER: FieldOffset<WindowTag, StringOption> = FieldOffset::new(936);
     /// `offsetof(win_T, w_onebuf_opt.wo_lbr)` (`int`)
     pub const LINEBREAK: FieldOffset<WindowTag, i32> = FieldOffset::new(944);
     /// `offsetof(win_T, w_onebuf_opt.wo_nuw)` (`OptInt` / `i64`)
@@ -2242,11 +2470,11 @@ pub mod win {
     /// `offsetof(win_T, w_onebuf_opt.wo_rl)` (`int`)
     pub const RIGHTLEFT: FieldOffset<WindowTag, i32> = FieldOffset::new(1008);
     /// `offsetof(win_T, w_onebuf_opt.wo_rlc)` (`char *`)
-    pub const RLCMD: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(1016);
+    pub const RLCMD: FieldOffset<WindowTag, StringOption> = FieldOffset::new(1016);
     /// `offsetof(win_T, w_onebuf_opt.wo_siso)` (`OptInt` / `i64`)
     pub const SIDESCROLLOFF: FieldOffset<WindowTag, i64> = FieldOffset::new(1152);
     /// `offsetof(win_T, w_onebuf_opt.wo_cocu)` (`char *`)
-    pub const CONCEALCURSOR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(1120);
+    pub const CONCEALCURSOR: FieldOffset<WindowTag, StringOption> = FieldOffset::new(1120);
     /// `offsetof(win_T, w_briopt_min)` (`int`)
     pub const BRIOPT_MIN: FieldOffset<WindowTag, i32> = FieldOffset::new(4100);
     /// `offsetof(win_T, w_briopt_shift)` (`int`)
@@ -2260,7 +2488,7 @@ pub mod win {
     pub const STATUSCOL_LINE_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(10916);
     /// `offsetof(win_T, w_nrwidth_width)` (`int`)
     pub const NRWIDTH_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(10920);
-    pub const FOLDEXPR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(920);
+    pub const FOLDEXPR: FieldOffset<WindowTag, StringOption> = FieldOffset::new(920);
     // How the value was set: `P_INSECURE` and the like, for the options that have it per window.
     pub const WRAP_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1200);
     pub const STATUSLINE_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(1204);
@@ -2346,61 +2574,61 @@ mod tests {
     }
 
     #[test]
-    fn typed_field_read_write_and_list_traversal() {
-        // Synthetic aligned storage large enough for buf_T / win_T field offsets.
-        let mut buf1 = vec![0u64; 1500];
-        let mut buf2 = vec![0u64; 1500];
-        let mut win1 = vec![0u64; 1500];
+    fn a_link_leads_to_the_record_it_was_made_from() {
+        let ids = [
+            crate::arena::BufferId::alloc(),
+            crate::arena::BufferId::alloc(),
+        ];
+        let [mut first, second] = ids.map(|id| LiveBufferMut::find(id.as_ptr()).unwrap());
+        assert_eq!(first.as_ref().next(), None);
+        first.write(buf::NEXT, second.as_ref().into());
+        first.write(buf::NUMBER, 7);
+        assert_eq!(first.as_ref().next(), Some(second.as_ref()));
+        assert_eq!(first.read(buf::NEXT), second.as_ptr());
+        assert_eq!(first.as_ref().number(), 7);
+        ids[1].free();
+        // The place of a freed buffer is still there, and blank.
+        assert_eq!(first.as_ref().next().map(LiveBuffer::number), Some(0));
+        ids[0].free();
+    }
 
-        let b1 = BufferRef::from_raw(buf1.as_mut_ptr().cast()).unwrap();
-        let b2 = BufferRef::from_raw(buf2.as_mut_ptr().cast()).unwrap();
-        let w1 = WindowRef::from_raw(win1.as_mut_ptr().cast()).unwrap();
+    #[test]
+    fn a_text_outlives_its_field_while_it_is_read() {
+        let id = crate::arena::BufferId::alloc();
+        let mut buffer = LiveBufferMut::find(id.as_ptr()).unwrap();
+        assert!(!buffer.has_text(buf::FULL_NAME));
+        assert!(buffer.read_cstr(buf::FULL_NAME).is_none());
+        assert_eq!(buffer.read_cstr_bytes(buf::FULL_NAME), b"");
 
-        // SAFETY: Synthetic buffers are 8-byte aligned and larger than all tested field offsets.
-        unsafe {
-            b1.write(buf::INITIALIZED, true);
-            b1.write(buf::UNDOLEVELS, -123456);
-            b1.write(buf::MODIFIABLE, 1);
-            b1.write(buf::NUMBER, 7);
-            b1.write(FieldOffset::new(buf::LINES.offset()), 420);
-            b1.write(buf::CHANGED, 1);
-            b1.write(buf::NEXT, b2.as_ptr());
-            b2.write(buf::PREV, b1.as_ptr());
+        buffer.set_text(buf::FULL_NAME, Some(OptionText::copy_of(b"/tmp/one")));
+        let text = buffer.read_cstr(buf::FULL_NAME).unwrap();
+        let bytes = buffer.read_cstr_bytes(buf::FULL_NAME);
+        buffer.set_text(buf::FULL_NAME, Some(OptionText::copy_of(b"")));
+        assert_eq!(text, c"/tmp/one");
+        assert_eq!(bytes, b"/tmp/one");
+        // An empty text is set, unlike none.
+        assert!(buffer.has_text(buf::FULL_NAME));
+        assert_eq!(buffer.read_cstr(buf::FULL_NAME).unwrap(), c"");
+        buffer.set_text(buf::FULL_NAME, None);
+        id.free();
+    }
 
-            assert!(b1.read(buf::INITIALIZED));
-            assert_eq!(b1.read(buf::UNDOLEVELS), -123456);
-            assert_eq!(b1.modifiable(), 1);
-            assert_eq!(b1.number(), 7);
-            assert_eq!(b1.line_count(), 420);
-            assert_eq!(b1.changed(), 1);
-            assert_eq!(b1.next(), Some(b2));
-            assert_eq!(b2.prev(), Some(b1));
-            assert_eq!(b2.next(), None);
-
-            w1.write(win::BLEND, 42);
-            w1.write(win::FLOATING, true);
-            w1.write(win::POS_CHANGED, true);
-            w1.write(win::HANDLE, 1001);
-            w1.write(win::TOPLINE, 12);
-            w1.write(win::BOTLINE, 52);
-            w1.write(win::VIEW_HEIGHT, 40);
-            w1.write(win::VIEW_WIDTH, 120);
-            w1.write(win::BUFFER, b1.as_ptr());
-
-            assert_eq!(w1.read(win::BLEND), 42);
-            assert!(w1.is_floating());
-            assert!(w1.read(win::POS_CHANGED));
-            assert_eq!(w1.handle(), 1001);
-            assert_eq!(w1.topline(), 12);
-            assert_eq!(w1.botline(), 52);
-            assert_eq!(w1.view_height(), 40);
-            assert_eq!(w1.view_width(), 120);
-            assert_eq!(w1.buffer(), Some(b1));
-
-            let bufs: Vec<BufferRef> = BufferIter::from_raw(b1.as_ptr()).collect();
-            assert_eq!(bufs, vec![b1, b2]);
-            assert_eq!(BufferIter::from_raw(core::ptr::null_mut()).count(), 0);
-        }
+    #[test]
+    fn the_shown_name_is_the_one_the_buffer_says() {
+        let id = crate::arena::BufferId::alloc();
+        let mut buffer = LiveBufferMut::find(id.as_ptr()).unwrap();
+        buffer.set_text(buf::FULL_NAME, Some(OptionText::copy_of(b"/tmp/one")));
+        buffer.set_text(buf::SFNAME, Some(OptionText::copy_of(b"one")));
+        assert!(!buffer.has_text(buf::FNAME));
+        buffer.show_name(WhichName::Full);
+        assert_eq!(buffer.read_cstr_bytes(buf::FNAME), b"/tmp/one");
+        buffer.show_name(WhichName::Short);
+        assert_eq!(buffer.read_cstr_bytes(buf::FNAME), b"one");
+        let [full, short] = buffer.take_names();
+        assert_eq!(full.unwrap().to_bytes(), b"/tmp/one");
+        assert_eq!(short.unwrap().to_bytes(), b"one");
+        assert!(!buffer.has_text(buf::FNAME));
+        id.free();
     }
 
     #[test]
@@ -2410,7 +2638,7 @@ mod tests {
         assert_aligned(buf::NUMBER);
         assert_aligned(buf::LINES);
         assert_aligned(buf::SFNAME);
-        assert_aligned(buf::FNAME);
+        assert_aligned(buf::SHOWN_NAME);
         assert_aligned(buf::WINDOWS);
         assert_aligned(buf::MLFLAGS);
         assert_aligned(buf::BOM);
@@ -2473,7 +2701,7 @@ mod tests {
         assert_eq!(buf::NUMBER.offset(), crate::window_consts::BUF_NUMBER);
         assert_eq!(buf::LINES.offset(), crate::window_consts::BUF_LINES);
         assert_eq!(buf::SFNAME.offset(), crate::window_consts::BUF_SFNAME);
-        assert_eq!(buf::FNAME.offset(), crate::window_consts::BUF_FNAME);
+        assert_eq!(buf::SHOWN_NAME.offset(), crate::window_consts::BUF_FNAME);
         assert_eq!(buf::WINDOWS.offset(), crate::window_consts::BUF_WINDOWS);
         assert_eq!(
             buf::INITIALIZED.offset(),

@@ -234,9 +234,10 @@ fn cleanup(buf: &mut [u8]) {
         return;
     };
     let cms = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
-    let (start_marker, end_marker) = fold_marker_slices(live_win);
+    let markers = FoldMarkers::of(live_win);
+    let (start_marker, end_marker) = (markers.start(), markers.end());
     let arabic = reovim_base::live_state::arabic_shaping();
-    cleanup_fold_text_buf(buf, cms, start_marker, end_marker, |slice| {
+    cleanup_fold_text_buf(buf, &cms, start_marker, end_marker, |slice| {
         reovim_base::diff_text::cluster_slice(slice, arabic)
     });
 }
@@ -283,11 +284,7 @@ pub fn get_text(
                     reovim_base::typed_refs::LiveWindow::from_raw(w),
                 );
                 reovim_base::live_state::set_current_buffer(
-                    reovim_base::typed_refs::LiveBuffer::from_raw(
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                            .field(reovim_state::typed_refs::win::BUFFER)
-                            .cast(),
-                    ),
+                    reovim_base::typed_refs::LiveWindow::find(w).and_then(|window| window.buffer()),
                 );
                 reovim_base::editor_globals::CURRENT_SCRIPT
                     .set(*field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT));
@@ -330,11 +327,8 @@ pub fn get_text(
                     reovim_base::typed_refs::LiveWindow::from_raw(saved_window),
                 );
                 reovim_base::live_state::set_current_buffer(
-                    reovim_base::typed_refs::LiveBuffer::from_raw(
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(saved_window)
-                            .field(reovim_state::typed_refs::win::BUFFER)
-                            .cast(),
-                    ),
+                    reovim_base::typed_refs::LiveWindow::find(saved_window)
+                        .and_then(|window| window.buffer()),
                 );
                 reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
             }

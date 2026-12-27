@@ -913,12 +913,12 @@ pub fn reovim_fmarks_check_names(b: BufferRef) {
         return;
     };
     let buf_num = live_b.as_ref().number();
-    global_marks::number_file(buf_num, |name| same_file_name(name_cstr, name));
+    global_marks::number_file(buf_num, |name| same_file_name(&name_cstr, name));
     let mut w_opt = crate::value::window::host::firstwin_live_mut();
     while let Some(w) = w_opt {
         if let Some(window) = WindowId::from_ptr(w.as_ptr()) {
             window.with_jumps(|jumps| {
-                jumps.number_file(buf_num, |name| same_file_name(name_cstr, name));
+                jumps.number_file(buf_num, |name| same_file_name(&name_cstr, name));
             });
         }
         w_opt = w.into_next();

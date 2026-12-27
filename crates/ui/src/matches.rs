@@ -439,14 +439,17 @@ pub(crate) fn clear_matches(win: &mut LiveWindowMut<'_>) {
 /// empty before and stays so for a window without matches.
 pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search, matches: &mut DrawnMatches) {
     let buffer = win.read(win::BUFFER);
-    search.buffer = buffer;
+    search.buffer = buffer.as_ptr();
     search.line = 0;
     search.first = 0;
     search.attr = window_attr(win, HLF_L);
     if let Some(of) = matches_of(win) {
         *matches = DrawnMatches {
             below: of.partition_point(|item| item.priority <= 0),
-            list: of.into_iter().map(|of| draw_match(of, buffer)).collect(),
+            list: of
+                .into_iter()
+                .map(|of| draw_match(of, buffer.as_ptr()))
+                .collect(),
         };
     }
 }

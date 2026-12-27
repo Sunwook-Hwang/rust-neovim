@@ -41,11 +41,8 @@ fn restore(start: *mut u8) {
         {
             let mut e = Exarg::new();
             e.cmdidx = IDS[usize::from(
-                !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    reovim_base::live_state::current_window_ptr(),
-                )
-                .field(reovim_state::typed_refs::win::LOCALDIR))
-                .is_null(),
+                reovim_base::live_state::current_window()
+                    .is_some_and(|window| window.has_text(reovim_state::typed_refs::win::LOCALDIR)),
             )];
             let mut path = CStr::from_ptr(start.cast()).to_bytes_with_nul().to_vec();
             if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut e, &mut path, 0)

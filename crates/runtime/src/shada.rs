@@ -502,7 +502,7 @@ pub(crate) fn reovim_check_marks_read() {
     let should_read = curbuf_live().is_some_and(|buf| {
         !buf.read(marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0
-            && !buf.read(buf::FULL_NAME).is_null()
+            && !buf.text_ptr(buf::FULL_NAME).is_null()
     });
     if should_read {
         reovim_shada_read_file(None, 2);

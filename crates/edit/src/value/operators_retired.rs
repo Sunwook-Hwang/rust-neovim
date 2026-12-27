@@ -17,6 +17,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_base::option_text::OptionText;
 use reovim_base::registers::{self, Slot};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
@@ -495,18 +496,13 @@ pub(crate) use update_screen as reovim_ops_update_screen;
 /// Unwind-safe RAII guard that temporarily clears `'showbreak'` globally and on `curwin`.
 pub(crate) struct ShowbreakGuard {
     _global: reovim_base::option_values::OverriddenOption,
-    saved_win_sbr: *mut u8,
+    saved_win_sbr: Option<OptionText>,
 }
 
 impl ShowbreakGuard {
     pub(crate) fn enter() -> Self {
-        // C `empty_string_option`: the address of the static "" array, not its bytes (#145).
-        let empty: *mut u8 = crate::startup::globals_retired::empty_string_option
-            .get()
-            .cast();
-        let mut win = super::curwin_live_mut();
-        let saved_win_sbr = win.as_ref().read(win::SHOWBREAK);
-        win.write(win::SHOWBREAK, empty);
+        let saved_win_sbr =
+            super::curwin_live_mut().replace_text(win::SHOWBREAK, Some(OptionText::unset()));
         Self {
             _global: reovim_base::option_values::SHOWBREAK.blank(),
             saved_win_sbr,
@@ -516,7 +512,7 @@ impl ShowbreakGuard {
 
 impl Drop for ShowbreakGuard {
     fn drop(&mut self) {
-        super::curwin_live_mut().write(win::SHOWBREAK, self.saved_win_sbr);
+        super::curwin_live_mut().set_text(win::SHOWBREAK, self.saved_win_sbr.take());
     }
 }
 

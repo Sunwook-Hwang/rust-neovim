@@ -73,16 +73,16 @@ fn format_appended_option(existing: &[u8], suffix: &[u8]) -> Vec<u8> {
 
 fn append_window_option(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
     suffix: &[u8],
 ) {
-    let combined = format_appended_option(win.read_cstr_bytes(opt), suffix);
+    let combined = format_appended_option(&win.read_cstr_bytes(opt), suffix);
     replace_window_option(win, opt, &combined);
 }
 
 fn replace_window_option(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
     text: &[u8],
 ) {
     super::host::replace_string_option(win, opt, Some(text));
@@ -90,7 +90,7 @@ fn replace_window_option(
 
 fn clear_window_option_if_nonempty(
     win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
+    opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, reovim_base::option_text::StringOption>,
 ) -> bool {
     if win.read_cstr_bytes(opt).is_empty() {
         return false;
@@ -116,7 +116,7 @@ fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>
     }
     append_window_option(w, win::HIGHLIGHTS, b",EndOfBuffer:");
     super::host::read_winhighlight(w);
-    if should_replace_signcolumn(w.read_cstr_bytes(win::SIGN_OPTION)) {
+    if should_replace_signcolumn(&w.read_cstr_bytes(win::SIGN_OPTION)) {
         replace_window_option(w, win::SIGN_OPTION, b"auto");
     }
     if w.read_cstr_bytes(win::FOLDCOLUMN).first() != Some(&b'0') {

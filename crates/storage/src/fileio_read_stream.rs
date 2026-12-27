@@ -352,7 +352,7 @@ impl<'a> Stream<'a> {
                 next = PendingEncodings::Static(c"latin1", 0);
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
             } else if fileencodings.is_empty() {
-                state.encoding = current.read(buf::FILEENCODING);
+                state.encoding = current.text_ptr(buf::FILEENCODING);
             } else {
                 next = PendingEncodings::FileEncodings(0);
                 let (enc, owned) = next.next(&fileencodings);
@@ -1004,7 +1004,7 @@ impl<'a> Stream<'a> {
                     self.block.carry_len = 0;
                     let curbuf =
                         reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
-                    let b_ffname = curbuf.read(buf::FULL_NAME);
+                    let b_ffname = curbuf.text_ptr(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
                         && !b_ffname.is_null()

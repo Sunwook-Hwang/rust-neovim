@@ -60,7 +60,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
                     break;
                 }
                 buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                    .read(reovim_state::typed_refs::buf::NEXT);
+                    .read(reovim_state::typed_refs::buf::NEXT)
+                    .as_ptr();
             }
         }
         super::ex_cmds_retired::ui_cursor_goto(

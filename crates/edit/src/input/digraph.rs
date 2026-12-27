@@ -13,7 +13,8 @@ pub mod retired;
 const BUF_IMINSERT: FieldOffset<BufferTag, i64> = FieldOffset::new(retired::B_P_IMINSERT);
 const BUF_KMAP_STATE: FieldOffset<BufferTag, i16> = FieldOffset::new(retired::B_KMAP_STATE);
 const BUF_KMAP_GA: FieldOffset<BufferTag, GArray> = FieldOffset::new(retired::B_KMAP_GA);
-const BUF_KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_KEYMAP);
+const BUF_KEYMAP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_KEYMAP);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -826,7 +827,7 @@ pub fn reovim_keymap_init() -> *mut u8 {
         );
         if retired::source_runtime(file.as_mut_ptr(), 0) == 0 {
             let fallback_name = curbuf_live().read_cstr_bytes(BUF_KEYMAP);
-            let mut fallback = build_keymap_runtime_path(fallback_name, None);
+            let mut fallback = build_keymap_runtime_path(&fallback_name, None);
             if retired::source_runtime(fallback.as_mut_ptr(), 0) == 0 {
                 return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
             }
@@ -946,7 +947,7 @@ pub unsafe fn reovim_get_keymap_str(
                 let name = (fresh_buf.read(BUF_KMAP_STATE) & 2 != 0)
                     .then(|| fresh_buf.read_cstr(buf::KEYMAP))
                     .flatten();
-                name.unwrap_or(c"lang").to_owned()
+                name.as_deref().unwrap_or(c"lang").to_owned()
             });
         let mut text = crate::message::format_message(
             CStr::from_ptr(format.cast()),

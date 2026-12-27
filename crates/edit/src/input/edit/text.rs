@@ -218,7 +218,7 @@ fn finish_comment(typed: i32) {
     let comments = current_buffer().read_cstr_bytes(buf::COMMENTS);
     let replacement = with_buf_line(curbuf(), position.line, |line| {
         let (length, flags) =
-            crate::storage::change::leader::leader_length_bytes(line, comments, false, true);
+            crate::storage::change::leader::leader_length_bytes(line, &comments, false, true);
         let flags = &comments[flags?..];
         if length <= 0 || !flags.contains(&b'm') {
             return None;
@@ -368,7 +368,9 @@ pub(super) fn prompt_start() -> reovim_base::Position {
 pub fn reovim_init_prompt(pending_command: i32) {
     let prompt = current_buffer()
         .read_cstr(buf::PROMPT_TEXT)
-        .map_or(&b"% "[..], core::ffi::CStr::to_bytes)
+        .as_deref()
+        .unwrap_or(c"% ")
+        .to_bytes()
         .to_vec();
     let prompt_length = prompt.len() as i32;
     let mut start = prompt_start();

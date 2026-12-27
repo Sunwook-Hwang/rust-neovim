@@ -166,7 +166,11 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
             BufferNumber::from(global.mark.number)
                 .get()
                 .filter(|buffer| !removable.contains(&(buffer.as_ptr() as usize)))
-                .and_then(|buffer| buffer.read_cstr(buf::FULL_NAME).map(Rc::from))
+                .and_then(|buffer| {
+                    buffer
+                        .read_cstr(buf::FULL_NAME)
+                        .map(|name| Rc::from(&*name))
+                })
         };
         let Some(filename) = filename else {
             continue;
@@ -182,7 +186,7 @@ fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [
     }
 }
 fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
-    let filename = text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME));
+    let filename = text_until_nul(&buf.read_cstr_bytes(buf::FULL_NAME));
     let f = w.files.entry(filename.to_bytes());
     let changes = buf.change_marks();
     f.count = changes.len();
@@ -294,7 +298,7 @@ fn write_records(
             data: EntryData::GlobalMark(Mark {
                 name: b'0',
                 position: pos,
-                filename: text_until_nul(curbuf.read_cstr_bytes(buf::FULL_NAME)),
+                filename: text_until_nul(&curbuf.read_cstr_bytes(buf::FULL_NAME)),
             }),
         };
         replace_numbered_mark(&mut w.numbered, 0, e);

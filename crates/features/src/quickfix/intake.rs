@@ -147,15 +147,14 @@ pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
                 0,
             );
         }
-        let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            reovim_base::live_state::current_buffer_ptr(),
-        )
-        .field(reovim_state::typed_refs::buf::MAKEENCODING);
+        let local = reovim_base::live_state::current_buffer()
+            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
+            .unwrap_or_default();
         let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-        let encoding = if *local != 0 {
-            local
-        } else {
+        let encoding: *mut u8 = if local.is_empty() {
             makeencoding.as_ptr().cast_mut().cast()
+        } else {
+            local.as_ptr().cast_mut().cast()
         };
         let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
             .then(crate::value::window::host::curwin_id)
@@ -233,11 +232,12 @@ pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
         let b = buf_ref.as_ptr();
         let typed = command::title_of(e.line());
         let mut title: *const u8 = typed.as_ptr().cast();
-        let short = buf_ref.read(reovim_state::typed_refs::buf::SFNAME);
-        if !short.is_null() {
+        let short = reovim_base::typed_refs::LiveBuffer::find(b)
+            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::SFNAME));
+        if let Some(short) = short {
             let io = retired::iobuff_ptr();
             let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
-            let short_bytes = core::ffi::CStr::from_ptr(short.cast()).to_bytes();
+            let short_bytes = short.to_bytes();
             format_buffer_title(io_buf, typed.to_bytes(), short_bytes);
             title = io;
         }

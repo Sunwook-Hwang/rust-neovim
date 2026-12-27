@@ -1,5 +1,7 @@
 // Buffer identities and window history use borrowed native storage.
 use reovim_base::allocation::HeapText;
+use reovim_base::option_text::{LentText, OptionTextRef, StringOption};
+use reovim_base::typed_refs::{BufferText, WhichName};
 use reovim_base::found_names::{FoundNames, highest_first};
 use reovim_base::typed_refs::BufferRef as BufHandle;
 
@@ -108,7 +110,7 @@ pub fn curbuf_reusable() -> bool {
     let Some(buf) = super::host::curbuf_live() else {
         return false;
     };
-    let has_full_name = !buf.read(reovim_base::typed_refs::buf::FULL_NAME).is_null();
+    let has_full_name = !buf.text_ptr(reovim_base::typed_refs::buf::FULL_NAME).is_null();
     let window_count = buf.read(reovim_base::typed_refs::buf::WINDOWS);
     let has_terminal = !buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
     if !should_reuse_buffer(
@@ -159,11 +161,12 @@ pub fn buflist_nr2name(number: i32, full: bool, help: bool) -> Option<HeapText> 
     use reovim_base::typed_refs::buf;
     let live_buf = find_buffer(number)?;
     let field = if full {
-        buf::FULL_NAME
+        BufferText::Own(buf::FULL_NAME)
     } else {
-        buf::FNAME
+        BufferText::Shown
     };
-    let name_bytes = (!live_buf.read(field).is_null()).then(|| live_buf.read_cstr_bytes(field));
+    let name = live_buf.read_cstr(field);
+    let name_bytes = name.as_deref().map(CStr::to_bytes);
     Some(home_replaced(help.then_some(live_buf), name_bytes))
 }
 /// `buflist_nr2name()` with the help flag: the name of buffer `number` with "~" for the home
@@ -171,14 +174,15 @@ pub fn buflist_nr2name(number: i32, full: bool, help: bool) -> Option<HeapText> 
 pub fn buffer_name_with_home(number: i32, full: bool) -> Option<std::ffi::CString> {
     use reovim_base::typed_refs::buf;
     let buffer = find_buffer(number)?;
-    let field = if full { buf::FULL_NAME } else { buf::FNAME };
-    if buffer.read(field).is_null() {
+    let name = buffer.read_cstr(if full {
+        BufferText::Own(buf::FULL_NAME)
+    } else {
+        BufferText::Shown
+    });
+    let Some(name) = name else {
         return Some(std::ffi::CString::default());
-    }
-    with_cstr_bytes(buffer.read_cstr_bytes(field), |name| {
-        with_home_replaced_cstr(Some(buffer), name, core::ffi::CStr::to_owned)
-    })
-    .flatten()
+    };
+    with_home_replaced_cstr(Some(buffer), &name, core::ffi::CStr::to_owned)
 }
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
 fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {
@@ -208,7 +212,7 @@ fn find_wininfo_live<'a>(
             let Some(info) = LiveWinInfo::from_raw(raw_info) else {
                 continue;
             };
-            let win_ref = WindowRef::from_raw(info.read(wininfo::WINDOW));
+            let win_ref = WindowRef::from_raw(info.read(wininfo::WINDOW).as_ptr());
             let same_window = win_ref == cur_win && cur_win.is_some();
             let other_tab_diff = same_window
                 && skip_diff
@@ -254,7 +258,7 @@ pub fn buflist_findfmark_live<'a>(
 pub fn buflist_name(number: i32) -> Option<*mut u8> {
     let name = buflist_findnr_live_mut(number)?
         .as_ref()
-        .read(reovim_base::typed_refs::buf::FNAME);
+        .text_ptr(reovim_base::typed_refs::buf::FNAME);
     (!name.is_null()).then_some(name)
 }
 fn getaltfname(message: bool) -> *mut u8 {
@@ -392,7 +396,7 @@ fn buflist_setfpos_live(
         } else {
             let raw_info = crate::allocation::xcalloc(1, super::INFO_SIZE);
             let mut wi = LiveWinInfoMut::from_raw(raw_info).expect("allocated wininfo");
-            wi.write(wininfo::WINDOW, window);
+            wi.write(wininfo::WINDOW, live_win.into());
             if line == 0 {
                 line = 1;
             }
@@ -506,7 +510,7 @@ fn bt_nofilename_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool
     let has_terminal = !live_buf
         .read(reovim_base::typed_refs::buf::TERMINAL)
         .is_null();
-    buftype_has_no_filename(bt, has_terminal)
+    buftype_has_no_filename(&bt, has_terminal)
 }
 
 fn bt_dontwrite_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
@@ -514,7 +518,7 @@ fn bt_dontwrite_live(live_buf: reovim_base::typed_refs::LiveBuffer<'_>) -> bool 
     let has_terminal = !live_buf
         .read(reovim_base::typed_refs::buf::TERMINAL)
         .is_null();
-    buftype_is_dontwrite(bt, has_terminal)
+    buftype_is_dontwrite(&bt, has_terminal)
 }
 
 pub fn bt_nofilename_opt(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
@@ -536,9 +540,9 @@ pub fn bt_dontwrite_msg(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>
     live_buf.is_some_and(bt_dontwrite_msg_live)
 }
 /// What is shown for a buffer without a file name of its own, `None` for one that has a file.
-pub fn buf_spname<'a>(
-    live_buf: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
-) -> Option<&'a CStr> {
+pub fn buf_spname(
+    live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+) -> Option<LentText<'static>> {
     use reovim_base::typed_refs::buf;
     let live_buf = live_buf?;
     let bt_first = live_buf
@@ -548,18 +552,22 @@ pub fn buf_spname<'a>(
         .unwrap_or(0);
     if bt_first == b'q' {
         let qf_bufnr = crate::upcalls_features::reovim_upcall_feat_qf_stack_get_bufnr();
-        return Some(super::host::buffer_label(i32::from(live_buf.number() != qf_bufnr)));
+        return Some(LentText::Given(super::host::buffer_label(i32::from(live_buf.number() != qf_bufnr))));
     }
     let name = live_buf.read_cstr(buf::FNAME);
     if bt_nofilename_live(live_buf) {
-        return name.or_else(|| {
-            Some(super::host::buffer_label(special_buffer_label_id(
-                live_buf.as_ptr() == super::host::cmdwin_buffer_ptr(),
-                bt_first,
-            )))
-        });
+        return Some(name.map_or_else(
+            || {
+                LentText::Given(super::host::buffer_label(special_buffer_label_id(
+                    live_buf.as_ptr() == super::host::cmdwin_buffer_ptr(),
+                    bt_first,
+                )))
+            },
+            LentText::Kept,
+        ));
     }
-    name.is_none().then(super::host::no_name)
+    name.is_none()
+        .then(|| LentText::Given(super::host::no_name()))
 }
 fn set_buflisted(on: i32) {
     use reovim_base::typed_refs::buf;
@@ -646,7 +654,7 @@ fn buf_set_file_id(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>)
     let Some(mut live_buf) = live_buf else {
         return;
     };
-    let file_id = (!live_buf.read(buf::FNAME).is_null())
+    let file_id = (!live_buf.text_ptr(buf::FNAME).is_null())
         .then(|| std::ffi::CString::new(live_buf.read_cstr_bytes(buf::FNAME)).ok())
         .flatten()
         .and_then(|cstr| stat_file_id(&cstr));
@@ -671,7 +679,7 @@ pub fn otherfile_buf(
     if fname.to_bytes().is_empty() {
         return true;
     }
-    let full = b.read(buf::FULL_NAME);
+    let full = b.text_ptr(buf::FULL_NAME);
     if full.is_null() {
         return true;
     }
@@ -759,22 +767,10 @@ fn can_unload_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
         can_unload = false;
     }
     if !can_unload {
-        let fname = live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::FNAME);
-        let name_bytes = if !live_buf.read(reovim_base::typed_refs::buf::FNAME).is_null() {
-            fname
-        } else {
-            live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::FULL_NAME)
-        };
-        let name = if live_buf.read(reovim_base::typed_refs::buf::FNAME).is_null()
-            && live_buf
-                .read(reovim_base::typed_refs::buf::FULL_NAME)
-                .is_null()
-        {
-            b"[No Name]"
-        } else {
-            name_bytes
-        };
-        super::host::buffer_in_use_error(name);
+        let name = live_buf
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+            .or_else(|| live_buf.read_cstr(reovim_base::typed_refs::buf::FULL_NAME));
+        super::host::buffer_in_use_error(name.as_deref().unwrap_or(c"[No Name]").to_bytes());
     }
     can_unload
 }
@@ -887,9 +883,9 @@ fn do_autochdir() {
     if super::host::auto_chdir_val()
         && reovim_base::editor_globals::starting() == 0
         && let Some(cur_buf) = super::host::curbuf_live()
-        && !cur_buf.read(buf::FULL_NAME).is_null()
+        && !cur_buf.text_ptr(buf::FULL_NAME).is_null()
     {
-        let chdir_ok = with_cstr_bytes(cur_buf.read_cstr_bytes(buf::FULL_NAME), |name| {
+        let chdir_ok = with_cstr_bytes(&cur_buf.read_cstr_bytes(buf::FULL_NAME), |name| {
             eval_retired::reovim_buffer_chdir_file(name) == 1
         });
         if chdir_ok == Some(true) {
@@ -951,28 +947,33 @@ pub fn fname_expand(
 }
 /// Gives the buffer `number` another name. No autocommand runs, and nothing checks the name.
 pub fn buf_set_name(number: i32, name: &CStr) {
-    use reovim_base::typed_refs::buf;
     let Some(mut b) = buflist_findnr_live_mut(number) else {
         return;
     };
-    let short = b.read(buf::SFNAME);
-    let full = b.read(buf::FULL_NAME);
-    // SAFETY: `short` and `full` are the buffer's own names, one allocation when they are the same.
-    unsafe {
-        if short != full {
-            crate::allocation::xfree(short.cast());
-        }
-        crate::allocation::xfree(full.cast());
-        b.write(buf::FULL_NAME, crate::value::duplicate_bytes(name.to_bytes()));
-        b.write(buf::SFNAME, ptr::null_mut());
-        fname_expand(
-            Some(b.as_ref()),
-            Some(&mut *b.field_ptr(buf::FULL_NAME)),
-            Some(&mut *b.field_ptr(buf::SFNAME)),
-        );
-    }
-    let updated_short = b.read(buf::SFNAME);
-    b.write(buf::FNAME, updated_short);
+    let mut full = OptionText::copy_of(name.to_bytes()).into_raw();
+    let mut short = ptr::null_mut();
+    fname_expand(Some(b.as_ref()), Some(&mut full), Some(&mut short));
+    // The target of a shortcut is both names, with one allocation.
+    let own_short = (short != full).then_some(short);
+    // SAFETY: `fname_expand` left texts of the editor heap that nothing else frees, each taken once.
+    let [full, own_short] = unsafe {
+        [Some(full), own_short].map(|name| {
+            name.filter(|name| !name.is_null())
+                .map(|name| OptionText::from_raw(name))
+        })
+    };
+    let short = own_short.or_else(|| Some(OptionText::copy_of(full.as_ref()?.to_bytes())));
+    set_names(&mut b, [full, short]);
+}
+/// Gives the buffer its full and its short name, and shows the short one.
+fn set_names(
+    buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    [full, short]: [Option<OptionText>; 2],
+) {
+    use reovim_base::typed_refs::{WhichName, buf};
+    buffer.show_name(if short.is_some() { WhichName::Short } else { WhichName::None });
+    buffer.set_text(buf::FULL_NAME, full);
+    buffer.set_text(buf::SFNAME, short);
 }
 pub fn buf_set_name_checked(number: i32, name: Option<&CStr>) {
     if let Some(name) = name {
@@ -1058,7 +1059,7 @@ pub fn read_buffer_into(
 }
 fn clear_buffer_string(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, *mut u8>,
+    offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, StringOption>,
 ) {
     super::host::replace_string_option(live_buf, offset, None);
 }
@@ -1067,13 +1068,13 @@ fn free_buf_options_live(
     free_file: bool,
 ) {
     use reovim_base::typed_refs::{BufferTag, FieldOffset};
-    const FILE_STR_OPTS: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const FILE_STR_OPTS: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_FENC),
         FieldOffset::new(super::CLEANUP_B_P_FF),
         FieldOffset::new(super::CLEANUP_B_P_BH),
         FieldOffset::new(crate::value::window::CLEANUP_B_P_BT),
     ];
-    const BUF_STR_OPTS_HEAD: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_HEAD: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_DEF),
         FieldOffset::new(super::CLEANUP_B_P_INC),
         FieldOffset::new(super::CLEANUP_B_P_INEX),
@@ -1088,7 +1089,7 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_ISK),
         FieldOffset::new(super::CLEANUP_B_P_VSTS),
     ];
-    const BUF_STR_OPTS_SYN: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_SYN: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_COM),
         FieldOffset::new(super::CLEANUP_B_P_CMS),
         FieldOffset::new(super::CLEANUP_B_P_NF),
@@ -1097,7 +1098,7 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_S_B_P_SPC),
         FieldOffset::new(super::CLEANUP_B_S_B_P_SPF),
     ];
-    const BUF_STR_OPTS_MID: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_MID: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_S_B_P_SPL),
         FieldOffset::new(super::CLEANUP_B_S_B_P_SPO),
         FieldOffset::new(crate::value::window::CLEANUP_B_P_SUA),
@@ -1110,7 +1111,7 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_COT),
         FieldOffset::new(super::CLEANUP_B_P_CPT),
     ];
-    const BUF_STR_OPTS_GREP: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_GREP: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_GEFM),
         FieldOffset::new(super::CLEANUP_B_P_GP),
         FieldOffset::new(super::CLEANUP_B_P_MP),
@@ -1120,13 +1121,13 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_TAGS),
         FieldOffset::new(super::CLEANUP_B_P_TC),
     ];
-    const BUF_STR_OPTS_TAIL: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_TAIL: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_DICT),
         FieldOffset::new(super::CLEANUP_B_P_DIA),
         FieldOffset::new(super::CLEANUP_B_P_TSR),
         FieldOffset::new(super::CLEANUP_B_P_QE),
     ];
-    const BUF_STR_OPTS_END: &[FieldOffset<BufferTag, *mut u8>] = &[
+    const BUF_STR_OPTS_END: &[FieldOffset<BufferTag, StringOption>] = &[
         FieldOffset::new(super::CLEANUP_B_P_LW),
         FieldOffset::new(super::CLEANUP_B_P_BKC),
         FieldOffset::new(super::CLEANUP_B_P_MENC),
@@ -1135,10 +1136,10 @@ fn free_buf_options_live(
         FieldOffset::new(super::CLEANUP_B_P_VSTS_NOPASTE);
     const B_P_VSTS_ARRAY: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(super::CLEANUP_B_P_VSTS_ARRAY);
-    const B_P_VTS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(super::CLEANUP_B_P_VTS);
+    const B_P_VTS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> = FieldOffset::new(super::CLEANUP_B_P_VTS);
     const B_P_VTS_ARRAY: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(super::CLEANUP_B_P_VTS_ARRAY);
-    const B_P_KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(super::CLEANUP_B_P_KEYMAP);
+    const B_P_KEYMAP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> = FieldOffset::new(super::CLEANUP_B_P_KEYMAP);
     const B_KMAP_GA: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_KMAP_GA);
     const B_S_CAP_PROG: FieldOffset<BufferTag, Option<crate::value::abi_types::Program>> =
         FieldOffset::new(super::CLEANUP_B_S_B_CAP_PROG);
@@ -1147,12 +1148,12 @@ fn free_buf_options_live(
         FieldOffset::new(crate::value::window::CLEANUP_B_P_AR);
     const B_P_FS: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_FS);
     const B_P_UL: FieldOffset<BufferTag, i64> = FieldOffset::new(super::CLEANUP_B_P_UL);
-    const COMPLETE_FUNCTIONS: [FieldOffset<BufferTag, *mut u8>; 3] = [
+    const COMPLETE_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 3] = [
         FieldOffset::new(super::CLEANUP_B_P_CFU),
         FieldOffset::new(super::CLEANUP_B_P_OFU),
         FieldOffset::new(super::CLEANUP_B_P_TSRFU),
     ];
-    const TAG_FIND_FUNCTIONS: [FieldOffset<BufferTag, *mut u8>; 2] = [
+    const TAG_FIND_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 2] = [
         FieldOffset::new(super::CLEANUP_B_P_TFU),
         FieldOffset::new(super::CLEANUP_B_P_FFU),
     ];
@@ -1230,9 +1231,7 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         super::host::free_extmarks(b.as_ptr());
         super::host::clear_buffer_mappings(b.as_ref(), false);
         super::host::clear_buffer_mappings(b.as_ref(), true);
-        let encoding = b.read(buf::START_ENCODING);
-        crate::allocation::xfree(encoding.cast());
-        b.write(buf::START_ENCODING, ptr::null_mut());
+        b.set_text(buf::START_ENCODING, None);
         super::host::free_buffer_callbacks(b);
     }
 }
@@ -1280,12 +1279,12 @@ fn read_buffer(
     let full_ptr = if stdin {
         ptr::null_mut()
     } else {
-        cur_buf.read(buf::FULL_NAME)
+        cur_buf.text_ptr(buf::FULL_NAME)
     };
     let fname_ptr = if stdin {
         ptr::null_mut()
     } else {
-        cur_buf.read(buf::FNAME)
+        cur_buf.text_ptr(buf::FNAME)
     };
     // SAFETY: Main-thread read into `curbuf` via `reovim_buffer_read_file`.
     unsafe {
@@ -1688,14 +1687,14 @@ fn fname_matches_cstr(
 }
 
 /// The name of the buffer that matches: the short one, else the full one.
-fn matched_buffer_name<'b>(
+fn matched_buffer_name(
     pattern: &mut dyn PathPattern,
-    buffer: reovim_base::typed_refs::LiveBuffer<'b>,
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     ignore_case: bool,
-) -> Option<&'b CStr> {
+) -> Option<OptionTextRef> {
     use reovim_base::typed_refs::buf;
     if let Some(name) = buffer.read_cstr(buf::SFNAME)
-        && fname_matches_cstr(pattern, name, ignore_case)
+        && fname_matches_cstr(pattern, &name, ignore_case)
     {
         return Some(name);
     }
@@ -1980,7 +1979,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         }
         drop((*dictionary).leave_scope());
         eval_retired::reovim_buffer_remove_local_autocommands(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
-        crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
+        live_buf.set_text(buf::PROMPT_TEXT, None);
         crate::allocation::xfree(live_buf.read(buf::INFOS_ITEMS));
         live_buf.write(buf::INFOS_ITEMS, ptr::null_mut());
         live_buf.write(buf::INFOS_SIZE, 0);
@@ -1989,7 +1988,7 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         let id = live_buf.read(buf::ID).expect("a buffer that is not freed yet");
         if reovim_base::editor_globals::autocmd_busy() != 0 {
             // A loop that stands on this buffer ends here.
-            live_buf.write(buf::NEXT, ptr::null_mut());
+            live_buf.write(buf::NEXT, Link::NONE);
             id.free_later();
         } else {
             let raw_buf = live_buf.as_ptr();
@@ -2051,8 +2050,7 @@ pub fn append_arg_number(live_win: Option<LiveWindow<'_>>, out: &mut [u8]) -> i3
         return 0;
     };
     let count = cw
-        .alist()
-        .map_or(0, |a| a.read(reovim_base::typed_refs::alist::COUNT));
+        .arg_count();
     if count <= 1 {
         return 0;
     }
@@ -2084,14 +2082,7 @@ pub fn setfname(
         let mut id = BufferFileId::default();
         let mut valid = false;
         if full_cstr.is_none_or(|s| s.to_bytes().is_empty()) {
-            let previous_short = live_buf.read(buf::SFNAME);
-            let previous_full = live_buf.read(buf::FULL_NAME);
-            if previous_short != previous_full {
-                crate::allocation::xfree(previous_short.cast());
-            }
-            live_buf.write(buf::SFNAME, ptr::null_mut());
-            crate::allocation::xfree(previous_full.cast());
-            live_buf.write(buf::FULL_NAME, ptr::null_mut());
+            set_names(&mut live_buf, [None, None]);
         } else {
             fname_expand(Some(live_buf.as_ref()), Some(&mut full), Some(&mut short));
             if full.is_null() {
@@ -2135,17 +2126,9 @@ pub fn setfname(
             eval_retired::reovim_buffer_fix_filename_case(core::slice::from_raw_parts_mut(
                 copied, copied_len,
             ));
-            let previous_short = live_buf.read(buf::SFNAME);
-            let previous_full = live_buf.read(buf::FULL_NAME);
-            if previous_short != previous_full {
-                crate::allocation::xfree(previous_short.cast());
-            }
-            crate::allocation::xfree(previous_full.cast());
-            live_buf.write(buf::FULL_NAME, full);
-            live_buf.write(buf::SFNAME, copied);
+            let full = (!full.is_null()).then(|| OptionText::from_raw(full));
+            set_names(&mut live_buf, [full, Some(OptionText::from_raw(copied))]);
         }
-        let sfname = live_buf.read(buf::SFNAME);
-        live_buf.write(buf::FNAME, sfname);
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
             live_buf.write(BUF_FILE_ID_FIELD, id);
@@ -2186,10 +2169,8 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         if super::host::curwin_live().is_some_and(|w| w.read(win::DIFF) != 0) {
             super::host::add_buffer_diff(super::host::curbuf_live().expect("live curbuf"));
         }
-        if let (Some(mut cur_win), Some(cur_buf)) =
-            (super::host::curwin_live_mut(), super::host::curbuf_live())
-        {
-            cur_win.write(win::SYNTAX, cur_buf.field_ptr(buf::SYNBLOCK));
+        if let Some(mut cur_win) = super::host::curwin_live_mut() {
+            cur_win.share_syntax();
             cur_win.write(
                 win::CURSOR,
                 reovim_base::Position {
@@ -2244,7 +2225,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             (super::host::curbuf_live(), super::host::curwin_live())
             && !cur_buf.is_help()
             && cur_win.read(win::SPELL) != 0
-            && reovim_base::typed_refs::LiveSynBlock::from_raw(cur_win.read(win::SYNTAX))
+            && reovim_base::typed_refs::LiveSynBlock::from_raw(cur_win.read(win::SYNTAX).as_ptr())
                 .is_some_and(|sb| {
                     !sb.read_cstr_bytes(reovim_base::typed_refs::synblock::SPELL_LANGUAGE)
                         .is_empty()
@@ -2509,8 +2490,8 @@ pub fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer
         crate::autocmd::context::aucmd_prepbuf(&mut context, new_live_buf.as_ref());
         crate::value::window::eval_retired::reovim_window_block(true);
         let mut different = true;
-        let full_ptr = live_buf.read(buf::FULL_NAME);
-        let fname_ptr = live_buf.read(buf::FNAME);
+        let full_ptr = live_buf.text_ptr(buf::FULL_NAME);
+        let fname_ptr = live_buf.text_ptr(buf::FNAME);
         if eval_retired::reovim_buffer_open_memline(reovim_base::live_state::current_buffer_ptr()) == 1
             && super::host::read_comparison_file(
                 (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
@@ -2679,7 +2660,7 @@ pub fn open_buffer(
     unsafe {
         if let Some(mut cur_buf) = super::host::curbuf_live_mut()
             && reovim_base::editor_globals::readonlymode()
-            && !cur_buf.read(buf::FULL_NAME).is_null()
+            && !cur_buf.text_ptr(buf::FULL_NAME).is_null()
             && cur_buf.read(buf::FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0
         {
             cur_buf.write(buf::READONLY, 1);
@@ -2711,13 +2692,13 @@ pub fn open_buffer(
             cur_win.write(win::VALID, 0);
         }
         let cur_bt =
-            super::host::curbuf_live().map_or(&[][..], |b| b.read_cstr_bytes(buf::BUFTYPE));
-        if buftype_has_no_fileread(cur_bt) {
+            super::host::curbuf_live().map(|b| b.read_cstr_bytes(buf::BUFTYPE)).unwrap_or_default();
+        if buftype_has_no_fileread(&cur_bt) {
             flags |= crate::value::window::BUFFER_READ_NOFILE;
         }
         let mut fifo = false;
         let cur_full_name =
-            super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::FULL_NAME));
+            super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.text_ptr(buf::FULL_NAME));
         if !cur_full_name.is_null() {
             #[cfg(unix)]
             let saved_binary = super::host::curbuf_live().map_or(0, |b| b.read(buf::BINARY));
@@ -2729,7 +2710,7 @@ pub fn open_buffer(
                 }
             }
             let cur_fname =
-                super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(buf::FNAME));
+                super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.text_ptr(buf::FNAME));
             status = super::host::read_open_file(
                 Some(CStr::from_ptr(cur_full_name.cast())),
                 (!cur_fname.is_null()).then(|| CStr::from_ptr(cur_fname.cast())),
@@ -2919,8 +2900,8 @@ pub fn buflist_new<'a>(
         }
         let mut live_buf = LiveBufferMut::find(buffer).expect("live buffer");
         if !full.is_null() {
-            live_buf.write(buf::FULL_NAME, full);
-            live_buf.write(buf::SFNAME, crate::allocation::reovim_xstrdup(short));
+            let short = OptionText::copy_of(CStr::from_ptr(short.cast()).to_bytes());
+            set_names(&mut live_buf, [Some(OptionText::from_raw(full)), Some(short)]);
         }
         clear_wininfo_live(&mut live_buf);
         let raw_info = crate::allocation::xcalloc(1, super::INFO_SIZE);
@@ -2937,15 +2918,16 @@ pub fn buflist_new<'a>(
             let km = live_buf.read(buf::KEYMAP_STATE);
             live_buf.write(buf::KEYMAP_STATE, km | super::KEYMAP_INIT_FLAG);
         } else {
-            live_buf.write(buf::NEXT, ptr::null_mut());
+            live_buf.write(buf::NEXT, Link::NONE);
             if (reovim_base::live_state::first_buffer_ptr()).is_null() {
-                live_buf.write(buf::PREV, ptr::null_mut());
+                live_buf.write(buf::PREV, Link::NONE);
                 reovim_base::live_state::set_first_buffer(Some(live_buf.as_ref()));
             } else {
-                if let Some(mut last_buf) = LiveBufferMut::find(reovim_base::live_state::last_buffer_ptr()) {
-                    last_buf.write(buf::NEXT, live_buf.as_ptr());
+                let last = reovim_base::typed_refs::LiveBuffer::find(reovim_base::live_state::last_buffer_ptr());
+                if let Some(last) = last {
+                    last.to_mut().write(buf::NEXT, live_buf.as_ref().into());
                 }
-                live_buf.write(buf::PREV, reovim_base::live_state::last_buffer_ptr());
+                live_buf.write(buf::PREV, last.into());
             }
             reovim_base::live_state::set_last_buffer(Some(live_buf.as_ref()));
             let next = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_next_number();
@@ -2965,11 +2947,14 @@ pub fn buflist_new<'a>(
         let mut info_mark = super::host::default_fmark_value();
         info_mark.position.line = line;
         info.write(WININFO_MARK_FIELD, info_mark);
-        info.write(wininfo::WINDOW, reovim_base::live_state::current_window_ptr());
+        info.write(wininfo::WINDOW, super::host::curwin_live().into());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS).cast());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS_IGNORE_CASE).cast());
-        let sfname = live_buf.read(buf::SFNAME);
-        live_buf.write(buf::FNAME, sfname);
+        live_buf.show_name(if live_buf.has_text(buf::SFNAME) {
+            WhichName::Short
+        } else {
+            WhichName::None
+        });
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
             live_buf.write(BUF_FILE_ID_FIELD, id);
@@ -3028,7 +3013,7 @@ pub fn buflist_new<'a>(
                 crate::option_callbacks::HeldCallback::NONE,
             );
         }
-        live_buf.write(buf::PROMPT_TEXT, ptr::null_mut());
+        live_buf.set_text(buf::PROMPT_TEXT, None);
         let mut prompt_mark = super::host::default_fmark_value();
         prompt_mark.position.line = 0;
         prompt_mark.position.col = 2;
@@ -3188,7 +3173,7 @@ pub fn close_buffer(
         if live_buf.read(buf::WINDOWS) > 0 || !unload {
             return true;
         }
-        if live_buf.read(buf::FULL_NAME).is_null() {
+        if live_buf.text_ptr(buf::FULL_NAME).is_null() {
             delete = true;
         }
         let was_current_buffer =
@@ -3231,25 +3216,18 @@ pub fn close_buffer(
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(ow.as_ptr(), buf_nr);
                 }
             }
-            let short = live_buf.read(buf::SFNAME);
-            let full = live_buf.read(buf::FULL_NAME);
-            if short != full {
-                crate::allocation::xfree(short.cast());
-            }
-            live_buf.write(buf::SFNAME, ptr::null_mut());
-            crate::allocation::xfree(full.cast());
-            live_buf.write(buf::FULL_NAME, ptr::null_mut());
+            drop(live_buf.take_names());
             let previous = live_buf.read(buf::PREV);
             let next = live_buf.read(buf::NEXT);
-            if let Some(mut prev_buf) = LiveBufferMut::find(previous) {
+            if let Some(mut prev_buf) = LiveBufferMut::find(previous.as_ptr()) {
                 prev_buf.write(buf::NEXT, next);
             } else {
-                reovim_base::live_state::set_first_buffer(reovim_base::typed_refs::LiveBuffer::find(next));
+                reovim_base::live_state::set_first_buffer(reovim_base::typed_refs::LiveBuffer::find(next.as_ptr()));
             }
-            if let Some(mut next_buf) = LiveBufferMut::find(next) {
+            if let Some(mut next_buf) = LiveBufferMut::find(next.as_ptr()) {
                 next_buf.write(buf::PREV, previous);
             } else {
-                reovim_base::live_state::set_last_buffer(reovim_base::typed_refs::LiveBuffer::find(previous));
+                reovim_base::live_state::set_last_buffer(reovim_base::typed_refs::LiveBuffer::find(previous.as_ptr()));
             }
             free_buffer(Some(live_buf));
         } else {
@@ -3351,11 +3329,13 @@ pub fn maketitle() {
                     icon = format;
                 }
             } else {
+                let full = super::host::curbuf_live()
+                    .and_then(|b| b.read_cstr(reovim_base::typed_refs::buf::FULL_NAME));
                 let name = buf_spname(super::host::curbuf_live()).unwrap_or_else(|| {
-                    let full = super::host::curbuf_live().map_or(ptr::null_mut(), |b| {
-                        b.read(reovim_base::typed_refs::buf::FULL_NAME)
-                    });
-                    CStr::from_ptr(super::host::title_path_tail(full).cast())
+                    let full = full
+                        .as_deref()
+                        .map_or(ptr::null_mut(), |full| full.as_ptr().cast_mut().cast());
+                    LentText::Given(CStr::from_ptr(super::host::title_path_tail(full).cast()))
                 });
                 let name_bytes = name.to_bytes_with_nul();
                 let length = name_bytes.len() - 1;
@@ -3565,7 +3545,7 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
             && let Some(live_win) = window
         {
             let buf_ptr = live_win.read(win::BUFFER);
-            let win_buf = LiveBuffer::find(buf_ptr);
+            let win_buf = LiveBuffer::find(buf_ptr.as_ptr());
             let close = (buf_hide(win_buf)
                 || !win_buf.is_some_and(super::host::is_buffer_changed)
                 || win_buf.is_some_and(|b| eval_retired::reovim_buffer_autowrite(b) == 1))
@@ -3617,11 +3597,11 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         if let Some(name) = buf_spname(Some(cur_buf)) {
             length += fileinfo_append(&mut out_slice[length..], name.to_bytes());
         } else {
-            let fname = cur_buf.read(buf::FNAME);
+            let fname = cur_buf.text_ptr(buf::FNAME);
             let name = if full == 0 && !fname.is_null() {
                 fname
             } else {
-                cur_buf.read(buf::FULL_NAME)
+                cur_buf.text_ptr(buf::FULL_NAME)
             };
             super::host::buffer_home_replace(
                 (short_help != 0).then_some(cur_buf),
@@ -3892,7 +3872,7 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
                         name.to_bytes(),
                     );
                 } else {
-                    let fname = live_buf.read(buf::FNAME);
+                    let fname = live_buf.text_ptr(buf::FNAME);
                     super::host::buffer_home_replace(
                         Some(live_buf),
                         (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
@@ -4122,7 +4102,7 @@ pub(super) fn do_buffer_ext(
                         return 0;
                     }
                 } else {
-                    super::host::buffer_job_killed_error(target_buf.read_cstr(buf::FNAME));
+                    super::host::buffer_job_killed_error(target_buf.read_cstr(buf::FNAME).as_deref());
                     return 0;
                 }
             }

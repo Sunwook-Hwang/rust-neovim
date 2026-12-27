@@ -232,7 +232,9 @@ pub fn reovim_undo_write_file(
         let original = buf.read_cstr(buf::FULL_NAME);
         let chosen = match given {
             Some(_) => None,
-            None => original.and_then(|original| metadata::file_name(original, false)),
+            None => original
+                .as_deref()
+                .and_then(|original| metadata::file_name(original, false)),
         };
         let Some(filename) = given.or(chosen.as_deref()) else {
             if reovim_base::live_state::verbose() > 0 {
@@ -242,7 +244,7 @@ pub fn reovim_undo_write_file(
         };
         // A labeled scope keeps the original single cleanup boundary and ordering.
         'write: {
-            let perm = sanitize_undo_perm(original.map_or(0o600, retired::os_getperm));
+            let perm = sanitize_undo_perm(original.as_deref().map_or(0o600, retired::os_getperm));
             if retired::os_path_exists(filename) {
                 if given.is_none() || !force {
                     let fd = retired::os_open(filename.as_ptr().cast(), retired::READ_FLAGS, 0);
@@ -264,7 +266,7 @@ pub fn reovim_undo_write_file(
                 }
                 retired::os_remove(filename);
             }
-            if buf.read(buf::U_NUMHEAD) == 0 && buf.read(buf::U_LINE_PTR).is_null() {
+            if buf.read(buf::U_NUMHEAD) == 0 && buf.text_ptr(buf::U_LINE_PTR).is_null() {
                 if reovim_base::live_state::verbose() > 0 {
                     message(Message::SkippingEmptyWrite, false);
                 }
@@ -279,7 +281,7 @@ pub fn reovim_undo_write_file(
             if reovim_base::live_state::verbose() > 0 {
                 message(Message::WritingFile(filename), true);
             }
-            if let Some(original) = original {
+            if let Some(original) = &original {
                 retired::file_group(original, filename, fd, perm);
             }
             let fp = retired::fdopen(fd, c"w".as_ptr().cast());
@@ -315,7 +317,7 @@ pub fn reovim_undo_write_file(
             if !write_ok {
                 message(Message::WriteError(filename), false);
             }
-            if let Some(original) = original {
+            if let Some(original) = &original {
                 retired::file_acl(original, filename);
             }
         }
@@ -334,7 +336,7 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
             None => cstr_opt(
                 current_live_mut()
                     .as_ref()
-                    .read(buf::FULL_NAME)
+                    .text_ptr(buf::FULL_NAME)
                     .cast_const(),
             )
             .and_then(|full| metadata::file_name(full, true)),
@@ -475,7 +477,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                     index.map_or(ptr::null_mut(), |idx| table[idx].cast()),
                 );
             }
-            buf.write(buf::U_LINE_PTR, line);
+            let line = (!line.is_null()).then(|| OptionText::from_raw(line));
+            buf.set_text(buf::U_LINE_PTR, line);
             buf.write(buf::U_LINE_LNUM, line_number);
             buf.write(buf::U_LINE_COLNR, column);
             buf.write(buf::U_NUMHEAD, heads);

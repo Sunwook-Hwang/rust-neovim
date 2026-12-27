@@ -6,7 +6,8 @@ use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, buf};
 use std::ffi::CString;
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
-const BUF_LOCAL_GREP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(LOCAL_GREP);
+const BUF_LOCAL_GREP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(LOCAL_GREP);
 const LOCAL_GREPFORMAT: usize = 10800;
 use crate::options::field;
 fn name(cmd: i32) -> Option<&'static CStr> {
@@ -117,7 +118,8 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
         return 0;
     }
     let local = crate::value::window::host::curbuf_live()
-        .map_or(&b""[..], |b| b.read_cstr_bytes(BUF_LOCAL_GREP));
+        .map(|b| b.read_cstr_bytes(BUF_LOCAL_GREP))
+        .unwrap_or_default();
     i32::from(if local.is_empty() {
         reovim_base::option_values::GREPPRG.read().to_bytes() == b"internal"
     } else {
@@ -128,15 +130,14 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
 pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
     // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a live stack.
     unsafe {
-        let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            reovim_base::live_state::current_buffer_ptr(),
-        )
-        .field(reovim_state::typed_refs::buf::MAKEENCODING);
+        let local = reovim_base::live_state::current_buffer()
+            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
+            .unwrap_or_default();
         let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-        let encoding = if *local != 0 {
-            local
-        } else {
+        let encoding: *mut u8 = if local.is_empty() {
             makeencoding.as_ptr().cast_mut().cast()
+        } else {
+            local.as_ptr().cast_mut().cast()
         };
         if reovim_qf_make_internal(e.cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep(e);

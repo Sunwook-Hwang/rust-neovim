@@ -1,7 +1,7 @@
 //! Shortening live buffer names and constructing alternate names for backups.
 use super::retired;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    allocation::reovim_xmalloc,
     paths::{HOST_PATH_FLAGS, is_absolute_bytes, with_url_bytes},
     storage::memline::lines_mut,
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
@@ -57,35 +57,34 @@ pub(super) fn reovim_fileio_is_dev_fd(name: &CStr) -> bool {
 }
 
 pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
-    use reovim_base::typed_refs::{LiveBufferMut, buf as bf};
+    use reovim_base::option_text::OptionText;
+    use reovim_base::typed_refs::{LiveBufferMut, WhichName, buf as bf};
     // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
     unsafe {
         let Some(mut live_buf) = LiveBufferMut::find(buf) else {
             return;
         };
-        let name = live_buf.read(bf::FNAME);
-        let short = live_buf.read(bf::SFNAME);
-        if name.is_null()
-            || bt_nofilename(reovim_base::typed_refs::LiveBuffer::find(buf))
-            || with_url_bytes(CStr::from_ptr(name.cast()).to_bytes()) != 0
+        let is_url = |name: &CStr| with_url_bytes(name.to_bytes()) != 0;
+        if live_buf
+            .read_cstr(bf::FNAME)
+            .is_none_or(|name| is_url(&name))
+            || bt_nofilename(Some(live_buf.as_ref()))
             || (force == 0
-                && !short.is_null()
-                && !is_absolute_bytes(CStr::from_ptr(short.cast()).to_bytes(), HOST_PATH_FLAGS))
+                && live_buf
+                    .read_cstr(bf::SFNAME)
+                    .is_some_and(|short| !is_absolute_bytes(short.to_bytes(), HOST_PATH_FLAGS)))
         {
             return;
         }
-        let full = live_buf.read(bf::FULL_NAME);
-        if short != full {
-            reovim_xfree(short.cast());
-            live_buf.write(bf::SFNAME, ptr::null_mut());
-        }
+        live_buf.set_text(bf::SFNAME, None);
+        let full = live_buf.text_ptr(bf::FULL_NAME);
         let suffix = crate::paths::native::name_in_directory(full, CStr::from_ptr(dir.cast()));
         if suffix.is_null() {
-            live_buf.write(bf::FNAME, full);
+            live_buf.show_name(WhichName::Full);
         } else {
-            let dup = reovim_xstrdup(suffix);
-            live_buf.write(bf::SFNAME, dup);
-            live_buf.write(bf::FNAME, dup);
+            let suffix = CStr::from_ptr(suffix.cast()).to_bytes();
+            live_buf.set_text(bf::SFNAME, Some(OptionText::copy_of(suffix)));
+            live_buf.show_name(WhichName::Short);
         }
     }
 }
@@ -101,7 +100,7 @@ pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
             if let Some(file) = &mut lines_mut(&mut live_buf).file {
                 file.use_full_name();
             }
-            cur = Some(live_buf.read(bf::NEXT));
+            cur = Some(live_buf.read(bf::NEXT).as_ptr());
         }
         reovim_upcall_l6s_status_redraw_all();
     }

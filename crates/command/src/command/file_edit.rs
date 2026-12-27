@@ -11,6 +11,7 @@ use core::ffi::CStr;
 use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::command_window::{self, CommandWindow};
+use reovim_base::typed_refs::Link;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, SynBlockTag, buf, fmark, synblock, win};
 use reovim_base::window_cursor::{
     current_mut, cursor, set_cursor_col, set_cursor_line, update_cursor,
@@ -40,7 +41,7 @@ fn lock(buffer: BufferNumber, change: i32) {
 
 /// Whether `window` uses the syntax of `buffer`, not one of its own (`:ownsyntax`).
 fn own_syntax(window: LiveWindow<'_>, buffer: LiveBuffer<'_>) -> bool {
-    window.read(win::SYNTAX) == buffer.field_ptr(buf::SYNBLOCK)
+    window.read(win::SYNTAX) == Link::from(buffer.sub_ref(buf::SYNBLOCK))
 }
 
 /// Starts an empty buffer in the current window. `flags`: the `ECMD_` ones.
@@ -104,12 +105,16 @@ pub fn do_ecmd(
             if flags & 0x30 != 0 && (unnamed || full.is_none()) {
                 break 'edit;
             }
-            if unnamed && live_buffer().read(buf::FULL_NAME).is_null() {
+            if unnamed && !live_buffer().has_text(buf::FULL_NAME) {
                 false
             } else {
                 if unnamed {
-                    full = live_buffer().read_cstr(buf::FULL_NAME).map(CStr::to_owned);
-                    short = live_buffer().read_cstr(buf::FNAME).map(CStr::to_owned);
+                    full = live_buffer()
+                        .read_cstr(buf::FULL_NAME)
+                        .map(|name| name.to_owned());
+                    short = live_buffer()
+                        .read_cstr(buf::FNAME)
+                        .map(|name| name.to_owned());
                 }
                 full = full.map(|name| crate::paths::native::fix_name_text(&name));
                 full.as_deref().is_none_or(|name| {
@@ -308,7 +313,7 @@ pub fn do_ecmd(
                         {
                             window
                                 .to_mut()
-                                .write(win::SYNTAX, target.field_ptr(buf::SYNBLOCK));
+                                .write(win::SYNTAX, target.sub_ref(buf::SYNBLOCK).into());
                         }
                         window.to_mut().set_buffer(Some(target.raw()));
                         reovim_base::live_state::set_current_buffer(Some(target));

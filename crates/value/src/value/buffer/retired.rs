@@ -55,7 +55,7 @@ fn buftype_has_no_filename(bt: &[u8], has_terminal: bool) -> bool {
 pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     let bt = b.read_cstr_bytes(reovim_base::typed_refs::buf::BUFTYPE);
     let has_terminal = !b.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
-    buftype_has_no_filename(bt, has_terminal)
+    buftype_has_no_filename(&bt, has_terminal)
 }
 pub(super) fn native_buf_arg(
     a: super::ValueRef<'_>,

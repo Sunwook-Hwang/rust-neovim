@@ -1110,14 +1110,13 @@ fn name(id: i32, e: &mut Error) -> String {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_string();
     };
-    let ptr = b.read(buf_fields::FULL_NAME);
-    if ptr.is_null() {
-        helpers::empty_string()
-    } else {
+    if b.has_text(buf_fields::FULL_NAME) {
         String {
-            data: ptr,
+            data: b.text_ptr(buf_fields::FULL_NAME),
             size: b.read_cstr_bytes(buf_fields::FULL_NAME).len(),
         }
+    } else {
+        helpers::empty_string()
     }
 }
 fn set_name(id: i32, name: String, e: &mut Error) {

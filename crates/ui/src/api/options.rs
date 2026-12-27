@@ -14,6 +14,7 @@ use core::{
     ptr,
 };
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::option_text::OptionText;
 pub use reovim_state::script::keyset::KeyDict_option as Options;
 
 fn parse_option_scope(scope: &[u8]) -> Option<i32> {
@@ -177,7 +178,9 @@ fn ft_buffer(
         debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
         *field::<i32>(raw_b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(raw_b, super::vim::MODELINE) = 0;
-        *b.field(buf_fields::FILETYPE) = allocation::reovim_xstrdup(ft);
+        let filetype = OptionText::copy_of(CStr::from_ptr(ft.cast()).to_bytes());
+        b.as_live_mut()
+            .set_text(buf_fields::FILETYPE, Some(filetype));
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return Some(b);
         }

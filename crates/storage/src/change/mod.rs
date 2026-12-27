@@ -5,6 +5,7 @@ use core::{
     ops::Range,
     ptr,
 };
+use reovim_base::option_text::OptionText;
 use reovim_base::{
     Position,
     allocation::{self},
@@ -108,12 +109,8 @@ pub fn change_save_format(buffer: &mut LiveBufferMut<'_>) {
     buffer.write(buf::START_BOM, buffer.read(buf::BOM));
     let encoding = buffer.read_cstr_bytes(buf::FILEENCODING);
     let known = buffer.read_cstr(buf::START_ENCODING);
-    if known.is_none_or(|known| known.to_bytes() != encoding) {
-        // SAFETY: the option is a live text, and the buffer owns the copy that is replaced.
-        unsafe {
-            let copy = allocation::reovim_xstrdup(buffer.read(buf::FILEENCODING));
-            allocation::reovim_xfree(buffer.replace(buf::START_ENCODING, copy).cast());
-        }
+    if known.is_none_or(|known| *known.to_bytes() != *encoding) {
+        buffer.set_text(buf::START_ENCODING, Some(OptionText::copy_of(&encoding)));
     }
 }
 
@@ -133,8 +130,7 @@ pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_emp
     {
         return false;
     }
-    let start_encoding = (!buf_ref.read(buf::START_ENCODING).is_null())
-        .then(|| buf_ref.read_cstr_bytes(buf::START_ENCODING));
+    let start_encoding = buf_ref.read_cstr(buf::START_ENCODING);
     let current_encoding = buf_ref.read_cstr_bytes(buf::FILEENCODING);
     format_differs_pure(
         buf_ref.read(buf::START_FFC),
@@ -147,8 +143,8 @@ pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_emp
         buf_ref.read(buf::EOL),
         buf_ref.read(buf::START_BOM),
         buf_ref.read(buf::BOM),
-        start_encoding,
-        current_encoding,
+        start_encoding.as_deref().map(CStr::to_bytes),
+        &current_encoding,
     )
 }
 

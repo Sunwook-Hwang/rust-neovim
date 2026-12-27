@@ -206,7 +206,10 @@ fn append_file_name(out: &mut Vec<u8>, entry: &Entry, directory: &mut [u8], firs
         unsafe { retired::shorten_buf_fname(b.as_ptr(), directory.as_mut_ptr(), 0) };
     }
     let name = entry.filename.as_deref();
-    out.extend_from_slice(name.map_or_else(|| b.read_cstr_bytes(buf::FNAME), CStr::to_bytes));
+    match name {
+        Some(name) => out.extend_from_slice(name.to_bytes()),
+        None => out.extend_from_slice(&b.read_cstr_bytes(buf::FNAME)),
+    }
 }
 
 /// Appends the line for `entry` after line `n` of the quickfix buffer `b`.

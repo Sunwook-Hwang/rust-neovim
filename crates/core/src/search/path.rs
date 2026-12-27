@@ -1,7 +1,8 @@
 //! Include traversal keeps active and visited files in separate Rust collections.
 use super::*;
 use crate::regex::{Match, Program};
-use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveWindow, buf, win};
+use reovim_base::typed_refs::TextField;
+use reovim_base::typed_refs::{BufferTag, LiveWindow, buf, win};
 use std::collections::VecDeque;
 /// `IOSIZE`.
 pub(crate) const IO_SIZE: usize = 1025;
@@ -15,8 +16,8 @@ struct PathFile {
     matched: bool,
 }
 #[inline]
-fn curbuf_ptr_field(field: FieldOffset<BufferTag, *mut u8>) -> *mut u8 {
-    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.read(field))
+fn curbuf_ptr_field(field: impl TextField<BufferTag>) -> *mut u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.text_ptr(field))
 }
 #[inline]
 fn curwin_cursor_line() -> i32 {

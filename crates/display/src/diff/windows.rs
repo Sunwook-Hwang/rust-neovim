@@ -26,6 +26,7 @@ use reovim_base::diff_options::{
     restored_fold_enabled, should_restore_wrap,
 };
 use reovim_base::live_state::DrawnExpression;
+use reovim_base::option_text::OptionText;
 use reovim_base::typed_refs::{BufferRef, LiveWindow, buf, win};
 
 pub(super) struct SavedOptions {
@@ -174,10 +175,13 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             *field::<i64>(win, h.level) = win_ref.read(reovim_state::typed_refs::win::FOLDLEVEL);
             remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
         }
-        let column = win_ref.field(reovim_state::typed_refs::win::FOLDCOLUMN);
-        release(*column);
         let diff_foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
-        *column = copy_text(format_diff_foldcolumn(diff_foldcolumn).as_ptr());
+        win_ref.as_live_mut().set_text(
+            reovim_state::typed_refs::win::FOLDCOLUMN,
+            Some(OptionText::copy_of(
+                CStr::from_ptr(format_diff_foldcolumn(diff_foldcolumn).as_ptr().cast()).to_bytes(),
+            )),
+        );
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
         *win_ref.field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
         fold::update_all(&mut win_ref.as_live_mut());
@@ -195,8 +199,10 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
             return;
         }
         if add_buffer
-            && let Some(buffer) =
-                BufferRef::from_raw(win_ref.read(reovim_state::typed_refs::win::BUFFER).cast())
+            && let Some(buffer) = win_ref
+                .as_live()
+                .buffer()
+                .map(reovim_base::typed_refs::LiveBuffer::raw)
             && !reovim_diff_buf_add(buffer)
         {
             (diff_update_host().files.error)(4);

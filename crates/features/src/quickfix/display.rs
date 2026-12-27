@@ -148,11 +148,14 @@ fn shown_entry(e: &Entry, index: i32, out: &mut Vec<u8>) -> Option<ShownEntry> {
         .get()
         .filter(|_| module.is_none() && e.buffer != 0);
     let full = buffer.and_then(|b| b.read_cstr(reovim_state::typed_refs::buf::FNAME));
-    let name = buffer.and(e.filename.as_deref()).or(full).map(|name| {
-        let tail = crate::paths::native::path_tail_slice(name.to_bytes()).len();
-        let start = name.to_bytes().len() - tail;
-        if e.kind == 1 { &name[start..] } else { name }
-    });
+    let name = buffer
+        .and(e.filename.as_deref())
+        .or(full.as_deref())
+        .map(|name| {
+            let tail = crate::paths::native::path_tail_slice(name.to_bytes()).len();
+            let start = name.to_bytes().len() - tail;
+            if e.kind == 1 { &name[start..] } else { name }
+        });
     let mut filtered = [module, name, e.pattern.as_deref(), Some(&*e.text)]
         .into_iter()
         .flatten();

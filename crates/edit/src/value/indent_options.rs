@@ -6,7 +6,8 @@ use core::ffi::CStr;
 use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf, win};
 
 /// `offsetof(buf_T, b_p_lop)` (`char *`).
-const BUF_LISPOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_LOP);
+const BUF_LISPOPTIONS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_LOP);
 
 /// Pure Safe Rust resolution of effective `'shiftwidth'`: uses `'shiftwidth'` when non-zero,
 /// otherwise delegates to `tabstop_at`.
@@ -137,7 +138,7 @@ pub(crate) fn use_indentexpr_for_lisp() -> bool {
     let lisp = b.read(buf::LISP) != 0;
     let has_indentexpr = !b.read_cstr_bytes(buf::INDENTEXPR).is_empty();
     let lop_bytes = b.read_cstr_bytes(BUF_LISPOPTIONS);
-    is_lisp_indentexpr_option(lisp, has_indentexpr, lop_bytes)
+    is_lisp_indentexpr_option(lisp, has_indentexpr, &lop_bytes)
 }
 
 #[cfg(test)]

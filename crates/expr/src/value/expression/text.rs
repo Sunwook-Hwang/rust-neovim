@@ -1468,7 +1468,7 @@ fn init_buf_chartab(
         global,
         uhex,
         global_opts,
-        buf_isk: live_buf.read_cstr_bytes(buf::ISKEYWORD),
+        buf_isk: &live_buf.read_cstr_bytes(buf::ISKEYWORD),
     };
     let mut bytes = [0; 256];
     let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, || letters);

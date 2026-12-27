@@ -2,7 +2,6 @@
 use crate::{decoration::ApiString, value::mbyte::Position};
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::{typed_refs::BufferTypeKind, yank_register::RegisterLine};
-pub(crate) const PROMPT_TEXT_OFFSET: usize = 11176;
 pub(crate) const BYTE_LIMIT: usize = 21;
 pub(crate) const ZERO_KEY: i32 = -22783;
 pub(crate) mod edit_hf {
@@ -519,7 +518,7 @@ pub fn reovim_set_can_cindent(value: bool) {
 pub fn reovim_ins_need_undo_get() -> bool {
     with_edit_state(|s| s.ins_need_undo)
 }
-export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).read(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
+export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).as_live().text_ptr(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
 export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
 /// Whether the cursor of a prompt buffer is in the text that can be edited.
 pub fn reovim_prompt_curpos_editable() -> bool {

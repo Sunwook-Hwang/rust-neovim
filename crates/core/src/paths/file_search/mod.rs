@@ -37,7 +37,9 @@ use crate::startup::globals_retired::{psepc, psepcN};
 
 /// The full name of the current buffer. It is a copy, because expressions run during a search.
 fn current_file() -> Option<CString> {
-    curbuf_live()?.read_cstr(buf::FULL_NAME).map(CStr::to_owned)
+    curbuf_live()?
+        .read_cstr(buf::FULL_NAME)
+        .map(|name| name.to_owned())
 }
 
 /// Evaluates 'includeexpr' with `name` in |v:fname|; `None` when it is not set or fails.

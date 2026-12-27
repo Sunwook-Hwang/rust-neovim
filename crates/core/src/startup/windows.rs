@@ -118,7 +118,8 @@ pub(super) fn create_windows(p: &mut StartupParams) {
                     reovim_base::typed_refs::LiveWindow::from_raw(next),
                 );
             }
-            let curbuf = win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
+            let curbuf =
+                win_host::curwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER).as_ptr());
             reovim_base::live_state::set_current_buffer(
                 reovim_base::typed_refs::LiveBuffer::from_raw(curbuf),
             );
@@ -151,7 +152,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
         rewind(tabs);
         if let Some(live_w) = win_host::curwin_live() {
             reovim_base::live_state::set_current_buffer(
-                reovim_base::typed_refs::LiveBuffer::from_raw(live_w.read(wf::BUFFER)),
+                reovim_base::typed_refs::LiveBuffer::from_raw(live_w.read(wf::BUFFER).as_ptr()),
             );
         }
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
@@ -210,10 +211,8 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             let curbuf_live = win_host::curbuf_live();
             let curbuf_ptr = curbuf_live.map_or(ptr::null_mut(), |b| b.as_ptr());
             let first_buf =
-                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-            if curbuf_ptr == first_buf
-                || curbuf_live.is_none_or(|b| b.read(bf::FULL_NAME).is_null())
-            {
+                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER).as_ptr());
+            if curbuf_ptr == first_buf || curbuf_live.is_none_or(|b| !b.has_text(bf::FULL_NAME)) {
                 if let Some(mut live_w) = win_host::curwin_live_mut() {
                     live_w.write(wf::ARG_INDEX, arg);
                 }

@@ -23,8 +23,8 @@ use crate::handle_index::HandleIndex;
 use crate::line_shift::LineShift;
 use crate::marktree::{META_COUNT, Tree};
 use crate::typed_refs::{
-    self, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
-    WindowRef, WindowTag, buf, win,
+    self, BufferRef, BufferTag, FieldOffset, Link, LiveBuffer, LiveBufferMut, LiveWindow,
+    LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 use crate::{Mark, Position, live_state, tabpage_store};
 
@@ -396,8 +396,8 @@ impl LiveWindowMut<'_> {
     /// The window shows `buffer` from now on.
     pub fn set_buffer(&mut self, buffer: Option<BufferRef>) {
         self.write(
-            win::BUFFER,
-            buffer.map_or(ptr::null_mut(), BufferRef::as_ptr),
+            win::SHOWN_BUFFER,
+            Link::from(buffer.and_then(BufferRef::live)),
         );
         self.update_shown_buffer();
     }

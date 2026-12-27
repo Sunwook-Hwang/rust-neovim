@@ -538,7 +538,7 @@ fn find_mps_values(init: &mut i32, find: &mut i32, backwards: &mut bool, switchi
         return;
     };
     let pairs_bytes = curbuf.read_cstr_bytes(reovim_base::typed_refs::buf::MATCHPAIRS);
-    if let Some(m) = find_mps_in_slice(pairs_bytes, *init, switchit, decode_utf8_char, cluster_len)
+    if let Some(m) = find_mps_in_slice(&pairs_bytes, *init, switchit, decode_utf8_char, cluster_len)
     {
         *init = m.init;
         *find = m.find;
@@ -1115,7 +1115,7 @@ pub(crate) fn showmatch(c: i32) {
         .read_cstr_bytes(buf::MATCHPAIRS);
     let reverse =
         (w.read(win::RIGHTLEFT) ^ i32::from(reovim_base::option_values::REVINS.get())) != 0;
-    if !is_showmatch_char_in_pairs(pairs_bytes, c, reverse, decode_utf8_char, cluster_len) {
+    if !is_showmatch_char_in_pairs(&pairs_bytes, c, reverse, decode_utf8_char, cluster_len) {
         return;
     }
     let Some(mut matched) = find_match_pos() else {

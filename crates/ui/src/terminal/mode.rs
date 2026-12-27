@@ -29,14 +29,15 @@ use crate::{
     },
 };
 use reovim_base::live_state::{mode_state, replace_mode_state};
+use reovim_base::option_text::OptionText;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveWindow, LiveWindowMut, WinInfoTag, WindowTag, buf, win, wininfo,
 };
-use std::{mem::ManuallyDrop, rc::Rc};
+use std::rc::Rc;
 
 /// `'cursorlineopt'` in the options block.
 const WO_CULOPT: usize = 240;
-const WIN_CULOPT: FieldOffset<WindowTag, *mut u8> =
+const WIN_CULOPT: FieldOffset<WindowTag, reovim_base::option_text::StringOption> =
     FieldOffset::new(WIN_ONEBUF_OPTIONS + WO_CULOPT);
 
 /// The options of the window that terminal mode changes.
@@ -46,28 +47,6 @@ struct WinOptions {
     cuc: i32,
     so: i64,
     siso: i64,
-}
-
-/// The text of a string option that no option has, freed with this value.
-struct OptionText(*mut u8);
-
-impl OptionText {
-    fn number() -> Self {
-        // SAFETY: copies a literal.
-        Self(unsafe { xstrdup(c"number".as_ptr().cast()) }.cast())
-    }
-
-    /// Gives the text to an option that has `old` now.
-    fn replace(self, old: *mut u8) -> (*mut u8, Self) {
-        (ManuallyDrop::new(self).0, Self(old))
-    }
-}
-
-impl Drop for OptionText {
-    fn drop(&mut self) {
-        // SAFETY: the text was taken out of its option or made by `number`.
-        unsafe { free_string_option(self.0) };
-    }
 }
 
 /// What [`set_terminal_winopts`] changed, to be put back.
@@ -119,10 +98,10 @@ fn set_terminal_winopts() -> Option<SavedOptions> {
         culopt_flags: curwin.read(win::CURSORLINE_FLAGS),
     };
     if saved.options.cul != 0 && saved.culopt_flags & K_CULOPT_FLAG_NUMBER != 0 {
-        if curwin.read_cstr(WIN_CULOPT) != Some(c"number") {
-            let (text, own) = OptionText::number().replace(curwin.read(WIN_CULOPT));
-            curwin.write(WIN_CULOPT, text);
-            saved.culopt = Some(own);
+        let is_number = |text| text == c"number";
+        if !curwin.read_cstr(WIN_CULOPT).is_some_and(is_number) {
+            let number = OptionText::copy_of(b"number");
+            saved.culopt = curwin.replace_text(WIN_CULOPT, Some(number));
         }
         curwin.write(win::CURSORLINE_FLAGS, K_CULOPT_FLAG_NUMBER);
     } else {
@@ -153,8 +132,7 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
             }
             window.write(win::CURSORLINE_FLAGS, saved.culopt_flags);
             if let Some(own) = culopt.take() {
-                let (text, _number) = own.replace(window.read(WIN_CULOPT));
-                window.write(WIN_CULOPT, text);
+                window.set_text(WIN_CULOPT, Some(own));
             }
             window.write(win::CURSORLINE, options.cul);
             window.write(win::CURSORCOLUMN, options.cuc);
@@ -171,8 +149,7 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
                 }
                 found = true;
                 if let Some(own) = culopt.take() {
-                    let (text, _number) = own.replace(info.read(in_info(WIN_CULOPT)));
-                    info.write(in_info(WIN_CULOPT), text);
+                    info.set_text(in_info(WIN_CULOPT), Some(own));
                 }
                 info.write(in_info(win::CURSORLINE), options.cul);
                 info.write(in_info(win::CURSORCOLUMN), options.cuc);

@@ -67,7 +67,7 @@ pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
     let mut nav_buf = Vec::new();
     if let Some(arg0) = args.first() {
         let buf_has_lang = crate::value::window::host::curbuf_live().is_some_and(|cb| {
-            !cb.sub_ref::<SynBlockTag, _>(buf::SYNBLOCK)
+            !cb.sub_ref(buf::SYNBLOCK)
                 .read_cstr_bytes(synblock::SPELL_LANGUAGE)
                 .is_empty()
         });

@@ -44,11 +44,10 @@ impl Iterator for TagFiles {
     fn next(&mut self) -> Option<CString> {
         let started = self.parts.is_some();
         let parts = self.parts.get_or_insert_with(|| {
-            let local = curbuf_live().map_or(&b""[..], |b| b.read_cstr_bytes(buf::TAGS));
-            if local.is_empty() {
-                OptionParts::new(TAGS.read().to_bytes())
-            } else {
-                OptionParts::new(local)
+            let local = curbuf_live().map(|b| b.read_cstr_bytes(buf::TAGS));
+            match local.filter(|tags| !tags.is_empty()) {
+                Some(tags) => OptionParts::new(&tags),
+                None => OptionParts::new(TAGS.read().to_bytes()),
             }
         });
         if curbuf_live().is_some_and(|b| b.read(buf::HELP)) {
@@ -78,6 +77,7 @@ impl Iterator for TagFiles {
             let tail = crate::paths::native::path_tail_slice(file).len();
             let (path, name) = file.split_at(file.len() - tail);
             let owned = |text: &[u8]| CString::new(text).expect("an option holds no NUL");
+            let full_name = curbuf_live().and_then(|b| b.read_cstr(buf::FULL_NAME));
             let start = Start {
                 path: &owned(path),
                 name: &owned(name),
@@ -85,7 +85,7 @@ impl Iterator for TagFiles {
                 level: 100,
                 what: 0,
                 tag: true,
-                related: curbuf_live().and_then(|b| b.read_cstr(buf::FULL_NAME)),
+                related: full_name.as_deref(),
             };
             self.search = Context::restarted(self.search.take(), start, HOST_PATH_FLAGS);
             self.walking = self.search.is_some();

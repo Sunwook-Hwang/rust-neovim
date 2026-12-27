@@ -267,8 +267,8 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 }
                 let marker = tab_window_marker(w == super::ranges::cur_window(), w == last);
                 let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
-                let changed = tab_buffer_marker(super::ex_cmds_retired::bufIsChanged(b));
-                let shown = reovim_base::typed_refs::LiveBuffer::from_raw(b);
+                let changed = tab_buffer_marker(super::ex_cmds_retired::bufIsChanged(b.as_ptr()));
+                let shown = reovim_base::typed_refs::LiveBuffer::from_raw(b.as_ptr());
                 if let Some(special) = crate::value::window::buf_spname(shown) {
                     crate::text::reovim_text_strlcpy(
                         crate::command::ex_docmd_retired::filename_native::io(),
@@ -277,10 +277,11 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     );
                 } else {
                     native::home_replace(
-                        b,
-                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .read(reovim_state::typed_refs::buf::FNAME)
-                            .cast_const(),
+                        b.as_ptr(),
+                        shown.map_or(core::ptr::null(), |b| {
+                            b.text_ptr(reovim_state::typed_refs::buf::FNAME)
+                                .cast_const()
+                        }),
                         crate::command::ex_docmd_retired::filename_native::io(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                         true,

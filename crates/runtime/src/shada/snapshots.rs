@@ -74,7 +74,7 @@ fn reovim_shada_find_buffer(
     let mut found = BufferNumber::NONE;
     for buf in crate::value::window::host::buffers_live_iter() {
         if let Some(path) = buf.read_cstr(buf::FULL_NAME)
-            && crate::same_name(filename, path)
+            && crate::same_name(filename, &path)
         {
             found = BufferNumber::of(buf);
             break;
@@ -116,7 +116,7 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
     let Some(buf) = buf else {
         return true;
     };
-    buf.read(buf::FULL_NAME).is_null()
+    buf.text_ptr(buf::FULL_NAME).is_null()
         || (buf.read(buf::LISTED) == 0 && buf.read(buf::OPTIONS_INITIALIZED))
         || buf.has_type(BufferTypeKind::Quickfix)
         || buf.has_type(BufferTypeKind::Terminal)
@@ -134,7 +134,7 @@ pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer
             let last = buf.mark_position(BufferMark::LAST_CURSOR);
             items.push(Buffer {
                 pos: [last.line, last.col, last.extra],
-                filename: text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME)),
+                filename: text_until_nul(&buf.read_cstr_bytes(buf::FULL_NAME)),
                 extra: buf.listed_extra(),
             });
         }
@@ -211,7 +211,7 @@ pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut ent
 pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
     for buf in crate::value::window::host::buffers_live_iter() {
         if let Some(name_cstr) = buf.read_cstr(buf::FULL_NAME)
-            && reovim_shada_removable(name_cstr, part)
+            && reovim_shada_removable(&name_cstr, part)
         {
             set.insert(buf.as_ptr() as usize);
         }
@@ -243,7 +243,7 @@ pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usiz
             BufferNumber::from(jump.file)
                 .get()
                 .filter(|&buf| !reovim_shada_ignore_buf(Some(buf), set))
-                .map(|buf| text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME)))
+                .map(|buf| text_until_nul(&buf.read_cstr_bytes(buf::FULL_NAME)))
         };
         let Some(filename) = filename else {
             continue;

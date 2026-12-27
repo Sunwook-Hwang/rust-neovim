@@ -136,7 +136,7 @@ pub(super) unsafe fn kernel_check<'w>(
 ) {
     unsafe {
         let block = w.read(reovim_state::typed_refs::win::SYNTAX);
-        let mut can_spell = *field::<u32>(block, SYNTAX_OPTIONS) & NO_PLAIN_SPELL == 0;
+        let mut can_spell = *field::<u32>(block.as_ptr(), SYNTAX_OPTIONS) & NO_PLAIN_SPELL == 0;
         let column = state.position.offset_from(state.text) as i32;
         let previous_column = state.previous.offset_from(state.text);
         if state.has_syntax && column > 0 {
@@ -152,12 +152,18 @@ pub(super) unsafe fn kernel_check<'w>(
                 false,
             );
             if reovim_base::editor_globals::did_emsg() != 0 {
-                *field::<bool>(w.read(reovim_state::typed_refs::win::SYNTAX), SYNTAX_ERROR) = true;
+                *field::<bool>(
+                    w.read(reovim_state::typed_refs::win::SYNTAX).as_ptr(),
+                    SYNTAX_ERROR,
+                ) = true;
                 state.has_syntax = false;
             } else {
                 reovim_base::editor_globals::set_did_emsg(saved_error);
             }
-            if *field::<bool>(w.read(reovim_state::typed_refs::win::SYNTAX), SYNTAX_SLOW) {
+            if *field::<bool>(
+                w.read(reovim_state::typed_refs::win::SYNTAX).as_ptr(),
+                SYNTAX_SLOW,
+            ) {
                 state.has_syntax = false;
             }
             let window = w;

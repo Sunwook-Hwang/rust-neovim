@@ -47,9 +47,11 @@ const BUF_VISUAL_END: FieldOffset<BufferTag, Position> = FieldOffset::new(1436);
 /// `offsetof(buf_T, b_op_start_orig)` (`pos_T`).
 const BUF_OP_START_ORIG: FieldOffset<BufferTag, Position> = FieldOffset::new(7716);
 /// `offsetof(buf_T, b_p_fp)` (`char *`).
-const BUF_P_FP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10512);
+const BUF_P_FP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(10512);
 /// `offsetof(buf_T, b_p_nf)` (`char *`).
-const BUF_P_NF: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10592);
+const BUF_P_NF: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(10592);
 
 #[inline]
 fn curwin_live<'a>() -> LiveWindow<'a> {
@@ -159,7 +161,7 @@ fn formatprg_is_empty() -> bool {
 fn with_equalprg_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
     let local = curbuf_live().read_cstr_bytes(buf::EQUAL_PROGRAM);
     if !local.is_empty() {
-        f(local)
+        f(&local)
     } else {
         f(reovim_base::option_values::EQUALPRG.read().to_bytes())
     }
@@ -1883,7 +1885,7 @@ fn op_colon(oap: &mut OperatorArguments) {
     } else if op_type == OP_FORMAT {
         let local_fp = curbuf_live().read_cstr_bytes(BUF_P_FP);
         if !local_fp.is_empty() {
-            stuff(local_fp);
+            stuff(&local_fp);
         } else if !formatprg_is_empty() {
             stuff(reovim_base::option_values::FORMATPRG.read().to_bytes());
         } else {
@@ -2618,12 +2620,12 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
     let (do_hex, do_oct, do_bin, do_alpha, do_unsigned, do_blank) = {
         let nf_bytes = curbuf_live().read_cstr_bytes(BUF_P_NF);
         (
-            has_flag_bytes(nf_bytes, b'x'),
-            has_flag_bytes(nf_bytes, b'o'),
-            has_flag_bytes(nf_bytes, b'b'),
-            has_flag_bytes(nf_bytes, b'p'),
-            has_flag_bytes(nf_bytes, b'u'),
-            has_flag_bytes(nf_bytes, b'k'),
+            has_flag_bytes(&nf_bytes, b'x'),
+            has_flag_bytes(&nf_bytes, b'o'),
+            has_flag_bytes(&nf_bytes, b'b'),
+            has_flag_bytes(&nf_bytes, b'p'),
+            has_flag_bytes(&nf_bytes, b'u'),
+            has_flag_bytes(&nf_bytes, b'k'),
         )
     };
     let visual: bool = reovim_base::editor_globals::visual_active();

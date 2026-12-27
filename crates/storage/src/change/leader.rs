@@ -259,20 +259,20 @@ impl CommentLeader {
     pub fn of(line: &[u8], backward: bool, space: bool) -> Self {
         let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
         Self::new(
-            leader_length_bytes(line, comments, backward, space),
-            comments,
+            leader_length_bytes(line, &comments, backward, space),
+            &comments,
         )
     }
     /// The last leader in `line`: C `get_last_leader_offset()`.
     pub fn last_of(line: &[u8]) -> Self {
         let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
-        Self::new(last_leader_bytes(line, comments), comments)
+        Self::new(last_leader_bytes(line, &comments), &comments)
     }
 }
 /// Bytes of the comment leader at the start of `line`, with the space after it when `space`.
 pub fn current_leader_length(line: &[u8], backward: bool, space: bool) -> i32 {
     let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
-    leader_length_bytes(line, comments, backward, space).0
+    leader_length_bytes(line, &comments, backward, space).0
 }
 
 /// # Safety
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn reovim_change_leader_length(
     // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
     unsafe {
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = super::curbuf().read(buf::COMMENTS);
+        let comments_ptr = super::curbuf().text_ptr(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let (result, flag_off) = leader_length_bytes(line_bytes, comments_bytes, backward, space);
         if let (Some(off), false) = (flag_off, flags.is_null()) {
@@ -302,7 +302,7 @@ pub unsafe extern "C" fn reovim_change_last_leader(line: *mut u8, flags: *mut *m
     // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
     unsafe {
         let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = super::curbuf().read(buf::COMMENTS);
+        let comments_ptr = super::curbuf().text_ptr(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let (result, flag_off) = last_leader_bytes(line_bytes, comments_bytes);
         if let (Some(off), false) = (flag_off, flags.is_null()) {

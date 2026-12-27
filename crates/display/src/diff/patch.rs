@@ -155,13 +155,9 @@ pub fn reovim_ex_diffpatch(e: &mut ExCommand<'_>) {
             error(6);
             return;
         }
-        let fname = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            reovim_base::live_state::current_buffer_ptr(),
-        )
-        .read(reovim_state::typed_refs::buf::FNAME)
-        .cast_const();
-        let name = (!fname.is_null())
-            .then(|| [CStr::from_ptr(fname.cast()).to_bytes(), b".new\0"].concat());
+        let name = reovim_base::live_state::current_buffer()
+            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::FNAME))
+            .map(|name| [name.to_bytes(), b".new\0"].concat());
         if windows::open_patch(e, old, new.as_cstr())
             && let Some(mut name) = name
         {

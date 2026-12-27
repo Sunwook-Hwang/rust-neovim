@@ -33,6 +33,9 @@ pub(crate) const C_SIZE: usize = 10_992;
 /// shown buffer. A C handle to the window is the address of its block.
 const BLOCK_WORDS: usize = C_SIZE / 8 + 3;
 
+/// Words of a syntax block (`synblock_T`), as `buf_T` has one at `b_s`.
+const SYNTAX_WORDS: usize = 1168 / 8;
+
 /// What a window has beside its C layout block.
 struct Window {
     match_ids: MatchIds,
@@ -73,6 +76,8 @@ std::thread_local! {
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
     /// The C layout blocks, by the slot of the window.
     static BLOCKS: Blocks<BLOCK_WORDS> = const { Blocks::new() };
+    /// The syntax blocks of windows that ran `:ownsyntax`, by the slot of the window.
+    static OWN_SYNTAX: Blocks<SYNTAX_WORDS> = const { Blocks::new() };
     /// Where the C block of each window is.
     static PLACES: PlaceIndex<WindowTag> = const { PlaceIndex::new() };
     /// Windows closed while an autocommand runs that may still read them.
@@ -205,6 +210,28 @@ pub(crate) fn window_at(address: *const c_void) -> Option<WindowRef> {
     typed_refs::listed_window(window)
         .read(win::IS_LIVE)
         .then_some(window)
+}
+
+impl LiveWindowMut<'_> {
+    /// Gives the window a blank syntax block of its own (`:ownsyntax`) in place of the one it shares
+    /// with its buffer. It has a place like the window itself, so a link to it never dangles.
+    pub fn begin_own_syntax(&mut self) {
+        let Some(id) = self.as_ref().id() else {
+            return;
+        };
+        let block = OWN_SYNTAX.with(|blocks| blocks.blank(id.index()));
+        let block = typed_refs::TypedRef::from_raw(block).map(typed_refs::own_syntax_block);
+        self.write(win::SYNTAX, block.into());
+    }
+
+    /// The window uses the syntax block of its buffer (again).
+    pub fn share_syntax(&mut self) {
+        let block = self
+            .as_ref()
+            .buffer()
+            .map(|buffer| buffer.sub_ref(typed_refs::buf::SYNBLOCK));
+        self.write(win::SYNTAX, block.into());
+    }
 }
 
 impl WindowId {

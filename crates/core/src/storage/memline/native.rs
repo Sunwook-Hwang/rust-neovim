@@ -363,7 +363,7 @@ fn with_buffer_display_name<R>(
     f: impl FnOnce(&core::ffi::CStr) -> R,
 ) -> R {
     let name = special_name(buf_ref).or_else(|| {
-        (!buf_ref.read(buf::FNAME).is_null())
+        (!buf_ref.text_ptr(buf::FNAME).is_null())
             .then(|| CString::new(buf_ref.read_cstr_bytes(buf::FNAME)).unwrap_or_default())
     });
     f(name.as_deref().unwrap_or(c"[NULL]"))
@@ -371,7 +371,7 @@ fn with_buffer_display_name<R>(
 
 /// The name shown for a buffer that is not a normal file.
 pub(super) fn special_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
-    buf_spname(Some(buf_ref)).map(ToOwned::to_owned)
+    buf_spname(Some(buf_ref)).map(|name| (*name).to_owned())
 }
 
 pub(super) fn storage_error(error: StorageError<'_>) {

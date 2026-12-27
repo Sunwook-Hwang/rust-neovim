@@ -197,7 +197,7 @@ pub(super) fn reovim_storage_swap_exists(
             reovim_base::editor_globals::allbuf_lock() + 1,
         );
         let fname = buffer
-            .read(reovim_base::typed_refs::buf::FNAME)
+            .text_ptr(reovim_base::typed_refs::buf::FNAME)
             .cast_const();
         native::swap_event((!fname.is_null()).then(|| CStr::from_ptr(fname.cast())));
         reovim_base::editor_globals::set_allbuf_lock(

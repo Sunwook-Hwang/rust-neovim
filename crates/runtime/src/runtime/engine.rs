@@ -91,7 +91,7 @@ fn buffer_is_lua() -> bool {
         return false;
     };
     let ic = reovim_base::option_values::FILEIGNORECASE.get();
-    curbuf.read_cstr(reovim_base::typed_refs::buf::FILETYPE) == Some(c"lua")
+    curbuf.read_cstr_bytes(reovim_base::typed_refs::buf::FILETYPE) == b"lua"
         || curbuf
             .read_cstr(reovim_base::typed_refs::buf::FNAME)
             .is_some_and(|name| has_lua_extension_bytes(name.to_bytes(), ic))

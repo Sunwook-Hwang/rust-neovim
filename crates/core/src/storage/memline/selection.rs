@@ -56,7 +56,7 @@ fn is_of_another_file(buffer: LiveBuffer<'_>, name: &CStr) -> bool {
     let full = buffer.read_cstr(buf::FULL_NAME);
     let original = CStr::from_bytes_until_nul(&block.filename).unwrap_or_default();
     if block.filename[898] & SAME_DIRECTORY_FLAG != 0
-        && full.is_some_and(|full| {
+        && full.as_deref().is_some_and(|full| {
             native::same_tail(full, original) && native::same_directory(name, full)
         })
     {
@@ -65,7 +65,7 @@ fn is_of_another_file(buffer: LiveBuffer<'_>, name: &CStr) -> bool {
     let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
     native::expand(original, &mut expanded);
     lifecycle::reovim_storage_compare_inode(
-        full,
+        full.as_deref(),
         CStr::from_bytes_until_nul(&expanded).ok(),
         le4_to_long(block.inode),
     )
@@ -81,7 +81,7 @@ fn choose(buffer: BufferNumber, name: &CStr) -> SwapExistsChoice {
     if let Some(live) = buffer.get() {
         if live
             .read_cstr(buf::FNAME)
-            .is_some_and(crate::filesystem::os_path_exists)
+            .is_some_and(|name| crate::filesystem::os_path_exists(&name))
             && lifecycle::reovim_storage_swap_unchanged(name)
         {
             choice = SwapExistsChoice::Delete;
@@ -91,7 +91,7 @@ fn choose(buffer: BufferNumber, name: &CStr) -> SwapExistsChoice {
         } else if globals::swap_exists_action() != ACTIONS[0]
             && live
                 .read_cstr(buf::FNAME)
-                .is_some_and(|file| native::has_swap_event(file, live))
+                .is_some_and(|file| native::has_swap_event(&file, live))
         {
             choice = discovery::reovim_storage_swap_exists(live, name);
         }
@@ -165,7 +165,7 @@ pub fn select_swap(
 ) -> Option<CString> {
     let mut directory_buf = parts.next().unwrap_or_default().into_owned();
     directory_buf.push(0);
-    let file = buffer.get()?.read(buf::FNAME);
+    let file = buffer.get()?.text_ptr(buf::FNAME);
     // SAFETY: `file` is null or the name of a live buffer, and nothing ran since it was read;
     // `directory_buf` is writable and ends with a NUL.
     let mut candidate =
@@ -180,7 +180,7 @@ pub fn select_swap(
         if is_swp_extension(name.to_bytes())
             && !reovim_base::editor_globals::recoverymode()
             && let Some(live) = buffer.get()
-            && !live.read(buf::FNAME).is_null()
+            && !live.text_ptr(buf::FNAME).is_null()
             && !live.read(buf::HELP)
             && live.read(buf::FLAGS) & DUMMY_FLAG == 0
             && !is_of_another_file(live, &name)

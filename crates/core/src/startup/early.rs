@@ -99,7 +99,7 @@ pub(super) fn get_fname() -> Option<CString> {
 pub(super) fn set_argf_var() {
     let list = crate::value::List::alloc_new(-3);
     for argument in Args::global().arguments().iter() {
-        let name = crate::paths::native::full_name_text(argument.shown_name(), false);
+        let name = crate::paths::native::full_name_text(&argument.shown_name(), false);
         list.append_text(Some(&name));
     }
     // SAFETY: the list is new and only this function has it.

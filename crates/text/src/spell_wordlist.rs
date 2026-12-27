@@ -78,7 +78,7 @@ fn init_spellfile() {
     if spelllang.is_empty() {
         return;
     }
-    let (language, tail) = first_language(spelllang);
+    let (language, tail) = first_language(&spelllang);
     let mut buf: Vec<u8>;
     if tail == 0 {
         // Use the "site/spell" directory below the data home; create it when needed.
@@ -158,7 +158,7 @@ fn word_list(idx: i32) -> Option<WordList> {
     }
     let entry = usize::try_from(idx - 1)
         .ok()
-        .and_then(|nr| option_parts(spellfile).at_most(MAXPATHL - 1).nth(nr));
+        .and_then(|nr| option_parts(&spellfile).at_most(MAXPATHL - 1).nth(nr));
     let Some(entry) = entry else {
         semsg(format!("E765: 'spellfile' does not have {idx} entries").as_bytes());
         return None;

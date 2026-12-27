@@ -600,7 +600,7 @@ fn option() -> Option<&'static CStr> {
 fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
     let mut program = None;
     if !block.cap_pattern().is_empty() {
-        let pattern = CString::new([b"^", block.cap_pattern()].concat()).ok();
+        let pattern = CString::new([b"^", &*block.cap_pattern()].concat()).ok();
         program = pattern.and_then(|pattern| Program::compile(&pattern, RE_MAGIC));
         if program.is_none() {
             return Some(c"E474: Invalid argument");

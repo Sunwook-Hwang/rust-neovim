@@ -117,7 +117,7 @@ fn diff_redraw(line: i32, end: i32) {
             let translated = retired::diff_lnum_win(line, win.as_ptr());
             if translated > 0 {
                 reovim_change_redraw_range(
-                    win.read(win::BUFFER),
+                    win.read(win::BUFFER).as_ptr(),
                     translated,
                     end - line + translated,
                     0,

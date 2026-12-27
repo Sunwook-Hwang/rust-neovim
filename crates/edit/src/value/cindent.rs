@@ -30,11 +30,16 @@ use core::ptr;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win};
 
-const BUF_P_CINO: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINO);
-const BUF_P_CINK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINK);
-const BUF_P_CINW: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINW);
-const BUF_P_CINSD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_CINSD);
-const BUF_P_INDK: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_INDK);
+const BUF_P_CINO: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_CINO);
+const BUF_P_CINK: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_CINK);
+const BUF_P_CINW: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_CINW);
+const BUF_P_CINSD: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_CINSD);
+const BUF_P_INDK: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_INDK);
 
 /// Unwind-safe RAII guard that saves `curwin->w_cursor` and restores it on drop.
 struct CursorRestoreGuard {
@@ -505,7 +510,7 @@ fn cin_is_cinword_bytes(line: &[u8], cinwords: &[u8], is_word: impl Fn(u8) -> bo
 /// Check that "line" starts with a word from 'cinwords'.
 fn cin_is_cinword(line: &[u8]) -> bool {
     let cinw = curbuf_live().read_cstr_bytes(BUF_P_CINW);
-    cin_is_cinword_bytes(line, cinw, is_word_byte)
+    cin_is_cinword_bytes(line, &cinw, is_word_byte)
 }
 export!(reovim_cin_is_cinword,(line:*const u8) -> bool => cin_is_cinword(CStr::from_ptr(line.cast()).to_bytes()));
 
@@ -919,7 +924,7 @@ fn cin_isscopedecl_bytes(bytes: &[u8], cinscopedecls: &[u8], hash_comment: bool)
 fn cin_isscopedecl(p: &[u8]) -> bool {
     let buf = curbuf_live();
     let cinsd = buf.read_cstr_bytes(BUF_P_CINSD);
-    cin_isscopedecl_bytes(p, cinsd, curbuf_hash_comment())
+    cin_isscopedecl_bytes(p, &cinsd, curbuf_hash_comment())
 }
 
 fn cin_is_cpp_namespace_bytes(
@@ -4394,7 +4399,7 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
     let stage = cinkeys_stage(when);
 
     CINKEYS_CACHE.with_borrow_mut(|cache| {
-        let parsed = cache.get_or_parse(raw, crate::keycodes::get_special_key_code_slice);
+        let parsed = cache.get_or_parse(&raw, crate::keycodes::get_special_key_code_slice);
 
         if (0..128).contains(&keytyped) {
             if (parsed.ascii_mask[stage] & (1u128 << (keytyped as u32))) == 0 {

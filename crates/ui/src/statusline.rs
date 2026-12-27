@@ -10,6 +10,7 @@ use core::{
 };
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::click_table::{self, ClickAction, ClickArea, ClickTable};
+use reovim_base::typed_refs::BufferText;
 use reovim_state::typed_refs::{
     BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
 };
@@ -488,7 +489,7 @@ export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
         crate::text::reovim_text_strlcpy(status_hf::name_buffer(), spname.as_ptr().cast_mut().cast(), NAME_CAPACITY);
     } else {
         let buf_live = BufferRef::from_raw_unchecked(buffer).as_live();
-        crate::environment::home::home_replace_c(buffer.cast_const(), buf_live.read(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
+        crate::environment::home::home_replace_c(buffer.cast_const(), buf_live.text_ptr(buf::FNAME).cast_const(), status_hf::name_buffer(), NAME_CAPACITY, true);
     }
     crate::value::expression::text::trans_characters(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY));
 });
@@ -612,7 +613,7 @@ export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32,
     let mut format_guard = StatuscolFormatGuard::take();
     let format_buf = format_guard.get_mut();
     format_buf.clear();
-    format_buf.extend_from_slice(src);
+    format_buf.extend_from_slice(&src);
     format_buf.push(0);
     let width = reovim_build_stl_str_hl(win, buffer, NAME_CAPACITY, format_buf.as_mut_ptr(), STATUSCOLUMN_OPTION, LOCAL_OPTION,
         0, (*column).width, ptr::addr_of_mut!((*column).highlights), ptr::null_mut(),
@@ -737,14 +738,15 @@ pub fn reovim_win_redr_custom(
         if let Some(win_live) = win_opt {
             if draw_winbar {
                 option = status_hf::option_indices()[1];
-                let local = win_live.read(win::WINBAR);
+                let local = win_live.text_ptr(win::WINBAR);
+                let is_local = win_live.first_byte(win::WINBAR) != 0;
                 global_format = reovim_base::option_values::WINBAR.read();
-                format = if *local != 0 {
+                format = if is_local {
                     local
                 } else {
                     global_format.as_ptr().cast_mut().cast::<u8>()
                 };
-                scope = if *local != 0 { LOCAL_OPTION } else { 0 };
+                scope = if is_local { LOCAL_OPTION } else { 0 };
                 row = -1;
                 (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
                 if row < 0 {
@@ -807,14 +809,15 @@ pub fn reovim_win_redr_custom(
                     }
                 } else {
                     option = status_hf::option_indices()[3];
-                    let local = win_live.read(win::STATUSLINE);
+                    let local = win_live.text_ptr(win::STATUSLINE);
+                    let is_local = win_live.first_byte(win::STATUSLINE) != 0;
                     global_format = reovim_base::option_values::STATUSLINE.read();
-                    format = if *local != 0 {
+                    format = if is_local {
                         local
                     } else {
                         global_format.as_ptr().cast_mut().cast::<u8>()
                     };
-                    scope = if *local != 0 { LOCAL_OPTION } else { 0 };
+                    scope = if is_local { LOCAL_OPTION } else { 0 };
                 }
                 attribute = win_live.group_attribute(group);
                 if !win_live.is_floating() && in_status && !global {
@@ -2641,10 +2644,10 @@ fn stl_basic_value(
                         NAME_CAPACITY,
                     );
                 } else {
-                    let name = buf_live.read(if v.option == b'F' {
-                        buf::FULL_NAME
+                    let name = buf_live.text_ptr(if v.option == b'F' {
+                        BufferText::Own(buf::FULL_NAME)
                     } else {
-                        buf::FNAME
+                        BufferText::Shown
                     });
                     crate::environment::home::home_replace_c(
                         buffer.cast_const(),
@@ -2787,7 +2790,7 @@ fn stl_basic_value(
                 }
                 let ft_bytes = buf_live.read_cstr_bytes(buf::FILETYPE);
                 if !ft_bytes.is_empty()
-                    && format_stl_filetype_into(ft_bytes, v.option == b'Y', temporary).is_some()
+                    && format_stl_filetype_into(&ft_bytes, v.option == b'Y', temporary).is_some()
                 {
                     v.text = temporary.as_mut_ptr();
                 }

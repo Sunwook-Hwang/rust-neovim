@@ -708,7 +708,7 @@ pub const BUF_LINES: usize = 8;
 pub const WIN_LOCALDIR: usize = 792;
 /// `offsetof(buf_T,b_sfname)`
 pub const BUF_SFNAME: usize = 168;
-/// `offsetof(buf_T,b_fname)`
+/// `offsetof(buf_T,b_fname)`. There is no text pointer here, but a `typed_refs::WhichName`.
 pub const BUF_FNAME: usize = 176;
 /// `offsetof(win_T,w_redr_status)`
 pub const WIN_REDR_STATUS: usize = 700;

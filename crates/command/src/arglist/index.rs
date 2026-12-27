@@ -20,7 +20,7 @@ pub(super) fn matches_buffer(list: &ArgList, index: i32, buffer: LiveBuffer<'_>)
         return false;
     };
     list.at(index, |argument| {
-        full_compare(argument.shown_name(), name, true, true) & 1 != 0
+        full_compare(&argument.shown_name(), &name, true, true) & 1 != 0
     }) == Some(true)
 }
 

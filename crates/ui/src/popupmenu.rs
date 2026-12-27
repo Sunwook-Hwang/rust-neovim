@@ -2067,7 +2067,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             crate::value::window::host::curbuf_live().expect("live curbuf");
                         if !resized
                             && live_buf.read(buf::WINDOWS) == 1
-                            && live_buf.read(buf::FNAME).is_null()
+                            && live_buf.text_ptr(buf::FNAME).is_null()
                             && live_buf.has_type(reovim_base::typed_refs::BufferTypeKind::Nofile)
                             && live_buf.read_cstr_bytes(buf::HIDDEN).first().copied() == Some(b'w')
                         {

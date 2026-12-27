@@ -6,6 +6,8 @@ use super::{
 use crate::allocation::reovim_xfree;
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::{self, BufferNumber};
+use reovim_base::option_text::OptionText;
+use reovim_base::typed_refs::WhichName;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
@@ -172,7 +174,7 @@ pub(crate) fn reovim_ex_update(e: &mut ExCommand<'_>) {
         || (!crate::value::window::bt_nofilename(Some(cur))
             && cur
                 .read_cstr(buf::FULL_NAME)
-                .is_some_and(|name| !crate::filesystem::os_path_exists(name)))
+                .is_some_and(|name| !crate::filesystem::os_path_exists(&name)))
     {
         super::write_controller::reovim_do_write(e);
     }
@@ -201,69 +203,62 @@ pub(crate) fn reovim_ex_wnext(e: &mut ExCommand<'_>) {
 
 /// `:file {name}`: gives the current buffer the name `name`; 0 when that failed.
 pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
-    // SAFETY: `name` is only read, and the names taken from the buffer are freed once.
-    unsafe {
-        let original = curbuf_live().as_ptr();
-        crate::autocmd::fire(crate::autocmd::AutoEvent::new(
-            id(2),
-            BufferNumber::of(curbuf_live()),
-        ));
-        if original != curbuf_live().as_ptr() || crate::ex_eval::aborting() {
-            return 0;
-        }
-        let renamed = BufferNumber::of(curbuf_live());
-        let (full, short, display, has_display) = {
-            let mut cur = curbuf_live_mut();
-            let full = cur.read(buf::FULL_NAME);
-            let short = cur.read(buf::SFNAME);
-            let display = cur.read(buf::FNAME);
-            let has_display = !cur.read_cstr_bytes(buf::FNAME).is_empty();
-            cur.write(buf::FULL_NAME, ptr::null_mut());
-            cur.write(buf::SFNAME, ptr::null_mut());
-            (full, short, display, has_display)
-        };
-        if crate::value::window::frame::direct::setfname(
-            crate::value::window::host::curbuf_live_mut(),
-            Some(name),
-            None,
-            true,
-        ) == 0
-        {
-            // Wiping out an old buffer with the new name can wipe out this one as well.
-            if let Some(mut renamed) = renamed.get_mut() {
-                renamed.write(buf::FULL_NAME, full);
-                renamed.write(buf::SFNAME, short);
-            } else {
-                reovim_xfree(full.cast());
-                reovim_xfree(short.cast());
-            }
-            return 0;
-        }
-        {
-            let mut cur = curbuf_live_mut();
-            let flags = cur.read(buf::FLAGS);
-            cur.write(buf::FLAGS, flags | id(4));
-        }
-        if has_display {
-            let old = crate::value::window::frame::direct::buflist_new(
-                (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
-                (!display.is_null()).then(|| core::ffi::CStr::from_ptr(display.cast())),
-                curwin_live().read(win::CURSOR).line,
-                0,
-            );
-            if let Some(old_buf) = old.map(|b| b.into_ref())
-                && super::buffer_commands::modifier_flags() & id(5) == 0
-            {
-                let alt_num = old_buf.number();
-                curwin_live_mut().write(win::ALT_FNUM, alt_num);
-            }
-        }
-        reovim_xfree(full.cast());
-        reovim_xfree(short.cast());
-        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
-        crate::value::window::frame::direct::do_autochdir();
-        1
+    let original = curbuf_live().as_ptr();
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+        id(2),
+        BufferNumber::of(curbuf_live()),
+    ));
+    if original != curbuf_live().as_ptr() || crate::ex_eval::aborting() {
+        return 0;
     }
+    let renamed = BufferNumber::of(curbuf_live());
+    // While the name is looked for, the buffer has no full name that could match, and still shows
+    // the old one.
+    let mut cur = curbuf_live_mut();
+    let which = cur.as_ref().shown_name();
+    let display = cur.read_cstr(buf::FNAME);
+    let [full, short] = cur.take_names();
+    if let Some(display) = &display {
+        cur.set_text(buf::SFNAME, Some(OptionText::copy_of(display.to_bytes())));
+        cur.show_name(WhichName::Short);
+    }
+    if crate::value::window::frame::direct::setfname(
+        crate::value::window::host::curbuf_live_mut(),
+        Some(name),
+        None,
+        true,
+    ) == 0
+    {
+        // Wiping out an old buffer with the new name can wipe out this one as well.
+        if let Some(mut renamed) = renamed.get_mut() {
+            renamed.set_text(buf::FULL_NAME, full);
+            renamed.set_text(buf::SFNAME, short);
+            renamed.show_name(which);
+        }
+        return 0;
+    }
+    {
+        let mut cur = curbuf_live_mut();
+        let flags = cur.read(buf::FLAGS);
+        cur.write(buf::FLAGS, flags | id(4));
+    }
+    if let Some(display) = display.filter(|display| !display.is_empty()) {
+        let old = crate::value::window::frame::direct::buflist_new(
+            full.as_deref(),
+            Some(&display),
+            curwin_live().read(win::CURSOR).line,
+            0,
+        );
+        if let Some(old_buf) = old.map(|b| b.into_ref())
+            && super::buffer_commands::modifier_flags() & id(5) == 0
+        {
+            let alt_num = old_buf.number();
+            curwin_live_mut().write(win::ALT_FNUM, alt_num);
+        }
+    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
+    crate::value::window::frame::direct::do_autochdir();
+    1
 }
 
 pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {

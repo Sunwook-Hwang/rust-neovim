@@ -8,6 +8,7 @@ use core::{
 };
 use reovim_base::arena::WindowId;
 use reovim_base::folds::{Fold, FoldList, FoldState};
+use reovim_base::option_text::OptionBytes;
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut};
 /// `MODE_INSERT` (state_defs.h) and `UPD_INVERTED` (drawscreen.h).
 const MODE_INSERT: i32 = 0x10;
@@ -289,7 +290,7 @@ fn method_matches(foldmethod: &[u8], index: usize, character: u8) -> bool {
 #[inline]
 pub(crate) fn window_method(window: LiveWindow<'_>, index: usize, character: u8) -> bool {
     let foldmethod = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
-    method_matches(foldmethod, index, character)
+    method_matches(&foldmethod, index, character)
 }
 
 /// [`window_method`] for a window that may be gone.
@@ -1384,7 +1385,7 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
 pub fn update_window(window: LiveWindow<'_>, top: i32, bottom: i32) {
     let (is_indent, needs_engine) = {
         let foldmethod = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMETHOD);
-        let is_method = |index, letter| method_matches(foldmethod, index, letter);
+        let is_method = |index, letter| method_matches(&foldmethod, index, letter);
         let is_indent = is_method(0, b'i');
         let needs_engine = is_indent
             || is_method(1, b'x')
@@ -1617,13 +1618,31 @@ fn build_line_without_marker(line: &[u8], column: usize, length: usize) -> Vec<u
     out
 }
 
-fn fold_marker_slices<'a>(window: LiveWindow<'a>) -> (&'a [u8], &'a [u8]) {
-    let fmr = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
-    match parse_foldmarker_option(fmr) {
-        Some((start_len, end_offset, end_len)) => {
-            (&fmr[..start_len], &fmr[end_offset..end_offset + end_len])
-        }
-        None => (fmr, &[]),
+/// The two parts of 'foldmarker', kept while this is there.
+struct FoldMarkers {
+    text: OptionBytes,
+    start: core::ops::Range<usize>,
+    end: core::ops::Range<usize>,
+}
+
+impl FoldMarkers {
+    pub(super) fn of(window: reovim_state::typed_refs::LiveWindow<'_>) -> Self {
+        let text = window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDMARKER);
+        let (start, end) = match parse_foldmarker_option(&text) {
+            Some((start_len, end_offset, end_len)) => {
+                (0..start_len, end_offset..end_offset + end_len)
+            }
+            None => (0..text.len(), 0..0),
+        };
+        Self { text, start, end }
+    }
+
+    fn start(&self) -> &[u8] {
+        &self.text[self.start.clone()]
+    }
+
+    fn end(&self) -> &[u8] {
+        &self.text[self.end.clone()]
     }
 }
 
@@ -1639,7 +1658,7 @@ fn add_marker(
     }
     let is_comment = retired::starts_open_comment(&line);
     let line = line.to_bytes();
-    let (built, added) = build_line_with_marker(line, marker_bytes, comment_bytes, is_comment);
+    let (built, added) = build_line_with_marker(line, marker_bytes, &comment_bytes, is_comment);
     let mut buffer = buffer.to_mut();
     crate::storage::memline::replace_line(&mut buffer, position.line, &built);
     if added != 0 {
@@ -1673,7 +1692,7 @@ fn delete_marker(buffer: reovim_state::typed_refs::LiveBuffer<'_>, line: i32, ma
     let comment_bytes = buffer.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
     let line = retired::line_copy(buffer, line_number);
     let line = line.to_bytes();
-    if let Some((column, length)) = find_fold_marker_span(line, marker_bytes, comment_bytes)
+    if let Some((column, length)) = find_fold_marker_span(line, marker_bytes, &comment_bytes)
         && retired::u_save(line_number - 1, line_number + 1) == 1
     {
         let built = build_line_without_marker(line, column, length);
@@ -1697,7 +1716,8 @@ fn create_markers(w: LiveWindow<'_>, start: Position, end: Position) {
         retired::reovim_fold_native_marker_error();
         return;
     }
-    let (start_marker, end_marker) = fold_marker_slices(w);
+    let markers = FoldMarkers::of(w);
+    let (start_marker, end_marker) = (markers.start(), markers.end());
     add_marker(buffer, start, start_marker);
     add_marker(buffer, end, end_marker);
     let buf_ptr = buffer.as_ptr();
@@ -1718,7 +1738,8 @@ fn delete_markers(w: LiveWindow<'_>, fold: &Fold, recursive: bool, offset: i32) 
     let Some(buffer) = w.buffer() else {
         return;
     };
-    let (start_marker, end_marker) = fold_marker_slices(w);
+    let markers = FoldMarkers::of(w);
+    let (start_marker, end_marker) = (markers.start(), markers.end());
     delete_marker(buffer, fold.top + offset, start_marker);
     delete_marker(buffer, fold.top + offset + fold.len - 1, end_marker);
 }
@@ -1727,7 +1748,8 @@ pub(super) fn marker_level(info: &mut FoldLine) {
     let Some(w) = info.window.live() else {
         return;
     };
-    let (start_marker, end_marker) = fold_marker_slices(w);
+    let markers = FoldMarkers::of(w);
+    let (start_marker, end_marker) = (markers.start(), markers.end());
     let Some(buffer) = w.buffer() else {
         return;
     };

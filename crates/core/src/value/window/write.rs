@@ -760,10 +760,8 @@ fn buf_write_do_autocmds(
             reovim_base::editor_globals::adjust_no_wait_return(-1);
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
-                super::host::write_nofile_error(
-                    super::host::curbuf_live()
-                        .map_or(&[][..], |b| b.read_cstr_bytes(buf::BUFTYPE)),
-                );
+                let kind = super::host::curbuf_live().map(|b| b.read_cstr_bytes(buf::BUFTYPE));
+                super::host::write_nofile_error(kind.as_deref().unwrap_or_default());
             }
             if nofile_error || super::host::script_aborting() {
                 return 0;
@@ -1123,7 +1121,7 @@ impl WriteName<'_> {
     /// The name that `buffer` is shown with.
     pub fn shown(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Self {
         use reovim_base::typed_refs::buf;
-        if buffer.read(buf::FNAME) == buffer.read(buf::FULL_NAME) {
+        if buffer.text_ptr(buf::FNAME) == buffer.text_ptr(buf::FULL_NAME) {
             Self::BufferFull
         } else {
             Self::BufferShort
@@ -1133,12 +1131,12 @@ impl WriteName<'_> {
     /// The text of the name now; none when the buffer has no such name (any more).
     fn text(self, buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> Option<std::ffi::CString> {
         use reovim_base::typed_refs::buf;
-        match self {
-            Self::BufferFull => buffer.read_cstr(buf::FULL_NAME),
-            Self::BufferShort => buffer.read_cstr(buf::SFNAME),
-            Self::File(name) => Some(name),
-        }
-        .map(CStr::to_owned)
+        let field = match self {
+            Self::BufferFull => buf::FULL_NAME,
+            Self::BufferShort => buf::SFNAME,
+            Self::File(name) => return Some(name.to_owned()),
+        };
+        buffer.read_cstr(field).map(|name| name.to_owned())
     }
 }
 
@@ -1190,7 +1188,7 @@ pub fn buf_write(
         }
         let mut previous_interrupt = reovim_base::editor_globals::got_int();
         let backup_options = super::host::write_get_backup_options(buffer);
-        if live_buf_init.read(buf::FULL_NAME).is_null()
+        if live_buf_init.text_ptr(buf::FULL_NAME).is_null()
             && reset_changed
             && whole
             && buffer == reovim_base::live_state::current_buffer_ptr()
@@ -1215,7 +1213,7 @@ pub fn buf_write(
             return 0;
         };
         let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
-        let original_name = live_buf.read(buf::FULL_NAME);
+        let original_name = live_buf.text_ptr(buf::FULL_NAME);
         let overwriting = !original_name.is_null()
             && super::host::compare_filename(
                 full_text.as_ptr().cast_mut().cast(),
@@ -1414,7 +1412,7 @@ pub fn buf_write(
                 free_encoding = canonical;
                 canonical
             } else {
-                live_buf.read(buf::FILEENCODING)
+                live_buf.text_ptr(buf::FILEENCODING)
             };
             let converted = eval_retired::reovim_write_need_conversion(encoding);
             if converted {

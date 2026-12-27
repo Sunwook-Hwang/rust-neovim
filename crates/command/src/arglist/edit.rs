@@ -112,7 +112,8 @@ fn delete_matching(patterns: &FoundNames) {
         };
         let mut found = false;
         let mut index = 0;
-        while let Some(matches) = args.at(index, |argument| regex.is_match(argument.shown_name())) {
+        while let Some(matches) = args.at(index, |argument| regex.is_match(&argument.shown_name()))
+        {
             if !matches {
                 index += 1;
                 continue;
@@ -144,12 +145,12 @@ pub(super) fn reovim_arglist_edit(
     }
     let names = if action == ArglistAction::Add && text.is_empty() {
         let Some(name) = host::curbuf_live()
-            .filter(|buffer| !buffer.read(buf::FULL_NAME).is_null())
+            .filter(|buffer| !buffer.text_ptr(buf::FULL_NAME).is_null())
             .and_then(|buffer| buffer.read_cstr(buf::FNAME))
         else {
             return false;
         };
-        parse_arglist_tokens(name, false)
+        parse_arglist_tokens(&name, false)
     } else {
         parse_arglist_tokens(text, true)
     };

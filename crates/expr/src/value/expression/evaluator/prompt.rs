@@ -133,12 +133,8 @@ pub fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
     let Some(live_buf) = prompt_buffer_from_arg(args) else {
         return;
     };
-    let prompt_bytes = if live_buf.read(buf::PROMPT_TEXT).is_null() {
-        b"% "
-    } else {
-        live_buf.read_cstr_bytes(buf::PROMPT_TEXT)
-    };
-    safe_tv::set_string_bytes(ret, prompt_bytes);
+    let prompt = live_buf.read_cstr(buf::PROMPT_TEXT);
+    safe_tv::set_string_bytes(ret, prompt.as_deref().unwrap_or(c"% ").to_bytes());
 }
 
 pub fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {

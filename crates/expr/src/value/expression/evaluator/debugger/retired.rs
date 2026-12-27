@@ -280,7 +280,7 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
 pub extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
-        b.read(reovim_state::typed_refs::buf::FULL_NAME)
+        b.text_ptr(reovim_state::typed_refs::buf::FULL_NAME)
     })
 }
 
@@ -293,7 +293,10 @@ pub extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
 /// Safe Rust query for `(curbuf->b_ffname, curwin->w_cursor.lnum)` used by `:breakadd here`.
 pub(super) fn curbuf_fullname_and_line() -> Option<(CString, i32)> {
     let buf = crate::value::window::host::curbuf_live()?;
-    if buf.read(reovim_state::typed_refs::buf::FULL_NAME).is_null() {
+    if buf
+        .text_ptr(reovim_state::typed_refs::buf::FULL_NAME)
+        .is_null()
+    {
         return None;
     }
     let bytes = buf.read_cstr_bytes(reovim_state::typed_refs::buf::FULL_NAME);

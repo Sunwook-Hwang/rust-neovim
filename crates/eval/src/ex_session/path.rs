@@ -30,12 +30,12 @@ fn normalize_backslashes(bytes: &mut [u8]) {
     }
 }
 
-pub(super) fn ses_get_fname<'a>(
-    buffer: LiveBuffer<'a>,
+pub(super) fn ses_get_fname(
+    buffer: LiveBuffer<'_>,
     is_session: bool,
     ssop_flags: u32,
     autochdir: bool,
-) -> Option<&'a CStr> {
+) -> Option<reovim_base::option_text::OptionTextRef> {
     let short = buffer.read_cstr(buf::SFNAME);
     if should_use_short_name(
         short.is_some(),
@@ -88,7 +88,7 @@ pub(super) fn ses_fname(
     eol: bool,
 ) -> bool {
     let name = ses_get_fname(buffer, is_session, ssop_flags, autochdir);
-    ses_put_fname(out, name) && (!eol || out.write_all(b"\n").is_ok())
+    ses_put_fname(out, name.as_deref()) && (!eol || out.write_all(b"\n").is_ok())
 }
 
 pub(super) fn ses_arglist(
@@ -105,8 +105,8 @@ pub(super) fn ses_arglist(
     };
     for argument in args.arguments().iter() {
         let name = argument.shown_name();
-        let full_name = full.then(|| crate::paths::native::full_name_text(name, false));
-        let name = full_name.as_deref().unwrap_or(name);
+        let full_name = full.then(|| crate::paths::native::full_name_text(&name, false));
+        let name = full_name.as_deref().unwrap_or(&name);
         let Some(escaped) = ses_escape_fname(Some(name)) else {
             return false;
         };
@@ -210,7 +210,7 @@ pub(super) fn get_view_file(character: u8) -> Option<CString> {
         let _ = super::retired::emsg_cstr(c"E32: No file name");
         return None;
     };
-    let home_bytes = home_replace_bytes(Some(full)).unwrap_or_default();
+    let home_bytes = home_replace_bytes(Some(&full)).unwrap_or_default();
     build_view_file(
         reovim_base::option_values::VIEWDIR.read().to_bytes(),
         &home_bytes,

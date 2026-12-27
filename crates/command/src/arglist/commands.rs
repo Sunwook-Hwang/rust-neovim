@@ -333,7 +333,7 @@ fn after(ex: &ExCommand<'_>) -> i32 {
 pub(crate) fn reovim_arglist_argedit(e: &mut ExCommand<'_>) {
     let cur_idx = cur_arg_idx();
     let (no_lines, has_full_name) = host::curbuf_live().map_or((false, false), |b| {
-        (b.has_no_lines(), !b.read(buf::FULL_NAME).is_null())
+        (b.has_no_lines(), !b.text_ptr(buf::FULL_NAME).is_null())
     });
     let mut target = after(e);
     let reusable = crate::value::window::frame::curbuf_reusable();

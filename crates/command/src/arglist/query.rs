@@ -101,10 +101,11 @@ pub fn f_argv(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 pub fn reovim_arglist_all_default() -> *mut u8 {
     let formatted = current_args().map(|args| {
         let arguments = args.arguments();
-        let names: Vec<&[u8]> = arguments
+        let shown: Vec<_> = arguments
             .iter()
-            .map(|argument| argument.shown_name().to_bytes())
+            .map(|argument| argument.shown_name())
             .collect();
+        let names: Vec<&[u8]> = shown.iter().map(|name| name.to_bytes()).collect();
         format_arglist_escaped(&names, cfg!(not(windows)))
     });
     duplicate_bytes(&formatted.unwrap_or_default())

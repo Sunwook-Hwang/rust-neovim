@@ -97,7 +97,9 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
         if reovim_upcall_feat_ex_aborting() {
             return false;
         }
-        if reovim_base::live_state::current_buffer().is_some_and(|b| *b.read(buf::FILETYPE) == 0) {
+        if reovim_base::live_state::current_buffer()
+            .is_some_and(|b| b.first_byte(buf::FILETYPE) == 0)
+        {
             if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                 // Group parsing can temporarily terminate the input.
                 let mut args = *b"filetypedetect BufRead\0";

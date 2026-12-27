@@ -63,7 +63,10 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
             return;
         }
         let current = live_buffer();
-        (current.read(buf::FULL_NAME), current.read(buf::FNAME))
+        (
+            current.text_ptr(buf::FULL_NAME),
+            current.text_ptr(buf::FNAME),
+        )
     } else {
         (e.arg, ptr::null_mut())
     };
@@ -120,7 +123,7 @@ fn is_other_file(name: Option<&CStr>) -> bool {
             .read_cstr(buf::SFNAME)
             .filter(|short| !short.is_empty())
     {
-        return !crate::paths::native::same_name(name, short);
+        return !crate::paths::native::same_name(name, &short);
     }
     crate::value::window::otherfile_buf(
         crate::value::window::host::curbuf_live(),

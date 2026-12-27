@@ -166,8 +166,8 @@ pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
         let Some(win_ref) = LiveWindow::from_raw(window) else {
             return ptr::null();
         };
-        LiveSynBlock::from_raw(win_ref.read(win::SYNTAX)).map_or(ptr::null(), |syn| {
-            syn.read(synblock::SPELL_LANGUAGE).cast_const()
+        LiveSynBlock::from_raw(win_ref.read(win::SYNTAX).as_ptr()).map_or(ptr::null(), |syn| {
+            syn.text_ptr(synblock::SPELL_LANGUAGE).cast_const()
         })
     }
 }

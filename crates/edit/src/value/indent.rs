@@ -56,7 +56,8 @@ use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, buf, win,
 };
 
-const BUF_LISPWORDS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_LW);
+const BUF_LISPWORDS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
+    FieldOffset::new(retired::B_P_LW);
 /// `SIN_CHANGED`: `set_indent` reports the change.
 const SIN_CHANGED: i32 = 1;
 const INDENT_SET: i32 = 1;
@@ -320,7 +321,7 @@ fn get_number_indent(line: i32) -> i32 {
     let pattern = buffer
         .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
         .unwrap_or_default();
-    let compiled = crate::regex::Match::compile(pattern, 1);
+    let compiled = crate::regex::Match::compile(&pattern, 1);
     // The pattern can ask for other lines, so the text is a copy.
     let text = crate::storage::memline::with_buf_line_cstr(crate::cursor::curbuf(), line, |text| {
         CStr::from_bytes_until_nul(text)
@@ -414,11 +415,10 @@ pub fn briopt_check(
     text: Option<&[u8]>,
     window: Option<&mut reovim_state::typed_refs::LiveWindowMut<'_>>,
 ) -> bool {
-    let text = text.unwrap_or_else(|| {
-        window.as_deref().map_or(&[], |window| {
-            window.read_cstr_bytes(reovim_state::typed_refs::win::BRIOPT)
-        })
-    });
+    let own = window
+        .as_deref()
+        .map(|window| window.read_cstr_bytes(reovim_state::typed_refs::win::BRIOPT));
+    let text = text.or(own.as_deref()).unwrap_or_default();
     let Some(opts) = parse_briopt_bytes(text) else {
         return false;
     };
@@ -556,15 +556,16 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
             + host::col_off2(win);
         let column = win.read(reovim_state::typed_refs::win::BRIOPT_VCOL);
         let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
-        let live_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
+        let live_buf =
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr()).as_live();
         let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
         let display_width = crate::value::mbyte::display_width_key();
         let vartabstop: Box<[i32]> = live_buf.tabstops().into();
         let key = BreakindentKey {
-            buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr())
                 .read(reovim_state::typed_refs::buf::NUMBER),
-            changedtick: retired::native_edit_tick(b),
-            tabstop: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            changedtick: retired::native_edit_tick(b.as_ptr()),
+            tabstop: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr())
                 .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
             vartabstop,
             listopt,
@@ -594,7 +595,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
                         .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
                         .unwrap_or_default()
                 } else {
-                    &global_flp
+                    global_flp
                 };
                 if column == 0 {
                     cache.indent = if key.no_tabstop {
@@ -607,7 +608,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
 
                 if listopt != 0 && column == 0 {
                     drop(cache);
-                    if let Some(prog) = breakindent_flp_prog(flp) {
+                    if let Some(prog) = breakindent_flp_prog(&flp) {
                         let mut reg = crate::regex::Match::new(Some(prog.clone()), false);
                         let matched = reg.is_match(line_cstr);
                         if !reg.prog.as_ref().is_some_and(|now| now.is(&prog)) {
@@ -686,7 +687,7 @@ fn lisp_match(line: &[u8]) -> bool {
             reovim_base::option_values::LISPWORDS.read().to_bytes(),
         )
     } else {
-        lisp_words_match(line, local)
+        lisp_words_match(line, &local)
     }
 }
 export!(reovim_lisp_match,(p:*mut u8) -> i32 => i32::from(lisp_match(core::ffi::CStr::from_ptr(p.cast()).to_bytes())));
@@ -761,7 +762,7 @@ fn get_expr_indent() -> i32 {
             reovim_base::live_state::current_buffer_ptr(),
             retired::B_P_SCRIPT_CTX_INDENTEXPR,
         ));
-        let expr = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::INDENTEXPR);
+        let expr = crate::cursor::curbuf().text_ptr(reovim_state::typed_refs::buf::INDENTEXPR);
         let expr_bytes = if expr.is_null() {
             &[][..]
         } else {

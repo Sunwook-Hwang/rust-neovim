@@ -195,7 +195,7 @@ pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr
         };
         if buf_has_signs(buf_ref) {
             let fname = reovim_state::typed_refs::buf::FNAME;
-            let name = (!buf.read(fname).is_null()).then(|| buf.read_cstr_bytes(fname).to_owned());
+            let name = buf.read_cstr(fname).map(|name| name.to_bytes().to_owned());
             show_message(SignMessage::Newline);
             show_message(SignMessage::BufferHeader(name.as_deref()));
         }

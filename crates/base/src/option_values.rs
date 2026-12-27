@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
 use crate::typed_refs::{LiveWindow, win};
 
-pub use crate::option_text::{OptionText, OptionTextRef, OverriddenOption, StringOption};
+pub use crate::option_text::{
+    LentText, OptionBytes, OptionText, OptionTextRef, OverriddenOption, StringOption,
+};
 
 /// Global value of a boolean option: C `int p_xx`, zero is off.
 ///
@@ -709,7 +711,7 @@ pub static SHOWBREAK: StringOption = StringOption::new();
 pub fn has_showbreak(window: LiveWindow<'_>) -> bool {
     match window.first_byte(win::SHOWBREAK) {
         0 => SHOWBREAK.first_byte() != 0,
-        b'N' => window.read_cstr(win::SHOWBREAK) != Some(c"NONE"),
+        b'N' => window.read_cstr_bytes(win::SHOWBREAK) != b"NONE",
         _ => true,
     }
 }
@@ -723,7 +725,7 @@ pub fn with_showbreak<R>(window: LiveWindow<'_>, read: impl FnOnce(&CStr) -> R) 
     }
     match window.read_cstr(win::SHOWBREAK).unwrap_or_default() {
         local if local == c"NONE" => read(c""),
-        local => read(local),
+        local => read(&local),
     }
 }
 

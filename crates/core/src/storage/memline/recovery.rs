@@ -63,7 +63,7 @@ fn current_is_empty() -> bool {
 /// The full name of the file that is recovered.
 fn original_name() -> Option<CString> {
     let buffer = current_buffer();
-    (!buffer.read(buf::FULL_NAME).is_null())
+    (!buffer.text_ptr(buf::FULL_NAME).is_null())
         .then(|| CString::new(buffer.read_cstr_bytes(buf::FULL_NAME)).unwrap_or_default())
 }
 

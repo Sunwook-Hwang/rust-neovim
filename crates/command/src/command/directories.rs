@@ -8,6 +8,7 @@ use crate::{
     value::{duplicate_bytes, window::host},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::option_text::{OptionText, StringOption};
 use reovim_base::{
     editor_globals::{GLOBALDIR, PREVIOUS_GLOBALDIR},
     typed_refs::{FieldOffset, LiveWindow, WindowTag, win},
@@ -55,7 +56,7 @@ impl DirScope {
         match self {
             Self::Window => {
                 let window = host::curwin_live()?;
-                CString::new(window_dir(window, win::PREVDIR)?).ok()
+                Some((*window.read_cstr(win::PREVDIR)?).to_owned())
             }
             Self::Tabpage => reovim_base::live_state::current_tab()?.previous_dir(),
             Self::Global => PREVIOUS_GLOBALDIR.get(),
@@ -77,25 +78,14 @@ impl DirScope {
     }
 }
 
-type WindowDir = FieldOffset<WindowTag, *mut u8>;
-
-fn window_dir(window: LiveWindow<'_>, field: WindowDir) -> Option<&[u8]> {
-    if window.read(field).is_null() {
-        return None;
-    }
-    Some(window.read_cstr_bytes(field))
-}
+type WindowDir = FieldOffset<WindowTag, StringOption>;
 
 /// Replaces a directory of the current window.
 fn replace_window_dir(field: WindowDir, dir: Option<&CStr>) {
     let Some(mut window) = host::curwin_live_mut() else {
         return;
     };
-    let old = window.read(field);
-    let new = dir.map_or(ptr::null_mut(), |dir| duplicate_bytes(dir.to_bytes()));
-    window.write(field, new);
-    // SAFETY: the window owned `old`, an `xmalloc` string, and no longer refers to it.
-    unsafe { reovim_xfree(old.cast()) };
+    window.set_text(field, dir.map(|dir| OptionText::copy_of(dir.to_bytes())));
 }
 
 fn pwd_scope_label(has_win_dir: bool, has_tab_dir: bool) -> &'static CStr {
@@ -149,7 +139,7 @@ fn print_working_directory() {
     if reovim_base::option_values::VERBOSE.get() > 0 {
         let reason = reovim_base::editor_globals::last_chdir_reason().unwrap_or_else(|| {
             pwd_scope_label(
-                host::curwin_live().is_some_and(|w| window_dir(w, win::LOCALDIR).is_some()),
+                host::curwin_live().is_some_and(|w| w.has_text(win::LOCALDIR)),
                 reovim_base::live_state::current_tab().is_some_and(|tab| tab.has_local_dir()),
             )
         });

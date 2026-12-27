@@ -40,9 +40,10 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
             cur_win = crate::value::window::host::curwin_live_mut().expect("live curwin");
             cur_win.write(win::SPELL, 1);
         }
-        let language = LiveSynBlock::from_raw(cur_win.read(win::SYNTAX)).map_or(ptr::null(), |s| {
-            s.read(synblock::SPELL_LANGUAGE).cast_const()
-        });
+        let language = LiveSynBlock::from_raw(cur_win.read(win::SYNTAX).as_ptr())
+            .map_or(ptr::null(), |s| {
+                s.text_ptr(synblock::SPELL_LANGUAGE).cast_const()
+            });
         if language.is_null() || *language == 0 {
             crate::spell::characters::no_spell_error();
             cur_win.write(win::SPELL, saved);

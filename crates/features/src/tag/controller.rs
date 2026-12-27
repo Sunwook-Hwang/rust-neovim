@@ -425,7 +425,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                     let name = b
                         .as_live()
                         .read_cstr(reovim_state::typed_refs::buf::FULL_NAME);
-                    filename = name.map(CStr::to_owned);
+                    filename = name.map(|name| name.to_owned());
                 }
             }
             loop {

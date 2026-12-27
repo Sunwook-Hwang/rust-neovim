@@ -2,7 +2,7 @@
 use super::{dispatch, field, retired};
 use crate::value::event::EventScope;
 use core::{
-    ffi::{CStr, c_void},
+    ffi::c_void,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 use reovim_base::autocmd_event::{AutoEvent, AutoText};
@@ -133,7 +133,7 @@ pub unsafe fn reovim_autocmd_filetype(buffer: *mut c_void, force: bool) -> bool 
     };
     let filetype = target
         .and_then(|b| b.read_cstr(buf::FILETYPE))
-        .map(CStr::to_owned);
+        .map(|text| text.to_owned());
     let mut request = AutoEvent::new(EVENTS[6], BufferNumber::of_opt(target))
         .named(filetype.as_deref())
         .file(AutoText::BufferName);

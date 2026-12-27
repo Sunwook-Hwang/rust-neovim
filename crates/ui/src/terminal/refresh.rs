@@ -395,7 +395,8 @@ pub(super) fn reovim_terminal_adjust_topline_cursor(
     }
     for_each_info(buffer, |info| {
         // SAFETY: the mark is a part of the live entry.
-        if let Some(mark) = unsafe { LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK)) } {
+        if let Some(mark) = unsafe { LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK).cast()) }
+        {
             bump_fmark_line(mark, n, added);
         }
     });

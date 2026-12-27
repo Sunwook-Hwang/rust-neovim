@@ -4,8 +4,10 @@ use crate::{
     regex_engine::Program, spell_dictionary::partition_midword_bytes, spell_models::Language,
 };
 use core::ffi::c_void;
+use reovim_base::option_text::{OptionBytes, OptionText};
+use reovim_base::typed_refs::Link;
 use reovim_base::{
-    allocation::{reovim_xmemdupz, xfree},
+    allocation::reovim_xmemdupz,
     garray::{self, GArray},
     typed_refs::{
         FieldOffset, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
@@ -67,12 +69,12 @@ impl<'a> SpellBlock<'a> {
     }
 
     /// `'spelllang'`.
-    pub fn spelllang(&self) -> &[u8] {
+    pub fn spelllang(&self) -> OptionBytes {
         self.0.read_cstr_bytes(synblock::SPELL_LANGUAGE)
     }
 
     /// `'spellfile'`.
-    pub fn spellfile(&self) -> &[u8] {
+    pub fn spellfile(&self) -> OptionBytes {
         self.0.read_cstr_bytes(synblock::SPELL_FILE)
     }
 
@@ -82,7 +84,7 @@ impl<'a> SpellBlock<'a> {
     }
 
     /// `'spellcapcheck'`.
-    pub fn cap_pattern(&self) -> &[u8] {
+    pub fn cap_pattern(&self) -> OptionBytes {
         self.0.read_cstr_bytes(synblock::CAP_PATTERN)
     }
 
@@ -118,20 +120,13 @@ impl<'a> SpellBlock<'a> {
     }
 
     /// The other characters that join two parts of a word, as UTF-8.
-    pub fn multibyte_midwords(&self) -> &[u8] {
+    pub fn multibyte_midwords(&self) -> OptionBytes {
         self.0.read_cstr_bytes(synblock::MIDWORDS_MULTIBYTE)
     }
 
     fn set_multibyte_midwords(&mut self, midwords: &[u8]) {
-        let old = self.0.read(synblock::MIDWORDS_MULTIBYTE);
-        let new = if midwords.is_empty() {
-            core::ptr::null_mut()
-        } else {
-            to_c_array(midwords)
-        };
-        self.write(synblock::MIDWORDS_MULTIBYTE, new);
-        // SAFETY: the block owned `old`, which is null or came from `xmalloc`.
-        unsafe { xfree(old.cast()) }
+        let new = (!midwords.is_empty()).then(|| OptionText::copy_of(midwords));
+        drop(self.0.cell(synblock::MIDWORDS_MULTIBYTE).exchange(new));
     }
 
     pub fn clear_midwords(&mut self) {
@@ -200,7 +195,7 @@ pub fn checks_spelling(window: LiveWindow<'_>) -> bool {
 
 /// Whether `window` has a block of its own instead of the one of its buffer.
 pub fn owns_block(window: LiveWindow<'_>) -> bool {
-    window.buffer().is_none_or(|buffer| {
-        window.read(win::SYNTAX) != buffer.sub_ref::<(), _>(buf::SYNBLOCK).as_ptr()
-    })
+    window
+        .buffer()
+        .is_none_or(|buffer| window.read(win::SYNTAX) != Link::from(buffer.sub_ref(buf::SYNBLOCK)))
 }

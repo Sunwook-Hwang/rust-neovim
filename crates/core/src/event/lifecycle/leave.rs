@@ -69,7 +69,7 @@ fn leave_buffers() {
             let mut next = tp.next();
             let mut win_ptr = tab_first_window(tp);
             while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
-                if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER))
+                if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER).as_ptr())
                     && buf_valid(buf_ref.as_ptr())
                     && buf_ref.changedtick() != -1
                 {
@@ -95,7 +95,7 @@ fn leave_buffers() {
             if buf_ref.is_loaded() && !exit_buffer_event(buf_ref, true) {
                 break;
             }
-            buf_ptr = buf_ref.read(buf::NEXT);
+            buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
         }
     }
 }
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
                 reovim_upcall_l2s_ml_sync_all(0, 0, true);
                 break;
             }
-            buf_ptr = buf_ref.read(buf::NEXT);
+            buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
         }
         reovim_upcall_l2s_ml_close_all(false);
         if !message.is_null() {

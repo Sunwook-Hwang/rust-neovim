@@ -317,10 +317,10 @@ pub(super) fn reovim_tag_help_init(s: &mut State) -> bool {
     let buf_name = if s.flags & 128 != 0 && wanted.is_none() {
         crate::value::window::host::curbuf_live()
             .and_then(|buf| buf.read_cstr(reovim_base::typed_refs::buf::FNAME))
-            .map(CStr::to_bytes)
     } else {
         None
     };
+    let buf_name = buf_name.as_deref().map(CStr::to_bytes);
     let helplang = reovim_base::option_values::HELPLANG.read();
     let helplang = helplang.to_bytes();
     s.priority = compute_help_lang_priority(&lang, helplang, buf_name);

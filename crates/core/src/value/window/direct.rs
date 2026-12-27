@@ -189,19 +189,12 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn replace_string_option<Tag>(
         target: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
-        field: reovim_base::typed_refs::FieldOffset<Tag, *mut u8>,
+        field: reovim_base::typed_refs::FieldOffset<Tag, reovim_base::option_text::StringOption>,
         value: Option<&[u8]>,
     ) {
-        let old = target.read(field);
-        // SAFETY: `old` is a live Vim string option owned by `target`.
-        unsafe {
-            free_string_option(old);
-        }
-        let next = match value {
-            Some(bytes) => crate::value::duplicate_bytes(bytes),
-            None => super::host::empty_option(),
-        };
-        target.write(field, next);
+        use reovim_base::option_text::OptionText;
+        let value = value.map_or_else(OptionText::unset, OptionText::copy_of);
+        target.set_text(field, Some(value));
     }
     #[inline]
     pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
@@ -1015,7 +1008,7 @@ pub mod host_fns {
         let syn = buffer.field_ptr(reovim_base::typed_refs::buf::SYNBLOCK);
         // SAFETY: `buffer` is a live `buf_T` on the main thread; `syn` points to its `b_s` synblock.
         unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn);
+            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn.cast());
         }
     }
     #[inline]
@@ -1127,7 +1120,6 @@ pub mod host_fns {
     }
 
     // --- Wave 3 additions ---
-    pub(crate) use crate::options::strings::reovim_free_string_option as free_string_option;
     #[inline]
     pub(crate) fn write_bytes_native(fd: i32, buf: &[u8]) -> i32 {
         let mut written = 0usize;

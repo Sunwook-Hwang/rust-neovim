@@ -14,6 +14,7 @@ use core::{
 use reovim_base::autocmd_event::{AutoEvent, AutoText};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::editor_globals::SharedCStr;
+use reovim_base::option_text::LentText;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
@@ -35,11 +36,13 @@ fn end(c: u8) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 /// The text itself, or the name `buffer` has now.
-fn text_of<'a>(text: AutoText<'a>, buffer: Option<LiveBuffer<'a>>) -> Option<&'a CStr> {
+fn text_of<'a>(text: AutoText<'a>, buffer: Option<LiveBuffer<'_>>) -> Option<LentText<'a>> {
     match text {
         AutoText::None => None,
-        AutoText::BufferName => buffer.and_then(|b| b.read_cstr(buf::FNAME)),
-        AutoText::Text(text) => Some(text),
+        AutoText::BufferName => buffer
+            .and_then(|b| b.read_cstr(buf::FNAME))
+            .map(LentText::Kept),
+        AutoText::Text(text) => Some(LentText::Given(text)),
     }
 }
 
@@ -155,6 +158,8 @@ pub(super) fn apply(
                 *field::<i32>(reovim_base::live_state::current_buffer_ptr(), BUFFER[0]) != 0;
             let old_buffer = reovim_base::live_state::current_buffer_ptr();
             let (name, file_text) = (text_of(name, buffer), text_of(file, buffer));
+            let (name, file_text) = (name.as_deref(), file_text.as_deref());
+            let own_file;
             let original_src = if file_text.is_some() {
                 file_text
             } else if flags & AFILE_NULL != 0 {
@@ -162,28 +167,28 @@ pub(super) fn apply(
             } else if name.is_some_and(|n| !n.to_bytes().first().is_none_or(|&c| end(c))) {
                 name
             } else {
-                buffer.and_then(|b| b.read_cstr(buf::FULL_NAME))
+                own_file = buffer.and_then(|b| b.read_cstr(buf::FULL_NAME));
+                own_file.as_deref()
             };
-            let mut short_src = None;
+            let mut own_short = None;
+            let own_match;
             let mut full = None;
             reovim_base::editor_globals::set_autocmd_fname_full(0);
             reovim_base::editor_globals::set_autocmd_bufnr(i32::from(target));
             let match_src = if name.is_none_or(CStr::is_empty) {
-                buffer
-                    .and_then(|b| {
-                        if flags & SYNTAX != 0 {
-                            b.read_cstr(buf::SYNTAX_OPTION)
-                        } else if flags & FILETYPE != 0 {
-                            b.read_cstr(buf::FILETYPE)
-                        } else {
-                            short_src = b.read_cstr(buf::SFNAME);
-                            b.read_cstr(buf::FULL_NAME)
-                        }
-                    })
-                    .or(Some(c""))
+                own_match = buffer.and_then(|b| {
+                    if flags & SYNTAX != 0 {
+                        b.read_cstr(buf::SYNTAX_OPTION)
+                    } else if flags & FILETYPE != 0 {
+                        b.read_cstr(buf::FILETYPE)
+                    } else {
+                        own_short = b.read_cstr(buf::SFNAME);
+                        b.read_cstr(buf::FULL_NAME)
+                    }
+                });
+                own_match.as_deref().or(Some(c""))
             } else {
                 let text = name.unwrap_or_default();
-                short_src = name;
                 if flags & NO_EXPAND != 0 {
                     reovim_base::editor_globals::set_autocmd_fname_full(1);
                     name
@@ -193,6 +198,9 @@ pub(super) fn apply(
                     full.as_deref()
                 }
             };
+            let short_src = name
+                .filter(|name| !name.is_empty())
+                .or(own_short.as_deref());
             // One shared allocation holds the names of this fire; `<afile>` and
             // `<amatch>` share it, and expanding `<afile>` replaces only the global.
             // `<afile>` is the original name cut to MAX_PATH bytes, like `xstrnsave()`.

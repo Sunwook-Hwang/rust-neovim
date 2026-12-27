@@ -13,30 +13,9 @@ use reovim_base::typed_refs::{
 /// The value `'undolevels'` of a buffer has while the global value counts.
 pub const NO_LOCAL_UNDOLEVEL: i64 = -123456;
 
-mod storage {
-    use super::{AtomicU32, BoolOption, NumberOption, StringOption};
-    /// The option cells: atomics with the layout of the C field, valid behind a shared reference
-    /// while other code reads or stores the field.
-    pub trait OptionCell {}
-    impl OptionCell for BoolOption {}
-    impl OptionCell for NumberOption {}
-    impl OptionCell for StringOption {}
-    impl OptionCell for AtomicU32 {}
-}
-
-/// The option in a field, as the cell that global options have.
-fn option_cell<'a, Tag, T: storage::OptionCell>(
-    object: LiveRef<'a, Tag>,
-    field: FieldOffset<Tag, T>,
-) -> &'a T {
-    // SAFETY: the object lives for `'a` and has a `T` at `field`; `OptionCell` allows a shared
-    // reference to a field that others store to, and no code keeps a `&mut` to such a field.
-    unsafe { &*object.field_ptr(field) }
-}
-
 /// The flag word of an option in a field.
 pub fn flag_word<Tag>(object: LiveRef<'_, Tag>, field: FieldOffset<Tag, u32>) -> &AtomicU32 {
-    option_cell(object, FieldOffset::new(field.offset()))
+    object.cell(FieldOffset::new(field.offset()))
 }
 
 /// The same option in the second copy of its options that a window keeps: the values that new
@@ -66,8 +45,8 @@ impl<Tag> OptionField<Tag> {
     pub const fn number(field: FieldOffset<Tag, i64>) -> Self {
         Self::Number(FieldOffset::new(field.offset()))
     }
-    pub const fn text(field: FieldOffset<Tag, *mut u8>) -> Self {
-        Self::Text(FieldOffset::new(field.offset()))
+    pub const fn text(field: FieldOffset<Tag, StringOption>) -> Self {
+        Self::Text(field)
     }
     pub const fn kind(self) -> OptionKind {
         match self {
@@ -81,9 +60,9 @@ impl<Tag> OptionField<Tag> {
     #[inline]
     pub fn of(self, object: LiveRef<'_, Tag>) -> OptionSlot<'_> {
         match self {
-            Self::Boolean(field) => OptionSlot::Boolean(option_cell(object, field)),
-            Self::Number(field) => OptionSlot::Number(option_cell(object, field)),
-            Self::Text(field) => OptionSlot::Text(option_cell(object, field)),
+            Self::Boolean(field) => OptionSlot::Boolean(object.cell(field)),
+            Self::Number(field) => OptionSlot::Number(object.cell(field)),
+            Self::Text(field) => OptionSlot::Text(object.cell(field)),
         }
     }
 }

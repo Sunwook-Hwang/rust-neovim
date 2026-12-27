@@ -67,7 +67,7 @@ pub fn serialize_buffer(b: &mut BufferInfo, buf: LiveBuffer<'_>, hash: &[u8; 32]
     let save_nr_last = buf.read(buf::U_SAVE_NR_LAST);
     b.write_i64(i64::from(line_count), 4);
     b.write_i64(saved_line_bytes.len() as i64, 4);
-    if !saved_line_bytes.is_empty() && !b.write_bytes(saved_line_bytes) {
+    if !saved_line_bytes.is_empty() && !b.write_bytes(&saved_line_bytes) {
         return false;
     }
     b.write_i64(i64::from(u_line_lnum), 4);

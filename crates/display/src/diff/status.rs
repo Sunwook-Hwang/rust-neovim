@@ -296,7 +296,7 @@ pub fn reovim_diff_redraw(folds: bool) {
     reovim_base::editor_globals::set_need_diff_redraw(false);
     let mut redraw = |window: &mut LiveWindowMut<'_>| {
         let shown = window.as_ref();
-        if shown.read(win::DIFF) == 0 || !reovim_buf_valid(shown.read(win::BUFFER).cast()) {
+        if shown.read(win::DIFF) == 0 || !reovim_buf_valid(shown.read(win::BUFFER).as_ptr()) {
             return;
         }
         reovim_upcall_l6s_redraw_later(shown, 35);

@@ -10,6 +10,7 @@ use core::hash::{BuildHasherDefault, Hasher};
 use core::mem;
 use core::ops::{Deref, DerefMut};
 use core::ptr;
+use reovim_base::option_text::OptionText;
 use reovim_command::command::filename;
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 use std::collections::HashMap;
@@ -507,7 +508,7 @@ fn with_active_block<R>(f: impl FnOnce(&mut SynBlock) -> R) -> R {
 /// Borrows `window`'s live `SynBlock` (`w_s`), if installed.
 #[inline]
 fn window_syn_block<'a>(window: LiveWindow<'a>) -> Option<&'a SynBlock> {
-    let block = window.read(win::SYNTAX).cast::<SynBlock>();
+    let block = window.read(win::SYNTAX).as_ptr().cast::<SynBlock>();
     // SAFETY: `window`'s `w_s` is null or points to a live `SynBlock` for at least `'a`.
     unsafe { block.as_ref() }
 }
@@ -1135,7 +1136,7 @@ fn syn_stack_free_all(block: &mut SynBlock) {
     syn_stack_free_block(block);
     let block_ptr: *mut SynBlock = block;
     for window in crate::value::window::host::windows_live_iter() {
-        if window.read(win::SYNTAX).cast::<SynBlock>() == block_ptr {
+        if window.read(win::SYNTAX).as_ptr().cast::<SynBlock>() == block_ptr {
             update_syntax_folds(window);
         }
     }
@@ -1228,7 +1229,7 @@ pub fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
     syn_stack_apply_changes_block(block_key(buf_block), buf_sync_linebreaks, buffer);
     for window in crate::value::window::host::windows_live_iter() {
         if window.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == buffer.as_ptr() {
-            let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+            let win_block = window.read(win::SYNTAX).as_ptr().cast::<SynBlock>();
             if win_block != buf_block
                 && let Some(wb) = window_syn_block(window)
             {
@@ -1458,7 +1459,7 @@ fn syn_stack_equal_slices(
 }
 pub fn syntax_end_parsing(window: LiveWindow<'_>, lnum: i32) {
     let syn_block = with_rt(|rt| rt.syn_block);
-    if syn_block != window.read(win::SYNTAX).cast() {
+    if syn_block != window.read(win::SYNTAX).as_ptr().cast() {
         return;
     }
     let key = block_key(syn_block);
@@ -2283,7 +2284,7 @@ fn syntax_start(window: &mut LiveWindowMut<'_>, line: i32) {
     let mut last_valid_lnum = None;
     let mut last_min_valid_lnum = None;
     let mut previous_lnum: Option<i32> = None;
-    let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+    let win_block = window.read(win::SYNTAX).as_ptr().cast::<SynBlock>();
     let win_buf_live = window.as_ref().buffer();
     let win_buf = win_buf_live.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
     let (cur_block, cur_buf) = with_rt_mut(|rt| {
@@ -2666,7 +2667,7 @@ struct KeywordEntry {
 }
 fn window_block() -> *mut SynBlock {
     crate::value::window::host::curwin_live()
-        .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).cast())
+        .map_or(ptr::null_mut(), |w| w.read(win::SYNTAX).as_ptr().cast())
 }
 /// Name of highlight group `index` (0-based).
 fn group_name(index: i32) -> &'static core::ffi::CStr {
@@ -2883,7 +2884,7 @@ fn syn_clear_one(block: &mut SynBlock, id: i32, syncing: bool) {
     }
 }
 pub(crate) fn reset_synblock(window: &mut LiveWindowMut<'_>) {
-    let win_block = window.read(win::SYNTAX).cast::<SynBlock>();
+    let win_block = window.read(win::SYNTAX).as_ptr().cast::<SynBlock>();
     let buf_block = window.as_ref().buffer().map_or(ptr::null_mut(), |b| {
         b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>()
     });
@@ -2891,9 +2892,8 @@ pub(crate) fn reset_synblock(window: &mut LiveWindowMut<'_>) {
         // SAFETY: `win_block` is a live window-private `SynBlock` when `win_block != buf_block`.
         unsafe {
             syntax_clear(&mut *win_block);
-            crate::allocation::xfree(win_block.cast());
         }
-        window.write(win::SYNTAX, buf_block.cast());
+        window.share_syntax();
     }
 }
 fn add_keyword(
@@ -3858,19 +3858,16 @@ fn syn_cmd_iskeyword(line: CmdArg<'_>) {
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
             } else {
                 let saved = curbuf_live.read(buf::CHARTAB);
-                let option = curbuf_live.read(buf::ISKEYWORD);
-                curbuf_live.write(
-                    buf::ISKEYWORD,
-                    syn_hf::duplicate(argument.as_ptr().cast_mut().cast()),
-                );
+                let argument = OptionText::copy_of(arg_bytes);
+                let option = curbuf_live.replace_text(buf::ISKEYWORD, Some(argument));
                 let _ = syn_hf::init_chartab(&mut curbuf_live, false);
                 let updated = curbuf_live.read(buf::CHARTAB);
                 *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = updated;
                 curbuf_live.write(buf::CHARTAB, saved);
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
-                *field::<*mut u8>(window_block().cast(), syn_hf::block_isk()) =
-                    curbuf_live.read(buf::ISKEYWORD);
-                curbuf_live.write(buf::ISKEYWORD, option);
+                *field::<*mut u8>(window_block().cast(), syn_hf::block_isk()) = curbuf_live
+                    .replace_text(buf::ISKEYWORD, option)
+                    .map_or(ptr::null_mut(), OptionText::into_raw);
             }
         }
         reovim_syntax_redraw(crate::value::window::host::curwin(), 40);
@@ -4632,9 +4629,7 @@ pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
                 .buffer()
                 .is_some_and(|b| window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>());
             if is_buf_syn {
-                let new_block: *mut SynBlock =
-                    crate::allocation::xcalloc(1, syn_hf::block_size()).cast();
-                curwin_live.write(win::SYNTAX, new_block.cast());
+                curwin_live.begin_own_syntax();
                 crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords));
                 crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords_ic));
                 curwin_live.write(win::SPELL, 0);

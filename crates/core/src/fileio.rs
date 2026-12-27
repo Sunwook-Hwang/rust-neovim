@@ -21,7 +21,7 @@ mod encoding {
             .first()
             .copied()
             .unwrap_or(0);
-        let built = build_enc_cmd(enc_bytes);
+        let built = build_enc_cmd(&enc_bytes);
         e.cmd = crate::value::duplicate_bytes(&built);
         e.force_enc = 8;
         e.bad_char = buf.read(bf::BAD_CHAR);

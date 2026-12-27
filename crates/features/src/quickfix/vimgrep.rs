@@ -636,7 +636,7 @@ fn files(
                     }
                     let mut saved = AutoCommandSave::default();
                     context::reovim_autocmd_prepare(&mut saved, buf_mut.as_ref());
-                    let filetype = buf_mut.read_cstr(buf::FILETYPE).map(CStr::to_owned);
+                    let filetype = buf_mut.read_cstr(buf::FILETYPE).map(|name| name.to_owned());
                     crate::autocmd::fire(
                         crate::autocmd::AutoEvent::new(
                             EVENT_FILETYPE,

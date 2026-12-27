@@ -118,7 +118,7 @@ pub(crate) fn has_format_option(x: i32) -> bool {
         return false;
     }
     let fo = curbuf_live().read_cstr_bytes(buf::FORMATOPTIONS);
-    format_option_in_bytes(fo, x)
+    format_option_in_bytes(&fo, x)
 }
 export!(safe reovim_has_format_option,has_format_option,(x:i32) -> bool);
 fn has(x: u8) -> bool {

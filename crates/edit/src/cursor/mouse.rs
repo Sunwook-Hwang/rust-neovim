@@ -429,7 +429,7 @@ fn mouse_position(p: &mut Position) -> i32 {
         let past = reovim_mouse_comp_pos(win, &mut row, &mut col, &mut p.line);
         let offset = super::viewport::col_off(win);
         if !past
-            && *win.read(reovim_state::typed_refs::win::STATUSCOLUMN) != 0
+            && *win.text_ptr(reovim_state::typed_refs::win::STATUSCOLUMN) != 0
             && (if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
                 wc >= win.view_width() - offset
             } else {
