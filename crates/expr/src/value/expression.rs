@@ -2216,13 +2216,20 @@ fn filter_map_blob_mode<const MODE: i32>(
                 safe_tv::emit_error(c"E978: Invalid operation for Blob");
                 break;
             };
+            // The callback may have shortened the Blob: then the byte is gone already.
             if MODE != 0 {
                 if n != val {
-                    with_blob_mut(dest, |d| d.bytes[i as usize] = n as u8);
+                    with_blob_mut(dest, |d| {
+                        if let Some(byte) = d.bytes.get_mut(i as usize) {
+                            *byte = n as u8;
+                        }
+                    });
                 }
             } else if remove {
                 with_blob_mut(blob_val, |b| {
-                    b.bytes.remove(i as usize);
+                    if (i as usize) < b.bytes.len() {
+                        b.bytes.remove(i as usize);
+                    }
                 });
                 i -= 1;
             }
