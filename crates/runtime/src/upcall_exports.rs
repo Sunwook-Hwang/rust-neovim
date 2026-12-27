@@ -88,13 +88,10 @@ pub fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CStr
     rt::reovim_estack_sfile(which)
 }
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
-e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
-e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out).cast());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_script_autoload(name: &[u8], reload: bool) -> bool {
     rt::autoload::reovim_script_autoload(name, reload)
 }
-e!(safe reovim_upcall_rt_script_is_lua, (sid: i32) -> bool, rt::scripts::reovim_script_is_lua(sid));
 e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
 e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
 #[unsafe(no_mangle)]
@@ -102,11 +99,6 @@ pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
     rt::stacktrace()
 }
 e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
-e!(
-    safe reovim_upcall_rt_free_scriptnames,
-    (),
-    rt::reovim_free_scriptnames()
-);
 e!(
     safe reovim_upcall_rt_free_autoload_scriptnames,
     (),
@@ -126,4 +118,3 @@ e!(reovim_upcall_rt_did_set_runtimepackpath, (_args: *mut c_void) -> *const u8, 
 pub fn reovim_upcall_rt_cmd_source_buffer(command: &Exarg, ex_lua: bool) {
     rt::commands::reovim_cmd_source_buffer(command, ex_lua);
 }
-e!(reovim_upcall_rt_find_script_by_name, (name: *const u8) -> i32, rt::scripts::reovim_find_script_by_name(name));

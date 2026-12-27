@@ -84,8 +84,14 @@ pub trait LineSource {
         None
     }
 
-    /// What the script or function getter reads, seen through loops. For the callers that still know
-    /// a script or function by its cookie.
+    /// `:scriptencoding`: converts the lines that are still to be read from the encoding `name`,
+    /// which is canonical, or no more when it is empty. `false` for what is no script.
+    fn set_script_encoding(&self, _name: &CStr) -> bool {
+        false
+    }
+
+    /// What the function getter reads, seen through loops. For the callers that still know a
+    /// function by its cookie.
     fn cookie(&self) -> SourceCookie {
         SourceCookie::NONE
     }

@@ -25,8 +25,6 @@ pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
-use crate::runtime::retired::c_new_script_item as new_script_item;
-use crate::runtime::retired::script_items;
 use crate::value::dict_item::OwnedItem;
 use core::cell::Cell;
 
@@ -336,30 +334,9 @@ pub(super) const EXPR_VARIABLES: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
 /// 'charconvert', 'diffexpr', 'patchexpr' and 'spellsuggest'.
 pub(super) const EXPR_OPTIONS: [i32; 4] = [36, 72, 215, 288];
 
-#[inline]
-pub(super) fn script_item(id: i32) -> *mut crate::value::abi_types::ScriptItem {
-    // SAFETY: `id` is a valid 1-based script id in `script_items` on the editor main thread.
-    unsafe {
-        let items = (*script_items.get())
-            .data
-            .cast::<*mut crate::value::abi_types::ScriptItem>();
-        *items.add((id - 1) as usize)
-    }
-}
-
-pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
-    // SAFETY: `script_item(id)` points to a live script.
-    unsafe { (*script_item(id)).variables }
-}
-
 /// The `s:` dictionary of the running script, null outside a script.
 pub(in super::super) fn current_script_dict() -> *mut Dict {
-    let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
-    if id > 0 && id <= reovim_gc_script_count() {
-        reovim_evaluator_script_dict(id)
-    } else {
-        ptr::null_mut()
-    }
+    script_table::variables(reovim_base::editor_globals::CURRENT_SCRIPT.id())
 }
 
 pub(crate) fn reovim_evaluator_resolve_context() {
@@ -370,9 +347,7 @@ pub(crate) fn reovim_evaluator_resolve_context() {
 
 /// Gives the running script, which has none, an ID and an `s:` scope.
 pub(in super::super) fn new_context_script() {
-    let mut id = 0;
-    // SAFETY: a script without a name; `id` is written during the call.
-    unsafe { new_script_item(ptr::null_mut(), &mut id) };
+    let id = script_table::add(None, false);
     reovim_base::editor_globals::CURRENT_SCRIPT.set_id(id);
 }
 
@@ -540,16 +515,6 @@ pub mod var_runtime_host {
     pub(crate) fn lvalue() -> *const lvalue::LValueHost {
         reovim_lvalue_host()
     }
-}
-
-pub fn reovim_gc_script_count() -> i32 {
-    // SAFETY: `script_items` is live on the editor main thread during GC.
-    unsafe { (*script_items.get()).len }
-}
-
-pub fn reovim_gc_script_dict(index: i32) -> *mut Dict {
-    // SAFETY: `index` is in `1..=reovim_gc_script_count()` on the editor main thread.
-    unsafe { (*script_item(index)).variables }
 }
 
 pub fn reovim_gc_global_dict() -> *mut Dict {

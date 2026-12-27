@@ -251,8 +251,8 @@ pub fn reovim_gc_vimvars(id: i32) -> bool {
 
 pub fn reovim_gc_scripts(id: i32) -> bool {
     let mut abort = false;
-    for i in 1..=hosts::reovim_gc_script_count() {
-        let dict = hosts::reovim_gc_script_dict(i);
+    for i in 1..=crate::value::script_table::count() {
+        let dict = crate::value::script_table::variables(i);
         // SAFETY: Script variable table `i` in `1..=count` is live on the editor main thread.
         abort = abort || unsafe { reovim_gc_dict(dict, id, ptr::null_mut()) };
     }

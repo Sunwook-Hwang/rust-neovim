@@ -1,15 +1,13 @@
 //! Profile reports traverse Native script/function objects without C control loops.
 use super::*;
-use crate::ffi::libc_ext::fclose;
 use crate::profile_retired::{
-    IOSIZE, add_profile_wait_time, ex_breakadd, get_scriptname, os_fopen, os_hrtime, profile_fname,
-    reovim_profile_error, reovim_profile_not_open, reovim_profile_set_flag, script_items,
-    set_profile_fname, set_profile_wait_time, vim_fgets, xfree,
+    IOSIZE, add_profile_wait_time, ex_breakadd, os_hrtime, profile_fname, reovim_profile_error,
+    reovim_profile_not_open, reovim_profile_set_flag, set_profile_fname, set_profile_wait_time,
 };
 use crate::value::abi_types::Exarg;
 use crate::value::function as functions;
 use core::{ffi::CStr, mem::offset_of};
-use std::io::Write as _;
+use std::io::{BufRead, BufReader, Write as _};
 
 /// Typed `:profile` subcommand parsed from command arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -256,93 +254,74 @@ fn append_profile_report_functions(out: &mut Vec<u8>) {
             time_total: counters.time_total,
             time_self: counters.time_self,
         });
-        // SAFETY: a script has a terminated name, which is ours to free when `owned_script` says so.
-        unsafe {
-            let mut owned_script = false;
-            let script_ptr = if fp.script.id != 0 {
-                get_scriptname(fp.script, &mut owned_script)
-            } else {
-                core::ptr::null_mut()
-            };
-            let defined = (!script_ptr.is_null())
-                .then(|| (CStr::from_ptr(script_ptr.cast()).to_bytes(), fp.script.line));
-            let line_rows: Vec<_> = fp
-                .lines
-                .iter()
-                .zip(&counters.line_profile)
-                .filter_map(|(line, profile)| {
-                    let text = line.as_ref()?.to_bytes();
-                    Some((profile.count, profile.total, profile.own, text))
-                })
-                .collect();
-            format_function_section(
-                raw_name,
-                defined,
-                counters.time_count,
-                counters.time_total,
-                counters.time_self,
-                &line_rows,
-                out,
-            );
-            if owned_script {
-                xfree(script_ptr.cast());
-            }
-        }
+        let script = (fp.script.id != 0).then(|| script_table::shown_name(fp.script));
+        let defined = script
+            .as_deref()
+            .map(|name| (name.to_bytes(), fp.script.line));
+        let line_rows: Vec<_> = fp
+            .lines
+            .iter()
+            .zip(&counters.line_profile)
+            .filter_map(|(line, profile)| {
+                let text = line.as_ref()?.to_bytes();
+                Some((profile.count, profile.total, profile.own, text))
+            })
+            .collect();
+        format_function_section(
+            raw_name,
+            defined,
+            counters.time_count,
+            counters.time_total,
+            counters.time_self,
+            &line_rows,
+            out,
+        );
     }
     append_sorted_summaries(&mut summaries, out);
 }
 
+/// A line of a script as `vim_fgets()` leaves it in `buf`: cut to fit, with a NUL after it. `false`
+/// at the end.
+fn read_report_line(source: &mut impl BufRead, line: &mut Vec<u8>, buf: &mut [u8]) -> bool {
+    line.clear();
+    // What was read before an error is shown.
+    let _ = source.read_until(b'\n', line);
+    if cfg!(windows) && line.ends_with(b"\r\n") {
+        line.remove(line.len() - 2);
+    }
+    let kept = line.len().min(buf.len() - 1);
+    buf[IOSIZE as usize - 2] = 0;
+    buf[..kept].copy_from_slice(&line[..kept]);
+    buf[kept] = 0;
+    kept > 0
+}
+
 fn append_profile_report_scripts(out: &mut Vec<u8>) {
-    // SAFETY: `script_items` and its `Script` entries are live on the editor thread.
-    unsafe {
-        let items = &*script_items.get();
-        if items.len <= 0 || items.data.is_null() {
-            return;
+    let mut io_buf = vec![0u8; IOSIZE as usize];
+    let mut text = Vec::new();
+    for script in script_table::all() {
+        let si = script.profile.borrow();
+        let Some(name) = script.name.as_deref().filter(|_| si.profiling) else {
+            continue;
+        };
+        format_script_header(name.to_bytes(), si.count, si.total, si.own, out);
+        if let Ok(source) = std::fs::File::open(reovim_base::text_file::path_of(name)) {
+            let mut source = BufReader::new(source);
+            let mut counted = si.lines.iter();
+            while read_report_line(&mut source, &mut text, &mut io_buf) {
+                truncate_utf8_io_line(&mut io_buf);
+                let (cnt, tot, own) = counted
+                    .next()
+                    .map_or((0, 0, 0), |l| (l.count, l.total, l.own));
+                append_profile_report_prefix(cnt, tot, own, true, out);
+                let line_bytes =
+                    CStr::from_bytes_until_nul(&io_buf).map_or(&io_buf[..], |c| c.to_bytes());
+                out.extend_from_slice(line_bytes);
+            }
+        } else {
+            out.extend_from_slice(b"Cannot open file!\n");
         }
-        let scripts =
-            core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
-        let mut io_buf = vec![0u8; IOSIZE as usize];
-        for &si_ptr in scripts {
-            if si_ptr.is_null() {
-                continue;
-            }
-            let si = &*si_ptr;
-            if !si.profiling || si.name.is_null() {
-                continue;
-            }
-            let name_bytes = CStr::from_ptr(si.name.cast()).to_bytes();
-            format_script_header(name_bytes, si.count, si.total, si.own, out);
-            let source = os_fopen(si.name, c"r".as_ptr().cast());
-            if source.is_null() {
-                out.extend_from_slice(b"Cannot open file!\n");
-            } else {
-                let lines = if si.lines.len <= 0 || si.lines.data.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(
-                        si.lines.data.cast::<ScriptLine>(),
-                        si.lines.len as usize,
-                    )
-                };
-                let mut i = 0usize;
-                loop {
-                    if vim_fgets(io_buf.as_mut_ptr(), IOSIZE, source) {
-                        break;
-                    }
-                    truncate_utf8_io_line(&mut io_buf);
-                    let (cnt, tot, own) = lines
-                        .get(i)
-                        .map_or((0, 0, 0), |l| (l.count, l.total, l.own));
-                    append_profile_report_prefix(cnt, tot, own, true, out);
-                    let line_bytes =
-                        CStr::from_bytes_until_nul(&io_buf).map_or(&io_buf[..], |c| c.to_bytes());
-                    out.extend_from_slice(line_bytes);
-                    i = i.wrapping_add(1);
-                }
-                fclose(source);
-            }
-            out.push(b'\n');
-        }
+        out.push(b'\n');
     }
 }
 

@@ -26,7 +26,6 @@ use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 
-use crate::value::abi_types::script_items;
 macro_rules! retired_shim {
     (safe $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
         $(#[$meta])*
@@ -930,10 +929,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {
         c"E5050: {opts} must be the only argument".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn completion_scripts() -> *const crate::garray::GArray {
-        script_items.get().cast_const()
     }
     #[inline(always)]
     pub fn cmdline_execute_keys() -> *const i32 {

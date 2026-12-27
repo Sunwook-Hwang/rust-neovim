@@ -1,16 +1,11 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{CMDMOD, lines, retired};
-use crate::value::execution_stack;
-use crate::{
-    allocation::{xfree, xstrdup},
-    garray::{ga_append_via_ptr, ga_init},
-    storage::memline::reovim_ml_get,
-    value::abi_types::Exarg,
-    value::mbyte::{reovim_convert_setup_ext, reovim_enc_canonize},
-};
+use super::{CMDMOD, retired};
+use crate::storage::memline::ml_get_line_bytes;
+use crate::value::{abi_types::Exarg, execution_stack, mbyte::canonical_encoding};
 use core::ffi::CStr;
-use reovim_base::line_source::LineSource;
+use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_features::ex_command::{ExCommand, InCommandLoop as _};
+use std::ffi::CString;
 const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
 fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
@@ -158,11 +153,11 @@ pub(super) fn reovim_open_script(filename: &CStr) -> Option<super::script_bytes:
         .map(super::script_bytes::ScriptReader::new)
 }
 
+/// The name and the lines of the range of the current buffer that `e` sources.
 pub(super) fn reovim_do_source_buffer_init(
-    cookie: &mut super::engine::Cookie,
     e: Option<&Exarg>,
     lua: bool,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, Vec<CString>)> {
     let e = e?;
     let curbuf = crate::value::window::host::curbuf_live()?;
     let result = if let Some(name) = curbuf.read_cstr(reovim_base::typed_refs::buf::FULL_NAME) {
@@ -177,50 +172,29 @@ pub(super) fn reovim_do_source_buffer_init(
             .unwrap_or(fallback.len() - 1);
         fallback[..=len].to_vec()
     };
-    // SAFETY: `curbuf` and `reovim_ml_get` are valid on the main editor thread.
-    unsafe {
-        let arr = lines::buffer_lines(cookie);
-        ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        for n in e.line1..=e.line2 {
-            let line = reovim_ml_get(n);
-            let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
-            slot.write(xstrdup(line));
-        }
-        lines::start_buffer(cookie, e.line1 - 1);
-    }
-    Some(result)
+    let mut buffer = curbuf.to_mut();
+    let lines = (e.line1..=e.line2).map(|n| {
+        let line = ml_get_line_bytes(&mut buffer, n);
+        let end = memchr::memchr(0, line).unwrap_or(line.len());
+        CString::new(&line[..end]).expect("the NUL is cut off")
+    });
+    let lines = lines.collect();
+    Some((result, lines))
 }
 
 /// `:scriptencoding`.
 pub fn reovim_ex_scriptencoding(e: &Exarg) {
-    let Some(raw_cookie) = lines::source_cookie(e) else {
+    let Some(script) = (e.source.get()).filter(|source| source.kind() == SourceKind::Script) else {
         retired::source_command_error(3, None);
         return;
     };
-    let arg = e.argument().as_ptr().cast_mut().cast::<u8>();
-    // SAFETY: `arg` ends in a NUL, and the running script owns the cookie.
-    unsafe {
-        let name = if *arg != 0 {
-            reovim_enc_canonize(arg)
-        } else {
-            arg
-        };
-        let cookie = &mut *raw_cookie.cast::<super::engine::Cookie>();
-        reovim_convert_setup_ext(
-            &raw mut cookie.conversion,
-            name,
-            true,
-            reovim_base::option_values::ENCODING
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-            true,
-        );
-        if arg != name {
-            xfree(name.cast());
-        }
-    }
+    let name = e.argument();
+    let name = if name.is_empty() {
+        CString::default()
+    } else {
+        CString::new(canonical_encoding(name)).unwrap_or_default()
+    };
+    script.set_script_encoding(&name);
 }
 
 /// Marks the script that `e` is read from as finished or not.

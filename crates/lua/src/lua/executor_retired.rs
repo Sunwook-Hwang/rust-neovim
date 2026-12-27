@@ -16,9 +16,7 @@ use reovim_base::SyncCell;
 
 pub(super) use crate::lua::converter::api_wrappers_retired::nlua_add_api_functions;
 pub(super) use crate::message::msg_putchar;
-pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
-pub(super) use crate::profile_retired::time_msg;
-pub(super) use crate::profile_retired::{time_pop, time_push};
+pub(super) use crate::profile_retired::time_pop;
 pub(super) use crate::screen::retired::redraw_curbuf_later;
 pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_replace};
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
@@ -38,10 +36,7 @@ pub(super) use crate::event::rpc_channel::retired::{rpc_send_call, rpc_send_even
 pub(super) use crate::input::buffer::retired::vgetc;
 pub(super) use crate::lua::converter::treesitter::retired::nlua_treesitter_init;
 pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
-pub(super) use crate::runtime::retired::{
-    c_cmd_source_buffer as cmd_source_buffer, c_find_script_by_name as find_script_by_name,
-    c_new_script_item as new_script_item, c_script_is_lua as script_is_lua,
-};
+pub(super) use crate::runtime::retired::c_cmd_source_buffer as cmd_source_buffer;
 pub(super) use crate::startup::main_retired::os_exit;
 pub(super) use crate::startup::main_retired::preserve_exit;
 pub(super) use crate::ui::retired::ui_has;
@@ -127,16 +122,16 @@ impl StartupStep {
     }
 
     pub(super) fn begin() -> Self {
-        let (mut relative, mut start) = (0, 0);
-        time_push(&mut relative, &mut start);
+        let (relative, start) = reovim_features::profile::startup::push();
         Self { relative, start }
     }
 
     /// Writes the line for the module `name`, unless it failed to load.
     pub(super) fn end(self, name: Option<std::ffi::CString>) {
         if let Some(name) = name {
-            let text = [b"require('", name.to_bytes(), b"')\0"].concat();
-            time_msg(text.as_ptr(), &self.start);
+            let text = CString::new([b"require('", name.to_bytes(), b"')"].concat())
+                .expect("a name has no NUL");
+            reovim_features::profile::startup::show_message(&text, Some(self.start));
         }
         time_pop(self.relative);
     }
@@ -144,18 +139,13 @@ impl StartupStep {
 
 /// The number of the Lua script `path`, which gets one if it is new.
 pub(super) fn script_of_lua(path: &[u8]) -> i32 {
-    let path = [path, b"\0"].concat();
-    // SAFETY: `path` ends with a NUL; the full name belongs to the new script, or is freed here.
-    unsafe {
-        let full = fix_fname(path.as_ptr());
-        let mut id = find_script_by_name(full);
-        if id > 0 {
-            reovim_base::allocation::ops::free(full.cast());
-        } else {
-            let script = new_script_item(full, &mut id);
-            (*script.cast::<crate::value::abi_types::ScriptItem>()).lua = true;
-        }
-        id
+    // As for a file name in C, a NUL ends it.
+    let path = path.split(|&byte| byte == 0).next().unwrap_or_default();
+    let path = CString::new(path).expect("the NUL is cut off");
+    let full = crate::paths::native::fix_name_text(&path);
+    match crate::value::script_table::find_by_name(&full) {
+        id @ 1.. => id,
+        _ => crate::value::script_table::add(Some(&full), true),
     }
 }
 

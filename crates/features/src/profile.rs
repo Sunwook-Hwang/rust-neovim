@@ -119,8 +119,7 @@ pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
 }
 
 use crate::profile_retired::{
-    get_current_funccal, profile_wait_time, reovim_profile_source_line, script_items,
-    set_profile_fname,
+    get_current_funccal, profile_wait_time, reovim_profile_source_line, set_profile_fname,
 };
 use crate::value::expr_types::{Call, Function, FunctionProfile, LineProfile};
 use crate::value::function as functions;
@@ -277,44 +276,18 @@ pub unsafe extern "C" fn reovim_profile_input_end(
     }
 }
 
-use crate::garray::{self, GArray};
-use crate::value::abi_types::ScriptItem as Script;
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct ScriptLine {
-    count: i32,
-    total: u64,
-    own: u64,
-}
+use crate::value::script_table::{self, Profile as Script};
 
-impl ScriptLine {
-    const ZERO: Self = Self {
-        count: 0,
-        total: 0,
-        own: 0,
-    };
-
-    /// Records one completed line execution with `elapsed` total ns and `children` ns.
-    #[inline]
-    fn record_exec(&mut self, elapsed: u64, children: u64) {
-        self.count = self.count.wrapping_add(1);
-        self.total = self.total.wrapping_add(elapsed);
-        self.own = reovim_profile_self(self.own, elapsed, children);
-    }
-}
-
-/// Returns a mutable slice over initialized `ScriptLine` entries in a `GArray`.
-fn script_lines_mut(lines: &mut GArray) -> &mut [ScriptLine] {
-    if lines.len <= 0 || lines.data.is_null() {
-        return &mut [];
-    }
-    // SAFETY: `lines` was initialized with `ScriptLine` itemsize and holds `len` entries.
-    unsafe { core::slice::from_raw_parts_mut(lines.data.cast::<ScriptLine>(), lines.len as usize) }
+/// Records one completed line execution with `elapsed` total ns and `children` ns.
+fn record_exec(line: &mut LineProfile, elapsed: u64, children: u64) {
+    line.count = line.count.wrapping_add(1);
+    line.total = line.total.wrapping_add(elapsed);
+    line.own = reovim_profile_self(line.own, elapsed, children);
 }
 
 /// Records `exec` into `lines[idx]` and updates `line_start` when `idx` is in bounds.
 fn finish_script_line(
-    lines: &mut [ScriptLine],
+    lines: &mut [LineProfile],
     idx: usize,
     exec: Option<(u64, u64)>,
     line_start: &mut u64,
@@ -323,7 +296,7 @@ fn finish_script_line(
         return false;
     };
     if let Some((elapsed, children)) = exec {
-        pp.record_exec(elapsed, children);
+        record_exec(pp, elapsed, children);
         *line_start = elapsed;
     }
     true
@@ -331,11 +304,7 @@ fn finish_script_line(
 
 /// The clocks and counters of a script that the profiler follows.
 trait ProfiledScript {
-    /// Initializes scalar profiling fields and resets `self.lines` to an empty `ScriptLine` array.
-    fn init_profiling(&mut self);
-    /// Initializes scalar profiling fields (caller initializes `self.lines`).
-    fn init_scalar_profiling(&mut self);
-    /// Ensures `self.lines` holds at least `count` zero-initialized `ScriptLine` entries.
+    /// Ensures `self.lines` holds at least `count` zero-initialized `LineProfile` entries.
     fn ensure_lines(&mut self, count: i32);
     /// Records entry into a nested call from this script.
     fn save_nesting(&mut self, now: u64);
@@ -346,7 +315,7 @@ trait ProfiledScript {
     fn mark_line_exec(&mut self);
     fn compute_line_exec(&self, now: u64, wait: u64) -> Option<(u64, u64)>;
     /// Ends profiling the active line and accumulates its execution metrics into `lines`.
-    fn end_line(&mut self, lines: &mut [ScriptLine], now: u64, wait: u64);
+    fn end_line(&mut self, lines: &mut [LineProfile], now: u64, wait: u64);
     /// Ends profiling the active line using `self.lines`.
     fn end_active_line(&mut self, now: u64, wait: u64);
     /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
@@ -354,39 +323,10 @@ trait ProfiledScript {
 }
 
 impl ProfiledScript for Script {
-    #[inline]
-    fn init_profiling(&mut self) {
-        self.init_scalar_profiling();
-        self.lines = GArray {
-            data: core::ptr::null_mut(),
-            maxlen: 0,
-            len: 0,
-            itemsize: size_of::<ScriptLine>() as i32,
-            growsize: 100,
-        };
-    }
-
-    #[inline]
-    fn init_scalar_profiling(&mut self) {
-        self.count = 0;
-        self.total = 0;
-        self.own = 0;
-        self.line_index = -1;
-        self.profiling = true;
-        self.nesting = 0;
-    }
-
     fn ensure_lines(&mut self, count: i32) {
-        if count <= self.lines.len {
-            return;
-        }
-        let old_len = self.lines.len.max(0) as usize;
-        // SAFETY: `self.lines` was initialized with `ScriptLine` itemsize.
-        unsafe { garray::reovim_ga_grow(&mut self.lines, (count - self.lines.len) as usize) };
-        let target = count.min(self.lines.maxlen);
-        if target > self.lines.len && !self.lines.data.is_null() {
-            self.lines.len = target;
-            script_lines_mut(&mut self.lines)[old_len..].fill(ScriptLine::ZERO);
+        let count = count as usize;
+        if count > self.lines.len() {
+            self.lines.resize(count, LineProfile::default());
         }
     }
 
@@ -440,7 +380,7 @@ impl ProfiledScript for Script {
         })
     }
 
-    fn end_line(&mut self, lines: &mut [ScriptLine], now: u64, wait: u64) {
+    fn end_line(&mut self, lines: &mut [LineProfile], now: u64, wait: u64) {
         if !self.profiling || self.line_index < 0 {
             return;
         }
@@ -456,7 +396,7 @@ impl ProfiledScript for Script {
         }
         let exec = self.compute_line_exec(now, wait);
         if finish_script_line(
-            script_lines_mut(&mut self.lines),
+            &mut self.lines,
             self.line_index as usize,
             exec,
             &mut self.line_start,
@@ -483,144 +423,99 @@ impl ProfiledScript for Script {
         self.line_executed = 0;
     }
 }
-fn current_script_mut<'a>() -> Option<&'a mut Script> {
-    // SAFETY: `current_sctx` and `script_items` are live editor-thread globals;
-    // any non-null entry in `script_items` points to an initialized `Script`.
-    unsafe {
-        let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
-        let items = &*script_items.get();
-        if id <= 0 || id > items.len || items.data.is_null() {
-            return None;
-        }
-        let slice =
-            core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
-        let ptr = slice[id as usize - 1];
-        (!ptr.is_null()).then(|| &mut *ptr)
-    }
-}
-/// # Safety
-/// Script points to the Native scriptitem_T with a valid grow-array host.
-pub(crate) fn reovim_profile_script_init(item: *mut c_void) {
-    if item.is_null() {
-        return;
-    }
-    // SAFETY: `item` is a non-null mutable `Script` pointer on the editor thread.
-    let si = unsafe { &mut *item.cast::<Script>() };
-    si.init_profiling();
+/// Runs `work`, which runs no commands, on what is counted for the running script.
+fn with_current_script<R>(work: impl FnOnce(&mut Script) -> R) -> Option<R> {
+    let script = script_table::find(reovim_base::editor_globals::CURRENT_SCRIPT.id())?;
+    Some(work(&mut script.profile.borrow_mut()))
 }
 
 fn script_save_wait() -> u64 {
-    if let Some(si) = current_script_mut() {
+    with_current_script(|si| {
         let now = if si.profiling && si.nesting == 0 {
             uv_hrtime()
         } else {
             0
         };
         si.save_nesting(now);
-    }
+    });
     profile_wait_time()
 }
 
 fn script_restore_wait(saved_wait: u64) {
-    if let Some(si) = current_script_mut()
-        && si.profiling
-    {
-        let now = if si.nesting == 1 { uv_hrtime() } else { 0 };
-        let wait_delta = profile_wait_time().wrapping_sub(saved_wait);
-        si.restore_nesting(now, wait_delta);
-    }
+    with_current_script(|si| {
+        if si.profiling {
+            let now = if si.nesting == 1 { uv_hrtime() } else { 0 };
+            let wait_delta = profile_wait_time().wrapping_sub(saved_wait);
+            si.restore_nesting(now, wait_delta);
+        }
+    });
 }
 
-/// Saves the current profiled script's wait timer into `time`, if provided.
-pub(crate) fn reovim_profile_script_save(time: Option<&mut u64>) {
-    let wait = script_save_wait();
-    if let Some(slot) = time {
-        *slot = wait;
-    }
+/// Saves the current profiled script's wait timer.
+pub(crate) fn reovim_profile_script_save() -> u64 {
+    script_save_wait()
 }
-/// Restores the current profiled script's wait timer from `time`, if provided.
-pub(crate) fn reovim_profile_script_restore(time: Option<&u64>) {
-    if let Some(&saved) = time {
-        script_restore_wait(saved);
-    }
+/// Restores the current profiled script's wait timer from `saved`.
+pub(crate) fn reovim_profile_script_restore(saved: u64) {
+    script_restore_wait(saved);
 }
 /// Begins line timing for the current profiled script line.
 pub extern "C" fn reovim_profile_script_line_start() {
-    let Some(si) = current_script_mut() else {
-        return;
-    };
-    if !si.profiling {
-        return;
-    }
-    let line = reovim_profile_source_line();
-    if line >= 1 {
-        si.ensure_lines(line);
-        si.begin_line_timing(line, uv_hrtime(), profile_wait_time());
-    }
+    with_current_script(|si| {
+        if !si.profiling {
+            return;
+        }
+        let line = reovim_profile_source_line();
+        if line >= 1 {
+            si.ensure_lines(line);
+            si.begin_line_timing(line, uv_hrtime(), profile_wait_time());
+        }
+    });
 }
 /// Marks the current profiled script line as executed.
 pub extern "C" fn reovim_profile_script_line_exec() {
-    if let Some(si) = current_script_mut() {
-        si.mark_line_exec();
-    }
+    with_current_script(Script::mark_line_exec);
 }
 /// Ends line timing for the current profiled script line.
 pub extern "C" fn reovim_profile_script_line_end() {
-    let Some(si) = current_script_mut() else {
-        return;
-    };
-    if !si.profiling || si.line_index < 0 {
-        return;
-    }
-    si.end_active_line(uv_hrtime(), profile_wait_time());
+    with_current_script(|si| {
+        if si.profiling && si.line_index >= 0 {
+            si.end_active_line(uv_hrtime(), profile_wait_time());
+        }
+    });
 }
 /// Returns whether the currently executing script has forced profiling enabled.
 pub extern "C" fn reovim_profile_script_force() -> bool {
-    current_script_mut().is_some_and(|si| si.force)
+    with_current_script(|si| si.force) == Some(true)
 }
-/// # Safety
-/// Timer points to writable storage; current-call callback returns the Native frame.
-pub(crate) fn reovim_profile_child_enter(time: *mut u64) {
+/// `prof_child_enter()`: the wait timer, which [`reovim_profile_child_exit`] gets back.
+pub(crate) fn reovim_profile_child_enter() -> u64 {
     let now = uv_hrtime();
     let wait = script_save_wait();
-    // SAFETY: `time` is writable and current function call / `function` pointer are live.
-    unsafe {
-        let call = get_current_funccal();
-        if let Some(call) = call.as_mut()
-            && let Some(function) = &call.function
-            && function.profile.borrow().profiling != 0
-        {
-            call.profile_child = now;
-        }
-        if !time.is_null() {
-            *time = wait;
-        }
+    // SAFETY: the current function call is live or null, and nothing else reaches it here.
+    if let Some(call) = unsafe { get_current_funccal().as_mut() }
+        && let Some(function) = &call.function
+        && function.profile.borrow().profiling != 0
+    {
+        call.profile_child = now;
     }
+    wait
 }
-/// # Safety
-/// Timer is the paired child-enter timer on the Native editor thread.
-pub(crate) fn reovim_profile_child_exit(time: *mut u64) {
-    if time.is_null() {
-        return;
-    }
+/// `prof_child_exit()`.
+pub(crate) fn reovim_profile_child_exit(saved: u64) {
     let now = uv_hrtime();
     let wait_now = profile_wait_time();
-    // SAFETY: `time` is readable and current function call / `function` pointer are live.
-    let saved_wait = unsafe {
-        let saved = *time;
-        let call = get_current_funccal();
-        if let Some(fc) = call.as_mut()
-            && let Some(function) = &fc.function
-            && let mut profile = function.profile.borrow_mut()
-            && profile.profiling != 0
-        {
-            let elapsed = net_elapsed_ns(now, fc.profile_child, wait_now, saved);
-            fc.profile_child = elapsed;
-            Counters(&mut profile).record_child_elapsed(elapsed);
-        }
-        saved
-    };
-    script_restore_wait(saved_wait);
+    // SAFETY: the current function call is live or null, and nothing else reaches it here.
+    if let Some(fc) = unsafe { get_current_funccal().as_mut() }
+        && let Some(function) = &fc.function
+        && let mut profile = function.profile.borrow_mut()
+        && profile.profiling != 0
+    {
+        let elapsed = net_elapsed_ns(now, fc.profile_child, wait_now, saved);
+        fc.profile_child = elapsed;
+        Counters(&mut profile).record_child_elapsed(elapsed);
+    }
+    script_restore_wait(saved);
 }
 
 pub mod startup;
@@ -632,22 +527,11 @@ pub(crate) use startup::startup_message_internal;
 
 /// Resets all script and function profiling counters and clears the profile output filename.
 pub extern "C" fn reovim_profile_reset() {
-    // SAFETY: Script and function tables are live editor-thread globals.
-    unsafe {
-        let items = &*script_items.get();
-        if items.len > 0 && !items.data.is_null() {
-            let scripts =
-                core::slice::from_raw_parts(items.data.cast::<*mut Script>(), items.len as usize);
-            for &si_ptr in scripts {
-                if si_ptr.is_null() {
-                    continue;
-                }
-                let si = &mut *si_ptr;
-                if si.profiling {
-                    si.reset_counters();
-                    garray::reovim_ga_clear(&mut si.lines);
-                }
-            }
+    for script in script_table::all() {
+        let mut profile = script.profile.borrow_mut();
+        if profile.profiling {
+            profile.reset_counters();
+            profile.lines = Vec::new();
         }
     }
     for function in functions::all() {
@@ -708,35 +592,8 @@ pub(crate) fn reovim_profile_completion_context(
 
 pub(crate) mod report;
 
-crate::foundations::layout!(
-    reovim_final_layout_57,
-    Script {
-        variables,
-        name,
-        lua,
-        profiling,
-        force,
-        child,
-        nesting,
-        count,
-        total,
-        own,
-        start,
-        children,
-        lines,
-        line_start,
-        line_children,
-        line_wait,
-        line_index,
-        line_executed
-    }
-);
-
-crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
-
 pub(crate) use reovim_profile_child_enter as prof_child_enter;
 pub(crate) use reovim_profile_child_exit as prof_child_exit;
-pub(crate) use reovim_profile_script_init as profile_init;
 pub use reovim_profile_script_line_end as script_line_end;
 pub use reovim_profile_script_line_start as script_line_start;
 
@@ -790,44 +647,23 @@ mod tests {
 
     #[test]
     fn script_line_record_exec_accumulates_count_total_and_self_time() {
-        let mut line = ScriptLine {
-            count: 0,
-            total: 0,
-            own: 0,
-        };
-        line.record_exec(100, 30);
+        let mut line = LineProfile::default();
+        record_exec(&mut line, 100, 30);
         assert_eq!((line.count, line.total, line.own), (1, 100, 70));
-        line.record_exec(50, 80);
+        record_exec(&mut line, 50, 80);
         assert_eq!((line.count, line.total, line.own), (2, 150, 70));
     }
 
     #[test]
     fn script_nesting_and_reset_track_outermost_child_window() {
         let mut si = Script {
-            variables: core::ptr::null_mut(),
-            name: core::ptr::null_mut(),
-            lua: false,
             profiling: true,
-            force: false,
-            child: 0,
-            nesting: 0,
             count: 2,
             total: 500,
             own: 200,
             start: 10,
-            children: 0,
-            lines: GArray {
-                len: 0,
-                maxlen: 0,
-                itemsize: 0,
-                growsize: 0,
-                data: core::ptr::null_mut(),
-            },
-            line_start: 0,
-            line_children: 0,
-            line_wait: 0,
             line_index: -1,
-            line_executed: 0,
+            ..Script::default()
         };
         // Outer enter at t=100, inner enter at t=150 (ignored), inner exit, outer exit at t=300 with wait=40.
         si.save_nesting(100);
@@ -852,8 +688,8 @@ mod tests {
         assert_eq!(resolve_func_line_index(&lines, 3), Some(0));
         assert_eq!(resolve_func_line_index(&lines, 1), Some(0));
 
-        si.init_scalar_profiling();
-        let mut lines = [ScriptLine::ZERO, ScriptLine::ZERO];
+        si.begin();
+        let mut lines = [LineProfile::default(); 2];
         si.begin_line_timing(2, 1000, 50);
         si.mark_line_exec();
         si.line_children = 100;
@@ -883,48 +719,24 @@ mod tests {
     }
 
     #[test]
-    fn script_init_profiling_initializes_lines_header_safely() {
+    fn a_script_that_is_profiled_again_starts_without_lines() {
         let mut si = Script {
-            variables: core::ptr::null_mut(),
-            name: core::ptr::null_mut(),
-            lua: false,
-            profiling: false,
-            force: false,
             child: 9,
             nesting: 3,
             count: 5,
             total: 10,
             own: 4,
-            start: 0,
-            children: 0,
-            lines: GArray {
-                len: 7,
-                maxlen: 7,
-                itemsize: 1,
-                growsize: 1,
-                data: core::ptr::null_mut(),
-            },
-            line_start: 0,
-            line_children: 0,
-            line_wait: 0,
+            lines: vec![LineProfile::default(); 7],
             line_index: 2,
             line_executed: 1,
+            ..Script::default()
         };
-        si.init_profiling();
+        si.begin();
         assert!(si.profiling);
         assert_eq!(
             (si.count, si.total, si.own, si.nesting, si.line_index),
             (0, 0, 0, 0, -1)
         );
-        assert_eq!(
-            (
-                si.lines.len,
-                si.lines.maxlen,
-                si.lines.itemsize,
-                si.lines.growsize
-            ),
-            (0, 0, size_of::<ScriptLine>() as i32, 100)
-        );
-        assert!(si.lines.data.is_null());
+        assert!(si.lines.is_empty());
     }
 }

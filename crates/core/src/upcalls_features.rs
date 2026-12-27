@@ -13,6 +13,7 @@ use core::ffi::c_void;
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_feat_prof_time_msg(message: &core::ffi::CStr, start: Option<u64>);
     /// Hands command-line completion the names that live in the crates above it.
     pub safe fn reovim_upcall_core_install_completion_names();
     /// Hands the Ex command dispatch the commands of the crates above it.
@@ -301,7 +302,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_ex_discard_current_exception();
     pub safe fn reovim_upcall_feat_ex_aborted_in_try() -> bool;
     pub safe fn reovim_upcall_feat_ex_update_force_abort();
-    pub fn reovim_upcall_feat_prof_time_msg(mesg: *const u8, start: *const core::ffi::c_void);
     pub fn reovim_upcall_feat_prof_startup_message(
         mesg: *const u8,
         start: *const core::ffi::c_void,
@@ -309,16 +309,15 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_prof_reset();
     pub safe fn reovim_upcall_feat_prof_script_line_start();
     pub safe fn reovim_upcall_feat_prof_script_line_end();
-    pub fn reovim_upcall_feat_prof_child_enter(time: *mut u64);
-    pub fn reovim_upcall_feat_prof_child_exit(time: *mut u64);
-    pub fn reovim_upcall_feat_prof_init(item: *mut core::ffi::c_void);
+    pub safe fn reovim_upcall_feat_prof_child_enter() -> u64;
+    pub safe fn reovim_upcall_feat_prof_child_exit(wait: u64);
     pub safe fn reovim_upcall_feat_prof_start() -> u64;
     pub safe fn reovim_upcall_feat_prof_end(start: u64) -> u64;
     pub safe fn reovim_upcall_feat_prof_sub_wait(wait: u64, elapsed: u64) -> u64;
     pub safe fn reovim_upcall_feat_prof_add(total: u64, elapsed: u64) -> u64;
     pub safe fn reovim_upcall_feat_prof_self(own: u64, elapsed: u64, children: u64) -> u64;
     pub safe fn reovim_upcall_feat_prof_time_pop(relative: u64);
-    pub fn reovim_upcall_feat_prof_time_push(relative: *mut u64, start: *mut u64);
+    pub safe fn reovim_upcall_feat_prof_time_push(relative: &mut u64, start: &mut u64);
     pub fn reovim_upcall_feat_pty_proc_spawn(ptyproc: *mut core::ffi::c_void) -> i32;
     pub fn reovim_upcall_feat_pty_proc_tty_name(ptyproc: *mut core::ffi::c_void) -> *const u8;
     pub fn reovim_upcall_feat_pty_proc_resize(
@@ -451,6 +450,7 @@ mod test_stubs {
     ) -> Result<reovim_base::found_names::FoundNames, i32> {
         Ok(Default::default())
     }
+    pub fn reovim_upcall_feat_prof_time_msg(_: &core::ffi::CStr, _: Option<u64>) {}
     pub fn reovim_upcall_feat_cmp_cmdline_compl_pattern() -> Option<std::rc::Rc<std::ffi::CString>>
     {
         None

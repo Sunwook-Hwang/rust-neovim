@@ -2,7 +2,7 @@
 pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
 pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 use super::keyset::{KeyDict, KeySlot, KeyValue};
-use crate::runtime::retired::c_script_is_lua as script_is_lua;
+use crate::value::script_table::is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
     decoration::{

@@ -232,7 +232,7 @@ pub(super) fn apply(
             let saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             let mut wait = 0u64;
             if reovim_base::editor_globals::do_profiling() == 1 {
-                super::retired::prof_child_enter(&mut wait);
+                wait = super::retired::prof_child_enter();
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
             super::retired::save_funccal(call.as_mut_ptr().cast());
@@ -318,7 +318,7 @@ pub(super) fn apply(
             reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_script);
             super::retired::restore_funccal();
             if reovim_base::editor_globals::do_profiling() == 1 {
-                super::retired::prof_child_exit(&mut wait);
+                super::retired::prof_child_exit(wait);
             }
             reovim_base::editor_globals::set_key_typed(key);
             drop(full);

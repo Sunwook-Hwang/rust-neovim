@@ -994,7 +994,7 @@ pub(in crate::value::normal_mode) fn finish_startup_timing() {
     let has_timer = !read_global::<*mut c_void, _>(&globals::time_fd).is_null();
     if has_timer {
         // TIME_MSG("first screen update"); its own NULL check is already satisfied.
-        time_msg(c"first screen update".as_ptr().cast(), ptr::null());
+        crate::profile::startup::show_message(c"first screen update", None);
         time_finish();
     }
 }

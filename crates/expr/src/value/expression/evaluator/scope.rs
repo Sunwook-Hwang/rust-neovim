@@ -1,7 +1,7 @@
 //! Variables by name: the scope that a name leads to, and the item that the scope has for it.
 use super::vars::retired::{
     SID_LUA, SID_STR, current_script_dict, new_context_script, reovim_evaluator_resolve_context,
-    reovim_gc_script_count, var_runtime_host, vim_item,
+    var_runtime_host, vim_item,
 };
 use super::{eval_host, safe_tv, userfunc};
 use crate::value::owned::OwnedDict;
@@ -175,7 +175,7 @@ fn script_dict() -> Option<ScopeDict> {
     let context = &reovim_base::editor_globals::CURRENT_SCRIPT;
     let without_dict = || matches!(context.get().id, SID_STR | SID_LUA);
     let id = context.get().id;
-    if id <= 0 && !without_dict() || id > reovim_gc_script_count() {
+    if id <= 0 && !without_dict() || id > crate::value::script_table::count() {
         return None;
     }
     reovim_evaluator_resolve_context();

@@ -20,7 +20,6 @@ const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
 use crate::message::internal_error;
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
 pub(super) use crate::message::reovim_verbose_leave_scroll as verbose_leave_scroll;
-use crate::runtime::retired::script_items;
 use crate::value::expression::evaluator::debugger::retired::dbg_find_breakpoint;
 pub(super) use crate::value::expression::evaluator::message::last_set_msg;
 
@@ -227,10 +226,6 @@ pub mod user_host {
     #[inline(always)]
     pub fn io_buffer() -> *mut u8 {
         globals_retired::IObuff.get().cast()
-    }
-    #[inline(always)]
-    pub fn script_count() -> *const i32 {
-        script_items.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn local_usage() -> *mut *mut bool {

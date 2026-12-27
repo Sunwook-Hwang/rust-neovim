@@ -16,20 +16,18 @@ pub use defaults::reovim_get_lib_dir;
 mod insert;
 pub mod named;
 pub mod pack;
-pub mod script_info;
-pub(crate) mod scripts;
-pub use scripts::reovim_free_scriptnames;
 pub mod retired;
+pub mod script_info;
 pub(crate) mod search;
 pub mod source;
 use crate::value::{
     self, List, TypedPayload, Value,
     abi_types::ScriptContext,
     execution_stack::{self, Kind, SourceName},
+    script_table,
 };
 pub use cache::reovim_runtime_search_path_validate;
 use core::ffi::CStr;
-use retired::script_items;
 pub(crate) use source::reovim_do_in_runtimepath;
 use std::ffi::CString;
 /// `&IObuff`
@@ -51,7 +49,9 @@ pub(crate) fn reovim_estack_sfile(which: SourceName) -> Option<CString> {
     }
     if which == SourceName::Script {
         return entries.iter().rev().find_map(|entry| match entry.kind {
-            Kind::Function | Kind::Autocmd => Some(scripts::name_text(entry.definition().id)),
+            Kind::Function | Kind::Autocmd => {
+                Some(script_table::name(entry.definition().id).map(|name| (*name).to_owned()))
+            }
             Kind::Script => Some(entry.name.as_deref().map(CStr::to_owned)),
             _ => None,
         })?;
@@ -122,7 +122,7 @@ pub(crate) fn stacktrace() -> value::owned::OwnedList {
             Kind::Function | Kind::Autocmd => {
                 let ctx = entry.definition();
                 let path = if ctx.id > 0 {
-                    scripts::name_text(ctx.id)
+                    script_table::name(ctx.id).map(|name| (*name).to_owned())
                 } else {
                     Some(CString::default())
                 };

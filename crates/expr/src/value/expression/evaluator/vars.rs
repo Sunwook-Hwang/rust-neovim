@@ -1613,13 +1613,6 @@ pub fn delete_menu_translations() {
 }
 
 /// `new_script_vars()`: makes the `s:` scope of the script `index`, which has none yet.
-pub fn reovim_vars_new_script(index: i32) {
-    assert!((1..=retired::reovim_gc_script_count()).contains(&index));
-    let variables = Box::leak(Box::new(Dict::empty()));
-    variables.start_scope(1);
-    // SAFETY: the script exists, and its scope is never released, like the script.
-    unsafe { (*retired::script_item(index)).variables = variables };
-}
 /// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
 pub fn assert_error(text: &[u8]) {
     with_vim_value_mut(retired::reovim_vars_init_indices[5], |errors| {

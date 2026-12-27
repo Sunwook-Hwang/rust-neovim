@@ -19,7 +19,6 @@ pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
-pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};
 pub(crate) use crate::text::strings_retired::reovim_text_gettext;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_ex_breakadd as ex_breakadd;
@@ -190,17 +189,6 @@ pub static reovim_profile_native_constants: [usize; 7] = [
 ];
 
 // Exported C entry points of the retired file.
-macro_rules! entry {
-    ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the original `profile.c` entry point contract.
-        #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys the original `profile.c` C ABI contract.
-            unsafe { $body }
-        }
-    };
-}
 macro_rules! entry_safe {
     ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = $name)]
@@ -285,16 +273,14 @@ entry_safe!("prof_input_end", prof_input_end, () -> (), {
     }
 });
 entry_safe!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
-entry_safe!("prof_child_enter", prof_child_enter, (tm: *mut u64) -> (),
-    owner::reovim_profile_child_enter(tm));
-entry_safe!("prof_child_exit", prof_child_exit, (tm: *mut u64) -> (),
-    owner::reovim_profile_child_exit(tm));
-entry_safe!("profile_init", profile_init, (si: *mut c_void) -> (),
-    owner::reovim_profile_script_init(si));
-entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),
-    owner::reovim_profile_script_save(tm.as_mut()));
-entry!("script_prof_restore", script_prof_restore, (tm: *const u64) -> (),
-    owner::reovim_profile_script_restore(tm.as_ref()));
+entry_safe!("prof_child_enter", prof_child_enter, () -> u64,
+    owner::reovim_profile_child_enter());
+entry_safe!("prof_child_exit", prof_child_exit, (wait: u64) -> (),
+    owner::reovim_profile_child_exit(wait));
+entry_safe!("script_prof_save", script_prof_save, () -> u64,
+    owner::reovim_profile_script_save());
+entry_safe!("script_prof_restore", script_prof_restore, (wait: u64) -> (),
+    owner::reovim_profile_script_restore(wait));
 entry_safe!("profile_dump", profile_dump, () -> (), reovim_profile_dump());
 entry_safe!("script_line_start", script_line_start, () -> (),
     owner::reovim_profile_script_line_start());
@@ -302,13 +288,9 @@ entry_safe!("script_line_exec", script_line_exec, () -> (),
     owner::reovim_profile_script_line_exec());
 entry_safe!("script_line_end", script_line_end, () -> (),
     owner::reovim_profile_script_line_end());
-entry_safe!("time_push", time_push, (rel: *mut u64, start: *mut u64) -> (),
-    startup::reovim_startup_push(rel, start));
 entry_safe!("time_pop", time_pop, (tp: u64) -> (), sub_g_prev_time(tp));
 entry_safe!("time_start", time_start, (message: *const u8) -> (),
     startup::reovim_startup_start(message));
-entry_safe!("time_msg", time_msg, (mesg: *const u8, start: *const u64) -> (),
-    startup::startup_message_internal(mesg, start));
 entry_safe!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
     startup::reovim_startup_init(fname, proc_name));
 entry_safe!("time_finish", time_finish, () -> (), startup::reovim_startup_finish());

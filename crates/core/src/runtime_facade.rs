@@ -11,7 +11,6 @@ pub use crate::upcalls_runtime::{
     reovim_upcall_rt_autoload_name as reovim_autoload_name,
     reovim_upcall_rt_do_source_str as reovim_do_source_str,
     reovim_upcall_rt_free_autoload_scriptnames as reovim_free_autoload_scriptnames,
-    reovim_upcall_rt_free_scriptnames as reovim_free_scriptnames,
     reovim_upcall_rt_get_lib_dir as reovim_get_lib_dir,
     reovim_upcall_rt_search_path_validate as reovim_runtime_search_path_validate,
 };
@@ -39,14 +38,9 @@ pub mod retired {
         reovim_upcall_rt_cmd_source_buffer as c_cmd_source_buffer,
         reovim_upcall_rt_do_finish as c_do_finish, reovim_upcall_rt_do_source as c_do_source,
         reovim_upcall_rt_estack_sfile as estack_sfile,
-        reovim_upcall_rt_find_script_by_name as c_find_script_by_name,
-        reovim_upcall_rt_get_scriptname as c_get_scriptname,
-        reovim_upcall_rt_new_script_item as c_new_script_item,
         reovim_upcall_rt_script_autoload as c_script_autoload,
-        reovim_upcall_rt_script_is_lua as c_script_is_lua,
         reovim_upcall_rt_source_runtime as c_source_runtime,
         reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
         reovim_upcall_rt_stacktrace_create as c_stacktrace_create,
     };
-    pub use crate::value::abi_types::script_items;
 }

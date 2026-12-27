@@ -78,6 +78,10 @@ impl LineSource for LoopSource<'_> {
     fn body(&self) -> Option<RunningBody<'_>> {
         self.inner?.body()
     }
+    fn set_script_encoding(&self, name: &core::ffi::CStr) -> bool {
+        self.inner
+            .is_some_and(|inner| inner.set_script_encoding(name))
+    }
     fn cookie(&self) -> SourceCookie {
         self.inner.map_or(SourceCookie::NONE, LineSource::cookie)
     }

@@ -14,12 +14,12 @@ pub(super) use crate::filesystem::windows_links::{
     reovim_os_resolve_shortcut as os_resolve_shortcut,
 };
 pub(super) use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch, Wanted};
-use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_cmd_changedir_func as changedir_func,
     reovim_upcall_l4e_cmd_vim_mkdir_emsg as vim_mkdir_emsg,
 };
+use crate::value::script_table::is_lua as script_is_lua;
 
 pub(super) use crate::environment::expand::expand_env_save;
 

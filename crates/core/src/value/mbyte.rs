@@ -547,6 +547,18 @@ pub fn text_conversion(
     Ok(Some(Box::new(move |text| conversion.0.convert(text))))
 }
 
+/// As [`text_conversion`], but what has no form in the other encoding becomes `?`. `None` when the
+/// two are the same or no conversion is known.
+pub fn replacing_conversion(
+    from: &core::ffi::CStr,
+    to: &core::ffi::CStr,
+) -> Option<TextConversion> {
+    let mut conversion = ActiveConversion::new();
+    conversion.setup(Some(from), true, Some(to), true);
+    (conversion.0.kind != 0)
+        .then(|| Box::new(move |text: &[u8]| conversion.0.convert(text)) as TextConversion)
+}
+
 /// The canonical name of the encoding `name`.
 pub fn canonical_encoding(name: &core::ffi::CStr) -> Vec<u8> {
     encoding::canonize(name.to_bytes())

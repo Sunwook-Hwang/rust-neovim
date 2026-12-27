@@ -2,7 +2,7 @@
 
 use crate::allocation::Arena;
 use crate::script::api_object::ApiArray as Array;
-use crate::value::{abi_types::ScriptContext, execution_stack::SourceName};
+use crate::value::execution_stack::SourceName;
 use core::ffi::c_void;
 
 pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
@@ -38,16 +38,9 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_rt_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32;
     pub fn reovim_upcall_rt_get_lib_dir() -> *mut u8;
-    pub fn reovim_upcall_rt_get_scriptname(
-        script_ctx: ScriptContext,
-        should_free: *mut bool,
-    ) -> *mut u8;
-    pub fn reovim_upcall_rt_new_script_item(name: *mut u8, sid_out: *mut i32) -> *mut c_void;
-    pub safe fn reovim_upcall_rt_script_is_lua(sid: i32) -> bool;
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_autoload_name(name: *const u8, len: usize) -> *mut u8;
-    pub safe fn reovim_upcall_rt_free_scriptnames();
     pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
     pub safe fn reovim_upcall_rt_search_path_validate();
     pub safe fn reovim_upcall_rt_rtp_generation() -> u64;
@@ -64,7 +57,6 @@ unsafe extern "C-unwind" {
         all: bool,
     ) -> Array;
     pub fn reovim_upcall_rt_did_set_runtimepackpath(args: *mut c_void) -> *const u8;
-    pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 #[cfg(not(test))]
@@ -134,19 +126,14 @@ mod test_stubs {
         reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;
         reovim_upcall_rt_get_lib_dir() -> *mut u8;
-        reovim_upcall_rt_get_scriptname(ScriptContext, *mut bool) -> *mut u8;
-        reovim_upcall_rt_new_script_item(*mut u8, *mut i32) -> *mut c_void;
-        reovim_upcall_rt_script_is_lua(i32) -> bool;
         reovim_upcall_rt_source_runtime(*mut u8, i32) -> i32;
         reovim_upcall_rt_source_runtime_vim_lua(*mut u8, i32) -> i32;
         reovim_upcall_rt_autoload_name(*const u8, usize) -> *mut u8;
-        reovim_upcall_rt_free_scriptnames();
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
         reovim_upcall_rt_runtime_inspect(Option<&mut Arena>) -> Array;
         reovim_upcall_rt_runtime_get_named(bool, &Array, bool, Option<&mut Arena>) -> Array;
         reovim_upcall_rt_runtime_get_named_thread(bool, &Array, bool) -> Array;
         reovim_upcall_rt_did_set_runtimepackpath(*mut c_void) -> *const u8;
-        reovim_upcall_rt_find_script_by_name(*const u8) -> i32;
     }
 }

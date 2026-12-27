@@ -1914,6 +1914,7 @@ pub mod list_items;
 pub mod list_walk;
 pub mod owned;
 pub mod refusal;
+pub mod script_table;
 pub mod sort;
 pub mod sorting;
 

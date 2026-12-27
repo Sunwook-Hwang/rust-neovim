@@ -99,14 +99,8 @@ use crate::ffi::libc_ext::setlocale;
 
 use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
 
-fn time_msg(mesg: &CStr, start: *const c_void) {
-    // SAFETY: `mesg` is a valid NUL-terminated C string; `start` is null or a valid profiler timestamp.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
-            mesg.as_ptr().cast(),
-            start.cast(),
-        );
-    }
+fn time_msg(mesg: &CStr, start: Option<u64>) {
+    crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start);
 }
 
 pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
@@ -201,7 +195,7 @@ pub fn init_locale() {
     };
     numeric_c();
     if has_time_fd {
-        time_msg(c"locale set", ptr::null());
+        time_msg(c"locale set", None);
     }
 }
 

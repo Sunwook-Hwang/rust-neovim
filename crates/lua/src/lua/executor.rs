@@ -1808,7 +1808,7 @@ fn set_global_state(vm: OwnedLuaState) {
 /// Gives `context` the place of the Lua script that runs, if one does.
 #[unsafe(no_mangle)]
 pub extern "Rust" fn reovim_lua_set_sctx(context: &mut crate::value::abi_types::ScriptContext) {
-    if !retired::script_is_lua(context.id) {
+    if !crate::value::script_table::is_lua(context.id) {
         return;
     }
     context.line = 0;

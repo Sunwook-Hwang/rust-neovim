@@ -1,4 +1,4 @@
-//! Direct C entry points, globals (`script_items`), and host structs for retired `runtime.c`.
+//! Direct C entry points, globals and host structs for retired `runtime.c`.
 use super::{IOBUFF, NAMEBUFF, cache, complete, script_info, source};
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
@@ -32,8 +32,6 @@ const EXPAND_RUNTIME: i32 = 51;
 pub(super) const OPEN_FLAGS: i32 = 0; // O_RDONLY
 #[cfg(windows)]
 pub(super) const OPEN_FLAGS: i32 = 0x8080; // O_RDONLY | O_BINARY | O_NOINHERIT
-
-pub use crate::value::abi_types::script_items;
 
 static LAST_CURRENT_SID_SEQ: AtomicI32 = AtomicI32::new(0);
 static RUNTIME_EXPAND_FLAGS: AtomicI32 = AtomicI32::new(0);
@@ -162,23 +160,6 @@ pub(super) fn script_id_error(value: Option<&CStr>) {
     }
 }
 
-pub(super) fn script_message(index: i32) -> *mut u8 {
-    const MESSAGES: &[Option<&core::ffi::CStr>] = &[
-        None,
-        Some(c"modeline"),
-        Some(c"--cmd argument"),
-        Some(c"-c argument"),
-        Some(c"environment variable"),
-        Some(c"error handler"),
-        None,
-        Some(c"changed window size"),
-        Some(c"Lua"),
-        None,
-        Some(c"anonymous :source"),
-    ];
-    MESSAGES[index as usize].map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
-}
-
 pub(super) fn runtime_path_message(
     kind: i32,
     first: Option<&CStr>,
@@ -282,22 +263,12 @@ pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
     }
 }
 
-pub(super) fn source_time_message(name: Option<&CStr>, start: &mut u64) {
-    let s = name.map_or(&[][..], CStr::to_bytes);
-    let prefix = b"sourcing ";
-    // SAFETY: `IOBUFF` has `IOBUFF_SIZE` bytes and is only mutated on the main thread.
-    unsafe {
-        let io = core::slice::from_raw_parts_mut(IOBUFF, IOBUFF_SIZE);
-        let p_len = prefix.len().min(IOBUFF_SIZE - 1);
-        io[..p_len].copy_from_slice(&prefix[..p_len]);
-        let n_len = s.len().min(IOBUFF_SIZE - 1 - p_len);
-        io[p_len..p_len + n_len].copy_from_slice(&s[..n_len]);
-        io[p_len + n_len] = 0;
-        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
-            IOBUFF.cast_const(),
-            ptr::from_mut(start).cast(),
-        );
-    }
+pub(super) fn source_time_message(name: Option<&CStr>, start: u64) {
+    let name = name.map_or(&[][..], CStr::to_bytes);
+    let mut text = [b"sourcing ", name].concat();
+    text.truncate(IOBUFF_SIZE - 1);
+    let text = std::ffi::CString::new(text).expect("a name has no NUL");
+    crate::upcalls_features::reovim_upcall_feat_prof_time_msg(&text, Some(start));
 }
 
 #[unsafe(export_name = "did_set_runtimepackpath")]

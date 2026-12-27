@@ -99,14 +99,17 @@ fn init_startup_log(path: &[u8], process: &[u8]) -> bool {
     true
 }
 
-pub(crate) fn reovim_startup_push(relative: *mut u64, start: *mut u64) {
-    // SAFETY: Caller passes writable `relative`/`start` pointers on the editor thread.
-    unsafe {
-        let now = os_hrtime();
-        *relative = now.wrapping_sub(g_prev_time());
-        *start = now;
-        set_g_prev_time(now);
-    }
+/// `time_push()`: the time since the last message, and the time now.
+pub fn push() -> (u64, u64) {
+    let now = os_hrtime();
+    let relative = now.wrapping_sub(g_prev_time());
+    set_g_prev_time(now);
+    (relative, now)
+}
+
+/// `time_msg()`: writes `message` when there is a report. `start` is when its source began.
+pub fn show_message(message: &CStr, start: Option<u64>) {
+    write_startup_message(message.to_bytes(), start);
 }
 
 /// # Safety
@@ -180,8 +183,6 @@ pub extern "C" fn reovim_startup_finish() {
     });
     set_time_fd_active(false);
 }
-
-pub(crate) use reovim_startup_push as time_push;
 
 #[cfg(test)]
 mod tests {

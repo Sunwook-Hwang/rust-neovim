@@ -594,11 +594,8 @@ pub extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
     b().wrapping_add((a as u64).wrapping_mul(1_000_000))
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_msg")]
-pub extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(
-    mesg: *const u8,
-    start: *const core::ffi::c_void,
-) {
-    crate::profile_retired::time_msg(mesg, start.cast())
+pub fn reovim_upcall_feat_prof_time_msg(message: &core::ffi::CStr, start: Option<u64>) {
+    crate::profile::startup::show_message(message, start)
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_startup_message")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
@@ -620,16 +617,12 @@ pub extern "C-unwind" fn reovim_upcall_feat_prof_script_line_end() {
     crate::profile::script_line_end()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_child_enter")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_child_enter(time: *mut u64) {
-    crate::profile::prof_child_enter(time);
+pub extern "C-unwind" fn reovim_upcall_feat_prof_child_enter() -> u64 {
+    crate::profile::prof_child_enter()
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_child_exit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_child_exit(time: *mut u64) {
-    crate::profile::prof_child_exit(time);
-}
-#[unsafe(export_name = "reovim_upcall_feat_prof_init")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_init(item: *mut core::ffi::c_void) {
-    crate::profile::profile_init(item.cast());
+pub extern "C-unwind" fn reovim_upcall_feat_prof_child_exit(wait: u64) {
+    crate::profile::prof_child_exit(wait);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_start")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_start() -> u64 {
@@ -668,11 +661,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_start(a: *const u8) {
     crate::profile_retired::time_start(a);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_push")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_prof_time_push(
-    relative: *mut u64,
-    start: *mut u64,
-) {
-    crate::profile_retired::time_push(relative, start);
+pub extern "C-unwind" fn reovim_upcall_feat_prof_time_push(relative: &mut u64, start: &mut u64) {
+    (*relative, *start) = crate::profile::startup::push();
 }
 
 #[cfg(unix)]

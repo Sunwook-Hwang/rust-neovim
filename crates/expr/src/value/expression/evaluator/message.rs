@@ -191,24 +191,17 @@ pub(crate) fn last_set_msg(context: parser::ScriptContext) {
         return;
     }
     reovim_base::editor_globals::set_msg_ext_skip_verbose(true);
-    // SAFETY: Runtime message and script-name helpers are invoked on the main thread.
-    unsafe {
-        hosts::verbose_enter();
-        let mut free = false;
-        let text = hosts::get_scriptname(context, &mut free);
-        crate::message::msg_puts_bytes(b"\n\tLast set from ");
-        crate::message::msg_puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
-        if context.line > 0 {
-            crate::message::msg_puts_bytes(b" line ");
-            hosts::msg_outnum(context.line);
-        } else if hosts::script_is_lua(context.id) {
-            crate::message::msg_puts_bytes(b" (run Nvim with -V1 for more details)");
-        }
-        if free {
-            crate::allocation::xfree(text.cast());
-        }
-        hosts::verbose_leave();
+    let text = script_table::shown_name(context);
+    hosts::verbose_enter();
+    crate::message::msg_puts_bytes(b"\n\tLast set from ");
+    crate::message::msg_puts_bytes(text.to_bytes());
+    if context.line > 0 {
+        crate::message::msg_puts_bytes(b" line ");
+        hosts::msg_outnum(context.line);
+    } else if script_table::is_lua(context.id) {
+        crate::message::msg_puts_bytes(b" (run Nvim with -V1 for more details)");
     }
+    hosts::verbose_leave();
 }
 
 pub extern "C" fn reovim_message_last_set(

@@ -167,7 +167,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         }
         let mut time = 0;
         if reovim_base::editor_globals::do_profiling() == PROF_YES {
-            crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&raw mut time);
+            time = crate::upcalls_features::reovim_upcall_feat_prof_child_enter();
         }
         let code = if shell.is_empty() {
             message::emsg_cstr(reovim_base::errors::E_SHELLEMPTY);
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         };
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SHELL_ERROR, i64::from(code));
         if reovim_base::editor_globals::do_profiling() == PROF_YES {
-            crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&raw mut time);
+            crate::upcalls_features::reovim_upcall_feat_prof_child_exit(time);
         }
         code
     }

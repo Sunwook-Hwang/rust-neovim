@@ -329,11 +329,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_prof_end
 );
 check_upcall_same!(
-    reovim_upcall_feat_prof_init,
-    reovim_state::upcalls_features::reovim_upcall_feat_prof_init,
-    reovim_features::reovim_upcall_feat_prof_init
-);
-check_upcall_same!(
     reovim_upcall_feat_prof_reset,
     reovim_state::upcalls_features::reovim_upcall_feat_prof_reset,
     reovim_features::reovim_upcall_feat_prof_reset
@@ -729,34 +724,14 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_estack_sfile
 );
 check_upcall_same!(
-    reovim_upcall_rt_find_script_by_name,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_find_script_by_name,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_find_script_by_name
-);
-check_upcall_same!(
     reovim_upcall_rt_free_autoload_scriptnames,
     reovim_state::upcalls_runtime::reovim_upcall_rt_free_autoload_scriptnames,
     reovim_runtime::upcall_exports::reovim_upcall_rt_free_autoload_scriptnames
 );
 check_upcall_same!(
-    reovim_upcall_rt_free_scriptnames,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_free_scriptnames,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_free_scriptnames
-);
-check_upcall_same!(
     reovim_upcall_rt_get_lib_dir,
     reovim_state::upcalls_runtime::reovim_upcall_rt_get_lib_dir,
     reovim_runtime::upcall_exports::reovim_upcall_rt_get_lib_dir
-);
-check_upcall_same!(
-    reovim_upcall_rt_get_scriptname,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_get_scriptname,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_get_scriptname
-);
-check_upcall_same!(
-    reovim_upcall_rt_new_script_item,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_new_script_item,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_new_script_item
 );
 check_upcall_same!(
     reovim_upcall_rt_rtp_generation,
@@ -782,11 +757,6 @@ check_upcall_same!(
     reovim_upcall_rt_script_autoload,
     reovim_state::upcalls_runtime::reovim_upcall_rt_script_autoload,
     reovim_runtime::upcall_exports::reovim_upcall_rt_script_autoload
-);
-check_upcall_same!(
-    reovim_upcall_rt_script_is_lua,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_script_is_lua,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_script_is_lua
 );
 check_upcall_same!(
     reovim_upcall_rt_search_path_validate,

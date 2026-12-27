@@ -3223,7 +3223,7 @@ function!(get_scriptlocal_funcname,reovim_user_get_scriptlocal_funcname,(key:*mu
             return ptr::null_mut();
         }
         let id = reovim_base::editor_globals::CURRENT_SCRIPT.id();
-        if id <= 0 || id > *fn_host::script_count() {
+        if id <= 0 || id > crate::value::script_table::count() {
             argument_error(FuncArgError::SidOutsideScript, None);
             return ptr::null_mut();
         }
@@ -3542,7 +3542,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
         if start_profile{crate::profile::reovim_profile_function_init(fp);}
         let profile_call=profiling && (fp.profile.borrow().profiling!=0 || (*fc).caller.as_ref().and_then(|caller| caller.function.as_ref()).is_some_and(|caller| caller.profile.borrow().profiling!=0));
         let mut call_start=0;if profile_call{let mut profile=fp.profile.borrow_mut();profile.time_count+=1;call_start=retired::profile_start();profile.time_children=0;}
-        let mut wait_start: u64 = 0;if profiling{retired::script_prof_save(&mut wait_start);}
+        let mut wait_start: u64 = 0;if profiling{wait_start = retired::script_prof_save();}
         let _script = reovim_base::own_work::Script::runs();
         let context = reovim_base::editor_globals::CURRENT_SCRIPT.enter(fp.script);
         let saved_error = reovim_base::editor_globals::take_did_emsg();
@@ -3570,7 +3570,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:&FunctionRef,count:i32,a
         }
         execution_stack::pop();
         drop(context);
-        if profiling{retired::script_prof_restore(&wait_start);}
+        if profiling{retired::script_prof_restore(wait_start);}
         if sandbox{reovim_base::editor_globals::adjust_sandbox(-1);}
         if host_verbose()>=12 && execution_stack::has_name(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::msg_puts_bytes(b"\n");retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);

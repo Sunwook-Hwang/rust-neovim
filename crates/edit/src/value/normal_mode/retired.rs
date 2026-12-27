@@ -220,7 +220,6 @@ pub(super) use crate::input::register::retired::entry_valid_yank_reg as valid_ya
 use crate::keycodes::retired::entry_simplify_key as simplify_key;
 pub(super) use crate::paths::file_search::grab_file_name;
 use crate::profile_retired::time_finish;
-use crate::profile_retired::time_msg;
 use crate::search::patterns::retired::entry_do_search as do_search;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
 pub(super) use crate::search::patterns::retired::entry_reset_search_dir as reset_search_dir;

@@ -641,39 +641,6 @@ pub struct ExCleanup {
     pub exception: *mut c_void,
 }
 
-/// What the editor knows of a script: an entry of [`script_items`].
-#[repr(C)]
-pub struct ScriptItem {
-    /// The `s:` variables. They live as long as the editor.
-    pub variables: *mut crate::value::Dict,
-    pub name: *mut u8,
-    pub lua: bool,
-    pub profiling: bool,
-    pub force: bool,
-    pub child: u64,
-    pub nesting: i32,
-    pub count: i32,
-    pub total: u64,
-    pub own: u64,
-    pub start: u64,
-    pub children: u64,
-    pub lines: crate::garray::GArray,
-    pub line_start: u64,
-    pub line_children: u64,
-    pub line_wait: u64,
-    pub line_index: i32,
-    pub line_executed: i32,
-}
-
-#[allow(non_upper_case_globals)]
-pub static script_items: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: core::mem::size_of::<*mut core::ffi::c_void>() as i32,
-    growsize: 20,
-    data: core::ptr::null_mut(),
-});
-
 /// The version of Vim that is written to swap files, the first of [`Versions`].
 pub(crate) const VIM_VERSION: &CStr = c"8.1";
 

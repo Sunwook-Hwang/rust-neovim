@@ -48,8 +48,6 @@ pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_s
 pub(crate) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
 pub(crate) use crate::os_shell::process::entry_os_system as os_system;
-pub(crate) use crate::runtime::retired::c_get_scriptname as get_scriptname;
-pub(crate) use crate::runtime::retired::c_script_is_lua as script_is_lua;
 pub(crate) use crate::storage::buffer_retired::buflist_findnr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_get_pressedreturn as get_pressedreturn;
@@ -57,8 +55,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_pressedreturn as se
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_global_dict;
-pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_count;
-pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_dict;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_vim_dict;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 

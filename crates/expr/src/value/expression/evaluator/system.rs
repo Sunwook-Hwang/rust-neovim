@@ -253,11 +253,11 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
         }
         let mut wait = 0u64;
         if profiling {
-            crate::profile_retired::prof_child_enter(&mut wait);
+            wait = crate::profile_retired::prof_child_enter();
         }
         let status = hosts::os_system(argv, input, len as usize, &mut result, &mut read);
         if profiling {
-            crate::profile_retired::prof_child_exit(&mut wait);
+            crate::profile_retired::prof_child_exit(wait);
         }
         crate::allocation::xfree(input.cast());
         hosts::reovim_system_shell_error(i64::from(status));

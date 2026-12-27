@@ -5101,23 +5101,19 @@ pub(crate) fn reovim_get_user_input(
 
 // Script-name lookup remains migrated support rather than a new logic body.
 fn reovim_get_scriptnames_arg(_xp: &Expand, index: i32) -> *mut u8 {
-    let Ok(position) = usize::try_from(index) else {
+    let Some(script) = crate::value::script_table::find(index.saturating_add(1)) else {
         return ptr::null_mut();
     };
-    // SAFETY: the table holds `len` live scripts, and the name buffer has `PATH_CAPACITY` bytes.
-    unsafe {
-        let scripts = &*crate::options::host::completion_scripts();
-        if index >= scripts.len {
-            return ptr::null_mut();
+    let shown = crate::options::host::name_buffer();
+    // SAFETY: the name buffer has `PATH_CAPACITY` bytes, and nothing else uses it here.
+    let buffer = unsafe { core::slice::from_raw_parts_mut(shown, crate::options::PATH_CAPACITY) };
+    match &script.name {
+        Some(name) => {
+            crate::environment::home::home_replace_into(name.to_bytes(), buffer, true);
         }
-        let script = *scripts.data.cast::<*mut c_void>().add(position);
-        crate::options::host::completion_home_display(
-            load(script, crate::options::COMPLETION_SCRIPT_NAME_OFFSET),
-            crate::options::host::name_buffer(),
-            crate::options::PATH_CAPACITY,
-        );
-        crate::options::host::name_buffer()
+        None => buffer[0] = 0,
     }
+    shown
 }
 
 pub use crate::value::abi_types::CommandContextRule;

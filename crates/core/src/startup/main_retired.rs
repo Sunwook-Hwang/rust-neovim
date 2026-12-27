@@ -278,10 +278,7 @@ pub(super) fn startup_time_msg(message: &CStr) {
             .cast::<*mut c_void>())
         .is_null()
         {
-            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
-                message.as_ptr().cast(),
-                ptr::null(),
-            );
+            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message, None);
         }
     }
 }

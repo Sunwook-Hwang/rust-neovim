@@ -1,20 +1,7 @@
-//! File and string source cookies, line continuations and nested Ex line getters.
-use super::{engine::Cookie, retired};
-use crate::{
-    allocation::xmemdupz,
-    garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init},
-    value::abi_types::Exarg,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_base::line_source::{LineSource, SourceKind};
-/// The reader of the script that `e` is a command of.
-pub(super) fn source_cookie(e: &Exarg) -> Option<*mut c_void> {
-    let cookie = e.source.get()?.cookie();
-    (cookie.kind() == SourceKind::Script).then(|| cookie.as_ptr())
-}
+//! The lines of a text, and which of them continue the one before.
+use core::ffi::CStr;
+use std::ffi::CString;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineContinuation<'a> {
     Comment,
@@ -37,10 +24,6 @@ pub(super) fn classify_continued_line(line: &[u8]) -> LineContinuation<'_> {
     }
 }
 
-fn next_growsize(current_len: i32, initial: i32) -> Option<i32> {
-    (current_len > initial).then(|| current_len.min(8000))
-}
-
 fn split_source_lines(mut rest: &[u8]) -> impl Iterator<Item = &[u8]> {
     core::iter::from_fn(move || {
         if rest.is_empty() {
@@ -53,50 +36,11 @@ fn split_source_lines(mut rest: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-pub(super) fn reovim_concat_continued_line(arr: &mut GArray, initial: i32, raw: &[u8]) -> bool {
-    match classify_continued_line(raw) {
-        LineContinuation::Comment => true,
-        LineContinuation::NotContinued => false,
-        LineContinuation::Continued(rest) => {
-            // SAFETY: `arr` is a valid byte `GArray` and `rest` is a live byte slice.
-            unsafe {
-                if let Some(growsize) = next_growsize(arr.len, initial) {
-                    arr.set_growsize(growsize);
-                }
-                ga_concat_len(arr, rest.as_ptr(), rest.len());
-            }
-            true
-        }
-    }
-}
-pub(super) fn reovim_do_source_str_init(cookie: &mut super::engine::Cookie, text: &CStr) {
-    // SAFETY: `cookie.lines` is initialized as a `*mut u8` `GArray` and filled with `xmemdupz` copies.
-    unsafe {
-        let arr = &mut cookie.lines;
-        ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        for segment in split_source_lines(text.to_bytes()) {
-            let line = xmemdupz(segment.as_ptr().cast(), segment.len());
-            ga_append_via_ptr(arr, size_of::<*mut u8>())
-                .cast::<*mut u8>()
-                .write(line);
-        }
-    }
-    cookie.buffer_line = 0;
-    cookie.from_memory = true;
-}
-
-pub(super) fn buffer_lines(cookie: &mut super::engine::Cookie) -> &mut GArray {
-    &mut cookie.lines
-}
-
-pub(super) fn start_buffer(cookie: &mut super::engine::Cookie, first: i32) {
-    cookie.buffer_line = 0;
-    cookie.from_memory = true;
-    cookie.state.line.set(first);
-}
-
-pub(super) fn set_finished(cookie: &super::engine::Cookie, value: bool) {
-    cookie.state.finished.set(value);
+/// The lines of a script that is a string.
+pub(super) fn text_lines(text: &CStr) -> Vec<CString> {
+    split_source_lines(text.to_bytes())
+        .map(|line| CString::new(line).expect("a part of a C string"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -126,14 +70,6 @@ mod tests {
             LineContinuation::NotContinued
         );
         assert_eq!(classify_continued_line(b""), LineContinuation::NotContinued);
-    }
-
-    #[test]
-    fn next_growsize_caps_at_8000_only_when_above_initial() {
-        assert_eq!(next_growsize(10, 10), None);
-        assert_eq!(next_growsize(5, 10), None);
-        assert_eq!(next_growsize(11, 10), Some(11));
-        assert_eq!(next_growsize(12000, 10), Some(8000));
     }
 
     #[test]

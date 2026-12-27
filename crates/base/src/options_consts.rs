@@ -565,7 +565,6 @@ pub const COMPLETION_MAX_CHARACTER_BYTES: usize = 21;
 /// `HLF_WM`
 pub const COMPLETION_SELECTED_HIGHLIGHT: i32 = 27;
 /// `offsetof(scriptitem_T,sn_name)`
-pub const COMPLETION_SCRIPT_NAME_OFFSET: usize = 8;
 /// `kOptWopFlagTagfile`
 pub const COMPLETION_TAGFILE_FLAG: u32 = 2;
 /// `ABBR_OFF`
