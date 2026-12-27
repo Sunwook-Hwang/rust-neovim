@@ -17,10 +17,9 @@ use crate::{
     },
     event::{
         loop_state::main_events,
-        multiqueue::Queue,
-        runtime::TIME_EVENTS,
-        watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
+        multiqueue::{Queue, put_or_run},
     },
+    runtime_rs::uv::timer::{TimerId, timer_close, timer_new, timer_start, timer_stop},
     screen::redraw_buf_line_later,
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
     value::{mbyte::direct::mb_check_adjust_col, window::host},
@@ -31,21 +30,17 @@ use reovim_base::{
     buffer_store::BufferNumber,
     typed_refs::{LiveBuffer, LiveFMarkMut, LiveWinInfoMut, buf, fmark, win, wininfo},
 };
-use std::cell::{Cell, RefCell, UnsafeCell};
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 thread_local! {
-    /// The libuv timer of the refresh, in the C layout of `TimeWatcher`.
-    static REFRESH_TIMER: UnsafeCell<[u64; 32]> = const { UnsafeCell::new([0; 32]) };
+    /// The timer of the refresh, from `reovim_terminal_init` to `reovim_terminal_teardown`.
+    static REFRESH_TIMER: Cell<Option<TimerId>> = const { Cell::new(None) };
     /// The child of the main queue that holds the events of the timer.
     static TIMER_EVENTS: Cell<Option<Queue>> = const { Cell::new(None) };
-}
-
-fn timer() -> *mut c_void {
-    REFRESH_TIMER.with(|timer| timer.get().cast())
 }
 
 /// Changes the `shape_table` entry of terminal mode.
@@ -162,32 +157,24 @@ fn bump_fmark_line(mut mark: LiveFMarkMut<'_>, n: i32, added: i32) {
 }
 
 pub(crate) fn reovim_terminal_init() {
-    let timer = timer();
-    let events = main_events().map(Queue::child);
-    TIMER_EVENTS.set(events);
-    // SAFETY: called once at startup; the timer block is as large as a `TimeWatcher`.
-    unsafe {
-        time_watcher_init(MAIN_LOOP.cast(), timer, ptr::null_mut());
-        timer
-            .byte_add(TIME_EVENTS)
-            .cast::<Option<Queue>>()
-            .write(events);
-    }
+    TIMER_EVENTS.set(main_events().map(Queue::child));
+    REFRESH_TIMER.set(timer_new().ok());
 }
 pub(crate) fn reovim_terminal_teardown() {
-    // SAFETY: called once at exit, after `reovim_terminal_init`.
-    unsafe {
-        time_watcher_stop(timer());
-        if let Some(events) = TIMER_EVENTS.take() {
-            events.free();
-        }
-        time_watcher_close(timer(), None);
+    if let Some(events) = TIMER_EVENTS.take() {
+        events.free();
+    }
+    if let Some(timer) = REFRESH_TIMER.take() {
+        timer_close(timer);
     }
     record::clear_dirty();
 }
 fn start_timer(delay: u64) {
-    // SAFETY: the timer was initialized at startup.
-    unsafe { time_watcher_start(timer(), reovim_terminal_refresh_timer_cb, delay, 0) };
+    if let Some(timer) = REFRESH_TIMER.get() {
+        let _ = timer_start(timer, delay, 0, || {
+            put_or_run(TIMER_EVENTS.get(), refresh_due)
+        });
+    }
 }
 pub(super) fn reovim_terminal_invalidate_terminal(term: &TermData, start: i32, end: i32) {
     let is_damage = start >= 0 && end > start;
@@ -214,8 +201,9 @@ pub(super) fn reovim_terminal_invalidate_terminal(term: &TermData, start: i32, e
     match action {
         Some(TimerAction::Start(delay)) => start_timer(delay),
         Some(TimerAction::PromoteImmediate) => {
-            // SAFETY: as in `start_timer`.
-            unsafe { time_watcher_stop(timer()) };
+            if let Some(timer) = REFRESH_TIMER.get() {
+                let _ = timer_stop(timer);
+            }
             start_timer(0);
         }
         None => {}
@@ -234,7 +222,7 @@ pub(super) fn refresh_silently(term: &TermData) {
     reovim_terminal_refresh_terminal(term);
     unblock_autocmds();
 }
-unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: *mut c_void, _data: *mut c_void) {
+fn refresh_due() {
     REFRESH_PENDING.store(false, Ordering::Relaxed);
     WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
     let mut flushed_damage = false;

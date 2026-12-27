@@ -54,9 +54,6 @@ pub mod native {
     pub(crate) use crate::event::rpc_channel::retired::get_client_info;
     pub(crate) use crate::event::rpc_channel::retired::rpc_send_call;
     pub(crate) use crate::event::rpc_channel::retired::rpc_send_event;
-    pub(crate) use crate::event::watchers::time_watcher_init;
-    pub(crate) use crate::event::watchers::time_watcher_start;
-    pub(crate) use crate::event::watchers::time_watcher_stop;
     pub(crate) use crate::ffi::libc_ext::atoi;
     pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
     #[cfg(windows)]
@@ -218,21 +215,6 @@ pub mod native {
             )
         }
     }
-    pub(crate) use crate::spell::incoming::{
-        reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
-    };
-    pub use crate::storage::buffer_retired::setfname;
-    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos as setmark_pos;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
-    #[inline]
-    pub(crate) unsafe fn time_watcher_close(
-        watcher: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    ) {
-        // SAFETY: `watcher` is a live timer handle and `cb` is its close callback.
-        unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
-    }
     pub(crate) use crate::message::{
         reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
         reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
@@ -241,8 +223,15 @@ pub mod native {
     pub(crate) use crate::os_pty::pty_proc_resize;
     #[cfg(windows)]
     pub(crate) use crate::os_win_pty::pty_proc_resize;
+    pub(crate) use crate::spell::incoming::{
+        reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
+    };
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
+    pub use crate::storage::buffer_retired::setfname;
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos as setmark_pos;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
     pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
         // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.

@@ -302,16 +302,6 @@ pub(crate) fn reovim_gc_aborted() {
 }
 
 // --- reovim_timer_host ------------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_timer_initialize(watcher: *mut c_void, data: *mut c_void) {
-    // SAFETY: Caller supplies writable `TimeWatcher` and timer `data` on the main loop.
-    unsafe {
-        crate::event::watchers::entry_time_watcher_init(
-            globals::main_loop.get().cast(),
-            watcher,
-            data,
-        )
-    }
-}
 pub static reovim_timer_host: u8 = 0;
 
 // --- reovim_prompt_host -----------------------------------------------------------------

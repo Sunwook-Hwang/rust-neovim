@@ -1,28 +1,33 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
 #![allow(dead_code)]
 use crate::event::{
-    lifecycle::leave::reovim_preserve_exit,
-    watchers::{
-        reovim_event_signal_signal_watcher_close as close,
-        reovim_event_signal_signal_watcher_init as init,
-        reovim_event_signal_signal_watcher_start as start,
-        reovim_event_signal_signal_watcher_stop as stop,
-    },
+    lifecycle::leave::reovim_preserve_exit, loop_state::fast_events, multiqueue::put_or_run,
 };
+use crate::runtime_rs::uv::signal::{self as uv, SignalId};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
 use core::{
-    cell::UnsafeCell,
-    ffi::{CStr, c_void},
+    cell::Cell,
+    ffi::CStr,
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[repr(C, align(8))]
-struct WatcherSlot([u8; 256]);
+/// A signal that the loop listens to.
+struct Watcher {
+    uv: Cell<Option<SignalId>>,
+    /// Whether it is started. A signal that came before the stop has no number any more when its turn comes.
+    started: Cell<bool>,
+}
 
 thread_local! {
-    static WATCHERS: [UnsafeCell<WatcherSlot>; 9] =
-        const { [const { UnsafeCell::new(WatcherSlot([0; 256])) }; 9] };
+    static WATCHERS: [Watcher; 9] = const {
+        [const {
+            Watcher {
+                uv: Cell::new(None),
+                started: Cell::new(false),
+            }
+        }; 9]
+    };
 }
 
 const PIPE: usize = 0;
@@ -91,8 +96,18 @@ use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
 #[cfg(windows)]
 use crate::os_win_console_retired::os_clear_hwnd;
 
-fn watcher_ptr(index: usize) -> *mut c_void {
-    WATCHERS.with(|slots| slots[index].get().cast())
+fn for_each_watcher(mut visit: impl FnMut(usize, i32, &Watcher)) {
+    WATCHERS.with(|watchers| {
+        for (kind, (watcher, &number)) in watchers.iter().zip(&SIGNAL_NUMBERS).enumerate() {
+            visit(kind, number, watcher);
+        }
+    });
+}
+
+/// The turn of a signal that came.
+fn received(kind: usize, signum: i32) {
+    let started = WATCHERS.with(|watchers| watchers[kind].started.get());
+    on_signal(if started { signum } else { 0 });
 }
 
 #[cfg(any(
@@ -121,67 +136,56 @@ fn unblock_signals() -> i32 {
 }
 
 pub extern "C" fn reovim_signal_init() {
-    // SAFETY: Runs on the editor thread to register signal watchers on `main_loop`.
-    unsafe {
-        if unblock_signals() != 0 {
-            crate::logging::log_line(
-                4,
-                c"signal_init",
-                line!(),
-                true,
-                format_args!("Could not unblock signals, nvim might behave strangely."),
-            );
-        }
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 || i <= TSTP {
-                init(
-                    crate::startup::globals_retired::main_loop.get().cast(),
-                    watcher_ptr(i),
-                    ptr::null_mut(),
-                );
-            }
-        }
-        signal_start();
+    if unblock_signals() != 0 {
+        crate::logging::log_line(
+            4,
+            c"signal_init",
+            line!(),
+            true,
+            format_args!("Could not unblock signals, nvim might behave strangely."),
+        );
     }
+    for_each_watcher(|_, number, watcher| {
+        if number >= 0 {
+            watcher.uv.set(uv::signal_new().ok());
+        }
+    });
+    signal_start();
 }
 
 pub use reovim_signal_init as signal_init;
 
 pub extern "C" fn reovim_signal_teardown() {
     signal_stop();
-    // SAFETY: Runs on the editor thread to close signal watchers on `main_loop`.
-    unsafe {
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 || i <= TSTP {
-                close(watcher_ptr(i), None);
-            }
+    for_each_watcher(|_, _, watcher| {
+        watcher.started.set(false);
+        if let Some(signal) = watcher.uv.take() {
+            uv::signal_close(signal);
         }
-    }
+    });
 }
 
 pub use reovim_signal_teardown as signal_teardown;
 
 pub extern "C" fn signal_start() {
-    // SAFETY: Runs on the editor thread to start initialized signal watchers.
-    unsafe {
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 {
-                start(watcher_ptr(i), on_signal, num);
-            }
+    for_each_watcher(|kind, number, watcher| {
+        if let Some(signal) = watcher.uv.get() {
+            let started = uv::signal_start(signal, number, move |signum| {
+                put_or_run(fast_events(), move || received(kind, signum));
+            });
+            watcher.started.set(started.is_ok());
         }
-    }
+    });
 }
 
 pub extern "C" fn signal_stop() {
-    // SAFETY: Runs on the editor thread to stop initialized signal watchers.
-    unsafe {
-        for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            // The suspend watcher stays active until it is closed by teardown.
-            if kind != TSTP && num >= 0 {
-                stop(watcher_ptr(kind));
-            }
+    for_each_watcher(|kind, _, watcher| {
+        // The suspend watcher stays active until it is closed by teardown.
+        if let Some(signal) = watcher.uv.get().filter(|_| kind != TSTP) {
+            let _ = uv::signal_stop(signal);
+            watcher.started.set(false);
         }
-    }
+    });
 }
 
 pub fn reovim_signal_reject_deadly() {
@@ -234,7 +238,7 @@ fn deadly_signal(signum: i32) -> ! {
     }
 }
 
-unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c_void) {
+fn on_signal(signum: i32) {
     debug_assert!(signum >= 0);
     match kind(signum) {
         Some(PWR) => {
@@ -304,9 +308,8 @@ mod tests {
         super::reovim_signal_accept_deadly();
         assert!(!super::REJECT_DEADLY.load(super::Ordering::Relaxed));
 
-        let p0 = super::watcher_ptr(0);
-        let p8 = super::watcher_ptr(8);
-        assert!(!p0.is_null());
-        assert_ne!(p0, p8);
+        super::for_each_watcher(|_, _, watcher| {
+            assert!(watcher.uv.get().is_none() && !watcher.started.get());
+        });
     }
 }

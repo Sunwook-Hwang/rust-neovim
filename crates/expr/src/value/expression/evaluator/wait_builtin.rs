@@ -2,14 +2,7 @@
 #[allow(unused_imports)]
 use self::wait_builtin_funcs_retired::*;
 use super::*;
-const LOOP_POINTER: *mut c_void = main_loop.get().cast();
-pub(super) const CLOSING: *const bool = main_loop
-    .get()
-    .cast_const()
-    .wrapping_byte_add(LOOP_CLOSING)
-    .cast();
-const WATCHER_SIZE: usize = 192;
-const WATCHER_EVENTS: usize = reovim_state::event::runtime::TIME_EVENTS;
+use crate::runtime_rs::uv::timer as uv;
 
 /// Pure Safe Rust interval resolver for `wait({time}, {expr}[, {interval}])`.
 #[inline]
@@ -51,17 +44,12 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
     let before_errors = reovim_base::editor_globals::called_emsg();
     let mut remaining = i64::from(timeout);
 
-    // SAFETY: `main_loop` and `watcher` are valid on the editor main thread; `argv`/`value` are initialized `Value`s.
-    let status = unsafe {
-        let watcher = crate::allocation::xmalloc(WATCHER_SIZE);
-        funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
-        *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
-        funcs_retired::native::time_watcher_start(
-            watcher,
-            wait_builtin_funcs_retired::reovim_wait_timer_due,
-            interval as u64,
-            interval as u64,
-        );
+    // A tick has nothing to do but to end a poll, so that the condition is looked at again.
+    let ticks = uv::timer_new();
+    if let Ok(timer) = ticks {
+        let _ = uv::timer_start(timer, interval as u64, interval as u64, || {});
+    }
+    let status = {
         let mut error = false;
         funcs_retired::native::ui_flush();
         let mut before = if remaining > 0 {
@@ -106,11 +94,9 @@ pub fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
             None
         };
         // Original expression result cleanup belongs to its evaluator; no new clear is added here.
-        funcs_retired::native::time_watcher_stop(watcher);
-        funcs_retired::native::time_watcher_close(
-            watcher,
-            wait_builtin_funcs_retired::reovim_wait_timer_closed,
-        );
+        if let Ok(timer) = ticks {
+            uv::timer_close(timer);
+        }
         status
     };
     if let Some(code) = status {

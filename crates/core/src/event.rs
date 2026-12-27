@@ -15,7 +15,6 @@ pub mod socket;
 pub mod socket_host;
 pub mod stream;
 pub mod stream_host;
-pub mod watchers;
 pub mod wstream;
 
 pub mod server;

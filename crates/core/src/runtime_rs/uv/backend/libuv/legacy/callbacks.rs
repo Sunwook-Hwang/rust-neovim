@@ -35,10 +35,6 @@ pub extern "C" fn loop_wakeup(_handle: *mut c_void) {
     run_trampoline(crate::event::loop_state::handle_loop_wakeup);
 }
 trampoline!(loop_close_walk(handle: *mut c_void, data: *mut c_void) => crate::event::loop_state::handle_loop_close_walk);
-trampoline!(time_watcher_tick(handle: *mut c_void) => crate::event::watchers::handle_time_watcher_tick);
-trampoline!(time_watcher_closed(handle: *mut c_void) => crate::event::watchers::handle_time_watcher_closed);
-trampoline!(signal_watcher_notification(handle: *mut c_void, number: i32) => crate::event::watchers::handle_signal_watcher_notification);
-trampoline!(signal_watcher_closed(handle: *mut c_void) => crate::event::watchers::handle_signal_watcher_closed);
 trampoline!(process_closed(handle: *mut c_void) => crate::event::libuv_proc::handle_process_closed);
 trampoline!(process_exited(handle: *mut c_void, status: i64, signal: i32) => crate::event::libuv_proc::handle_process_exited);
 pub extern "C" fn process_exit_delay(_handle: *mut c_void) {

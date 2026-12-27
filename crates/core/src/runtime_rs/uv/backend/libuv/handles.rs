@@ -99,6 +99,8 @@ struct Entry {
     kind: HandleKind,
     state: HandleState,
     event: CallbackSlot<EventCallback>,
+    /// Runs once when libuv has let go of the handle.
+    closed: Option<Box<dyn FnOnce()>>,
 }
 
 struct MainRegistry {
@@ -203,6 +205,7 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     kind,
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
+                    closed: None,
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))
@@ -249,6 +252,15 @@ pub(in crate::runtime_rs::uv) fn close_handle(id: HandleId, kind: HandleKind) {
     let _ = with_active(id, kind, begin_close);
 }
 
+/// Closes the handle and runs `closed` from the loop when that is done. A handle that is closing already
+/// keeps what it has.
+fn close_handle_then(id: HandleId, kind: HandleKind, closed: Box<dyn FnOnce()>) {
+    let _ = with_active(id, kind, |entry| {
+        entry.closed = Some(closed);
+        begin_close(entry);
+    });
+}
+
 fn begin_close(entry: &mut Entry) {
     if entry.state == HandleState::Active {
         entry.state = HandleState::Closing;
@@ -264,7 +276,9 @@ unsafe extern "C" fn handle_closed(raw: *mut c_void) {
             return;
         };
         let entry = MAIN.with_borrow_mut(|state| state.handles.remove(id));
-        drop(entry);
+        if let Some(closed) = entry.and_then(|mut entry| entry.closed.take()) {
+            closed();
+        }
     });
 }
 

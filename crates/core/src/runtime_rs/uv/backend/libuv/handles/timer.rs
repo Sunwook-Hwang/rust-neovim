@@ -1,6 +1,6 @@
 use super::{
-    EventCallback, HandleKind, close_handle, dispatch, fast_callback_boundary, ffi, handle_id,
-    handle_ptr, register_handle, status, update_callback,
+    EventCallback, HandleKind, close_handle, close_handle_then, dispatch, fast_callback_boundary,
+    ffi, handle_id, handle_ptr, register_handle, status, update_callback,
 };
 use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
 use core::ffi::c_void;
@@ -54,8 +54,20 @@ pub fn timer_start(
     )
 }
 
+pub fn timer_stop(id: TimerId) -> UvResult<()> {
+    let timer = handle_ptr(id.0, KIND)?;
+    // SAFETY: the registry keeps the timer live.
+    status(unsafe { ffi::uv_timer_stop(timer) })?;
+    update_callback(id.0, KIND, |entry| &mut entry.event, None)
+}
+
 pub fn timer_close(id: TimerId) {
     close_handle(id.0, KIND);
+}
+
+/// Closes the timer and runs `closed` from the loop when libuv has let go of it.
+pub fn timer_close_then(id: TimerId, closed: impl FnOnce() + 'static) {
+    close_handle_then(id.0, KIND, Box::new(closed));
 }
 
 pub fn timer_once(timeout_ms: u64, callback: impl FnOnce() + 'static) -> UvResult<TimerId> {
