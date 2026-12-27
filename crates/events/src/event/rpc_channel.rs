@@ -393,12 +393,11 @@ pub(crate) fn start(ch: Channel) {
                 info: Cell::default(),
                 client: Cell::new(ch_ref.rpc.client.get()),
             };
-            let out = if ch_ref.kind != StreamKind::Internal as i32 {
+            if ch_ref.kind != StreamKind::Internal as i32 {
                 ch_ref.outstream()
             } else {
                 None
-            };
-            out
+            }
         });
         if let Some(out) = out {
             out.start(Some(Rc::new(move |bytes: &[u8], eof| {

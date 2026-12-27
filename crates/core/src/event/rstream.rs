@@ -80,12 +80,10 @@ pub(super) struct Listener(pub(super) Rc<Stream>);
 impl StreamEvents for Listener {
     fn space(&self) -> Option<Box<ReadBuffer>> {
         let reads = &self.0.reads;
-        reads.buffer.take().or_else(|| {
-            reads
-                .in_callback
-                .get()
-                .then(|| Box::<ReadBuffer>::default())
-        })
+        reads
+            .buffer
+            .take()
+            .or_else(|| reads.in_callback.get().then(Box::<ReadBuffer>::default))
     }
 
     fn read(&self, buffer: Option<Box<ReadBuffer>>, count: isize) {
