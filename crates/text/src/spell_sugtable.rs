@@ -198,7 +198,7 @@ fn fill(
             // add the NUL byte
             line.push(0);
             let appended = reovim_base::typed_refs::LiveBufferMut::find(spellbuf)
-                .is_some_and(|mut buf| reovim_spell_sugtable_append(&mut buf, wordnr, &line));
+                .is_some_and(|mut buf| reovim_spell_sugtable_append(&mut buf, wordnr, line));
             if !appended {
                 return -1;
             }

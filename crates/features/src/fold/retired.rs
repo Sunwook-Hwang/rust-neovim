@@ -295,6 +295,16 @@ safe_entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_d
 safe_entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
     text::builtin_result(args,result));
 
+/// A copy of line `line`: the text of a fold can be saved, and its buffer read, before it is used.
+pub(super) fn line_copy(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    line: i32,
+) -> std::ffi::CString {
+    crate::storage::memline::with_buf_line(buffer, line, |line| {
+        std::ffi::CString::new(crate::storage::memline::line_text(line)).unwrap_or_default()
+    })
+}
+
 #[cfg(test)]
 mod runtime_state_tests {
     use super::*;
@@ -324,14 +334,4 @@ mod runtime_state_tests {
         assert!(!text_state().entered);
         assert!(FoldTextEnteredGuard::try_enter().is_some());
     }
-}
-
-/// A copy of line `line`: the text of a fold can be saved, and its buffer read, before it is used.
-pub(super) fn line_copy(
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    line: i32,
-) -> std::ffi::CString {
-    crate::storage::memline::with_buf_line(buffer, line, |line| {
-        std::ffi::CString::new(crate::storage::memline::line_text(line)).unwrap_or_default()
-    })
 }

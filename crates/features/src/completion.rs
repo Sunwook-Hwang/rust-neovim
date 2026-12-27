@@ -5836,7 +5836,9 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
         }
     }
     let lines = curbuf_live().expect("curbuf is non-null").line_count();
-    crate::options::host::cmdwin_replace_line(lines,&command_line::current().terminated_text().to_owned());
+    // A copy: whoever listens to the buffer can change the command line.
+    let text = command_line::current().terminated_text().to_owned();
+    crate::options::host::cmdwin_replace_line(lines, &text);
     {
         let mut curwin = curwin_live_mut().expect("curwin is non-null");
         let mut cursor = curwin.read(win::CURSOR);
