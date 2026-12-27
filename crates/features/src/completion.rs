@@ -2216,7 +2216,7 @@ fn user_list_names(list: &crate::value::List) -> FoundNames {
     let mut found = FoundNames::default();
     for text in ListRef::from_ref(list)
         .iter()
-        .filter_map(|item| item.as_str_bytes())
+        .filter_map(|item| item.as_nonnull_str_bytes())
     {
         found.push(text);
     }
