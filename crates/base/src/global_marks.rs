@@ -182,7 +182,7 @@ mod tests {
         let two = get(name(b'B'));
         assert_eq!((two.mark.number, two.name.is_none()), (7, true));
         positions_in(7, |position| position.line += 5);
-        let lines = [b'A', b'B'].map(|byte| mark(name(byte)).position.line);
+        let lines = (*b"AB").map(|byte| mark(name(byte)).position.line);
         assert_eq!(lines, [3, 8]);
     }
 

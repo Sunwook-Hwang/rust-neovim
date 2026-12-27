@@ -169,7 +169,7 @@ pub fn reovim_insert_enter(s: &mut InsertState) {
     if super::with_edit_state(|st| st.did_restart_edit) == 0 {
         let column = if s.index == 0 { 0 } else { s.index + 1 };
         // SAFETY: the current buffer is in the buffer list.
-        unsafe { warning(super::buffer().cast(), column) };
+        warning(super::buffer().cast(), column);
     }
     crate::input::edit::controller::cursor_shape();
     crate::input::digraph::reovim_do_digraph(-1);
