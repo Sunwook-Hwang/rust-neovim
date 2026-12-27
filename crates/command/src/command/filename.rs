@@ -202,27 +202,6 @@ pub fn reovim_expand_argopt(
         ),
     )
 }
-fn utf8_char_len(bytes: &[u8]) -> usize {
-    let Some(&first) = bytes.first() else {
-        return 0;
-    };
-    let expected = match first {
-        0x00..=0x7F => 1,
-        0xC2..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        0xF0..=0xF4 => 4,
-        _ => 1,
-    };
-    if expected > 1
-        && bytes.len() >= expected
-        && bytes[1..expected].iter().all(|&b| (b & 0xC0) == 0x80)
-    {
-        expected
-    } else {
-        1
-    }
-}
-
 pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
     let cap = io_buf.len();
     if cap == 0 {
@@ -230,10 +209,7 @@ pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
     }
     let mut len = io_buf.iter().position(|&b| b == 0).unwrap_or(cap - 1);
     if cap > 100 && len > cap - 100 {
-        let mut trunc = cap - 100;
-        while trunc > 0 && (io_buf[trunc] & 0xC0) == 0x80 {
-            trunc -= 1;
-        }
+        let trunc = cap - 100 - crate::value::mbyte::utf_head_off_slice(io_buf, cap - 100);
         if trunc + 4 <= cap {
             io_buf[trunc..trunc + 3].copy_from_slice(b"...");
             io_buf[trunc + 3] = 0;
@@ -246,6 +222,7 @@ pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
             len += 1;
         }
     }
+    let arabic = reovim_base::live_state::arabic_shaping();
     let mut src = 0usize;
     while src < cmd.len() && len + 5 < cap {
         if cmd[src] == 0xc2 && src + 1 < cmd.len() && cmd[src + 1] == 0xa0 {
@@ -253,7 +230,8 @@ pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
             len += 4;
             src += 2;
         } else {
-            let char_len = utf8_char_len(&cmd[src..]);
+            // With its composing characters.
+            let char_len = reovim_base::diff_text::cluster_slice(&cmd[src..], arabic);
             if len + char_len + 1 >= cap {
                 break;
             }
