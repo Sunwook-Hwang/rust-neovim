@@ -52,6 +52,7 @@ pub mod garray;
 pub mod garray_retired;
 
 pub mod autocmd_event;
+mod blocks;
 pub mod buffer_marks;
 pub mod buffer_store;
 pub mod cells;

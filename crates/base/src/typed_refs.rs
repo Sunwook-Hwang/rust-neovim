@@ -1253,13 +1253,103 @@ impl<'a> LiveWindowMut<'a> {
     }
 }
 
+// The safe way from a C handle to the fields. A window or buffer is a block of `blocks`, whose
+// memory stays readable for good: `find` proves that the address is one and that its entity lives
+// now. When user code frees the entity later, a handle that is still held reads a blank block, so
+// ask again after anything that can run user code. A handle is never a Rust reference to the block:
+// any number of them, reading or writing, may exist at once.
+
 impl LiveWindow<'_> {
-    /// The window behind a C handle, looked up in the window store: `None` for null and for a
-    /// window that was freed.
+    /// The window behind a C handle: `None` for null, for a window that was freed and for an
+    /// address that is no window.
+    #[inline]
     pub fn find(window: *const c_void) -> Option<Self> {
-        crate::arena::WindowId::from_ptr(window)
-            .and_then(|id| WindowRef::from_raw(id.as_ptr()))
-            .map(listed_window)
+        crate::window_store::window_at(window).map(listed_window)
+    }
+}
+
+impl<'a> LiveWindow<'a> {
+    /// The same window with field write access.
+    #[inline]
+    pub fn to_mut(self) -> LiveWindowMut<'a> {
+        listed_window_mut(self.raw())
+    }
+}
+
+impl LiveWindowMut<'_> {
+    /// [`LiveWindow::find`] with field write access.
+    #[inline]
+    pub fn find(window: *const c_void) -> Option<Self> {
+        crate::window_store::window_at(window).map(listed_window_mut)
+    }
+}
+
+impl LiveBuffer<'_> {
+    /// The buffer behind a C handle: `None` for null, for a buffer that was freed and for an
+    /// address that is no buffer.
+    #[inline]
+    pub fn find(buffer: *const c_void) -> Option<Self> {
+        crate::buffer_store::buffer_at(buffer).map(listed_buffer)
+    }
+}
+
+impl<'a> LiveBuffer<'a> {
+    /// The same buffer with field write access.
+    #[inline]
+    pub fn to_mut(self) -> LiveBufferMut<'a> {
+        listed_buffer_mut(self.raw())
+    }
+}
+
+impl LiveBufferMut<'_> {
+    /// [`LiveBuffer::find`] with field write access.
+    #[inline]
+    pub fn find(buffer: *const c_void) -> Option<Self> {
+        crate::buffer_store::buffer_at(buffer).map(listed_buffer_mut)
+    }
+}
+
+impl WindowRef {
+    /// The window at this address, `None` when it was freed.
+    #[inline]
+    pub fn live<'a>(self) -> Option<LiveWindow<'a>> {
+        LiveWindow::find(self.as_ptr())
+    }
+
+    /// [`Self::live`] with field write access.
+    #[inline]
+    pub fn live_mut<'a>(self) -> Option<LiveWindowMut<'a>> {
+        LiveWindowMut::find(self.as_ptr())
+    }
+}
+
+impl BufferRef {
+    /// The buffer at this address, `None` when it was freed.
+    #[inline]
+    pub fn live<'a>(self) -> Option<LiveBuffer<'a>> {
+        LiveBuffer::find(self.as_ptr())
+    }
+
+    /// [`Self::live`] with field write access.
+    #[inline]
+    pub fn live_mut<'a>(self) -> Option<LiveBufferMut<'a>> {
+        LiveBufferMut::find(self.as_ptr())
+    }
+}
+
+/// A buffer that `buffer_store` knows to have a block.
+pub(crate) fn listed_buffer<'a>(raw: BufferRef) -> LiveBuffer<'a> {
+    LiveRef {
+        raw,
+        _life: PhantomData,
+    }
+}
+
+/// [`listed_buffer`] with field write access.
+pub(crate) fn listed_buffer_mut<'a>(raw: BufferRef) -> LiveBufferMut<'a> {
+    LiveRefMut {
+        raw,
+        _life: PhantomData,
     }
 }
 
@@ -1761,6 +1851,9 @@ pub mod win {
     /// Whether the window is in the window list of a tab page. Only the window store writes it.
     pub(crate) const IS_LISTED: FieldOffset<WindowTag, bool> =
         FieldOffset::new(crate::window_store::C_SIZE + 8);
+    /// Whether the window was made and not freed yet. Only the window store writes it.
+    pub(crate) const IS_LIVE: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(crate::window_store::C_SIZE + 9);
     /// The window links are IDs, not the pointers nvim keeps here.
     pub const NEXT: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_NEXT);
     pub const PREV: FieldOffset<WindowTag, Option<WindowId>> = FieldOffset::new(window::WIN_PREV);

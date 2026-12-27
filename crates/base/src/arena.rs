@@ -6,16 +6,14 @@
 //! # Address rule
 //!
 //! A stored value keeps its address from [`SlotArena::insert`] until [`SlotArena::remove`]:
-//! the arena grows by adding chunks and never reallocates an existing one. Plugins and exported
-//! functions hold `win_T *` / `buf_T *`, so an entity must not move while it is alive. At that
-//! edge [`SlotArena::id_at_addr`] turns an address back into the entity's ID.
+//! the arena grows by adding chunks and never reallocates an existing one. The `win_T *` and
+//! `buf_T *` that plugins and exported functions hold are addresses of `blocks`, not of a slot.
 
 use core::{
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
-    mem::size_of,
     num::NonZeroU64,
     panic::Location,
 };
@@ -54,11 +52,6 @@ pub struct FrameTag;
 pub struct SlotId<Tag>(NonZeroU64, PhantomData<fn() -> Tag>);
 
 impl<Tag> SlotId<Tag> {
-    /// The ID as a word of a C layout block; an all-zero word reads as `None`.
-    pub(crate) fn to_bits(self) -> u64 {
-        self.0.get()
-    }
-
     #[inline]
     pub(crate) fn from_parts(index: u32, generation: u32) -> Self {
         debug_assert!(generation != 0, "SlotId generation must be non-zero");
@@ -190,12 +183,6 @@ const FIRST_CHUNK_SLOTS: usize = 4;
 #[inline]
 const fn chunk_slots(chunk: usize) -> usize {
     FIRST_CHUNK_SLOTS << chunk
-}
-
-/// Index of the first slot in chunk number `chunk`.
-#[inline]
-const fn chunk_start(chunk: usize) -> usize {
-    chunk_slots(chunk) - FIRST_CHUNK_SLOTS
 }
 
 /// Returns the `(chunk, offset)` that holds slot `index`.
@@ -383,37 +370,6 @@ impl<Tag, T> SlotArena<Tag, T> {
         Some(SlotId::from_parts(id.index(), slot.generation))
     }
 
-    /// Returns the ID of the live value that starts at address `addr`, or `None` when no live
-    /// value of this arena starts there (freed, foreign, or pointing inside a value).
-    ///
-    /// Costs O(log n): one range check per chunk.
-    pub fn id_at_addr(&self, addr: usize) -> Option<SlotId<Tag>> {
-        self.find_at_addr(addr)
-            .map(|(index, slot, _)| SlotId::from_parts(index as u32, slot.generation))
-    }
-
-    /// The value at the address `addr`.
-    pub fn get_at_addr(&self, addr: usize) -> Option<&T> {
-        self.find_at_addr(addr).map(|(_, _, value)| value)
-    }
-
-    /// [`Self::get_at_addr`] with write access.
-    pub fn get_mut_at_addr(&mut self, addr: usize) -> Option<&mut T> {
-        let id = self.id_at_addr(addr)?;
-        self.get_mut(id)
-    }
-
-    #[inline]
-    fn find_at_addr(&self, addr: usize) -> Option<(usize, &Slot<T>, &T)> {
-        self.chunks.iter().enumerate().find_map(|(chunk, slots)| {
-            let offset = addr.checked_sub(slots.as_ptr().addr())? / size_of::<Slot<T>>();
-            let slot = slots.get(offset)?;
-            let value = slot.value.as_ref()?;
-            (core::ptr::from_ref(value).addr() == addr)
-                .then(|| (chunk_start(chunk) + offset, slot, value))
-        })
-    }
-
     /// Removes all live entries, bumping every occupied slot's generation so all
     /// previously issued [`SlotId`]s become stale.
     pub fn clear(&mut self) {
@@ -507,7 +463,10 @@ pub(crate) mod tests {
         let mut expected = (0, 0);
         for index in 0..1000 {
             assert_eq!(locate(index), expected);
-            assert_eq!(chunk_start(expected.0) + expected.1, index);
+            assert_eq!(
+                chunk_slots(expected.0) - FIRST_CHUNK_SLOTS + expected.1,
+                index
+            );
             expected.1 += 1;
             if expected.1 == chunk_slots(expected.0) {
                 expected = (expected.0 + 1, 0);
@@ -533,28 +492,6 @@ pub(crate) mod tests {
         let after: Vec<_> = first.iter().map(|&id| addr(&arena, id)).collect();
         assert!(before.iter().all(Option::is_some));
         assert_eq!(before, after);
-    }
-
-    #[test]
-    fn address_lookup_finds_only_live_values_at_their_start() {
-        let mut arena: SlotArena<BufferTag, [u64; 3]> = SlotArena::new();
-        let ids: Vec<_> = (0..40).map(|n| arena.insert([n; 3])).collect();
-        let addrs: Vec<_> = ids
-            .iter()
-            .filter_map(|&id| arena.get(id).map(|v| core::ptr::from_ref(v).addr()))
-            .collect();
-        for (&id, &addr) in ids.iter().zip(&addrs) {
-            assert_eq!(arena.id_at_addr(addr), Some(id));
-            assert_eq!(arena.id_at_addr(addr + 8), None);
-        }
-        assert_eq!(arena.id_at_addr(0), None);
-        assert_eq!(arena.id_at_addr(usize::MAX), None);
-
-        arena.remove(ids[7]);
-        assert_eq!(arena.id_at_addr(addrs[7]), None);
-        let reused = arena.insert([99; 3]);
-        assert_ne!(reused, ids[7]);
-        assert_eq!(arena.id_at_addr(addrs[7]), Some(reused));
     }
 
     #[test]

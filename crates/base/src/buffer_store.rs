@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use crate::arena::{self, BufferId, SlotArena, report_stale};
+use crate::blocks::Blocks;
 use crate::buffer_marks::{BufferMark, BufferMarks};
 use crate::change_list::{ChangeList, ExtraFields, Newest};
 use crate::handle_index::HandleIndex;
@@ -45,12 +46,9 @@ const MARK_KINDS: FieldOffset<BufferTag, [u32; META_COUNT]> = FieldOffset::new(1
 const SHOWN_IN: FieldOffset<WindowTag, Option<&'static BufferState>> =
     FieldOffset::new(crate::window_store::C_SIZE + 16);
 
-/// One buffer.
+/// What a buffer has beside its C layout block, which holds the fields that are still read by offset,
+/// one of them [`buf::ID`]. A C handle to the buffer is the address of that block.
 struct Buffer {
-    /// The fields that are still read by offset, one of them [`buf::ID`]. A C handle to the
-    /// buffer is the address of this block, which has an allocation of its own and never moves.
-    /// The words are pointers for the sake of [`STATE`], the others are plain bytes.
-    c_fields: Vec<*mut c_void>,
     state: &'static BufferState,
 }
 
@@ -107,6 +105,8 @@ pub struct Extmarks {
 std::thread_local! {
     static STORE: RefCell<SlotArena<arena::BufferTag, Buffer>> =
         const { RefCell::new(SlotArena::new()) };
+    /// The C layout blocks, by the slot of the buffer.
+    static BLOCKS: Blocks<{ C_SIZE / 8 }> = const { Blocks::new() };
     /// The states of freed buffers.
     static SPARE_STATES: RefCell<Vec<&'static BufferState>> = const { RefCell::new(Vec::new()) };
     /// Buffers wiped out while an autocommand runs that may still read them.
@@ -119,18 +119,23 @@ impl BufferId {
         let state = SPARE_STATES
             .with_borrow_mut(Vec::pop)
             .unwrap_or_else(|| Box::leak(Box::default()));
-        STORE.with_borrow_mut(|buffers| {
-            buffers.insert_with_id(|id| {
-                state.owner.set(Some(id));
-                let mut c_fields = vec![ptr::null_mut(); C_SIZE / 8];
-                c_fields[buf::ID.offset() / 8] = ptr::without_provenance_mut(id.to_bits() as usize);
-                c_fields[STATE.offset() / 8] = ptr::from_ref(state).cast_mut().cast();
-                Buffer { c_fields, state }
-            })
-        })
+        let id = STORE.with_borrow_mut(|buffers| buffers.insert(Buffer { state }));
+        state.owner.set(Some(id));
+        id.blank_block(Some(state));
+        id
     }
 
-    /// Drops the buffer and everything it still owns.
+    /// Makes the block of the buffer blank, but for its ID and its state.
+    fn blank_block(self, state: Option<&'static BufferState>) {
+        let block = BufferRef::from_raw(BLOCKS.with(|blocks| blocks.blank(self.index())));
+        if let Some(mut block) = block.map(typed_refs::listed_buffer_mut) {
+            block.write(buf::ID, Some(self));
+            block.write(STATE, state);
+        }
+    }
+
+    /// Drops the buffer and everything it still owns. Its block is blank from now on, but for the
+    /// ID: a caller that still holds the buffer reads zeroes, and hears E685 where it needs the state.
     #[track_caller]
     pub fn free(self) {
         let Some(freed) = STORE.with_borrow_mut(|buffers| buffers.remove(self)) else {
@@ -138,6 +143,7 @@ impl BufferId {
             return;
         };
         freed.state.clear();
+        self.blank_block(None);
         SPARE_STATES.with_borrow_mut(|states| states.push(freed.state));
     }
 
@@ -149,14 +155,23 @@ impl BufferId {
     /// The C handle of the buffer: the address of its C layout block.
     #[track_caller]
     pub fn as_ptr(self) -> *mut c_void {
-        STORE.with_borrow_mut(|buffers| match buffers.get_mut(self) {
-            Some(buffer) => buffer.c_fields.as_mut_ptr().cast(),
-            None => {
-                report_stale("buffer read", self);
-                ptr::null_mut()
-            }
-        })
+        if !STORE.with_borrow(|buffers| buffers.contains(self)) {
+            report_stale("buffer read", self);
+            return ptr::null_mut();
+        }
+        BLOCKS
+            .with(|blocks| blocks.of(self.index()))
+            .unwrap_or(ptr::null_mut())
     }
+}
+
+/// The buffer whose C layout block begins at `address`, `None` when no buffer has that block now.
+#[inline]
+pub(crate) fn buffer_at(address: *const c_void) -> Option<BufferRef> {
+    let buffer = BufferRef::from_raw(BLOCKS.with(|blocks| blocks.at(address))?)?;
+    typed_refs::listed_buffer(buffer)
+        .read(STATE)
+        .map(|_| buffer)
 }
 
 /// Frees what [`BufferId::free_later`] kept. To be called when no autocommand runs.
@@ -538,8 +553,7 @@ impl BufferNumber {
     }
 
     pub fn get_mut<'a>(self) -> Option<LiveBufferMut<'a>> {
-        // SAFETY: a buffer is unlisted before its memory is given back, on the one editor thread.
-        by_handle(self.0).map(|buffer| unsafe { buffer.as_live_mut() })
+        by_handle(self.0)?.live_mut()
     }
 
     pub fn is_live(self) -> bool {
@@ -593,6 +607,20 @@ mod tests {
         assert!(!is_live(first));
         assert!(others.iter().all(|&buffer| is_live(buffer)));
         others.into_iter().for_each(BufferId::free);
+    }
+
+    #[test]
+    fn a_buffer_that_is_held_after_it_was_freed_reads_blank() {
+        let buffer = BufferId::alloc();
+        let mut held = LiveBufferMut::find(buffer.as_ptr()).expect("a new buffer");
+        held.write(buf::CHANGED, 1);
+        buffer.free();
+        assert_eq!(held.read(buf::CHANGED), 0);
+        assert!(LiveBuffer::find(held.as_ptr()).is_none());
+        let next = BufferId::alloc();
+        let found = LiveBuffer::find(held.as_ptr()).expect("the next buffer has the block");
+        assert_eq!((found.read(buf::ID), found.changed()), (Some(next), 0));
+        next.free();
     }
 
     #[test]

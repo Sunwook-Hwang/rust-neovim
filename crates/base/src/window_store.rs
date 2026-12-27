@@ -4,15 +4,17 @@
 //! running autocommand when one is active; a [`WindowId`] names one. An ID stays stale after its
 //! window is freed: using it raises E685 and reads the values of a new window.
 //!
-//! State moves out of the C layout group by group. What has moved lives beside the block, so it
-//! is created and dropped exactly with its window. No borrow of the store leaves this module,
+//! State moves out of the C layout group by group. What has moved lives in [`Window`], so it is
+//! created and dropped exactly with its window; the C layout block is in [`Blocks`], which never
+//! gives memory back. No borrow of the store leaves this module,
 //! so code that runs a callback between two calls sees what the callback changed.
 
 use core::ffi::c_void;
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::arena::{SlotArena, WindowId, WindowTag, report_stale};
+use crate::blocks::Blocks;
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::drawn_lines::DrawnLines;
 use crate::float_config::{FloatConfig, FloatFacts};
@@ -25,13 +27,13 @@ use crate::typed_refs::{self, LiveWindow, LiveWindowMut, WindowRef, win};
 /// Bytes of `win_T` in nvim's layout.
 pub(crate) const C_SIZE: usize = 10_992;
 
-/// One window.
-#[repr(C)]
+/// Words of a C layout block: the fields that are still read by offset, and behind them
+/// [`typed_refs::win::ID`], [`typed_refs::win::IS_LISTED`] and what `buffer_store` keeps of the
+/// shown buffer. A C handle to the window is the address of its block.
+const BLOCK_WORDS: usize = C_SIZE / 8 + 3;
+
+/// What a window has beside its C layout block.
 struct Window {
-    /// The fields that are still read by offset, and behind them [`typed_refs::win::ID`],
-    /// [`typed_refs::win::IS_LISTED`] and what `buffer_store` keeps of the shown buffer.
-    /// A C handle to the window is the address of this block, so it must stay first.
-    c_fields: UnsafeCell<[u64; C_SIZE / 8 + 3]>,
     match_ids: MatchIds,
     clicks: WindowClicks,
     tags: TagStack,
@@ -67,6 +69,8 @@ impl MatchIds {
 std::thread_local! {
     static DEFAULT_CONFIG: Rc<FloatConfig> = Rc::new(FloatConfig::default());
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
+    /// The C layout blocks, by the slot of the window.
+    static BLOCKS: Blocks<BLOCK_WORDS> = const { Blocks::new() };
     /// Where the C block of each window is.
     static PLACES: PlaceIndex<WindowTag> = const { PlaceIndex::new() };
     /// Windows closed while an autocommand runs that may still read them.
@@ -111,9 +115,9 @@ pub fn config_of(window: LiveWindow<'_>) -> Rc<FloatConfig> {
 /// `window` takes `config`. Returns the one it had.
 pub fn replace_config(window: &mut LiveWindowMut<'_>, config: FloatConfig) -> FloatConfig {
     window.write(win::FLOAT_FACTS, config.facts());
-    let address = window.as_ptr().addr();
+    let id = window.read(win::ID);
     let before = STORE.with_borrow_mut(|windows| {
-        let slot = &mut windows.get_mut_at_addr(address)?.config;
+        let slot = &mut windows.get_mut(id?)?.config;
         Some(match Rc::get_mut(slot) {
             // Nobody else reads the old one: the new one takes its place in memory.
             Some(own) => core::mem::replace(own, config),
@@ -145,9 +149,9 @@ pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
     let lines = DrawnLines::with_rows(usize::try_from(rows).unwrap_or(0));
     window.write(win::LINES_VALID, 0);
     window.write(win::DRAWN_ROWS, rows);
-    let address = window.as_ptr().addr();
+    let id = window.read(win::ID);
     STORE.with_borrow_mut(|windows| {
-        if let Some(window) = windows.get_mut_at_addr(address) {
+        if let Some(window) = id.and_then(|id| windows.get_mut(id)) {
             window.drawn_lines = lines;
         }
     });
@@ -167,8 +171,17 @@ pub(crate) fn visit_list(first: Option<WindowId>, mut visit: impl FnMut(&mut Liv
 
 #[inline]
 fn read_from<T>(window: LiveWindow<'_>, read: impl FnOnce(&Window) -> T) -> Option<T> {
-    let address = window.as_ptr().addr();
-    STORE.with_borrow(|windows| windows.get_at_addr(address).map(read))
+    let id = window.read(win::ID)?;
+    STORE.with_borrow(|windows| windows.get(id).map(read))
+}
+
+/// The window whose C layout block begins at `address`, `None` when no window has that block now.
+#[inline]
+pub(crate) fn window_at(address: *const c_void) -> Option<WindowRef> {
+    let window = WindowRef::from_raw(BLOCKS.with(|blocks| blocks.at(address))?)?;
+    typed_refs::listed_window(window)
+        .read(win::IS_LIVE)
+        .then_some(window)
 }
 
 impl WindowId {
@@ -178,7 +191,6 @@ impl WindowId {
         let facts = config.facts();
         let id = STORE.with_borrow_mut(|windows| {
             windows.insert_with_id(|_| Window {
-                c_fields: UnsafeCell::new([0; C_SIZE / 8 + 3]),
                 match_ids: MatchIds::NEW,
                 clicks: WindowClicks::default(),
                 tags: TagStack::default(),
@@ -187,11 +199,11 @@ impl WindowId {
                 drawn_lines: DrawnLines::default(),
             })
         });
-        let block =
-            STORE.with_borrow(|windows| windows.get(id).map(|window| window.c_fields.get()));
-        PLACES.with(|places| places.list(id, block.map_or(core::ptr::null_mut(), <*mut _>::cast)));
+        let block = BLOCKS.with(|blocks| blocks.blank(id.index()));
+        PLACES.with(|places| places.list(id, block));
         if let Some(mut window) = id.live_mut() {
             window.write(win::ID, Some(id));
+            window.write(win::IS_LIVE, true);
         }
         id.publish(facts);
         id
@@ -204,7 +216,8 @@ impl WindowId {
         }
     }
 
-    /// Drops the window and everything it still owns.
+    /// Drops the window and everything it still owns. Its block is blank from now on, but for the
+    /// ID: a caller that still holds the window reads zeroes, and hears E685 where it asks by ID.
     #[track_caller]
     pub fn free(self) {
         self.set_listed(false);
@@ -212,6 +225,11 @@ impl WindowId {
         // What a window owns is plain data: dropping it does not come back to the store.
         if !STORE.with_borrow_mut(|windows| windows.discard(self)) {
             report_stale("window freed", self);
+            return;
+        }
+        let block = WindowRef::from_raw(BLOCKS.with(|blocks| blocks.blank(self.index())));
+        if let Some(block) = block {
+            typed_refs::listed_window_mut(block).write(win::ID, Some(self));
         }
     }
 
@@ -234,7 +252,7 @@ impl WindowId {
 
     /// The window behind the C handle `window`, `None` when it was freed.
     pub fn from_ptr(window: *const c_void) -> Option<Self> {
-        STORE.with_borrow(|windows| windows.id_at_addr(window.addr()))
+        typed_refs::listed_window(window_at(window)?).id()
     }
 
     /// The C handle of the window: the address of its C layout block.
@@ -554,6 +572,21 @@ mod tests {
         let next = WindowId::alloc();
         assert_eq!(window.in_place(), Some(next));
         assert!(window.live().is_none() && window.live_mut().is_none());
+        next.free();
+    }
+
+    #[test]
+    fn a_window_that_is_held_after_it_was_freed_reads_blank() {
+        let window = WindowId::alloc();
+        let mut held = window.live_mut().expect("a new window");
+        held.set_height(12);
+        window.free();
+        assert_eq!(held.as_ref().height(), 0);
+        assert!(held.as_ref().buffer().is_none());
+        assert!(LiveWindow::find(held.as_ptr()).is_none());
+        let next = WindowId::alloc();
+        let found = LiveWindow::find(held.as_ptr()).expect("the next window has the block");
+        assert_eq!((found.id(), found.height()), (Some(next), 0));
         next.free();
     }
 
