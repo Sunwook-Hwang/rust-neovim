@@ -65,6 +65,7 @@ mod handle_index;
 pub mod hash;
 pub mod hashtab;
 pub mod hashtab_retired;
+pub mod heap_text;
 pub mod help_subject;
 pub mod help_tags;
 pub mod hlf;

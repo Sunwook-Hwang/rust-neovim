@@ -514,6 +514,7 @@ pub mod ops {
     }
 }
 
+pub use crate::heap_text::HeapText;
 pub use reovim_xcalloc as xcalloc;
 pub use reovim_xmalloc as xmalloc;
 pub use reovim_xmemdup as xmemdup;

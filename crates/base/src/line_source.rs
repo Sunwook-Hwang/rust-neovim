@@ -1,11 +1,8 @@
 //! Where the command-line loop reads its lines, and what it knows about the script or the function
 //! whose lines it runs.
-use crate::allocation::{xfree, xmemdupz};
 use core::{
     cell::Cell,
     ffi::{CStr, c_void},
-    ops::Deref,
-    ptr::NonNull,
 };
 
 /// What a source reads, for the commands that behave differently in it.
@@ -19,57 +16,8 @@ pub enum SourceKind {
     Other,
 }
 
-/// A line as its source hands it over. The editor's allocator made it: a command may put another
-/// such allocation in its place.
-#[derive(Debug)]
-pub struct SourceLine(NonNull<u8>);
-
-impl SourceLine {
-    /// A copy of `text`, with a NUL after it.
-    #[must_use]
-    pub fn copy_of(text: &[u8]) -> Self {
-        // SAFETY: `text` is readable for its length; `xmemdupz` never returns null.
-        Self(unsafe { NonNull::new_unchecked(xmemdupz(text.as_ptr().cast(), text.len())) })
-    }
-
-    /// Takes over the line a getter returned, `None` at the end of the input.
-    ///
-    /// # Safety
-    /// `line` is null or a NUL-terminated text from `xmalloc` that nothing else frees.
-    #[must_use]
-    pub unsafe fn from_raw(line: *mut u8) -> Option<Self> {
-        NonNull::new(line).map(Self)
-    }
-
-    /// Its text, for a command that writes into it.
-    pub fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.0.as_ptr()
-    }
-
-    /// The allocation, which the caller frees.
-    #[must_use]
-    pub fn into_raw(self) -> *mut u8 {
-        let line = self.0.as_ptr();
-        core::mem::forget(self);
-        line
-    }
-}
-
-impl Deref for SourceLine {
-    type Target = CStr;
-
-    fn deref(&self) -> &CStr {
-        // SAFETY: It is NUL-terminated and lives as long as `self`.
-        unsafe { CStr::from_ptr(self.0.as_ptr().cast()) }
-    }
-}
-
-impl Drop for SourceLine {
-    fn drop(&mut self) {
-        // SAFETY: The allocation is this line's own.
-        unsafe { xfree(self.0.as_ptr().cast()) };
-    }
-}
+/// A line as its source hands it over. A command may put another text in its place.
+pub type SourceLine = crate::heap_text::HeapText;
 
 /// What a getter function of `kind` reads. Only unsafe code makes one, so that whoever gets it from a
 /// source may rely on what it points to.
