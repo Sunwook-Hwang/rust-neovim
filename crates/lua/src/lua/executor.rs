@@ -5,7 +5,7 @@ use crate::api::incoming::{
 };
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
-use crate::lua::stack::{LuaStack, OwnedLuaState};
+use crate::lua::stack::{LuaStack, OwnedLuaState, late_error_waits};
 use crate::script::{Call, Keep, api_build::Slots, api_own::set_error, api_value::truncate_at_nul};
 use crate::value::TypedPayload;
 use crate::value::ex_command::ExCommand;
@@ -13,7 +13,7 @@ use crate::value::expression::evaluator::builtin_table::call_function;
 use crate::value::expression::evaluator::userfunc::FuncCallError;
 use core::ffi::CStr;
 use core::sync::atomic::Ordering;
-use reovim_base::{expand::Expand, found_names::FoundNames, own_work::Script};
+use reovim_base::{expand::Expand, found_names::FoundNames, late_error, own_work::Script};
 use std::{ffi::CString, io::Write as _};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
@@ -51,6 +51,11 @@ pub(crate) fn hold(lua: LuaStack, index: i32) -> i32 {
     }
     reference
 }
+/// Pushes the value that [`hold`] kept and lets go of it.
+pub(crate) fn push_released(lua: LuaStack, reference: i32) {
+    lua.push_ref(reference);
+    release(lua, reference);
+}
 fn release(lua: LuaStack, reference: i32) {
     if reference > 0 {
         REFERENCES.fetch_sub(1, Ordering::Relaxed);
@@ -64,6 +69,12 @@ fn running_lua() -> LuaStack {
     global_lua_stack().expect("Lua is not running")
 }
 
+/// Whether this is the thread of the editor.
+#[cold]
+pub(crate) fn on_main_thread() -> bool {
+    retired::reovim_lua_main_thread_current()
+}
+
 /// A Lua module that is part of the editor; its text ends with a NUL.
 pub struct Module {
     name: &'static CStr,
@@ -71,13 +82,12 @@ pub struct Module {
 }
 /// Resolves the error object at the top of `lua` via `__tostring` (if callable) and returns
 /// its string bytes, or `None` when the resulting error object is not string-convertible.
+///
+/// C calls `__tostring` unprotected. An error in it goes to the `pcall` around the function of the
+/// editor that Lua called ([`LuaStack::raise_late`]); without one LuaJIT ends the process.
 fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
     if lua.get_metafield(-1, c"__tostring") {
         if lua.type_at(-1) == 6 {
-            // C calls `luaL_callmeta` unprotected here; an error inside `__tostring`
-            // reaches LuaJIT's panic handler, which prints this line and exits 1.
-            // Run it protected so the error never unwinds through Rust frames, then
-            // end the process the same way.
             lua.push_value(-2);
             if lua.pcall(1, 1, 0) != 0 {
                 let msg = if lua.is_string(-1) {
@@ -85,7 +95,10 @@ fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
                 } else {
                     String::from("error object is not a string")
                 };
-                crate::lua::stack::unprotected_error(&msg);
+                lua.push_value(-1);
+                if !lua.raise_late() {
+                    crate::lua::stack::unprotected_error(&msg);
+                }
             }
             lua.replace(-2);
         } else {
@@ -123,7 +136,9 @@ fn format_lua_error_line(fmt: &[u8], text: &[u8]) -> Vec<u8> {
 pub(super) fn report(lua: LuaStack, message: &CStr) {
     let text = get_error_bytes(&lua);
     let in_script = retired::in_script.load(Ordering::Relaxed);
-    if in_script {
+    if late_error_waits() && reovim_base::editor_globals::trylevel() == 0 {
+        // Nobody sees this error. Inside of an API function it is an exception, which ends the script.
+    } else if in_script {
         let line = format_lua_error_line(message.to_bytes(), text.unwrap_or(&[]));
         let _ = std::io::stderr().write_all(&line);
     } else {
@@ -183,9 +198,16 @@ pub(super) fn pcall_lua(lua: LuaStack, nargs: i32, mut nresults: i32) -> i32 {
     lua.remove(-2);
     lua.insert(-2 - nargs);
     let before = lua.get_top();
+    let waited = late_error::waits();
     let script = Script::runs();
-    let status = lua.pcall(nargs, nresults, -2 - nargs);
+    let mut status = lua.pcall(nargs, nresults, -2 - nargs);
     drop(script);
+    if late_error_waits() && !waited {
+        // It passed a function that does not look for it.
+        lua.set_top(before - nargs - 1);
+        push_released(lua, late_error::take());
+        status = 2;
+    }
     if status != 0 {
         lua.remove(-2);
     } else {
@@ -641,8 +663,7 @@ extern "C-unwind" fn nlua_schedule(lua: LuaStack) -> i32 {
 fn run_scheduled(callback: i32, namespace: u32) {
     entry_trace::record("nlua_schedule_event", None);
     let lua = running_lua();
-    lua.push_ref(callback);
-    release(lua, callback);
+    push_released(lua, callback);
     let locks = reovim_base::live_state::SavedLocks::enter(namespace > 0);
     if pcall_lua(lua, 0, 0) != 0 {
         report(lua, c"vim.schedule callback: %.*s");
@@ -811,6 +832,7 @@ extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
         0
     };
     while !(reovim_base::editor_globals::got_int()
+        || late_error_waits()
         || (callable && {
             condition = wait_condition(lua);
             !matches!(condition, Condition::Unmet)
@@ -835,6 +857,7 @@ extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
         }
     }
     match condition {
+        _ if late_error_waits() => return lua.rethrow_error(),
         Condition::Unmet => {}
         Condition::Failed => return lua.rethrow_error(),
         Condition::Met(0) => {
@@ -892,6 +915,10 @@ extern "C-unwind" fn nlua_print(lua: LuaStack) -> i32 {
         crate::event::loop_state::queue(move || show_print(&message));
     } else {
         show_print(&message);
+        if late_error_waits() {
+            drop(message);
+            return lua.rethrow_error();
+        }
     }
     0
 }
@@ -1304,7 +1331,7 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
         }
         drop(arena);
     }
-    if error.has_error() {
+    if error.has_error() || late_error_waits() {
         return raise(lua, error);
     }
     i32::from(request)
@@ -1624,7 +1651,7 @@ pub(crate) extern "C-unwind" fn nlua_call(lua: LuaStack) -> i32 {
             args[converted as usize].clear();
         }
     }
-    if error.has_error() {
+    if error.has_error() || late_error_waits() {
         return raise(lua, error);
     }
     1

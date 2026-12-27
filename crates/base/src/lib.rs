@@ -79,6 +79,7 @@ pub mod key_table;
 pub mod key_text;
 pub mod key_trace;
 pub mod keycodes;
+pub mod late_error;
 pub mod layout;
 pub mod libc_ext;
 pub mod line_shift;

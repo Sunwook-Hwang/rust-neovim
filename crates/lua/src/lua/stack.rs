@@ -1,6 +1,7 @@
 //! Small-buffer-optimized work stack and typed `LuaStack` FFI boundary wrapper.
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
+use reovim_base::late_error;
 
 /// Small-buffer-optimized work stack (up to 8 inline elements before spilling to `Vec<T>`).
 /// Pure Safe Rust with automatic heap cleanup on drop.
@@ -110,6 +111,13 @@ impl Drop for SetUpScope {
 pub(super) fn unprotected_error(message: &str) -> ! {
     eprintln!("PANIC: unprotected error in call to Lua API ({message})");
     std::process::exit(1);
+}
+
+/// Whether an error waits for the function of the editor that Lua called last to return. Each one that
+/// can run code of the user looks at this and ends with [`LuaStack::rethrow_error`], which raises it.
+#[inline]
+pub(super) fn late_error_waits() -> bool {
+    late_error::waits() && super::converter::executor::on_main_thread()
 }
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -614,8 +622,35 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn pcall(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
+        if late_error_waits() {
+            return self.pcall_apart(nargs, nresults, errfunc);
+        }
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe { lua_pcall(self.0, nargs, nresults, errfunc) }
+    }
+
+    /// Calls while an error waits, which is not for the functions that are called now.
+    #[cold]
+    #[inline(never)]
+    fn pcall_apart(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
+        let waiting = late_error::take();
+        let status = self.pcall(nargs, nresults, errfunc);
+        late_error::set(waiting);
+        status
+    }
+
+    /// Takes the error off the top. The `pcall` around the function of the editor that Lua called
+    /// last gets it when that function returns; false if no Lua function runs.
+    pub(super) fn raise_late(self) -> bool {
+        if self.running(0).is_none() {
+            return false;
+        }
+        if late_error_waits() {
+            self.pop(1);
+        } else {
+            late_error::set(self.pop_global_ref());
+        }
+        true
     }
 
     /// Pushes what a call by the editor needs, before its `pcall`. The frames of the editor are
@@ -646,6 +681,9 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn rethrow_error(self) -> i32 {
+        if late_error_waits() {
+            super::converter::executor::push_released(self, late_error::take());
+        }
         // SAFETY: `self.0` is a live `lua_State*` with an error object on top of stack.
         unsafe { lua_error(self.0) }
     }

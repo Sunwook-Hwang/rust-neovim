@@ -573,6 +573,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
         }
         input.clear();
     }
+    if watched && crate::lua::stack::late_error_waits() {
+        return lua.rethrow_error();
+    }
     0
 });
 stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{

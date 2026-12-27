@@ -103,7 +103,9 @@ pub fn reovim_ex_catch(command: &mut ExCommand<'_>) {
     if !give_up {
         let level = command.conditionals().level(place);
         let flags = level.map_or(0, |level| level.flags);
-        skip |= !reovim_base::editor_globals::did_throw() || flags & flag::TRUE == 0;
+        skip |= !reovim_base::editor_globals::did_throw()
+            || flags & flag::TRUE == 0
+            || reovim_base::late_error::waits();
         let mut caught = false;
         if !skip && flags & flag::THROWN != 0 && flags & flag::CAUGHT == 0 {
             if let Some(end) = pattern_end

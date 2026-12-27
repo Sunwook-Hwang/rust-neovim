@@ -321,7 +321,9 @@ impl Queue {
 
     fn run_events(self) -> bool {
         let _script = reovim_base::own_work::Script::runs();
-        while let Some(event) = self.take() {
+        while !reovim_base::late_error::waits()
+            && let Some(event) = self.take()
+        {
             event();
         }
         true

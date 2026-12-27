@@ -10,7 +10,7 @@
 )]
 
 use super::{
-    super::stack::{LuaStack, SafeLuaFn},
+    super::stack::{LuaStack, SafeLuaFn, late_error_waits},
     State, empty_api_dict, nil_object, pop_array, pop_boolean, pop_dict, pop_float_val,
     pop_handle_val, pop_integer_val, pop_keydict, pop_object, pop_string, push_array, push_boolean,
     push_dict, push_float, push_handle, push_integer, push_keydict, push_object, push_string,
@@ -195,7 +195,7 @@ fn nlua_api_finish(
 ) -> i32 {
     // Before an error is raised, so that no frame with something to drop is unwound.
     drop(arena);
-    if err.kind != -1 {
+    if err.kind != -1 || late_error_waits() {
         return nlua_api_error_cold(lua, err, err_param.map(core::ffi::CStr::to_bytes));
     }
     ret_count
@@ -567,7 +567,7 @@ extern "C-unwind" fn nlua_api_nvim_echo(lua: LuaStack) -> i32 {
                     let mut ret =
                         reovim_ui::api::vim::nvim_echo(chunks_arr, history, &opts, &mut err);
                     drop(_active);
-                    if err.kind != -1 {
+                    if err.kind != -1 || late_error_waits() {
                         return nlua_api_error_cold(lua, &mut err, None);
                     }
                     match ret.kind {
@@ -1049,7 +1049,7 @@ extern "C-unwind" fn nlua_api_nvim_set_current_buf(lua: LuaStack) -> i32 {
     let _active = ActiveLstateGuard::enter(lua);
     reovim_ui::api::vim::nvim_set_current_buf(buf, &mut err);
     drop(_active);
-    if err.kind != -1 {
+    if err.kind != -1 || late_error_waits() {
         return nlua_api_error_cold(lua, &mut err, None);
     }
     0
