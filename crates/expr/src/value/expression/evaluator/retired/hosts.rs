@@ -59,7 +59,6 @@ pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_vim
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
@@ -280,14 +279,6 @@ pub(crate) fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
             .window
             .cast()
     }
-}
-#[repr(C, align(8))]
-struct XfMark([u8; XFMARK_SIZE]);
-pub(crate) unsafe extern "C" fn reovim_gc_mark_next(cursor: *const c_void) -> *const c_void {
-    let mut mark = XfMark([0u8; XFMARK_SIZE]);
-    let mut name = 0u8;
-    // SAFETY: `cursor` is a valid mark iterator cursor; `name` and `mark` are valid out-params.
-    unsafe { mark_global_iter(cursor, (&raw mut name).cast(), (&raw mut mark).cast()) }
 }
 pub(crate) fn reovim_gc_aborted() {
     crate::message::verb_msg_cstr(

@@ -38,29 +38,9 @@ impl SearchOffset {
     };
 }
 
-/// `SearchPattern` of the C entry points; the editor keeps `search::patterns::Pattern`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SearchPattern {
-    pub pattern: *mut u8,
-    pub len: usize,
-    pub magic: bool,
-    pub no_scs: bool,
-    pub timestamp: u64,
-    pub offset: SearchOffset,
-    pub additional: *mut c_void,
-}
-
 // --- L5 (`value::marks`, `input::buffer`) ---
 
 pub use reovim_base::{Mark, MarkView};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExtendedMark {
-    pub mark: Mark,
-    pub name: *mut u8,
-}
 
 #[repr(C)]
 pub struct OperatorArguments {
@@ -656,14 +636,6 @@ pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
 #[allow(non_upper_case_globals)]
 pub static longVersion: SyncCell<*mut u8> =
     SyncCell::new(crate::NVIM_LONG_VERSION.as_ptr().cast_mut().cast());
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Replacement {
-    pub sub: *mut u8,
-    pub timestamp: i64,
-    pub additional_data: *mut c_void,
-}
 
 #[allow(non_upper_case_globals)]
 pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =

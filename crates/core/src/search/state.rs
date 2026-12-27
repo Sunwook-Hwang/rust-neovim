@@ -1,5 +1,5 @@
 //! The remembered patterns, the character searches and the incremental highlight, for callers.
-use super::{Offset, Pattern, SearchPattern, SharedText, retired::PatternSlot};
+use super::{Offset, Pattern, SharedText, retired::PatternSlot};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -138,12 +138,6 @@ pub fn remember_pattern(substitute: bool, mut pat: Pattern) {
         reovim_search_set_forward();
     }
 }
-export!(reovim_search_get_pattern, (pat: *mut SearchPattern) -> (), {
-    *pat = remembered_pattern(false).as_c_layout();
-});
-export!(reovim_search_get_substitute, (pat: *mut SearchPattern) -> (), {
-    *pat = remembered_pattern(true).as_c_layout();
-});
 pub fn reovim_search_pattern_timestamp(substitute: bool) -> u64 {
     super::retired::read_slot(PatternSlot::from_is_substitute(substitute), |pat| {
         pat.timestamp
@@ -154,12 +148,6 @@ pub fn reovim_search_pattern_cleared(substitute: bool) -> bool {
         pat.text.is_none()
     })
 }
-export!(reovim_search_set_pattern, (pat: SearchPattern) -> (), {
-    remember_pattern(false, Pattern::from_c_layout(pat));
-});
-export!(reovim_search_set_substitute, (pat: SearchPattern) -> (), {
-    remember_pattern(true, Pattern::from_c_layout(pat));
-});
 pub fn reovim_search_set_last_used(substitute: bool) {
     super::retired::last_index()
         .store(i32::from(substitute), core::sync::atomic::Ordering::Relaxed);

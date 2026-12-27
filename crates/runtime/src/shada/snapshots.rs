@@ -1,5 +1,5 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
-use super::{history::*, parse::dupz_bytes, *};
+use super::{history::*, *};
 use crate::{
     search::patterns::state::remembered_pattern,
     value::{DictItem, Value, mbyte::Position, window::frame::direct::buflist_findnr},
@@ -13,37 +13,35 @@ use reovim_base::typed_refs::{
     BufferTag, BufferTypeKind, FieldOffset, LiveBuffer, LiveBufferMut, buf,
 };
 use reovim_expr::value::expression::evaluator::{
-    parser::classify_variable_bytes, vars::get_globvar_dict,
+    parser::classify_variable_bytes, vars::global_variables,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) next: usize,
     pub(super) listed: usize,
     pub(super) initialized: usize,
-    pub(super) additional: usize,
     pub(super) timestamp: usize,
     pub(super) reg_index: fn(i32) -> i32,
 }
 
-/// Iterate global variables matching `flavour`, passing each `(name, copied_value)` to `f`.
-/// Stops early if `f` returns `false`, always clearing the temporary `Value` copy.
-pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(&CStr, &Value) -> bool) -> bool {
-    // SAFETY: `g:` lives as long as the editor, and `f` does not change it.
-    let globals = unsafe { &*get_globvar_dict() };
-    for (item, _) in globals.table.entries() {
-        if classify_variable_bytes(item.name_bytes()) & flavour == 0 {
-            continue;
-        }
-        let mut value = item.value.duplicate();
-        let keep_going = f(item.name(), &value);
-        value.clear();
-        if !keep_going {
-            return false;
-        }
-    }
-    true
+/// Gives `f` the name and a copy of each global variable that `flavour` asks for, until it returns
+/// false. They are collected first: an error message about one can run a script that changes `g:`.
+pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(Rc<CStr>, Value) -> bool) -> bool {
+    let variables: Vec<Variable> = global_variables()
+        .items()
+        .filter(|(item, _)| classify_variable_bytes(item.name_bytes()) & flavour != 0)
+        .map(|(item, _)| Variable {
+            name: item.name().into(),
+            value: item.value.duplicate(),
+        })
+        .collect();
+    variables.into_iter().all(|mut variable| {
+        let value = core::mem::replace(&mut variable.value, empty_value());
+        f(Rc::clone(&variable.name), value)
+    })
 }
 /// The buffer of each file that was asked for. It lives as long as the read, and the buffer list in
 /// a file runs autocommands: a buffer is kept by its number.
@@ -125,8 +123,6 @@ pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet
         || set.contains(&(buf.as_ptr() as usize))
 }
 pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
-    const ADDITIONAL: FieldOffset<BufferTag, Native> =
-        FieldOffset::new(crate::value::window::BUFFER_ADDITIONAL);
     let limit = reovim_get_shada_parameter(i32::from(b'%'));
     let stamp = now_timestamp();
     let mut items = Vec::new();
@@ -138,8 +134,8 @@ pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer
             let last = buf.mark_position(BufferMark::LAST_CURSOR);
             items.push(Buffer {
                 pos: [last.line, last.col, last.extra],
-                filename: buf.read(buf::FULL_NAME),
-                extra: buf.read(ADDITIONAL),
+                filename: text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME)),
+                extra: buf.listed_extra(),
             });
         }
     }
@@ -151,15 +147,12 @@ pub(super) fn reovim_shada_add_search_pattern(
     last_search: bool,
     highlighted: bool,
 ) {
-    // The slot keeps the text and the extra keys while the entry borrows them.
     let pat = remembered_pattern(substitute);
     if let Some(text) = &pat.text {
-        let lent = pat.as_c_layout();
         let last = substitute ^ last_search;
         *out = Entry {
-            owned: false,
             timestamp: pat.timestamp,
-            extra: lent.additional,
+            extra: pat.extra.clone(),
             data: EntryData::Search(Search {
                 fields: 0,
                 magic: pat.magic,
@@ -171,10 +164,7 @@ pub(super) fn reovim_shada_add_search_pattern(
                 highlight: last && highlighted,
                 backward: !substitute && pat.offset.dir == b'?',
                 offset: if substitute { 0 } else { pat.offset.amount },
-                pattern: ApiString {
-                    data: lent.pattern,
-                    size: text.as_cstr().count_bytes(),
-                },
+                pattern: text.as_cstr().to_bytes().into(),
             }),
         };
     }
@@ -186,7 +176,7 @@ pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i
             continue;
         }
         let timestamp = reg.timestamp;
-        let extra = reg.additional().cast_mut();
+        let extra = reg.extra().cloned();
         let kind = reg.motion;
         let width = if reg.motion == 2 {
             reg.width as usize
@@ -194,7 +184,6 @@ pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i
             0
         };
         regs[slot.index()] = Entry {
-            owned: false,
             timestamp,
             extra,
             data: EntryData::Register(Register {
@@ -248,30 +237,20 @@ pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usiz
             zero_line_error(jumps, i);
             continue;
         }
-        // Only what is not the buffer's own name has to be copied for the writer.
-        let from = jump.from_shada.as_deref();
         let filename = if jump.file == 0 {
-            jump.name().map(|name| (true, dupz_bytes(name.to_bytes())))
+            jump.name().map(Rc::from)
         } else {
             BufferNumber::from(jump.file)
                 .get()
                 .filter(|&buf| !reovim_shada_ignore_buf(Some(buf), set))
-                .map(|buf| match from {
-                    Some(_) => (true, dupz_bytes(buf.read_cstr_bytes(buf::FULL_NAME))),
-                    None => (false, buf.read(buf::FULL_NAME)),
-                })
+                .map(|buf| text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME)))
         };
-        let Some((owned, filename)) = filename else {
+        let Some(filename) = filename else {
             continue;
         };
         out[count] = Entry {
-            owned,
             timestamp: jump.timestamp,
-            extra: from
-                .and_then(|from| from.extra.as_ref())
-                .map_or(ptr::null_mut(), |extra| {
-                    dupz_bytes(&extra.to_bytes()).cast()
-                }),
+            extra: jump.from_shada.as_ref().and_then(|from| from.extra.clone()),
             data: EntryData::Jump(Mark {
                 name: 0,
                 position: [jump.position.line, jump.position.col, jump.position.extra],
@@ -339,14 +318,13 @@ mod tests {
     #[test]
     fn replace_numbered_mark_shifts_and_renumbers() {
         let make_mark = |ts: u64| Entry {
-            owned: false,
             timestamp: ts,
             data: EntryData::GlobalMark(Mark {
                 name: b'0',
                 position: [ts as i32, 0, 0],
-                filename: ptr::null_mut(),
+                filename: Rc::default(),
             }),
-            extra: ptr::null_mut(),
+            extra: None,
         };
         let mut marks: [Entry; 10] = core::array::from_fn(|_| Entry::empty());
         replace_numbered_mark(&mut marks, 0, make_mark(10));

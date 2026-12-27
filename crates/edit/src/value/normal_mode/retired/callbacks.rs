@@ -16,10 +16,6 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr;
 
-const _: () = {
-    assert!(offset_of!(crate::value::marks::ExtendedMark, mark) == 0);
-};
-
 /// `kOptVeFlagNone | kOptVeFlagNoneU` from `reovim-options`.
 const VE_FLAG_NONE_MASK: u32 = 48;
 

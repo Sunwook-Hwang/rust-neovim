@@ -1,9 +1,10 @@
 //! Link-time downcalls from L1–L4 into L5 (`value/{marks,indent,cindent,operators,textformat}`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
-use crate::value::DictMut;
-use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
+use crate::value::abi_types::{BlockSpan, Mark, MarkView, OperatorArguments};
 use crate::value::mbyte::Position;
-use core::ffi::{CStr, c_char, c_void};
+use crate::value::{DictMut, ListMut};
+use core::ffi::{CStr, c_void};
+use reovim_base::allocation::HeapText;
 use reovim_base::typed_refs::{
     BufferRef, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef,
 };
@@ -11,7 +12,6 @@ type B = bool;
 type N = i32;
 type I = i64;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -35,17 +35,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_m_setmark(a: N) -> N;
     pub fn reovim_upcall_l5e_m_setmark_pos(a: N, b: *mut Position, c: N, d: *mut MarkView) -> N;
     pub safe fn reovim_upcall_l5e_m_set_last_cursor(a: LiveWindow<'_>);
-    pub fn reovim_upcall_l5e_m_free_fmark(a: Mark);
-    pub fn reovim_upcall_l5e_m_clear_fmark(a: *mut Mark, b: u64);
     pub safe fn reovim_upcall_l5e_m_clrallmarks(a: LiveBuffer<'_>, b: u64);
     pub fn reovim_upcall_l5e_m_cleanup_jumplist(a: V, b: B);
     pub safe fn reovim_upcall_l5e_m_fmarks_check_names(a: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l5e_m_view_restore(a: Option<&Mark>);
     pub safe fn reovim_upcall_l5e_m_view_make(a: LiveWindow<'_>, b: Position) -> MarkView;
-    pub fn reovim_upcall_l5e_m_fm_getname(a: *mut Mark, b: N) -> *mut u8;
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
-    pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV;
     pub safe fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
     pub fn reovim_upcall_l5e_i_copy_indent(a: N, b: *mut u8) -> B;
     pub safe fn reovim_upcall_l5e_i_get_indent() -> N;
@@ -94,9 +90,6 @@ unsafe extern "C-unwind" {
     ) -> BlockSpan;
     pub safe fn reovim_upcall_l5e_tf_comp_textwidth(a: B) -> N;
     pub safe fn reovim_upcall_l5e_tf_has_format_option(a: N) -> B;
-    // B6: last L1-L4 -> L5 marks refs (defined in `reovim_edit::upcall_exports`).
-    pub fn reovim_upcall_l5e_m_get_global_marks(a: V);
-    pub fn reovim_upcall_l5e_m_get_buf_local_marks(a: V, b: V);
 }
 
 // Marks by value: both sides are Rust.
@@ -130,6 +123,16 @@ unsafe extern "Rust" {
     /// Whether `line` starts with a comment that it does not close.
     pub safe fn reovim_upcall_l5e_op_starts_open_comment(line: &CStr) -> bool;
     pub safe fn reovim_upcall_l5e_m_move_to(mark: Option<Mark>, flags: i32) -> i32;
+    /// The file a mark is in, or the text of its line, less `lead` columns, in the current buffer.
+    /// `None` when the file is gone.
+    pub safe fn reovim_upcall_l5e_m_fm_getname(mark: &Mark, lead: i32) -> Option<HeapText>;
+    /// Adds the global marks to the result of `getmarklist()`.
+    pub safe fn reovim_upcall_l5e_m_get_global_marks(list: &mut ListMut<'_>);
+    /// Adds the marks of `buffer` to the result of `getmarklist()`.
+    pub safe fn reovim_upcall_l5e_m_get_buf_local_marks(
+        buffer: LiveBuffer<'_>,
+        list: &mut ListMut<'_>,
+    );
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -167,6 +170,14 @@ mod link_test_stubs {
     fn reovim_upcall_l5e_m_move_to(_: Option<Mark>, _: i32) -> i32 {
         0
     }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_fm_getname(_: &Mark, _: i32) -> Option<HeapText> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_get_global_marks(_: &mut ListMut<'_>) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5e_m_get_buf_local_marks(_: LiveBuffer<'_>, _: &mut ListMut<'_>) {}
     crate::upcall_link_test_stubs! {
         reovim_upcall_l5e_ci_parse_cino(&mut LiveBufferMut<'_>);
         reovim_upcall_l5e_i_dump_breakindent_stats();
@@ -185,15 +196,9 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
         reovim_upcall_l5e_m_checkpcmark();
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
-        reovim_upcall_l5e_m_clear_fmark(*mut Mark, u64);
         reovim_upcall_l5e_m_clrallmarks(LiveBuffer<'_>, u64);
-        reovim_upcall_l5e_m_fm_getname(*mut Mark, N) -> *mut u8;
         reovim_upcall_l5e_m_fmarks_check_names(LiveBuffer<'_>);
         reovim_upcall_l5e_m_forget_file(V, N);
-        reovim_upcall_l5e_m_free_fmark(Mark);
-        reovim_upcall_l5e_m_get_buf_local_marks(V, V);
-        reovim_upcall_l5e_m_get_global_marks(V);
-        reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);
         reovim_upcall_l5e_m_set_last_cursor(LiveWindow<'_>);
         reovim_upcall_l5e_m_setmark(N) -> N;

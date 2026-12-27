@@ -7,13 +7,9 @@ pub extern "C-unwind" fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32 
     crate::shada::reovim_get_shada_parameter(kind)
 }
 
-/// # Safety
 /// Writes the ShaDa file at `path`.
 #[unsafe(export_name = "reovim_upcall_l2_shada_write_file")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_shada_write_file(
-    path: *const core::ffi::c_char,
-    nomerge: bool,
-) -> i32 {
+pub fn reovim_upcall_l2_shada_write_file(path: Option<&core::ffi::CStr>, nomerge: bool) -> i32 {
     crate::shada::write_file(path, nomerge)
 }
 
@@ -22,11 +18,10 @@ pub extern "C-unwind" fn reovim_upcall_l8_shada_check_marks_read() {
     crate::shada::reovim_check_marks_read()
 }
 
-/// # Safety
 /// Reads ShaDa entries from `path`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_read_everything")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
-    path: *const u8,
+pub fn reovim_upcall_l8_shada_read_everything(
+    path: Option<&core::ffi::CStr>,
     force: bool,
     missing_ok: bool,
 ) -> i32 {

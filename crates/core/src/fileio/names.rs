@@ -120,7 +120,9 @@ fn append_pathsep_to_dir(dir: &[u8], max_len: usize) -> Vec<u8> {
     out
 }
 
-fn modname_bytes(name: Option<&[u8]>, ext: &[u8], prepend: bool) -> Option<Vec<u8>> {
+/// `name` with the extension `ext`; without a name the file is in the current directory. `None`
+/// when that is not known.
+pub fn modname_bytes(name: Option<&[u8]>, ext: &[u8], prepend: bool) -> Option<Vec<u8>> {
     let cwd_dir;
     let (base_path, orig_name, prepend) = match name {
         None | Some(b"") => {

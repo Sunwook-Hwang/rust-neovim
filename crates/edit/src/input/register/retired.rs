@@ -130,8 +130,6 @@ entry!("op_global_reg_iter",entry_op_global_reg_iter,
     super::next_filled(slot.index()+1).map_or(ptr::null(),|slot| ptr::without_provenance(slot.index()))
 });
 entry!(safe "op_reg_amount",entry_op_reg_amount,()->usize,super::filled_count());
-entry!(safe "op_reg_set",entry_op_reg_set,(name:c_char,reg:YankRegister,is_unnamed:bool)->bool,
-    super::op_reg_set(name as i8,reg,is_unnamed));
 entry!(safe "op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,
     Slot::of_name(i32::from(name)).map_or(ptr::null(),|slot| registers::address(slot).cast_const()));
 entry!(safe "op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,

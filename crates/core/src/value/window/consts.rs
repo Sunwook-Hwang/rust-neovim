@@ -432,8 +432,6 @@ pub const BUFFER_PROMPT_TEXT: usize = 11176;
 pub const BUFFER_INFOS_CAPACITY: usize = 296;
 /// `sizeof(fmark_T)`
 pub const FMARK_SIZE: usize = 40;
-/// `offsetof(fmark_T,additional_data)`
-pub const FMARK_ADDITIONAL: usize = 32;
 /// `sizeof(((buf_T *)0)->b_changelist)`
 /// `DO_NOT_FREE_CNT`
 pub const DICT_KEEP_THRESHOLD: i32 = 1073741823;
@@ -878,8 +876,6 @@ pub const READ_MTIME_NS: usize = 352;
 pub const SWITCHBUF_VSPLIT: u32 = 16;
 /// `kOptSwbFlagNewtab`
 pub const SWITCHBUF_NEWTAB: u32 = 8;
-/// `offsetof(buf_T,additional_data)`
-pub const BUFFER_ADDITIONAL: usize = 12488;
 /// `offsetof(buf_T,b_help)`
 pub const BUFFER_HELP: usize = 11170;
 /// `offsetof(buf_T,b_p_ft)`

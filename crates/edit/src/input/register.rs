@@ -743,7 +743,7 @@ fn settle_written(
         None => 0,
     };
     register.timestamp = time;
-    register.forget_additional();
+    register.set_extra(None);
 }
 
 /// Writes `text` to the register `name` (`write_reg_contents_ex`).

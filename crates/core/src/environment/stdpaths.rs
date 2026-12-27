@@ -297,7 +297,7 @@ pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
 }
 
 /// `name` in the state directory of the user, with `trailing` separators after it.
-pub(crate) fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bool) -> Vec<u8> {
+pub fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bool) -> Vec<u8> {
     let path = user_subpath_bytes(STATE, name.to_bytes());
     format_state_subpath(&path, trailing, escape_commas, PATHSEP).unwrap_or(path)
 }

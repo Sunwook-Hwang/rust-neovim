@@ -1,16 +1,16 @@
 //! Compile-time signature verification for L5 edit downcalls (`R1b`).
 use crate::upcalls_l5_edit as decls;
-use crate::value::DictMut;
-use crate::value::abi_types::{BlockSpan, ExtendedMark, Mark, MarkView, OperatorArguments};
+use crate::value::abi_types::{BlockSpan, Mark, MarkView, OperatorArguments};
 use crate::value::marks::upcall_exports as defs;
 use crate::value::mbyte::Position;
-use core::ffi::{CStr, c_char, c_void};
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use crate::value::{DictMut, ListMut};
+use core::ffi::{CStr, c_void};
+use reovim_base::allocation::HeapText;
+use reovim_base::typed_refs::{BufferRef, LiveBuffer, WindowRef};
 type B = bool;
 type N = i32;
 type I = i64;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
 macro_rules! c {
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
@@ -30,6 +30,9 @@ r!(reovim_upcall_l5e_m_place, (BufferRef, WindowRef, N) -> Option<(Position, i32
 r!(reovim_upcall_l5e_m_get_visual, (BufferRef, N) -> Option<Mark>);
 r!(reovim_upcall_l5e_m_check, (Option<&Mark>) -> Result<(), Option<&'static CStr>>);
 r!(reovim_upcall_l5e_m_move_to, (Option<Mark>, N) -> N);
+r!(reovim_upcall_l5e_m_fm_getname, (&Mark, N) -> Option<HeapText>);
+r!(reovim_upcall_l5e_m_get_global_marks, (&mut ListMut<'_>) -> ());
+r!(reovim_upcall_l5e_m_get_buf_local_marks, (LiveBuffer<'_>, &mut ListMut<'_>) -> ());
 r!(reovim_upcall_l5e_op_cursor_pos_info, (Option<DictMut<'_>>) -> ());
 r!(reovim_upcall_l5e_find_match, (N) -> Option<Position>);
 r!(reovim_upcall_l5e_op_starts_open_comment, (&CStr) -> bool);
@@ -49,8 +52,6 @@ c!(
     reovim_upcall_l5e_m_set_last_cursor,
     (reovim_base::typed_refs::LiveWindow<'_>)
 );
-c!(reovim_upcall_l5e_m_free_fmark, (Mark));
-c!(reovim_upcall_l5e_m_clear_fmark, (*mut Mark, u64));
 c!(
     reovim_upcall_l5e_m_clrallmarks,
     (reovim_base::typed_refs::LiveBuffer<'_>, u64)
@@ -62,10 +63,8 @@ c!(
 );
 c!(reovim_upcall_l5e_m_view_restore, (Option<&Mark>));
 c!(reovim_upcall_l5e_m_view_make, (reovim_base::typed_refs::LiveWindow<'_>, Position) -> MarkView);
-c!(reovim_upcall_l5e_m_fm_getname, (*mut Mark, N) -> *mut u8);
 c!(reovim_upcall_l5e_m_mb_adjustpos, (V, *mut Position));
 c!(reovim_upcall_l5e_m_forget_file, (V, N));
-c!(reovim_upcall_l5e_m_global_iter, (CV, *mut c_char, *mut ExtendedMark) -> CV);
 c!(reovim_upcall_l5e_i_set_indent, (N, N) -> B);
 c!(reovim_upcall_l5e_i_copy_indent, (N, *mut u8) -> B);
 c!(reovim_upcall_l5e_i_get_indent, () -> N);
@@ -112,12 +111,3 @@ c!(
 );
 c!(reovim_upcall_l5e_tf_comp_textwidth, (B) -> N);
 c!(reovim_upcall_l5e_tf_has_format_option, (N) -> B);
-
-/// B6 downcalls defined in `reovim_edit::upcall_exports`.
-mod b6 {
-    use super::V;
-    use crate::upcalls_l5_edit as decls;
-    use reovim_edit::upcall_exports as defs;
-    c!(reovim_upcall_l5e_m_get_global_marks, (V));
-    c!(reovim_upcall_l5e_m_get_buf_local_marks, (V, V));
-}

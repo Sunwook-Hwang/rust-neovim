@@ -6,11 +6,8 @@
 //! `RegisterLine::push` copies the pushed text and at most once the line. Nothing inserts or
 //! deletes in the middle of a register.
 use crate::allocation::{xfree, xrealloc};
-use core::{
-    ffi::{CStr, c_void},
-    mem::ManuallyDrop,
-    ptr, slice,
-};
+use crate::change_list::ExtraFields;
+use core::{ffi::CStr, mem::ManuallyDrop, ptr, slice};
 
 /// An `xmalloc` allocation that nothing else frees, or none.
 #[repr(transparent)]
@@ -126,7 +123,7 @@ pub struct YankRegister {
     pub width: i32,
     pub timestamp: u64,
     /// What a ShaDa file held for this register that this version does not know.
-    additional: Allocation<c_void>,
+    extra: Option<ExtraFields>,
 }
 
 impl YankRegister {
@@ -136,7 +133,7 @@ impl YankRegister {
         motion: 0,
         width: 0,
         timestamp: 0,
-        additional: Allocation::NONE,
+        extra: None,
     };
 
     pub fn new(
@@ -151,7 +148,7 @@ impl YankRegister {
             motion,
             width,
             timestamp,
-            additional: Allocation::NONE,
+            extra: None,
         };
         register.append_lines(lines);
         register
@@ -237,7 +234,7 @@ impl YankRegister {
 
     /// Frees the text and the ShaDa data (`free_register`).
     pub fn clear(&mut self) {
-        self.forget_additional();
+        self.extra = None;
         self.free_lines();
     }
 
@@ -249,20 +246,12 @@ impl YankRegister {
         self.count = 0;
     }
 
-    pub fn forget_additional(&mut self) {
-        self.additional = Allocation::NONE;
+    pub fn extra(&self) -> Option<&ExtraFields> {
+        self.extra.as_ref()
     }
 
-    pub fn additional(&self) -> *const c_void {
-        self.additional.0
-    }
-
-    /// Takes over ShaDa data; what the register had is freed.
-    ///
-    /// # Safety
-    /// `additional` is null or an `xmalloc` allocation that nothing else frees.
-    pub unsafe fn set_additional(&mut self, additional: *mut c_void) {
-        self.additional = Allocation(additional);
+    pub fn set_extra(&mut self, extra: Option<ExtraFields>) {
+        self.extra = extra;
     }
 }
 
@@ -272,7 +261,7 @@ impl Clone for YankRegister {
         let mut copy = Self {
             lines: Allocation::NONE,
             count: 0,
-            additional: Allocation::NONE,
+            extra: None,
             motion: self.motion,
             width: self.width,
             timestamp: self.timestamp,

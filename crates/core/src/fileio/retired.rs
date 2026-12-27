@@ -746,14 +746,14 @@ pub(crate) fn vim_rename_cstr(
 
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated `from` and `to` pointers.
-    let (from_cstr, to_cstr) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
-    let same_fname = crate::paths::native::same_name(from_cstr, to_cstr);
-    vim_rename_cstr(
-        from_cstr,
-        to_cstr,
-        same_fname,
-        reovim_base::option_values::FILEIGNORECASE.get(),
-    )
+    let (from, to) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
+    if rename(from, to) { 0 } else { -1 }
+}
+/// `vim_rename()`: moves the file `from` to `to`, by a copy when they are not on one file system.
+pub fn rename(from: &CStr, to: &CStr) -> bool {
+    let same_fname = crate::paths::native::same_name(from, to);
+    let ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
+    vim_rename_cstr(from, to, same_fname, ignore_case) != -1
 }
 pub use crate::filesystem::tempdir::tempname as c_vim_tempname;
 pub extern "C" fn c_write_lnum_adjust(offset: i32) {

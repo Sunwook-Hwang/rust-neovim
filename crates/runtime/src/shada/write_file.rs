@@ -1,6 +1,6 @@
 //! Publish ShaDa using a protected temporary file when merging into an existing file.
 use super::*;
-use crate::fileio::{c_modname as modname, c_vim_rename as vim_rename};
+use crate::fileio::{modname_bytes, rename};
 #[cfg(unix)]
 use crate::filesystem::operations::os_fchown;
 use crate::filesystem::{
@@ -94,22 +94,14 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
             return false;
         }
     }
-    // SAFETY: `temp` and `file` are valid NUL-terminated paths on the main thread.
-    let renamed = unsafe {
-        if vim_rename(temp.as_ptr().cast(), file.as_ptr().cast()) == -1 {
-            false
-        } else {
-            os_remove(temp);
-            true
-        }
-    };
-    if !renamed {
+    if !rename(temp, file) {
         report_semsg(
             message(Error::Rename),
             &[FormatArg::Str(temp), FormatArg::Str(file)],
         );
         return false;
     }
+    os_remove(temp);
     true
 }
 fn create_direct(file: &CStr) -> Option<ShadaFile> {
@@ -181,18 +173,10 @@ pub(super) fn reovim_shada_write_file(name: Option<&CStr>, force: bool, part: &m
         match ShadaFile::open(file.as_c_str(), 1, 0) {
             Ok(fp) => {
                 reader = Some(fp);
-                // SAFETY: `file` is a valid NUL-terminated path on the main thread; `modname` returns
-                // null or an `xmalloc`-allocated NUL-terminated path which we copy and free.
-                temp = unsafe {
-                    let raw = modname(file.as_ptr().cast(), c".tmp.a".as_ptr().cast(), false);
-                    if raw.is_null() {
-                        None
-                    } else {
-                        let bytes = CStr::from_ptr(raw.cast()).to_bytes_with_nul().to_vec();
-                        xfree(raw.cast());
-                        Some(bytes)
-                    }
-                };
+                temp = modname_bytes(Some(file.to_bytes()), b".tmp.a", false).map(|mut name| {
+                    name.push(0);
+                    name
+                });
             }
             Err(err) if err != retired::io().missing => {
                 report_semsg(

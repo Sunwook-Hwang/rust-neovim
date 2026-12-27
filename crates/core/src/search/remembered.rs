@@ -3,12 +3,9 @@
 //! The text and the ShaDa keys are shared by count: saving the patterns around a function or an
 //! autocommand, and compiling a remembered pattern, take a count instead of a copy, and a slot
 //! that gets another pattern meanwhile leaves the saved one whole.
-use crate::value::abi_types::{SearchOffset, SearchPattern};
-use core::{
-    ffi::{CStr, c_void},
-    iter::once,
-    ptr::{self, NonNull},
-};
+use crate::value::abi_types::SearchOffset;
+use core::{ffi::CStr, iter::once};
+use reovim_base::change_list::ExtraFields;
 use std::rc::Rc;
 
 /// The text of a pattern with a NUL after it. The text itself may hold a NUL: a pattern from a
@@ -38,27 +35,6 @@ impl SharedText {
     }
 }
 
-/// The keys of a pattern's ShaDa entry that this version does not know (`AdditionalData`). They
-/// are kept to be written back.
-pub struct ExtraKeys(NonNull<c_void>);
-
-impl ExtraKeys {
-    /// Takes over what the ShaDa reader collected; null when the entry had no such key.
-    ///
-    /// # Safety
-    /// `data` is null or an `xmalloc` allocation that belongs to this call.
-    pub unsafe fn from_owned(data: *mut c_void) -> Option<Rc<Self>> {
-        NonNull::new(data).map(|data| Rc::new(Self(data)))
-    }
-}
-
-impl Drop for ExtraKeys {
-    fn drop(&mut self) {
-        // SAFETY: `from_owned` took over the allocation, and this is its only owner.
-        unsafe { crate::allocation::xfree(self.0.as_ptr()) };
-    }
-}
-
 /// One of the two remembered patterns (`spats[RE_SEARCH]`, `spats[RE_SUBST]`).
 #[derive(Clone)]
 pub struct Pattern {
@@ -71,7 +47,7 @@ pub struct Pattern {
     pub(super) unclosed: bool,
     pub timestamp: u64,
     pub offset: SearchOffset,
-    pub extra: Option<Rc<ExtraKeys>>,
+    pub extra: Option<ExtraFields>,
 }
 
 impl Pattern {
@@ -93,7 +69,7 @@ impl Pattern {
         no_scs: bool,
         timestamp: u64,
         offset: SearchOffset,
-        extra: Option<Rc<ExtraKeys>>,
+        extra: Option<ExtraFields>,
     ) -> Self {
         Self {
             text,
@@ -114,48 +90,6 @@ impl Pattern {
     /// The text as C reads it; empty when there is none.
     pub(super) fn as_cstr(&self) -> &CStr {
         self.text.as_ref().map_or(c"", SharedText::as_cstr)
-    }
-
-    /// The C layout. Its pointers are lent: they are valid until this pattern is replaced.
-    pub fn as_c_layout(&self) -> SearchPattern {
-        SearchPattern {
-            pattern: self
-                .text
-                .as_ref()
-                .map_or(ptr::null_mut(), SharedText::as_c_ptr),
-            len: self.bytes().len(),
-            magic: self.magic,
-            no_scs: self.no_scs,
-            timestamp: self.timestamp,
-            offset: self.offset,
-            additional: self
-                .extra
-                .as_ref()
-                .map_or(ptr::null_mut(), |extra| extra.0.as_ptr()),
-        }
-    }
-
-    /// Takes over a pattern in the C layout.
-    ///
-    /// # Safety
-    /// `pattern` is null or an `xmalloc` allocation of `len` bytes and a NUL, `additional` is null
-    /// or one too, and both belong to this call.
-    pub(super) unsafe fn from_c_layout(pat: SearchPattern) -> Self {
-        // SAFETY: The caller hands over both allocations; the text is copied before it is freed.
-        let (text, extra) = unsafe {
-            let text = (!pat.pattern.is_null())
-                .then(|| SharedText::new(core::slice::from_raw_parts(pat.pattern, pat.len)));
-            crate::allocation::xfree(pat.pattern.cast());
-            (text, ExtraKeys::from_owned(pat.additional))
-        };
-        Self::restored(
-            text,
-            pat.magic,
-            pat.no_scs,
-            pat.timestamp,
-            pat.offset,
-            extra,
-        )
     }
 }
 
@@ -184,13 +118,5 @@ mod tests {
         assert_eq!(saved.bytes(), b"needle");
         assert_eq!(slot.as_cstr(), c"other");
         assert_eq!(Rc::strong_count(&saved.text.as_ref().unwrap().0), 1);
-    }
-
-    #[test]
-    fn no_text_is_a_null_in_the_c_layout() {
-        let layout = Pattern::EMPTY.as_c_layout();
-        assert!(layout.pattern.is_null() && layout.additional.is_null());
-        assert_eq!(layout.len, 0);
-        assert_eq!(Pattern::EMPTY.bytes(), b"");
     }
 }

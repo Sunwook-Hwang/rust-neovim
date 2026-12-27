@@ -113,44 +113,41 @@ fn vim_leave(pre: bool) {
 
 /// Runs the main-thread editor exit sequence and returns the final exit status.
 pub fn reovim_getout(mut status: i32) -> i32 {
-    // SAFETY: Main-thread process exit sequence with exclusive editor global ownership.
-    unsafe {
-        reovim_base::editor_globals::set_exiting(true);
-        time_finish();
-        if reovim_base::editor_globals::exmode_active() {
-            status = status.wrapping_add(reovim_base::editor_globals::ex_exitval());
-        }
-        exit_set_status(status);
-        if exit_reason_empty() {
-            exit_set_quit_reason();
-        }
-        invoke_all_defer();
-        hash_debug_results();
-        if reovim_base::editor_globals::v_dying() <= 1 {
-            leave_buffers();
-            vim_leave(true);
-        }
-        if exit_shada_enabled() {
-            shada_write_file(core::ptr::null(), false);
-        }
-        if reovim_base::editor_globals::v_dying() <= 1 {
-            vim_leave(false);
-        }
-        profile_dump();
-        if reovim_base::editor_globals::did_emsg() != 0 {
-            reovim_base::editor_globals::set_no_wait_return(0);
-            wait_return(0);
-        }
-        if reovim_base::option_values::TITLE.get()
-            && reovim_base::option_values::TITLEOLD.first_byte() != 0
-        {
-            exit_restore_title();
-        }
-        if reovim_base::editor_globals::garbage_collect_at_exit() {
-            garbage_collect(false);
-        }
-        status
+    reovim_base::editor_globals::set_exiting(true);
+    time_finish();
+    if reovim_base::editor_globals::exmode_active() {
+        status = status.wrapping_add(reovim_base::editor_globals::ex_exitval());
     }
+    exit_set_status(status);
+    if exit_reason_empty() {
+        exit_set_quit_reason();
+    }
+    invoke_all_defer();
+    hash_debug_results();
+    if reovim_base::editor_globals::v_dying() <= 1 {
+        leave_buffers();
+        vim_leave(true);
+    }
+    if exit_shada_enabled() {
+        shada_write_file(None, false);
+    }
+    if reovim_base::editor_globals::v_dying() <= 1 {
+        vim_leave(false);
+    }
+    profile_dump();
+    if reovim_base::editor_globals::did_emsg() != 0 {
+        reovim_base::editor_globals::set_no_wait_return(0);
+        wait_return(0);
+    }
+    if reovim_base::option_values::TITLE.get()
+        && reovim_base::option_values::TITLEOLD.first_byte() != 0
+    {
+        exit_restore_title();
+    }
+    if reovim_base::editor_globals::garbage_collect_at_exit() {
+        garbage_collect(false);
+    }
+    status
 }
 
 static PRESERVING: AtomicBool = AtomicBool::new(false);

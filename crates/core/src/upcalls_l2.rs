@@ -6,7 +6,7 @@
 
 use crate::value::List;
 use crate::value::abi_types::Exarg;
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 
 #[allow(clashing_extern_declarations, dead_code)]
@@ -92,11 +92,11 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
-    pub fn reovim_upcall_l2_shada_write_file(path: *const c_char, nomerge: bool) -> i32;
 }
 // A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
 // ABI is used.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_shada_write_file(path: Option<&CStr>, nomerge: bool) -> i32;
     pub fn reovim_upcall_l2_readfile(
         fname: *mut u8,
         sfname: *mut u8,

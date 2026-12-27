@@ -9,7 +9,7 @@ use crate::command::{
     services as csv, settings as cst, shell_controller as csc, substitution as csu,
     write_commands as cwr,
 };
-use crate::value::abi_types::{Exarg, Replacement};
+use crate::value::abi_types::Exarg;
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 use reovim_features::ex_command::ExCommand;
@@ -215,7 +215,6 @@ e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -
 e_safe!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
 e_safe!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
 e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N, ecr::retired_getfile(a, b, c, d, e, f));
-e_safe!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e_safe!(reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));

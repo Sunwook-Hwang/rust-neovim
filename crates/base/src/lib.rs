@@ -63,6 +63,7 @@ pub mod buffer_store;
 pub mod cells;
 pub mod change_list;
 pub mod char_options;
+pub mod global_marks;
 pub mod globals_retired;
 pub mod grapheme;
 pub mod group_attributes;
@@ -175,6 +176,8 @@ pub struct Mark {
     pub number: i32,
     pub timestamp: u64,
     pub view: MarkView,
+    /// The place of nvim's `additional_data`, always null: whoever keeps a mark owns its
+    /// [`change_list::ExtraFields`] beside it.
     pub additional: *mut core::ffi::c_void,
 }
 

@@ -295,12 +295,9 @@ pub mod wininfo {
 pub mod fmark {
     use super::{FMarkTag, FieldOffset};
     use crate::window_consts as window;
-    use core::ffi::c_void;
 
     pub const POSITION: FieldOffset<FMarkTag, crate::Position> =
         FieldOffset::new(window::FMARK_POSITION);
-    pub const ADDITIONAL: FieldOffset<FMarkTag, *mut c_void> =
-        FieldOffset::new(window::FMARK_ADDITIONAL);
     /// `offsetof(fmark_T, view)`.
     pub const VIEW: FieldOffset<FMarkTag, crate::MarkView> = FieldOffset::new(24);
 }
@@ -1600,8 +1597,6 @@ pub mod buf {
     /// Which buffer of the store this is. This and the state (see `buffer_store`) have the place
     /// of nvim's `b_changelist`, which no code reads by offset any more.
     pub const ID: FieldOffset<BufferTag, Option<crate::arena::BufferId>> = FieldOffset::new(1584);
-    pub const ADDITIONAL: FieldOffset<BufferTag, c_void> =
-        FieldOffset::new(window::BUFFER_ADDITIONAL);
     pub const DID_FILETYPE: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_DID_FILETYPE);
     pub const FILE_ID: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_FILE_ID);
@@ -2663,10 +2658,6 @@ mod tests {
         assert_aligned(buf::UPDATE_CHANNELS_CAPACITY);
         assert_aligned(buf::UPDATE_CHANNELS_ITEMS);
         assert_aligned(buf::UPDATE_CHANNELS_SIZE);
-        assert_eq!(
-            buf::ADDITIONAL.offset(),
-            crate::window_consts::BUFFER_ADDITIONAL
-        );
         assert_eq!(
             buf::DID_FILETYPE.offset(),
             crate::window_consts::BUFFER_DID_FILETYPE

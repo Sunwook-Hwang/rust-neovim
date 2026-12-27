@@ -291,7 +291,9 @@ fn mpack_parse_slice(
     status
 }
 
-fn mpack_unpack_slice(input: &mut &[u8], result: &mut Value) -> i32 {
+/// Reads one value from the front of `input`, which moves on behind what was read. The status is
+/// not 0 when the bytes are none.
+pub fn mpack_unpack_slice(input: &mut &[u8], result: &mut Value) -> i32 {
     *result = Value::unknown();
     let mut tokbuf = TokenBuffer::default();
     let mut state = MpackStreamState::default();

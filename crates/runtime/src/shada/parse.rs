@@ -1,18 +1,16 @@
 //! Decode one framed ShaDa record, preserving unrecognized fields and entries for later writes.
 use super::{history::*, *};
 use crate::{
-    allocation::xmalloc,
     mpack::{
         MPACK_EOF, MPACK_ERROR, MPACK_MAX_OBJECT_DEPTH, MPACK_NOMEM, MPACK_OK, MPACK_TOKEN_ARRAY,
         MPACK_TOKEN_BIN, MPACK_TOKEN_MAP, MPACK_TOKEN_SINT, MPACK_TOKEN_STR, MPACK_TOKEN_UINT,
         Node, UnpackerReader, parser_pop_in_slice, parser_push_in_slice, read_slice, rtoken_slice,
         unpack_sint, unpack_uint,
     },
-    value::decode::{decode_bytes, msgpack::unpack_typval},
+    value::decode::{decode_bytes, msgpack::mpack_unpack_slice},
 };
 use core::mem::size_of;
-use reovim_edit::input::history::UnknownFields;
-use std::{ffi::CString, rc::Rc};
+use std::ffi::CString;
 
 #[derive(Default)]
 struct AdditionalBuf {
@@ -26,13 +24,8 @@ impl AdditionalBuf {
         self.bytes.extend_from_slice(data);
     }
 
-    fn into_native(self) -> Native {
-        if self.count == 0 {
-            return ptr::null_mut();
-        }
-        let size = self.bytes.len() as u32;
-        let head = [self.count.to_ne_bytes(), size.to_ne_bytes()];
-        dup_parts(&[head.as_flattened(), &self.bytes, b"\0"]).cast()
+    fn into_fields(self) -> Option<ExtraFields> {
+        ExtraFields::new(self.count, self.bytes)
     }
 }
 
@@ -94,29 +87,6 @@ enum Error {
     BufferCol,
     BufferFile,
     ExtraBytes,
-}
-/// The `parts` one behind the other in one `xmalloc` block of their size.
-fn dup_parts(parts: &[&[u8]]) -> *mut u8 {
-    let len = parts.iter().map(|part| part.len()).sum();
-    // SAFETY: `xmalloc` returns `len` writable bytes, and the parts together have `len`.
-    unsafe {
-        let start = xmalloc(len).cast::<u8>();
-        let mut end = start;
-        for part in parts {
-            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
-            end = end.add(part.len());
-        }
-        start
-    }
-}
-pub(super) fn dupz_bytes(bytes: &[u8]) -> *mut u8 {
-    dup_parts(&[bytes, b"\0"])
-}
-fn dup_api_string(bytes: &[u8]) -> ApiString {
-    ApiString {
-        data: dupz_bytes(bytes),
-        size: bytes.len(),
-    }
 }
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
@@ -256,18 +226,8 @@ impl<'a> Reader<'a> {
         self.bytes.len()
     }
 
-    fn take_unknown(&mut self) -> Option<Rc<UnknownFields>> {
-        let AdditionalBuf { count, bytes } = core::mem::take(&mut self.extra);
-        (count != 0).then(|| {
-            Rc::new(UnknownFields {
-                count,
-                bytes: bytes.into(),
-            })
-        })
-    }
-
-    fn take_extra(&mut self) -> Native {
-        core::mem::take(&mut self.extra).into_native()
+    fn take_extra(&mut self) -> Option<ExtraFields> {
+        core::mem::take(&mut self.extra).into_fields()
     }
 
     fn detail_cstr(&self) -> Option<&CStr> {
@@ -552,7 +512,7 @@ impl<'a> Reader<'a> {
                 if !has(s.fields, 8) {
                     return Err(Error::SearchPattern);
                 }
-                s.pattern = dup_api_string(pat);
+                s.pattern = pat.into();
             }
             EntryData::GlobalMark(m)
             | EntryData::Jump(m)
@@ -574,10 +534,8 @@ impl<'a> Reader<'a> {
                 if let Some(col) = dict.col {
                     m.position[1] = col as i32;
                 }
-                if let Some(file) = dict.file {
-                    m.filename = dupz_bytes(file);
-                }
-                validate_mark_fields(m.position[0], m.position[1], !m.filename.is_null())?;
+                validate_mark_fields(m.position[0], m.position[1], dict.file.is_some())?;
+                m.filename = text_until_nul(dict.file.unwrap_or_default());
             }
             EntryData::Register(r) => {
                 let mut d = RegDict::default();
@@ -627,7 +585,6 @@ impl<'a> Reader<'a> {
                     kind,
                     text: CString::new(s).unwrap_or_default().into(),
                     separator,
-                    unknown: None,
                 };
                 return Ok(n as usize - 2 - usize::from(search));
             }
@@ -637,7 +594,7 @@ impl<'a> Reader<'a> {
                     return Err(Error::VariableArray);
                 }
                 let name = self.string().ok_or(Error::VariableName)?;
-                v.name = dupz_bytes(name);
+                v.name = text_until_nul(name);
                 if let Some(s) = self.string() {
                     let blob = n > 2;
                     if blob && self.integer() != Some(10) {
@@ -646,12 +603,7 @@ impl<'a> Reader<'a> {
                     v.value = decode_bytes(Some(s), blob);
                     return Ok(n as usize - 2 - usize::from(blob));
                 }
-                let mut pos = self.bytes.as_ptr();
-                let mut len = self.bytes.len();
-                // SAFETY: `pos` and `len` denote a valid readable slice within `'a`, and `v.value` is writable.
-                let status = unsafe { unpack_typval(&raw mut pos, &raw mut len, &raw mut v.value) };
-                let consumed = self.bytes.len().saturating_sub(len);
-                self.bytes = &self.bytes[consumed..];
+                let status = mpack_unpack_slice(&mut self.bytes, &mut v.value);
                 if status != 0 {
                     return Err(Error::VariableValue);
                 }
@@ -663,7 +615,7 @@ impl<'a> Reader<'a> {
                     return Err(Error::SubArray);
                 }
                 let s = self.string().ok_or(Error::SubType)?;
-                *sub = dupz_bytes(s);
+                *sub = text_until_nul(s);
                 return Ok(n as usize - 1);
             }
             EntryData::Buffers(items) => {
@@ -681,14 +633,13 @@ impl<'a> Reader<'a> {
                     if !self.unpack_buf(&mut d, &mut ext) {
                         return Err(Error::BufferDict);
                     }
-                    let filename = d.file.map_or(ptr::null_mut(), dupz_bytes);
                     let pos = [d.line.unwrap_or(1) as i32, d.col.unwrap_or(0) as i32, 0];
+                    validate_buffer_fields(pos[0], pos[1], d.file.is_some())?;
                     items.push(Buffer {
                         pos,
-                        filename,
-                        extra: ext.into_native(),
+                        filename: text_until_nul(d.file.unwrap_or_default()),
+                        extra: ext.into_fields(),
                     });
-                    validate_buffer_fields(pos[0], pos[1], !filename.is_null())?;
                 }
             }
             EntryData::Empty | EntryData::Unknown { .. } => std::process::abort(),
@@ -747,14 +698,12 @@ pub(super) fn reovim_shada_read_next_item(
             Err(id) => {
                 if id == Error::Missing {
                     out.timestamp = stamp;
-                    out.owned = true;
                 }
                 error(id, pos, None);
                 return Status::NotShaDa;
             }
         };
         out.timestamp = stamp;
-        out.owned = true;
         let ItemHeaderPlan {
             len,
             unknown,
@@ -806,10 +755,7 @@ pub(super) fn reovim_shada_read_next_item(
         out.data = EntryData::default_for_kind(kind as i32);
         let success = reader.body(out, pos);
         if success {
-            match &mut out.data {
-                EntryData::History(line) => line.unknown = reader.take_unknown(),
-                _ => out.extra = reader.take_extra(),
-            }
+            out.extra = reader.take_extra();
             return Status::Success;
         }
         *out = Entry::empty();

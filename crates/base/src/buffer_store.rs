@@ -64,6 +64,8 @@ struct BufferState {
     changes: RefCell<ChangeList>,
     marks: RefCell<BufferMarks>,
     extmarks: RefCell<Extmarks>,
+    /// What a newer version wrote about the buffer to the buffer list of the ShaDa file.
+    listed_extra: RefCell<Option<ExtraFields>>,
     /// The windows that show this buffer and are in the window list of a tab page. `b_nwindows` counts
     /// less while a window closes.
     windows: RefCell<WindowList>,
@@ -82,6 +84,7 @@ impl BufferState {
             changes,
             marks,
             extmarks,
+            listed_extra,
             windows,
         } = self;
         for window in windows.borrow_mut().windows.drain(..) {
@@ -91,6 +94,7 @@ impl BufferState {
         changes.take();
         marks.borrow_mut().clear();
         extmarks.take();
+        listed_extra.take();
     }
 }
 
@@ -226,9 +230,15 @@ impl LiveBuffer<'_> {
         self.read(MARK_KEYS) != 0
     }
 
-    /// The change list, oldest entry first. The marks still belong to the buffer.
-    pub fn change_marks(self) -> Vec<Mark> {
-        self.with_state(|state| state.changes.borrow().marks().collect())
+    /// The change list, oldest entry first, with what the ShaDa file had for each entry.
+    pub fn change_marks(self) -> Vec<(Mark, Option<ExtraFields>)> {
+        self.with_state(|state| {
+            let changes = state.changes.borrow();
+            changes
+                .marks()
+                .map(|(mark, extra)| (mark, extra.cloned()))
+                .collect()
+        })
     }
 
     /// Runs `visit` on the position of each change, oldest first; it must not change the buffer.
@@ -244,10 +254,19 @@ impl LiveBuffer<'_> {
         self.with_state(|state| state.changes.borrow().len() as i32)
     }
 
-    /// A copy of the mark. Its `additional` data still belongs to the buffer.
     #[inline]
     pub fn mark(self, mark: BufferMark) -> Mark {
         self.with_state(|state| state.marks.borrow().get(mark))
+    }
+
+    /// What a newer version wrote to the ShaDa file with the mark.
+    pub fn mark_extra(self, mark: BufferMark) -> Option<ExtraFields> {
+        self.with_state(|state| state.marks.borrow().extra(mark).cloned())
+    }
+
+    /// What a newer version wrote about the buffer to the buffer list of the ShaDa file.
+    pub fn listed_extra(self) -> Option<ExtraFields> {
+        self.with_state(|state| state.listed_extra.borrow().clone())
     }
 
     /// The positions of `'a` to `'z`.
@@ -460,6 +479,12 @@ impl LiveBufferMut<'_> {
 
     pub fn clear_changes(&mut self) {
         self.with_changes(ChangeList::clear);
+    }
+
+    /// See [`LiveBuffer::listed_extra`].
+    pub fn set_listed_extra(&mut self, extra: Option<ExtraFields>) {
+        self.as_ref()
+            .with_state(|state| state.listed_extra.replace(extra));
     }
 
     /// See [`ChangeList::merge`].

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::value::{self, window::host::columns_val};
 use core::{ffi::CStr, ptr};
+use reovim_base::allocation::HeapText;
 use reovim_base::tag_stack::TagSlot;
 use std::ffi::CString;
 pub(super) const BUFFER_NUMBER: usize = 0;
@@ -146,16 +147,8 @@ fn row_text(row: TagDisplayRow<'_>) -> Vec<u8> {
 
 /// The name of the file `slot` goes back to, or the text of the line when it is in the current
 /// buffer. `None` when the file is gone.
-fn origin_name(slot: &TagSlot) -> Option<CString> {
-    let mut mark = slot.mark();
-    // SAFETY: `mark` is a complete mark that lives until the call returns.
-    let name = unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_fm_getname(&raw mut mark, 30) };
-    // SAFETY: The result is null or an allocated NUL-terminated string that belongs to this caller.
-    unsafe {
-        let copy = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
-        crate::allocation::xfree(name.cast());
-        copy
-    }
+fn origin_name(slot: &TagSlot) -> Option<HeapText> {
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_fm_getname(&slot.mark(), 30)
 }
 
 pub fn reovim_tag_show_stack() {

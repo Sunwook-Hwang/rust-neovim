@@ -78,16 +78,6 @@ e!(
     (xp: &reovim_base::expand::Expand, index: N) -> *mut u8,
     crate::input::history::reovim_get_history_arg(xp, index)
 );
-e!(
-    reovim_upcall_l5e_m_get_global_marks,
-    (a: V),
-    if let Some(mut list) = crate::value::ListMut::from_raw(a.cast()) { m::reovim_get_global_marks(&mut list) }
-);
-e!(
-    reovim_upcall_l5e_m_get_buf_local_marks,
-    (a: V, b: V),
-    if let (Some(buffer), Some(mut list)) = (reovim_state::typed_refs::BufferRef::from_raw(a), crate::value::ListMut::from_raw(b.cast())) { m::reovim_get_buf_local_marks(buffer, &mut list) }
-);
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).
 // The generator cannot see this crate, so it declares them `extern "C"` by their C names.

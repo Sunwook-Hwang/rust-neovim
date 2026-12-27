@@ -1274,12 +1274,10 @@ pub unsafe extern "C-unwind" fn reovim_typval_tostring(tv: *mut Value, quotes: b
     // SAFETY: `tv` is NULL or a live `Value`.
     typval_to_string_owned(unsafe { tv.as_mut() }, quotes)
 }
-parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
-    let mut value = value;
-    // SAFETY: `name` is a NUL-terminated variable name.
-    let name = unsafe { CStr::from_ptr(name.cast()) };
-    with_saved_funccal(|| vars::set_variable(name, &mut value, false, false));
-});
+/// `var_set_global()`: gives the global variable `name` the value, which is moved out.
+pub fn set_global(name: &CStr, value: &mut Value) {
+    with_saved_funccal(|| vars::set_variable(name, value, false, false));
+}
 #[inline]
 pub(super) fn watched(dict: Option<&Dict>) -> bool {
     dict.is_some_and(Dict::is_watched)
@@ -2125,7 +2123,6 @@ macro_rules! parser_export {
         }
     };
 }
-parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
 /// [`unlet_variable`] for the command crate.
 ///
 /// # Safety
@@ -2330,10 +2327,7 @@ pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
 }
 
 pub mod direct {
-    pub use super::{
-        reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour,
-        reovim_var_set_global as var_set_global,
-    };
+    pub use super::{reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour};
 }
 
 #[cfg(test)]

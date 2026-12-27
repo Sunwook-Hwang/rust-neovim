@@ -1,23 +1,7 @@
 //! ShaDa record payloads and the MessagePack stream framing used by :wshada and contexts.
 use super::{history::*, snapshots::*, *};
-use crate::{
-    event::packer::{self, Buffer as Packer},
-    filesystem::buffered::entry_file_flush,
-    maps::{self, Set},
-};
-use core::mem;
+use crate::event::packer;
 use reovim_expr::value::expression::evaluator::encode;
-
-#[repr(C)]
-struct Additional {
-    count: u32,
-    size: u32,
-    bytes: [u8; 0],
-}
-
-fn buffer_needs_flush(remaining: isize) -> bool {
-    remaining < 36
-}
 
 fn encode_msgpack_bool(v: bool) -> u8 {
     0xc2 + u8::from(v)
@@ -273,163 +257,90 @@ fn encode_entry_header(kind: u64, timestamp: u64, payload_len: usize) -> MsgPack
     hdr
 }
 
-pub(super) fn additional_parts<'a>(p: Native) -> (u32, &'a [u8]) {
-    // SAFETY: `p` is either null or points to a valid `Additional` header with `size` trailing bytes.
-    unsafe {
-        match p.cast::<Additional>().as_ref() {
-            Some(a) => (
-                a.count,
-                core::slice::from_raw_parts(a.bytes.as_ptr(), a.size as usize),
-            ),
-            None => (0, &[]),
+fn pack_payload(out: &mut MsgPackVec, e: &Entry) -> bool {
+    let (extra_count, extra_bytes) = ExtraFields::parts(e.extra.as_ref());
+    let mark_kind = e.kind_u64() as i32;
+    match &e.data {
+        EntryData::Unknown { bytes, .. } => {
+            if !bytes.is_empty() {
+                out.write_raw(bytes);
+            }
         }
-    }
-}
-
-pub(super) fn api_bytes<'a>(s: ApiString) -> &'a [u8] {
-    if s.size == 0 || s.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Non-empty `ApiString` carries `s.size` readable bytes at `s.data`.
-        unsafe { core::slice::from_raw_parts(s.data, s.size) }
-    }
-}
-
-unsafe extern "C" fn reovim_shada_flush_file_buffer(b: *mut Packer) {
-    // SAFETY: `b` is a live file-backed `Packer` whose `data` points to its `File`.
-    unsafe {
-        let fd = (*b).data.cast::<File>();
-        (*fd).write_pos = (*b).cursor;
-        (*b).integer = i64::from(entry_file_flush(fd.cast()));
-        (*b).cursor = (*fd).write_pos;
-    }
-}
-
-pub(super) fn reovim_shada_packer_buffer_for_file(fd: &mut File) -> Packer {
-    // SAFETY: `fd` is a valid `File` with a 4096-byte buffer and `write_pos` within it.
-    unsafe {
-        if buffer_needs_flush(fd.buffer.add(4096).offset_from(fd.write_pos)) {
-            entry_file_flush((&raw mut *fd).cast());
-        }
-        Packer {
-            start: fd.buffer,
-            cursor: fd.write_pos,
-            end: fd.buffer.add(4096),
-            data: (&raw mut *fd).cast(),
-            integer: 0,
-            flush: reovim_shada_flush_file_buffer,
-        }
-    }
-}
-
-fn str_bytes(s: &[u8]) -> ApiString {
-    ApiString {
-        data: s.as_ptr().cast_mut(),
-        size: s.len(),
-    }
-}
-
-pub(super) fn cstring(s: &CStr) -> ApiString {
-    str_bytes(s.to_bytes())
-}
-
-fn pack_payload(out: &mut MsgPackVec, e: &mut Entry) -> bool {
-    // SAFETY: `e.data` holds valid NUL-terminated strings/slices for the active variant.
-    unsafe {
-        let (extra_count, extra_bytes) = additional_parts(e.extra);
-        let mark_kind = e.kind_u64() as i32;
-        match &mut e.data {
-            EntryData::Unknown { bytes, .. } => {
-                if !bytes.is_empty() {
-                    out.write_raw(bytes);
+        EntryData::Header(fields) => {
+            out.write_map(fields.len() as u32);
+            for (key, value) in fields {
+                out.write_str(key);
+                match value {
+                    HeaderValue::Text(text) => out.write_bin(text.to_bytes()),
+                    HeaderValue::Integer(number) => out.write_int(*number),
                 }
             }
-            EntryData::Header(d) => {
-                out.write_map(d.size as u32);
-                let pairs = if d.size > 0 && !d.items.is_null() {
-                    core::slice::from_raw_parts(d.items, d.size)
-                } else {
-                    &[]
-                };
-                for pair in pairs {
-                    out.write_str(api_bytes(pair.key));
-                    match pair.value.kind {
-                        4 => out.write_bin(api_bytes(pair.value.data.string)),
-                        2 => out.write_int(pair.value.data.integer),
-                        _ => std::process::abort(),
-                    }
-                }
-            }
-            EntryData::Search(s) => {
-                pack_search_payload(out, s, api_bytes(s.pattern), extra_count, extra_bytes);
-            }
-            EntryData::Substitution(sub) => {
-                out.write_array(1 + extra_count);
-                out.write_bin(CStr::from_ptr((*sub).cast()).to_bytes());
-                out.write_raw(extra_bytes);
-            }
-            EntryData::History(h) => {
-                let (count, unknown) = h
-                    .unknown
-                    .as_ref()
-                    .map_or((0, &[][..]), |fields| (fields.count, &fields.bytes));
-                pack_history_payload(out, h.kind, h.text.to_bytes(), h.separator, count, unknown);
-            }
-            EntryData::Register(r) => {
-                pack_register_payload(
-                    out,
-                    r,
-                    r.lines
-                        .as_slice()
-                        .iter()
-                        .map(reovim_base::yank_register::RegisterLine::as_bytes),
-                    extra_count,
-                    extra_bytes,
+        }
+        EntryData::Search(s) => {
+            pack_search_payload(out, s, &s.pattern, extra_count, extra_bytes);
+        }
+        EntryData::Substitution(sub) => {
+            out.write_array(1 + extra_count);
+            out.write_bin(sub.to_bytes());
+            out.write_raw(extra_bytes);
+        }
+        EntryData::History(h) => {
+            let text = h.text.to_bytes();
+            pack_history_payload(out, h.kind, text, h.separator, extra_count, extra_bytes);
+        }
+        EntryData::Register(r) => {
+            pack_register_payload(
+                out,
+                r,
+                r.lines
+                    .as_slice()
+                    .iter()
+                    .map(reovim_base::yank_register::RegisterLine::as_bytes),
+                extra_count,
+                extra_bytes,
+            );
+        }
+        EntryData::Variable(var) => {
+            let blob = var.value.kind == 10;
+            out.write_array(2 + u32::from(blob) + extra_count);
+            out.write_bin(var.name.to_bytes());
+            let description = format_var_description(var.name.to_bytes_with_nul());
+            let mut packed = Vec::new();
+            let label = CStr::from_bytes_until_nul(&description).unwrap_or_default();
+            if !encode::msgpack(&var.value, label, &mut packed) {
+                report_semsg(
+                    (retired::io().message)(Message::FailedVariable as i32),
+                    &[FormatArg::Str(&var.name)],
                 );
+                return false;
             }
-            EntryData::Variable(var) => {
-                let blob = var.value.kind == 10;
-                let name_cstr = CStr::from_ptr(var.name.cast());
-                out.write_array(2 + u32::from(blob) + extra_count);
-                out.write_bin(name_cstr.to_bytes());
-                let description = format_var_description(name_cstr.to_bytes_with_nul());
-                let mut packed = Vec::new();
-                let label = CStr::from_bytes_until_nul(&description).unwrap_or_default();
-                if !encode::msgpack(&var.value, label, &mut packed) {
-                    report_semsg(
-                        (retired::io().message)(Message::FailedVariable as i32),
-                        &[FormatArg::Str(name_cstr)],
-                    );
-                    return false;
-                }
-                out.write_raw(&packed);
-                if blob {
-                    out.write_int(10);
-                }
-                out.write_raw(extra_bytes);
+            out.write_raw(&packed);
+            if blob {
+                out.write_int(10);
             }
-            EntryData::GlobalMark(m)
-            | EntryData::Jump(m)
-            | EntryData::LocalMark(m)
-            | EntryData::Change(m) => {
-                let filename = CStr::from_ptr(m.filename.cast()).to_bytes();
-                pack_mark_payload(out, mark_kind, m, filename, extra_count, extra_bytes);
-            }
-            EntryData::Buffers(buffers) => {
-                out.write_array(buffers.len() as u32);
-                for buf in buffers.iter() {
-                    let filename = CStr::from_ptr(buf.filename.cast()).to_bytes();
-                    let (buf_extra_count, buf_extra_bytes) = additional_parts(buf.extra);
-                    pack_buffer_item(out, buf.pos, filename, buf_extra_count, buf_extra_bytes);
-                }
-            }
-            EntryData::Empty => std::process::abort(),
+            out.write_raw(extra_bytes);
         }
-        true
+        EntryData::GlobalMark(m)
+        | EntryData::Jump(m)
+        | EntryData::LocalMark(m)
+        | EntryData::Change(m) => {
+            let filename = m.filename.to_bytes();
+            pack_mark_payload(out, mark_kind, m, filename, extra_count, extra_bytes);
+        }
+        EntryData::Buffers(buffers) => {
+            out.write_array(buffers.len() as u32);
+            for buf in buffers.iter() {
+                let filename = buf.filename.to_bytes();
+                let (buf_extra_count, buf_extra_bytes) = ExtraFields::parts(buf.extra.as_ref());
+                pack_buffer_item(out, buf.pos, filename, buf_extra_count, buf_extra_bytes);
+            }
+        }
+        EntryData::Empty => std::process::abort(),
     }
+    true
 }
 
-pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: usize) -> i32 {
+pub(super) fn reovim_shada_pack_entry(out: &mut File, e: &Entry, limit: usize) -> i32 {
     let mut payload = MsgPackVec::new();
     if !pack_payload(&mut payload, e) {
         return 3;
@@ -437,24 +348,14 @@ pub(super) fn reovim_shada_pack_entry(out: &mut Packer, e: &mut Entry, limit: us
     let bytes = payload.as_slice();
     if pack_within_limit(bytes.len(), limit) {
         let header = encode_entry_header(e.kind_u64(), e.timestamp, bytes.len());
-        // SAFETY: `out` is an initialized `Packer` with `cursor <= end` and a valid `flush` callback.
-        unsafe {
-            if buffer_needs_flush(out.end.offset_from(out.cursor)) {
-                (out.flush)(out);
-            }
-            packer::reovim_rpc_mpack_raw(header.as_slice().as_ptr(), header.as_slice().len(), out);
-            if !bytes.is_empty() {
-                packer::reovim_rpc_mpack_raw(bytes.as_ptr(), bytes.len(), out);
-            }
-        }
-        if out.integer != 0 {
+        if !(out.append(header.as_slice()) && out.append(bytes)) {
             return 2;
         }
     }
     0
 }
 
-fn pack_entry_into_vec(out: &mut Vec<u8>, e: &mut Entry) {
+fn pack_entry_into_vec(out: &mut Vec<u8>, e: &Entry) {
     let mut payload = MsgPackVec::new();
     if !pack_payload(&mut payload, e) {
         return;
@@ -465,7 +366,7 @@ fn pack_entry_into_vec(out: &mut Vec<u8>, e: &mut Entry) {
     out.extend_from_slice(bytes);
 }
 
-fn encode_entries(entries: &mut [Entry]) -> Vec<u8> {
+fn encode_entries(entries: &[Entry]) -> Vec<u8> {
     let mut out = Vec::new();
     for item in entries {
         if !item.is_empty() {
@@ -478,7 +379,7 @@ fn encode_entries(entries: &mut [Entry]) -> Vec<u8> {
 pub(crate) fn reovim_shada_encode_regs() -> Vec<u8> {
     let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
     reovim_shada_initialize_registers(&mut regs, -1);
-    encode_entries(&mut regs)
+    encode_entries(&regs)
 }
 
 pub(crate) fn reovim_shada_encode_jumps() -> Vec<u8> {
@@ -487,7 +388,7 @@ pub(crate) fn reovim_shada_encode_jumps() -> Vec<u8> {
     reovim_shada_find_removable_bufs(&mut set, &mut part);
     let mut jumps: [Entry; 100] = core::array::from_fn(|_| Entry::empty());
     let count = reovim_shada_init_jumps(&mut jumps, &set);
-    encode_entries(&mut jumps[..count])
+    encode_entries(&jumps[..count])
 }
 
 pub(crate) fn reovim_shada_encode_buflist() -> Vec<u8> {
@@ -495,13 +396,12 @@ pub(crate) fn reovim_shada_encode_buflist() -> Vec<u8> {
     let mut set = std::collections::HashSet::new();
     reovim_shada_find_removable_bufs(&mut set, &mut part);
     let (timestamp, items) = reovim_shada_get_buflist(&set);
-    let mut entry = Entry {
-        owned: false,
+    let entry = Entry {
         timestamp,
-        extra: ptr::null_mut(),
+        extra: None,
         data: EntryData::Buffers(items),
     };
-    encode_entries(core::slice::from_mut(&mut entry))
+    encode_entries(core::slice::from_ref(&entry))
 }
 
 pub(crate) fn reovim_shada_encode_gvars() -> Vec<u8> {
@@ -509,16 +409,12 @@ pub(crate) fn reovim_shada_encode_gvars() -> Vec<u8> {
     let mut out = Vec::new();
     for_each_shada_var(7, |name, value| {
         if !matches!(value.kind, 3 | 9) {
-            let mut e = Entry {
+            let e = Entry {
                 timestamp,
-                owned: false,
-                extra: ptr::null_mut(),
-                data: EntryData::Variable(Variable {
-                    name: name.as_ptr().cast_mut().cast(),
-                    value: *value,
-                }),
+                extra: None,
+                data: EntryData::Variable(Variable { name, value }),
             };
-            pack_entry_into_vec(&mut out, &mut e);
+            pack_entry_into_vec(&mut out, &e);
         }
         true
     });
@@ -528,15 +424,12 @@ pub(crate) fn reovim_shada_encode_gvars() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
 
     #[test]
-    fn encode_msgpack_bool_and_buffer_flush_threshold() {
+    fn msgpack_bools_are_one_byte() {
         assert_eq!(encode_msgpack_bool(false), 0xc2);
         assert_eq!(encode_msgpack_bool(true), 0xc3);
-        assert!(buffer_needs_flush(35));
-        assert!(buffer_needs_flush(0));
-        assert!(!buffer_needs_flush(36));
-        assert!(!buffer_needs_flush(4096));
     }
 
     #[test]
@@ -553,7 +446,7 @@ mod tests {
         let m = Mark {
             name: b'A',
             position: [10, 3, 0],
-            filename: ptr::null_mut(),
+            filename: Rc::default(),
         };
         pack_mark_payload(&mut mark_out, 8, &m, b"/a", 0, &[]);
         // fixmap(4): "f" -> bin("/a"), "l" -> 10, "c" -> 3, "n" -> 'A'
@@ -573,7 +466,7 @@ mod tests {
 
     #[test]
     fn search_map_len_counts_only_non_default_fields() {
-        let defaults = Search {
+        let defaults = || Search {
             fields: 0,
             magic: true,
             smartcase: false,
@@ -584,26 +477,23 @@ mod tests {
             highlight: false,
             backward: false,
             offset: 0,
-            pattern: ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            },
+            pattern: Box::default(),
         };
-        assert_eq!(search_map_len(&defaults, 0), 1);
-        assert_eq!(search_map_len(&defaults, 2), 3);
+        assert_eq!(search_map_len(&defaults(), 0), 1);
+        assert_eq!(search_map_len(&defaults(), 2), 3);
 
         let customized = Search {
             magic: false,
             smartcase: true,
             backward: true,
             offset: -3,
-            ..defaults
+            ..defaults()
         };
         // pattern(1) + magic(1) + smartcase(1) + backward(1) + offset(1) + extra(1) = 6
         assert_eq!(search_map_len(&customized, 1), 6);
 
         let mut out = MsgPackVec::new();
-        pack_search_payload(&mut out, &defaults, b"hi", 0, &[]);
+        pack_search_payload(&mut out, &defaults(), b"hi", 0, &[]);
         // fixmap(1): "sp" -> bin("hi")
         assert_eq!(
             out.as_slice(),
@@ -622,10 +512,11 @@ mod tests {
         };
         assert_eq!(register_map_len(&minimal, 0), 2);
         let full = Register {
+            name: b'a',
             kind: 2,
+            lines: RegisterLines::Owned(Vec::new()),
             unnamed: true,
             width: 12,
-            ..minimal.clone()
         };
         assert_eq!(register_map_len(&full, 3), 8);
 
@@ -650,13 +541,13 @@ mod tests {
         let default_local = Mark {
             name: b'"',
             position: [1, 0, 0],
-            filename: ptr::null_mut(),
+            filename: Rc::default(),
         };
         assert_eq!(mark_map_len(10, &default_local, 0), 1);
         let custom_jump = Mark {
             name: b'A',
             position: [42, 7, 0],
-            filename: ptr::null_mut(),
+            filename: Rc::default(),
         };
         assert_eq!(mark_map_len(8, &custom_jump, 2), 6);
 

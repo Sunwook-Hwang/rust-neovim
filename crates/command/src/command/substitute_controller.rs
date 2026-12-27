@@ -153,7 +153,13 @@ impl Substitution {
                 return Ok(None);
             }
         } else if e.skip == 0 {
-            repeated = Some(last_replacement().ok_or(SubError::NoPrevious)?);
+            repeated = Some(
+                last_replacement()
+                    .ok_or(SubError::NoPrevious)?
+                    .text
+                    .as_ref()
+                    .to_owned(),
+            );
             keeps_line_end = live_window().read(win::CURSWANT) == MAXCOL;
         }
         let flags_at = given.as_ref().map_or(0, |given| given.flags_at);

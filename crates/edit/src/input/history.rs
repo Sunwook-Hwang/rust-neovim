@@ -6,6 +6,7 @@
 //! message or a mapping in between can run code that changes the history.
 use super::*;
 use crate::value::{Value, ValueRef};
+use reovim_base::change_list::ExtraFields;
 use reovim_base::expand::Expand;
 use std::ffi::CString;
 use std::rc::Rc;
@@ -156,13 +157,6 @@ fn compute_history_resize_plan(old_len: usize, new_len: usize, newest: i32) -> H
     }
 }
 
-/// Fields of a ShaDa entry that this editor does not know: they are written back as they were read.
-#[derive(Debug)]
-pub struct UnknownFields {
-    pub count: u32,
-    pub bytes: Box<[u8]>,
-}
-
 /// One line of a history.
 #[derive(Clone, Debug)]
 pub struct HistoryLine {
@@ -171,7 +165,8 @@ pub struct HistoryLine {
     /// The character that started a search; NUL in the other histories.
     pub separator: u8,
     pub timestamp: u64,
-    pub unknown: Option<Rc<UnknownFields>>,
+    /// What a newer version wrote to the ShaDa file with the line.
+    pub extra: Option<ExtraFields>,
 }
 
 struct Ring {
@@ -296,7 +291,7 @@ impl Ring {
         self.number += 1;
         line.number = self.number;
         line.timestamp = os_time_now();
-        line.unknown = None;
+        line.extra = None;
         self.put(newest, Some(line));
         true
     }
@@ -316,7 +311,7 @@ impl Ring {
             text,
             separator,
             timestamp: os_time_now(),
-            unknown: None,
+            extra: None,
         };
         self.put(index, Some(line));
     }
@@ -1000,7 +995,7 @@ mod tests {
                     text: CString::new(number.to_string()).unwrap().into(),
                     separator: 0,
                     timestamp: 0,
-                    unknown: None,
+                    extra: None,
                 })
             })
             .collect();

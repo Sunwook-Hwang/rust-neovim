@@ -1,58 +1,23 @@
 //! Gather editor state, merge on-disk records, and write ShaDa in its established record order.
 use super::{history::*, merge::*, pack::*, snapshots::*, *};
-use crate::upcalls_l5_edit::{
-    reovim_upcall_l5e_m_global_iter as mark_global_iter,
-    reovim_upcall_l5e_m_set_last_cursor as set_last_cursor,
-};
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor as set_last_cursor;
 use crate::{
-    allocation::xcalloc,
-    decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
-    event::packer::Buffer as Packer,
-    value::{Value, abi_types::Mark as EditorMark, window::frame::direct::buflist_findnr},
+    value::{Value, abi_types::Mark as EditorMark},
 };
 use reovim_base::buffer_marks::BufferMark;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::global_marks::{self, GlobalMarkName};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindowMut, buf, win};
-use reovim_expr::value::expression::evaluator::{
-    direct::get_copy_id,
-    gc::direct::{set_ref_in_dict, set_ref_in_list_items},
-};
+use reovim_expr::value::expression::evaluator::gc::contains_itself;
 use std::collections::HashSet;
+use std::rc::Rc;
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) win_pos: usize,
 }
-#[repr(C)]
-pub(super) struct Replacement {
-    pub text: *mut u8,
-    pub timestamp: u64,
-    pub extra: Native,
-}
-
-impl Default for Replacement {
-    fn default() -> Self {
-        Self {
-            text: ptr::null_mut(),
-            timestamp: 0,
-            extra: ptr::null_mut(),
-        }
-    }
-}
-
-impl Replacement {
-    /// Snapshot the current substitute replacement string.
-    pub(super) fn current() -> Self {
-        let last = retired_sub_get_replacement();
-        Self {
-            text: last.sub,
-            timestamp: last.timestamp as u64,
-            extra: last.additional_data.cast(),
-        }
-    }
-}
 use crate::upcalls_l3::reovim_upcall_l3_search_was_last_used as search_was_last_used;
-use crate::value::abi_types::longVersion;
-use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
+use reovim_command::command::ex_cmds_retired::last_replacement;
 struct Options {
     limit: usize,
     files: usize,
@@ -61,10 +26,16 @@ struct Options {
     reg_lines: i32,
     history: [bool; 5],
 }
-fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
+fn mark_entry(
+    kind: i32,
+    name: u8,
+    filename: Rc<CStr>,
+    m: EditorMark,
+    extra: Option<ExtraFields>,
+) -> Entry {
     let mark = Mark {
         name,
-        filename: fname,
+        filename,
         position: [m.position.line, m.position.col, m.position.extra],
     };
     let data = match kind {
@@ -75,9 +46,8 @@ fn mark_entry(kind: i32, name: u8, fname: *mut u8, m: EditorMark) -> Entry {
         _ => std::process::abort(),
     };
     Entry {
-        owned: false,
         timestamp: m.timestamp,
-        extra: m.additional,
+        extra,
         data,
     }
 }
@@ -133,164 +103,109 @@ fn resolve_history_limit(param: i32, p_hi: i64) -> Option<usize> {
     let n = if param == -1 { p_hi as i32 } else { param };
     (n > 0).then_some(n as usize)
 }
-fn header(out: &mut Packer, limit: usize) -> bool {
-    // SAFETY: Main-thread read of `longVersion`, `p_enc`, `os_get_pid`, and packing into `out`.
-    unsafe {
-        let s = |data: &[u8]| ApiString {
-            data: data.as_ptr().cast_mut(),
-            size: data.len(),
-        };
-        let string = |v| ApiObject {
-            kind: 4,
-            data: ApiData { string: v },
-        };
-        let int = |n| ApiObject {
-            kind: 2,
-            data: ApiData { integer: n },
-        };
-        let encoding = reovim_base::option_values::ENCODING.read();
-        let mut pairs = [
-            ApiPair {
-                key: s(b"generator"),
-                value: string(s(b"nvim")),
-            },
-            ApiPair {
-                key: s(b"version"),
-                value: string(cstring(CStr::from_ptr((*longVersion.get()).cast()))),
-            },
-            ApiPair {
-                key: s(b"max_kbyte"),
-                value: int(limit as i64),
-            },
-            ApiPair {
-                key: s(b"pid"),
-                value: int(os_get_pid()),
-            },
-            ApiPair {
-                key: s(b"encoding"),
-                value: string(cstring(&encoding)),
-            },
-        ];
-        let mut entry = Entry {
-            owned: false,
-            timestamp: now_timestamp(),
-            extra: ptr::null_mut(),
-            data: EntryData::Header(ApiDict {
-                size: pairs.len(),
-                capacity: pairs.len(),
-                items: pairs.as_mut_ptr(),
+fn header(out: &mut File, limit: usize) -> bool {
+    let encoding = reovim_base::option_values::ENCODING.read();
+    let entry = Entry {
+        timestamp: now_timestamp(),
+        extra: None,
+        data: EntryData::Header(vec![
+            (b"generator", HeaderValue::Text(c"nvim".into())),
+            (
+                b"version",
+                HeaderValue::Text(reovim_state::NVIM_LONG_VERSION.into()),
+            ),
+            (b"max_kbyte", HeaderValue::Integer(limit as i64)),
+            (b"pid", HeaderValue::Integer(os_get_pid())),
+            (b"encoding", HeaderValue::Text((&*encoding).into())),
+        ]),
+    };
+    reovim_shada_pack_entry(out, &entry, 0) != 2
+}
+/// A Funcref cannot be written, nor a container that is in itself.
+fn variable_allowed(v: &Value) -> bool {
+    !matches!(v.kind, 3 | 9) && !contains_itself(v)
+}
+fn write_variables(w: &mut WriterState, out: &mut File, limit: usize) -> bool {
+    let stamp = now_timestamp();
+    for_each_shada_var(4, |name, value| {
+        let entry = Entry {
+            timestamp: stamp,
+            extra: None,
+            data: EntryData::Variable(Variable {
+                name: Rc::clone(&name),
+                value,
             }),
         };
-        reovim_shada_pack_entry(out, &mut entry, 0) != 2
-    }
-}
-fn variable_allowed(v: &Value) -> bool {
-    // SAFETY: `v` is a live `Value` on the main thread; dict/list pointers are valid for their discriminant.
-    unsafe {
-        match v.kind {
-            3 | 9 => false,
-            5 => {
-                let d = v.dict_ptr();
-                let id = get_copy_id();
-                set_ref_in_dict(d, id, ptr::null_mut()) || (*d).copy_id.get() != id
-            }
-            4 => {
-                let l = v.list_ptr();
-                let id = get_copy_id();
-                set_ref_in_list_items(l, id, ptr::null_mut()) || (*l).copy_id.get() != id
-            }
-            _ => true,
-        }
-    }
-}
-fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -> bool {
-    let stamp = now_timestamp();
-    for_each_shada_var(4, |name, v| {
-        if variable_allowed(v) {
-            let mut copy = empty_value();
-            v.clone_into(&mut copy);
-            let mut e = Entry {
-                owned: false,
-                timestamp: stamp,
-                extra: ptr::null_mut(),
-                data: EntryData::Variable(Variable {
-                    name: name.as_ptr().cast_mut().cast(),
-                    value: copy,
-                }),
-            };
-            let status = reovim_shada_pack_entry(out, &mut e, limit);
-            if let EntryData::Variable(var) = &mut e.data {
-                var.value.clear();
-            }
-            if status == 2 {
-                return false;
-            }
-            if status == 0 {
-                w.variables.insert(name.to_bytes().into());
+        let EntryData::Variable(variable) = &entry.data else {
+            return true;
+        };
+        if variable_allowed(&variable.value) {
+            match reovim_shada_pack_entry(out, &entry, limit) {
+                2 => return false,
+                0 => {
+                    w.variables.insert(name.to_bytes().into());
+                }
+                _ => {}
             }
         }
         true
     })
 }
 fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: &mut [u8]) {
-    // SAFETY: Main-thread iteration over global marks.
-    unsafe {
-        let mut iter = ptr::null();
-        let mut digit = 0;
-        loop {
-            let mut name = 0;
-            let mut fm = empty_extended_mark();
-            iter = mark_global_iter(iter, (&raw mut name).cast(), &raw mut fm);
-            if name == 0 {
-                break;
-            }
-            let fname = if fm.mark.number == 0 {
-                if reovim_shada_removable(CStr::from_ptr(fm.name.cast()), part) {
-                    ptr::null_mut()
-                } else {
-                    fm.name
-                }
-            } else {
-                let b = buflist_findnr(fm.mark.number);
-                if b.is_null() || removable.contains(&(b as usize)) {
-                    ptr::null_mut()
-                } else {
-                    read(b, retired::io().fullname)
-                }
-            };
-            if !fname.is_null() {
-                let entry = mark_entry(7, name, fname, fm.mark);
-                if name.is_ascii_digit() {
-                    replace_numbered_mark(&mut w.numbered, digit, entry);
-                    digit += 1;
-                } else {
-                    w.globals[usize::from(name - b'A')] = entry;
-                }
-            }
-            if iter.is_null() {
-                break;
-            }
+    let mut digit = 0;
+    for name in GlobalMarkName::all() {
+        let global = global_marks::get(name);
+        if global.mark.position.line == 0 {
+            continue;
+        }
+        let filename = if global.mark.number == 0 {
+            global
+                .name
+                .filter(|name| !reovim_shada_removable(name, part))
+        } else {
+            BufferNumber::from(global.mark.number)
+                .get()
+                .filter(|buffer| !removable.contains(&(buffer.as_ptr() as usize)))
+                .and_then(|buffer| buffer.read_cstr(buf::FULL_NAME).map(Rc::from))
+        };
+        let Some(filename) = filename else {
+            continue;
+        };
+        let name = name.byte();
+        let entry = mark_entry(7, name, filename, global.mark, global.extra);
+        if name.is_ascii_digit() {
+            replace_numbered_mark(&mut w.numbered, digit, entry);
+            digit += 1;
+        } else {
+            w.globals[usize::from(name - b'A')] = entry;
         }
     }
 }
 fn capture_file(w: &mut WriterState, buf: LiveBuffer<'_>) {
-    let fname = buf.read(buf::FULL_NAME);
-    let f = w.files.entry(buf.read_cstr_bytes(buf::FULL_NAME));
+    let filename = text_until_nul(buf.read_cstr_bytes(buf::FULL_NAME));
+    let f = w.files.entry(filename.to_bytes());
     let changes = buf.change_marks();
     f.count = changes.len();
     for mark in BufferMark::saved() {
         let m = buf.mark(mark);
         if m.position.line != 0 {
-            f.marks[local_index(mark.name()).unwrap()] = mark_entry(10, mark.name(), fname, m);
+            let entry = mark_entry(
+                10,
+                mark.name(),
+                Rc::clone(&filename),
+                m,
+                buf.mark_extra(mark),
+            );
+            f.marks[local_index(mark.name()).unwrap()] = entry;
             f.timestamp = f.timestamp.max(m.timestamp);
         }
     }
-    for (slot, m) in f.changes.iter_mut().zip(changes) {
-        *slot = mark_entry(11, 0, fname, m);
+    for (slot, (m, extra)) in f.changes.iter_mut().zip(changes) {
+        *slot = mark_entry(11, 0, Rc::clone(&filename), m, extra);
         f.timestamp = f.timestamp.max(m.timestamp);
     }
 }
-fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {
+fn pack_entries(out: &mut File, items: &mut [Entry], limit: usize) -> bool {
     for e in items {
         if !e.is_empty() {
             let status = reovim_shada_pack_entry(out, e, limit);
@@ -305,7 +220,7 @@ fn pack_entries(out: &mut Packer, items: &mut [Entry], limit: usize) -> bool {
 fn write_records(
     w: &mut WriterState,
     o: &Options,
-    out: &mut Packer,
+    out: &mut File,
     reader: Option<&mut File>,
     removable: &mut HashSet<usize>,
     part: &mut [u8],
@@ -317,13 +232,12 @@ fn write_records(
     }
     if has_shada_parameter(b'%') {
         let (timestamp, items) = reovim_shada_get_buflist(removable);
-        let mut e = Entry {
-            owned: false,
+        let e = Entry {
             timestamp,
-            extra: ptr::null_mut(),
+            extra: None,
             data: EntryData::Buffers(items),
         };
-        let status = reovim_shada_pack_entry(out, &mut e, 0);
+        let status = reovim_shada_pack_entry(out, &e, 0);
         if status == 2 {
             return 2;
         }
@@ -339,13 +253,11 @@ fn write_records(
         let used = search_was_last_used();
         reovim_shada_add_search_pattern(&mut w.search, false, used, highlight);
         reovim_shada_add_search_pattern(&mut w.substitute, true, used, highlight);
-        let r = Replacement::current();
-        if !r.text.is_null() {
+        if let Some(last) = last_replacement() {
             w.replacement = Entry {
-                timestamp: r.timestamp,
-                owned: false,
-                extra: r.extra,
-                data: EntryData::Substitution(r.text),
+                timestamp: last.timestamp,
+                extra: last.extra,
+                data: EntryData::Substitution(last.text),
             };
         }
     }
@@ -377,13 +289,12 @@ fn write_records(
         && pos[0] != 0
     {
         let e = Entry {
-            owned: false,
             timestamp: now_timestamp(),
-            extra: ptr::null_mut(),
+            extra: None,
             data: EntryData::GlobalMark(Mark {
                 name: b'0',
                 position: pos,
-                filename: curbuf.read(buf::FULL_NAME),
+                filename: text_until_nul(curbuf.read_cstr_bytes(buf::FULL_NAME)),
             }),
         };
         replace_numbered_mark(&mut w.numbered, 0, e);
@@ -472,15 +383,13 @@ pub(super) fn reovim_shada_write(
             reovim_shada_hms_init(&mut w.histories[i], i as u8, n, reader.is_some(), false);
         }
     }
-    let mut out = reovim_shada_packer_buffer_for_file(writer);
-    let result = write_records(w, &o, &mut out, reader, &mut removable, part);
+    let result = write_records(w, &o, writer, reader, &mut removable, part);
     for (i, &enabled) in o.history.iter().enumerate() {
         if enabled {
             reovim_shada_hms_dealloc(&mut w.histories[i]);
         }
     }
-    // SAFETY: `out` is a live file-backed `Packer` whose `flush` callback flushes into `writer`.
-    unsafe { (out.flush)(&mut out) };
+    writer.flush();
     result
 }
 

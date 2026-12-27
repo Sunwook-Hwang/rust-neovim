@@ -611,12 +611,8 @@ search_entry!("check_linecomment", entry_check_linecomment, reovim_check_linecom
 search_entry!(safe "showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
 search_entry!(safe "current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
 state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
-state_entry!("get_search_pattern", entry_get_search_pattern, reovim_search_get_pattern, (pat: *mut SearchPattern) -> ());
-state_entry!("get_substitute_pattern", entry_get_substitute_pattern, reovim_search_get_substitute, (pat: *mut SearchPattern) -> ());
 state_entry_safe!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);
 state_entry_safe!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
-state_entry!("set_search_pattern", entry_set_search_pattern, reovim_search_set_pattern, (pat: SearchPattern) -> ());
-state_entry!("set_substitute_pattern", entry_set_substitute_pattern, reovim_search_set_substitute, (pat: SearchPattern) -> ());
 state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
 state_entry_safe!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
 

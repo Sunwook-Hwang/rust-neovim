@@ -100,6 +100,7 @@ mod encoding {
 }
 mod messages;
 mod names;
+pub use names::modname_bytes;
 #[cfg(windows)]
 pub(crate) use names::reovim_fileio_forward_slash;
 pub use reovim_storage::fileio_patterns as patterns;
@@ -112,7 +113,7 @@ pub(crate) mod read_support;
 mod reload;
 pub mod retired;
 pub use reovim_storage::fileio_stdio as stdio;
-pub use retired::{c_modname, c_vim_rename};
+pub use retired::{c_modname, c_vim_rename, rename};
 mod timestamps;
 pub(crate) mod upcall_exports;
 

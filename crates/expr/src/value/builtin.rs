@@ -381,21 +381,11 @@ pub fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let Some(arg0) = args.first_mut() else {
-        // SAFETY: `list` is a freshly allocated `List` on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(list.as_ptr().cast());
-        }
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(&mut list);
         return;
     };
-    let Some(buf_ref) = bfr::reovim_builtin_find_buffer(arg0, false) else {
-        return;
-    };
-    // SAFETY: `buf_ref` is a live buffer handle and `list` is a freshly allocated `List`.
-    unsafe {
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(
-            buf_ref.as_ptr(),
-            list.as_ptr().cast(),
-        );
+    if let Some(buffer) = bfr::reovim_builtin_find_buffer(arg0, false) {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(buffer, &mut list);
     }
 }
 

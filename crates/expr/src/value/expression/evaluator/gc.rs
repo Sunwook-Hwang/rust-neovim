@@ -278,13 +278,6 @@ fn gc_mark_scope_tv<Tag>(
     reovim_gc_item(&tv, id, None, None)
 }
 
-fn drain_gc_cursor(mut step: impl FnMut(*const c_void) -> *const c_void) {
-    let mut cursor = step(ptr::null());
-    while !cursor.is_null() {
-        cursor = step(cursor);
-    }
-}
-
 extern "C" fn gc_mark_channel(channel: *mut c_void, ctx: *mut c_void) {
     // SAFETY: `channel` is a live `Channel` pointer from `ChannelTable` and `ctx` points to GC `id: i32`.
     unsafe {
@@ -326,10 +319,6 @@ fn gc_collect_inner(testing: bool) -> bool {
             abort = abort || gc_mark_scope_tv(live_win, win::VARS, id);
         }
     }
-    drain_gc_cursor(|c| {
-        // SAFETY: Main-thread mark iterator yields null or the next opaque mark cursor.
-        unsafe { hosts::reovim_gc_mark_next(c) }
-    });
     for live_tab in TabpageId::all() {
         abort = abort
             || crate::value::window::tab_scope::value(live_tab)
@@ -371,8 +360,19 @@ pub fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub mod direct {
-    pub use super::{reovim_gc_dict as set_ref_in_dict, reovim_gc_list as set_ref_in_list_items};
+/// Whether the List or Dict in `value` is in itself, at any depth.
+pub fn contains_itself(value: &Value) -> bool {
+    let id = next_copy_id();
+    let marks = |item: &Value| reovim_gc_item(item, id, None, None);
+    match TypvalRef::from_ref(value).kind() {
+        TypvalKind::Dict => value.as_dict().is_some_and(|dict| {
+            !dict.items().any(|(item, _)| marks(&item.value)) && dict.copy_id.get() == id
+        }),
+        TypvalKind::List => value
+            .as_list()
+            .is_some_and(|list| !list.iter().any(marks) && list.copy_id.get() == id),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -22,17 +22,11 @@ pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
     let read = e.cmdidx == id(0) || e.cmdidx == id(1);
     let _default_shada = (reovim_base::option_values::SHADA.first_byte() == 0)
         .then(|| reovim_base::option_values::SHADA.override_with(OptionText::copy_of(b"'100")));
-    // SAFETY: The argument is null or NUL-terminated.
-    unsafe {
-        if read {
-            crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(
-                e.arg,
-                e.forceit != 0,
-                false,
-            );
-        } else {
-            super::ex_docmd_retired::shada_write_file(e.arg.cast(), e.forceit != 0);
-        }
+    let (path, force) = (Some(e.arg_cstr()), e.forceit != 0);
+    if read {
+        crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(path, force, false);
+    } else {
+        super::ex_docmd_retired::shada_write_file(path, force);
     }
 }
 pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {

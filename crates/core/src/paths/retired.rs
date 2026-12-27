@@ -156,6 +156,10 @@ pub(crate) fn same_directory(first: &CStr, second: &CStr) -> bool {
 }
 entry!("pathcmp", entry_pathcmp, (p: *const u8, q: *const u8, maxlen: i32) -> i32,
     compare::reovim_path_compare(p, q, maxlen, PLATFORM));
+/// Where the part of the full name `file` after the current directory begins; 0 when it is not in it.
+pub fn offset_in_current_directory(file: &CStr) -> usize {
+    search::offset_in_current_directory(file, PLATFORM)
+}
 entry!("path_try_shorten_fname", entry_path_try_shorten_fname, (full_path: *mut u8) -> *mut u8,
 if full_path.is_null() {
     full_path

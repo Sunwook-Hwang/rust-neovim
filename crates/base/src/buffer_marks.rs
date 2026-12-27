@@ -62,7 +62,7 @@ impl BufferMark {
 
 /// The marks of one buffer.
 pub struct BufferMarks {
-    /// By [`BufferMark`]; none of them points to `additional` data.
+    /// By [`BufferMark`].
     marks: [Mark; BufferMark::COUNT],
     /// What a newer version wrote to the ShaDa file with a mark.
     extra: Vec<(BufferMark, ExtraFields)>,
@@ -102,14 +102,15 @@ impl BufferMarks {
         &mut self.marks[usize::from(mark.0)].position
     }
 
-    /// The mark, its `additional` data still owned by the buffer.
     #[inline]
     pub fn get(&self, mark: BufferMark) -> Mark {
-        let extra = self.extra.iter().find(|(owner, _)| *owner == mark);
-        Mark {
-            additional: extra.map_or(core::ptr::null_mut(), |(_, extra)| extra.as_raw()),
-            ..self.marks[usize::from(mark.0)]
-        }
+        self.marks[usize::from(mark.0)]
+    }
+
+    /// What a newer version wrote to the ShaDa file with the mark.
+    pub fn extra(&self, mark: BufferMark) -> Option<&ExtraFields> {
+        let owned = self.extra.iter().find(|(owner, _)| *owner == mark);
+        owned.map(|(_, extra)| extra)
     }
 
     #[inline]
@@ -258,22 +259,19 @@ mod tests {
     #[test]
     fn extra_fields_stay_with_their_mark_until_it_is_set_again() {
         let [a, b] = b"ab".map(|name| BufferMark::from_name(name).expect("a named mark"));
+        let fields = ExtraFields::new(1, b"abc".to_vec());
         let mut marks = BufferMarks::default();
-        marks.set(a, mark(1), ExtraFields::new(1, b"abc"));
-        marks.set(
-            BufferMark::LAST_INSERT,
-            mark(2),
-            ExtraFields::new(1, b"abc"),
-        );
-        assert!(!marks.get(a).additional.is_null());
-        assert!(marks.get(b).additional.is_null());
+        marks.set(a, mark(1), fields.clone());
+        marks.set(BufferMark::LAST_INSERT, mark(2), fields.clone());
+        assert!(marks.extra(a).is_some());
+        assert!(marks.extra(b).is_none());
         marks.set(a, mark(3), None);
-        assert!(marks.get(a).additional.is_null());
-        marks.set(b, mark(4), ExtraFields::new(1, b"abc"));
+        assert!(marks.extra(a).is_none());
+        marks.set(b, mark(4), fields.clone());
         let named = marks.take_named();
         assert_eq!([named[0], named[1]].map(|mark| mark.position.line), [3, 4]);
-        assert!(marks.get(b).additional.is_null());
-        assert!(!marks.get(BufferMark::LAST_INSERT).additional.is_null());
+        assert!(marks.extra(b).is_none());
+        assert!(marks.extra(BufferMark::LAST_INSERT).is_some());
         marks.reset(5);
         assert_eq!(lines(&marks), [('"', 1)]);
         assert!(marks.extra.is_empty());

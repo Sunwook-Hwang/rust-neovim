@@ -1,4 +1,5 @@
 // Buffer identities and window history use borrowed native storage.
+use reovim_base::allocation::HeapText;
 use reovim_base::found_names::{FoundNames, highest_first};
 use reovim_base::typed_refs::BufferRef as BufHandle;
 
@@ -152,19 +153,18 @@ fn buflist_findnr_live_mut<'a>(number: i32) -> Option<reovim_base::typed_refs::L
 pub fn reovim_buflist_findnr(number: i32) -> *mut c_void {
     find_buffer(number).map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr)
 }
-fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
+/// The name of the buffer `number`, the full one or the one that is shown, with `~` for the home
+/// directory. In a help buffer `help` leaves only the tail.
+pub fn buflist_nr2name(number: i32, full: bool, help: bool) -> Option<HeapText> {
     use reovim_base::typed_refs::buf;
-    let Some(live_buf_mut) = buflist_findnr_live_mut(number) else {
-        return ptr::null_mut();
-    };
-    let live_buf = live_buf_mut.as_ref();
-    let field = if full != 0 {
+    let live_buf = find_buffer(number)?;
+    let field = if full {
         buf::FULL_NAME
     } else {
         buf::FNAME
     };
     let name_bytes = (!live_buf.read(field).is_null()).then(|| live_buf.read_cstr_bytes(field));
-    home_replace_alloc((help != 0).then_some(live_buf), name_bytes)
+    Some(home_replaced(help.then_some(live_buf), name_bytes))
 }
 /// `buflist_nr2name()` with the help flag: the name of buffer `number` with "~" for the home
 /// directory, empty for a buffer without a name.
@@ -180,7 +180,6 @@ pub fn buffer_name_with_home(number: i32, full: bool) -> Option<std::ffi::CStrin
     })
     .flatten()
 }
-export!(safe reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
 fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {
     diff != 0
@@ -1659,21 +1658,19 @@ fn with_home_replaced_cstr<R>(
     CStr::from_bytes_until_nul(out).ok().map(f)
 }
 
-/// Pure Safe Rust owned home-replaced C string allocated for FFI callers (`xfree`-owned).
-fn home_replace_alloc(
+/// Pure Safe Rust owned home-replaced C string.
+fn home_replaced(
     help_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     name_bytes: Option<&[u8]>,
-) -> *mut u8 {
+) -> HeapText {
     let Some(bytes) = name_bytes else {
-        return crate::value::duplicate_bytes(b"");
+        return c"".into();
     };
     with_cstr_bytes(bytes, |cstr| {
-        with_home_replaced_cstr(help_buf, cstr, |replaced| {
-            crate::value::duplicate_bytes(replaced.to_bytes())
-        })
+        with_home_replaced_cstr(help_buf, cstr, |name| HeapText::from(name))
     })
     .flatten()
-    .unwrap_or_else(|| crate::value::duplicate_bytes(b""))
+    .unwrap_or_else(|| c"".into())
 }
 
 use reovim_storage::upcalls::PathPattern;
@@ -1968,9 +1965,7 @@ pub fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
     }
 }
 fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
-    use reovim_base::typed_refs::{BufferTag, FieldOffset, buf};
-    const B_ADDITIONAL_PTR: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(crate::value::window::BUFFER_ADDITIONAL);
+    use reovim_base::typed_refs::buf;
     let Some(mut live_buf) = live_buf else {
         return;
     };
@@ -1985,7 +1980,6 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
         }
         drop((*dictionary).leave_scope());
         eval_retired::reovim_buffer_remove_local_autocommands(reovim_base::buffer_store::BufferNumber::of(live_buf.as_ref()));
-        crate::allocation::xfree(live_buf.read(B_ADDITIONAL_PTR));
         crate::allocation::xfree(live_buf.read(buf::PROMPT_TEXT).cast());
         crate::allocation::xfree(live_buf.read(buf::INFOS_ITEMS));
         live_buf.write(buf::INFOS_ITEMS, ptr::null_mut());

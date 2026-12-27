@@ -1,69 +1,42 @@
 //! Where a buffer was changed (`:changes`, `g;`, `getchangelist()`).
 
-use core::ffi::c_void;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use crate::line_shift::LineShift;
 use crate::{Mark, Position};
 
-/// Fields of a ShaDa mark that this version does not know, kept to be written back.
+/// What a ShaDa entry has besides the fields that this version knows, kept to be written back.
+/// Copies share it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExtraFields(
-    /// As the ShaDa writer reads them: the field count, the size in bytes, the packed fields.
-    Box<[u32]>,
-);
+pub struct ExtraFields(Rc<PackedFields>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct PackedFields {
+    count: u32,
+    packed: Box<[u8]>,
+}
 
 impl ExtraFields {
-    /// The fields as the `additional` data of a [`Mark`], which must not outlive them.
-    pub(crate) fn as_raw(&self) -> *mut c_void {
-        self.0.as_ptr().cast_mut().cast()
-    }
-
     /// `None` when there are no fields to keep.
-    pub fn new(count: u32, packed: &[u8]) -> Option<Self> {
-        let words = packed.chunks(4).map(|chunk| {
-            let mut word = [0; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
-            u32::from_ne_bytes(word)
-        });
+    pub fn new(count: u32, packed: Vec<u8>) -> Option<Self> {
         (count != 0).then(|| {
-            Self(
-                [count, packed.len() as u32]
-                    .into_iter()
-                    .chain(words)
-                    .collect(),
-            )
+            Self(Rc::new(PackedFields {
+                count,
+                packed: packed.into(),
+            }))
         })
     }
 
-    /// The bytes the ShaDa writer reads.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.0.iter().flat_map(|word| word.to_ne_bytes()).collect()
+    /// How many fields there are and their MessagePack bytes; no fields for `None`.
+    pub fn parts(fields: Option<&Self>) -> (u32, &[u8]) {
+        fields.map_or((0, &[]), |fields| (fields.0.count, &fields.0.packed))
     }
 }
 
 struct Change {
     mark: Mark,
     extra: Option<ExtraFields>,
-}
-
-impl Change {
-    fn new(mark: Mark, extra: Option<ExtraFields>) -> Self {
-        let additional = core::ptr::null_mut();
-        Self {
-            mark: Mark { additional, ..mark },
-            extra,
-        }
-    }
-
-    /// The mark, its `additional` data still owned by the list.
-    fn mark(&self) -> Mark {
-        let extra = self.extra.as_ref();
-        Mark {
-            additional: extra.map_or(core::ptr::null_mut(), ExtraFields::as_raw),
-            ..self.mark
-        }
-    }
 }
 
 /// The changes of one buffer, oldest first.
@@ -96,11 +69,14 @@ impl ChangeList {
     }
 
     pub fn get(&self, index: usize) -> Option<Mark> {
-        self.changes.get(index).map(Change::mark)
+        self.changes.get(index).map(|change| change.mark)
     }
 
-    pub fn marks(&self) -> impl Iterator<Item = Mark> {
-        self.changes.iter().map(Change::mark)
+    /// The marks and what a newer version wrote to the ShaDa file with them.
+    pub fn marks(&self) -> impl Iterator<Item = (Mark, Option<&ExtraFields>)> {
+        self.changes
+            .iter()
+            .map(|change| (change.mark, change.extra.as_ref()))
     }
 
     pub fn shift(&mut self, shift: LineShift) {
@@ -130,7 +106,10 @@ impl ChangeList {
                     || (newest.mark.position.line == mark.position.line
                         && !is_far(newest.mark.position)) =>
             {
-                *newest = Change::new(*mark, None);
+                *newest = Change {
+                    mark: *mark,
+                    extra: None,
+                };
                 Newest {
                     index: self.changes.len() - 1,
                     ..Newest::default()
@@ -146,7 +125,7 @@ impl ChangeList {
         if shifted {
             self.changes.pop_front();
         }
-        self.changes.push_back(Change::new(mark, None));
+        self.changes.push_back(Change { mark, extra: None });
         Newest {
             index: self.changes.len() - 1,
             added: true,
@@ -178,7 +157,7 @@ impl ChangeList {
             self.changes.pop_front();
             at -= 1;
         }
-        self.changes.insert(at, Change::new(mark, extra));
+        self.changes.insert(at, Change { mark, extra });
     }
 }
 
@@ -202,7 +181,7 @@ pub(crate) mod tests {
     }
 
     fn lines(list: &ChangeList) -> Vec<i32> {
-        list.marks().map(|mark| mark.position.line).collect()
+        list.marks().map(|(mark, _)| mark.position.line).collect()
     }
 
     #[test]
@@ -263,16 +242,12 @@ pub(crate) mod tests {
     #[test]
     fn fields_of_a_newer_version_stay_with_their_mark() {
         let mut list = ChangeList::default();
-        list.merge(mark(1, 10), ExtraFields::new(2, &[1, 2, 3, 4, 5]));
-        list.merge(mark(2, 20), ExtraFields::new(0, &[]));
-        let kept: Vec<bool> = list.marks().map(|m| !m.additional.is_null()).collect();
-        assert_eq!(kept, [true, false]);
-        let words = &list.changes[0].extra.as_ref().expect("the fields").0;
-        assert_eq!(words[..2], [2, 5]);
-        let bytes: Vec<u8> = words[2..]
-            .iter()
-            .flat_map(|word| word.to_ne_bytes())
-            .collect();
-        assert_eq!(bytes, [1, 2, 3, 4, 5, 0, 0, 0]);
+        let fields = ExtraFields::new(2, vec![1, 2, 3]);
+        list.merge(mark(1, 10), fields.clone());
+        list.merge(mark(2, 20), ExtraFields::new(0, Vec::new()));
+        let kept: Vec<_> = list.marks().map(|(_, extra)| extra.cloned()).collect();
+        assert_eq!(kept, [fields, None]);
+        assert_eq!(ExtraFields::parts(kept[0].as_ref()), (2, &[1, 2, 3][..]));
+        assert_eq!(ExtraFields::parts(None), (0, &[][..]));
     }
 }

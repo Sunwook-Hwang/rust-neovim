@@ -1,32 +1,22 @@
 //! Restore selected ShaDa records into live editor state with timestamp and ownership checks.
-use super::{
-    emit::Replacement,
-    history::*,
-    pack::{additional_parts, api_bytes},
-    parse::reovim_shada_read_next_item,
-    snapshots::*,
-    *,
-};
-use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
+use super::{history::*, parse::reovim_shada_read_next_item, snapshots::*, *};
 use crate::{
     options::magic_isset,
     regex::{expand_tildes, has_previous_replacement},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
-        reovim_upcall_l4e_v_get_list as get_vim_var_list,
-    },
+    upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
     upcalls_l5_input::reovim_upcall_l5i_h_init as init_history,
     value::{
         List,
-        abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
+        abi_types::{Mark as EditorMark, MarkView as View},
         mbyte::Position,
+        owned::OwnedList,
         window::{buflist_new, frame::direct::buflist_setfpos},
     },
 };
 use core::mem;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::change_list::ExtraFields;
+use reovim_base::global_marks::{GlobalMark, GlobalMarkName};
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, alist, buf, win};
 use std::collections::HashSet;
 #[repr(C)]
@@ -38,26 +28,27 @@ pub(super) struct Layout {
     pub(super) change_index: usize,
     pub(super) oldfiles: i32,
 }
-use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-use crate::search::patterns::{ExtraKeys, Offset, Pattern, SharedText, state as search_state};
-use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
+use crate::paths::retired::offset_in_current_directory;
+use crate::search::patterns::{Offset, Pattern, SharedText, state as search_state};
 use reovim_base::jump_list::{FromShada, Jump};
 use reovim_base::{
     registers::{self, Slot},
     yank_register::YankRegister,
 };
+use reovim_command::command::ex_cmds_retired::{
+    LastReplacement, last_replacement, restore_replacement,
+};
 use reovim_edit::input::{history, register::op_reg_set};
-use reovim_edit::value::marks::direct::mark_set_global;
-use reovim_edit::value::marks::mark_set_local;
-use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
-use std::ffi::CString;
+use reovim_edit::value::marks::{mark_set_global, mark_set_local};
+use reovim_expr::value::expression::evaluator::{parser::set_global, vars::share_vim_list};
+use std::rc::Rc;
 fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
 }
 fn empty_view() -> View {
     View::NONE
 }
-fn search(mut e: Entry, force: bool) {
+fn search(e: Entry, force: bool) {
     let EntryData::Search(s) = e.data else {
         return;
     };
@@ -67,59 +58,44 @@ fn search(mut e: Entry, force: bool) {
     {
         return;
     }
-    // SAFETY: The entry owns a text of `size` bytes, freed with it after it was copied, and its
-    // extra keys, which are taken out of it.
-    let (text, extra) = unsafe {
-        (
-            (!s.pattern.data.is_null()).then(|| SharedText::new(api_bytes(s.pattern))),
-            ExtraKeys::from_owned(mem::replace(&mut e.extra, ptr::null_mut()).cast()),
-        )
-    };
     let offset = Offset {
         dir: if s.backward { b'?' } else { b'/' },
         line: s.has_offset,
         end: s.at_end,
         amount: s.offset,
     };
-    let pat = Pattern::restored(text, s.magic, !s.smartcase, e.timestamp, offset, extra);
+    let pat = Pattern::restored(
+        Some(SharedText::new(&s.pattern)),
+        s.magic,
+        !s.smartcase,
+        e.timestamp,
+        offset,
+        e.extra,
+    );
     search_state::remember_pattern(s.substitute, pat);
     if s.last {
         search_state::reovim_search_set_last_used(s.substitute);
         set_no_hlsearch(!s.highlight);
     }
 }
-fn replacement(mut e: Entry, force: bool) {
-    // SAFETY: Main-thread substitute replacement restore; transfers ownership of `text` and `extra` when applied.
-    unsafe {
-        let EntryData::Substitution(text) = e.data else {
-            return;
-        };
-        if !force {
-            let p = Replacement::current();
-            if !p.text.is_null() && p.timestamp >= e.timestamp {
-                return;
-            }
-        }
-        let extra = e.extra;
-        e.disarm();
-        // Without a text for `~` to stand for, the remembered text itself loses each `~`.
-        let first = !has_previous_replacement();
-        let text = match expand_tildes(CStr::from_ptr(text.cast()), magic_isset(), false) {
-            Some(expanded) if first => {
-                xfree(text.cast());
-                xstrdup(expanded.as_ptr().cast()).cast()
-            }
-            _ => text,
-        };
-        retired_sub_set_replacement(mem::transmute::<
-            Replacement,
-            crate::value::abi_types::Replacement,
-        >(Replacement {
-            text,
-            timestamp: e.timestamp,
-            extra,
-        }));
+fn replacement(e: Entry, force: bool) {
+    let EntryData::Substitution(text) = e.data else {
+        return;
+    };
+    if !force && last_replacement().is_some_and(|last| last.timestamp >= e.timestamp) {
+        return;
     }
+    // Without a text for `~` to stand for, the remembered text itself loses each `~`.
+    let first = !has_previous_replacement();
+    let text = match expand_tildes(&text, magic_isset(), false) {
+        Some(expanded) if first => expanded.into(),
+        _ => text,
+    };
+    restore_replacement(LastReplacement {
+        text,
+        timestamp: e.timestamp,
+        extra: e.extra,
+    });
 }
 fn register(mut e: Entry, force: bool) {
     let EntryData::Register(r) = &mut e.data else {
@@ -133,88 +109,62 @@ fn register(mut e: Entry, force: bool) {
     }
     let lines = r.lines.take_owned();
     let mut value = YankRegister::new(r.kind, r.width as i32, e.timestamp, lines);
-    // SAFETY: `e` owns its `extra` ShaDa keys allocation, which transfers into `value`.
-    unsafe {
-        value.set_additional(mem::replace(&mut e.extra, ptr::null_mut()));
-    }
+    value.set_extra(e.extra);
     op_reg_set(r.name as i8, value, r.unnamed);
 }
-/// The number of the buffer `mark` is in, or 0 and the name of its file. The name is dropped when
-/// there is a buffer.
-fn mark_file<'m>(files: &mut FileBuffers, mark: &'m mut Mark) -> (i32, Option<&'m CStr>) {
-    // SAFETY: The entry of `mark` owns its NUL-terminated file name; a buffer that is found is live.
-    unsafe {
-        let name = CStr::from_ptr(mark.filename.cast());
-        let Some(buf) = files.find(name) else {
-            return (0, Some(name));
-        };
-        xfree(mark.filename.cast());
-        mark.filename = ptr::null_mut();
-        (buf.as_ref().read(buf::NUMBER), None)
+/// The number of the buffer that a file is in, or 0 and its name.
+fn mark_file(files: &mut FileBuffers, filename: Rc<CStr>) -> (i32, Option<Rc<CStr>>) {
+    match files.find(&filename) {
+        Some(buffer) => (buffer.as_ref().number(), None),
+        None => (0, Some(filename)),
     }
 }
-fn global_mark(files: &mut FileBuffers, mut e: Entry, force: bool) {
-    let EntryData::GlobalMark(m) = &mut e.data else {
+fn global_mark(files: &mut FileBuffers, e: Entry, force: bool) {
+    let EntryData::GlobalMark(m) = e.data else {
         return;
     };
-    let fm = ExtendedMark {
+    let Some(global) = GlobalMarkName::new(m.name) else {
+        return;
+    };
+    let (number, name) = mark_file(files, m.filename);
+    let mark = GlobalMark {
         mark: EditorMark {
             position: position(m.position),
-            number: mark_file(files, m).0,
+            number,
             timestamp: e.timestamp,
             view: empty_view(),
-            additional: e.extra,
+            additional: ptr::null_mut(),
         },
-        name: m.filename,
+        name,
+        extra: e.extra,
     };
-    // The mark table takes the name and the extra keys when it takes the mark.
-    if mark_set_global(m.name as i8, fm, !force) {
-        e.disarm();
-    }
+    mark_set_global(global, mark, !force);
 }
-/// What a jump keeps of its ShaDa entry, if anything.
-fn from_shada(name: Option<CString>, fields: Native) -> Option<Box<FromShada>> {
-    let (count, packed) = additional_parts(fields);
-    let extra = ExtraFields::new(count, packed);
-    (name.is_some() || extra.is_some()).then(|| Box::new(FromShada { name, extra }))
-}
-fn buffers(mut e: Entry) {
-    // SAFETY: Main-thread buffer list restore; transfers `b.extra` to created buffers and drops the rest.
-    unsafe {
-        let EntryData::Buffers(items) = &mut e.data else {
-            return;
-        };
-        for b in items.iter_mut() {
-            let short = path_try_shorten_fname(b.filename);
-            let made = buflist_new(
-                (!b.filename.is_null()).then(|| core::ffi::CStr::from_ptr(b.filename.cast())),
-                (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
-                0,
-                2,
+fn buffers(e: Entry) {
+    let EntryData::Buffers(items) = e.data else {
+        return;
+    };
+    for b in items {
+        let short = offset_in_current_directory(&b.filename);
+        let made = buflist_new(Some(&b.filename), Some(&b.filename[short..]), 0, 2);
+        if let Some(mut live_buf) = made {
+            let pos = position(b.pos);
+            let mark = EditorMark {
+                position: pos,
+                number: 0,
+                timestamp: now_timestamp(),
+                view: empty_view(),
+                additional: ptr::null_mut(),
+            };
+            live_buf.set_mark(BufferMark::LAST_CURSOR, mark);
+            live_buf.set_listed_extra(b.extra);
+            buflist_setfpos(
+                Some(live_buf),
+                crate::value::window::host::curwin_live_mut(),
+                pos.line,
+                pos.col,
+                false,
             );
-            if let Some(mut live_buf) = made {
-                let pos = position(b.pos);
-                let mark = EditorMark {
-                    position: pos,
-                    number: 0,
-                    timestamp: now_timestamp(),
-                    view: empty_view(),
-                    additional: ptr::null_mut(),
-                };
-                live_buf.set_mark(BufferMark::LAST_CURSOR, mark);
-                let raw_buf = live_buf.as_ptr();
-                buflist_setfpos(
-                    Some(live_buf),
-                    crate::value::window::host::curwin_live_mut(),
-                    pos.line,
-                    pos.col,
-                    false,
-                );
-                let offset = retired::snapshots().additional;
-                xfree(read::<Native>(raw_buf, offset));
-                write(raw_buf, offset, b.extra);
-                b.extra = ptr::null_mut();
-            }
         }
     }
 }
@@ -222,7 +172,8 @@ struct Restore {
     files: FileBuffers,
     changed: HashSet<BufferNumber>,
     names: HashSet<Box<[u8]>>,
-    oldfiles: *mut List,
+    /// `v:oldfiles`.
+    oldfiles: Option<OwnedList>,
     get_old: bool,
     marks: bool,
     force: bool,
@@ -244,61 +195,51 @@ impl Restore {
             });
         }
     }
-    fn jump(&mut self, mut e: Entry) {
-        let EntryData::Jump(m) = &mut e.data else {
+    fn jump(&mut self, e: Entry) {
+        let EntryData::Jump(m) = e.data else {
             return;
         };
-        let position = position(m.position);
-        let (file, name) = mark_file(&mut self.files, m);
+        let (file, name) = mark_file(&mut self.files, m.filename);
+        let name = name.map(|name| (*name).to_owned());
+        let extra = e.extra;
         self.jumps.push(Jump {
-            position,
+            position: position(m.position),
             file,
             timestamp: e.timestamp,
             view: empty_view(),
-            from_shada: from_shada(name.map(Into::into), e.extra),
+            from_shada: (name.is_some() || extra.is_some())
+                .then(|| Box::new(FromShada { name, extra })),
         });
     }
-    fn local_mark(&mut self, mut e: Entry) {
-        // SAFETY: Caller supplies a valid local-mark or change entry on the main thread.
-        unsafe {
-            let is_local = matches!(e.data, EntryData::LocalMark(_));
-            let (EntryData::LocalMark(m_ref) | EntryData::Change(m_ref)) = &mut e.data else {
-                return;
-            };
-            let name = m_ref.filename;
-            let name_cstr = CStr::from_ptr(name.cast());
-            let name_bytes = name_cstr.to_bytes();
-            if self.get_old && self.names.insert(name_bytes.into()) {
-                let saved = if self.marks {
-                    xstrdup(name)
-                } else {
-                    m_ref.filename = ptr::null_mut();
-                    name
-                };
-                (*self.oldfiles).append_allocated_string(saved);
-            }
-            if !self.marks {
-                return;
-            }
-            let Some(mut live_b) = self.files.find(name_cstr) else {
-                return;
-            };
-            let m = *m_ref;
-            let fm = EditorMark {
-                position: position(m.position),
-                number: live_b.read(buf::NUMBER),
-                timestamp: e.timestamp,
-                view: empty_view(),
-                additional: ptr::null_mut(),
-            };
-            let (count, packed) = additional_parts(e.extra);
-            let extra = ExtraFields::new(count, packed);
-            if is_local {
-                mark_set_local(m.name, &mut live_b, fm, extra, !self.force);
-            } else {
-                self.changed.insert(BufferNumber::of(live_b.as_ref()));
-                live_b.merge_change(fm, extra);
-            }
+    fn local_mark(&mut self, e: Entry) {
+        let is_local = matches!(e.data, EntryData::LocalMark(_));
+        let (EntryData::LocalMark(m) | EntryData::Change(m)) = e.data else {
+            return;
+        };
+        if self.get_old
+            && self.names.insert(m.filename.to_bytes().into())
+            && let Some(oldfiles) = &mut self.oldfiles
+        {
+            oldfiles.append_text(Some(&m.filename));
+        }
+        if !self.marks {
+            return;
+        }
+        let Some(mut live_b) = self.files.find(&m.filename) else {
+            return;
+        };
+        let fm = EditorMark {
+            position: position(m.position),
+            number: live_b.read(buf::NUMBER),
+            timestamp: e.timestamp,
+            view: empty_view(),
+            additional: ptr::null_mut(),
+        };
+        if is_local {
+            mark_set_local(m.name, &mut live_b, fm, e.extra, !self.force);
+        } else {
+            self.changed.insert(BufferNumber::of(live_b.as_ref()));
+            live_b.merge_change(fm, e.extra);
         }
     }
     fn consume(&mut self, mut e: Entry) {
@@ -315,11 +256,7 @@ impl Restore {
             EntryData::Register(_) => register(e, self.force),
             EntryData::Variable(v) => {
                 self.add_jumps();
-                // SAFETY: Main-thread global variable assignment from a decoded ShaDa `Variable`.
-                unsafe {
-                    var_set_global(v.name, v.value);
-                }
-                v.value.kind = 0;
+                set_global(&v.name, &mut v.value);
             }
             EntryData::GlobalMark(_) => global_mark(&mut self.files, e, self.force),
             EntryData::Jump(_) => self.jump(e),
@@ -352,13 +289,13 @@ impl Restore {
 }
 pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
     let h = retired::restore();
-    // SAFETY: Main-thread read of editor globals (`oldfiles`, `p_hi`, `curwin` arglist) and history init.
-    let (mut state, wanted, history) = unsafe {
+    let (mut state, wanted, history) = {
+        let oldfiles = share_vim_list(h.oldfiles);
         let mut state = Restore {
             files: FileBuffers::default(),
             changed: HashSet::new(),
             names: HashSet::new(),
-            oldfiles: get_vim_var_list(h.oldfiles),
+            oldfiles,
             force: flags & 4 != 0,
             marks: flags & 2 != 0,
             get_old: false,
@@ -366,7 +303,7 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
             jumps: Vec::new(),
         };
         state.get_old = flags & (8 | 4) != 0
-            && (state.force || state.oldfiles.is_null() || (*state.oldfiles).is_empty());
+            && (state.force || state.oldfiles.as_ref().is_none_or(|files| files.is_empty()));
         let mut wanted = 0;
         let p_hi = p_hi_limit();
         if flags & 1 != 0 {
@@ -401,10 +338,13 @@ pub(super) fn reovim_shada_read(fp: &mut File, flags: i32) {
                 reovim_shada_hms_init(merger, idx as u8, p_hi, true, true);
             }
         }
-        if state.get_old && (state.oldfiles.is_null() || state.force) {
-            state.oldfiles = List::alloc_new(-1);
-            let shared = crate::value::owned::OwnedList::share(&mut *state.oldfiles);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(h.oldfiles, shared.into());
+        if state.get_old && (state.oldfiles.is_none() || state.force) {
+            let files = OwnedList::new();
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var(
+                h.oldfiles,
+                files.clone().into(),
+            );
+            state.oldfiles = Some(files);
         }
         (state, wanted, history)
     };

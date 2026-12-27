@@ -9,19 +9,14 @@ pub mod retired;
 mod snapshots;
 mod write_file;
 
-pub(crate) fn write_file(path: *const c_char, nomerge: bool) -> i32 {
-    // SAFETY: Caller passes null or a NUL-terminated path on the main thread.
-    let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path) });
+pub(crate) fn write_file(name: Option<&CStr>, nomerge: bool) -> i32 {
     let mut part = vec![0u8; retired::io().maxpath + 1];
     write_file::reovim_shada_write_file(name, nomerge, &mut part)
 }
 use crate::{
-    allocation::{xfree, xstrdup},
-    decoration::ApiString,
     environment::{
-        expand::expand_env_owned, home::home_replace, stdpaths::stdpaths_user_state_subpath,
+        expand::expand_env_owned, home::home_replace_into, stdpaths::user_state_subpath,
     },
-    event::loop_state::{read, write},
     filesystem::buffered::file_open,
     unicode::char2bytes_slice,
     utf8::{decode_slice, lead_length},
@@ -33,11 +28,11 @@ use core::{
     ptr,
 };
 use reovim_base::{
+    change_list::ExtraFields,
     text::{copy_option_part_bytes, skip_to_option_part_offset},
     typed_refs::{BufferTag, FieldOffset, buf},
 };
 
-type Native = *mut c_void;
 #[repr(C)]
 struct File {
     fd: i32,
@@ -75,6 +70,27 @@ impl File {
                 buf.len(),
             )
         }
+    }
+}
+
+impl File {
+    /// Writes `bytes`, which may stay in the buffer; false when the file cannot be written.
+    fn append(&mut self, bytes: &[u8]) -> bool {
+        // SAFETY: `self` is a file open for writing and `bytes` is readable for its length.
+        let written = unsafe {
+            crate::filesystem::buffered::entry_file_write(
+                (&raw mut *self).cast(),
+                bytes.as_ptr(),
+                bytes.len(),
+            )
+        };
+        written >= 0
+    }
+
+    /// Writes what is in the buffer. An error is lost, like in nvim.
+    fn flush(&mut self) {
+        // SAFETY: `self` is an open file.
+        unsafe { crate::filesystem::buffered::entry_file_flush((&raw mut *self).cast()) };
     }
 }
 
@@ -122,29 +138,6 @@ pub(super) const fn empty_value() -> crate::value::Value {
     crate::value::Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
 }
 
-pub(super) const fn empty_editor_mark() -> crate::value::abi_types::Mark {
-    crate::value::abi_types::Mark {
-        position: crate::value::mbyte::Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        },
-        number: 0,
-        timestamp: 0,
-        view: reovim_base::MarkView {
-            top_offset: 0,
-            skipcol: 0,
-        },
-        additional: ptr::null_mut(),
-    }
-}
-
-pub(super) const fn empty_extended_mark() -> crate::value::abi_types::ExtendedMark {
-    crate::value::abi_types::ExtendedMark {
-        mark: empty_editor_mark(),
-        name: ptr::null_mut(),
-    }
-}
 struct Host {
     maxpath: usize,
     marks_read: usize,
@@ -280,19 +273,6 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(buf)
 }
 
-fn home_replace_into(src: &CStr, dst: &mut [u8]) -> usize {
-    // SAFETY: `src` is NUL-terminated and `dst` has `dst.len()` writable bytes.
-    unsafe {
-        home_replace(
-            false,
-            src.as_ptr().cast(),
-            dst.as_mut_ptr(),
-            dst.len(),
-            true,
-        )
-    }
-}
-
 #[inline]
 fn read_utf_adv(bytes: &mut &[u8]) -> i32 {
     let Some(&first) = bytes.first() else {
@@ -376,14 +356,8 @@ static DEFAULT_FILE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLoc
 fn reovim_shada_get_default_file() -> &'static CStr {
     DEFAULT_FILE
         .get_or_init(|| {
-            // SAFETY: Main-thread lookup of user state subpath; `concat_fnames_realloc` returns an owned NUL-terminated path.
-            unsafe {
-                let dir = stdpaths_user_state_subpath(c"shada".as_ptr().cast(), 0, false);
-                let raw = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
-                let owned = CStr::from_ptr(raw.cast()).to_owned();
-                xfree(raw.cast());
-                owned
-            }
+            let dir = history::text_until_nul(&user_state_subpath(c"shada", 0, false));
+            crate::paths::native::join(&dir, c"main.shada")
         })
         .as_c_str()
 }
@@ -429,14 +403,14 @@ fn reovim_shada_removable(name: &CStr, part: &mut [u8]) -> bool {
         if len > 0 && part[0] == b'r' {
             let exp = expanded.get_or_insert_with(|| {
                 let mut buf = vec![0u8; name.to_bytes().len() + 3];
-                home_replace_into(name, &mut buf);
+                home_replace_into(name.to_bytes(), &mut buf, true);
                 buf
             });
             if tmp.is_empty() {
                 tmp.resize(max.max(1), 0);
             }
             let pattern = CStr::from_bytes_until_nul(&part[1..=len]).unwrap_or(c"");
-            let tmp_len = home_replace_into(pattern, &mut tmp);
+            let tmp_len = home_replace_into(pattern.to_bytes(), &mut tmp, true);
             let exp_cstr = CStr::from_bytes_until_nul(exp).unwrap_or(c"");
             if mb_strnicmp_prefix(&tmp[..tmp_len], exp_cstr) {
                 return true;
@@ -513,9 +487,11 @@ fn reovim_shada_read_file(name: Option<&CStr>, flags: i32) -> i32 {
     restore::reovim_shada_read(file.as_mut(), flags);
     1
 }
-pub(crate) fn reovim_shada_read_everything(path: *const u8, force: bool, missing_ok: bool) -> i32 {
-    // SAFETY: `path` is null or a NUL-terminated C string on the main thread.
-    let name = (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) });
+pub(crate) fn reovim_shada_read_everything(
+    name: Option<&CStr>,
+    force: bool,
+    missing_ok: bool,
+) -> i32 {
     reovim_shada_read_file(
         name,
         1 | 2 | 8 | if force { 4 } else { 0 } | if missing_ok { 0 } else { 16 },
@@ -692,14 +668,6 @@ mod tests {
 
         let val = empty_value();
         assert_eq!(val.kind, 0);
-        let mark = empty_editor_mark();
-        assert_eq!(mark.position.line, 0);
-        assert!(mark.additional.is_null());
-        let ext = empty_extended_mark();
-        assert!(ext.name.is_null());
-
-        let repl = emit::Replacement::default();
-        assert!(repl.text.is_null());
 
         let dir_info = write_file::Info {
             mode: 0o777,

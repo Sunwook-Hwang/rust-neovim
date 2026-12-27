@@ -13,14 +13,15 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l8_shada_encode_gvars() -> Vec<u8>;
     pub safe fn reovim_upcall_l8_shada_encode_jumps() -> Vec<u8>;
     pub safe fn reovim_upcall_l8_shada_encode_regs() -> Vec<u8>;
+    /// Reads the file `path`, or the one of 'shadafile' and 'shada' without a name.
+    pub safe fn reovim_upcall_l8_shada_read_everything(
+        path: Option<&core::ffi::CStr>,
+        force: bool,
+        missing_ok: bool,
+    ) -> i32;
     pub safe fn reovim_upcall_l8_shada_read_string(data: &[u8], flags: i32);
 }
 unsafe extern "C-unwind" {
     // L8 reovim-runtime
     pub safe fn reovim_upcall_l8_shada_check_marks_read();
-    pub fn reovim_upcall_l8_shada_read_everything(
-        path: *const u8,
-        force: bool,
-        missing_ok: bool,
-    ) -> i32;
 }

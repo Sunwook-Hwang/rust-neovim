@@ -1,18 +1,20 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
-use crate::script::api_own::ApiOwned;
-use crate::value::TypedPayload;
-use crate::{decoration::ApiDict, value::Value};
+use crate::value::Value;
 use core::{
     hash::{BuildHasherDefault, Hasher},
     mem,
 };
 use reovim_base::yank_register::{RegisterLine, YankRegister};
-use reovim_edit::input::history::{HistoryLine, HistoryWalk, UnknownFields};
-use std::{collections::HashMap, rc::Rc};
+use reovim_edit::input::history::{HistoryLine, HistoryWalk};
+use std::{collections::HashMap, ffi::CString, rc::Rc};
 
-#[repr(C)]
-#[derive(Copy, Clone)]
+/// A text of the file as C reads it: up to its first NUL.
+pub(super) fn text_until_nul(bytes: &[u8]) -> Rc<CStr> {
+    let text = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
+    CString::new(text).unwrap_or_default().into()
+}
+
 pub(super) struct Search {
     pub fields: u64,
     pub magic: bool,
@@ -24,25 +26,20 @@ pub(super) struct Search {
     pub highlight: bool,
     pub backward: bool,
     pub offset: i64,
-    pub pattern: ApiString,
+    /// May hold a NUL when it is from a file.
+    pub pattern: Box<[u8]>,
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
 pub(super) struct Mark {
     pub name: u8,
     pub position: [i32; 3],
-    pub filename: *mut u8,
+    pub filename: Rc<CStr>,
 }
-#[derive(Clone)]
 pub(super) struct History {
     pub kind: u8,
     /// The text, shared with the editor and with the list that finds an entry by it.
     pub text: Rc<CStr>,
     pub separator: u8,
-    /// The fields that are kept in `Entry::extra` for the other kinds.
-    pub unknown: Option<Rc<UnknownFields>>,
 }
-#[derive(Clone)]
 pub(super) enum RegisterLines {
     Owned(Vec<RegisterLine>),
     Borrowed(Rc<YankRegister>),
@@ -64,7 +61,6 @@ impl RegisterLines {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct Register {
     pub name: u8,
     pub kind: i32,
@@ -72,26 +68,32 @@ pub(super) struct Register {
     pub unnamed: bool,
     pub width: usize,
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
 pub(super) struct Variable {
-    pub name: *mut u8,
+    pub name: Rc<CStr>,
     pub value: Value,
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
+impl Drop for Variable {
+    fn drop(&mut self) {
+        self.value.clear();
+    }
+}
 pub(super) struct Buffer {
     pub pos: [i32; 3],
-    pub filename: *mut u8,
-    pub extra: Native,
+    pub filename: Rc<CStr>,
+    pub extra: Option<ExtraFields>,
+}
+/// What the header of a file says about the editor that wrote it.
+pub(super) enum HeaderValue {
+    Text(Rc<CStr>),
+    Integer(i64),
 }
 
 pub(super) enum EntryData {
     Empty,
     Unknown { kind: u64, bytes: Vec<u8> },
-    Header(ApiDict),
+    Header(Vec<(&'static [u8], HeaderValue)>),
     Search(Search),
-    Substitution(*mut u8),
+    Substitution(Rc<CStr>),
     History(History),
     Register(Register),
     Variable(Variable),
@@ -106,11 +108,7 @@ impl EntryData {
     pub(super) fn default_for_kind(kind: i32) -> Self {
         match kind {
             0 => Self::Empty,
-            1 => Self::Header(ApiDict {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            }),
+            1 => Self::Header(Vec::new()),
             2 => Self::Search(Search {
                 fields: 0,
                 magic: true,
@@ -122,17 +120,13 @@ impl EntryData {
                 highlight: false,
                 backward: false,
                 offset: 0,
-                pattern: ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
+                pattern: Box::default(),
             }),
-            3 => Self::Substitution(ptr::null_mut()),
+            3 => Self::Substitution(Rc::default()),
             4 => Self::History(History {
                 kind: 0,
                 text: Rc::default(),
                 separator: 0,
-                unknown: None,
             }),
             5 => Self::Register(Register {
                 name: 0,
@@ -142,49 +136,50 @@ impl EntryData {
                 width: 0,
             }),
             6 => Self::Variable(Variable {
-                name: ptr::null_mut(),
-                value: Value::new(TypedPayload::Unknown),
+                name: Rc::default(),
+                value: empty_value(),
             }),
             7 => Self::GlobalMark(Mark {
                 name: b'"',
                 position: [1, 0, 0],
-                filename: ptr::null_mut(),
+                filename: Rc::default(),
             }),
             8 => Self::Jump(Mark {
                 name: 0,
                 position: [1, 0, 0],
-                filename: ptr::null_mut(),
+                filename: Rc::default(),
             }),
             9 => Self::Buffers(Vec::new()),
             10 => Self::LocalMark(Mark {
                 name: b'"',
                 position: [1, 0, 0],
-                filename: ptr::null_mut(),
+                filename: Rc::default(),
             }),
             11 => Self::Change(Mark {
                 name: 0,
                 position: [1, 0, 0],
-                filename: ptr::null_mut(),
+                filename: Rc::default(),
             }),
             _ => std::process::abort(),
         }
     }
 }
 
+/// One item of a file, or what the editor has for one. It owns all that it holds, so a message
+/// that runs a script while the entries are written changes none of them.
 pub(super) struct Entry {
-    pub owned: bool,
     pub timestamp: u64,
     pub data: EntryData,
-    pub extra: Native,
+    /// The fields that this version does not know, to be written back.
+    pub extra: Option<ExtraFields>,
 }
 
 impl Entry {
     pub(super) const fn empty() -> Self {
         Self {
-            owned: false,
             timestamp: 0,
             data: EntryData::Empty,
-            extra: ptr::null_mut(),
+            extra: None,
         }
     }
 
@@ -219,50 +214,11 @@ impl Entry {
             _ => None,
         }
     }
-
-    pub(super) fn disarm(&mut self) {
-        self.owned = false;
-        self.extra = ptr::null_mut();
-    }
 }
 
 impl Default for Entry {
     fn default() -> Self {
         Self::empty()
-    }
-}
-
-impl Drop for Entry {
-    fn drop(&mut self) {
-        if !self.owned {
-            return;
-        }
-        // SAFETY: When `self.owned` is true, raw pointers inside `self.data` and `self.extra`
-        // were allocated via `xmalloc`/API helpers and have not been transferred out.
-        unsafe {
-            match &mut self.data {
-                EntryData::Empty | EntryData::Unknown { .. } | EntryData::History(_) => {}
-                EntryData::Header(d) => drop(ApiOwned::from_raw(*d)),
-                EntryData::Search(s) => drop(ApiOwned::from_raw(s.pattern)),
-                EntryData::Substitution(p) => xfree(p.cast()),
-                EntryData::Register(_) => {}
-                EntryData::Variable(v) => {
-                    xfree(v.name.cast());
-                    v.value.clear();
-                }
-                EntryData::GlobalMark(m)
-                | EntryData::Jump(m)
-                | EntryData::LocalMark(m)
-                | EntryData::Change(m) => xfree(m.filename.cast()),
-                EntryData::Buffers(items) => {
-                    for b in items.iter() {
-                        xfree(b.filename.cast());
-                        xfree(b.extra.cast());
-                    }
-                }
-            }
-            xfree(self.extra.cast());
-        }
     }
 }
 
@@ -468,14 +424,12 @@ impl Merger {
             .as_mut()
             .and_then(Iterator::next)
             .map_or_else(Entry::empty, |line| Entry {
-                owned: true,
                 timestamp: line.timestamp,
-                extra: ptr::null_mut(),
+                extra: line.extra,
                 data: EntryData::History(History {
                     kind,
                     text: line.text,
                     separator: line.separator,
-                    unknown: line.unknown,
                 }),
             });
     }
@@ -532,14 +486,14 @@ pub(super) fn merged_lines(p: &mut Merger) -> Vec<HistoryLine> {
     let mut lines = Vec::with_capacity(p.list.length);
     for index in p.list.ordered_indices() {
         let entry = p.list.entry_mut(index);
-        let timestamp = entry.timestamp;
+        let (timestamp, extra) = (entry.timestamp, entry.extra.take());
         if let EntryData::History(line) = &mut entry.data {
             lines.push(HistoryLine {
                 number: lines.len() as i32 + 1,
                 text: mem::take(&mut line.text),
                 separator: line.separator,
                 timestamp,
-                unknown: line.unknown.take(),
+                extra,
             });
         }
     }
@@ -562,10 +516,9 @@ mod tests {
 
     fn test_entry(ts: u64) -> Entry {
         Entry {
-            owned: false,
             timestamp: ts,
             data: EntryData::default_for_kind(4),
-            extra: ptr::null_mut(),
+            extra: None,
         }
     }
 
@@ -575,22 +528,20 @@ mod tests {
         assert_eq!(Entry::empty().kind_u64(), 0);
         for k in 1..=11 {
             let e = Entry {
-                owned: false,
                 timestamp: 42,
                 data: EntryData::default_for_kind(k),
-                extra: ptr::null_mut(),
+                extra: None,
             };
             assert!(!e.is_empty());
             assert_eq!(e.kind_u64(), k as u64);
         }
         let u = Entry {
-            owned: true,
             timestamp: 99,
             data: EntryData::Unknown {
                 kind: 999,
                 bytes: vec![1, 2, 3],
             },
-            extra: ptr::null_mut(),
+            extra: None,
         };
         assert_eq!(u.kind_u64(), 999);
     }

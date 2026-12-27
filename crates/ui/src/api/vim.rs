@@ -8,6 +8,7 @@ use crate::script::{
 use core::cell::Cell;
 use reovim_base::arena::TabpageId;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::global_marks::{self, GlobalMarkName};
 use reovim_base::screen_grid::{ScreenGrid, default_grid, popup_grid};
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();

@@ -1,5 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{CommandExprAst, OptionValue, Replacement, ScriptContext};
+use crate::value::abi_types::{CommandExprAst, OptionValue, ScriptContext};
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
@@ -80,7 +80,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_sub_message(a: B) -> B;
     pub safe fn reovim_upcall_l4e_prepare_tagpreview(a: B) -> B;
     pub fn reovim_upcall_l4e_getfile(a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N;
-    pub safe fn reovim_upcall_l4e_sub_set_replacement(a: Replacement);
     pub safe fn reovim_upcall_l4e_filetype_maybe_enable();
     pub safe fn reovim_upcall_l4e_filetype_plugin_enable();
     pub safe fn reovim_upcall_l4e_free_cd_dir();
@@ -738,7 +737,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_filter_command(*mut u8, *mut u8, *mut u8, B) -> *mut u8;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
         reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
-        reovim_upcall_l4e_sub_set_replacement(Replacement);
         reovim_upcall_l4e_undo_cmdmod(V);
         reovim_upcall_l4e_write_rename(*mut u8) -> N;
     }

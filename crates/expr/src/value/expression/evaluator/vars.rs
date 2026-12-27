@@ -456,6 +456,15 @@ pub extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
 pub fn vim_var_list(index: i32) -> *mut List {
     with_vim_value(index, Value::list_ptr).unwrap_or(ptr::null_mut())
 }
+/// A reference to the List that a `v:` variable holds; `None` when it holds none.
+pub fn share_vim_list(index: i32) -> Option<OwnedList> {
+    with_vim_value_mut(index, |value| value.as_list_mut().map(OwnedList::share)).flatten()
+}
+/// A reference to the dictionary of `g:`.
+pub fn global_variables() -> OwnedDict {
+    let globals = VarScope::Global.dict();
+    globals.expect("g: always is a dictionary").share()
+}
 /// The Dict that a `v:` variable holds, null when it holds none.
 pub(super) fn vim_var_dict(index: i32) -> *mut Dict {
     with_vim_value(index, Value::dict_ptr).unwrap_or(ptr::null_mut())

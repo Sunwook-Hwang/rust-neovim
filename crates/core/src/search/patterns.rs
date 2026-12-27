@@ -9,10 +9,10 @@ pub mod remembered;
 pub mod retired;
 #[path = "state.rs"]
 pub mod state;
+pub use crate::value::abi_types::SearchOffset as Offset;
 use crate::value::abi_types::{CommandArguments, OperatorArguments};
-pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern};
 pub use path::reovim_find_pattern_in_path;
-pub use remembered::{ExtraKeys, Pattern, SharedText};
+pub use remembered::{Pattern, SharedText};
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SearchStat {
@@ -124,7 +124,7 @@ fn save_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool) {
 /// `pat` must be readable for `len` bytes on the editor main thread.
 pub unsafe fn reovim_save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
     let slot = retired::PatternSlot::from_index(index);
-    if retired::read_slot(slot, |slot| slot.as_c_layout().pattern) == pat {
+    if retired::read_slot(slot, |slot| slot.text.as_ref().map(SharedText::as_c_ptr)) == Some(pat) {
         return;
     }
     // SAFETY: Caller passes `pat` readable for `len` bytes; it is copied before anything else.

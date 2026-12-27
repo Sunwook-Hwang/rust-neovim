@@ -50,7 +50,6 @@ use crate::{
     value::window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
 };
 use core::ffi::{CStr, c_char};
-use core::ptr;
 use reovim_base::typed_refs::win;
 
 type Argv = *mut *mut c_char;
@@ -365,7 +364,7 @@ unsafe fn configure(params: &mut Params, has_fname: bool) {
             reovim_base::option_values::UPDATETIME.set(1);
         }
         if reovim_base::option_values::SHADA.first_byte() != 0 {
-            shada_read_everything(ptr::null(), false, true);
+            shada_read_everything(None, false, true);
             host::startup_time_msg(c"reading ShaDa");
         }
         if host::entry_oldfiles_missing() {

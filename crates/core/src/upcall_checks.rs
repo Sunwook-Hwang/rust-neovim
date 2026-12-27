@@ -550,9 +550,9 @@ const _: unsafe extern "C-unwind" fn(i32) -> i32 =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_shada_parameter;
 const _: unsafe extern "C-unwind" fn(i32) -> i32 =
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L2_GET_SHADA_PARAMETER;
-const _: unsafe extern "C-unwind" fn(*const core::ffi::c_char, bool) -> i32 =
+const _: fn(Option<&core::ffi::CStr>, bool) -> i32 =
     reovim_state::upcalls_l2::reovim_upcall_l2_shada_write_file;
-const _: unsafe extern "C-unwind" fn(*const core::ffi::c_char, bool) -> i32 =
+const _: fn(Option<&core::ffi::CStr>, bool) -> i32 =
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L2_SHADA_WRITE_FILE;
 check_upcall!(
     reovim_upcall_l8_shada_check_marks_read,
@@ -562,7 +562,7 @@ check_upcall!(
 check_upcall!(
     reovim_upcall_l8_shada_read_everything,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_READ_EVERYTHING,
-    unsafe extern "C-unwind" fn(*const u8, bool, bool) -> i32
+    fn(Option<&core::ffi::CStr>, bool, bool) -> i32
 );
 check_upcall!(
     reovim_upcall_l8_shada_encode_buflist,

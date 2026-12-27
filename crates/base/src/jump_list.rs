@@ -361,7 +361,7 @@ mod tests {
     fn a_copy_owns_its_extra_fields() {
         let from = FromShada {
             name: None,
-            extra: ExtraFields::new(1, b"\xa1x\x01"),
+            extra: ExtraFields::new(1, b"\xa1x\x01".to_vec()),
         };
         let mut jumps = list(&[(1, 1)], 1);
         jumps.jumps[0].from_shada = Some(Box::new(from.clone()));
