@@ -358,7 +358,7 @@ fn collect_into<T: LineTable>(
     unsafe {
         let live = b.as_live();
         if crate::storage::large_file::is_active(live) {
-            memline::reovim_ml_flush(raw_b, false);
+            memline::ml_flush_live(&mut live.to_mut(), false);
             if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
                 let line = core::slice::from_raw_parts(s, len);
                 push_line(sink, line, idx + i as i32, replace, arena.as_deref_mut());
@@ -636,64 +636,63 @@ fn mutate_after_undo(
     lines: &NewLines<'_>,
     e: &mut Error,
 ) -> Option<i32> {
-    let raw_b = b.as_ptr();
     let mut line = Vec::new();
-    // SAFETY: `b` is a live buffer, and memline has copied `line` when a call returns.
-    unsafe {
-        let new_len = lines.texts.len();
-        let old_len = (end - start) as usize;
-        let to_delete = old_len.saturating_sub(new_len);
-        let mut extra = 0i32;
-        for _ in 0..to_delete {
-            if memline::reovim_ml_delete_buffer(raw_b, start as i32, false) == 0 {
-                error(e, b"Failed to delete line");
-                return None;
-            }
-        }
-        extra -= to_delete as i32;
-        let replace = old_len.min(new_len);
-        for i in 0..replace {
-            let n = start + i as i64;
-            if n >= crate::api::helpers::helpers_hf::max_line() {
-                invalid(e, b"Index out of bounds");
-                return None;
-            }
-            lines.write(i, &mut line);
-            let len = line.len() - 1;
-            if memline::reovim_ml_replace(raw_b, n as i32, line.as_mut_ptr(), len, false, true) == 0
-            {
-                error(e, b"Failed to replace line");
-                return None;
-            }
-        }
-        let mut first = replace;
-        if new_len > replace + 1
-            && let Some(mut buf) = LiveBufferMut::from_raw(raw_b)
+    let new_len = lines.texts.len();
+    let old_len = (end - start) as usize;
+    let to_delete = old_len.saturating_sub(new_len);
+    let mut extra = 0i32;
+    for _ in 0..to_delete {
+        if b.live_mut()
+            .is_none_or(|mut buf| !memline::delete_line(&mut buf, start as i32))
         {
-            let after = start + replace as i64 - 1;
-            let room = crate::api::helpers::helpers_hf::max_line().saturating_sub(after);
-            let end = new_len.min(replace + room.max(0) as usize);
-            let added = memline::append_lines_at_once(&mut buf, after as i32, lines, replace..end);
-            first += added.unwrap_or(0);
-            extra += added.unwrap_or(0) as i32;
+            error(e, b"Failed to delete line");
+            return None;
         }
-        for i in first..new_len {
-            let n = start + i as i64 - 1;
-            if n >= crate::api::helpers::helpers_hf::max_line() {
-                invalid(e, b"Index out of bounds");
-                return None;
-            }
-            lines.write(i, &mut line);
-            let len = line.len();
-            if memline::reovim_ml_append_buffer(raw_b, n as i32, line.as_mut_ptr(), len, false) == 0
-            {
-                error(e, b"Failed to insert line");
-                return None;
-            }
-            extra += 1;
-        }
-        Some(extra)
     }
+    extra -= to_delete as i32;
+    let replace = old_len.min(new_len);
+    for i in 0..replace {
+        let n = start + i as i64;
+        if n >= crate::api::helpers::helpers_hf::max_line() {
+            invalid(e, b"Index out of bounds");
+            return None;
+        }
+        lines.write(i, &mut line);
+        let text = &line[..line.len() - 1];
+        if b.live_mut()
+            .is_none_or(|mut buf| !memline::store_line(&mut buf, n as i32, text))
+        {
+            error(e, b"Failed to replace line");
+            return None;
+        }
+    }
+    let mut first = replace;
+    if new_len > replace + 1
+        && let Some(mut buf) = b.live_mut()
+    {
+        let after = start + replace as i64 - 1;
+        let room = crate::api::helpers::helpers_hf::max_line().saturating_sub(after);
+        let end = new_len.min(replace + room.max(0) as usize);
+        let added = memline::append_lines_at_once(&mut buf, after as i32, lines, replace..end);
+        first += added.unwrap_or(0);
+        extra += added.unwrap_or(0) as i32;
+    }
+    for i in first..new_len {
+        let n = start + i as i64 - 1;
+        if n >= crate::api::helpers::helpers_hf::max_line() {
+            invalid(e, b"Index out of bounds");
+            return None;
+        }
+        lines.write(i, &mut line);
+        if b.live_mut()
+            .is_none_or(|mut buf| !memline::append_terminated(&mut buf, n as i32, &line, false))
+        {
+            error(e, b"Failed to insert line");
+            return None;
+        }
+        extra += 1;
+    }
+    Some(extra)
 }
 fn with_try<R>(e: &mut Error, f: impl FnOnce(&mut Error) -> R) -> R {
     let mut saved = helpers::TryState::default();

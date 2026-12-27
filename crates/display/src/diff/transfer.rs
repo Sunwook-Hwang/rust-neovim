@@ -91,11 +91,10 @@ impl Region {
                 if nr > source.read(buf::LINES) {
                     break;
                 }
-                let line = memline::with_buf_line_cstr(source.as_live(), nr, |line| {
-                    xstrdup(line.as_ptr())
+                let line = memline::with_buf_line(source.as_live(), nr, |line| {
+                    memline::line_text(line).to_vec()
                 });
-                memline::reovim_ml_append_current(self.first + i - 1, line, 0, 0);
-                xfree(line.cast());
+                memline::append_current_line(self.first + i - 1, &line);
                 added += 1;
                 if empty
                     && crate::value::window::host::curbuf_live()
@@ -113,42 +112,38 @@ impl Region {
     }
 
     fn changed(&self, added: i32) {
-        // SAFETY: Main-thread mark/line notification for the active `:diffget`/`:diffput` transfer.
-        unsafe {
-            let end = self.first + self.delete;
-            if added != 0 {
-                crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust(
-                    self.first,
-                    end - 1,
-                    i32::MAX,
-                    added,
-                    0,
-                );
-                let max_lines = crate::value::window::host::curbuf_live()
-                    .expect("live curbuf")
-                    .read(buf::LINES);
-                let mut curwin =
-                    crate::value::window::host::curwin_live_mut().expect("live curwin");
-                let mut pos = curwin.read(win::CURSOR);
-                let next_line = adjust_cursor_line(pos.line, self.first, end, added, max_lines);
-                if next_line != pos.line {
-                    pos.line = next_line;
-                    curwin.write(win::CURSOR, pos);
-                }
-            }
-            let curbuf = crate::value::window::host::curbuf_live()
-                .expect("live curbuf")
-                .as_ptr();
-            extmark::extmark_adjust(
-                &mut reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+        let end = self.first + self.delete;
+        if added != 0 {
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust(
                 self.first,
                 end - 1,
                 i32::MAX,
                 added,
-                1,
+                0,
             );
-            views::reovim_change_lines(curbuf, self.first, 0, end, added, true);
+            let max_lines = crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .read(buf::LINES);
+            let mut curwin = crate::value::window::host::curwin_live_mut().expect("live curwin");
+            let mut pos = curwin.read(win::CURSOR);
+            let next_line = adjust_cursor_line(pos.line, self.first, end, added, max_lines);
+            if next_line != pos.line {
+                pos.line = next_line;
+                curwin.write(win::CURSOR, pos);
+            }
         }
+        let curbuf = crate::value::window::host::curbuf_live()
+            .expect("live curbuf")
+            .as_ptr();
+        extmark::extmark_adjust(
+            &mut reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+            self.first,
+            end - 1,
+            i32::MAX,
+            added,
+            1,
+        );
+        views::reovim_change_lines(curbuf, self.first, 0, end, added, true);
     }
 }
 

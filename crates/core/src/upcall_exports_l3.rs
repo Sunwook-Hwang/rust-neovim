@@ -18,17 +18,14 @@ pub extern "C-unwind" fn reovim_upcall_l3_spell_wordtree_compressing() {
     crate::spell::retired::reovim_spell_wordtree_compressing();
 }
 
-/// # Safety
-/// Forwards `reovim_spell_sugtable_append` for `reovim-text::spell_sugtable`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_sugtable_append")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
-    buf: *mut c_void,
+/// Adds `line`, which ends with its NUL, to a buffer of word lists; false when that is not possible.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_sugtable_append(
+    buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     lnum: i32,
-    line: *mut u8,
-    len: usize,
+    line: &[u8],
 ) -> bool {
-    // SAFETY: caller guarantees valid buffer pointer and line slice contract.
-    unsafe { crate::spell::retired::reovim_spell_sugtable_append(buf, lnum, line, len) }
+    crate::storage::memline::append_terminated(buf, lnum, line, true)
 }
 
 #[unsafe(export_name = "reovim_upcall_l3_mb_isupper")]

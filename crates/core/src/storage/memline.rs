@@ -9,7 +9,3 @@ pub mod native;
 pub mod recovery;
 pub mod report;
 pub mod selection;
-
-pub use reovim_ml_append_buffer as ml_append_buf;
-pub use reovim_ml_delete_buffer as ml_delete_buf;
-pub use reovim_ml_replace_buf as ml_replace_buf;

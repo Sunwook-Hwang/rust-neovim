@@ -54,10 +54,7 @@ fn no_spell_check() -> bool {
 }
 
 fn append_line(n: i32, line_z: &CStr) {
-    // SAFETY: `line_z` is NUL-terminated and `ml_append_current` runs on the main editor thread.
-    unsafe {
-        let _ = ml_append_current(n, line_z.as_ptr().cast_mut().cast(), 0, 0);
-    }
+    ml_append_current(n, line_z);
 }
 
 fn add_completion_infercase(word: &[u8], dir: i32) -> i32 {

@@ -137,13 +137,9 @@ pub(super) fn reovim_qf_buffer_fill(
             }
             if !(*lines(reovim_base::live_state::current_buffer_ptr())).has_no_lines() {
                 let total = (*lines(reovim_base::live_state::current_buffer_ptr())).count();
-                if crate::storage::memline::reovim_ml_delete_range(
-                    reovim_base::live_state::current_buffer_ptr(),
-                    1,
-                    total,
-                    0,
-                ) < total
-                {
+                if reovim_base::live_state::current_buffer_mut().is_none_or(|mut buffer| {
+                    crate::storage::memline::ml_delete_range_live(&mut buffer, 1, total, 0) < total
+                }) {
                     retired::internal_error(c"qf_fill_buffer()");
                     return;
                 }

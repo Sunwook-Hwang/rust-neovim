@@ -820,44 +820,41 @@ fn set_flags(buf_mut: &mut LiveBufferMut<'_>) {
     memfile::sync(buf_mut, 8);
 }
 
-/// # Safety
 /// `b` is a live buffer that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
-    // SAFETY: Caller passes a live `buf_T` on the main thread.
-    set_flags(&mut LiveBufferMut::find(b).expect("live buffer"));
+pub extern "C-unwind" fn reovim_storage_set_flags(b: *mut c_void) {
+    if let Some(mut buffer) = LiveBufferMut::find(b) {
+        set_flags(&mut buffer);
+    }
 }
 pub fn reovim_storage_goto_byte(count: i32) {
     let cur_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
     let mut win_mut = crate::value::window::host::curwin_live_mut().expect("live curwin");
-    // SAFETY: Called on the main thread with live current buffer and window.
-    unsafe {
-        let mut offset = count;
-        reovim_ml_flush(cur_buf.as_ptr(), false);
-        super::native::setpcmark();
-        if offset != 0 {
-            offset -= 1;
-        }
-        let n = find_line_or_offset(cur_buf, 0, Some(&mut offset), false);
-        if n < 1 {
-            let mut pos = win_mut.read(win::CURSOR);
-            pos.line = cur_buf.line_count();
-            win_mut.write(win::CURSOR, pos);
-            win_mut.write(win::CURSWANT, i32::MAX);
-            super::native::coladvance(win_mut.as_ref(), i32::MAX);
-        } else {
-            win_mut.write(
-                win::CURSOR,
-                reovim_base::Position {
-                    line: n,
-                    col: offset,
-                    extra: 0,
-                },
-            );
-            win_mut.write(win::SET_CURSWANT, 1);
-        }
-        crate::value::window::host::check_cursor_live(win_mut.as_ref());
-        super::native::mb_adjust_cursor();
+    let mut offset = count;
+    ml_flush_live(&mut cur_buf.to_mut(), false);
+    super::native::setpcmark();
+    if offset != 0 {
+        offset -= 1;
     }
+    let n = find_line_or_offset(cur_buf, 0, Some(&mut offset), false);
+    if n < 1 {
+        let mut pos = win_mut.read(win::CURSOR);
+        pos.line = cur_buf.line_count();
+        win_mut.write(win::CURSOR, pos);
+        win_mut.write(win::CURSWANT, i32::MAX);
+        super::native::coladvance(win_mut.as_ref(), i32::MAX);
+    } else {
+        win_mut.write(
+            win::CURSOR,
+            reovim_base::Position {
+                line: n,
+                col: offset,
+                extra: 0,
+            },
+        );
+        win_mut.write(win::SET_CURSWANT, 1);
+    }
+    crate::value::window::host::check_cursor_live(win_mut.as_ref());
+    super::native::mb_adjust_cursor();
 }
 /// # Safety
 /// Directory end is a writable trailing separator; path callbacks allocate owned terminated names.

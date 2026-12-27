@@ -690,8 +690,7 @@ pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
         emit_operation_error(OperationError::InvalidRange);
         return;
     };
-    // SAFETY: The range and the target are lines of the current buffer.
-    unsafe {
+    {
         match CopyMoveKind::from_cmdidx(e.cmdidx) {
             CopyMoveKind::Move => {
                 if super::line_editing::reovim_do_move(e.line1, e.line2, target) == 0 {

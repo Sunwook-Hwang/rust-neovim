@@ -2101,9 +2101,8 @@ impl LargeFileSearchSnapshot {
 
 /// Builds a `LargeFileSearchSnapshot` for `buf` over 1-based `[start_lnum..=end_lnum]`.
 ///
-/// # Safety
 /// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
-pub unsafe fn search_snapshot(
+pub fn search_snapshot(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
@@ -2111,8 +2110,7 @@ pub unsafe fn search_snapshot(
     if !has_active() {
         return None;
     }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
+    let buffer = LiveBuffer::find(buf)?;
     let fnum = buffer.number();
     STORES.with_borrow(|reg| {
         let s = reg.get(buf as usize, fnum)?;
@@ -2187,22 +2185,15 @@ pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(*mut u8, usize)> {
 /// `LargeFileStore` under a single `STORES` borrow (`WS-R1` batch `nvim_buf_get_lines`).
 /// Invokes `cb(offset, ptr, len_without_nul)` for each line.
 ///
-/// # Safety
 /// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
-pub unsafe fn for_each_line_range<F>(
-    buf: *mut c_void,
-    start_lnum: i32,
-    count: usize,
-    mut cb: F,
-) -> bool
+pub fn for_each_line_range<F>(buf: *mut c_void, start_lnum: i32, count: usize, mut cb: F) -> bool
 where
     F: FnMut(usize, *const u8, usize),
 {
     if !has_active() {
         return false;
     }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
+    let Some(buffer) = LiveBuffer::find(buf) else {
         return false;
     };
     let fnum = buffer.number();
@@ -2585,8 +2576,7 @@ pub unsafe fn stream_write_fd(
     if !has_active() || fd < 0 {
         return None;
     }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
+    let buffer = LiveBuffer::find(buf)?;
     let fnum = buffer.number();
     STORES.with_borrow(|reg| {
         let s = reg.get(buf as usize, fnum)?;

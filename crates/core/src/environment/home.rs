@@ -287,9 +287,7 @@ pub unsafe extern "C" fn home_replace_c(
 ) -> usize {
     // SAFETY: Caller passes valid C pointers per `home_replace` contract.
     unsafe {
-        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::from_raw(
-            buf.cast_mut(),
-        ));
+        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::find(buf.cast_mut()));
         reovim_home_replace(help, src, dst, capacity, one)
     }
 }
@@ -297,9 +295,7 @@ pub unsafe extern "C" fn home_replace_c(
 pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8) -> *mut u8 {
     // SAFETY: Caller passes valid C pointers per `home_replace_save` contract.
     unsafe {
-        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::from_raw(
-            buf.cast_mut(),
-        ));
+        let help = buf_is_help(reovim_base::typed_refs::LiveBuffer::find(buf.cast_mut()));
         reovim_home_replace_save(help, src)
     }
 }

@@ -18,7 +18,7 @@ pub(super) use crate::lua::converter::api_wrappers_retired::nlua_add_api_functio
 pub(super) use crate::message::msg_putchar;
 pub(super) use crate::profile_retired::time_pop;
 pub(super) use crate::screen::retired::redraw_curbuf_later;
-pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_replace};
+pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;

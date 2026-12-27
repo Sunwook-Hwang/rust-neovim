@@ -38,7 +38,9 @@ direct_export!(reovim_spell_compile_cap_direct,(s:*mut c_void)->*const u8,langua
 pub extern "C-unwind" fn reovim_spell_reload_direct() {
     dictionary::reovim_spell_dictionary_reload();
 }
-direct!(reovim_spell_window_direct,(w:*mut c_void)->bool,characters::reovim_spell_check_window(w));
+pub extern "C-unwind" fn reovim_spell_window_direct(w: *mut c_void) -> bool {
+    characters::reovim_spell_check_window(w)
+}
 direct_export!(safe reovim_spell_table_init_direct,()->(),characters::reovim_spell_table_init());
 
 direct_export!(reovim_spell_need_cap_direct,(w:*mut c_void,n:i32,c:i32)->bool,navigation::reovim_spell_navigation_cap(w,n,c));

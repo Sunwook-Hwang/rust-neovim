@@ -127,13 +127,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
-    /// `storage::memline::reovim_ml_append_current` callback for `fileio_read_lines`.
-    pub fn reovim_upcall_l2s_ml_append_current(
-        lnum: i32,
-        line: *mut u8,
-        len: usize,
-        newfile: i32,
-    ) -> i32;
     /// `value::mbyte::reovim_utf_head_off` callback for `fileio_read_decode`.
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
@@ -189,7 +182,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
-    pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked_msg();
@@ -213,8 +206,8 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub safe fn reovim_upcall_l2s_update_unload(buffer: &mut LiveBufferMut<'_>, reload: bool);
     pub safe fn reovim_upcall_l4d_em_splice_cols(
         buf: &mut LiveBufferMut<'_>,
@@ -224,7 +217,7 @@ unsafe extern "C-unwind" {
         new_col: i32,
         undo: i32,
     );
-    pub fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_ev_ac_block_autocmds();
     pub safe fn reovim_upcall_ev_ac_unblock_autocmds();
@@ -243,7 +236,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: i32);
-    pub fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;
@@ -294,18 +287,18 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
-    pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
+    pub safe fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(wp: *mut c_void) -> u32;
-    pub fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
-    pub fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
-    pub fn reovim_upcall_l2_chg_update_changes(
+    pub safe fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2_chg_update_changes(
         buf: *mut c_void,
         lnum: i32,
         added: i64,
         removed: i64,
     );
-    pub fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
+    pub safe fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32);
     pub safe fn reovim_upcall_l4d_em_adjust(
         buf: &mut LiveBufferMut<'_>,
         line1: i32,

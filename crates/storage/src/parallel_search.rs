@@ -614,11 +614,8 @@ fn take_large_file_snapshot(
     start_lnum: i32,
     end_lnum: i32,
 ) -> Option<crate::large_file::LargeFileSearchSnapshot> {
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-    unsafe {
-        memline::reovim_ml_flush(buf, false);
-        crate::large_file::search_snapshot(buf, start_lnum, end_lnum)
-    }
+    memline::ml_flush_live(&mut LiveBufferMut::find(buf)?, false);
+    crate::large_file::search_snapshot(buf, start_lnum, end_lnum)
 }
 
 fn scan_large_file_all(

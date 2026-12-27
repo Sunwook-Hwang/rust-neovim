@@ -18,14 +18,10 @@ use super::{
         reovim_storage_sync_all,
     },
     recovery::reovim_storage_recover,
-    reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current, reovim_ml_clear_marked,
-    reovim_ml_current_deleted, reovim_ml_decrement, reovim_ml_decrement_skip,
-    reovim_ml_delete_buffer, reovim_ml_delete_current, reovim_ml_deleted_len,
-    reovim_ml_first_marked, reovim_ml_flush_deleted, reovim_ml_get, reovim_ml_get_mut,
-    reovim_ml_increment, reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark,
-    reovim_ml_position, reovim_ml_position_char, reovim_ml_position_length, reovim_ml_replace,
-    reovim_ml_replace_buf, reovim_ml_replace_current, reovim_ml_replace_current_len, report,
-    selection,
+    reovim_ml_allocated, reovim_ml_clear_marked, reovim_ml_decrement, reovim_ml_decrement_skip,
+    reovim_ml_delete_current, reovim_ml_first_marked, reovim_ml_get, reovim_ml_increment,
+    reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark, reovim_ml_position,
+    reovim_ml_position_char, reovim_ml_position_length, report, selection,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
@@ -873,6 +869,7 @@ macro_rules! entry {
     )*};
 }
 safe_entry! {
+    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
     "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
     "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
         reovim_ml_delete_current(lnum, flags);
@@ -931,50 +928,6 @@ entry! {
         reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
-    "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_mut(buf, lnum);
-    // newfile ? ML_APPEND_NEW : 0
-    "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: usize, newfile: bool) -> i32 =
-        reovim_ml_append_current(lnum, line, len, i32::from(newfile));
-    "ml_append_flags" fn ml_append_flags(lnum: i32, line: *mut u8, len: usize, flags: i32) -> i32 =
-        reovim_ml_append_current(lnum, line, len, flags);
-    "ml_append_buf" fn ml_append_buf(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        len: usize,
-        newfile: bool
-    ) -> i32 = reovim_ml_append_buffer(buf, lnum, line, len, newfile);
-    "ml_add_deleted_len" fn ml_add_deleted_len(text: *mut u8, len: isize) =
-        reovim_ml_current_deleted(text, len);
-    "ml_add_deleted_len_buf" fn ml_add_deleted_len_buf(buf: *mut c_void, text: *mut u8, len: isize) =
-        reovim_ml_deleted_len(buf, text, len);
-    "ml_replace" fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32 =
-        reovim_ml_replace_current(lnum, line, copy);
-    "ml_replace_len" fn ml_replace_len(lnum: i32, line: *mut u8, len: usize, copy: bool) -> i32 =
-        reovim_ml_replace_current_len(lnum, line, len, copy);
-    "ml_replace_buf" fn ml_replace_buf(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        copy: bool,
-        noalloc: bool
-    ) -> i32 = reovim_ml_replace_buf(buf, lnum, line, copy, noalloc);
-    "ml_replace_buf_len" fn ml_replace_buf_len(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        len: usize,
-        copy: bool,
-        noalloc: bool
-    ) -> i32 = reovim_ml_replace(buf, lnum, line, len, copy, noalloc);
-    "ml_delete_buf" fn ml_delete_buf(buf: *mut c_void, lnum: i32, message: bool) -> i32 =
-        reovim_ml_delete_buffer(buf, lnum, message);
-    "ml_flush_deleted_bytes" fn ml_flush_deleted_bytes(
-        buf: *mut c_void,
-        codepoints: *mut usize,
-        codeunits: *mut usize
-    ) -> usize = reovim_ml_flush_deleted(buf, codepoints, codeunits);
     "makeswapname" fn makeswapname(
         fname: *mut u8,
         _ffname: *mut u8,
@@ -985,7 +938,6 @@ entry! {
     });
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
         reovim_storage_file_in_directory(fname, dname);
-    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
     "ml_find_line_or_offset" fn ml_find_line_or_offset(
         buf: *mut c_void,
         lnum: i32,

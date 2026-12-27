@@ -37,7 +37,7 @@ macro_rules! entry {
 }
 entry!("state_enter", entry_state_enter, (s: *mut VimState) -> (), reovim_state_enter(&mut *s));
 entry!("state_handle_k_event", entry_state_handle_k_event, () -> (), safe reovim_state_handle_k_event());
-entry!("virtual_active", entry_virtual_active, (wp: *mut c_void) -> bool, reovim_virtual_active(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live()));
+entry!("virtual_active", entry_virtual_active, (wp: *mut c_void) -> bool, safe reovim_state::typed_refs::LiveWindow::find(wp).is_some_and(reovim_virtual_active));
 entry!("get_real_state", entry_get_real_state, () -> i32, safe reovim_get_real_state());
 entry!("get_mode", entry_get_mode, (buf: *mut u8) -> (), reovim_get_mode(buf));
 entry!("may_trigger_modechanged", entry_may_trigger_modechanged, () -> (), safe reovim_may_trigger_modechanged());

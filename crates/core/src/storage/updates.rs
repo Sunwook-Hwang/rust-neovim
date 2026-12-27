@@ -557,15 +557,13 @@ pub fn changes_live(buf: &mut LiveBufferMut<'_>, line: i32, added: i64, removed:
     );
 }
 
-/// # Safety
 /// Buffer update/deletion counters and channel/arena lifetimes obey Native's ordered event contract.
-pub unsafe extern "C-unwind" fn reovim_update_changes(
+pub extern "C-unwind" fn reovim_update_changes(
     b: *mut c_void,
     line: i32,
     added: i64,
     removed: i64,
 ) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` on the main thread.
     if let Some(mut buf) = LiveBufferMut::find(b) {
         changes_live(&mut buf, line, added, removed);
     }
@@ -613,10 +611,8 @@ fn tick_live(buf: &mut LiveBufferMut<'_>) {
     notify(buf, NotifyMode::ChangedTick, &[], true);
 }
 
-/// # Safety
 /// Callback/channel vectors and changedtick remain live through each event; sizes are reloaded after calls.
-pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
+pub extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
     if let Some(mut buf) = LiveBufferMut::find(b) {
         tick_live(&mut buf);
     }

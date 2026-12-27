@@ -53,7 +53,7 @@ upcall_export!(
     reovim_upcall_l2_filemess,
     (buf: *mut c_void, name: *const u8, s: *const u8),
     super::messages::message(
-        LiveBuffer::from_raw(buf),
+        LiveBuffer::find(buf),
         (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
         if s.is_null() { c"" } else { CStr::from_ptr(s.cast()) },
     )
@@ -65,7 +65,7 @@ upcall_export!(
     if !ret_buf.is_null() && buf_len > 0 {
         super::messages::quoted(
             core::slice::from_raw_parts_mut(ret_buf, buf_len),
-            LiveBuffer::from_raw(buf.cast_mut()),
+            LiveBuffer::find(buf.cast_mut()),
             (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
         );
     }

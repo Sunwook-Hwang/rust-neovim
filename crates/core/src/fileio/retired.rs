@@ -615,7 +615,7 @@ fn buf_store_file_info_live(buf: &mut LiveBufferMut<'_>, file_info: &Stat) {
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
     // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers on the main thread.
     unsafe {
-        if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {
+        if let Some(mut live_buf) = LiveBufferMut::find(buf) {
             buf_store_file_info_live(&mut live_buf, &*file_info);
         }
     }

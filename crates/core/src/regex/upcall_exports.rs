@@ -88,7 +88,7 @@ upcall_export!(safe reovim_upcall_l3_spell_check_msm, () -> i32, crate::spell::r
 pub(crate) extern "C-unwind" fn reovim_upcall_l3_spell_check_sps() -> i32 {
     crate::spell::retired::entry_spell_check_sps()
 }
-upcall_export!(reovim_upcall_l3_spell_check_window, (wp: *mut c_void) -> bool, crate::spell::retired::entry_spell_check_window(wp));
+upcall_export!(safe reovim_upcall_l3_spell_check_window, (wp: *mut c_void) -> bool, crate::spell::retired::entry_spell_check_window(wp));
 upcall_export!(safe reovim_upcall_l3_spell_delete_wordlist, () -> (), crate::spell::retired::entry_spell_delete_wordlist());
 upcall_export!(safe reovim_upcall_l3_parse_spelllang, (wp: *mut c_void) -> *mut u8, crate::spell::retired::entry_parse_spelllang(wp));
 

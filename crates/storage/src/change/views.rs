@@ -61,14 +61,8 @@ fn redraw_range(buffer: LiveBuffer<'_>, line: i32, mut end: i32, extra: i32) {
     buffer.write(buf::MOD_XLINES, next.xlines);
 }
 
-/// # Safety
 /// `b` is only looked up; nothing happens when there is no such buffer.
-pub unsafe extern "C" fn reovim_change_redraw_range(
-    b: *mut c_void,
-    line: i32,
-    end: i32,
-    extra: i32,
-) {
+pub extern "C" fn reovim_change_redraw_range(b: *mut c_void, line: i32, end: i32, extra: i32) {
     if let Some(buffer) = LiveBuffer::find(b) {
         redraw_range(buffer, line, end, extra);
     }
@@ -116,22 +110,18 @@ pub fn invalidate_buffer(buffer: LiveBuffer<'_>, line: i32, col: i32, end: i32, 
 }
 
 fn diff_redraw(line: i32, end: i32) {
-    // SAFETY: Main-thread window chain is live across diff redraw notifications.
-    unsafe {
-        for win in reovim_base::live_state::windows() {
-            if win.read(win::DIFF) != 0
-                && win.as_ptr() != reovim_base::live_state::current_window_ptr()
-            {
-                retired::redraw_later(win, UPD_VALID);
-                let translated = retired::diff_lnum_win(line, win.as_ptr());
-                if translated > 0 {
-                    reovim_change_redraw_range(
-                        win.read(win::BUFFER),
-                        translated,
-                        end - line + translated,
-                        0,
-                    );
-                }
+    for win in reovim_base::live_state::windows() {
+        if win.read(win::DIFF) != 0 && win.as_ptr() != reovim_base::live_state::current_window_ptr()
+        {
+            retired::redraw_later(win, UPD_VALID);
+            let translated = retired::diff_lnum_win(line, win.as_ptr());
+            if translated > 0 {
+                reovim_change_redraw_range(
+                    win.read(win::BUFFER),
+                    translated,
+                    end - line + translated,
+                    0,
+                );
             }
         }
     }
@@ -158,14 +148,12 @@ pub fn lines_changed(
     common::change_common(buffer, line, col, end, extra);
     if event {
         let lines = i64::from(end + extra - line);
-        // SAFETY: the buffer is live, and nothing here is used after its listeners ran.
-        unsafe { retired::update_changes(buffer.as_ptr(), line, lines, i64::from(end - line)) };
+        retired::update_changes(buffer.as_ptr(), line, lines, i64::from(end - line));
     }
 }
 
-/// # Safety
 /// `b` is only looked up; nothing happens when there is no such buffer.
-pub unsafe extern "C-unwind" fn reovim_change_lines(
+pub extern "C-unwind" fn reovim_change_lines(
     b: *mut c_void,
     line: i32,
     col: i32,
@@ -184,8 +172,7 @@ pub fn changed_bytes(line: i32, col: i32) {
     redraw_range(super::curbuf(), line, line + 1, 0);
     common::change_common(super::curbuf(), line, col, line + 1, 0);
     let window = reovim_base::live_state::current_window_ptr();
-    // SAFETY: The current window and its buffer are live. The upcalls get nothing else but numbers.
-    unsafe {
+    {
         if retired::spell_check_window(window)
             && line < super::curbuf().line_count()
             && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')

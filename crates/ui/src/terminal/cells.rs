@@ -20,7 +20,7 @@ use crate::{
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
-        memline::{ml_append_buf, ml_delete_buf, ml_mirror_line},
+        memline::{self, ml_mirror_line},
     },
     value::marks::direct::mark_adjust_buf,
 };
@@ -547,19 +547,16 @@ pub fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
     }
 }
 fn delete_line(buf: &LiveBufferMut<'_>, line: i32) {
-    // SAFETY: `buf` is a live buffer on the main thread.
-    unsafe { ml_delete_buf(buf.as_ptr(), line, false) };
+    memline::delete_line(&mut buf.as_ref().to_mut(), line);
 }
 /// Tells the windows, marks and watchers of `buf` that `count` lines from `first` on are gone.
 fn report_deleted(buf: &LiveBufferMut<'_>, first: i32, count: i32) {
-    // SAFETY: as in `delete_line`.
-    unsafe { deleted_lines_buf(buf.as_ptr(), first, count) };
+    deleted_lines_buf(buf.as_ptr(), first, count);
 }
 /// Appends `text`, which holds its NUL, below line `after`.
 fn append_line(buf: &LiveBufferMut<'_>, after: i32, text: &[u8]) {
-    debug_assert!(text.contains(&0));
-    // SAFETY: as in `delete_line`; length 0 makes the callee read `text` up to its NUL.
-    unsafe { ml_append_buf(buf.as_ptr(), after, text.as_ptr().cast_mut(), 0, false) };
+    let line = core::ffi::CStr::from_bytes_until_nul(text).expect("a row ends with its NUL");
+    memline::append_line(&mut buf.as_ref().to_mut(), after, line);
 }
 /// Empties a buffer that becomes a terminal.
 pub(super) fn delete_all_lines(buf: &LiveBufferMut<'_>) {
@@ -605,8 +602,7 @@ pub(super) fn reovim_terminal_refresh_scrollback(term: &TermData, buf: &mut Live
         format_row_into(&mut text, term, -term.sb_pending.get(), width);
         let index = buf.as_ref().line_count() - old;
         append_line(buf, index, &text);
-        // SAFETY: as in `delete_line`.
-        unsafe { appended_lines_buf(buf.as_ptr(), index, 1) };
+        appended_lines_buf(buf.as_ptr(), index, 1);
         term.sb_pending.set(term.sb_pending.get() - 1);
     }
     let max = term.scrollback.borrow().len() as i32 + height;
@@ -651,8 +647,7 @@ pub(super) fn reovim_terminal_refresh_screen(term: &TermData, buf: &mut LiveBuff
     term.old_height.set(height);
     let first = reovim_terminal_row_to_linenr(term, term.invalid_start.get());
     term.set_invalid(i32::MAX, -1);
-    // SAFETY: as in `delete_line`.
-    unsafe { changed_lines(buf.as_ptr(), first, 0, first + changed, added, true) };
+    changed_lines(buf.as_ptr(), first, 0, first + changed, added, true);
 }
 
 #[cfg(test)]

@@ -571,65 +571,62 @@ pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
     let view_width = win_ref.read(win::VIEW_WIDTH);
     let buf_ptr = buf_ref.as_ptr();
 
-    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; buffer/window globals remain live.
-    unsafe {
-        let mode = AlignMode::from_cmdidx(e.cmdidx, rightleft);
-        e.set_cmdidx(mode.into_cmdidx());
-        let arg_width = parse_c_i64(e.arg()) as i32;
-        let (width, indent) = resolve_align_width(
-            arg_width,
-            mode == AlignMode::Left,
-            textwidth,
-            wrapmargin,
-            view_width,
-        );
-        if crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0 {
-            return;
-        }
-        let mut scratch = Vec::new();
-        for line in e.line1..=e.line2 {
-            set_cursor_line(line);
-            let new_indent = if mode == AlignMode::Left {
-                indent
+    let mode = AlignMode::from_cmdidx(e.cmdidx, rightleft);
+    e.set_cmdidx(mode.into_cmdidx());
+    let arg_width = parse_c_i64(e.arg()) as i32;
+    let (width, indent) = resolve_align_width(
+        arg_width,
+        mode == AlignMode::Left,
+        textwidth,
+        wrapmargin,
+        view_width,
+    );
+    if crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0 {
+        return;
+    }
+    let mut scratch = Vec::new();
+    for line in e.line1..=e.line2 {
+        set_cursor_line(line);
+        let new_indent = if mode == AlignMode::Left {
+            indent
+        } else {
+            let measured = measure_cursor_line_width(&mut scratch);
+            let len = measured.len - super::ex_cmds_retired::get_indent();
+            if len <= 0 {
+                continue;
+            }
+            if mode == AlignMode::Center {
+                (width - len) / 2
             } else {
-                let measured = measure_cursor_line_width(&mut scratch);
-                let len = measured.len - super::ex_cmds_retired::get_indent();
-                if len <= 0 {
-                    continue;
-                }
-                if mode == AlignMode::Center {
-                    (width - len) / 2
-                } else {
-                    let mut right_indent = width - len;
-                    if measured.has_tab {
-                        while right_indent > 0 {
-                            super::ex_cmds_retired::set_indent(right_indent, 0);
-                            if measure_cursor_line_width(&mut scratch).len <= width {
-                                loop {
-                                    right_indent += 1;
-                                    super::ex_cmds_retired::set_indent(right_indent, 0);
-                                    if measure_cursor_line_width(&mut scratch).len > width {
-                                        break;
-                                    }
+                let mut right_indent = width - len;
+                if measured.has_tab {
+                    while right_indent > 0 {
+                        super::ex_cmds_retired::set_indent(right_indent, 0);
+                        if measure_cursor_line_width(&mut scratch).len <= width {
+                            loop {
+                                right_indent += 1;
+                                super::ex_cmds_retired::set_indent(right_indent, 0);
+                                if measure_cursor_line_width(&mut scratch).len > width {
+                                    break;
                                 }
-                                right_indent -= 1;
-                                break;
                             }
                             right_indent -= 1;
+                            break;
                         }
+                        right_indent -= 1;
                     }
-                    right_indent
                 }
-            };
-            super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
-        }
-        // As in nvim the cursor is below the range here: a change that includes the cursor line
-        // makes CursorMoved fire even when the cursor ends where it was.
-        set_cursor_line(e.line2 + 1);
-        crate::storage::change::views::changed_lines(buf_ptr, e.line1, 0, e.line2 + 1, 0, true);
-        set_current_cursor(saved);
-        crate::command::ex_docmd_retired::beginline(id(6));
+                right_indent
+            }
+        };
+        super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
     }
+    // As in nvim the cursor is below the range here: a change that includes the cursor line
+    // makes CursorMoved fire even when the cursor ends where it was.
+    set_cursor_line(e.line2 + 1);
+    crate::storage::change::views::changed_lines(buf_ptr, e.line1, 0, e.line2 + 1, 0, true);
+    set_current_cursor(saved);
+    crate::command::ex_docmd_retired::beginline(id(6));
 }
 
 /// Copies lines `first..=last` to `destination` in the current buffer.
@@ -653,19 +650,13 @@ pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
         let mut scratch = Vec::new();
         while cursor.first <= cursor.last {
             set_cursor_line(cursor.cur_line);
-            let line = crate::storage::memline::reovim_ml_get(cursor.first);
-            let len = crate::storage::memline::reovim_ml_length(cursor.first).max(0) as usize;
             scratch.clear();
-            if !line.is_null() && len > 0 {
-                scratch.extend_from_slice(core::slice::from_raw_parts(line, len));
+            if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+                let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, cursor.first);
+                scratch.extend_from_slice(crate::storage::memline::line_text(line));
             }
             scratch.push(0);
-            crate::storage::memline::reovim_ml_append_current(
-                cursor.cur_line,
-                scratch.as_mut_ptr(),
-                0,
-                0,
-            );
+            crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);
             cursor.advance();
         }
         set_cursor_line(cursor.cur_line);

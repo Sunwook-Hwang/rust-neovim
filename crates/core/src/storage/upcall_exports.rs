@@ -83,9 +83,28 @@ upcall_export!(reovim_upcall_l2s_ml_get_buf_len, (buf: *mut c_void, lnum: i32) -
 upcall_export!(safe reovim_upcall_l2s_ml_delete_current, (n: i32, flags: i32) -> i32, super::memline::reovim_ml_delete_current(n, flags));
 upcall_export!(reovim_upcall_l2s_ml_increment_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_increment_skip(&mut *p));
 upcall_export!(reovim_upcall_l2s_ml_decrement_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_decrement_skip(&mut *p));
-upcall_export!(reovim_upcall_l2s_ml_append_current, (n: i32, text: *mut u8, len: usize, flags: i32) -> i32, super::memline::reovim_ml_append_current(n, text, len, flags));
-upcall_export!(reovim_upcall_l2s_ml_replace_current, (n: i32, text: *mut u8, copy: bool) -> i32, super::memline::reovim_ml_replace_current(n, text, copy));
-upcall_export!(reovim_upcall_l2s_ml_replace_buf, (b: *mut c_void, n: i32, text: *mut u8, copy: bool, noalloc: bool) -> i32, super::memline::ml_replace_buf(b, n, text, copy, noalloc));
+
+/// Adds `line` below line `n` of the current buffer; false when that is not possible.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool {
+    super::memline::append_current_terminated(n, line.to_bytes_with_nul())
+}
+
+/// Makes `text` line `n` of the current buffer; false when that is not possible.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_ml_replace_current(n: i32, text: &core::ffi::CStr) -> bool {
+    super::memline::replace_current_line(n, text.to_bytes())
+}
+
+/// Makes `text` line `n` of `buf`; false when that is not possible.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_ml_replace_buf(
+    buf: &mut LiveBufferMut<'_>,
+    n: i32,
+    text: &core::ffi::CStr,
+) -> bool {
+    super::memline::replace_line(buf, n, text.to_bytes())
+}
 upcall_export!(safe reovim_upcall_l2s_ml_recover, (checkext: bool), super::memline::native::ml_recover(checkext));
 
 #[unsafe(export_name = "reovim_upcall_l2s_ml_forget_lines")]
@@ -120,7 +139,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_storage_open_file(
     super::memline::lifecycle::open_file(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_storage_all, (mode: i32, delete: bool), super::memline::lifecycle::reovim_storage_all(mode, delete));
-upcall_export!(reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));
+upcall_export!(safe reovim_upcall_l2s_storage_set_flags, (b: *mut c_void), super::memline::lifecycle::reovim_storage_set_flags(b));
 upcall_export!(safe reovim_upcall_l2s_storage_set_name, (b: &mut LiveBufferMut<'_>), super::memline::lifecycle::set_name(b));
 upcall_export!(safe reovim_upcall_l2s_storage_close, (b: &mut LiveBufferMut<'_>, delete: bool), super::memline::lifecycle::close(b, delete));
 upcall_export!(safe reovim_upcall_l2s_storage_update_header, (b: &mut LiveBufferMut<'_>, what: i32), super::memline::lifecycle::update_header(b, super::memline::lifecycle::HeaderUpdateKind::from_raw(what)));

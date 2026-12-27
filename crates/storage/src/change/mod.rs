@@ -10,8 +10,7 @@ use reovim_base::{
     allocation::{self},
     garray::string_len,
     typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
-        buf, win,
+        BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
     },
     window_cursor,
 };
@@ -49,8 +48,7 @@ fn curbuf_mut<'a>() -> LiveBufferMut<'a> {
 /// Puts spaces up to a cursor that is behind the end of the line, or inside a <Tab>.
 fn visual() {
     if window_cursor::cursor().extra > 0
-        // SAFETY: The current window is live.
-        && unsafe { retired::virtual_active(reovim_base::live_state::current_window_ptr()) }
+        && retired::virtual_active(reovim_base::live_state::current_window_ptr())
     {
         retired::coladvance_force(retired::getviscol());
     }
@@ -119,52 +117,44 @@ pub fn change_save_format(buffer: &mut LiveBufferMut<'_>) {
     }
 }
 
-/// # Safety
 /// Never-loaded flags are checked before options; empty-buffer access may flush its cached line.
-pub unsafe extern "C-unwind" fn reovim_change_format_differs(
-    b: *mut c_void,
-    ignore_empty: bool,
-) -> bool {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` with valid format/encoding option pointers.
-    unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b).as_live();
-        let flags = buf_ref.read(buf::FLAGS);
-        if flags & 4 != 0 {
-            return false;
-        }
-        if ignore_empty
-            && flags & 16 != 0
-            && buf_ref.line_count() == 1
-            && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
-        {
-            return false;
-        }
-        let start_encoding = (!buf_ref.read(buf::START_ENCODING).is_null())
-            .then(|| buf_ref.read_cstr_bytes(buf::START_ENCODING));
-        let current_encoding = buf_ref.read_cstr_bytes(buf::FILEENCODING);
-        format_differs_pure(
-            buf_ref.read(buf::START_FFC),
-            *buf_ref.read(buf::FORMAT),
-            buf_ref.read(buf::BINARY) != 0,
-            buf_ref.read(buf::FIXEOL) != 0,
-            buf_ref.read(buf::START_EOF),
-            buf_ref.read(buf::EOF),
-            buf_ref.read(buf::START_EOL),
-            buf_ref.read(buf::EOL),
-            buf_ref.read(buf::START_BOM),
-            buf_ref.read(buf::BOM),
-            start_encoding,
-            current_encoding,
-        )
+pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_empty: bool) -> bool {
+    let Some(buf_ref) = LiveBuffer::find(b) else {
+        return false;
+    };
+    let flags = buf_ref.read(buf::FLAGS);
+    if flags & 4 != 0 {
+        return false;
     }
+    if ignore_empty
+        && flags & 16 != 0
+        && buf_ref.line_count() == 1
+        && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
+    {
+        return false;
+    }
+    let start_encoding = (!buf_ref.read(buf::START_ENCODING).is_null())
+        .then(|| buf_ref.read_cstr_bytes(buf::START_ENCODING));
+    let current_encoding = buf_ref.read_cstr_bytes(buf::FILEENCODING);
+    format_differs_pure(
+        buf_ref.read(buf::START_FFC),
+        buf_ref.first_byte(buf::FORMAT),
+        buf_ref.read(buf::BINARY) != 0,
+        buf_ref.read(buf::FIXEOL) != 0,
+        buf_ref.read(buf::START_EOF),
+        buf_ref.read(buf::EOF),
+        buf_ref.read(buf::START_EOL),
+        buf_ref.read(buf::EOL),
+        buf_ref.read(buf::START_BOM),
+        buf_ref.read(buf::BOM),
+        start_encoding,
+        current_encoding,
+    )
 }
 
-/// # Safety
 /// Buffer modification/UI scheduling fields are live; header flags retain Rust swap synchronization ordering.
-pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` on the main editor thread.
-    unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b);
+pub extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
+    if let Some(mut buf_ref) = LiveBufferMut::find(b) {
         buf_ref.write(buf::CHANGED, 1);
         buf_ref.write(buf::CHANGED_INVALID, true);
         retired::storage_set_flags(b);
@@ -177,23 +167,20 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
 /// Buffer and format snapshots are live; changedtick callback runs after state/header/UI updates.
 pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: bool) {
     let b = buffer.as_ptr();
-    // SAFETY: `buffer` is a live `buf_T` on the main editor thread.
-    unsafe {
-        let buf_ref = buffer.raw();
-        if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
-            buf_ref.write(buf::CHANGED, 0);
-            buf_ref.write(buf::CHANGED_INVALID, true);
-            retired::storage_set_flags(b);
-            if format {
-                change_save_format(&mut buf_ref.as_live_mut());
-            }
-            retired::redraw_buf_status_later(b);
-            reovim_base::editor_globals::set_redraw_tabline(true);
-            reovim_base::editor_globals::set_need_maketitle(1);
-            retired::buffer_increment_tick(b);
-        } else if always {
-            retired::buffer_increment_tick(b);
+    let mut buf_ref = buffer.to_mut();
+    if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
+        buf_ref.write(buf::CHANGED, 0);
+        buf_ref.write(buf::CHANGED_INVALID, true);
+        retired::storage_set_flags(b);
+        if format {
+            change_save_format(&mut buf_ref);
         }
+        retired::redraw_buf_status_later(b);
+        reovim_base::editor_globals::set_redraw_tabline(true);
+        reovim_base::editor_globals::set_need_maketitle(1);
+        retired::buffer_increment_tick(b);
+    } else if always {
+        retired::buffer_increment_tick(b);
     }
 }
 
@@ -206,44 +193,33 @@ pub fn inserted_bytes(line: i32, col: i32, old: i32, new: i32) {
     views::changed_bytes(line, col);
 }
 
-/// # Safety
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_change_appended(b: *mut c_void, line: i32, count: i32) {
-    // SAFETY: Caller guarantees `b` and `[line + 1, count]` obey Native changed_lines contracts.
-    unsafe {
-        views::reovim_change_lines(b, line + 1, 0, line + 1, count, true);
-    }
+pub extern "C-unwind" fn reovim_change_appended(b: *mut c_void, line: i32, count: i32) {
+    views::reovim_change_lines(b, line + 1, 0, line + 1, count, true);
 }
 
-/// # Safety
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_change_deleted(b: *mut c_void, line: i32, count: i32) {
-    // SAFETY: Caller guarantees `b` and `[line, count]` obey Native changed_lines contracts.
-    unsafe {
-        views::reovim_change_lines(b, line, 0, line + count, -count, true);
-    }
+pub extern "C-unwind" fn reovim_change_deleted(b: *mut c_void, line: i32, count: i32) {
+    views::reovim_change_lines(b, line, 0, line + count, -count, true);
 }
 
 /// Current buffer is live through mark/extmark and line notification callbacks.
 pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete: bool) {
-    // SAFETY: Main-thread current buffer is live through mark/extmark adjustments and notifications.
-    unsafe {
-        if delete {
-            let empty = count > 0 && curbuf().has_no_lines();
-            retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
-            retired::extmark_adjust(
-                &mut curbuf_mut(),
-                line,
-                line + count - 1,
-                i32::MAX,
-                -count + i32::from(empty),
-                1,
-            );
-            reovim_change_deleted(current(), line, count);
-        } else {
-            retired::mark_adjust(line + 1, i32::MAX, count, 0, 1);
-            reovim_change_appended(current(), line, count);
-        }
+    if delete {
+        let empty = count > 0 && curbuf().has_no_lines();
+        retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
+        retired::extmark_adjust(
+            &mut curbuf_mut(),
+            line,
+            line + count - 1,
+            i32::MAX,
+            -count + i32::from(empty),
+            1,
+        );
+        reovim_change_deleted(current(), line, count);
+    } else {
+        retired::mark_adjust(line + 1, i32::MAX, count, 0, 1);
+        reovim_change_appended(current(), line, count);
     }
 }
 
@@ -445,17 +421,13 @@ pub fn delete_lines(count: i32, undo: bool) {
     if count <= 0 {
         return;
     }
-    // SAFETY: The current buffer and window are live, and the lines are looked up by number again
-    // after each step.
-    unsafe {
-        if undo && crate::undo::reovim_undo_save_range(first, count, 2) == 0 {
-            return;
-        }
-        let n = memline::reovim_ml_delete_range(current(), first, count, 1);
-        window_cursor::set_cursor_col(0);
-        retired::check_cursor_lnum(curwin());
-        reovim_change_line_marks(first, n, true);
+    if undo && crate::undo::reovim_undo_save_range(first, count, 2) == 0 {
+        return;
     }
+    let n = memline::ml_delete_range_live(&mut curbuf_mut(), first, count, 1);
+    window_cursor::set_cursor_col(0);
+    retired::check_cursor_lnum(curwin());
+    reovim_change_line_marks(first, n, true);
 }
 
 /// Screen cells of the character at the start of `text`, which ends with a NUL, at column `column`.

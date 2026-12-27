@@ -144,7 +144,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             for i in 0..one_by_one {
                 let (line, text) = (top + i, text_at(i));
                 if empty && line == 0 {
-                    memline::reovim_ml_replace_current(1, text.as_ptr().cast_mut().cast(), true);
+                    memline::replace_current_line(1, text.to_bytes());
                 } else {
                     memline::append_line(&mut buf, line, text);
                 }

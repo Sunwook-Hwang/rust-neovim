@@ -197,11 +197,9 @@ fn fill(
             }
             // add the NUL byte
             line.push(0);
-            // SAFETY: `spellbuf` is an open spell suggestion buffer owned by `make_table` on the main thread.
-            let append_failed = unsafe {
-                reovim_spell_sugtable_append(spellbuf, wordnr, line.as_mut_ptr(), line.len())
-            };
-            if append_failed {
+            let appended = reovim_base::typed_refs::LiveBufferMut::find(spellbuf)
+                .is_some_and(|mut buf| reovim_spell_sugtable_append(&mut buf, wordnr, &line));
+            if !appended {
                 return -1;
             }
             wordnr += 1;

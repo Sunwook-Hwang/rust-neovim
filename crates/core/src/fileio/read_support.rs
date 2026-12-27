@@ -4,16 +4,16 @@ use crate::ffi::libc_ext::_close as close;
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::close;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz},
+    allocation::reovim_xfree,
     autocmd::{dispatch::reovim_autocmd_do, groups::reovim_autocmd_group_exists},
     filesystem::{operations::os_remove, reovim_os_open},
-    storage::memline::{reovim_ml_append_current, reovim_ml_delete_current, with_buf_line},
+    storage::memline::{append_current_line, line_text, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, setfname},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 #[inline(always)]
 pub(super) const fn events() -> [i32; 4] {
@@ -85,24 +85,19 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
             short,
             false,
         ) != 0
-            && let Some(mut cur) =
-                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+            && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
         {
             let flags = cur.read(buf::FLAGS);
             cur.write(buf::FLAGS, flags | super::retired::BF_NOTEDITED);
         }
         apply(events()[2]);
-        if LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-            .is_some_and(|b| b.read(buf::LISTED) != 0)
-        {
+        if reovim_base::live_state::current_buffer().is_some_and(|b| b.read(buf::LISTED) != 0) {
             apply(events()[3]);
         }
         if reovim_upcall_feat_ex_aborting() {
             return false;
         }
-        if LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-            .is_some_and(|b| *b.read(buf::FILETYPE) == 0)
-        {
+        if reovim_base::live_state::current_buffer().is_some_and(|b| *b.read(buf::FILETYPE) == 0) {
             if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                 // Group parsing can temporarily terminate the input.
                 let mut args = *b"filetypedetect BufRead\0";
@@ -116,41 +111,31 @@ pub(super) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
 pub(super) fn move_lines(from: LiveBuffer<'_>, to: LiveBuffer<'_>) -> bool {
     let from_ptr = from.as_ptr();
     let to_ptr = to.as_ptr();
-    // SAFETY: `from` and `to` are live `buf_T*` references on the editor main thread.
-    unsafe {
-        let saved = reovim_base::live_state::current_buffer_ptr();
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            to_ptr,
+    let saved = reovim_base::live_state::current_buffer_ptr();
+    reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::find(to_ptr));
+    let mut n = 1;
+    let mut ok = true;
+    while n <= from.read(buf::LINES) {
+        let copy = with_buf_line(from, n, |line| line_text(line).to_vec());
+        ok = append_current_line(n - 1, &copy);
+        if !ok {
+            break;
+        }
+        n += 1;
+    }
+    if ok {
+        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::find(
+            from_ptr,
         ));
-        let mut n = 1;
-        let mut ok = true;
-        while n <= from.read(buf::LINES) {
-            let copy = with_buf_line(from, n, |line| {
-                reovim_xmemdupz(line.as_ptr().cast(), line.len())
-            });
-            ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0) != 0;
-            reovim_xfree(copy.cast());
-            if !ok {
+        let mut n = from.read(buf::LINES);
+        while n > 0 {
+            if reovim_ml_delete_current(n, 0) == 0 {
+                ok = false;
                 break;
             }
-            n += 1;
+            n -= 1;
         }
-        if ok {
-            reovim_base::live_state::set_current_buffer(
-                reovim_base::typed_refs::LiveBuffer::from_raw(from_ptr),
-            );
-            let mut n = from.read(buf::LINES);
-            while n > 0 {
-                if reovim_ml_delete_current(n, 0) == 0 {
-                    ok = false;
-                    break;
-                }
-                n -= 1;
-            }
-        }
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            saved,
-        ));
-        ok
     }
+    reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::find(saved));
+    ok
 }

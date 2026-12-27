@@ -59,7 +59,6 @@ pub const HLF_SPL: i32 = 40;
 const OPT_SPELLFILE: i32 = crate::options::ids::K_OPT_SPELLFILE;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-const FAIL: i32 = 0;
 
 // ============================================================================
 // Exported C globals from spell.c (6 symbols)
@@ -100,16 +99,6 @@ pub(crate) fn reovim_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr)
     reovim_base::editor_globals::set_msg_didout(false);
     reovim_base::editor_globals::set_msg_col(0);
     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-}
-
-pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
-    buf: *mut c_void,
-    lnum: i32,
-    line: *mut u8,
-    len: usize,
-) -> bool {
-    // SAFETY: Caller passes a valid `buf_T` and readable `line` pointer.
-    unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }
 }
 
 /// Reads the file of buffer number `buffer` again, unless the buffer is gone: the messages before this

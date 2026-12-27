@@ -722,11 +722,9 @@ pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
     valid_case(word, tree)
 }
 
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live window pointer `w`.
-    unsafe { LiveWindow::from_raw(w) }.is_some_and(|window| {
+/// Whether words are checked in window `w`, which is looked up.
+pub extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> bool {
+    LiveWindow::find(w).is_some_and(|window| {
         checks_spelling(window)
             && SpellBlock::of_window(window)
                 .languages()

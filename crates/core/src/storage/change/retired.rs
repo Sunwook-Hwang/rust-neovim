@@ -78,22 +78,22 @@ macro_rules! entry {
 };(safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)?{$body}
 }}
-entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
-entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
-entry!("changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
+entry!(safe "change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
+entry!(safe "changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
+entry!(safe "changed_internal",changed_internal,(buf:*mut c_void),super::reovim_change_internal(buf));
 entry!(safe "changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32),if let Some(buf)=LiveBuffer::find(buf) { views::invalidate_buffer(buf,lnum,col,lnume,xtra); });
 entry!(safe "changed_bytes",changed_bytes,(lnum:i32,col:i32),views::changed_bytes(lnum,col));
 entry!(safe "inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::inserted_bytes(lnum,start_col,old_col,new_col));
-entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
-entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf_ptr(),lnum,count));
+entry!(safe "appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count));
+entry!(safe "appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf_ptr(),lnum,count));
 entry!(safe "appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false));
-entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count));
-entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(curbuf_ptr(),lnum,count));
+entry!(safe "deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count));
+entry!(safe "deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(curbuf_ptr(),lnum,count));
 entry!(safe "deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true));
-entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
-entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
+entry!(safe "changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra));
+entry!(safe "changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event));
 entry!(safe "save_file_ff",save_file_ff,(buf:*mut c_void),if let Some(mut buffer)=reovim_base::typed_refs::LiveBufferMut::find(buf){super::change_save_format(&mut buffer)});
-entry!("file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
+entry!(safe "file_ff_differs",file_ff_differs,(buf:*mut c_void,ignore_empty:bool)->bool,super::reovim_change_format_differs(buf,ignore_empty));
 entry!("ins_bytes",ins_bytes,(p:*mut u8),super::insert_bytes(CStr::from_ptr(p.cast()).to_bytes()));
 entry!("ins_bytes_len",ins_bytes_len,(p:*mut u8,len:usize),super::insert_bytes(from_raw_parts(p,len)));
 entry!(safe "ins_char",ins_char,(c:i32),super::insert_char(c));
@@ -113,32 +113,22 @@ pub(crate) mod l2_upcall_exports {
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
-        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_buffer_increment_tick`.
-        unsafe {
-            crate::storage::buffer::reovim_buffer_increment_tick(buf);
-        }
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
+        crate::storage::buffer::reovim_buffer_increment_tick(buf);
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_update_changes")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_update_changes(
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_update_changes(
         buf: *mut c_void,
         lnum: i32,
         added: i64,
         removed: i64,
     ) {
-        // SAFETY: L2 upcall forwarding live `buf_T*` and line-delta counts to `reovim_update_changes`.
-        unsafe {
-            crate::storage::updates::reovim_update_changes(buf, lnum, added, removed);
-        }
+        crate::storage::updates::reovim_update_changes(buf, lnum, added, removed);
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_window_redraw_line")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_window_redraw_line(
-        buf: *mut c_void,
-        lnum: i32,
-    ) {
-        // SAFETY: The caller passes a live window or null.
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_window_redraw_line(buf: *mut c_void, lnum: i32) {
         if let Some(win) = reovim_base::typed_refs::LiveWindow::find(buf) {
             crate::value::window::eval_retired::reovim_window_redraw_line(win, lnum);
         }

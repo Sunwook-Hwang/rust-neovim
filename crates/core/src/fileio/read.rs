@@ -100,7 +100,7 @@ impl Reader {
         // SAFETY: Called on the editor main thread with initialized `Reader` and live `curbuf`.
         unsafe {
             let b = reovim_base::live_state::current_buffer_ptr();
-            if let Some(mut lb) = LiveBufferMut::from_raw(b) {
+            if let Some(mut lb) = LiveBufferMut::find(b) {
                 lb.write(buf::AU_DID_FILETYPE, false);
                 lb.write(buf::NOEOL_LINE, 0);
                 if lb.read(buf::FULL_NAME).is_null()
@@ -117,7 +117,7 @@ impl Reader {
                 }
             }
             let b = reovim_base::live_state::current_buffer_ptr();
-            let current = LiveBuffer::from_raw(b);
+            let current = LiveBuffer::find(b);
             let (full, short) = current.map_or((ptr::null_mut(), ptr::null_mut()), |lb| {
                 (lb.read(buf::FULL_NAME), lb.read(buf::FNAME))
             });
@@ -142,7 +142,7 @@ impl Reader {
                     col: 0,
                     extra: 0,
                 };
-                if let Some(mut lb) = LiveBufferMut::from_raw(b) {
+                if let Some(mut lb) = LiveBufferMut::find(b) {
                     old = lb.read(buf::OP_START);
                     let mut next = old;
                     next.line = if self.i.from == 0 { 1 } else { self.i.from };
@@ -154,7 +154,7 @@ impl Reader {
             if !self.i.filter() && !self.i.stdin() && !self.i.buffer() {
                 let old = set_start(b);
                 let intercepted = if self.i.newfile() {
-                    self.event(FileReadEvent::BufReadCmd, None, LiveBuffer::from_raw(b))
+                    self.event(FileReadEvent::BufReadCmd, None, LiveBuffer::find(b))
                 } else {
                     self.event(
                         FileReadEvent::FileReadCmd,
@@ -166,17 +166,14 @@ impl Reader {
                     let ok = !reovim_upcall_feat_ex_aborting();
                     if ok
                         && self.i.newfile()
-                        && let Some(mut cur) =
-                            LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                        && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                     {
                         let flags = cur.read(buf::FLAGS);
                         cur.write(buf::FLAGS, flags & !super::retired::BF_NOTEDITED);
                     }
                     return Err(i32::from(ok));
                 }
-                if let Some(mut cur) =
-                    LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                {
+                if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                     cur.write(buf::OP_START, old);
                 }
                 if self.i.flags & crate::value::window::BUFFER_READ_NOFILE != 0 {
@@ -186,7 +183,7 @@ impl Reader {
             reovim_base::editor_globals::set_msg_scroll(i32::from(
                 !((reovim_base::option_values::shortmess(b'o')
                     && retired::msg_listdo_overwrite() == 0
-                    || LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    || reovim_base::live_state::current_buffer()
                         .is_some_and(|lb| lb.read(buf::HELP)))
                     && reovim_base::option_values::VERBOSE.get() == 0),
             ));
@@ -241,7 +238,7 @@ impl Reader {
                 self.i.cmd.cast::<Exarg>().as_ref(),
             );
             let b = reovim_base::live_state::current_buffer_ptr();
-            let Some(mut live_b) = LiveBufferMut::from_raw(b) else {
+            let Some(mut live_b) = LiveBufferMut::find(b) else {
                 return Err(0);
             };
             let check_ro = self.i.newfile()
@@ -294,16 +291,14 @@ impl Reader {
                             FileInputMsg::PermissionDenied
                         },
                     );
-                    if let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                    {
+                    if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                         cur.write(buf::READONLY, 1);
                     }
                     return Err(0);
                 }
                 let flags = live_b.read(buf::FLAGS);
                 live_b.write(buf::FLAGS, flags | crate::value::window::BUFFER_NEW_FLAG);
-                if !bt_dontwrite(LiveBuffer::from_raw(b)) {
+                if !bt_dontwrite(LiveBuffer::find(b)) {
                     reovim_storage_check_swap(true);
                     if names.changed() {
                         super::retired::read_changed_error();
@@ -350,7 +345,7 @@ impl Reader {
                 live_b.write(buf::BOM, 0);
                 live_b.write(buf::START_BOM, 0);
             }
-            if !bt_dontwrite(LiveBuffer::from_raw(b)) {
+            if !bt_dontwrite(LiveBuffer::find(b)) {
                 reovim_storage_check_swap(self.i.newfile());
                 if !self.i.stdin() && names.changed() {
                     super::retired::read_changed_error();
@@ -418,9 +413,7 @@ impl Reader {
                     );
                 }
                 self.i.formats = self.read_formats();
-                if let Some(mut cur) =
-                    LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                {
+                if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                     cur.write(buf::OP_START, old);
                 }
                 if reovim_base::editor_globals::msg_scrolled() == n {
@@ -429,9 +422,7 @@ impl Reader {
                 if reovim_upcall_feat_ex_aborting() {
                     reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
-                    if let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                    {
+                    if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                         cur.write(buf::READONLY, 1);
                     }
                     return Err(0);
@@ -452,17 +443,15 @@ impl Reader {
                             }
                             .as_cstr(),
                         );
-                        if let Some(mut cur) =
-                            LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                        {
+                        if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                             cur.write(buf::READONLY, 1);
                         }
                         return Err(0);
                     }
                 }
             }
-            self.was_empty = LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                .is_some_and(|lb| lb.has_no_lines());
+            self.was_empty =
+                reovim_base::live_state::current_buffer().is_some_and(|lb| lb.has_no_lines());
             if !reovim_base::editor_globals::recoverymode()
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
@@ -479,8 +468,7 @@ impl Reader {
             // The message runs Progress autocommands, which may go to another buffer: that one gets
             // the lines.
             self.i.lines_before =
-                LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                    .map_or(0, |lb| lb.read(buf::LINES));
+                reovim_base::live_state::current_buffer().map_or(0, |lb| lb.read(buf::LINES));
             Ok(())
         }
     }

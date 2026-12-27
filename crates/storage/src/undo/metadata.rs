@@ -57,7 +57,7 @@ fn munge_path_seps(
 pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` and `hash` points to 32 writable bytes.
     unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
+        let Some(buf) = LiveBuffer::find(b) else {
             return;
         };
         let mut ctx = sha256::Context {

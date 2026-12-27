@@ -246,16 +246,7 @@ pub(super) fn reovim_qf_render_line(
         append_collapsed_qf_text(&mut buf, text);
     }
     buf.push(0);
-    // SAFETY: the line is NUL-terminated and copied, and `b` is a live buffer.
-    unsafe {
-        crate::storage::memline::reovim_ml_append_buffer(
-            b.as_ptr(),
-            n,
-            buf.as_mut_ptr(),
-            buf.len(),
-            false,
-        ) != 0
-    }
+    crate::storage::memline::append_terminated(&mut b.to_mut(), n, &buf, false)
 }
 
 /// The lines that 'quickfixtextfunc' gives for the entries from number `first` on.

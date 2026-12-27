@@ -377,11 +377,9 @@ fn undo_clear(buf: &mut LiveBufferMut<'_>) {
     buf.write(buf::U_LINE_LNUM, 0);
 }
 
-/// # Safety
 /// Buffer fields are writable; owned blocks have already been freed if the tree was populated.
-pub unsafe extern "C" fn reovim_undo_clear(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` whose undo allocations are already freed.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C" fn reovim_undo_clear(b: *mut c_void) {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return;
     };
     undo_clear(&mut buf);
@@ -396,11 +394,9 @@ fn undo_block_free(buf: &mut LiveBufferMut<'_>) {
     clear_line(buf);
 }
 
-/// # Safety
 /// Buffer exclusively owns its tree and saved U-command line; main oldest link advances after each free.
-pub unsafe extern "C" fn reovim_undo_block_free(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` exclusively owning its undo tree and U-line.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C" fn reovim_undo_block_free(b: *mut c_void) {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return;
     };
     undo_block_free(&mut buf);
@@ -429,11 +425,9 @@ pub fn clear_line(buf: &mut LiveBufferMut<'_>) {
     buf.write(buf::U_LINE_LNUM, 0);
 }
 
-/// # Safety
 /// Saved line pointer is NULL or an owned allocation; no live borrow survives freeing.
-pub unsafe extern "C" fn reovim_undo_clear_line(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` whose `U_LINE_PTR` is null or owned.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C" fn reovim_undo_clear_line(b: *mut c_void) {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return;
     };
     clear_line(&mut buf);
@@ -462,11 +456,9 @@ fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
     buf.write(buf::U_LINE_PTR, dup);
 }
 
-/// # Safety
 /// Buffer owns its saved U line and current window's cursor is readable.
-pub unsafe extern "C-unwind" fn reovim_undo_save_line(b: *mut c_void, line: i32) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `curwin` is initialized.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C-unwind" fn reovim_undo_save_line(b: *mut c_void, line: i32) {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return;
     };
     undo_save_line(&mut buf, line);
@@ -492,11 +484,9 @@ fn undo_save(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32) -> i32 {
     undo_save_common(buf, top, bottom, 0, false)
 }
 
-/// # Safety
 /// Buffer ranges obey Native save bounds; common save may trigger autocommands.
-pub unsafe extern "C-unwind" fn reovim_undo_save(b: *mut c_void, top: i32, bottom: i32) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and ranges obey the Native save contract.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C-unwind" fn reovim_undo_save(b: *mut c_void, top: i32, bottom: i32) -> i32 {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return 0;
     };
     undo_save(&mut buf, top, bottom)
@@ -631,23 +621,17 @@ pub fn reovim_undo_unchanged(buf: &mut LiveBufferMut<'_>) {
 
 /// Frees and clears each named mark's owned `additional` allocation.
 pub fn undo_buffer_changed(buf: LiveBuffer<'_>) -> bool {
-    // SAFETY: `buf` is a live loaded `buf_T*`.
-    unsafe {
-        if buf.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt) {
-            buf.read(buf::MODIFIED_WAS_SET)
-        } else {
-            !retired::bt_dontwrite(buf.as_ptr())
-                && (buf.read(buf::CHANGED) != 0
-                    || retired::change_format_differs(buf.as_ptr(), true))
-        }
+    if buf.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt) {
+        buf.read(buf::MODIFIED_WAS_SET)
+    } else {
+        !retired::bt_dontwrite(buf.as_ptr())
+            && (buf.read(buf::CHANGED) != 0 || retired::change_format_differs(buf.as_ptr(), true))
     }
 }
 
-/// # Safety
 /// Buffer is loaded and its options/explicit prompt modification state are valid.
-pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(b: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `b` is a live loaded `buf_T*`.
-    let Some(buf) = (unsafe { LiveBuffer::from_raw(b) }) else {
+pub extern "C-unwind" fn reovim_undo_buffer_changed(b: *mut c_void) -> bool {
+    let Some(buf) = LiveBuffer::find(b) else {
         return false;
     };
     undo_buffer_changed(buf)
@@ -725,7 +709,7 @@ pub fn reovim_undo_line() {
     let old = memline::ml_dup_line(&mut buf, line);
     // SAFETY: `curbuf`, `curwin`, and saved U-line allocation are live across host reentry.
     unsafe {
-        memline::reovim_ml_replace_current(line, saved_ptr, true);
+        memline::replace_current_line(line, CStr::from_ptr(saved_ptr.cast()).to_bytes());
         crate::upcalls::reovim_upcall_l4d_em_splice_cols(
             &mut buf,
             line - 1,
@@ -776,11 +760,9 @@ pub fn extmark_records<'a>(buf: &'a mut LiveBufferMut<'_>) -> Option<&'a mut Vec
     header.map(|header| &mut header.extmarks)
 }
 
-/// # Safety
 /// Buffer save controller may create its first header; failure with positive levels retains Native abort behavior.
-pub unsafe extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *mut Header {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+pub extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *mut Header {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return ptr::null_mut();
     };
     undo_force_header(&mut buf)

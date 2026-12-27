@@ -506,7 +506,10 @@ fn set_buffer_lines(
                 crate::storage::memline::with_buf_line(cb, line_number, |bytes| bytes.len() as i32)
             });
             if retired::u_savesub(line_number) != 0
-                && retired::native_replace(line_number, &line_cstr, true) != 0
+                && crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(
+                    line_number,
+                    &line_cstr,
+                )
             {
                 retired::inserted_bytes(
                     line_number,
@@ -525,7 +528,10 @@ fn set_buffer_lines(
             }
         } else if added > 0 || retired::u_save(line_number - 1, line_number) != 0 {
             added += 1;
-            if retired::native_append(line_number - 1, &line_cstr, 0, false) != 0 {
+            if crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
+                line_number - 1,
+                &line_cstr,
+            ) {
                 result.set_number(0);
                 succeeded = true;
             }
@@ -758,7 +764,11 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
 fn replace_prompt_buf_line(live_buf: LiveBuffer<'_>, line: i32, bytes: &[u8]) {
     let prefix = &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())];
     if let Ok(cstr) = std::ffi::CString::new(prefix) {
-        retired::native_replace_buf(live_buf, line, &cstr, true, false);
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_buf(
+            &mut live_buf.to_mut(),
+            line,
+            &cstr,
+        );
     }
 }
 

@@ -775,17 +775,16 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                             .line
                             == cursor().line
                 }) {
-                    let text = memline::reovim_ml_get(cursor().line);
-                    let prompt = retired::prompt_text();
-                    let len = string_len(prompt);
-                    let bytes = CStr::from_ptr(text.cast()).to_bytes();
-                    let prefix = CStr::from_ptr(prompt.cast()).to_bytes();
-                    if bytes.starts_with(prefix) {
-                        ptr::copy(text.add(len), text, string_len(text.add(len)) + 1);
+                    let prefix = CStr::from_ptr(retired::prompt_text().cast()).to_bytes();
+                    let mut buffer = super::curbuf_mut();
+                    let text = memline::ml_line_mut(&mut buffer, cursor().line);
+                    if let Some(text) = text.filter(|text| text.starts_with(prefix)) {
+                        text.copy_within(prefix.len().., 0);
+                        let moved = memline::line_text(text).to_vec();
                         reovim_base::live_state::set_command_modifiers(
                             reovim_base::live_state::command_modifiers() | 2048,
                         );
-                        memline::reovim_ml_replace_current(cursor().line, text, true);
+                        memline::replace_current_line(cursor().line, &moved);
                         let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes();
                         prompt_moved.clear();
                         prompt_moved.reserve(prefix.len() + extra_bytes.len() + 1);
@@ -801,7 +800,8 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG == 0
                 || old.line >= reovim_base::editor_globals::orig_line_count()
             {
-                if memline::reovim_ml_append_current(cursor().line, w.extra, 0, 0) == 0 {
+                let extra = CStr::from_ptr(w.extra.cast()).to_bytes_with_nul();
+                if !memline::append_current_terminated(cursor().line, extra) {
                     break 'edit false;
                 }
                 retired::mark_adjust(cursor().line + 1, i32::MAX, 1, 0, 0);
@@ -817,7 +817,8 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                         reovim_base::editor_globals::vr_lines_changed() + 1,
                     );
                 }
-                memline::reovim_ml_replace_current(cursor().line, w.extra, true);
+                let extra = CStr::from_ptr(w.extra.cast()).to_bytes();
+                memline::replace_current_line(cursor().line, extra);
                 views::changed_bytes(cursor().line, 0);
                 set_cursor_line(cursor().line - 1);
                 appended = false;
@@ -872,8 +873,9 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                         let len = trim_trailing_white_len(prefix);
                         *w.saved.add(len) = 0;
                     }
-                    memline::reovim_ml_replace_current(cursor().line, w.saved, false);
-                    let new_len = string_len(w.saved) as i32;
+                    let saved = CStr::from_ptr(w.saved.cast()).to_bytes();
+                    memline::replace_current_line(cursor().line, saved);
+                    let new_len = saved.len() as i32;
                     let mut removed = 0;
                     if new_len < cursor().col {
                         retired::extmark_splice_cols(
@@ -886,7 +888,6 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                         );
                         removed = cursor().col - new_len;
                     }
-                    w.saved = ptr::null_mut();
                     if appended {
                         let added = mincol - 1 + less_off - less_cols;
                         retired::extmark_splice(
@@ -972,7 +973,8 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
             if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
                 let cur_line = cursor().line;
                 let text = memline::ml_get_line_bytes(&mut super::curbuf_mut(), cur_line).to_vec();
-                memline::reovim_ml_replace_current(cur_line, w.next, false);
+                memline::replace_current_line(cur_line, CStr::from_ptr(w.next.cast()).to_bytes());
+                allocation::reovim_xfree(w.next.cast());
                 set_cursor_col(0);
                 update_cursor(|pos| pos.extra = 0);
                 insert_bytes(&text);

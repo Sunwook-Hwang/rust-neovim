@@ -38,17 +38,15 @@ fn classify_coalesce_entry(
     }
 }
 
-/// # Safety
 /// Buffer and bounds follow the Native undo save contract; callbacks may reload its text.
-pub unsafe extern "C-unwind" fn reovim_undo_save_common(
+pub extern "C-unwind" fn reovim_undo_save_common(
     b: *mut c_void,
     top: i32,
     bottom: i32,
     new_bottom: i32,
     reload: bool,
 ) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+    let Some(mut buf) = LiveBufferMut::find(b) else {
         return 0;
     };
     save_common(&mut buf, top, bottom, new_bottom, reload)

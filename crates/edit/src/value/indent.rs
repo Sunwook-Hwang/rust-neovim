@@ -1474,16 +1474,15 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
                                 tabs as usize,
                                 spaces as usize,
                             );
-                            new_line = XmallocLineBuf::from_vec(built).into_xmalloc_cstr();
-                            if crate::storage::memline::native::ml_replace(line, new_line, false)
-                                == 1
-                            {
-                                new_line = load(
-                                    reovim_base::live_state::current_buffer_ptr(),
-                                    retired::B_ML_LINE_PTR,
-                                );
-                                retired::native_edit_splice(line - 1, 0, old_len, new_len - 1);
+                            if !crate::storage::memline::replace_current_line(line, &built) {
+                                new_line = ptr::null_mut();
+                                break;
                             }
+                            new_line = load(
+                                reovim_base::live_state::current_buffer_ptr(),
+                                retired::B_ML_LINE_PTR,
+                            );
+                            retired::native_edit_splice(line - 1, 0, old_len, new_len - 1);
                             if first == 0 {
                                 first = line;
                             }

@@ -32,7 +32,7 @@ pub(super) use crate::input::os::line_breakcheck;
 pub(super) use crate::storage::change::retired::{
     del_bytes, del_char, ins_bytes, ins_str, open_line,
 };
-pub(super) use crate::storage::memline::native::{ml_get, ml_get_len, ml_replace};
+pub(super) use crate::storage::memline::native::{ml_get, ml_get_len};
 pub(super) use crate::storage::undo::retired::{
     entry_u_save as u_save, entry_u_save_cursor as u_save_cursor,
 };

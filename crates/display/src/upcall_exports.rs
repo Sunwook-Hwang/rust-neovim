@@ -58,7 +58,7 @@ e!(reovim_upcall_l4d_diff_win_options, (wp: V, addbuf: B), crate::diff::windows:
 e!(safe reovim_upcall_l4d_diff_internal, () -> N, crate::diff::retired::diff_internal());
 e!(safe reovim_upcall_l4d_diff_update_line, (lnum: N), crate::diff::retired::diff_update_line(lnum));
 e!(reovim_upcall_l4d_diff_infold, (wp: V, lnum: N) -> B, crate::diff::retired::diff_infold(wp, lnum));
-e!(reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: V) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
+e!(safe reovim_upcall_l4d_diff_lnum_win, (lnum: N, wp: V) -> N, crate::diff::retired::diff_lnum_win(lnum, wp));
 
 // L4 display (`fuzzy`) upcall exports.
 #[unsafe(export_name = "reovim_upcall_l4d_fuzzy_dump_stats")]

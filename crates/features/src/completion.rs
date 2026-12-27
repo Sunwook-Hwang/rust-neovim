@@ -5830,13 +5830,13 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
             let mut line=0;
             loop {
                 index+=1;if index==crate::options::host::cmdline_history_length() { index=0; }
-                if let Some((text,_))=crate::options::host::cmdline_history_line(history,index) { crate::options::host::cmdwin_append_line(line,text.as_ptr().cast_mut().cast(),0,false);line+=1; }
+                if let Some((text,_))=crate::options::host::cmdline_history_line(history,index) { crate::options::host::cmdwin_append_line(line,&text);line+=1; }
                 if index==newest { break; }
             }
         }
     }
     let lines = curbuf_live().expect("curbuf is non-null").line_count();
-    crate::options::host::cmdwin_replace_line(lines,command_line::current().text_ptr().cast_mut(),true);
+    crate::options::host::cmdwin_replace_line(lines,&command_line::current().terminated_text().to_owned());
     {
         let mut curwin = curwin_live_mut().expect("curwin is non-null");
         let mut cursor = curwin.read(win::CURSOR);

@@ -1633,33 +1633,24 @@ fn add_marker(
     marker_bytes: &[u8],
 ) {
     let comment_bytes = buffer.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
-    let buf_ptr = buffer.as_ptr();
-    // SAFETY: `buf_ptr` is a live `buf_T`, and line storage is NUL-terminated.
-    unsafe {
-        let line = retired::ml_get_buf(buf_ptr, position.line);
-        let line_length = retired::ml_get_buf_len(buf_ptr, position.line) as usize;
-        if retired::u_save(position.line - 1, position.line + 1) != 1 {
-            return;
-        }
-        let is_comment = retired::starts_open_comment(CStr::from_ptr(line.cast()));
-        let line_bytes = core::slice::from_raw_parts(line, line_length);
-        let (built, added) =
-            build_line_with_marker(line_bytes, marker_bytes, comment_bytes, is_comment);
-        let newline = reovim_base::array_host::alloc(built.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(built.as_ptr(), newline, built.len());
-        *newline.add(built.len()) = 0;
-        retired::ml_replace_buf(buf_ptr, position.line, newline, false, false);
-        if added != 0 {
-            retired::extmark_splice_cols(
-                &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr)
-                    .expect("a live buffer"),
-                position.line - 1,
-                line_length as i32,
-                0,
-                added as i32,
-                retired::EXTMARK_UNDO,
-            );
-        }
+    let line = retired::line_copy(buffer, position.line);
+    if retired::u_save(position.line - 1, position.line + 1) != 1 {
+        return;
+    }
+    let is_comment = retired::starts_open_comment(&line);
+    let line = line.to_bytes();
+    let (built, added) = build_line_with_marker(line, marker_bytes, comment_bytes, is_comment);
+    let mut buffer = buffer.to_mut();
+    crate::storage::memline::replace_line(&mut buffer, position.line, &built);
+    if added != 0 {
+        retired::extmark_splice_cols(
+            &mut buffer,
+            position.line - 1,
+            line.len() as i32,
+            0,
+            added as i32,
+            retired::EXTMARK_UNDO,
+        );
     }
 }
 /// The number of a line that the buffer has. A fold can name one that it does not have: line changes move folds
@@ -1680,30 +1671,22 @@ fn delete_marker(buffer: reovim_state::typed_refs::LiveBuffer<'_>, line: i32, ma
         return;
     };
     let comment_bytes = buffer.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
-    let buf_ptr = buffer.as_ptr();
-    // SAFETY: `buf_ptr` is a live `buf_T`, and line storage is NUL-terminated.
-    unsafe {
-        let line = retired::ml_get_buf(buf_ptr, line_number);
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
-        if let Some((column, length)) =
-            find_fold_marker_span(line_bytes, marker_bytes, comment_bytes)
-            && retired::u_save(line_number - 1, line_number + 1) == 1
-        {
-            let built = build_line_without_marker(line_bytes, column, length);
-            let newline = reovim_base::array_host::alloc(built.len() + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(built.as_ptr(), newline, built.len());
-            *newline.add(built.len()) = 0;
-            retired::ml_replace_buf(buf_ptr, line_number, newline, false, false);
-            retired::extmark_splice_cols(
-                &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr)
-                    .expect("a live buffer"),
-                line_number - 1,
-                column as i32,
-                length as i32,
-                0,
-                retired::EXTMARK_UNDO,
-            );
-        }
+    let line = retired::line_copy(buffer, line_number);
+    let line = line.to_bytes();
+    if let Some((column, length)) = find_fold_marker_span(line, marker_bytes, comment_bytes)
+        && retired::u_save(line_number - 1, line_number + 1) == 1
+    {
+        let built = build_line_without_marker(line, column, length);
+        let mut buffer = buffer.to_mut();
+        crate::storage::memline::replace_line(&mut buffer, line_number, &built);
+        retired::extmark_splice_cols(
+            &mut buffer,
+            line_number - 1,
+            column as i32,
+            length as i32,
+            0,
+            retired::EXTMARK_UNDO,
+        );
     }
 }
 fn create_markers(w: LiveWindow<'_>, start: Position, end: Position) {

@@ -99,7 +99,7 @@ pub unsafe extern "C" fn reovim_diff_write_buffer(
 ) -> bool {
     // SAFETY: Caller guarantees `buffer` is a live editor buffer and `out` is writable.
     unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
+        let Some(live_buf) = LiveBuffer::find(buffer) else {
             return false;
         };
         let end = if end < 0 { live_buf.line_count() } else { end };

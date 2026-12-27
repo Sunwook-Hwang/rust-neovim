@@ -107,15 +107,15 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_append_current,
-    unsafe extern "C-unwind" fn(i32, *mut u8, usize, i32) -> i32
+    fn(i32, &core::ffi::CStr) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_replace_current,
-    unsafe extern "C-unwind" fn(i32, *mut u8, bool) -> i32
+    fn(i32, &core::ffi::CStr) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_replace_buf,
-    unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, bool, bool) -> i32
+    fn(&mut LiveBufferMut<'_>, i32, &core::ffi::CStr) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_recover,

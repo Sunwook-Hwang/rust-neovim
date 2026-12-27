@@ -122,14 +122,11 @@ impl PreviewText {
 
 /// Puts `text` below line `after` of the preview buffer, whose first line is there from the start.
 fn put_line(buffer: LiveBuffer<'_>, after: i32, text: &CStr) {
-    let (raw, line) = (buffer.as_ptr(), text.as_ptr().cast_mut().cast());
-    // SAFETY: The buffer is live and loaded, and the text is copied.
-    unsafe {
-        if after == 0 {
-            crate::storage::memline::ml_replace_buf(raw, 1, line, true, false);
-        } else {
-            crate::storage::memline::ml_append_buf(raw, after, line, 0, false);
-        }
+    let mut buffer = buffer.to_mut();
+    if after == 0 {
+        crate::storage::memline::replace_line(&mut buffer, 1, text.to_bytes());
+    } else {
+        crate::storage::memline::append_line(&mut buffer, after, text);
     }
 }
 

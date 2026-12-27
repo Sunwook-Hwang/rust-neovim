@@ -18,6 +18,13 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6u_syn_present(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
+    pub safe fn reovim_upcall_l3_spell_sugtable_append(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        lnum: i32,
+        line: &[u8],
+    ) -> bool;
+    pub safe fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool;
+    pub safe fn reovim_upcall_l2s_ml_replace_current(n: i32, text: &core::ffi::CStr) -> bool;
     /// The spell file `name` is read until [`reovim_upcall_l3_spell_source_end`].
     pub safe fn reovim_upcall_l3_spell_source_begin(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l3_spell_source_end();
@@ -93,12 +100,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_spell_wordtree_compressing();
-    pub fn reovim_upcall_l3_spell_sugtable_append(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        len: usize,
-    ) -> bool;
     pub safe fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
@@ -190,9 +191,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_compl_interrupted() -> bool;
     pub safe fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
     pub safe fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
-    pub fn reovim_upcall_l2s_ml_append_current(n: i32, p: *mut u8, len: usize, flags: i32) -> i32;
     pub safe fn reovim_upcall_l2s_ml_delete_current(n: i32, flags: i32) -> i32;
-    pub fn reovim_upcall_l2s_ml_replace_current(lnum: i32, line: *mut u8, copy: bool) -> i32;
     pub safe fn reovim_upcall_l2s_inserted_bytes(lnum: i32, col: i32, old_len: i32, new_len: i32);
     pub safe fn reovim_upcall_l2_undo_msg_start();
     pub safe fn reovim_upcall_l3_out_msg_putchar(c: i32);

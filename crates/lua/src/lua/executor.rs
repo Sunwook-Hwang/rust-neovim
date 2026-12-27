@@ -2064,63 +2064,58 @@ pub fn ex_luado(command: &crate::value::abi_types::Exarg) {
         b" end",
     );
     let lua = running_lua();
-    {
-        if lua.load_buffer(&output, c":luado") != 0 {
-            report(lua, c"E5109: Lua: %.*s");
-            return;
+    if lua.load_buffer(&output, c":luado") != 0 {
+        report(lua, c"E5109: Lua: %.*s");
+        return;
+    }
+    if pcall_lua(lua, 0, 1) != 0 {
+        report(lua, c"E5110: Lua: %.*s");
+        return;
+    }
+    let previous =
+        crate::value::window::host::curbuf_live().map(reovim_base::typed_refs::LiveBuffer::raw);
+    let mut line = first;
+    while line <= last {
+        let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+            break;
+        };
+        if line > live_buf.line_count() {
+            break;
         }
-        if pcall_lua(lua, 0, 1) != 0 {
-            report(lua, c"E5110: Lua: %.*s");
-            return;
+        lua.push_value(-1);
+        let old_length = retired::ml_get_buf_len(live_buf.as_ptr(), line);
+        // SAFETY: The line ends with a NUL, and Lua copies it before the buffer can change.
+        let old = unsafe { CStr::from_ptr(retired::ml_get_buf(live_buf.as_ptr(), line).cast()) };
+        lua.set_up_call(|lua| lua.push_cstr(old));
+        lua.push_number(f64::from(line));
+        if pcall_lua(lua, 2, 1) != 0 {
+            report(lua, c"E5111: Lua: %.*s");
+            break;
         }
-        let previous =
-            crate::value::window::host::curbuf_live().map(reovim_base::typed_refs::LiveBuffer::raw);
-        let mut line = first;
-        while line <= last {
-            let Some(live_buf) = crate::value::window::host::curbuf_live() else {
-                break;
-            };
-            if line > live_buf.line_count() {
-                break;
-            }
-            lua.push_value(-1);
-            let old_length = retired::ml_get_buf_len(live_buf.as_ptr(), line);
-            // SAFETY: The line ends with a NUL, and Lua copies it before the buffer can change.
-            let old =
-                unsafe { CStr::from_ptr(retired::ml_get_buf(live_buf.as_ptr(), line).cast()) };
-            lua.set_up_call(|lua| lua.push_cstr(old));
-            lua.push_number(f64::from(line));
-            if pcall_lua(lua, 2, 1) != 0 {
-                report(lua, c"E5111: Lua: %.*s");
-                break;
-            }
-            let Some(live_buf_after) = crate::value::window::host::curbuf_live() else {
-                break;
-            };
-            if Some(live_buf_after.raw()) != previous || line > live_buf_after.line_count() {
-                break;
-            }
-            if lua.is_string(-1) {
-                let new = lua.bytes_at(-1);
-                let new_length = new.len() as i32;
-                let mut new: Vec<u8> = new
-                    .iter()
-                    .map(|&byte| if byte == 0 { b'\n' } else { byte })
-                    .collect();
-                new.push(0);
-                // SAFETY: `new` ends with a NUL and is copied.
-                unsafe { retired::ml_replace(line, new.as_mut_ptr(), true) };
-                crate::storage::change::inserted_bytes(line, 0, old_length, new_length);
-            }
-            lua.pop(1);
-            line = line.wrapping_add(1);
+        let Some(live_buf_after) = crate::value::window::host::curbuf_live() else {
+            break;
+        };
+        if Some(live_buf_after.raw()) != previous || line > live_buf_after.line_count() {
+            break;
+        }
+        if lua.is_string(-1) {
+            let new = lua.bytes_at(-1);
+            let new_length = new.len() as i32;
+            let new: Vec<u8> = new
+                .iter()
+                .map(|&byte| if byte == 0 { b'\n' } else { byte })
+                .collect();
+            crate::storage::memline::replace_current_line(line, &new);
+            crate::storage::change::inserted_bytes(line, 0, old_length, new_length);
         }
         lua.pop(1);
-        crate::cursor::check_cursor(
-            crate::value::window::host::curwin_live().expect("there is a current window"),
-        );
-        retired::redraw_curbuf_later(retired::UPD_NOT_VALID);
+        line = line.wrapping_add(1);
     }
+    lua.pop(1);
+    crate::cursor::check_cursor(
+        crate::value::window::host::curwin_live().expect("there is a current window"),
+    );
+    retired::redraw_curbuf_later(retired::UPD_NOT_VALID);
 }
 /// `debug.debug()`: asks for Lua commands until `cont` or an empty one.
 extern "C-unwind" fn nlua_debug(lua: LuaStack) -> i32 {

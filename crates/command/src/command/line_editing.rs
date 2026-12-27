@@ -64,11 +64,10 @@ pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
         }
         let mut extra = 0;
         for line in first..=last {
-            let text = crate::storage::memline::reovim_ml_get(line + extra);
-            let len = crate::storage::memline::reovim_ml_length(line + extra);
-            let copied = reovim_xstrnsave(text, len as usize);
-            crate::storage::memline::reovim_ml_append_current(dest + line - first, copied, 0, 0);
-            reovim_xfree(copied.cast());
+            let mut current = buffer.to_mut();
+            let text = crate::storage::memline::ml_get_line_bytes(&mut current, line + extra);
+            let copied = crate::storage::memline::line_text(text).to_vec();
+            crate::storage::memline::append_current_line(dest + line - first, &copied);
             if dest < first {
                 extra += 1;
             }
@@ -309,9 +308,7 @@ pub(super) fn delete_line(lnum: i32) {
 
 /// Inserts `text` below line `after` of the current buffer.
 pub(super) fn append_line(after: i32, text: &CStr) -> bool {
-    let text = text.as_ptr().cast_mut().cast();
-    // SAFETY: The NUL-terminated text is copied; memline refuses a line that is not there.
-    unsafe { crate::storage::memline::reovim_ml_append_current(after, text, 0, 0) != 0 }
+    crate::storage::memline::append_current_terminated(after, text.to_bytes_with_nul())
 }
 
 /// The next line `:append` inserts: the text after a `|`, the next line of the command text, or
@@ -414,14 +411,7 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
         text.push(0);
         append_line(line, CStr::from_bytes_until_nul(&text).unwrap_or(c""));
         if empty {
-            // SAFETY: The current buffer is live and now holds the line after `line`.
-            unsafe {
-                crate::storage::change::reovim_change_appended(
-                    super::ranges::cur_buffer(),
-                    line,
-                    1,
-                );
-            }
+            crate::storage::change::reovim_change_appended(super::ranges::cur_buffer(), line, 1);
         } else {
             crate::storage::change::reovim_change_line_marks(line, 1, false);
         }

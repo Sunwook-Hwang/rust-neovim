@@ -66,7 +66,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 view,
                 additional: ptr::null_mut(),
             };
-            let mut buf_mut = LiveBufferMut::from_raw(buffer).expect("a live buffer");
+            let mut buf_mut = buf_ref.to_mut();
             let newest = buf_mut.record_change(last, |newest| {
                 far_apart(newest, column, retired::comp_textwidth(false))
             });

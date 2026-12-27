@@ -121,50 +121,11 @@ pub(super) fn native_lnum(a: super::ValueRef<'_>) -> i32 {
 pub(super) fn native_delete_line(n: i32) {
     ml_delete_flags(n, ML_DEL_MESSAGE);
 }
-pub(super) fn native_replace(line: i32, text: &core::ffi::CStr, copy: bool) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated replacement string on the editor main thread.
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(
-            line,
-            text.as_ptr().cast_mut().cast(),
-            copy,
-        )
-    }
-}
-pub(super) fn native_append(line: i32, text: &core::ffi::CStr, length: usize, file: bool) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated string on the editor main thread.
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
-            line,
-            text.as_ptr().cast_mut().cast(),
-            length,
-            i32::from(file),
-        )
-    }
-}
 pub(super) fn native_add(name: Option<&core::ffi::CStr>, flags: i32) -> i32 {
     crate::value::window::buflist_add(name, flags)
 }
 pub(super) fn native_prompt(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
     buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
-}
-pub(super) fn native_replace_buf(
-    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
-    line: i32,
-    text: &core::ffi::CStr,
-    copy: bool,
-    noalloc: bool,
-) -> i32 {
-    // SAFETY: `buffer` is a live `buf_T` and `text` is a valid NUL-terminated string on the main thread.
-    unsafe {
-        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_buf(
-            buffer.as_ptr(),
-            line,
-            text.as_ptr().cast_mut().cast(),
-            copy,
-            noalloc,
-        )
-    }
 }
 pub(super) fn native_splice(
     buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -196,7 +157,7 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for the retirement test.
-pub static reovim_buffer_native_callbacks: [NativeCallback; 24] = [
+pub static reovim_buffer_native_callbacks: [NativeCallback; 21] = [
     NativeCallback(native_find_nr as *const ()),
     NativeCallback(native_find_name as *const ()),
     NativeCallback(native_nofilename as *const ()),
@@ -213,11 +174,8 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 24] = [
     NativeCallback(native_lnum_buf as *const ()),
     NativeCallback(native_lnum as *const ()),
     NativeCallback(native_delete_line as *const ()),
-    NativeCallback(native_replace as *const ()),
-    NativeCallback(native_append as *const ()),
     NativeCallback(native_add as *const ()),
     NativeCallback(native_prompt as *const ()),
-    NativeCallback(native_replace_buf as *const ()),
     NativeCallback(native_splice as *const ()),
     NativeCallback(native_changed_lines as *const ()),
     NativeCallback(native_clear_undo as *const ()),

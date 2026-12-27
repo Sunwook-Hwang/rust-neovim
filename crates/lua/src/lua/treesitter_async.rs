@@ -342,7 +342,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
             let no_eol = live_buf.read(buf::NOEOL_LINE);
             let omit_last_eol =
                 count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
-            crate::storage::memline::reovim_ml_flush(buffer, false);
+            crate::storage::memline::ml_flush_live(&mut live_buf.to_mut(), false);
             if count > 0
                 && let Some(snap) = crate::storage::large_file::search_snapshot(buffer, 1, count)
             {

@@ -81,14 +81,11 @@ pub(crate) use crate::storage::memline::native::dec;
 pub(crate) use crate::storage::memline::native::decl;
 pub(crate) use crate::storage::memline::native::gchar_pos;
 pub(crate) use crate::storage::memline::native::inc;
-use crate::storage::memline::native::ml_append;
 pub(crate) use crate::storage::memline::native::ml_get;
 pub(crate) use crate::storage::memline::native::ml_get_buf_len;
-use crate::storage::memline::native::ml_get_buf_mut;
 pub(crate) use crate::storage::memline::native::ml_get_len;
 pub(crate) use crate::storage::memline::native::ml_get_pos;
 pub(crate) use crate::storage::memline::native::ml_get_pos_len;
-use crate::storage::memline::native::ml_replace;
 use crate::storage::undo::extmark::Extent;
 use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(crate) use crate::storage::undo::retired::entry_u_save as u_save;
@@ -385,14 +382,12 @@ pub(crate) fn reovim_ops_save_visual_for_gv() {
         );
     }
     restore_visual_mode();
-    {
-        let mut buf = super::curbuf_live_mut();
-        buf.write(buf::VISUAL_CURSWANT, curswant);
-        buf.write(
-            BUF_VISUAL_MODE_EVAL_FIELD,
-            reovim_base::editor_globals::visual_mode(),
-        );
-    }
+    let mut buf = super::curbuf_live_mut();
+    buf.write(buf::VISUAL_CURSWANT, curswant);
+    buf.write(
+        BUF_VISUAL_MODE_EVAL_FIELD,
+        reovim_base::editor_globals::visual_mode(),
+    );
 }
 
 /// What finds the indent of a line for `=` when 'equalprg' is empty.

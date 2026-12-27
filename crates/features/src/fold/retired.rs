@@ -9,9 +9,7 @@ use core::{cell::Cell, ffi::c_char};
 
 use crate::message::emsg_cstr;
 pub(super) use crate::storage::change::retired::changed_lines;
-pub(super) use crate::storage::memline::native::{
-    ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
-};
+pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_get_len};
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
@@ -326,4 +324,14 @@ mod runtime_state_tests {
         assert!(!text_state().entered);
         assert!(FoldTextEnteredGuard::try_enter().is_some());
     }
+}
+
+/// A copy of line `line`: the text of a fold can be saved, and its buffer read, before it is used.
+pub(super) fn line_copy(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    line: i32,
+) -> std::ffi::CString {
+    crate::storage::memline::with_buf_line(buffer, line, |line| {
+        std::ffi::CString::new(crate::storage::memline::line_text(line)).unwrap_or_default()
+    })
 }

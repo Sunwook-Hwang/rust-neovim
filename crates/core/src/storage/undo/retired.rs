@@ -225,11 +225,11 @@ macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:
 pub use {replay::undo_join, report::undo_list};
 safe_entry!("u_save_cursor",entry_u_save_cursor,()->i32,reovim_undo_save_cursor());
 safe_entry!("u_save",entry_u_save,(top:i32,bot:i32)->i32,reovim_undo_save_current(top,bot));
-entry!("u_save_buf",entry_u_save_buf,(b:*mut c_void,top:i32,bot:i32)->i32,reovim_undo_save(b,top,bot));
+safe_entry!("u_save_buf",entry_u_save_buf,(b:*mut c_void,top:i32,bot:i32)->i32,reovim_undo_save(b,top,bot));
 safe_entry!("u_savesub",entry_u_savesub,(line:i32)->i32,reovim_undo_save_range(line,0,0));
 safe_entry!("u_inssub",entry_u_inssub,(line:i32)->i32,reovim_undo_save_range(line,0,1));
 safe_entry!("u_savedel",entry_u_savedel,(line:i32,count:i32)->i32,reovim_undo_save_range(line,count,2));
-entry!("u_savecommon",entry_u_savecommon,(b:*mut c_void,top:i32,bot:i32,new_bot:i32,reload:bool)->i32,
+safe_entry!("u_savecommon",entry_u_savecommon,(b:*mut c_void,top:i32,bot:i32,new_bot:i32,reload:bool)->i32,
     save::reovim_undo_save_common(b,top,bot,new_bot,reload));
 entry!("u_compute_hash",entry_u_compute_hash,(b:*mut c_void,hash:*mut u8)->(),metadata::reovim_undo_hash(b,hash));
 entry!("u_get_undo_file_name",entry_u_get_undo_file_name,(name:*const u8,reading:bool)->*mut u8,
@@ -245,18 +245,18 @@ safe_entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bo
     time::undo_time(step,sec,file,absolute));
 safe_entry!("u_sync",entry_u_sync,(force: bool)->(),reovim_undo_sync(force));
 entry!("u_find_first_changed",entry_u_find_first_changed,()->(),reovim_undo_first_changed());
-entry!("u_clearall",entry_u_clearall,(b:*mut c_void)->(),reovim_undo_clear(b));
-entry!("u_blockfree",entry_u_blockfree,(b:*mut c_void)->(),reovim_undo_block_free(b));
-entry!("u_clearline",entry_u_clearline,(b:*mut c_void)->(),reovim_undo_clear_line(b));
+safe_entry!("u_clearall",entry_u_clearall,(b:*mut c_void)->(),reovim_undo_clear(b));
+safe_entry!("u_blockfree",entry_u_blockfree,(b:*mut c_void)->(),reovim_undo_block_free(b));
+safe_entry!("u_clearline",entry_u_clearline,(b:*mut c_void)->(),reovim_undo_clear_line(b));
 safe_entry!("u_undoline",entry_u_undoline,()->(),reovim_undo_line());
-entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffer_changed(b));
+safe_entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffer_changed(b));
 safe_entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
 safe_entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());
 entry!("f_undofile",entry_f_undofile,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
     metadata::file_result(&*args,&mut *result));
 entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
     metadata::tree_result(&*args,&mut *result));
-entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b));
+safe_entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b));
 
 pub(crate) mod l2_upcall_exports {
     use super::*;
@@ -310,16 +310,13 @@ pub(crate) mod l2_upcall_exports {
     };
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_bt_dontwrite")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
         crate::value::window::bt_dontwrite(reovim_base::typed_refs::LiveBuffer::find(buf))
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_update_tick")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void) {
-        // SAFETY: Caller passes valid buffer pointer.
-        unsafe {
-            crate::storage::updates::reovim_update_tick(buf);
-        }
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void) {
+        crate::storage::updates::reovim_update_tick(buf);
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_os_getperm")]

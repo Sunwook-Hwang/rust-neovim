@@ -28,9 +28,8 @@ pub fn buf_changedtick_live(buf: LiveBuffer<'_>) -> i64 {
     buf.changedtick()
 }
 
-/// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
-pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
+pub extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {
     if let Some(buf) = LiveBufferMut::find(b) {
         let tick = buf.as_ref().changedtick().wrapping_add(1);
         buf_set_changedtick(Some(buf), tick);

@@ -8,9 +8,8 @@ use crate::upcalls::{
 };
 use reovim_base::{
     Position,
-    allocation::{int_length, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xrealloc},
+    allocation::{int_length, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
-    garray::string_len,
     text::FileFormat,
     text_unicode::utflen_slice,
     typed_refs::{
@@ -807,13 +806,6 @@ impl Lines {
         self.take_replaced_line(n, self.text, int_length(new_len + 1), true);
     }
 
-    /// Whether the cache owns the text at `address`: an edited line, freed when it leaves the cache.
-    fn owns_text_at(&self, address: usize) -> bool {
-        let start = self.text as usize;
-        self.cache_is(CacheFlags::OWNED)
-            && (start..start + self.text_length.max(0) as usize).contains(&address)
-    }
-
     /// Borrows the valid cached bytes of `self.text`.
     fn cached_bytes(&self) -> &[u8] {
         if self.text.is_null() {
@@ -1246,12 +1238,6 @@ pub fn zero_block_magic_wrong(z: &ZeroBlock) -> i32 {
     )
 }
 
-/// Returns the byte length up to the first NUL byte in `bytes`, or `bytes.len()`.
-#[inline]
-pub(crate) fn bounded_cstr_len(bytes: &[u8]) -> usize {
-    memchr::memchr(0, bytes).unwrap_or(bytes.len())
-}
-
 /// Returns the initial free byte count of a freshly allocated `DataBlock` of `block_bytes` bytes.
 #[inline]
 pub(crate) fn datablock_initial_free(block_bytes: u32) -> u32 {
@@ -1457,9 +1443,7 @@ fn ml_get_impl_live(buf: &mut LiveBufferMut<'_>, n: i32, change: bool) -> *mut u
 /// not cached replaces the one that is.
 #[inline(always)]
 fn cache_of(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
-    // SAFETY: `buf` is a live buffer, and only the editor thread uses the line cache. The readers
-    // below lend a line for one closure, so none is borrowed here from an earlier read.
-    unsafe { buf.raw().as_live_mut() }
+    buf.to_mut()
 }
 
 /// The line cache of `buf`, to look for a line in it.
@@ -1714,34 +1698,6 @@ fn ml_add_deleted(buf: &mut LiveBufferMut<'_>, len: usize, utf_sizes: Option<(us
     buf.update(buf::DELETED, |deleted| deleted.add(len + 1, utf_sizes));
 }
 
-/// # Safety
-/// b is live; input text is terminated and len follows Native's -1 or nonnegative prefix contract.
-pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, len: isize) {
-    if reovim_base::editor_globals::inhibit_delete_count() != 0 {
-        return;
-    }
-    // SAFETY: Caller guarantees `b` is live and `text` obeys Native's `-1` or nonnegative length contract.
-    let Some((mut buf, bytes)) = (unsafe {
-        LiveBufferMut::from_raw(b).map(|buf| {
-            let slice = if (0..=16).contains(&len) {
-                let raw = core::slice::from_raw_parts(text, len as usize);
-                &raw[..bounded_cstr_len(raw)]
-            } else if len >= 0 {
-                let bounded_len = reovim_base::libc_ext::strnlen(text.cast(), len as usize);
-                core::slice::from_raw_parts(text, bounded_len)
-            } else if len == -1 {
-                CStr::from_ptr(text.cast()).to_bytes()
-            } else {
-                &[]
-            };
-            (buf, slice)
-        })
-    }) else {
-        return;
-    };
-    ml_deleted_len_live(&mut buf, bytes);
-}
-
 /// The deleted bytes, codepoints and UTF-16 units since the last call.
 pub fn ml_flush_deleted_live(buf: &mut LiveBufferMut<'_>) -> (usize, usize, usize) {
     let (bytes, _) = deleted_bytes(buf.as_ref(), DeletedText::Lines);
@@ -1750,25 +1706,6 @@ pub fn ml_flush_deleted_live(buf: &mut LiveBufferMut<'_>) -> (usize, usize, usiz
         deleted.restart(DeletedText::Lines);
         (bytes, points, units)
     })
-}
-
-/// # Safety
-/// Counter outputs are writable/disjoint and the buffer owns deleted-length counters.
-pub unsafe extern "C" fn reovim_ml_flush_deleted(
-    b: *mut c_void,
-    points: *mut usize,
-    units: *mut usize,
-) -> usize {
-    // SAFETY: Caller guarantees `b` is live and `points`/`units` are disjoint writable pointers.
-    let Some((mut buf, out_points, out_units)) =
-        (unsafe { LiveBufferMut::from_raw(b).map(|buf| (buf, &mut *points, &mut *units)) })
-    else {
-        return 0;
-    };
-    let (bytes, pts, unt) = ml_flush_deleted_live(&mut buf);
-    *out_points = pts;
-    *out_units = unt;
-    bytes
 }
 
 /// Locks and returns the data block of line `n`, and unlocks the one that was locked. `action`:
@@ -1879,7 +1816,7 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
 }
 
 /// Flushes a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` and releases
-/// the cached line buffer (matching `reovim_ml_flush` invariants) so `large_file::stream_write_fd`
+/// the cached line buffer (matching `ml_flush_live` invariants) so `large_file::stream_write_fd`
 /// observes the latest edit without leaking `(*l).text`.
 pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
     if !is_large_file(buf) {
@@ -1907,7 +1844,7 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
 
 /// Replaces line `n` in-place inside its locked `DataBlock` when `free >= extra`.
 /// Returns `Some((dst, extra))` with the written NUL-terminated line in `db` and the byte-length
-/// delta so the caller can update `(*l).text_length` *before* calling `reovim_ml_update_chunk`,
+/// delta so the caller can update `(*l).text_length` *before* calling `update_chunk`,
 /// or `None` if the block lacks free space and the caller must fall back to append+delete / dirty cache.
 #[inline]
 fn datablock_replace_in_place(
@@ -2001,16 +1938,6 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
     l.byte_offset = 0;
 }
 
-/// # Safety
-/// Dirty cached text ownership, noalloc and recursion follow Native's original flush contract.
-pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    ml_flush_live(&mut buf, noalloc);
-}
-
 /// Starts the replacement of line `n`: another edited line leaves the cache, and the text line `n`
 /// has now is counted as deleted. An edited line has it in the cache, its block still holds the
 /// text from before the edit, so this must come before the cached text is dropped.
@@ -2095,7 +2022,6 @@ fn ml_replace_finish_owned(
     n: i32,
     text: *mut u8,
     len_with_nul: i32,
-    noalloc: bool,
 ) -> i32 {
     let l = lines_mut(buf);
     if l.cache_is(CacheFlags::OWNED) {
@@ -2103,9 +2029,6 @@ fn ml_replace_finish_owned(
     }
     l.take_replaced_line(n, text, len_with_nul, true);
     bump_edit_generation();
-    if noalloc {
-        ml_flush_live(buf, true);
-    }
     1
 }
 
@@ -2167,47 +2090,13 @@ fn ml_replace_in_place_commit(
     true
 }
 
-/// # Safety
-/// Replacement ownership/copy/noalloc and change callback ordering match Native.
-pub unsafe extern "C-unwind" fn reovim_ml_replace(
-    b: *mut c_void,
-    n: i32,
-    mut text: *mut u8,
-    length: usize,
-    copy: bool,
-    noalloc: bool,
-) -> i32 {
-    if text.is_null() {
-        return 0;
+/// [`replace_line`] for many lines in a row: the text goes to its block at once.
+pub fn store_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8]) -> bool {
+    let replaced = ml_replace_bytes_live(buf, n, text) != 0;
+    if replaced {
+        ml_flush_live(buf, false);
     }
-    // SAFETY: Caller passes valid buffer, line, and host pointers.
-    unsafe {
-        let Some(mut buf) = LiveBufferMut::from_raw(b) else {
-            return 0;
-        };
-        if !ensure_open(&mut buf) {
-            return 0;
-        }
-        let in_place = copy
-            && !noalloc
-            && !is_large_file(&buf)
-            && !lines_mut(&mut buf).owns_text_at(text as usize);
-        if copy && !in_place {
-            assert!(!noalloc);
-            text = reovim_xmemdupz(text.cast(), length).cast();
-        }
-        ml_begin_replace(&mut buf, n);
-        if in_place {
-            if let Some(handle) = ml_prepare_in_place_replace(&mut buf, n, text as usize) {
-                let new_slice = core::slice::from_raw_parts(text, length);
-                if ml_replace_in_place_commit(&mut buf, handle, n, new_slice) {
-                    return 1;
-                }
-            }
-            text = reovim_xmemdupz(text.cast(), length).cast();
-        }
-        ml_replace_finish_owned(&mut buf, n, text, int_length(length + 1), noalloc)
-    }
+    replaced
 }
 
 fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
@@ -2436,15 +2325,6 @@ pub extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
     };
     ml_get_impl_live(&mut buf, n, false)
 }
-/// # Safety
-/// The mutable line's lifetime ends at the same flush boundary as Native.
-pub unsafe extern "C-unwind" fn reovim_ml_get_mut(b: *mut c_void, n: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return ptr::null_mut();
-    };
-    ml_get_impl_live(&mut buf, n, true)
-}
 pub extern "C-unwind" fn reovim_ml_length(n: i32) -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
@@ -2457,68 +2337,6 @@ pub extern "C" fn reovim_ml_allocated() -> i32 {
     };
     i32::from(lines_mut(&mut buf).cache_is(CacheFlags::LINE_DIRTY))
 }
-/// # Safety
-/// Current buffer and deleted text obey the Native length-count contract.
-pub unsafe extern "C" fn reovim_ml_current_deleted(text: *mut u8, len: isize) {
-    // SAFETY: Caller guarantees `curbuf` is live and `text` obeys Native's length contract.
-    unsafe { reovim_ml_deleted_len(reovim_base::live_state::current_buffer_ptr(), text, len) }
-}
-/// # Safety
-/// Replacement text may be NULL; otherwise it is terminated and follows Native ownership rules.
-pub unsafe extern "C-unwind" fn reovim_ml_replace_buf(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    copy: bool,
-    noalloc: bool,
-) -> i32 {
-    if text.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        let len = string_len(text);
-        reovim_ml_replace(b, n, text, len, copy, noalloc)
-    }
-}
-/// # Safety
-/// Current buffer and text ownership obey ml_replace's Native contract.
-pub unsafe extern "C-unwind" fn reovim_ml_replace_current(
-    n: i32,
-    text: *mut u8,
-    copy: bool,
-) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        reovim_ml_replace_buf(
-            reovim_base::live_state::current_buffer_ptr(),
-            n,
-            text,
-            copy,
-            false,
-        )
-    }
-}
-/// # Safety
-/// Current buffer and text length/ownership obey ml_replace_len's Native contract.
-pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
-    n: i32,
-    text: *mut u8,
-    len: usize,
-    copy: bool,
-) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        reovim_ml_replace(
-            reovim_base::live_state::current_buffer_ptr(),
-            n,
-            text,
-            len,
-            copy,
-            false,
-        )
-    }
-}
 /// The text of a stored line, which ends at the first NUL. The last line of a file read with
 /// `++bad=drop` can have more bytes: those that were dropped are behind a NUL and count in the
 /// length of the line (line2byte()) until something replaces it.
@@ -2530,8 +2348,7 @@ pub fn line_text(line: &[u8]) -> &[u8] {
 /// there is no such line.
 pub fn replace_current_line(n: i32, text: &[u8]) -> bool {
     replace_same_len_in_place(n, text)
-        || current_live_mut()
-            .is_some_and(|mut buf| ml_replace_bytes_live(&mut buf, n, text, false) != 0)
+        || current_live_mut().is_some_and(|mut buf| ml_replace_bytes_live(&mut buf, n, text) != 0)
 }
 
 /// Whether `buf` has lines to replace. A buffer without them, at startup or after it was unloaded, is
@@ -2549,7 +2366,7 @@ pub fn ml_mirror_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8]) {
     if !counted && ml_get_line_bytes(buf, n) == text {
         lines_mut(buf).holds_line();
     } else {
-        ml_replace_bytes_live(buf, n, text, false);
+        ml_replace_bytes_live(buf, n, text);
     }
 }
 
@@ -2578,25 +2395,18 @@ pub fn ml_loads_again(buf: &mut LiveBufferMut<'_>) {
     lines_mut(buf).load_again();
 }
 
-fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
+fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8]) -> i32 {
     if !ensure_open(buf) {
         return 0;
     }
     ml_begin_replace(buf, n);
-    if !noalloc
-        && !is_large_file(buf)
+    if !is_large_file(buf)
         && let Some(handle) = ml_prepare_in_place_replace(buf, n, bytes.as_ptr() as usize)
         && ml_replace_in_place_commit(buf, handle, n, bytes)
     {
         return 1;
     }
-    ml_replace_finish_owned(
-        buf,
-        n,
-        new_line(&[bytes]),
-        int_length(bytes.len() + 1),
-        noalloc,
-    )
+    ml_replace_finish_owned(buf, n, new_line(&[bytes]), int_length(bytes.len() + 1))
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -2980,7 +2790,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         if flags & 1 != 0 {
             ml_error(9, buf, 0);
         }
-        let ret = ml_replace_bytes_live(buf, 1, b"", false);
+        let ret = ml_replace_bytes_live(buf, 1, b"");
         lines_mut(buf).lost_last_line();
         return ret;
     }
@@ -3095,30 +2905,6 @@ fn collapse_empty_block_ancestors(buf: &mut LiveBufferMut<'_>) -> bool {
     true
 }
 
-/// # Safety
-/// Delete follows Native block-tree collapse, cached-count and single-line replacement contracts.
-pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, flags: i32) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return 0;
-    };
-    ml_delete_live(&mut buf, n, flags)
-}
-
-/// # Safety
-/// `b` is null or a live buffer.
-pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
-    b: *mut c_void,
-    line: i32,
-    len: i32,
-    kind: i32,
-) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    update_chunk(&mut buf, line, len, kind);
-}
 /// Keeps the byte offsets of the lines up to date: line `line` was added (`kind` 1), is taken out
 /// (2), both with `len` bytes, or got `len` more bytes (3).
 fn update_chunk(buf: &mut LiveBufferMut<'_>, line: i32, len: i32, kind: i32) {
@@ -3372,7 +3158,7 @@ pub extern "C-unwind" fn reovim_ml_position_char(pos: &Position) -> i32 {
     let tail = bytes.get(pos.col as usize..).unwrap_or(&[]);
     reovim_base::utf8::decode_with_length_slice(tail).1
 }
-/// Per-line chunk update for `k` deleted lines, as `reovim_ml_delete_impl` does.
+/// Per-line chunk update for `k` deleted lines, as `ml_delete_live` does.
 fn delete_block_lines_one_by_one(buf: &mut LiveBufferMut<'_>, first: i32, sizes: &[i32]) {
     for &sz in sizes {
         update_chunk(buf, first, sz, 2);
@@ -3406,7 +3192,12 @@ fn update_chunk_delete_block(
     delete_block_lines_one_by_one(buf, first, sizes);
 }
 
-fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, flags: i32) -> i32 {
+pub fn ml_delete_range_live(
+    buf: &mut LiveBufferMut<'_>,
+    first: i32,
+    count: i32,
+    flags: i32,
+) -> i32 {
     if count <= 0 || first < 1 {
         return 0;
     }
@@ -3571,18 +3362,6 @@ pub fn delete_lines_backwards(buf: &mut LiveBufferMut<'_>, first: i32, count: i3
     }
 }
 
-/// Bulk-deletes up to `count` contiguous lines starting at 1-based `first` (`RS-088`).
-/// Returns the number of lines deleted.
-/// # Safety
-/// `b` and `host` are live and follow Native memline delete ownership contracts.
-pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, flags: i32) -> i32 {
-    // SAFETY: Caller guarantees live `b` and `host` on the main editor thread.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return 0;
-    };
-    ml_delete_range_live(&mut buf, first, count, flags)
-}
-
 /// Lines for [`append_current_lines`].
 pub trait TerminatedLines {
     /// The line `index` with the NUL that ends it. A source that does not hold it like that
@@ -3701,33 +3480,17 @@ fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags:
 }
 
 /// Puts `text` behind line `n` of a buffer that has lines; false when there is no such line.
-pub(crate) fn append_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &CStr) -> bool {
-    lines_mut(buf).file.is_some() && ml_append_flush_live(buf, n, text.to_bytes_with_nul(), 0) != 0
+pub fn append_line(buf: &mut LiveBufferMut<'_>, n: i32, text: &CStr) -> bool {
+    append_terminated(buf, n, text.to_bytes_with_nul(), false)
 }
 
-/// # Safety
-/// Current-buffer globals remain live through open/flush callbacks; input survives those callbacks.
-pub unsafe extern "C-unwind" fn reovim_ml_append_current(
-    n: i32,
-    text: *mut u8,
-    mut len: usize,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    let (mut buf, slice) = unsafe {
-        let Some(mut buf) = current_live_mut() else {
-            return 0;
-        };
-        if lines_mut(&mut buf).file.is_none() && reovim_upcall_l2_ml_open_buffer() == 0 {
-            return 0;
-        }
-        if len == 0 {
-            len = string_len(text) + 1;
-        }
-        (buf, core::slice::from_raw_parts(text, len))
-    };
-    ml_append_flush_live(&mut buf, n, slice, flags)
+/// [`append_line`] for a `line` that can have NULs in front of the one that ends it. `new_file` is set
+/// while the buffer is filled for the first time.
+pub fn append_terminated(buf: &mut LiveBufferMut<'_>, n: i32, line: &[u8], new_file: bool) -> bool {
+    assert_eq!(line.last(), Some(&0), "a line ends with its NUL");
+    lines_mut(buf).file.is_some() && ml_append_flush_live(buf, n, line, i32::from(new_file)) != 0
 }
+
 /// Adds `text`, which holds no NUL, as a line below line `n` of the current buffer. False when
 /// that is not possible.
 pub fn append_current_line(n: i32, text: &[u8]) -> bool {
@@ -3738,35 +3501,15 @@ pub fn append_current_line(n: i32, text: &[u8]) -> bool {
 }
 /// Like [`append_current_line`] for a `line` that already ends with its NUL: no copy is made.
 pub fn append_current_terminated(n: i32, line: &[u8]) -> bool {
-    assert_eq!(line.last(), Some(&0), "a line ends with its NUL");
-    let Some(mut buf) = current_live_mut() else {
-        return false;
-    };
-    ensure_open(&mut buf) && ml_append_flush_live(&mut buf, n, line, 0) != 0
+    append_read_line(n, line, false)
 }
-/// # Safety
-/// Buffer and text obey the append controller's ownership contract.
-pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    mut len: usize,
-    newfile: bool,
-) -> i32 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    let (mut buf, slice) = unsafe {
-        let Some(mut buf) = LiveBufferMut::from_raw(b) else {
-            return 0;
-        };
-        if lines_mut(&mut buf).file.is_none() {
-            return 0;
-        }
-        if len == 0 {
-            len = string_len(text) + 1;
-        }
-        (buf, core::slice::from_raw_parts(text, len))
-    };
-    ml_append_flush_live(&mut buf, n, slice, i32::from(newfile))
+/// Adds `line`, which ends with its NUL, below line `n` of the current buffer, while a file is read
+/// into it when `new_file` is set.
+pub fn append_read_line(n: i32, line: &[u8], new_file: bool) -> bool {
+    assert_eq!(line.last(), Some(&0), "a line ends with its NUL");
+    current_live_mut().is_some_and(|mut buf| {
+        ensure_open(&mut buf) && ml_append_flush_live(&mut buf, n, line, i32::from(new_file)) != 0
+    })
 }
 /// Deletes line `n` of the current buffer; 0 when there is no such line.
 pub extern "C-unwind" fn reovim_ml_delete_current(n: i32, flags: i32) -> i32 {
@@ -3779,19 +3522,10 @@ pub extern "C-unwind" fn reovim_ml_delete_current(n: i32, flags: i32) -> i32 {
     }
     ml_delete_live(&mut buf, n, flags)
 }
-/// # Safety
-/// Buffer and flags obey Native delete ownership; flush may update buffer cache fields.
-pub unsafe extern "C-unwind" fn reovim_ml_delete_buffer(
-    b: *mut c_void,
-    n: i32,
-    message: bool,
-) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return 0;
-    };
-    ml_flush_live(&mut buf, false);
-    ml_delete_live(&mut buf, n, i32::from(message))
+/// Deletes line `n` of `buf`; false when there is no such line.
+pub fn delete_line(buf: &mut LiveBufferMut<'_>, n: i32) -> bool {
+    ml_flush_live(buf, false);
+    ml_delete_live(buf, n, 0) != 0
 }
 /// Moves `pos` to the next character: 1 when it went to the next line, 2 when it reached the
 /// end of its line, -1 at the end of the buffer, else 0.
@@ -4483,8 +4217,6 @@ mod tests {
         let bytes = super::long_to_le4(0x1234_5678);
         assert_eq!(bytes, [0x78, 0x56, 0x34, 0x12]);
         assert_eq!(super::le4_to_long(bytes), 0x1234_5678);
-        assert_eq!(super::bounded_cstr_len(b"abc\0def"), 3);
-        assert_eq!(super::bounded_cstr_len(b"abcdef"), 6);
 
         let z = super::ZeroBlock {
             id: *b"b0",

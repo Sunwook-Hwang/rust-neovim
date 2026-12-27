@@ -54,9 +54,7 @@ mod encoding {
             }
             if let Some(e) = e
                 && e.force_bin != 0
-                && let Some(mut cur) = reovim_base::typed_refs::LiveBufferMut::from_raw(
-                    reovim_base::live_state::current_buffer_ptr(),
-                )
+                && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
             {
                 let old = cur.read(reovim_base::typed_refs::buf::BINARY);
                 let new = i32::from(e.force_bin == 1);

@@ -1,6 +1,5 @@
 //! Detection of file line endings and insertion of one decoded block into memline.
 use crate::upcalls::{
-    reovim_upcall_l2s_ml_append_current as reovim_ml_append_current,
     reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat,
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
@@ -171,12 +170,12 @@ impl LineBlock {
                     self.format_error = DOS;
                 }
             }
-            let line_ptr = buf[self.start..].as_mut_ptr();
-            if reovim_ml_append_current(self.line, line_ptr, len, i32::from(input.new_file)) == 0 {
+            let line = &buf[self.start..self.start + len];
+            if !crate::memline::append_read_line(self.line, line, input.new_file) {
                 return ScanResult::Stop;
             }
             if !input.hash.is_null() {
-                reovim_sha256_update(input.hash, line_ptr, len);
+                reovim_sha256_update(input.hash, line.as_ptr(), len);
             }
         }
         self.line += 1;

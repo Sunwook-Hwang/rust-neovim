@@ -36,9 +36,7 @@ fn is_direct_swap_extension(name: &[u8]) -> bool {
 fn append(line: &mut i32, text: &CStr) {
     let n = *line;
     *line = n.wrapping_add(1);
-    let len = text.to_bytes_with_nul().len();
-    // SAFETY: `text` is readable for `len` bytes and belongs to nothing the append may free.
-    unsafe { reovim_ml_append_current(n, text.as_ptr().cast_mut().cast(), len, 1) };
+    append_read_line(n, text.to_bytes_with_nul(), true);
 }
 
 fn missing(line: &mut i32, marker: RecoveryMarker) {
@@ -46,11 +44,8 @@ fn missing(line: &mut i32, marker: RecoveryMarker) {
 }
 
 fn changed() {
-    // SAFETY: Marks the live current buffer changed and increments its changedtick on the main thread.
-    unsafe {
-        change::reovim_change_internal(reovim_base::live_state::current_buffer_ptr());
-        buffer::reovim_buffer_increment_tick(reovim_base::live_state::current_buffer_ptr());
-    }
+    change::reovim_change_internal(reovim_base::live_state::current_buffer_ptr());
+    buffer::reovim_buffer_increment_tick(reovim_base::live_state::current_buffer_ptr());
 }
 
 fn current_buffer<'a>() -> LiveBuffer<'a> {

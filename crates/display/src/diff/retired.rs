@@ -305,10 +305,8 @@ pub extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> 
     })
 }
 
-pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
-    // SAFETY: Caller passes null or a live window pointer.
-    let win = unsafe { LiveWindow::from_raw(wp) };
-    win.map_or(0, |win| super::reovim_diff_lnum_win(lnum, win))
+pub extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
+    LiveWindow::find(wp).map_or(0, |win| super::reovim_diff_lnum_win(lnum, win))
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

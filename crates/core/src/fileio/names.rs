@@ -60,13 +60,13 @@ pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i
     use reovim_base::typed_refs::{LiveBufferMut, buf as bf};
     // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
     unsafe {
-        let Some(mut live_buf) = LiveBufferMut::from_raw(buf) else {
+        let Some(mut live_buf) = LiveBufferMut::find(buf) else {
             return;
         };
         let name = live_buf.read(bf::FNAME);
         let short = live_buf.read(bf::SFNAME);
         if name.is_null()
-            || bt_nofilename(reovim_base::typed_refs::LiveBuffer::from_raw(buf))
+            || bt_nofilename(reovim_base::typed_refs::LiveBuffer::find(buf))
             || with_url_bytes(CStr::from_ptr(name.cast()).to_bytes()) != 0
             || (force == 0
                 && !short.is_null()
@@ -96,7 +96,7 @@ pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
     let mut cur = crate::value::window::host::firstbuf_live().map(|buffer| buffer.as_ptr());
     // SAFETY: Iterates the live buffer list on the main thread with NUL-terminated `dir`.
     unsafe {
-        while let Some(mut live_buf) = cur.and_then(|buffer| LiveBufferMut::from_raw(buffer)) {
+        while let Some(mut live_buf) = cur.and_then(|buffer| LiveBufferMut::find(buffer)) {
             shorten(live_buf.as_ptr(), dir.as_ptr().cast_mut().cast(), force);
             if let Some(file) = &mut lines_mut(&mut live_buf).file {
                 file.use_full_name();

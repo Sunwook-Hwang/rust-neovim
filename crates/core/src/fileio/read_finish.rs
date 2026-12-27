@@ -11,7 +11,7 @@ use crate::{
     options::{OptionData, OptionString, OptionValue, reovim_set_option_direct},
     storage::{
         change::{change_save_format, reovim_change_line_marks},
-        memline::{reovim_ml_append_current, reovim_ml_delete_current},
+        memline::{append_read_line, reovim_ml_delete_current},
         undo::{file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed},
     },
     text::length,
@@ -23,7 +23,7 @@ use core::{ffi::CStr, ptr};
 use reovim_base::deleted_text::DeletedText;
 impl Reader {
     pub(super) fn finish(&self, mut s: Output) -> i32 {
-        use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win};
+        use reovim_base::typed_refs::{buf, win};
         // SAFETY: Called on the editor main thread with valid `Output` and live `curbuf`/`curwin`.
         unsafe {
             let i = &self.i;
@@ -31,7 +31,7 @@ impl Reader {
                 s.error = false;
             }
             if s.tail != 0
-                && LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                && reovim_base::live_state::current_buffer()
                     .is_some_and(|b| b.read(buf::BINARY) == 0)
                 && s.format == read_lines::DOS
                 && *s.cursor.sub(1) == 26
@@ -39,8 +39,7 @@ impl Reader {
                 s.cursor = s.cursor.sub(1);
                 s.tail -= 1;
                 if i.set_options
-                    && let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                 {
                     cur.write(buf::EOF, 1);
                 }
@@ -48,22 +47,17 @@ impl Reader {
             let mut no_eol = 0;
             if !s.error && !reovim_base::editor_globals::got_int() && s.tail != 0 {
                 if i.set_options
-                    && let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                 {
                     cur.write(buf::EOL, 0);
                 }
                 *s.cursor = 0;
                 let len = s.cursor.offset_from(s.start) + 1;
-                if reovim_ml_append_current(s.line, s.start, len as usize, i32::from(i.newfile()))
-                    == 0
-                {
+                let line = core::slice::from_raw_parts(s.start, len as usize);
+                if !append_read_line(s.line, line, i.newfile()) {
                     s.error = true;
                 } else {
-                    reovim_base::text::note_last_line(core::slice::from_raw_parts(
-                        s.start,
-                        len as usize - 1,
-                    ));
+                    reovim_base::text::note_last_line(&line[..line.len() - 1]);
                     if s.read_undo {
                         reovim_sha256_update(&mut s.hash, s.start, len as usize);
                     }
@@ -111,16 +105,13 @@ impl Reader {
                 let mut before = i.lines_before;
                 if i.newfile()
                     && self.was_empty
-                    && let Some(cur) =
-                        LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    && let Some(cur) = reovim_base::live_state::current_buffer()
                     && !cur.has_no_lines()
                 {
                     reovim_ml_delete_current(cur.read(buf::LINES), 0);
                     before -= 1;
                 }
-                if let Some(mut cur) =
-                    LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-                {
+                if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                     cur.update(buf::DELETED, |deleted| {
                         deleted.restart(DeletedText::Lines);
                         deleted.restart(DeletedText::Extmarks);
@@ -129,8 +120,7 @@ impl Reader {
                 let lines = if s.bytes == 0 {
                     0
                 } else {
-                    LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                        .map_or(0, |b| b.read(buf::LINES))
+                    reovim_base::live_state::current_buffer().map_or(0, |b| b.read(buf::LINES))
                         - before
                 };
                 if i.newfile() || i.buffer() {
@@ -149,9 +139,7 @@ impl Reader {
                             super::retired::FileInputMsg::Interrupted,
                         );
                         if i.newfile()
-                            && let Some(mut cur) = LiveBufferMut::from_raw(
-                                reovim_base::live_state::current_buffer_ptr(),
-                            )
+                            && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                         {
                             cur.write(buf::READONLY, 1);
                         }
@@ -172,15 +160,12 @@ impl Reader {
                 }
                 if i.newfile()
                     && (s.error || s.conv_error != 0 || (s.illegal > 0 && s.bad != -1))
-                    && let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                 {
                     cur.write(buf::READONLY, 1);
                 }
                 reovim_undo_clear_line(reovim_base::live_state::current_buffer_ptr());
-                if let Some(mut cur_w) =
-                    LiveWindowMut::from_raw(reovim_base::live_state::current_window_ptr())
-                {
+                if let Some(mut cur_w) = reovim_base::live_state::current_window_mut() {
                     let mut cursor = cur_w.read(win::CURSOR);
                     cursor.line = i.from
                         + if reovim_base::editor_globals::exmode_active() {
@@ -195,8 +180,7 @@ impl Reader {
                 }
                 crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(5);
                 if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0
-                    && let Some(mut cur) =
-                        LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
+                    && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
                 {
                     for (field_off, lnum) in
                         [(buf::OP_START, i.from + 1), (buf::OP_END, i.from + lines)]
@@ -210,9 +194,7 @@ impl Reader {
             }
             reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
             check_marks_read();
-            if let Some(mut cur) =
-                LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
-            {
+            if let Some(mut cur) = reovim_base::live_state::current_buffer_mut() {
                 cur.write(buf::NOEOL_LINE, no_eol);
             }
             if i.flags & 0x20 != 0 {

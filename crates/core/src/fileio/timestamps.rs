@@ -71,50 +71,46 @@ impl Reason {
 }
 pub extern "C-unwind" fn check(focus: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf};
-    // SAFETY: Called on the editor main thread while buffer list globals are initialized.
-    unsafe {
-        if reovim_base::editor_globals::no_check_timestamps() > 0 {
-            return 0;
-        }
-        if focus != 0 && reovim_base::editor_globals::did_check_timestamps() {
-            reovim_base::editor_globals::set_need_check_timestamps(true);
-            return 0;
-        }
-        if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
-            || reovim_base::editor_globals::global_busy() != 0
-            || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
-            || (reovim_base::editor_globals::autocmd_busy() != 0)
-            || LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr())
-                .is_some_and(|lb| lb.read(buf::READ_LOCK) > 0)
-            || reovim_base::editor_globals::allbuf_lock() > 0
-        {
-            reovim_base::editor_globals::set_need_check_timestamps(true);
-            return 0;
-        }
-        reovim_base::editor_globals::adjust_no_wait_return(1);
-        reovim_base::editor_globals::set_did_check_timestamps(true);
-        ALREADY_WARNED.store(false, Ordering::Relaxed);
-        let mut did = 0;
-        let mut b = reovim_base::live_state::first_buffer_ptr();
-        while let Some(live_b) = LiveBuffer::from_raw(b) {
-            if live_b.read(buf::WINDOWS) > 0 {
-                let saved = BufferNumber::of(live_b);
-                let result = buffer(b);
-                did = did.max(result);
-                if result > 0 && !saved.is_live() {
-                    b = reovim_base::live_state::first_buffer_ptr();
-                }
-            }
-            b = LiveBuffer::from_raw(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));
-        }
-        reovim_base::editor_globals::adjust_no_wait_return(-1);
-        reovim_base::editor_globals::set_need_check_timestamps(false);
-        if reovim_base::editor_globals::need_wait_return() && did == 2 {
-            crate::message::msg_puts_bytes(b"\n");
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        }
-        did
+    if reovim_base::editor_globals::no_check_timestamps() > 0 {
+        return 0;
     }
+    if focus != 0 && reovim_base::editor_globals::did_check_timestamps() {
+        reovim_base::editor_globals::set_need_check_timestamps(true);
+        return 0;
+    }
+    if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
+        || reovim_base::editor_globals::global_busy() != 0
+        || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
+        || (reovim_base::editor_globals::autocmd_busy() != 0)
+        || reovim_base::live_state::current_buffer().is_some_and(|lb| lb.read(buf::READ_LOCK) > 0)
+        || reovim_base::editor_globals::allbuf_lock() > 0
+    {
+        reovim_base::editor_globals::set_need_check_timestamps(true);
+        return 0;
+    }
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    reovim_base::editor_globals::set_did_check_timestamps(true);
+    ALREADY_WARNED.store(false, Ordering::Relaxed);
+    let mut did = 0;
+    let mut b = reovim_base::live_state::first_buffer_ptr();
+    while let Some(live_b) = LiveBuffer::find(b) {
+        if live_b.read(buf::WINDOWS) > 0 {
+            let saved = BufferNumber::of(live_b);
+            let result = buffer(b);
+            did = did.max(result);
+            if result > 0 && !saved.is_live() {
+                b = reovim_base::live_state::first_buffer_ptr();
+            }
+        }
+        b = LiveBuffer::find(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));
+    }
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    reovim_base::editor_globals::set_need_check_timestamps(false);
+    if reovim_base::editor_globals::need_wait_return() && did == 2 {
+        crate::message::msg_puts_bytes(b"\n");
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+    }
+    did
 }
 // Return the selected reload and whether an error was displayed.
 fn warning(
@@ -263,9 +259,9 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     } else if changed() {
                         Reason::Conflict
                     } else if old_size != *size
-                        || window::buf_contents_changed(
-                            reovim_base::typed_refs::LiveBuffer::from_raw(b),
-                        )
+                        || window::buf_contents_changed(reovim_base::typed_refs::LiveBuffer::find(
+                            b,
+                        ))
                     {
                         Reason::Changed
                     } else if old_mode != *mode {
