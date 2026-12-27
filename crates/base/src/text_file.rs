@@ -54,7 +54,7 @@ impl LineReader {
     }
 
     /// `vim_fgets()`: reads a line with its newline and a NUL into `buf`. What does not fit is thrown
-    /// away. True at the end of the file, also when a line that did not fit ends without a newline.
+    /// away. True at the end of the file, also when that comes right after a line that fills `buf`.
     pub fn read_line(&mut self, buf: &mut [u8]) -> bool {
         let size = buf.len();
         buf[size - 2] = 0;
@@ -149,8 +149,13 @@ mod tests {
             lines("long", b"abcdefgh\nij\n", 5),
             [(b"abcd".to_vec(), 9), (b"ij\n".to_vec(), 12)]
         );
-        // C gives the end of the file for a long last line without a newline.
-        assert_eq!(lines("last", b"ab\ncdefgh", 5), [(b"ab\n".to_vec(), 3)]);
+        // A last line without a newline is given when a rest of it was skipped, but it is lost when it
+        // just fits: the look for its rest finds the end of the file.
+        assert_eq!(
+            lines("last", b"ab\ncdefgh", 5),
+            [(b"ab\n".to_vec(), 3), (b"cdef".to_vec(), 9)]
+        );
+        assert_eq!(lines("fits", b"ab\ncdef", 5), [(b"ab\n".to_vec(), 3)]);
         assert_eq!(lines("empty", b"", 5), []);
     }
 }
