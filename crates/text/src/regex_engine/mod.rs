@@ -616,7 +616,14 @@ impl Default for MultiPos {
 #[derive(Clone, Copy)]
 pub struct LinePos {
     pub start: *mut u8,
+    /// Null in a match that has no such group. A group that starts to be used keeps what its
+    /// thread has here: an end from this execution, or `NOT_ENDED`.
     pub end: *mut u8,
+}
+impl LinePos {
+    /// The end of a group in a thread that no group ended in yet. nvim has memory without a value
+    /// there, so that a back-reference inside of its own group finds no text that is the same.
+    pub const NOT_ENDED: *mut u8 = ptr::without_provenance_mut(1);
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -652,7 +659,8 @@ impl Sub {
         }
     }
 
-    /// Drops the captures; positions from `used` on are not looked at.
+    /// Drops the captures. Of the positions from `used` on only the end of a group that starts to
+    /// be used is looked at, by a back-reference inside of the group.
     #[inline]
     fn reset(&mut self) {
         self.used = 0;
@@ -675,6 +683,19 @@ impl Subs {
         Self {
             normal: Sub::zeroed(),
             syntax: Sub::zeroed(),
+        }
+    }
+
+    /// Takes the captures of the thread that these stand for while its states are added. With
+    /// `ends_matter` that includes the ends it has for groups that it does not use yet.
+    fn follow(&mut self, thread: &Self, ends_matter: bool) {
+        if ends_matter {
+            self.normal = thread.normal;
+        } else {
+            copy_sub(&mut self.normal, &thread.normal);
+        }
+        if rex_get().zgroups != 0 {
+            copy_sub(&mut self.syntax, &thread.syntax);
         }
     }
 }
@@ -723,6 +744,18 @@ impl Thread {
             subs: Subs::zeroed(),
         }
     }
+
+    /// Makes the ends that groups of other executions had unknown.
+    #[cold]
+    #[inline(never)]
+    fn forget_ends(&mut self) {
+        let unknown = LinePos {
+            start: ptr::null_mut(),
+            end: LinePos::NOT_ENDED,
+        };
+        self.subs.normal.positions.single = [unknown; 10];
+        self.pim.subs.normal.positions.single = [unknown; 10];
+    }
 }
 /// Threads of a state list. A `Thread` has room for every capture of three groups of positions,
 /// far more than a match uses, so emptying the list keeps its slots and adding a thread fills in
@@ -765,11 +798,28 @@ impl ThreadList {
         self.used = 0;
     }
 
+    /// Starts an execution. `ends_matter` tells whether it can ask for the end of a group that is
+    /// still open, which only a back-reference in a string does.
+    fn start(&mut self, ends_matter: bool) {
+        if ends_matter {
+            // The slots have ends from other texts. This keeps their memory.
+            self.slots.clear();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let mut thread = Thread::zeroed();
+        thread.forget_ends();
+        self.slots.push(thread);
+    }
+
     /// Appends a thread in `state` without captures or a postponed look-around.
-    #[inline]
+    #[inline(always)]
     fn add(&mut self, state: *mut State) -> &mut Thread {
         if self.used == self.slots.len() {
-            self.slots.push(Thread::zeroed());
+            self.grow();
         }
         let thread = &mut self.slots[self.used];
         self.used += 1;

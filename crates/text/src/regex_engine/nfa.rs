@@ -426,6 +426,9 @@ fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
                 return 1;
             }
             len = text_distance(pos.start, pos.end);
+            if pos.end == LinePos::NOT_ENDED {
+                return 0;
+            }
             start = pos.start;
         }
         if cstrncmp(start, (*rex()).input, &mut len) == 0 {
@@ -507,7 +510,8 @@ pub(super) fn nfa_regtry(prog: &NfaProgram, col: i32, time: *mut u64, timed_out:
             let used = subs.normal.used as usize;
             for (i, pos) in subs.normal.positions.single[..used].iter().enumerate() {
                 *(*rex()).startp.add(i) = pos.start;
-                *(*rex()).endp.add(i) = pos.end;
+                let ended = pos.end != LinePos::NOT_ENDED;
+                *(*rex()).endp.add(i) = if ended { pos.end } else { ptr::null_mut() };
             }
             if (*(*rex()).startp).is_null() {
                 *(*rex()).startp = (*rex()).line.offset(col as isize);
