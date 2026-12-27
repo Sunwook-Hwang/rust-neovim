@@ -285,7 +285,9 @@ pub mod wininfo {
     pub const OPTIONS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_OPTIONS);
     pub const DIFF: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_DIFF);
     pub const MANUAL: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_MANUAL);
-    pub const FOLDS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_FOLDS);
+    /// The folds the window had when it left the buffer.
+    pub const FOLDS: FieldOffset<WinInfoTag, Option<Box<crate::folds::FoldList>>> =
+        FieldOffset::new(window::INFO_FOLDS);
     pub const CHANGE: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_CHANGE);
 }
 
@@ -1080,6 +1082,19 @@ impl<'a> LiveWindow<'a> {
             return None;
         }
         crate::window_store::with_drawn_lines(self, |lines| read(lines.known(count)))
+    }
+
+    #[inline]
+    pub fn has_folds(self) -> bool {
+        self.read(win::FOLD_COUNT) > 0
+    }
+
+    /// Runs `body` with the folds of the window, which are out of the store until it returns: `body`
+    /// calls nothing that runs user code, which would find no folds. Folds are to be looked up again
+    /// after such code.
+    #[inline]
+    pub fn with_folds<R>(self, body: impl FnOnce(&mut crate::folds::FoldList) -> R) -> R {
+        crate::window_store::with_folds(self, body)
     }
 
     /// The plain part of [`Self::config`], at the cost of a field.
@@ -1911,7 +1926,10 @@ pub mod win {
     pub const NS_SET: FieldOffset<WindowTag, c_void> = FieldOffset::new(48);
     /// `offsetof(win_T, w_p_eiw)` (`'eventignorewin'` C string).
     pub const P_EIW: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(840);
-    pub const FOLDS: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WINDOW_FOLDS);
+    /// Number of outermost folds. The folds themselves: [`LiveWindow::with_folds`].
+    ///
+    /// [`LiveWindow::with_folds`]: super::LiveWindow::with_folds
+    pub const FOLD_COUNT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WINDOW_FOLDS);
     pub const FOLD_MANUAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WINDOW_MANUAL);
     pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WINDOW_FOLDLEVEL);
     pub const STATUSLINE: FieldOffset<WindowTag, *mut u8> =

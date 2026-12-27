@@ -845,25 +845,43 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as add_buffer_diff;
 
     // --- Fold ---
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_clear as clear_folds;
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_copy_state as copy_folding;
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_deepest_window as deepest_nesting;
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_delete_tree as delete_folds;
-    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_init as init_folds;
-    #[inline]
-    pub(crate) fn clone_folds<SrcTag, DstTag>(
-        source: reovim_base::typed_refs::LiveRef<'_, SrcTag>,
-        src_field: reovim_base::typed_refs::FieldOffset<SrcTag, c_void>,
-        target: &mut reovim_base::typed_refs::LiveRefMut<'_, DstTag>,
-        dst_field: reovim_base::typed_refs::FieldOffset<DstTag, c_void>,
+    /// The window has no folds, and none to compute (`clearFolding()`).
+    pub(crate) fn clear_folds(mut window: reovim_base::typed_refs::LiveWindowMut<'_>) {
+        window
+            .as_ref()
+            .with_folds(reovim_base::folds::FoldList::clear);
+        window.write(reovim_base::typed_refs::win::FOLDINVALID, false);
+    }
+    /// `target` gets a copy of the folds of `source`.
+    pub(crate) fn copy_folds(
+        source: reovim_base::typed_refs::LiveWindow<'_>,
+        target: reovim_base::typed_refs::LiveWindow<'_>,
     ) {
-        // SAFETY: `source` and `target` are live editor structs whose fold fields are valid `garray_T`.
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_fold_clone(
-                source.field_ptr(src_field).cast(),
-                target.field_ptr(dst_field).cast(),
-            )
-        }
+        let copy = source.with_folds(|folds| folds.clone());
+        target.with_folds(|folds| *folds = copy);
+    }
+    /// The window record keeps a copy of the folds of `source`.
+    pub(crate) fn save_folds(
+        source: reovim_base::typed_refs::LiveWindow<'_>,
+        info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
+    ) {
+        let copy = source.with_folds(|folds| Box::new(folds.clone()));
+        info.replace(reovim_base::typed_refs::wininfo::FOLDS, Some(copy));
+    }
+    /// `target` gets a copy of the folds that the window record keeps.
+    pub(crate) fn restore_folds(
+        info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
+        target: reovim_base::typed_refs::LiveWindow<'_>,
+    ) {
+        let kept = info.replace(reovim_base::typed_refs::wininfo::FOLDS, None);
+        let copy = kept.as_deref().cloned().unwrap_or_default();
+        info.replace(reovim_base::typed_refs::wininfo::FOLDS, kept);
+        target.with_folds(|folds| *folds = copy);
+    }
+    /// The window record keeps no folds any more.
+    pub(crate) fn drop_saved_folds(info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>) {
+        info.replace(reovim_base::typed_refs::wininfo::FOLDS, None);
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_update_all as update_all_folds;
 

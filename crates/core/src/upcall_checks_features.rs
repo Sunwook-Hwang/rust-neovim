@@ -126,30 +126,7 @@ check_upcall_l2_features!(
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_deepest_window,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> i32
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_delete_tree,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, *mut reovim_state::garray::GArray)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_copy_state,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, *mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_init,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_clear,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_clone,
-    unsafe extern "C-unwind" fn(
-        *mut reovim_state::garray::GArray,
-        *mut reovim_state::garray::GArray,
-    )
+    extern "C-unwind" fn(reovim_state::typed_refs::LiveWindow<'_>) -> i32
 );
 
 /// Downcalls defined at the `reovim-features` crate root.

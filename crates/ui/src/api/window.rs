@@ -271,7 +271,7 @@ impl Drop for SwitchWinGuard {
 pub fn update_folds(id: i32, last: i32) {
     let mut err = OwnedError::default();
     if let Some(w) = helpers::find_window_live(id, err.slot()) {
-        reovim_features::reovim_upcall_feat_fold_update(w.as_ptr(), 1, last);
+        reovim_features::reovim_upcall_feat_fold_update(w, 1, last);
     }
 }
 

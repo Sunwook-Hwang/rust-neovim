@@ -322,17 +322,20 @@ unsafe extern "C-unwind" {
         new: crate::undo::extmark::Extent,
         undo: i32,
     );
-    pub fn reovim_upcall_feat_fold_update(wp: *mut c_void, top: i32, bot: i32);
+    pub safe fn reovim_upcall_feat_fold_update(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        top: i32,
+        bottom: i32,
+    );
     pub safe fn reovim_upcall_feat_fold_has_any_folding(
         wp: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
-    pub fn reovim_upcall_feat_fold_has_folding_win(
-        wp: *mut c_void,
+    pub safe fn reovim_upcall_feat_fold_has_folding_win(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
         line: i32,
-        first: *mut i32,
-        last: *mut i32,
+        first: Option<&mut i32>,
+        last: Option<&mut i32>,
         cache: bool,
-        info: *mut c_void,
     ) -> bool;
     pub safe fn reovim_upcall_l2_chg_msg_clr_eos();
     pub safe fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool);

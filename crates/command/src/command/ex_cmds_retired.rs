@@ -32,9 +32,7 @@ fn s(text: &CStr) -> *const u8 {
 
 use crate::filesystem::operations::os_file_mkdir;
 pub(crate) use crate::filesystem::operations::os_remove;
-pub(super) use crate::fold::retired::entry_foldMoveRange as foldMoveRange;
 pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
-pub(super) use crate::fold::retired::entry_foldUpdateAll as foldUpdateAll;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 

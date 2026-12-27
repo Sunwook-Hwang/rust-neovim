@@ -23,19 +23,13 @@ const IOSIZE: usize = 1025;
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 use super::ex_cmds_retired::{
-    check_cursor_lnum, foldMoveRange, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat,
-    get_indent_lnum, mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
+    check_cursor_lnum, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat, get_indent_lnum,
+    mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
 };
 
 fn move_folds(first: i32, last: i32, dest: i32) {
     for win in super::ranges::live_buffer().windows() {
-        foldMoveRange(
-            win.as_ptr(),
-            win.field_ptr(win::FOLDS).cast::<crate::garray::GArray>(),
-            first,
-            last,
-            dest,
-        );
+        crate::fold::move_range(win, first, last, dest);
     }
 }
 

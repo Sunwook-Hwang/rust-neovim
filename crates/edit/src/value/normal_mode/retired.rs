@@ -189,7 +189,6 @@ pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowe
 pub(super) use crate::fold::retired::entry_foldMoveTo as foldMoveTo;
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 pub(super) use crate::fold::retired::entry_foldUpdateAfterInsert as foldUpdateAfterInsert;
-use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged as may_trigger_modechanged;
 use crate::foundations::state_retired::entry_state_handle_k_event as state_handle_k_event;
 pub(super) use crate::input::buffer::retired::AppendCharToRedobuff;

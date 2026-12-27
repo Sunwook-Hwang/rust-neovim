@@ -4,7 +4,6 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2`.
 
-use crate::garray::GArray;
 use crate::value::List;
 use crate::value::abi_types::Exarg;
 use core::ffi::{c_char, c_void};
@@ -72,12 +71,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_fold_method_syntax(window: LiveWindow<'_>) -> bool;
     pub safe fn reovim_upcall_l2_fold_update_all(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_l2_fold_new_level();
-    pub fn reovim_upcall_l2_fold_deepest_window(w: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_fold_delete_tree(b: *mut c_void, folds: *mut GArray);
-    pub fn reovim_upcall_l2_fold_copy_state(old: *mut c_void, new: *mut c_void);
-    pub fn reovim_upcall_l2_fold_init(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_clear(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_clone(source: *mut GArray, target: *mut GArray);
+    pub safe fn reovim_upcall_l2_fold_deepest_window(window: LiveWindow<'_>) -> i32;
 
     // --- highlight & highlight_group ---
     pub safe fn reovim_upcall_l2_hl_invalidate_blends();
@@ -132,9 +126,6 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l2_fold_clear(*mut c_void);
-        reovim_upcall_l2_fold_clone(*mut GArray, *mut GArray);
-        reovim_upcall_l2_fold_delete_tree(*mut c_void, *mut GArray);
         reovim_upcall_l2_fold_update_all(&mut LiveWindowMut<'_>);
     }
 }

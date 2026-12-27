@@ -405,7 +405,7 @@ pub fn do_ecmd(
         if !auto_buffer {
             super::ex_cmds_retired::curwin_init();
             for window in live_buffer().windows() {
-                super::ex_cmds_retired::foldUpdateAll(window.as_ptr());
+                crate::fold::update_all(&mut window.to_mut());
             }
             crate::value::window::frame::direct::do_autochdir();
             let position = cursor();

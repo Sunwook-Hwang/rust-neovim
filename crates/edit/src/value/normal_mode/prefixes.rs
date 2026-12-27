@@ -393,7 +393,9 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             }
             Some(b'E') => {
                 if fold::reovim_fold_method_manual(win()) {
-                    fold::reovim_fold_clear(win());
+                    if let Some(window) = reovim_base::live_state::current_window() {
+                        fold::clear(window);
+                    }
                     viewport::changed_window_setting(curwin());
                 } else if fold::reovim_fold_method_marker(win()) {
                     crate::value::normal_mode::retired::deleteFold(
@@ -452,7 +454,8 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                 if key == Some(b'r') {
                     *level() += i64::from(count);
                 }
-                let depth = i64::from(fold::reovim_fold_deepest_window(win()));
+                let depth = reovim_base::live_state::current_window()
+                    .map_or(0, |window| i64::from(fold::deepest(window)));
                 if key == Some(b'R') {
                     *level() = depth;
                     old_level = -1;

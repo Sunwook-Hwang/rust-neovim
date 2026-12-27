@@ -259,13 +259,8 @@ macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:
  #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
 }}
 type Window = *mut c_void;
-safe_entry!("copyFoldingState",entry_copyFoldingState,(from:Window,to:Window)->(),reovim_fold_copy_state(from,to));
-safe_entry!("hasAnyFolding",entry_hasAnyFolding,(w:Window)->i32,i32::from(any_folding(live_window(w))));
-safe_entry!("hasFolding",entry_hasFolding,(w:Window,line:i32,first:*mut i32,last:*mut i32)->bool,fold_has_internal(w,line,first,last));
-safe_entry!("hasFoldingWin",entry_hasFoldingWin,(w:Window,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,
-    fold_has_window_internal(w,line,first,last,cache,info));
 safe_entry!("lineFolded",entry_lineFolded,(w:Window,line:i32)->bool,reovim_fold_line_folded(w,line));
-safe_entry!("fold_info",entry_fold_info,(w:Window,line:i32)->FoldInfo,fold_info(live_window(w),line));
+safe_entry!("fold_info",entry_fold_info,(w:Window,line:i32)->FoldInfo,LiveWindow::find(w).map_or_else(FoldInfo::default,|w|info(w,line)));
 safe_entry!("foldmethodIsManual",entry_foldmethodIsManual,(w:Window)->bool,reovim_fold_method_manual(w));
 safe_entry!("foldmethodIsIndent",entry_foldmethodIsIndent,(w:Window)->bool,reovim_fold_method_indent(w));
 safe_entry!("foldmethodIsExpr",entry_foldmethodIsExpr,(w:Window)->bool,reovim_fold_method_expr(w));
@@ -285,21 +280,11 @@ safe_entry!("foldManualAllowed",entry_foldManualAllowed,(create:bool)->i32,reovi
 safe_entry!("foldCreate",entry_foldCreate,(w:Window,start:Position,end:Position)->(),reovim_fold_create(w,start,end));
 safe_entry!("deleteFold",entry_deleteFold,(w:Window,start:i32,end:i32,recursive:i32,had_visual:bool)->(),
     reovim_fold_delete(w,start,end,recursive,had_visual));
-safe_entry!("clearFolding",entry_clearFolding,(w:Window)->(),fold_clear_internal(w));
 safe_entry!("foldUpdate",entry_foldUpdate,(w:Window,top:i32,bottom:i32)->(),reovim_fold_update(w,top,bottom));
 safe_entry!("foldUpdateAfterInsert",entry_foldUpdateAfterInsert,()->(),reovim_fold_update_after_insert());
-safe_entry!("foldUpdateAll",entry_foldUpdateAll,(w:Window)->(),fold_update_all_internal(w));
 safe_entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
-safe_entry!("foldInitWin",entry_foldInitWin,(w:Window)->(),reovim_fold_init(w));
 safe_entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 safe_entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w));
-safe_entry!("cloneFoldGrowArray",entry_cloneFoldGrowArray,(from:*mut GArray,to:*mut GArray)->(),reovim_fold_clone(from,to));
-safe_entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,array:*mut GArray)->(),reovim_fold_delete_tree(buffer,array));
-safe_entry!("foldMarkAdjust",entry_foldMarkAdjust,(w:Window,line1:i32,line2:i32,amount:i32,after:i32)->(),
-    fold_adjust(&mut live_window_mut(w),line1,line2,amount,after));
-safe_entry!("getDeepestNesting",entry_getDeepestNesting,(w:Window)->i32,fold_deepest_window_internal(w));
-safe_entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
-    reovim_fold_move_range(w,array,line1,line2,dest));
 safe_entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));
 safe_entry!("f_foldclosed",entry_f_foldclosed,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
     finish::reovim_fold_script_closed(args,result,false));

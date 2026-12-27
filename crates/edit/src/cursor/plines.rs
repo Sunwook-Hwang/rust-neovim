@@ -34,19 +34,7 @@ fn has_fold(
     last: Option<&mut i32>,
     cache: bool,
 ) -> bool {
-    let first_ptr = first.map_or(ptr::null_mut(), |p| p as *mut i32);
-    let last_ptr = last.map_or(ptr::null_mut(), |p| p as *mut i32);
-    // SAFETY: `win` is a live window; optional out-pointers come from valid `&mut` refs or null.
-    unsafe {
-        crate::fold::reovim_fold_has_window(
-            win.as_ptr(),
-            n,
-            first_ptr,
-            last_ptr,
-            cache,
-            ptr::null_mut(),
-        )
-    }
+    crate::fold::has_fold(win, n, first, last, cache, None)
 }
 fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
     buf_line_ptr(win.buffer().expect("live w_buffer"), n)

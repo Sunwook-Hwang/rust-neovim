@@ -101,7 +101,7 @@ fn try_enter_recursive_update() -> Option<ScreenFlagGuard> {
     })
 }
 fn fold_info_direct(win: LiveWindow<'_>, line: i32) -> FoldInfo {
-    crate::fold::reovim_fold_info(win, line).into()
+    crate::fold::info(win, line).into()
 }
 /// `offsetof(win_T, w_nrwidth_line_count)`
 pub(crate) const WIN_NRWIDTH_LINE_COUNT: usize = 10912;

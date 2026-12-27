@@ -2117,7 +2117,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
                 w.write(win::CURSOR, cursor);
             }
             if adjust_folds {
-                crate::fold::fold_adjust(w, first, last, amount, after);
+                crate::fold::adjust(w.as_ref(), first, last, amount, after);
             }
         }
     });

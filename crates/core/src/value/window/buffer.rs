@@ -337,7 +337,6 @@ fn clear_wininfo_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>)
             for &info in core::slice::from_raw_parts(items, count) {
                 free_wininfo(
                     reovim_base::typed_refs::LiveWinInfoMut::from_raw(info),
-                    Some(live_buf.as_ref()),
                 );
             }
         }
@@ -371,10 +370,10 @@ fn buflist_setfpos_live(
             let raw_info = infos[index];
             infos.copy_within((index + 1)..count, index);
             live_buf.write(buf::INFOS_SIZE, count - 1);
-            let wi = LiveWinInfoMut::from_raw(raw_info).expect("live wininfo");
+            let mut wi = LiveWinInfoMut::from_raw(raw_info).expect("live wininfo");
             if copy_options && wi.read(wininfo::OPTSET) {
                 super::host::clear_options(wi.field_ptr(wininfo::OPTIONS));
-                super::host::delete_folds(live_buf.as_ptr(), wi.field_ptr(wininfo::FOLDS).cast());
+                super::host::drop_saved_folds(&mut wi);
             }
             wi
         } else {
@@ -407,7 +406,7 @@ fn buflist_setfpos_live(
                     info.field_ptr(wininfo::OPTIONS),
                 );
                 info.write(wininfo::MANUAL, lw.read(win::FOLD_MANUAL));
-                super::host::clone_folds(lw, win::FOLDS, &mut info, wininfo::FOLDS);
+                super::host::save_folds(lw, &mut info);
                 info.write(wininfo::OPTSET, true);
             }
         }
@@ -447,7 +446,7 @@ pub fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     // SAFETY: `live_win` and `live_buf` are live editor structs on the main thread.
     unsafe {
         super::host::clear_options(options);
-        super::host::clear_folds(live_win.as_ptr());
+        super::host::clear_folds(live_win.as_ref().to_mut());
         if let Some(other_win) = other
             && other_win.as_ptr() != live_win.as_ptr()
             && other_win.read(win::BUFFER) == buffer
@@ -456,7 +455,7 @@ pub fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             super::host::copy_options_raw(other_win.field_ptr(win::OPTIONS), options);
             live_win.write(win::FOLD_MANUAL, other_win.read(win::FOLD_MANUAL));
             live_win.write(win::FOLDINVALID, true);
-            super::host::clone_folds(other_win, win::FOLDS, &mut live_win, win::FOLDS);
+            super::host::copy_folds(other_win, live_win.as_ref());
         } else if let Some(wi) = info
             && wi.read(wininfo::OPTSET)
             && (other.is_none()
@@ -466,7 +465,9 @@ pub fn get_winopts(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             super::host::copy_options_raw(wi.field_ptr(wininfo::OPTIONS), options);
             live_win.write(win::FOLD_MANUAL, wi.read(wininfo::MANUAL));
             live_win.write(win::FOLDINVALID, true);
-            super::host::clone_folds(wi, wininfo::FOLDS, &mut live_win, win::FOLDS);
+            if let Some(mut kept) = reovim_base::typed_refs::LiveWinInfoMut::from_raw(wi.as_ptr()) {
+                super::host::restore_folds(&mut kept, live_win.as_ref());
+            }
         } else {
             super::host::copy_options_raw(live_win.field_ptr(win::ALL_OPTIONS), options);
         }
@@ -1927,8 +1928,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
             super::host::reset_syntax(&mut cw);
         }
         for w in buf_mut.as_ref().windows() {
-            // SAFETY: `w` is a window that shows the buffer now.
-            unsafe { super::host::clear_folds(w.as_ptr()) };
+            super::host::clear_folds(w.to_mut());
         }
         if !buf_mut.read(buf::TERMINAL).is_null() {
             crate::value::window::eval_retired::reovim_window_block(true);
@@ -2166,8 +2166,8 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             super::host::copy_buffer_options(live_b);
             if !live_b.is_help() {
                 get_winopts(Some(live_b));
-            } else {
-                super::host::clear_folds(reovim_base::live_state::current_window_ptr());
+            } else if let Some(window) = super::host::curwin_live_mut() {
+                super::host::clear_folds(window);
             }
         } else {
             get_winopts(None);

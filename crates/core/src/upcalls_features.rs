@@ -289,15 +289,18 @@ unsafe extern "C-unwind" {
         first: Option<&mut i32>,
         last: Option<&mut i32>,
     ) -> bool;
-    pub fn reovim_upcall_feat_fold_has_folding_win(
-        win: *mut core::ffi::c_void,
+    pub safe fn reovim_upcall_feat_fold_has_folding_win(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
         line: i32,
-        first: *mut i32,
-        last: *mut i32,
+        first: Option<&mut i32>,
+        last: Option<&mut i32>,
         cache: bool,
-        info: *mut core::ffi::c_void,
     ) -> bool;
-    pub fn reovim_upcall_feat_fold_update(win: *mut core::ffi::c_void, top: i32, bottom: i32);
+    pub safe fn reovim_upcall_feat_fold_update(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        top: i32,
+        bottom: i32,
+    );
     pub safe fn reovim_upcall_feat_fold_open_cursor();
     pub fn reovim_upcall_feat_fold_method_manual(win: *mut core::ffi::c_void) -> bool;
     pub safe fn reovim_upcall_feat_ex_aborting() -> bool;
@@ -633,9 +636,9 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         reovim_upcall_feat_fold_has_any_folding(reovim_base::typed_refs::LiveWindow<'_>) -> bool;
         reovim_upcall_feat_fold_has_folding(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>) -> bool;
-        reovim_upcall_feat_fold_has_folding_win(*mut core::ffi::c_void, i32, *mut i32, *mut i32, bool, *mut core::ffi::c_void) -> bool;
+        reovim_upcall_feat_fold_has_folding_win(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>, bool) -> bool;
         reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
-        reovim_upcall_feat_fold_update(*mut core::ffi::c_void, i32, i32);
+        reovim_upcall_feat_fold_update(reovim_base::typed_refs::LiveWindow<'_>, i32, i32);
         reovim_upcall_feat_pty_proc_close(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_close_master(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_flush_master(*mut core::ffi::c_void);

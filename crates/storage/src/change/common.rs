@@ -127,29 +127,15 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 {
                     *skip = 0;
                 }
-                retired::foldUpdate(win_ptr, line, last);
+                retired::foldUpdate(window, line, last);
                 let has_folding = retired::has_folding(window);
-                let folded = has_folding
-                    && retired::fold(
-                        win_ptr,
-                        line,
-                        &mut line,
-                        ptr::null_mut(),
-                        false,
-                        ptr::null_mut(),
-                    );
+                let folded =
+                    has_folding && retired::fold(window, line, Some(&mut line), None, false);
                 if win.read(win::CURSOR).line == line {
                     win.write(win::CLINE_FOLDED, folded);
                 }
-                let folded = has_folding
-                    && retired::fold(
-                        win_ptr,
-                        last,
-                        ptr::null_mut(),
-                        &mut last,
-                        false,
-                        ptr::null_mut(),
-                    );
+                let folded =
+                    has_folding && retired::fold(window, last, None, Some(&mut last), false);
                 if win.read(win::CURSOR).line == last {
                     win.write(win::CLINE_FOLDED, folded);
                 }

@@ -18,6 +18,7 @@ use crate::blocks::Blocks;
 use crate::click_table::{ClickAction, ClickArea, ClickTable, WindowClicks};
 use crate::drawn_lines::DrawnLines;
 use crate::float_config::{FloatConfig, FloatFacts};
+use crate::folds::FoldList;
 use crate::handle_index::HandleIndex;
 use crate::jump_list::JumpList;
 use crate::place_index::PlaceIndex;
@@ -42,6 +43,7 @@ struct Window {
     config: Rc<FloatConfig>,
     /// Shared with a redraw while it runs.
     drawn_lines: DrawnLines,
+    folds: FoldList,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -157,6 +159,27 @@ pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
     });
 }
 
+/// See [`LiveWindow::with_folds`].
+pub(crate) fn with_folds<R>(window: LiveWindow<'_>, body: impl FnOnce(&mut FoldList) -> R) -> R {
+    let id = window.read(win::ID);
+    let swap = |folds: &mut FoldList| {
+        STORE.with_borrow_mut(|windows| {
+            if let Some(window) = id.and_then(|id| windows.get_mut(id)) {
+                core::mem::swap(&mut window.folds, folds);
+            }
+        });
+    };
+    let mut folds = FoldList::new();
+    swap(&mut folds);
+    let result = body(&mut folds);
+    let count = folds.len();
+    swap(&mut folds);
+    window
+        .to_mut()
+        .write(win::FOLD_COUNT, i32::try_from(count).unwrap_or(i32::MAX));
+    result
+}
+
 /// Calls `visit` for the window `first` and the ones behind it.
 pub(crate) fn visit_list(first: Option<WindowId>, mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
     PLACES.with(|places| {
@@ -197,6 +220,7 @@ impl WindowId {
                 jumps: JumpList::new(),
                 config,
                 drawn_lines: DrawnLines::default(),
+                folds: FoldList::new(),
             })
         });
         let block = BLOCKS.with(|blocks| blocks.blank(id.index()));
