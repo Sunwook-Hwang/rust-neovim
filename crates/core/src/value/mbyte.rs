@@ -549,7 +549,7 @@ pub fn text_conversion(
 
 /// The canonical name of the encoding `name`.
 pub fn canonical_encoding(name: &core::ffi::CStr) -> Vec<u8> {
-    enc_canonize_bytes(name.to_bytes()).unwrap_or_else(default_encoding_bytes)
+    encoding::canonize(name.to_bytes())
 }
 
 impl Drop for ActiveConversion {
