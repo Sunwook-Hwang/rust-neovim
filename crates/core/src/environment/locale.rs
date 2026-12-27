@@ -109,7 +109,7 @@ fn time_msg(mesg: &CStr, start: *const c_void) {
     }
 }
 
-fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
+pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
     // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions
     // and returns null or a valid NUL-terminated C string that remains live while `f` runs.
     let name = unsafe {

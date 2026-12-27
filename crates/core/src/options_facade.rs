@@ -109,7 +109,6 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
 pub use reovim_base::text::skip_to_option_part_cstr as reovim_skip_to_option_part;
-pub use reovim_base::text::valid_name_cstr as reovim_valid_name;
 pub use up::reovim_upcall_opt_or_c_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;

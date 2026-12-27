@@ -7,20 +7,17 @@ use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
-    render::reovim_utfc_ptr2schar_direct,
     text_unicode::{
         bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
-        reovim_text_charlen, reovim_text_clusters, reovim_text_copy_char, reovim_text_utf_compare,
+        reovim_text_charlen, reovim_text_clusters,
     },
     unicode::{CellInterval, reovim_utf_printable},
-    utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len, reovim_utf_ptr2len_len},
+    utf8::reovim_utf_ptr2len,
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::typed_refs::{buf, win};
 
-#[cfg(unix)]
-use crate::ffi::libc_ext::nl_langinfo;
-use crate::ffi::libc_ext::{setlocale, towlower, towupper};
+use crate::ffi::libc_ext::{towlower, towupper};
 use crate::message::emsg_cstr;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
@@ -58,18 +55,6 @@ pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
-#[cfg(target_os = "macos")]
-const CODESET: i32 = 0;
-#[cfg(target_os = "linux")]
-const CODESET: i32 = 14;
-
-#[cfg(target_os = "macos")]
-const LC_CTYPE: i32 = 2;
-#[cfg(target_os = "linux")]
-const LC_CTYPE: i32 = 0;
-#[cfg(windows)]
-const LC_CTYPE: i32 = 2;
-
 const ICONV_E2BIG: i32 = 7;
 const ICONV_EINVAL: i32 = 22;
 #[cfg(target_os = "macos")]
@@ -78,61 +63,6 @@ const ICONV_EILSEQ: i32 = 92;
 const ICONV_EILSEQ: i32 = 84;
 #[cfg(windows)]
 const ICONV_EILSEQ: i32 = 42;
-
-const ENC_8BIT: i32 = 1;
-const ENC_DBCS: i32 = 2;
-const ENC_UNICODE: i32 = 4;
-const ENC_ENDIAN_B: i32 = 16;
-const ENC_ENDIAN_L: i32 = 32;
-const ENC_2BYTE: i32 = 64;
-const ENC_4BYTE: i32 = 128;
-const ENC_2WORD: i32 = 256;
-const ENC_LATIN1: i32 = 512;
-const ENC_LATIN9: i32 = 1024;
-const ENC_MACROMAN: i32 = 2048;
-
-const DBCS_DEBUG: i32 = -1;
-const DBCS_JPN: i32 = 932;
-const DBCS_JPNU: i32 = 9932;
-const DBCS_KOR: i32 = 949;
-const DBCS_KORU: i32 = 9949;
-const DBCS_CHS: i32 = 936;
-const DBCS_CHSU: i32 = 9936;
-const DBCS_CHT: i32 = 950;
-const DBCS_CHTU: i32 = 9950;
-
-const IDX_LATIN_1: i32 = 0;
-const IDX_ISO_2: i32 = 1;
-const IDX_ISO_3: i32 = 2;
-const IDX_ISO_4: i32 = 3;
-const IDX_ISO_5: i32 = 4;
-const IDX_ISO_6: i32 = 5;
-const IDX_ISO_7: i32 = 6;
-const IDX_ISO_8: i32 = 7;
-const IDX_ISO_9: i32 = 8;
-const IDX_ISO_10: i32 = 9;
-const IDX_ISO_11: i32 = 10;
-const IDX_ISO_13: i32 = 11;
-const IDX_ISO_14: i32 = 12;
-const IDX_ISO_15: i32 = 13;
-const IDX_UTF8: i32 = 16;
-const IDX_UCS2: i32 = 17;
-const IDX_UCS2LE: i32 = 18;
-const IDX_UTF16: i32 = 19;
-const IDX_UTF16LE: i32 = 20;
-const IDX_UCS4: i32 = 21;
-const IDX_UCS4LE: i32 = 22;
-const IDX_EUC_JP: i32 = 24;
-const IDX_SJIS: i32 = 25;
-const IDX_EUC_KR: i32 = 26;
-const IDX_EUC_CN: i32 = 27;
-const IDX_EUC_TW: i32 = 28;
-const IDX_BIG5: i32 = 29;
-const IDX_CP932: i32 = 45;
-const IDX_CP936: i32 = 46;
-const IDX_CP949: i32 = 47;
-const IDX_CP950: i32 = 48;
-const IDX_MACROMAN: i32 = 57;
 
 pub static utf8len_tab: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
@@ -172,161 +102,8 @@ pub static utf8len_tab_zero: [u8; 256] = [
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 0, 0, // F?
 ];
 
-const fn enc(name: &'static CStr, props: i32, _codepage: i32) -> Encoding {
-    Encoding { name, props }
-}
-
-const fn alias(name: &'static CStr, canonical: i32) -> Alias {
-    Alias { name, canonical }
-}
-
-static ENC_CANON_TABLE: [Encoding; 59] = [
-    enc(c"latin1", ENC_8BIT + ENC_LATIN1, 1252),
-    enc(c"iso-8859-2", ENC_8BIT, 0),
-    enc(c"iso-8859-3", ENC_8BIT, 0),
-    enc(c"iso-8859-4", ENC_8BIT, 0),
-    enc(c"iso-8859-5", ENC_8BIT, 0),
-    enc(c"iso-8859-6", ENC_8BIT, 0),
-    enc(c"iso-8859-7", ENC_8BIT, 0),
-    enc(c"iso-8859-8", ENC_8BIT, 0),
-    enc(c"iso-8859-9", ENC_8BIT, 0),
-    enc(c"iso-8859-10", ENC_8BIT, 0),
-    enc(c"iso-8859-11", ENC_8BIT, 0),
-    enc(c"iso-8859-13", ENC_8BIT, 0),
-    enc(c"iso-8859-14", ENC_8BIT, 0),
-    enc(c"iso-8859-15", ENC_8BIT + ENC_LATIN9, 0),
-    enc(c"koi8-r", ENC_8BIT, 0),
-    enc(c"koi8-u", ENC_8BIT, 0),
-    enc(c"utf-8", ENC_UNICODE, 0),
-    enc(c"ucs-2", ENC_UNICODE + ENC_ENDIAN_B + ENC_2BYTE, 0),
-    enc(c"ucs-2le", ENC_UNICODE + ENC_ENDIAN_L + ENC_2BYTE, 0),
-    enc(c"utf-16", ENC_UNICODE + ENC_ENDIAN_B + ENC_2WORD, 0),
-    enc(c"utf-16le", ENC_UNICODE + ENC_ENDIAN_L + ENC_2WORD, 0),
-    enc(c"ucs-4", ENC_UNICODE + ENC_ENDIAN_B + ENC_4BYTE, 0),
-    enc(c"ucs-4le", ENC_UNICODE + ENC_ENDIAN_L + ENC_4BYTE, 0),
-    enc(c"debug", ENC_DBCS, DBCS_DEBUG),
-    enc(c"euc-jp", ENC_DBCS, DBCS_JPNU),
-    enc(c"sjis", ENC_DBCS, DBCS_JPN),
-    enc(c"euc-kr", ENC_DBCS, DBCS_KORU),
-    enc(c"euc-cn", ENC_DBCS, DBCS_CHSU),
-    enc(c"euc-tw", ENC_DBCS, DBCS_CHTU),
-    enc(c"big5", ENC_DBCS, DBCS_CHT),
-    enc(c"cp437", ENC_8BIT, 437),
-    enc(c"cp737", ENC_8BIT, 737),
-    enc(c"cp775", ENC_8BIT, 775),
-    enc(c"cp850", ENC_8BIT, 850),
-    enc(c"cp852", ENC_8BIT, 852),
-    enc(c"cp855", ENC_8BIT, 855),
-    enc(c"cp857", ENC_8BIT, 857),
-    enc(c"cp860", ENC_8BIT, 860),
-    enc(c"cp861", ENC_8BIT, 861),
-    enc(c"cp862", ENC_8BIT, 862),
-    enc(c"cp863", ENC_8BIT, 863),
-    enc(c"cp865", ENC_8BIT, 865),
-    enc(c"cp866", ENC_8BIT, 866),
-    enc(c"cp869", ENC_8BIT, 869),
-    enc(c"cp874", ENC_8BIT, 874),
-    enc(c"cp932", ENC_DBCS, DBCS_JPN),
-    enc(c"cp936", ENC_DBCS, DBCS_CHS),
-    enc(c"cp949", ENC_DBCS, DBCS_KOR),
-    enc(c"cp950", ENC_DBCS, DBCS_CHT),
-    enc(c"cp1250", ENC_8BIT, 1250),
-    enc(c"cp1251", ENC_8BIT, 1251),
-    enc(c"cp1253", ENC_8BIT, 1253),
-    enc(c"cp1254", ENC_8BIT, 1254),
-    enc(c"cp1255", ENC_8BIT, 1255),
-    enc(c"cp1256", ENC_8BIT, 1256),
-    enc(c"cp1257", ENC_8BIT, 1257),
-    enc(c"cp1258", ENC_8BIT, 1258),
-    enc(c"macroman", ENC_8BIT + ENC_MACROMAN, 0),
-    enc(c"hp-roman8", ENC_8BIT, 0),
-];
-
-static ENC_ALIAS_TABLE: [Alias; 63] = [
-    alias(c"ansi", IDX_LATIN_1),
-    alias(c"iso-8859-1", IDX_LATIN_1),
-    alias(c"latin2", IDX_ISO_2),
-    alias(c"latin3", IDX_ISO_3),
-    alias(c"latin4", IDX_ISO_4),
-    alias(c"cyrillic", IDX_ISO_5),
-    alias(c"arabic", IDX_ISO_6),
-    alias(c"greek", IDX_ISO_7),
-    alias(c"hebrew", IDX_ISO_8),
-    alias(c"latin5", IDX_ISO_9),
-    alias(c"turkish", IDX_ISO_9),
-    alias(c"latin6", IDX_ISO_10),
-    alias(c"nordic", IDX_ISO_10),
-    alias(c"thai", IDX_ISO_11),
-    alias(c"latin7", IDX_ISO_13),
-    alias(c"latin8", IDX_ISO_14),
-    alias(c"latin9", IDX_ISO_15),
-    alias(c"utf8", IDX_UTF8),
-    alias(c"unicode", IDX_UCS2),
-    alias(c"ucs2", IDX_UCS2),
-    alias(c"ucs2be", IDX_UCS2),
-    alias(c"ucs-2be", IDX_UCS2),
-    alias(c"ucs2le", IDX_UCS2LE),
-    alias(c"utf16", IDX_UTF16),
-    alias(c"utf16be", IDX_UTF16),
-    alias(c"utf-16be", IDX_UTF16),
-    alias(c"utf16le", IDX_UTF16LE),
-    alias(c"ucs4", IDX_UCS4),
-    alias(c"ucs4be", IDX_UCS4),
-    alias(c"ucs-4be", IDX_UCS4),
-    alias(c"ucs4le", IDX_UCS4LE),
-    alias(c"utf32", IDX_UCS4),
-    alias(c"utf-32", IDX_UCS4),
-    alias(c"utf32be", IDX_UCS4),
-    alias(c"utf-32be", IDX_UCS4),
-    alias(c"utf32le", IDX_UCS4LE),
-    alias(c"utf-32le", IDX_UCS4LE),
-    alias(c"932", IDX_CP932),
-    alias(c"949", IDX_CP949),
-    alias(c"936", IDX_CP936),
-    alias(c"gbk", IDX_CP936),
-    alias(c"950", IDX_CP950),
-    alias(c"eucjp", IDX_EUC_JP),
-    alias(c"unix-jis", IDX_EUC_JP),
-    alias(c"ujis", IDX_EUC_JP),
-    alias(c"shift-jis", IDX_SJIS),
-    alias(c"pck", IDX_SJIS),
-    alias(c"euckr", IDX_EUC_KR),
-    alias(c"5601", IDX_EUC_KR),
-    alias(c"euccn", IDX_EUC_CN),
-    alias(c"gb2312", IDX_EUC_CN),
-    alias(c"euctw", IDX_EUC_TW),
-    alias(c"japan", IDX_EUC_JP),
-    alias(c"korea", IDX_EUC_KR),
-    alias(c"prc", IDX_EUC_CN),
-    alias(c"zh-cn", IDX_EUC_CN),
-    alias(c"chinese", IDX_EUC_CN),
-    alias(c"zh-tw", IDX_EUC_TW),
-    alias(c"taiwan", IDX_EUC_TW),
-    alias(c"cp950", IDX_BIG5),
-    alias(c"950", IDX_BIG5),
-    alias(c"mac", IDX_MACROMAN),
-    alias(c"mac-roman", IDX_MACROMAN),
-];
-
 static REOVIM_ICONV_STATUS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
-
-#[inline]
-fn ascii_byte_to_schar(b: u8) -> u32 {
-    u32::from_ne_bytes([b, 0, 0, 0])
-}
-
-#[inline]
-fn ascii_utfc_fast_len(bytes: &[u8]) -> Option<i32> {
-    let &b0 = bytes.first()?;
-    if b0 == 0 {
-        return Some(0);
-    }
-    if b0 < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
-        return Some(1);
-    }
-    None
-}
 
 enum WidthError {
     Static(&'static CStr),
@@ -389,39 +166,8 @@ pub extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     towlower(c as u32) as i32
 }
 
-pub(crate) extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
-    crate::utf8proc::boundclass(c)
-}
-
-pub extern "C" fn reovim_mbyte_codeset() -> *const u8 {
-    #[cfg(unix)]
-    {
-        nl_langinfo(CODESET)
-    }
-    #[cfg(not(unix))]
-    {
-        ptr::null()
-    }
-}
-
-pub extern "C" fn reovim_mbyte_locale() -> *const u8 {
-    // SAFETY: Querying `setlocale(LC_CTYPE, NULL)` does not mutate locale state.
-    unsafe { setlocale(LC_CTYPE, ptr::null()) }
-}
-
-pub unsafe extern "C" fn reovim_mbyte_show(text: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated C string on the main thread.
-    unsafe {
-        crate::message::msg_cstr(core::ffi::CStr::from_ptr(text.cast()), 0);
-    }
-}
-
 pub extern "C" fn reovim_mbyte_errno() -> i32 {
     reovim_storage::filesystem_buffered::current_errno()
-}
-
-pub extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
-    u8::try_from(c).is_ok_and(|b| b.is_ascii_alphanumeric())
 }
 
 pub extern "C" fn reovim_mbyte_redraw() {
@@ -445,22 +191,11 @@ pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
 
 pub mod mbyte_hf {
     use super::*;
-    #[inline(always)]
-    pub fn encodings() -> &'static [Encoding] {
-        &ENC_CANON_TABLE
-    }
-    #[inline(always)]
-    pub fn aliases() -> &'static [Alias] {
-        &ENC_ALIAS_TABLE
-    }
     pub use super::{
-        reovim_mbyte_alnum as locale_alnum, reovim_mbyte_codeset as locale_codeset,
-        reovim_mbyte_errno as get_errno, reovim_mbyte_locale as locale_setting,
-        reovim_mbyte_redraw as redraw, reovim_mbyte_show as show,
+        reovim_mbyte_errno as get_errno, reovim_mbyte_redraw as redraw,
         reovim_mbyte_wide_lower as wide_lower, reovim_mbyte_wide_upper as wide_upper,
         reovim_mbyte_width_error as width_error, utf_char2cells as char_cells,
     };
-    pub use crate::environment::access::reovim_os_getenv_noalloc as getenv;
     pub use crate::ffi::libc_ext::{
         iconv, iconv_close, iconv_open, tolower as ascii_lower, toupper as ascii_upper,
     };
@@ -489,8 +224,6 @@ pub mod mbyte_hf {
     }
 }
 
-pub use super::reovim_enc_canon_props as enc_canon_props;
-
 pub extern "C" fn bomb_size() -> i32 {
     let Some(live_buf) = crate::value::window::host::curbuf_live() else {
         return 0;
@@ -503,49 +236,17 @@ pub extern "C" fn bomb_size() -> i32 {
     bom_size_bytes(live_buf.read_cstr_bytes(buf::FILEENCODING), bomb, bin)
 }
 
-pub use crate::text_unicode::reovim_text_remove_bom as remove_bom;
-
 #[unsafe(no_mangle)]
 pub extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 
-pub use crate::utf8::reovim_utf_ptr2char_info as utf_ptr2CharInfo_impl;
 pub use reovim_base::cells::char_cells as utf_char2cells;
-
-pub unsafe extern "C" fn utf_ptr2char(p_in: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid pointer to a UTF-8 byte sequence.
-    unsafe {
-        let v0 = *p_in;
-        if v0 < 0x80 {
-            return v0 as i32;
-        }
-        reovim_utf_ptr2char(p_in)
-    }
-}
 
 pub use crate::text_unicode::reovim_text_char_adv as mb_cptr2char_adv;
 
 pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
     grapheme::utf_iscomposing_first(c)
-}
-
-pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer `p` and writable `firstc`.
-    unsafe {
-        let b0 = *p;
-        if b0 < 0x80 && (b0 == 0 || *p.add(1) < 0x80) {
-            *firstc = b0 as i32;
-            return ascii_byte_to_schar(b0);
-        }
-        reovim_utfc_ptr2schar_direct(
-            p,
-            firstc,
-            utf_iscomposing_first,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
 }
 
 // Exported for plugin `ffi.cdef` callers (plenary.nvim).
@@ -561,53 +262,12 @@ pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
     }
 }
 
-pub unsafe extern "C" fn utf_ptr2len_len(p: *const u8, size: i32) -> i32 {
-    // SAFETY: Caller passes a valid UTF-8 byte pointer readable for `size` bytes.
-    unsafe {
-        if *p < 0x80 {
-            return 1;
-        }
-        reovim_utf_ptr2len_len(p, size)
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptr2len(p: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte pointer.
-    unsafe {
-        let b0 = *p;
-        if b0 == 0 {
-            return 0;
-        }
-        if b0 < 0x80 && *p.add(1) < 0x80 {
-            return 1;
-        }
-        grapheme::reovim_cluster_len(p, 0, false, arabic_shape())
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
-    if size < 1 {
-        return 0;
-    }
-    // SAFETY: Caller passes a valid UTF-8 byte pointer readable for `size` bytes.
-    unsafe {
-        let head = core::slice::from_raw_parts(p, (size as usize).min(2));
-        if let Some(len) = ascii_utfc_fast_len(head) {
-            return len;
-        }
-        grapheme::reovim_cluster_len(p, size, true, arabic_shape())
-    }
-}
+pub use grapheme::{
+    reovim_utfc_ptr2len as utfc_ptr2len, reovim_utfc_ptr2len_len as utfc_ptr2len_len,
+};
 
 pub extern "C" fn utf_char2len(c: i32) -> i32 {
     reovim_text_charlen(c)
-}
-
-pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
-    let needed = crate::unicode::char_encoded_len(c);
-    // SAFETY: Caller passes a writable output buffer large enough for `needed` (1..=6) UTF-8 bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(buf, needed) };
-    crate::unicode::char2bytes_slice(c, out) as i32
 }
 
 pub extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
@@ -636,15 +296,6 @@ pub use super::{
     reovim_mb_toupper as mb_toupper,
 };
 
-pub use crate::text_unicode::{
-    reovim_text_utf_index as mb_utf_index_to_bytes, reovim_text_utflen as mb_utflen,
-};
-
-pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) -> i32 {
-    // SAFETY: Caller passes valid UTF-8 byte pointers readable up to `nn` bytes (or NUL).
-    unsafe { reovim_text_utf_compare(s1, s2, nn, nn) }
-}
-
 pub use super::{reovim_show_utf8 as show_utf8, reovim_utf_head_off as utf_head_off};
 
 pub extern "C" fn utf_eat_space(cc: i32) -> bool {
@@ -663,18 +314,10 @@ pub extern "C" fn utf_allow_break(cc: i32, ncc: i32) -> bool {
     reovim_text_allow_break(cc, ncc)
 }
 
-pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
-    // SAFETY: Caller passes valid source and destination UTF-8 cursor pointers.
-    unsafe {
-        reovim_text_copy_char(fp, tp, arabic_shape());
-    }
-}
-
 pub use super::reovim_mb_off_next as mb_off_next;
 pub use crate::text_unicode::reovim_text_cp_bounds as utf_cp_bounds_len;
 
 pub use super::reovim_utf_find_illegal as utf_find_illegal;
-pub use crate::text_unicode::reovim_text_valid as utf_valid_string;
 
 pub extern "C" fn mb_adjust_cursor() {
     let (Some(win_ref), Some(buf_ref)) = (
@@ -697,11 +340,6 @@ pub use super::{
 pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 C string.
     unsafe { reovim_text_clusters(str_, 0, false, arabic_shape()) }
-}
-
-pub unsafe extern "C" fn mb_charlen_len(str_: *const u8, len: i32) -> i32 {
-    // SAFETY: Caller passes a valid UTF-8 pointer readable for `len` bytes.
-    unsafe { reovim_text_clusters(str_, len, true, arabic_shape()) }
 }
 
 pub use super::{
@@ -820,34 +458,15 @@ pub unsafe extern "C" fn f_getcellwidths(_argvars: *mut Value, rettv: *mut Value
 }
 
 pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {
-    reovim_get_encoding_name(idx)
-}
-
-pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated UTF-8 C strings.
-    unsafe { reovim_mb_strcmp_ic(ic, s1, s2) }
+    usize::try_from(idx)
+        .ok()
+        .and_then(reovim_base::encoding::name_at)
+        .map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ascii_schar_and_fast_utfc_len_helpers() {
-        assert_eq!(ascii_byte_to_schar(0), 0);
-        assert_eq!(
-            ascii_byte_to_schar(b'A'),
-            u32::from_ne_bytes([b'A', 0, 0, 0])
-        );
-
-        assert_eq!(ascii_utfc_fast_len(b""), None);
-        assert_eq!(ascii_utfc_fast_len(b"\0x"), Some(0));
-        assert_eq!(ascii_utfc_fast_len(b"a"), Some(1));
-        assert_eq!(ascii_utfc_fast_len(b"ab"), Some(1));
-        // ASCII followed by non-ASCII (potential combining mark) must take slow path
-        assert_eq!(ascii_utfc_fast_len(&[b'e', 0xcc]), None);
-        assert_eq!(ascii_utfc_fast_len(&[0xc3, 0xa9]), None);
-    }
 
     #[test]
     fn format_width_error_covers_all_kinds() {

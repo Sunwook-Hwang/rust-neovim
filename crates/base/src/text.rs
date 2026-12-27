@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen, tolower};
+use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen};
 use crate::unicode::{CharTable, WidthTable};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
@@ -359,27 +359,6 @@ pub fn append_digit(value: &mut i32, digit: i32) -> bool {
     }
     next.is_some()
 }
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mut u8 {
-    let c = c as u8;
-    // SAFETY: caller supplies `n` readable bytes at `p`.
-    unsafe {
-        if n == 0 {
-            return p.cast_mut();
-        }
-        let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
-        if found.is_null() {
-            p.add(n).cast_mut()
-        } else {
-            found
-        }
-    }
-}
-pub use entry_xmemscan as reovim_text_memscan;
 
 #[inline]
 fn replace_byte(bytes: &mut [u8], from: u8, to: u8) {
@@ -875,23 +854,6 @@ pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
 }
 
 /// # Safety
-/// Strings are terminated or readable through maximum bytes, whichever comes first.
-pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: usize) -> i32 {
-    // SAFETY: both inputs are readable up to `maximum` bytes or an earlier NUL terminator.
-    unsafe {
-        for i in 0..maximum {
-            let difference = tolower(*left.add(i) as i32) - tolower(*right.add(i) as i32);
-            if difference != 0 {
-                return difference;
-            }
-            if *left.add(i) == 0 {
-                break;
-            }
-        }
-        0
-    }
-}
-/// # Safety
 /// Both sort slots contain live string pointers.
 pub unsafe extern "C" fn reovim_sort_compare(
     left: *const core::ffi::c_void,
@@ -1067,17 +1029,6 @@ impl<'a> Iterator for OptionParts<'a> {
         };
         self.rest = &after[skip_to_option_part_offset(after)..];
         Some(part)
-    }
-}
-
-/// # Safety
-/// `val` and `list` must be valid NUL-terminated C strings.
-pub unsafe fn valid_name_cstr(val: *const u8, list: *const u8) -> bool {
-    // SAFETY: Caller guarantees valid NUL-terminated C strings.
-    unsafe {
-        let v = core::ffi::CStr::from_ptr(val.cast()).to_bytes();
-        let l = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
-        is_valid_option_name(v, l)
     }
 }
 

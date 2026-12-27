@@ -62,7 +62,6 @@ pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_glo
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_count;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_script_dict;
 pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_gc_vim_dict;
-pub(crate) use crate::value::mbyte::retired::mb_strnicmp;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;

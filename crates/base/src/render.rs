@@ -1,8 +1,6 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
 use crate::libc_ext::strnlen;
 use crate::utf8::{decode, lead_length};
-type FirstCompose = unsafe extern "C" fn(i32) -> bool;
-type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
 
 pub use crate::utf8::{
     decode_bounded_slice, decode_with_length_slice as decode_bounded_or_byte_slice,
@@ -123,27 +121,6 @@ pub fn ptr2schar_slice(
     }
     let schar = store_first_slice(&bytes[..len], first, &mut store);
     (schar, code)
-}
-
-/// # Safety
-/// `p` is NUL-terminated, `firstc` is writable.
-pub unsafe fn reovim_utfc_ptr2schar_direct(
-    p: *const u8,
-    firstc: *mut i32,
-    first_compose: FirstCompose,
-    arabic: bool,
-    store: Store,
-) -> u32 {
-    // SAFETY: caller supplies the host input, outputs and Unicode predicate.
-    unsafe {
-        ptr2schar(
-            p,
-            firstc,
-            |c| first_compose(c),
-            |a, b, s| crate::grapheme::composes(a, b, s, arabic),
-            |p, n| store(p, n),
-        )
-    }
 }
 
 pub unsafe fn ptr2schar<C: FnMut(i32, i32, &mut i32) -> bool>(

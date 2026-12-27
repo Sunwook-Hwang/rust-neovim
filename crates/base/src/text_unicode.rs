@@ -1,5 +1,5 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
-use crate::grapheme::{cluster_len_slice, decoded_cluster, stateful_break};
+use crate::grapheme::{cluster_len_slice, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{
@@ -32,21 +32,6 @@ pub fn valid_utf8_bytes(bytes: &[u8]) -> bool {
         i += n;
     }
     true
-}
-
-/// # Safety
-/// p is terminated when end is null; otherwise p..end is a readable byte region.
-pub unsafe fn reovim_text_valid(p: *const u8, end: *const u8) -> bool {
-    // SAFETY: caller guarantees `p` is NUL-terminated when `end` is null, else `p..end` is readable.
-    let bytes = unsafe {
-        let len = if end.is_null() {
-            crate::text::length(p)
-        } else {
-            end.offset_from(p).max(0) as usize
-        };
-        core::slice::from_raw_parts(p, len)
-    };
-    valid_utf8_bytes(bytes)
 }
 
 #[inline]
@@ -187,44 +172,6 @@ pub fn utf_index_slice(bytes: &[u8], index: usize, utf16: bool) -> Option<usize>
     None
 }
 
-/// # Safety
-/// p is readable through the native decoding boundaries, including embedded NULs.
-/// The output counters are writable and disjoint.
-pub unsafe fn reovim_text_utflen(
-    p: *const u8,
-    len: usize,
-    codepoints: *mut usize,
-    codeunits: *mut usize,
-) {
-    // SAFETY: Caller guarantees `p` is readable for `len` bytes and `codepoints`/`codeunits` are writable.
-    let bytes = if len == 0 || p.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(p, len) }
-    };
-    let (cp, cu) = utflen_slice(bytes);
-    // SAFETY: Caller guarantees `codepoints` and `codeunits` are valid writable pointers.
-    unsafe {
-        *codepoints = (*codepoints).wrapping_add(cp);
-        *codeunits = (*codeunits).wrapping_add(cu);
-    }
-}
-
-/// # Safety
-/// Same readable region contract as reovim_text_utflen; index is a unit index.
-pub unsafe fn reovim_text_utf_index(p: *const u8, len: usize, index: usize, utf16: bool) -> isize {
-    if index == 0 {
-        return 0;
-    }
-    // SAFETY: Caller guarantees `p` is readable for `len` bytes.
-    let bytes = if len == 0 || p.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(p, len) }
-    };
-    utf_index_slice(bytes, index, utf16).map_or(-1, |offset| offset as isize)
-}
-
 #[repr(C)]
 pub struct CharBounds {
     pub begin_off: i8,
@@ -275,58 +222,6 @@ pub unsafe fn reovim_text_cp_bounds(base: *const u8, p: *const u8, size: i32) ->
         )
     };
     cp_bounds_bytes(bytes, offset, size as usize)
-}
-
-/// # Safety
-/// fp points at a terminated cluster, tp at sufficient writable space. Pointer
-/// outputs are writable/disjoint; underlying source/destination may overlap.
-pub unsafe fn reovim_text_copy_char(fp: *mut *const u8, tp: *mut *mut u8, arabic: bool) {
-    // SAFETY: caller provides a complete cluster and capacity for its copied bytes.
-    unsafe {
-        let len = if **fp == 0 {
-            0
-        } else {
-            decoded_cluster::<false>(
-                *fp,
-                usize::MAX,
-                decode_bounded(*fp, usize::MAX).unwrap(),
-                arabic,
-            )
-        };
-        ptr::copy(*fp, *tp, len);
-        *fp = fp.read().add(len);
-        *tp = tp.read().add(len);
-    }
-}
-#[inline]
-fn remove_bom_bytes(bytes: &mut [u8]) -> usize {
-    let mut src = 0;
-    let mut dst = 0;
-    while src < bytes.len() {
-        if bytes[src..].starts_with(&[0xef, 0xbb, 0xbf]) {
-            src += 3;
-        } else {
-            bytes[dst] = bytes[src];
-            dst += 1;
-            src += 1;
-        }
-    }
-    dst
-}
-
-/// # Safety
-/// p is a writable terminated string.
-pub unsafe fn reovim_text_remove_bom(p: *mut u8) {
-    // SAFETY: compacting copies within the input allocation, including its NUL.
-    unsafe {
-        let len = crate::text::length(p);
-        let buf = core::slice::from_raw_parts_mut(p, len);
-        let Some(pos) = buf.iter().position(|&b| b == 0xef) else {
-            return;
-        };
-        let new_len = remove_bom_bytes(&mut buf[pos..]);
-        *p.add(pos + new_len) = 0;
-    }
 }
 
 #[inline]
@@ -453,21 +348,6 @@ pub fn utf_casecmp(mut a: &[u8], mut b: &[u8]) -> i32 {
     compare_nul_bounded_bytes(a_tail, b_tail)
 }
 
-/// [`utf_casecmp`] of texts that are only known by their address.
-///
-/// # Safety
-/// `a` and `b` are null or readable up to `na` and `nb` bytes, or an earlier NUL.
-pub unsafe fn reovim_text_utf_compare(a: *const u8, b: *const u8, na: usize, nb: usize) -> i32 {
-    let bytes = |p: *const u8, n: usize| {
-        if n == 0 || p.is_null() {
-            return &[][..];
-        }
-        // SAFETY: the comparison stops at the first NUL.
-        unsafe { core::slice::from_raw_parts(p, n) }
-    };
-    utf_casecmp(bytes(a, na), bytes(b, nb))
-}
-
 /// Safe slice unescaping of a single multibyte mapping sequence.
 /// Returns `Some((consumed, buffer, used))` where `buffer[..used]` is the unescaped UTF-8
 /// sequence and `buffer[used] == 0`, or `None` if no valid multibyte sequence begins at `bytes`.
@@ -500,33 +380,6 @@ pub fn mb_unescape_slice(
         i += 1;
     }
     None
-}
-
-/// # Safety
-/// pp addresses a readable terminated mapping encoding; out has six writable
-/// bytes and retains C's static-storage lifetime. The key-byte constants are supplied by C.
-pub unsafe fn reovim_text_mb_unescape(
-    pp: *mut *const u8,
-    out: *mut u8,
-    special: i32,
-    ks: i32,
-    filler: i32,
-) -> *const u8 {
-    // SAFETY: `p` is NUL-terminated; `strnlen(p, 15)` bounds the prefix to at most 15 readable
-    // bytes (sufficient for 4 escaped triples + lookahead). `out` has 6 writable bytes.
-    unsafe {
-        let p = *pp;
-        let len = strnlen(p.cast(), 15);
-        let bytes = core::slice::from_raw_parts(p, len);
-        let Some((consumed, buf, used)) =
-            mb_unescape_slice(bytes, special as u8, ks as u8, filler as u8)
-        else {
-            return ptr::null();
-        };
-        core::slice::from_raw_parts_mut(out, used + 1).copy_from_slice(&buf[..used + 1]);
-        *pp = p.add(consumed);
-        out
-    }
 }
 
 const BREAK_BEFORE: &[i32] = &[
@@ -840,69 +693,6 @@ fn byte_needs_escape(
     mask[usize::from(b) >> 6] & (1u64 << (b & 63)) != 0 || (bsl && b == b'\\' && remove(pos))
 }
 
-#[inline]
-fn ascii_escape_selected(
-    src: &[u8],
-    pos: usize,
-    mask: &[u64; 4],
-    bsl: bool,
-    arabic: bool,
-    remove: &mut impl FnMut(usize) -> bool,
-    breaks: &mut impl FnMut(i32, i32, &mut i32) -> bool,
-) -> bool {
-    src[pos] < 128
-        && byte_needs_escape(src, pos, mask, bsl, remove)
-        && (src.get(pos + 1).copied().unwrap_or(0) < 128
-            || cluster_len_slice::<false>(&src[pos..], arabic, breaks) == 1)
-}
-
-/// Count how many extra escape bytes are needed for an ASCII-only `mask`.
-fn escape_ascii_extra(
-    src: &[u8],
-    mask: &[u64; 4],
-    bsl: bool,
-    arabic: bool,
-    remove: &mut impl FnMut(usize) -> bool,
-    breaks: &mut impl FnMut(i32, i32, &mut i32) -> bool,
-) -> usize {
-    let mut extra = 0usize;
-    for pos in 0..src.len() {
-        extra += usize::from(ascii_escape_selected(
-            src, pos, mask, bsl, arabic, remove, breaks,
-        ));
-    }
-    extra
-}
-
-/// Write escaped bytes for an ASCII-only `mask` into `dst` (length `src.len() + extra + 1`).
-#[allow(clippy::too_many_arguments)]
-fn escape_ascii_into(
-    src: &[u8],
-    dst: &mut [u8],
-    cc: u8,
-    mask: &[u64; 4],
-    bsl: bool,
-    arabic: bool,
-    remove: &mut impl FnMut(usize) -> bool,
-    breaks: &mut impl FnMut(i32, i32, &mut i32) -> bool,
-) {
-    let mut run = 0usize;
-    let mut w = 0usize;
-    for pos in 0..src.len() {
-        if ascii_escape_selected(src, pos, mask, bsl, arabic, remove, breaks) {
-            let chunk = pos - run;
-            dst[w..w + chunk].copy_from_slice(&src[run..pos]);
-            w += chunk;
-            dst[w] = cc;
-            w += 1;
-            run = pos;
-        }
-    }
-    let tail = src.len() - run;
-    dst[w..w + tail].copy_from_slice(&src[run..]);
-    dst[w + tail] = 0;
-}
-
 /// Compute total output size (including trailing NUL) for general escaping.
 fn escape_general_needed(
     src: &[u8],
@@ -970,61 +760,6 @@ pub fn escape_chars(text: &[u8], chars: &[u8], prefix: u8, arabic: bool) -> Vec<
     );
     out.truncate(needed - 1);
     out
-}
-
-/// # Safety
-/// p/esc are terminated; callbacks obey the pinned filename/Unicode/allocator contracts.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_text_escape(
-    p: *const u8,
-    esc: *const u8,
-    cc: std::ffi::c_char,
-    bsl: bool,
-    remove: unsafe extern "C" fn(*const u8) -> bool,
-    arabic: bool,
-    alloc: crate::text::Alloc,
-) -> *mut u8 {
-    let cc = cc as u8;
-    // SAFETY: `p` and `esc` are NUL-terminated; `alloc` returns writable memory of the requested size;
-    // `remove` and `breaks` obey the host contracts.
-    unsafe {
-        let esc_bytes = core::slice::from_raw_parts(esc, crate::text::length(esc));
-        let mask = escape_mask_bytes(esc_bytes);
-        let src_len = crate::text::length(p);
-        let src = core::slice::from_raw_parts(p, src_len);
-        if !bsl && mask == [0; 4] {
-            let out = alloc(src_len + 1);
-            let dst = core::slice::from_raw_parts_mut(out, src_len + 1);
-            dst[..src_len].copy_from_slice(src);
-            dst[src_len] = 0;
-            return out;
-        }
-        let mut rem_cb = |pos: usize| remove(p.add(pos));
-        let mut brk_cb = stateful_break;
-        if mask[2] | mask[3] == 0 {
-            let extra = escape_ascii_extra(src, &mask, bsl, arabic, &mut rem_cb, &mut brk_cb);
-            let out = alloc(src_len + extra + 1);
-            let dst = core::slice::from_raw_parts_mut(out, src_len + extra + 1);
-            if extra == 0 {
-                dst[..src_len].copy_from_slice(src);
-                dst[src_len] = 0;
-                return out;
-            }
-            escape_ascii_into(src, dst, cc, &mask, bsl, arabic, &mut rem_cb, &mut brk_cb);
-            return out;
-        }
-        let needed = escape_general_needed(src, &mask, bsl, arabic, &mut rem_cb, &mut brk_cb);
-        let out = alloc(needed);
-        let dst = core::slice::from_raw_parts_mut(out, needed);
-        escape_general_into(src, dst, cc, &mask, bsl, arabic, &mut rem_cb, &mut brk_cb);
-        out
-    }
-}
-
-#[cfg(windows)]
-pub unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
-    // SAFETY: caller upholds `mb_strnicmp` readable bounds for `left` and `right`.
-    unsafe { reovim_text_utf_compare(left, right, len, len) }
 }
 
 #[cfg(test)]

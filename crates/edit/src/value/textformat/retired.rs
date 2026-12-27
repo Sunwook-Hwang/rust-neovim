@@ -56,7 +56,7 @@ pub(super) use crate::value::indent::retired::{
 };
 pub(super) use crate::value::marks::retired::entry_mark_col_adjust as mark_col_adjust;
 pub(super) use crate::value::mbyte::retired::{
-    utf_allow_break, utf_allow_break_before, utf_iscomposing_first, utf_ptr2char,
+    utf_allow_break, utf_allow_break_before, utf_iscomposing_first,
 };
 pub(super) use crate::value::operators::do_join;
 pub(super) use crate::value::window::retired::win_fdccol_count;

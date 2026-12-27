@@ -321,7 +321,6 @@ pub(super) use crate::storage::buffer_retired::buflist_findnr;
 use crate::upcalls_features::reovim_upcall_feat_qf_grep_internal as grep_internal;
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
 use crate::value::mbyte::retired::get_encoding_name;
-pub(super) use crate::value::mbyte::retired::mb_copy_char;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
 #[inline]
 pub(super) extern "C" fn expand_env_save(src: *mut u8) -> *mut u8 {

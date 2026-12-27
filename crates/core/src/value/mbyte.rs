@@ -3,9 +3,24 @@
 pub mod retired;
 
 use super::*;
+#[cfg(unix)]
+use crate::ffi::libc_ext::nl_langinfo;
 use crate::unicode::CHARTAB;
 use crate::{grapheme, unicode, utf8, utf8proc};
+use reovim_base::{encoding, mbyte::cluster_len};
 use utf8proc::unicode_property_bits;
+
+#[cfg(target_os = "macos")]
+const CODESET: i32 = 0;
+#[cfg(target_os = "linux")]
+const CODESET: i32 = 14;
+
+#[cfg(target_os = "macos")]
+const LC_CTYPE: i32 = 2;
+#[cfg(target_os = "linux")]
+const LC_CTYPE: i32 = 0;
+#[cfg(windows)]
+const LC_CTYPE: i32 = 2;
 
 #[inline]
 pub fn isprintc_direct(c: i32) -> bool {
@@ -14,19 +29,6 @@ pub fn isprintc_direct(c: i32) -> bool {
 #[inline]
 pub fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
-}
-pub struct Encoding {
-    pub(super) name: &'static core::ffi::CStr,
-    pub(super) props: i32,
-}
-pub struct Alias {
-    pub(super) name: &'static core::ffi::CStr,
-    pub(super) canonical: i32,
-}
-#[repr(C)]
-pub struct Interval {
-    first: i32,
-    last: i32,
 }
 pub use reovim_text::regex_types::Position;
 #[repr(C)]
@@ -59,53 +61,6 @@ pub fn class(text: &[u8]) -> i32 {
         buffer.read(reovim_base::typed_refs::buf::CHARTAB)
     });
     unicode::mb_class_slice(text, &table, unicode_property_bits)
-}
-
-fn encoding_prefix_len(name: &[u8]) -> usize {
-    if name.starts_with(b"2byte-") {
-        6
-    } else if name.starts_with(b"8bit-") {
-        5
-    } else {
-        0
-    }
-}
-
-fn fallback_encoding_props(name: &[u8]) -> i32 {
-    if name.starts_with(b"2byte-") {
-        2
-    } else if name.starts_with(b"8bit-") || name.starts_with(b"iso-8859-") {
-        1
-    } else {
-        0
-    }
-}
-
-fn normalize_encoding_name(input: &[u8]) -> (Vec<u8>, usize) {
-    let mut out: Vec<u8> = input
-        .iter()
-        .map(|&c| {
-            if c == b'_' {
-                b'-'
-            } else {
-                c.to_ascii_lowercase()
-            }
-        })
-        .collect();
-    let skip = encoding_prefix_len(&out);
-    if out[skip..].starts_with(b"microsoft-cp") {
-        out.drain(skip..skip + 10);
-    }
-    if out[skip..].starts_with(b"iso8859") {
-        out.insert(skip + 3, b'-');
-    }
-    if out[skip..].starts_with(b"iso-8859") && out.get(skip + 8).copied() != Some(b'-') {
-        out.insert(skip + 8, b'-');
-    }
-    if out[skip..].starts_with(b"latin-") {
-        out.remove(skip + 5);
-    }
-    (out, skip)
 }
 
 fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u8; 50] {
@@ -151,114 +106,46 @@ fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u
     buf
 }
 
-/// Pure Safe Rust helper returning the encoding name slice past any `2byte-`/`8bit-` prefix.
-#[inline]
-fn skip_encoding_bytes(bytes: &[u8]) -> &[u8] {
-    &bytes[encoding_prefix_len(bytes)..]
-}
-
-fn enc_canon_search_bytes(name: &[u8]) -> i32 {
-    retired::mbyte_hf::encodings()
-        .iter()
-        .position(|entry| entry.name.to_bytes() == name)
-        .map_or(-1, |i| i as i32)
-}
-fn enc_alias_search_bytes(name: &[u8]) -> i32 {
-    retired::mbyte_hf::aliases()
-        .iter()
-        .find(|entry| entry.name.to_bytes() == name)
-        .map_or(-1, |entry| entry.canonical)
-}
-/// Pure Safe Rust lookup of canonical encoding property flags by encoding name bytes.
-fn enc_canon_props_bytes(bytes: &[u8]) -> i32 {
-    let i = enc_canon_search_bytes(bytes);
-    if i >= 0 {
-        retired::mbyte_hf::encodings()[i as usize].props
-    } else {
-        fallback_encoding_props(bytes)
-    }
-}
-
-/// # Safety
-/// Caller passes a valid NUL-terminated encoding name.
-pub unsafe extern "C" fn reovim_enc_canon_props(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
-    enc_canon_props_bytes(bytes)
-}
-
-/// Pure Safe Rust encoding canonicalization returning `None` for `"default"` (caller substitutes `fenc_default`).
-fn enc_canonize_bytes(input: &[u8]) -> Option<Vec<u8>> {
-    if input == b"default" {
-        return None;
-    }
-    let (normalized, skip) = normalize_encoding_name(input);
-    let suffix = &normalized[skip..];
-    if enc_canon_search_bytes(suffix) >= 0 {
-        return Some(suffix.to_vec());
-    }
-    let alias_idx = enc_alias_search_bytes(suffix);
-    if alias_idx >= 0 {
-        let canon = retired::mbyte_hf::encodings()[alias_idx as usize]
-            .name
-            .to_bytes();
-        return Some(canon.to_vec());
-    }
-    Some(normalized)
-}
-
-/// Reads the editor's default encoding (`fenc_default`) as owned bytes.
-fn default_encoding_bytes() -> Vec<u8> {
-    reovim_base::editor_globals::FENC_DEFAULT
-        .get()
-        .map(std::ffi::CString::into_bytes)
-        .unwrap_or_default()
-}
-
-/// Allocates a C-owned canonicalized encoding name string from `input` bytes.
-fn enc_canonize_alloc(input: &[u8]) -> *mut u8 {
-    match enc_canonize_bytes(input) {
-        None => crate::value::duplicate_bytes(&default_encoding_bytes()),
-        Some(canon) => crate::value::duplicate_bytes(&canon),
-    }
-}
-
 /// # Safety
 /// Caller passes a valid NUL-terminated encoding name.
 pub unsafe extern "C" fn reovim_enc_canonize(name: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name.
     let input = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
-    enc_canonize_alloc(input)
+    crate::value::duplicate_bytes(&encoding::canonize(input))
 }
 
-/// Canonical encoding named by the locale (`LC_CTYPE`, `LC_ALL`, `LANG`), or
-/// `None` when the locale names none.
+/// The encoding that the C library uses for characters. Empty when it has none.
+#[cfg(unix)]
+fn locale_codeset() -> Vec<u8> {
+    // SAFETY: `nl_langinfo()` returns a terminated string, which the next call may change.
+    unsafe { core::ffi::CStr::from_ptr(nl_langinfo(CODESET).cast()) }
+        .to_bytes()
+        .to_vec()
+}
+#[cfg(not(unix))]
+fn locale_codeset() -> Vec<u8> {
+    Vec::new()
+}
+
+/// `enc_locale()`: the canonical name of the encoding of the locale. `None` when the locale names
+/// none.
 pub fn enc_locale_bytes() -> Option<Vec<u8>> {
-    // SAFETY: Queries locale C strings via `mbyte_hf` and normalizes into a stack buffer.
-    let buf = unsafe {
-        let mut s = retired::mbyte_hf::locale_codeset();
-        if s.is_null() || *s == 0 {
-            s = retired::mbyte_hf::locale_setting();
-            if s.is_null() || *s == 0 {
-                s = retired::mbyte_hf::getenv(c"LC_ALL".as_ptr().cast());
-                if !s.is_null() {
-                    s = retired::mbyte_hf::getenv(c"LC_CTYPE".as_ptr().cast());
-                    if !s.is_null() {
-                        s = retired::mbyte_hf::getenv(c"LANG".as_ptr().cast());
-                    }
-                }
-            }
-        }
-        if s.is_null() {
-            return None;
-        }
-        let locale_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        normalize_locale_encoding(locale_bytes, |b| {
-            retired::mbyte_hf::locale_alnum(i32::from(b))
-        })
-    };
-    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    Some(enc_canonize_bytes(&buf[..len]).unwrap_or_else(default_encoding_bytes))
+    let mut name = locale_codeset();
+    if name.is_empty() {
+        name = crate::environment::locale::with_locale_val(LC_CTYPE, |locale| {
+            locale.map_or_else(Vec::new, |locale| locale.to_bytes().to_vec())
+        });
+    }
+    if name.is_empty() {
+        // As nvim does it: LANG is only read when both of the others are there.
+        let read = crate::environment::access::getenv_bytes;
+        name = read(c"LC_ALL")
+            .and_then(|_| read(c"LC_CTYPE"))
+            .and_then(|_| read(c"LANG"))?;
+    }
+    let name = normalize_locale_encoding(&name, |byte| byte.is_ascii_alphanumeric());
+    let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Some(encoding::canonize(&name[..len]))
 }
 
 fn enc_locale() -> *mut u8 {
@@ -315,14 +202,6 @@ fn mb_toupper(c: i32) -> i32 {
 fn mb_tolower(c: i32) -> i32 {
     mb_case(c, false)
 }
-/// Pure Safe Rust grapheme-cluster break predicate used by `utf_head_off`.
-#[inline]
-fn should_always_break_cluster(prev_bc: i32, bc: i32) -> bool {
-    (prev_bc != 13 && bc == 1)
-        || (2..=4).contains(&prev_bc)
-        || (bc == 19 && matches!(prev_bc, 1 | 19))
-}
-
 /// Pure Safe Rust formatter for `ga` (`show_utf8`) hex byte dump of a UTF-8 cluster.
 fn format_utf8_hex_bytes(
     bytes: &[u8],
@@ -351,81 +230,7 @@ fn format_utf8_hex_bytes(
     out
 }
 
-/// Slice-based grapheme-cluster head offset for byte index `pos` inside `buf`.
-/// `buf` must contain `0..=pos` and at least up to the end of the UTF-8 character starting at or before `pos` (or NUL).
-pub fn utf_head_off_slice(buf: &[u8], pos: usize) -> usize {
-    let Some(&byte_at_pos) = buf.get(pos) else {
-        return 0;
-    };
-    if byte_at_pos < 128 {
-        return 0;
-    }
-    let mut start = pos;
-    while start > 0 && buf[start] & 0xc0 == 0x80 && pos - start < 6 {
-        start -= 1;
-    }
-    let last_len = utf8::lead_length(buf[start]);
-    let mut current = utf8::decode_slice(&buf[start..], last_len);
-    if current < 0 || pos - start >= last_len {
-        return 0;
-    }
-    let end = (start + last_len).min(buf.len());
-    let mut bc = retired::reovim_mbyte_boundclass(current);
-    if bc == 4 || start == 0 {
-        return pos - start;
-    }
-    let mut current_pos = start;
-    let original = start;
-    loop {
-        if buf[start - 1] == 0 {
-            break;
-        }
-        start -= 1;
-        if buf[start] < 128 {
-            break;
-        }
-        while start > 0 && buf[start] & 0xc0 == 0x80 && current_pos - start < 6 {
-            start -= 1;
-        }
-        let len = utf8::lead_length(buf[start]);
-        let previous = utf8::decode_slice(&buf[start..], len);
-        if previous < 0 || len < current_pos - start {
-            start = current_pos;
-            break;
-        }
-        let prev_bc = retired::reovim_mbyte_boundclass(previous);
-        let always_break = should_always_break_cluster(prev_bc, bc);
-        let arabic = grapheme::reovim_arabic_combine(previous, current, arabic_shaping());
-        if always_break && !arabic {
-            start = current_pos;
-            break;
-        }
-        if start == 0 {
-            break;
-        }
-        current_pos = start;
-        bc = prev_bc;
-        current = previous;
-    }
-    if start == original && last_len > pos - start {
-        return pos - start;
-    }
-    let mut q = start;
-    while q < pos {
-        let len =
-            grapheme::cluster_len_slice::<true>(&buf[q..end], arabic_shaping(), |c1, c2, state| {
-                utf8proc::grapheme_break_stateful(c1, c2, Some(state))
-            });
-        if len == 0 {
-            return 0;
-        }
-        if q + len > pos {
-            return pos - q;
-        }
-        q += len;
-    }
-    0
-}
+pub use reovim_base::mbyte::head_off as utf_head_off_slice;
 
 /// # Safety
 /// Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
@@ -486,9 +291,7 @@ fn show_utf8() {
     let formatted = with_buf_line(curbuf, cursor.line, |line| {
         let start = (cursor.col.max(0) as usize).min(line.len());
         let tail = &line[start..];
-        let len = grapheme::cluster_len_slice::<false>(tail, arabic_shaping(), |a, b, state| {
-            utf8proc::grapheme_break_stateful(a, b, Some(state))
-        });
+        let len = cluster_len(tail);
         if len == 0 {
             return None;
         }
@@ -578,8 +381,9 @@ pub unsafe extern "C" fn reovim_my_iconv_open(to: *mut u8, from: *mut u8) -> *mu
         }
         let to_cstr = core::ffi::CStr::from_ptr(to.cast()).to_bytes_with_nul();
         let from_cstr = core::ffi::CStr::from_ptr(from.cast()).to_bytes_with_nul();
-        let to_skip = encoding_prefix_len(&to_cstr[..to_cstr.len() - 1]);
-        let from_skip = encoding_prefix_len(&from_cstr[..from_cstr.len() - 1]);
+        let to_skip = reovim_base::text_unicode::encoding_skip_len(&to_cstr[..to_cstr.len() - 1]);
+        let from_skip =
+            reovim_base::text_unicode::encoding_skip_len(&from_cstr[..from_cstr.len() - 1]);
         let mut fd = retired::mbyte_hf::iconv_open(
             to_cstr[to_skip..].as_ptr().cast_mut(),
             from_cstr[from_skip..].as_ptr().cast_mut(),
@@ -778,8 +582,8 @@ fn convert_setup_ext_live(
     if from_bytes.is_empty() || to_bytes.is_empty() || from_bytes == to_bytes {
         return 1;
     }
-    let a = enc_canon_props_bytes(from_bytes);
-    let b = enc_canon_props_bytes(to_bytes);
+    let a = encoding::props(from_bytes);
+    let b = encoding::props(to_bytes);
     match classify_conversion(a, from_unicode, b, to_unicode) {
         BuiltinConversion::Latin1ToUtf8 => {
             conv.kind = 1;
@@ -1034,7 +838,7 @@ pub unsafe extern "C" fn reovim_string_convert_ext(
 }
 
 fn canonical_encoding_cstr(slice: &[u8]) -> Vec<u8> {
-    let mut out = enc_canonize_bytes(slice).unwrap_or_else(default_encoding_bytes);
+    let mut out = encoding::canonize(encoding::without_kind(slice));
     out.push(0);
     out
 }
@@ -1047,21 +851,17 @@ pub(super) fn f_iconv_live(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) 
         .and_then(|v| v.str_bytes(&mut string_buf))
         .unwrap_or(b"");
     let mut from_buf = [0u8; 65];
-    let from_slice = skip_encoding_bytes(
-        eval_args
-            .get(1)
-            .and_then(|v| v.str_bytes(&mut from_buf))
-            .unwrap_or(b""),
-    );
+    let from_slice = eval_args
+        .get(1)
+        .and_then(|v| v.str_bytes(&mut from_buf))
+        .unwrap_or(b"");
     let from_vec = canonical_encoding_cstr(from_slice);
 
     let mut to_buf = [0u8; 65];
-    let to_slice = skip_encoding_bytes(
-        eval_args
-            .get(2)
-            .and_then(|v| v.str_bytes(&mut to_buf))
-            .unwrap_or(b""),
-    );
+    let to_slice = eval_args
+        .get(2)
+        .and_then(|v| v.str_bytes(&mut to_buf))
+        .unwrap_or(b"");
     let to_vec = canonical_encoding_cstr(to_slice);
 
     let mut conv = ActiveConversion::new();
@@ -1109,7 +909,7 @@ fn utf_find_illegal() {
     let saved = curwin.read(win::CURSOR);
     let mut conv = ActiveConversion::new();
     let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
-    if enc_canon_props_bytes(fenc_bytes) & 1 != 0 {
+    if encoding::props(fenc_bytes) & 1 != 0 {
         conv.setup(
             Some(&reovim_base::option_values::ENCODING.read()),
             true,
@@ -1254,18 +1054,6 @@ pub(super) fn sort_and_verify_cellwidths(
     Ok(())
 }
 
-fn encoding_name(index: i32) -> *mut u8 {
-    if index < 0 {
-        return ptr::null_mut();
-    }
-    retired::mbyte_hf::encodings()
-        .get(index as usize)
-        .map_or(ptr::null_mut(), |e| e.name.as_ptr().cast::<u8>().cast_mut())
-}
-#[allow(non_snake_case)]
-pub extern "C" fn reovim_get_encoding_name(index: i32) -> *mut u8 {
-    encoding_name(index)
-}
 /// # Safety
 /// Caller guarantees `base <= text` within a NUL-terminated UTF-8 buffer.
 pub unsafe extern "C" fn reovim_mb_prevptr(base: *mut u8, text: *mut u8) -> *mut u8 {
@@ -1391,28 +1179,6 @@ pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *
         0
     }
 }
-/// # Safety
-/// Both strings are NUL-terminated.
-pub unsafe extern "C" fn reovim_mb_strcmp_ic(
-    ignore_case: bool,
-    left: *const u8,
-    right: *const u8,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if ignore_case {
-            crate::text_unicode::reovim_text_utf_compare(
-                left,
-                right,
-                i32::MAX as usize,
-                i32::MAX as usize,
-            )
-        } else {
-            crate::ffi::libc_ext::strcmp(left, right)
-        }
-    }
-}
-
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
 
 pub use retired::{convert_setup, string_convert};
@@ -1425,38 +1191,10 @@ pub mod direct {
 mod tests {
     use super::{
         BuiltinConversion, CellWidthError, classify_conversion, convert_single_byte_to_utf8,
-        encoding_prefix_len, fallback_encoding_props, find_illegal_utf8_offset,
-        format_utf8_hex_bytes, latin9_byte_to_unicode, normalize_encoding_name,
-        normalize_locale_encoding, should_always_break_cluster, skip_encoding_bytes,
-        sort_and_verify_cellwidths, unicode_to_latin9_codepoint, validate_cellwidth_row,
+        find_illegal_utf8_offset, format_utf8_hex_bytes, latin9_byte_to_unicode,
+        normalize_locale_encoding, sort_and_verify_cellwidths, unicode_to_latin9_codepoint,
+        validate_cellwidth_row,
     };
-
-    #[test]
-    fn encoding_prefix_and_fallback_props_classify_prefixes() {
-        assert_eq!(encoding_prefix_len(b"2byte-cp932"), 6);
-        assert_eq!(encoding_prefix_len(b"8bit-latin1"), 5);
-        assert_eq!(encoding_prefix_len(b"utf-8"), 0);
-
-        assert_eq!(fallback_encoding_props(b"2byte-cp932"), 2);
-        assert_eq!(fallback_encoding_props(b"8bit-latin1"), 1);
-        assert_eq!(fallback_encoding_props(b"iso-8859-15"), 1);
-        assert_eq!(fallback_encoding_props(b"utf-8"), 0);
-    }
-
-    #[test]
-    fn normalize_encoding_name_handles_prefixes_and_aliases() {
-        let (norm, skip) = normalize_encoding_name(b"UTF_8");
-        assert_eq!((&norm[skip..], skip), (&b"utf-8"[..], 0));
-
-        let (norm, skip) = normalize_encoding_name(b"2byte-Microsoft_CP932");
-        assert_eq!((&norm[..], skip), (&b"2byte-cp932"[..], 6));
-
-        let (norm, skip) = normalize_encoding_name(b"ISO885915");
-        assert_eq!((&norm[skip..], skip), (&b"iso-8859-15"[..], 0));
-
-        let (norm, skip) = normalize_encoding_name(b"8bit-LATIN_1");
-        assert_eq!((&norm[skip..], skip), (&b"latin1"[..], 5));
-    }
 
     #[test]
     fn normalize_locale_encoding_handles_euc_and_codeset_suffix() {
@@ -1548,9 +1286,6 @@ mod tests {
                 to_utf8: false,
             }
         );
-        assert!(should_always_break_cluster(2, 5));
-        assert!(!should_always_break_cluster(13, 1));
-        assert!(should_always_break_cluster(19, 19));
     }
 
     #[test]
@@ -1586,11 +1321,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_encoding_bytes_and_find_illegal_utf8_offset_work() {
-        assert_eq!(skip_encoding_bytes(b"2byte-sjis"), b"sjis");
-        assert_eq!(skip_encoding_bytes(b"8bit-latin1"), b"latin1");
-        assert_eq!(skip_encoding_bytes(b"utf-8"), b"utf-8");
-
+    fn find_illegal_utf8_offset_works() {
         assert_eq!(find_illegal_utf8_offset(b"hello world"), None);
         assert_eq!(find_illegal_utf8_offset("한글 é".as_bytes()), None);
         assert_eq!(find_illegal_utf8_offset(b"abc\xffdef"), Some(3));
@@ -1635,44 +1366,5 @@ mod tests {
             super::convert_utf8_to_single_byte(b"ok\xff", false, false, false, |_| 1),
             None
         );
-    }
-
-    #[test]
-    fn enc_canonize_bytes_resolves_default_aliases_and_prefixes() {
-        assert_eq!(super::enc_canonize_bytes(b"default"), None);
-        assert_eq!(super::enc_canonize_bytes(b"UTF_8"), Some(b"utf-8".to_vec()));
-        assert_eq!(
-            super::enc_canonize_bytes(b"iso88591"),
-            Some(b"latin1".to_vec())
-        );
-        assert_eq!(
-            super::enc_canonize_bytes(b"8bit-latin-1"),
-            Some(b"latin1".to_vec())
-        );
-        assert_eq!(
-            super::enc_canonize_bytes(b"custom_enc"),
-            Some(b"custom-enc".to_vec())
-        );
-    }
-
-    #[test]
-    fn enc_canon_props_bytes_and_utf_head_off_slice_work() {
-        assert_eq!(super::enc_canon_props_bytes(b"utf-8") & 4, 4);
-        assert_eq!(super::enc_canon_props_bytes(b"latin1") & 0x200, 0x200);
-        assert_eq!(super::enc_canon_props_bytes(b"2byte-custom"), 2);
-        assert_eq!(super::enc_canon_props_bytes(b"8bit-custom"), 1);
-
-        // ASCII bytes always have head offset 0.
-        assert_eq!(super::utf_head_off_slice(b"hello", 0), 0);
-        assert_eq!(super::utf_head_off_slice(b"hello", 4), 0);
-        // Out-of-bounds index safely returns 0.
-        assert_eq!(super::utf_head_off_slice(b"hello", 99), 0);
-        // 3-byte UTF-8 '한' (0xED 0x95 0x9C) reports 0, 1, 2 for its 3 bytes.
-        let hangul = "a한b".as_bytes();
-        assert_eq!(super::utf_head_off_slice(hangul, 0), 0);
-        assert_eq!(super::utf_head_off_slice(hangul, 1), 0);
-        assert_eq!(super::utf_head_off_slice(hangul, 2), 1);
-        assert_eq!(super::utf_head_off_slice(hangul, 3), 2);
-        assert_eq!(super::utf_head_off_slice(hangul, 4), 0);
     }
 }

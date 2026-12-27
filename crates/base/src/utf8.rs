@@ -224,17 +224,6 @@ pub unsafe fn reovim_utf_ptr2char(p: *const u8) -> c_int {
     unsafe { decode_with_length(p).1 }
 }
 
-/// Decode using the supplied lead length, preserving C's negative invalid values.
-///
-/// # Safety
-/// `len` must be 0..=6. `p` must be readable through `max(len, 2)` bytes or
-/// through the first invalid continuation (including NUL). As in C, even an
-/// invalid lead with len 0 or 1 requires a readable second byte.
-pub unsafe fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
-    // SAFETY: caller provides a valid length and the readable decoding boundary.
-    unsafe { decode(p, len) }
-}
-
 /// Pure Safe Rust UTF-8 sequence decoder using the supplied lead length (`2..=6`).
 /// Returns `-1` if `len` is out of range, `bytes.len() < len`, or any continuation byte is invalid.
 #[inline]
@@ -317,18 +306,6 @@ pub unsafe fn reovim_utf_ptr2len(p: *const u8) -> c_int {
             byte_length(p, usize::MAX) as c_int
         }
     }
-}
-
-/// Return the sequence length, including a length exceeding a truncated size.
-/// Unlike the unbounded function, NUL returns one and size <= 0 reads the lead.
-///
-/// # Safety
-/// `p` must have at least one readable byte even for size <= 0. For positive
-/// size it must be readable through `size` bytes or an earlier invalid
-/// continuation byte (including NUL).
-pub unsafe fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_int {
-    // SAFETY: caller supplies the lead and any bounded continuation bytes.
-    unsafe { byte_length(p, size.max(1) as usize) as c_int }
 }
 
 /// Skip the bytes that file reading accepts as UTF-8 without further work:

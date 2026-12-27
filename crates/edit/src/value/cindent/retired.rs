@@ -27,7 +27,7 @@ pub(super) use crate::value::indent::retired::{
     entry_get_indent as get_indent, entry_get_indent_lnum as get_indent_lnum,
     entry_get_sw_value as get_sw_value,
 };
-pub(super) use crate::value::mbyte::retired::{mb_prevptr, mb_strnicmp};
+pub(super) use crate::value::mbyte::retired::mb_prevptr;
 pub(super) use native_get_c_indent as get_c_indent;
 
 /// `FM_BACKWARD` (search.h).

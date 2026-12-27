@@ -1,61 +1,8 @@
 //! Neovim byte clusters with borrowed utf8proc rules and option snapshots.
-use crate::utf8::{byte_length, decode_bounded_slice, decode_with_length_slice};
+use crate::utf8::{decode_bounded_slice, decode_with_length_slice};
 use std::ffi::c_int;
 
 // Rust owners can borrow their composing state without a C callback adapter.
-#[inline]
-pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
-    p: *const u8,
-    size: usize,
-    mut len: usize,
-    mut compose: impl FnMut(*const u8, *const u8, &mut i32) -> bool,
-) -> c_int {
-    // SAFETY: caller supplies the same byte length and bounds as `reovim_utfc_ptr2len*`.
-    unsafe {
-        let first = *p;
-        if first == 0 {
-            return 0;
-        }
-        if (len == 1 && first >= 0x80) || len > size {
-            return 1;
-        }
-        let (mut prev, mut state) = (0, 0);
-        while len < size {
-            if *p.add(len) < 0x80 {
-                break;
-            }
-            let next_len = if BOUNDED {
-                let next = byte_length(p.add(len), size - len);
-                if next > size - len {
-                    break;
-                }
-                next
-            } else {
-                0
-            };
-            if !compose(p.add(prev), p.add(len), &mut state) {
-                break;
-            }
-            prev = len;
-            len += if BOUNDED {
-                next_len
-            } else {
-                byte_length(p.add(len), usize::MAX)
-            };
-        }
-        len as c_int
-    }
-}
-
-/// [`reovim_composinglike`] with the current 'arabicshape'.
-///
-/// # Safety
-/// As for [`reovim_composinglike`].
-#[inline(always)]
-unsafe fn continues_cluster(first: *const u8, second: *const u8, state: &mut i32) -> bool {
-    // SAFETY: the caller supplies readable character boundaries.
-    unsafe { reovim_composinglike(first, second, state, crate::live_state::arabic_shaping()) }
-}
 
 /// Return the first cluster's byte length, keeping the host's Unicode rules.
 ///
@@ -72,12 +19,7 @@ pub unsafe fn reovim_utfc_ptr2len(p: *const u8) -> c_int {
         if first < 0x80 && *p.add(1) < 0x80 {
             return 1;
         }
-        cluster_from_length_with::<false>(
-            p,
-            usize::MAX,
-            byte_length(p, usize::MAX),
-            |a, b, state| continues_cluster(a, b, state),
-        )
+        reovim_cluster_len(p, 0, false, crate::live_state::arabic_shaping())
     }
 }
 
@@ -91,19 +33,13 @@ pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int) -> c_int {
     if size <= 0 {
         return 0;
     }
-    let size = size as usize;
     // SAFETY: the caller supplies a bounded/terminated string.
     unsafe {
         let first = *p;
-        if first == 0 {
-            return 0;
+        if first < 0x80 && (first == 0 || size == 1 || *p.add(1) < 0x80) {
+            return i32::from(first != 0);
         }
-        if first < 0x80 && (size == 1 || *p.add(1) < 0x80) {
-            return 1;
-        }
-        cluster_from_length_with::<true>(p, size, byte_length(p, size), |a, b, state| {
-            continues_cluster(a, b, state)
-        })
+        reovim_cluster_len(p, size, true, crate::live_state::arabic_shaping())
     }
 }
 

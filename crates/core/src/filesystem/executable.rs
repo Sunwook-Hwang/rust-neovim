@@ -3,7 +3,7 @@ use super::{fileinfo, reovim_fs_modes};
 use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
 #[cfg(windows)]
-use crate::text_unicode::mb_strnicmp;
+use crate::text_unicode::utf_casecmp;
 use core::ffi::CStr;
 use std::ffi::CString;
 
@@ -214,10 +214,7 @@ fn with_executable<T>(name: &CStr, found: impl Fn(&CStr) -> T) -> Option<T> {
         extension = &extension[consumed..];
         if n != 0 {
             let matches = suffix.is_some_and(|s| {
-                s.len() == n
-                    && previous.len() >= n
-                    // SAFETY: `s` and `previous` each have at least `n` readable bytes.
-                    && unsafe { mb_strnicmp(s.as_ptr(), previous.as_ptr(), n) == 0 }
+                s.len() == n && previous.len() >= n && utf_casecmp(s, &previous[..n]) == 0
             });
             if (matches || unix_shell) && is_executable(name) {
                 return Some(found(name));

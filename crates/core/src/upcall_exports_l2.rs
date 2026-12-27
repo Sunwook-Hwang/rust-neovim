@@ -152,7 +152,8 @@ pub extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
 #[unsafe(export_name = "reovim_upcall_l2_fileio_enc_canon_props")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated encoding name.
-    unsafe { crate::value::mbyte::reovim_enc_canon_props(name) }
+    let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
+    reovim_base::encoding::props(name.to_bytes())
 }
 
 /// Opens an iconv descriptor for `reovim-storage::fileio_read_stream`.
@@ -266,7 +267,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
     b: *const u8,
 ) -> i32 {
     // SAFETY: Caller passes valid NUL-terminated strings.
-    unsafe { crate::value::mbyte::reovim_mb_strcmp_ic(ic, a, b) }
+    let (a, b) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(a.cast()),
+            core::ffi::CStr::from_ptr(b.cast()),
+        )
+    };
+    reovim_base::mbyte::compare(ic, a.to_bytes(), b.to_bytes()) as i32
 }
 
 struct CompiledPath {
