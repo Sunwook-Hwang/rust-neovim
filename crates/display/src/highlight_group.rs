@@ -185,7 +185,15 @@ pub fn group_count() -> i32 {
 }
 /// Link target id (1-based, 0 for none) of the group at zero-based `index`.
 pub fn group_link(index: i32) -> i32 {
-    host::get_group(index).link
+    existing_group(host::get_group(index).link)
+}
+/// `link`, or 0 if it is no group: `nvim_set_hl()` takes any number, also of a group that comes later.
+fn existing_group(link: i32) -> i32 {
+    if (1..=group_count()).contains(&link) {
+        link
+    } else {
+        0
+    }
 }
 /// Highlight group id for `name` (case-insensitive, at most 200 bytes), or 0.
 pub fn lookup_slice(name: &[u8]) -> i32 {
@@ -306,7 +314,7 @@ fn final_id(namespace: &mut i32, id: &mut i32) -> bool {
         if check == 0 {
             *id = current;
             return true;
-        } else if check > 0 {
+        } else if check > 0 && check <= total {
             used = true;
             current = check;
             continue;
@@ -842,7 +850,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         }
         let mut g = host::get_group(index);
         g.cleared = false;
-        let old_link = g.link;
+        let old_link = existing_group(g.link);
         update_script(&mut g.script_context);
         if link > 0 {
             g.link = link;
@@ -1880,12 +1888,12 @@ pub extern "C" fn reovim_highlight_list_one(id: i32) {
             Some(ListArgValue::Number(g.blend.wrapping_add(1))),
             c"blend",
         );
-        if g.link != 0 && !reovim_base::editor_globals::got_int() {
+        let link = existing_group(g.link);
+        if link != 0 && !reovim_base::editor_globals::got_int() {
             list_header(did_header, 0, id, true);
             did_header = true;
             crate::message::msg_puts_hl_bytes(b"links to", host::display_highlight(), false);
             crate::message::reovim_msg_putchar(32);
-            let link = host::get_group(id - 1).link;
             crate::message::msg_outtrans_bytes(
                 core::ffi::CStr::from_ptr(host::get_group(link - 1).name.cast()).to_bytes(),
                 0,
@@ -1965,8 +1973,8 @@ fn group_dict(
                 },
             );
         }
+        let link = existing_group(link);
         if link > 0 {
-            debug_assert!(link <= host::groups_len());
             let (data, size) = host::group_name_ptr_len(link - 1);
             put_dict(
                 dict,
