@@ -713,12 +713,7 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         let mut out = CommandOptions::default();
         let mut ea = Exarg::new();
         let mut info = empty_parse_info();
-        let line = allocation::reovim_arena_memdupz(
-            helpers::arena_ptr(a.as_deref_mut()),
-            input.as_ptr().cast(),
-            input.len(),
-        )
-        .cast::<u8>();
+        let line = helpers::arena_bytes(a.as_deref_mut(), input).data;
         let line = slice::from_raw_parts_mut(line, input.len() + 1);
         let mut command =
             ExCommand::with_line(&mut ea, line, 0).expect("the copy of the line ends in a NUL");
@@ -749,20 +744,13 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
                 );
             }
         } else if !arg_bytes.is_empty() {
-            let buf = allocation::reovim_arena_alloc(
-                helpers::arena_ptr(a.as_deref_mut()),
-                length + 1,
-                false,
-            )
-            .cast::<u8>();
+            let buf = allocation::arena_slots::<u8>(a.as_deref_mut(), length + 1);
+            buf.fill(mem::MaybeUninit::new(0));
             let upper = reovim_base::text::uc_nargs_upper_bound_bytes(arg_bytes);
             let mut items = Vec::with_capacity(upper);
-            if !buf.is_null() {
-                let buf_slice = slice::from_raw_parts_mut(buf, length + 1);
-                split_user_cmd_args_into(arg_bytes, buf_slice, |token| {
-                    items.push(helpers::string(bytes_to_api_string(token)));
-                });
-            }
+            split_user_cmd_args_into(arg_bytes, buf.assume_init_mut(), |token| {
+                items.push(helpers::string(bytes_to_api_string(token)));
+            });
             args = helpers::arena_array_of(a.as_deref_mut(), &items);
         }
         let command = lookup_user_command(ea.cmdidx, ea.useridx);

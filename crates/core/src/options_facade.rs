@@ -46,53 +46,10 @@ pub mod host {
             .get()
             .cast()
     }
-    #[inline(always)]
-    pub unsafe fn cmdline_arena_free(memory: *mut c_void) {
-        // SAFETY: Caller passes an arena allocation returned by `cmdline_arena_finish`.
-        unsafe { crate::allocation::reovim_arena_mem_free(memory.cast()) }
-    }
-    #[inline(always)]
-    pub unsafe fn cmdline_arena_finish(
-        arena: *mut crate::script::api_object::UiArena,
-    ) -> *mut c_void {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-        unsafe { crate::allocation::reovim_arena_finish(arena.cast()).cast() }
-    }
-    #[inline(always)]
-    pub unsafe fn cmdline_arena_alloc(
-        arena: *mut crate::script::api_object::UiArena,
-        size: usize,
-        align: bool,
-    ) -> *mut u8 {
-        // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-        unsafe { crate::allocation::reovim_arena_alloc(arena.cast(), size, align).cast() }
-    }
-    #[inline(always)]
-    pub unsafe fn arena_dict(
-        arena: *mut c_void,
-        size: usize,
-    ) -> crate::script::api_object::ApiDict {
-        // SAFETY: Caller passes a valid `Arena` pointer and requested entry count.
-        unsafe {
-            crate::script::api_build::arena_dict_of(
-                arena.cast::<crate::allocation::Arena>().as_mut(),
-                size,
-                &[],
-            )
-        }
-    }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     #[inline(always)]
     pub fn breakat_flags() -> *const u8 {
         reovim_base::editor_globals::breakat_table()
-    }
-    #[inline(always)]
-    pub unsafe fn cmdline_arena_array(
-        arena: *mut crate::script::api_object::UiArena,
-        size: usize,
-    ) -> ApiArray {
-        // SAFETY: Caller passes a valid `UiArena` pointer and requested element count.
-        unsafe { crate::script::api_build::Slots::objects(arena.as_mut(), size).into_array() }
     }
     pub use crate::script::api_own::clear_error;
 }
@@ -144,7 +101,7 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     flags: i32,
     buffer: *mut c_void,
     window: *mut c_void,
-    arena: *mut c_void,
+    arena: Option<&mut crate::allocation::Arena>,
     error: *mut crate::script::api_object::ApiError,
 ) -> crate::script::api_object::ApiDict {
     // SAFETY: forwards the caller's live arena/error/host pointers to the reovim-options definition.

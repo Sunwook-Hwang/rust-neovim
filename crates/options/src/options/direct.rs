@@ -112,11 +112,8 @@ pub(super) mod host_fns {
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
     pub use crate::script::api_own::{clear_error, clear_error as command_clear_error};
-    host_forward!(call arena_dict(arena: *mut c_void, size: usize) -> ApiDict => crate::script::api_build::arena_dict_of(arena.cast::<crate::allocation::Arena>().as_mut(), size, &[]));
-    host_forward!(free_api_object(obj: ApiObject) => crate::script::api_own::free_value);
     host_forward!(command_try_enter(state: *mut c_void) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter);
     host_forward!(command_try_leave(state: *mut c_void, err: *mut ApiError) => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave);
-    host_forward!(call cmdline_arena_array(arena: *mut crate::script::api_object::UiArena, size: usize) -> ApiArray => crate::script::api_build::Slots::objects(arena.as_mut(), size).into_array());
     host_forward!(call cmdpreview_create_buffer(listed: bool, scratch: bool, err: *mut ApiError) -> i64 => i64::from( crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_nvim_create_buf( listed, scratch, err, ), ));
     host_forward!(cmdpreview_create_namespace(name: ApiString) -> i64 => crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native);
 
@@ -240,9 +237,6 @@ pub(super) mod host_fns {
         crate::autocmd::dispatch::reovim_autocmd_unblock();
     }
     host_forward!(call cmdpreview_rename_buffer(name: *const u8) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()));
-    host_forward!(call cmdline_arena_alloc(arena: *mut crate::script::api_object::UiArena, size: usize, align: bool) -> *mut u8 => crate::allocation::reovim_arena_alloc( arena.cast(), size, align, ) .cast());
-    host_forward!(call cmdline_arena_finish(arena: *mut crate::script::api_object::UiArena) -> *mut c_void => crate::allocation::reovim_arena_finish(arena.cast()) .cast());
-    host_forward!(call cmdline_arena_free(memory: *mut c_void) => crate::allocation::reovim_arena_mem_free( memory.cast(), ));
     host_forward!(call completion_home_display(source: *const u8, destination: *mut u8, length: usize) => { crate::environment::reovim_home_replace(false, source, destination, length, true); });
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────

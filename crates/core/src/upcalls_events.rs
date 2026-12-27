@@ -1,7 +1,7 @@
 //! Link-time upcall declarations into the parallel sibling crate `reovim-events`
 //! (`autocmd`, `event`). Compile-time signature checks live in `upcall_checks_events.rs`.
 
-use crate::allocation::{Arena, Block};
+use crate::allocation::Arena;
 use crate::script::api_object::{
     ApiArray as Array, ApiDict, ApiError as Error, ApiObject, ApiString,
 };
@@ -167,8 +167,8 @@ unsafe extern "C-unwind" {
         out: Reader,
         error: *mut *const u8,
     ) -> u64;
-    pub fn reovim_upcall_ev_ch_info_native(id: u64, arena: *mut Arena) -> ApiDict;
-    pub fn reovim_upcall_ev_ch_all_info_native(arena: *mut Arena) -> Array;
+    pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
+    pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
     pub fn reovim_upcall_ev_ch_connect(
         tcp: bool,
         address: *const u8,
@@ -191,7 +191,7 @@ unsafe extern "C-unwind" {
         id: u64,
         method_name: *const u8,
         args: Array,
-        result_mem: *mut *mut Block,
+        result_mem: &mut Arena,
         err: *mut Error,
     ) -> ApiObject;
     pub fn reovim_upcall_ev_rpc_write_raw(
@@ -358,12 +358,12 @@ mod test_stubs {
         reovim_upcall_ev_ch_send_native(u64, *mut u8, usize, bool, *mut *const u8) -> usize;
         reovim_upcall_ev_ch_job_start_native(*mut *mut u8, *const u8, Reader, Reader, Callback, bool, bool, bool, bool, i32, *const u8, u16, u16, crate::value::DictHandle, *mut i64) -> *mut c_void;
         reovim_upcall_ev_ch_from_stdio_native(bool, Reader, *mut *const u8) -> u64;
-        reovim_upcall_ev_ch_info_native(u64, *mut Arena) -> ApiDict;
-        reovim_upcall_ev_ch_all_info_native(*mut Arena) -> Array;
+        reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
+        reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
         reovim_upcall_ev_ch_connect(bool, *const u8, bool, Reader, i32, *mut *const u8) -> u64;
         reovim_upcall_ev_ch_connect_raw(bool, *const u8, bool, *const Reader, i32, *mut *const u8, *mut c_void) -> u64;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
-        reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, *mut *mut Block, *mut Error) -> ApiObject;
+        reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
         reovim_upcall_ev_rpc_write_raw(u64, *mut crate::event::wstream::Buffer) -> bool;
         reovim_upcall_ev_rpc_set_client_info(u64, ApiDict);
         reovim_upcall_ev_rpc_get_client_info(*mut c_void, *const u8) -> *const u8;

@@ -78,7 +78,7 @@ check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_did_set_cedit, (&mut OptionSet<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_do_set, (*mut u8, i32) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_find_option_end, (*const u8, *mut i32) -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_all_vimoptions, (*mut c_void) -> crate::script::api_object::ApiDict);
+check_upcall_opt!(reovim_upcall_opt_reovim_get_all_vimoptions, (Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat, (*const c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void, *const c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_default, (i32, i32) -> OptionValue);
@@ -86,7 +86,7 @@ check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value, (i32, i32) -> Optio
 check_upcall_opt!(reovim_upcall_opt_reovim_get_option_value_for, (i32, i32, i32, *mut c_void, *mut crate::script::api_object::ApiError) -> OptionValue);
 
 check_upcall_opt!(reovim_upcall_opt_reovim_get_tty_option, (*const u8) -> OptionValue);
-check_upcall_opt!(reovim_upcall_opt_reovim_get_vimoption, (OptionString, i32, *mut c_void, *mut c_void, *mut c_void, *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict);
+check_upcall_opt!(reovim_upcall_opt_reovim_get_vimoption, (OptionString, i32, *mut c_void, *mut c_void, Option<&mut crate::allocation::Arena>, *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_winbuf_options, (i32) -> *mut crate::value::Dict);
 check_upcall_opt!(reovim_upcall_opt_reovim_magic_isset, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_makefoldset, (*mut c_void) -> i32);

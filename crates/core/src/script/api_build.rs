@@ -1,9 +1,9 @@
 //! Building API values in an arena, or on the editor heap when there is none.
 use super::api_object::{
-    ApiArena, ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString, empty_string, string,
+    ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString, empty_string, string,
 };
 use super::api_value::string_bytes;
-use crate::allocation::{self, Arena};
+use crate::allocation::{Arena, arena_slots};
 use core::{ffi::CStr, mem, ptr};
 
 pub const fn nil() -> ApiObject {
@@ -21,9 +21,7 @@ pub fn empty_array() -> ApiArray {
 }
 /// Allocates a NUL-terminated heap copy of `bytes` using the editor's canonical allocator.
 pub fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes.as_ptr()` is valid for reading `bytes.len()` bytes; `reovim_xmemdupz`
-    // allocates a fresh NUL-terminated copy.
-    unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+    text_slots(None, bytes)
 }
 /// Neovim's `arena_array` entry point: a null `arena` is `None`, the editor heap.
 pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> ApiArray {
@@ -33,34 +31,15 @@ pub extern "C" fn arena_array(arena: Option<&mut Arena>, n: usize) -> ApiArray {
         items: arena_zeroed_objects(arena, n),
     }
 }
-/// The C ABI form of an optional arena borrow: null selects the editor heap.
-pub fn arena_ptr(arena: Option<&mut Arena>) -> *mut Arena {
-    arena.map_or(ptr::null_mut(), ptr::from_mut)
-}
-/// Allocates uninitialized storage for `count` `T` values in `arena` (or the editor heap when
-/// `None`).
-fn arena_alloc_uninit<T>(arena: Option<&mut Arena>, count: usize) -> &mut [mem::MaybeUninit<T>] {
-    let byte_len = count
-        .checked_mul(mem::size_of::<T>())
-        .expect("arena allocation byte length overflow");
-    let align = mem::align_of::<T>() > 1;
-    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; `reovim_arena_alloc`
-    // always returns a non-null pointer (aligned when `align` is true) for `count` `T` slots.
-    unsafe {
-        let raw = allocation::reovim_arena_alloc(arena_ptr(arena), byte_len, align)
-            .cast::<mem::MaybeUninit<T>>();
-        core::slice::from_raw_parts_mut(raw, count)
-    }
-}
 /// Allocates `capacity` zero-initialized `Object` slots in `arena` (the editor heap when `None`).
 pub fn arena_zeroed_objects(arena: Option<&mut Arena>, capacity: usize) -> *mut ApiObject {
-    let slots = arena_alloc_uninit::<ApiObject>(arena, capacity);
+    let slots = arena_slots::<ApiObject>(arena, capacity);
     slots.fill(mem::MaybeUninit::zeroed());
     slots.as_mut_ptr().cast::<ApiObject>()
 }
 /// Allocates an `Array` in `arena` (the editor heap when `None`) holding a copy of `items`.
 pub fn arena_array_of(arena: Option<&mut Arena>, items: &[ApiObject]) -> ApiArray {
-    let slots = arena_alloc_uninit::<ApiObject>(arena, items.len());
+    let slots = arena_slots::<ApiObject>(arena, items.len());
     slots.write_copy_of_slice(items);
     ApiArray {
         size: items.len(),
@@ -71,7 +50,7 @@ pub fn arena_array_of(arena: Option<&mut Arena>, items: &[ApiObject]) -> ApiArra
 /// Runs `f` with a fresh arena, then frees everything allocated in it: objects built in the
 /// arena must be consumed (e.g. sent as a UI event) before `f` returns.
 pub fn with_scratch_arena(f: impl FnOnce(&mut Arena)) {
-    f(ApiArena::new().arena_mut());
+    f(&mut Arena::new());
 }
 /// A dictionary pair whose key borrows `key`'s bytes: the key must outlive the `Dict` holding it
 /// (a literal or an editor-owned name), and the `Dict` must not be freed with `api_free_dict`.
@@ -88,7 +67,7 @@ pub const fn pair(key: &CStr, value: ApiObject) -> ApiPair {
 /// holding a copy of `pairs`.
 pub fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[ApiPair]) -> ApiDict {
     assert!(pairs.len() <= capacity);
-    let slots = arena_alloc_uninit::<ApiPair>(arena, capacity);
+    let slots = arena_slots::<ApiPair>(arena, capacity);
     slots[..pairs.len()].write_copy_of_slice(pairs);
     slots[pairs.len()..].fill(mem::MaybeUninit::zeroed());
     ApiDict {
@@ -109,13 +88,17 @@ pub fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> ApiString {
             size: 0,
         };
     }
-    let slots = arena_alloc_uninit::<u8>(arena, bytes.len() + 1);
-    slots[..bytes.len()].write_copy_of_slice(bytes);
-    slots[bytes.len()].write(0);
     ApiString {
-        data: slots.as_mut_ptr().cast::<u8>(),
+        data: text_slots(arena, bytes),
         size: bytes.len(),
     }
+}
+/// The address of a copy of `bytes` and a NUL in `arena` (the editor heap when `None`).
+fn text_slots(arena: Option<&mut Arena>, bytes: &[u8]) -> *mut u8 {
+    let slots = arena_slots::<u8>(arena, bytes.len() + 1);
+    slots[..bytes.len()].write_copy_of_slice(bytes);
+    slots[bytes.len()].write(0);
+    slots.as_mut_ptr().cast()
 }
 pub fn copy_string_in(s: &ApiString, arena: Option<&mut Arena>) -> ApiString {
     if s.data.is_null() {
@@ -311,6 +294,31 @@ impl Slots<ApiPair> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arena_slots_stay_apart_over_blocks_and_oversize() {
+        let mut arena = Arena::new();
+        assert!(arena.is_empty());
+        let mut kept = Vec::new();
+        for n in 0..600usize {
+            let len = if n % 97 == 0 { 3000 + n } else { n % 23 };
+            let text = vec![n as u8; len];
+            kept.push((arena.copy_text(&text).as_ptr().addr(), len));
+            let number = arena.slots::<u64>(1);
+            assert_eq!(number.as_ptr().addr() % 8, 0);
+            assert_eq!(*number[0].write(n as u64), n as u64);
+        }
+        kept.sort_unstable();
+        assert!(kept.windows(2).all(|w| w[0].0 + w[0].1 < w[1].0));
+        assert!(!arena.is_empty());
+        assert_eq!(arena_slots::<u64>(Some(&mut arena), 0).len(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "arena allocation byte length overflow")]
+    fn arena_refuses_a_length_that_wraps() {
+        Arena::new().slots::<u8>(usize::MAX);
+    }
 
     #[test]
     fn split_line_spans_handles_lf_crlf_and_trailing_newline() {

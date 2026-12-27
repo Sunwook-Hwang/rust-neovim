@@ -74,7 +74,7 @@ unsafe extern "C-unwind" {
         index: *mut i32,
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_get_all_vimoptions(
-        arena: *mut c_void,
+        arena: Option<&mut crate::allocation::Arena>,
     ) -> crate::script::api_object::ApiDict;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
@@ -97,7 +97,7 @@ unsafe extern "C-unwind" {
         flags: i32,
         buffer: *mut c_void,
         window: *mut c_void,
-        arena: *mut c_void,
+        arena: Option<&mut crate::allocation::Arena>,
         error: *mut crate::script::api_object::ApiError,
     ) -> crate::script::api_object::ApiDict;
     pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(

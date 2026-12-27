@@ -77,11 +77,7 @@ const NO_ERROR: ApiError = ApiError {
     message: core::ptr::null_mut(),
 };
 
-const NO_ARENA: Arena = Arena {
-    block: core::ptr::null_mut(),
-    position: 0,
-    size: 0,
-};
+const NO_ARENA: Arena = Arena::new();
 
 /// The Lua state that was active before [`set_active`].
 struct PreviousState(*mut State);
@@ -193,17 +189,13 @@ fn nlua_api_error_cold(lua: LuaStack, err: &mut ApiError, err_param: Option<&[u8
 #[inline(always)]
 fn nlua_api_finish(
     lua: LuaStack,
-    arena: &mut Arena,
+    arena: Arena,
     err: &mut ApiError,
     err_param: Option<&core::ffi::CStr>,
     ret_count: i32,
 ) -> i32 {
-    if !arena.block.is_null() {
-        // SAFETY: the blocks belong to the arena of this call, and nothing reads them after it.
-        unsafe {
-            crate::allocation::reovim_arena_mem_free(crate::allocation::reovim_arena_finish(arena));
-        }
-    }
+    // Before an error is raised, so that no frame with something to drop is unwound.
+    drop(arena);
     if err.kind != -1 {
         return nlua_api_error_cold(lua, err, err_param.map(core::ffi::CStr::to_bytes));
     }
@@ -340,7 +332,7 @@ extern "C-unwind" fn nlua_api_nvim_create_augroup(lua: LuaStack) -> i32 {
             lua.push_number(ret as f64);
             drop(_active);
         }
-        nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
+        nlua_api_finish(lua, arena, &mut err, err_param, 1)
     }
 }
 
@@ -612,7 +604,7 @@ extern "C-unwind" fn nlua_api_nvim_echo(lua: LuaStack) -> i32 {
             push_object(lua, &mut ret, 3);
             drop(_active);
         }
-        nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
+        nlua_api_finish(lua, arena, &mut err, err_param, 1)
     }
 }
 
@@ -978,7 +970,7 @@ extern "C-unwind" fn nlua_api_nvim_get_commands(lua: LuaStack) -> i32 {
         push_dict(lua, ret, 3);
         drop(_active);
     }
-    nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
+    nlua_api_finish(lua, arena, &mut err, err_param, 1)
 }
 
 extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lua: LuaStack) -> i32 {
@@ -1039,7 +1031,7 @@ extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lua: LuaStack) -> i32 {
             push_dict(lua, ret, 3);
             drop(_active);
         }
-        nlua_api_finish(lua, &mut arena, &mut err, err_param, 1)
+        nlua_api_finish(lua, arena, &mut err, err_param, 1)
     }
 }
 

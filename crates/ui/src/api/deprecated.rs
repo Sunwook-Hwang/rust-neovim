@@ -325,7 +325,7 @@ fn option_info(name: String, a: Option<&mut Arena>, e: &mut Error) -> Dict {
             1,
             curbuf,
             curwin,
-            helpers::arena_ptr(a).cast(),
+            a,
             e,
         )
     }

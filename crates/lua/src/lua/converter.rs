@@ -1,7 +1,7 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
 use super::stack::{LuaStack, Stack};
-use crate::allocation::{self, Arena};
+use crate::allocation::Arena;
 use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
 use crate::script::{

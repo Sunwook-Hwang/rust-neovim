@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use super::api_build::{Slots, arena_bytes};
 use super::api_value::{ApiValue, array_items, dict_pairs, string_bytes};
 use super::{Object, ScriptEngine, ScriptFn};
-use crate::allocation::{self, Arena};
+use crate::allocation::Arena;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -111,21 +111,13 @@ const TABPAGE: i32 = 10;
 /// `(engine << 32) | id`. It never leaves the process (RPC rejects it like a LuaRef).
 pub const SCRIPT_REF: i32 = 11;
 
-/// Owns an arena for API objects built from [`Object`]s; frees it on drop.
+/// An arena for API objects built from [`Object`]s.
 pub struct ApiArena(Arena);
 
 impl ApiArena {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self(Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        })
-    }
-
-    pub fn as_mut_ptr(&mut self) -> *mut Arena {
-        &mut self.0
+        Self(Arena::new())
     }
 
     pub fn arena_mut(&mut self) -> &mut Arena {
@@ -201,16 +193,6 @@ impl ApiArena {
             array.push(self.object_with_strings(item, encode));
         }
         array.into_array()
-    }
-}
-
-impl Drop for ApiArena {
-    fn drop(&mut self) {
-        // SAFETY: every object built in this arena is dead once the owner drops it.
-        unsafe {
-            let memory = allocation::reovim_arena_finish(&mut self.0);
-            allocation::reovim_arena_mem_free(memory);
-        }
     }
 }
 

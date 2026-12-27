@@ -163,7 +163,7 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
         kind: -1,
         message: ptr::null_mut(),
     };
-    let mut memory = ptr::null_mut();
+    let mut memory = Arena::new();
     let mut saved_script = empty_script_context();
     let mut saved_filename = None;
     let mut saved_pattern = None;
@@ -228,7 +228,7 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
         } else {
             funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);
         }
-        allocation::reovim_arena_mem_free(memory);
+        drop(memory);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
     }
 }
@@ -293,11 +293,8 @@ pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
                 message: ptr::null_mut(),
             };
             let mut arena = ApiArena::new();
-            let object = rpc_builtins_funcs_retired::server_peers(
-                arguments,
-                &mut *arena.as_mut_ptr(),
-                &mut error,
-            );
+            let object =
+                rpc_builtins_funcs_retired::server_peers(arguments, arena.arena_mut(), &mut error);
             if error.kind != -1 {
                 let msg = if error.message.is_null() {
                     c""

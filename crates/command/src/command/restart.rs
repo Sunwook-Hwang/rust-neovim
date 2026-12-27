@@ -244,7 +244,7 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
         if channel.is_null() {
             restart_error(1, FormatArg::from_ptr(ptr::null()));
         } else {
-            let mut arena = ptr::null_mut();
+            let mut arena = crate::allocation::Arena::new();
             'handoff: {
                 let mut detach = [boolean(true)];
                 super::ex_docmd_retired::rpc_send_call(
@@ -257,8 +257,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 if err.kind != -1 {
                     break 'handoff;
                 }
-                super::ex_docmd_retired::arena_mem_free(arena);
-                arena = ptr::null_mut();
                 if !after.is_empty() {
                     let mut options = [
                         ApiPair {
@@ -297,8 +295,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     if err.kind != -1 {
                         break 'handoff;
                     }
-                    super::ex_docmd_retired::arena_mem_free(arena);
-                    arena = ptr::null_mut();
                 }
                 let mut args = [object_from_str(string_cstr(c"servername"))];
                 let result = super::ex_docmd_retired::rpc_send_call(
@@ -318,8 +314,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 let address =
                     reovim_xmemdupz(result.data.string.data.cast(), result.data.string.size)
                         .cast::<u8>();
-                super::ex_docmd_retired::arena_mem_free(arena);
-                arena = ptr::null_mut();
                 if cfg!(windows) && !listen.is_null() {
                     let mut params = [
                         object_from_str(string_cstr(CStr::from_ptr(listen.cast()))),
@@ -351,8 +345,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     if err.kind != -1 {
                         break 'handoff;
                     }
-                    super::ex_docmd_retired::arena_mem_free(arena);
-                    arena = ptr::null_mut();
                 }
                 super::ex_docmd_retired::ui_call_restart(string_cstr(CStr::from_ptr(
                     address.cast(),
@@ -389,8 +381,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 restart_error(5, FormatArg::from_ptr(err.message));
                 api_clear_error(&mut err);
             }
-            super::ex_docmd_retired::arena_mem_free(arena);
-            arena = ptr::null_mut();
             if !cfg!(windows) {
                 let mut args = [object_from_str(string_cstr(c"chanclose(v:stderr)"))];
                 super::ex_docmd_retired::rpc_send_call(
@@ -401,7 +391,6 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                     &mut err,
                 );
                 api_clear_error(&mut err);
-                super::ex_docmd_retired::arena_mem_free(arena);
             }
             let process = channel.cast::<u8>().add(CHANNEL_PROCESS_OFFSET).cast();
             super::ex_docmd_retired::proc_stop(process);

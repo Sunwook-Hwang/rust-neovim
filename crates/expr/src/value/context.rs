@@ -44,7 +44,7 @@ use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_jumps as shada_encode_ju
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_regs as shada_encode_regs;
 
 use crate::script::{
-    api_build::lines_of,
+    api_build::{Slots, lines_of, pair},
     api_own::{clear_error, copy_items, copy_value, free_value},
     api_value::string_bytes,
 };
@@ -341,54 +341,20 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_to_dict`.
-pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
-    // SAFETY: Caller guarantees `ctx` is valid and `arena` is valid or null on the editor main thread.
-    unsafe {
-        let items =
-            allocation::reovim_arena_alloc(arena, 5 * core::mem::size_of::<ApiPair>(), true)
-                .cast::<ApiPair>();
-        let pairs = core::slice::from_raw_parts_mut(items, 5);
-        let ctx_ref = &*ctx;
-        let fields = [
-            (c"regs", ctx_ref.regs),
-            (c"jumps", ctx_ref.jumps),
-            (c"bufs", ctx_ref.bufs),
-            (c"gvars", ctx_ref.gvars),
-        ];
-        for (index, (key, text)) in fields.iter().enumerate() {
-            pairs[index] = ApiPair {
-                key: ApiString {
-                    data: key.as_ptr().cast_mut().cast(),
-                    size: key.count_bytes(),
-                },
-                value: ApiObject {
-                    kind: 5,
-                    data: ApiData {
-                        array: lines_of(string_bytes(text), false, arena.as_mut()),
-                    },
-                },
-            };
-        }
-        pairs[4] = ApiPair {
-            key: ApiString {
-                data: c"funcs".as_ptr().cast_mut().cast(),
-                size: 5,
-            },
-            value: ApiObject {
-                kind: 5,
-                data: ApiData {
-                    array: copy_items(&ctx_ref.funcs, arena.as_mut()),
-                },
-            },
-        };
-        ApiDict {
-            size: 5,
-            capacity: 5,
-            items,
-        }
+/// What the user sees of `ctx`: its texts as lists of lines, and the commands of its functions.
+pub fn ctx_to_dict(ctx: &Context, mut arena: Option<&mut Arena>) -> ApiDict {
+    let mut dict = Slots::pairs(arena.as_deref_mut(), 5);
+    for (key, text) in [
+        (c"regs", &ctx.regs),
+        (c"jumps", &ctx.jumps),
+        (c"bufs", &ctx.bufs),
+        (c"gvars", &ctx.gvars),
+    ] {
+        let lines = lines_of(string_bytes(text), false, arena.as_deref_mut());
+        dict.push(pair(key, lines.into()));
     }
+    dict.push(pair(c"funcs", copy_items(&ctx.funcs, arena).into()));
+    dict.into_dict()
 }
 
 /// # Safety

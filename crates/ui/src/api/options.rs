@@ -285,7 +285,7 @@ fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
 }
 fn all(a: Option<&mut Arena>) -> Dict {
     // SAFETY: Caller supplies a live arena pointer on the main thread.
-    unsafe { options::reovim_get_all_vimoptions(helpers::arena_ptr(a).cast()) }
+    unsafe { options::reovim_get_all_vimoptions(a) }
 }
 fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let Some(v) = validate(o, &name, e) else {
@@ -311,7 +311,7 @@ fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict
             v.flags,
             b,
             win,
-            helpers::arena_ptr(a).cast(),
+            a,
             e,
         )
     }

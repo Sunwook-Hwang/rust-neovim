@@ -3641,77 +3641,54 @@ fn command_api_string(value: *mut u8) -> crate::decoration::ApiString {
         }
     }
 }
+/// A chunk of the command line for the UI: attribute, text, highlight group.
 fn command_content_item(
-    arena: *mut crate::script::api_object::UiArena,
+    arena: &mut crate::script::api_object::UiArena,
     attribute: i32,
     text: crate::decoration::ApiString,
     highlight: i32,
 ) -> crate::decoration::ApiObject {
     use crate::decoration::{ApiData, ApiObject};
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        let mut item = crate::options::host::cmdline_arena_array(arena, 3);
-        item.items.write(ApiObject {
-            kind: 2,
-            data: ApiData {
-                integer: attribute as i64,
-            },
-        });
-        item.items.add(1).write(ApiObject {
-            kind: 4,
-            data: ApiData { string: text },
-        });
-        item.items.add(2).write(ApiObject {
-            kind: 2,
-            data: ApiData {
-                integer: highlight as i64,
-            },
-        });
-        item.size = 3;
-        ApiObject {
-            kind: 5,
-            data: ApiData { array: item },
-        }
-    }
+    let number = |n: i32| ApiObject {
+        kind: 2,
+        data: ApiData { integer: n.into() },
+    };
+    let item = [number(attribute), text.into(), number(highlight)];
+    crate::script::api_build::arena_array_of(Some(arena), &item).into()
 }
 safe_export!(reovim_ui_ext_cmdline_show, (line:&CommandLine) -> (), {
     use crate::decoration::ApiString;
-    let mut arena=crate::script::api_object::UiArena{block:ptr::null_mut(),position:0,size:0};
+    use crate::script::api_build::{Slots, arena_bytes};
+    let mut arena=crate::script::api_object::UiArena::new();
     let chunks=line.colored.borrow().chunks.clone();
     let mut content;
     if reovim_base::editor_globals::cmdline_star()!=0 {
-        content=crate::options::host::cmdline_arena_array(&mut arena,1);
+        content=Slots::objects(Some(&mut arena),1);
         let mut text=command_line::current().text_ptr();
         let mut length=0;
         while *text!=0 { length+=1; text=text.add(crate::options::host::cluster_length(text) as usize); }
-        let masked=crate::options::host::cmdline_arena_alloc(&mut arena,length,false);
-        ptr::write_bytes(masked,b'*',length);
-        content.items.write(command_content_item(&mut arena,0,ApiString{data:masked,size:length},0));
-        content.size=1;
+        let masked=arena_bytes(Some(&mut arena),&vec![b'*'; length]);
+        content.push(command_content_item(&mut arena,0,masked,0));
     } else if !chunks.is_empty() {
-        content=crate::options::host::cmdline_arena_array(&mut arena,chunks.len());
-        for (index, chunk) in chunks.iter().enumerate() {
+        content=Slots::objects(Some(&mut arena),chunks.len());
+        for chunk in &chunks {
             let attribute=if chunk.highlight==0 { 0 } else {
                 let mut optional=false;
                 crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_ns_id2attr(-1,chunk.highlight,&mut optional)
             };
             assert!(chunk.end>=chunk.start);
             let text=ApiString{data:line.text_ptr().add(chunk.start as usize).cast_mut(),size:(chunk.end-chunk.start) as usize};
-            content.items.add(index).write(command_content_item(&mut arena,attribute,text,chunk.highlight));
-            content.size+=1;
+            content.push(command_content_item(&mut arena,attribute,text,chunk.highlight));
         }
     } else {
-        content=crate::options::host::cmdline_arena_array(&mut arena,1);
-        content.items.write(command_content_item(&mut arena,0,command_api_string(line.text_ptr().cast_mut()),0));
-        content.size=1;
+        content=Slots::objects(Some(&mut arena),1);
+        content.push(command_content_item(&mut arena,0,command_api_string(line.text_ptr().cast_mut()),0));
     }
     let mut first=[line.first.get() as u8,0];
-    crate::options::retired::ui_call_cmdline_show(content,line.position.get() as i64,
+    crate::options::retired::ui_call_cmdline_show(content.into_array(),line.position.get() as i64,
         command_api_string(first.as_mut_ptr()),command_api_string(line.prompt_ptr().cast_mut()),
         line.indent.get() as i64,line.level.get() as i64,line.highlight.get() as i64);
     if let Some((character,shift))=special_char(line) { crate::completion::ex_getln_retired::c_reovim_cmdline_special_ui(character as i32,shift,line.level.get()); }
-    let memory=crate::options::host::cmdline_arena_finish(&mut arena);
-    crate::options::host::cmdline_arena_free(memory);
 });
 
 safe_export!(reovim_cmdline_paste, (register:i32,literally:bool,remove_carriage_return:bool) -> bool, {

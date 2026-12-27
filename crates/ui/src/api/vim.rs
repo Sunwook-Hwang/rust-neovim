@@ -333,11 +333,11 @@ fn get_context(opts: &ContextOptions, arena: Option<&mut Arena>, err: &mut Error
     let Some(flags) = context_flags(&types, err) else {
         return helpers::empty_dict();
     };
-    // SAFETY: a zeroed `Context` is an empty one, and `arena` is null or a live `Arena`.
+    // SAFETY: a zeroed `Context` is an empty one.
     unsafe {
         let mut ctx: Context = mem::zeroed();
         context::ctx_save(&mut ctx, flags);
-        let out = context::ctx_to_dict(&mut ctx, helpers::arena_ptr(arena));
+        let out = context::ctx_to_dict(&ctx, arena);
         context::ctx_free(&mut ctx);
         out
     }
@@ -431,12 +431,10 @@ fn channel_info(id: u64, mut chan: i64, arena: Option<&mut Arena>) -> Dict {
         assert!(id <= i64::MAX as u64);
         chan = id as i64;
     }
-    // SAFETY: Channel info query runs on the main thread and `arena` is null or valid.
-    unsafe { channel::reovim_channel_channel_info(chan as u64, helpers::arena_ptr(arena)) }
+    channel::reovim_channel_channel_info(chan as u64, arena)
 }
 fn list_channels(arena: Option<&mut Arena>) -> Array {
-    // SAFETY: the channel table is read on the main thread into the borrowed arena.
-    unsafe { channel::reovim_channel_channel_all_info(helpers::arena_ptr(arena)) }
+    channel::reovim_channel_channel_all_info(arena)
 }
 fn channel_send(chan: i64, data: String, err: &mut Error) {
     if data.size == 0 {
@@ -1138,10 +1136,8 @@ fn invalidate_glyphs() {
     reovim_base::editor_globals::set_must_redraw(CLEAR_REDRAW);
 }
 fn unpack(text: String, arena: Option<&mut Arena>, err: &mut Error) -> Object {
-    // SAFETY: `text.data` is valid for `text.size` bytes and `arena` is null or valid.
-    unsafe {
-        crate::event::unpacker::reovim_unpack(text.data, text.size, helpers::arena_ptr(arena), err)
-    }
+    let arena = arena.expect("an API call lends its arena");
+    crate::event::unpacker::unpack(helpers::string_bytes(&text), arena, err)
 }
 fn validate_mark_name(bytes: &[u8]) -> Result<(), &'static CStr> {
     if bytes.len() != 1 {
@@ -2173,13 +2169,10 @@ fn eval_statusline(
                 } else if r.user_highlight < 0 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
                 } else {
-                    let mut name = format!("User{}", r.user_highlight).into_bytes();
-                    name.push(0);
-                    allocation::reovim_arena_strdup(
-                        helpers::arena_ptr(arena.as_deref_mut()),
-                        name.as_ptr(),
-                    )
-                    .cast_const()
+                    let name = format!("User{}", r.user_highlight);
+                    helpers::arena_bytes(arena.as_deref_mut(), name.as_bytes())
+                        .data
+                        .cast_const()
                 };
                 let combine = if r.item == b's' as i32 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(scl_id)

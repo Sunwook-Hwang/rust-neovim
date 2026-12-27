@@ -43,18 +43,14 @@ pub fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
         context_builtins_funcs_retired::context_invalid_index();
         return;
     }
-    let mut arena = Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
+    let mut arena = Arena::new();
     let mut error = ApiError {
         kind: NO_ERROR,
         message: ptr::null_mut(),
     };
     // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `arena`, `ret`, and `error` are live on the main thread.
     unsafe {
-        let dict = funcs_retired::native::ctx_to_dict(ctx, &mut arena);
+        let dict = funcs_retired::native::ctx_to_dict(&*ctx, Some(&mut arena));
         funcs_retired::native::reovim_api_object_to_vim_native(
             ApiObject {
                 kind: DICTIONARY_KIND,
@@ -63,8 +59,7 @@ pub fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
             ret,
             &mut error,
         );
-        let memory = allocation::reovim_arena_finish(&mut arena);
-        allocation::reovim_arena_mem_free(memory);
+        drop(arena);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
     }
 }
@@ -126,11 +121,7 @@ pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
         context_builtins_funcs_retired::context_invalid_index();
         return;
     }
-    let mut arena = Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
+    let mut arena = Arena::new();
     let empty_str = ApiString {
         data: ptr::null_mut(),
         size: 0,
@@ -172,8 +163,7 @@ pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
             funcs_retired::native::ctx_free(ctx);
             ptr::copy_nonoverlapping(&temporary, ctx, 1);
         }
-        let memory = allocation::reovim_arena_finish(&mut arena);
-        allocation::reovim_arena_mem_free(memory);
+        drop(arena);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
         reovim_base::editor_globals::set_did_emsg(saved);
     }

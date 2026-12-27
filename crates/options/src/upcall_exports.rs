@@ -136,7 +136,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_default_fileformat() -> i32 {
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_did_set_cedit, (_arguments: &mut OptionSet<'_>) -> *const u8, crate::options::reovim_did_set_cedit);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_do_set, (argument: *mut u8, flags: i32) -> i32, crate::options::reovim_do_set);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_find_option_end, (argument: *const u8, index: *mut i32) -> *const u8, crate::options::reovim_find_option_end);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_all_vimoptions, (arena: *mut c_void) -> crate::script::api_object::ApiDict, crate::options::reovim_get_all_vimoptions);
+upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_all_vimoptions, (arena: Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, crate::options::reovim_get_all_vimoptions);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat, (buffer: *const c_void) -> i32, crate::options::reovim_get_fileformat);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat_force, (buffer: *const c_void, command: *const c_void) -> i32, crate::options::reovim_get_fileformat_force);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_option_default")]
@@ -156,7 +156,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_option_value(
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_option_value_for, (index: i32, flags: i32, scope: i32, from: *mut c_void, error: *mut crate::script::api_object::ApiError) -> OptionValue, crate::options::reovim_get_option_value_for);
 
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_tty_option, (name: *const u8) -> OptionValue, crate::options::reovim_get_tty_option);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_vimoption, (name: OptionString, flags: i32, buffer: *mut c_void, window: *mut c_void, arena: *mut c_void, error: *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, crate::options::reovim_get_vimoption);
+upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_vimoption, (name: OptionString, flags: i32, buffer: *mut c_void, window: *mut c_void, arena: Option<&mut crate::allocation::Arena>, error: *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, crate::options::reovim_get_vimoption);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
     buffer_options: i32,

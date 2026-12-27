@@ -709,11 +709,7 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
     unsafe {
         let mut index = 1usize;
         while index < attr_table_len() {
-            let mut arena = Arena {
-                block: ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
+            let mut arena = Arena::new();
             let inspect =
                 if crate::upcalls_l6_ui::reovim_upcall_l6u_remote_ui_has_hlstate(ui.cast()) {
                     hl_inspect_safe(index as i32, Some(&mut arena))
@@ -732,8 +728,6 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
                 attrs,
                 inspect,
             );
-            let memory = allocation::reovim_arena_finish(&mut arena);
-            allocation::reovim_arena_mem_free(memory);
             index += 1;
         }
         let attrs = core::slice::from_raw_parts(self::attributes(), retired::HLF_COUNT as usize);

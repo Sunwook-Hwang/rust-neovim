@@ -19,10 +19,7 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,
 };
 use crate::{
-    allocation::{
-        Arena, Block, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
-        reovim_xfree, reovim_xmalloc,
-    },
+    allocation::{Arena, reovim_xfree, reovim_xmalloc},
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String, empty_dict, integer, string as obj_string,
@@ -51,7 +48,8 @@ pub struct Frame {
     pub returned: Cell<bool>,
     pub errored: Cell<bool>,
     pub result: Cell<Object>,
-    pub memory: Cell<*mut Block>,
+    /// Holds `result`.
+    pub memory: Cell<Arena>,
 }
 impl Frame {
     #[inline]
@@ -61,11 +59,11 @@ impl Frame {
             returned: Cell::new(false),
             errored: Cell::new(false),
             result: Cell::new(EMPTY),
-            memory: Cell::new(ptr::null_mut()),
+            memory: Cell::new(Arena::new()),
         }
     }
     #[inline]
-    fn complete(&self, errored: bool, result: Object, memory: *mut Block) {
+    fn complete(&self, errored: bool, result: Object, memory: Arena) {
         self.returned.set(true);
         self.errored.set(errored);
         self.result.set(result);
@@ -333,13 +331,6 @@ fn string(p: Option<&CStr>) -> String {
         },
     }
 }
-fn arena() -> Arena {
-    Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    }
-}
 fn error() -> Error {
     Error {
         kind: -1,
@@ -443,7 +434,7 @@ pub(crate) fn send_call(
     channel_id: u64,
     name: *const u8,
     args: Array,
-    memory: *mut *mut Block,
+    memory: &mut Arena,
     err: *mut Error,
 ) -> Object {
     let ch = find(channel_id);
@@ -507,10 +498,10 @@ pub(crate) fn send_call(
             };
             let (kind, message) = resolve_rpc_error(payload);
             reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(err.cast(), kind, message);
-            reovim_arena_mem_free(frame.memory.replace(ptr::null_mut()));
+            drop(frame.memory.take());
         }
         channel::decref(ch);
-        *memory = frame.memory.get();
+        *memory = frame.memory.take();
         if errored { EMPTY } else { result }
     }
 }
@@ -563,7 +554,7 @@ fn parse(live: LiveChannel<'_>) {
                             callback((*p).result.data.array);
                         }
                     }
-                    reovim_arena_mem_free(reovim_arena_finish(ptr::addr_of_mut!((*p).arena)));
+                    drop(mem::take(&mut (*p).arena));
                 }
                 UnpackedKind::Response => {
                     let req_id = (*p).request;
@@ -589,7 +580,7 @@ fn parse(live: LiveChannel<'_>) {
                     };
                     let errored = (*p).error.kind != 0;
                     let result = if errored { (*p).error } else { (*p).result };
-                    frame.complete(errored, result, reovim_arena_finish(&raw mut (*p).arena));
+                    frame.complete(errored, result, mem::take(&mut (*p).arena));
                 }
                 UnpackedKind::RequestOrNotify => {
                     if (*p).result.kind != API_ARRAY {
@@ -616,7 +607,7 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
             let msg = opt_cstr(p.unpack_error.message);
             send_error(ch, p.handler, p.kind, p.request, msg);
             clear_error(&mut p.unpack_error);
-            reovim_arena_mem_free(reovim_arena_finish(&raw mut p.arena));
+            drop(mem::take(&mut p.arena));
             return;
         }
         let request = Request {
@@ -625,7 +616,7 @@ fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
             handler: p.handler,
             args,
             request: p.request,
-            arena: mem::replace(&mut p.arena, arena()),
+            arena: mem::take(&mut p.arena),
         };
         // The request has a reference of its own.
         channel::incref(ch);
@@ -679,7 +670,7 @@ unsafe fn request_event(mut e: Request) {
                 free_value(result);
             }
         }
-        reovim_arena_mem_free(reovim_arena_finish(&raw mut e.arena));
+        drop(e.arena);
         channel::decref(ch);
         clear_error(&mut err);
     }
@@ -815,7 +806,6 @@ pub(crate) fn free(ch: Channel) {
             (unpacker, info)
         });
         if !unpacker.is_null() {
-            unpacker::reovim_unpacker_teardown(unpacker);
             drop(Box::from_raw(unpacker));
         }
         free_value(info);
@@ -828,13 +818,13 @@ fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
         let value = string(message);
         // SAFETY: `unpacker` is initialized on this live RPC channel.
         unsafe {
-            let arena = ptr::addr_of_mut!((*unpacker).arena);
+            let arena = &mut (*unpacker).arena;
             for frame in frames {
                 if frame.returned.get() {
                     continue;
                 }
                 let data = match message {
-                    Some(s) if !s.is_empty() => reovim_arena_strdup(arena, s.as_ptr().cast()),
+                    Some(s) if !s.is_empty() => arena.copy_text(s.to_bytes()).as_mut_ptr(),
                     _ => c"".as_ptr().cast_mut().cast(),
                 };
                 frame.complete(
@@ -843,7 +833,7 @@ fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
                         data,
                         size: value.size,
                     }),
-                    reovim_arena_finish(arena),
+                    mem::take(arena),
                 );
             }
         }
@@ -1096,7 +1086,7 @@ mod tests {
         assert_eq!(pending.request, 7);
         assert!(!pending.returned.get());
         assert!(!pending.errored.get());
-        assert!(pending.memory.get().is_null());
+        assert!(pending.memory.take().is_empty());
     }
 
     #[test]

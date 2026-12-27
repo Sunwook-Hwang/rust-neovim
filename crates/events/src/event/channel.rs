@@ -8,16 +8,14 @@ use super::{
     multiqueue::Queue,
     proc, proc_host, rpc_channel as rpc, rstream, server, socket, stream, stream_host, wstream,
 };
+use crate::script::api_build::{Slots, arena_bytes, pair};
 use crate::script::api_object::{
     ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
     boolean, dictionary, empty_string, integer, string as obj_string,
 };
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
 use crate::{
-    allocation::{
-        Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
-        reovim_xfree, reovim_xmemdup, reovim_xstrdup,
-    },
+    allocation::{Arena, reovim_xfree, reovim_xmemdup},
     autocmd::dispatch::direct::has_event,
     garray,
     os_shell::reovim_shell_free_argv,
@@ -563,13 +561,6 @@ pub mod channel_hf {
     #[inline(always)]
     pub(crate) fn err_raw_to_rpc() -> *const u8 {
         c"Can't send raw data to rpc channel".as_ptr().cast()
-    }
-}
-fn arena() -> Arena {
-    Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
     }
 }
 fn value() -> Value {
@@ -1340,8 +1331,8 @@ unsafe fn info_event(ch: Channel, event: i32) {
     // SAFETY: As above.
     unsafe {
         let mut v_event = EventScope::enter();
-        let mut arena = arena();
-        let info = info((*ch.cast::<ChannelRepr>()).id, &mut arena);
+        let mut arena = Arena::new();
+        let info = info((*ch.cast::<ChannelRepr>()).id, Some(&mut arena));
         let mut tv = value();
         reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
@@ -1353,7 +1344,7 @@ unsafe fn info_event(ch: Channel, event: i32) {
             reovim_base::autocmd_event::AutoEvent::current(event).forced(),
         );
         drop(v_event);
-        reovim_arena_mem_free(reovim_arena_finish(&mut arena));
+        drop(arena);
         decref(ch);
     }
 }
@@ -1372,47 +1363,10 @@ pub(crate) fn job_running(id: u64) -> bool {
         read::<i32>(p, proc_host::STATUS) < 0 && read::<u64>(p, proc_host::STOPPED_TIME) == 0
     }
 }
-fn arena_alloc_uninit<'a, T>(
-    arena: *mut Arena,
-    len: usize,
-) -> (*mut T, &'a mut [mem::MaybeUninit<T>]) {
-    if len == 0 {
-        return (ptr::null_mut(), &mut []);
-    }
-    // SAFETY: `arena` is null or a valid `Arena`; `reovim_arena_alloc` returns aligned storage for `len` `T`s.
-    unsafe {
-        let raw = reovim_arena_alloc(arena, len * mem::size_of::<T>(), true).cast::<T>();
-        let slice = core::slice::from_raw_parts_mut(raw.cast::<mem::MaybeUninit<T>>(), len);
-        (raw, slice)
-    }
+fn add(d: &mut Slots<ApiPair>, key: &'static CStr, value: Object) {
+    d.push(pair(key, value));
 }
-fn add(
-    d: &mut ApiDict,
-    slots: &mut [mem::MaybeUninit<ApiPair>],
-    key: &'static CStr,
-    value: Object,
-) {
-    slots[d.size].write(ApiPair {
-        key: String {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.count_bytes(),
-        },
-        value,
-    });
-    d.size += 1;
-}
-fn api_array<'a>(arena: *mut Arena, size: usize) -> (Array, &'a mut [mem::MaybeUninit<Object>]) {
-    let (items, slots) = arena_alloc_uninit::<Object>(arena, size);
-    (
-        Array {
-            size: 0,
-            capacity: size,
-            items,
-        },
-        slots,
-    )
-}
-pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
+pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
     let ch = find(id);
     if ch.is_null() {
         return ApiDict {
@@ -1421,16 +1375,11 @@ pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
             items: ptr::null_mut(),
         };
     }
-    let (items, dict_slots) = arena_alloc_uninit::<ApiPair>(arena, 9);
-    let mut d = ApiDict {
-        size: 0,
-        capacity: 9,
-        items,
-    };
-    // SAFETY: Main thread; `ch` is a live registered `Channel` and `arena` is null or valid.
+    let mut d = Slots::pairs(arena.as_deref_mut(), 9);
+    // SAFETY: Main thread; `ch` is a live registered `Channel`.
     unsafe {
         let ch_ref = &mut *ch.cast::<ChannelRepr>();
-        add(&mut d, dict_slots, c"id", integer(ch_ref.id as i64));
+        add(&mut d, c"id", integer(ch_ref.id as i64));
         let kind = ch_ref.kind;
         match StreamKind::from_raw(kind) {
             Some(StreamKind::Job) => {
@@ -1438,17 +1387,9 @@ pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
                 if read::<i32>(p, proc_host::KIND) == crate::event::proc_host::PTY_KIND {
                     let name = retired::pty_proc_tty_name(p);
                     let name_cstr = crate::autocmd::opt_cstr(name);
-                    let copied = if name_cstr.is_none_or(|s| s.to_bytes().is_empty()) {
-                        if arena.is_null() {
-                            reovim_xstrdup(c"".as_ptr().cast())
-                        } else {
-                            c"".as_ptr().cast_mut().cast()
-                        }
-                    } else {
-                        reovim_arena_strdup(arena, name)
-                    };
-                    let copied_cstr = crate::autocmd::opt_cstr(copied);
-                    add(&mut d, dict_slots, c"pty", string(copied_cstr));
+                    let name = name_cstr.map_or(&[][..], CStr::to_bytes);
+                    let name = arena_bytes(arena.as_deref_mut(), name);
+                    add(&mut d, c"pty", name.into());
                 }
                 let mut arg_strs = Vec::new();
                 let mut cur = read::<*const *const u8>(p, crate::event::proc_host::ARGV);
@@ -1456,37 +1397,23 @@ pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
                     arg_strs.push(CStr::from_ptr((*cur).cast()));
                     cur = cur.add(1);
                 }
-                let (mut a, arg_slots) = api_array(arena, arg_strs.len());
-                for (slot, arg) in arg_slots.iter_mut().zip(arg_strs) {
-                    slot.write(string(Some(arg)));
-                    a.size += 1;
+                let mut argv = Slots::objects(arena, arg_strs.len());
+                for arg in arg_strs {
+                    argv.push(string(Some(arg)));
                 }
-                add(
-                    &mut d,
-                    dict_slots,
-                    c"argv",
-                    Object {
-                        kind: 5,
-                        data: ApiData { array: a },
-                    },
-                );
+                add(&mut d, c"argv", argv.into_array().into());
             }
             Some(StreamKind::Internal) => {
-                add(&mut d, dict_slots, c"internal", boolean(true));
+                add(&mut d, c"internal", boolean(true));
             }
             _ => {}
         }
         let desc = stream_kind_name(kind);
-        add(&mut d, dict_slots, c"stream", string(Some(desc)));
+        add(&mut d, c"stream", string(Some(desc)));
         let is_rpc = ch_ref.is_rpc;
         let term = if is_rpc { ptr::null_mut() } else { ch_ref.term };
         if is_rpc {
-            add(
-                &mut d,
-                dict_slots,
-                c"client",
-                dictionary(ch_ref.rpc.info.get()),
-            );
+            add(&mut d, c"client", dictionary(ch_ref.rpc.info.get()));
         } else if !term.is_null() {
             // terminal_buf is a pure handle getter; both aliases describe one snapshot.
             let buffer = retired::terminal_buf(term);
@@ -1496,28 +1423,22 @@ pub(crate) fn info(id: u64, arena: *mut Arena) -> ApiDict {
                     integer: buffer as i64,
                 },
             };
-            add(&mut d, dict_slots, c"buf", buf_obj);
-            add(&mut d, dict_slots, c"buffer", buf_obj);
-            add(
-                &mut d,
-                dict_slots,
-                c"exitcode",
-                integer(ch_ref.exit_status as i64),
-            );
+            add(&mut d, c"buf", buf_obj);
+            add(&mut d, c"buffer", buf_obj);
+            add(&mut d, c"exitcode", integer(ch_ref.exit_status as i64));
         }
         let mode = channel_mode_name(is_rpc, !term.is_null());
-        add(&mut d, dict_slots, c"mode", string(Some(mode)));
-        d
+        add(&mut d, c"mode", string(Some(mode)));
+        d.into_dict()
     }
 }
-pub(crate) fn all_info(arena: *mut Arena) -> Array {
+pub(crate) fn all_info(mut arena: Option<&mut Arena>) -> Array {
     let ordered = sorted_ids();
-    let (mut a, slots) = api_array(arena, ordered.len());
-    for (slot, id) in slots.iter_mut().zip(ordered) {
-        slot.write(dictionary(info(id, arena)));
-        a.size += 1;
+    let mut all = Slots::objects(arena.as_deref_mut(), ordered.len());
+    for id in ordered {
+        all.push(dictionary(info(id, arena.as_deref_mut())));
     }
-    a
+    all.into_array()
 }
 #[inline]
 fn job_stream_flags(

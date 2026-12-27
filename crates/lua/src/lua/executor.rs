@@ -1270,11 +1270,7 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
     let name = lua.check_lstring(2).as_ptr();
     let count = lua.get_top() - 2;
     let mut error = crate::script::api_own::OwnedError::default();
-    let mut arena = Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
+    let mut arena = Arena::new();
     let mut args = Slots::objects(Some(&mut arena), count as usize);
     for index in 0..count {
         lua.push_value(index + 3);
@@ -1294,11 +1290,10 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
     unsafe {
         if error.has_error() {
         } else if request {
-            let mut memory = ptr::null_mut();
+            let mut memory = Arena::new();
             let mut result = retired::rpc_send_call(channel, name, args, &mut memory, error.slot());
             if !error.has_error() {
                 reovim_lua_push_object(lua, &mut result, 0);
-                allocation::reovim_arena_mem_free(memory);
             }
         } else if !retired::rpc_send_event(channel, name, args) {
             set_error(
@@ -1307,7 +1302,7 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
                 format!("Invalid channel: {channel}").as_bytes(),
             );
         }
-        allocation::reovim_arena_mem_free(allocation::reovim_arena_finish(&mut arena));
+        drop(arena);
     }
     if error.has_error() {
         return raise(lua, error);

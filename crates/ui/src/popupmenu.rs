@@ -1644,11 +1644,7 @@ fn preview_text(
     window.write(win::WRAP, saved_wrap);
     *line += preview_buf.len() as i32;
     let replacement = preview_buf.as_api_array();
-    let mut arena = crate::ui::Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    };
+    let mut arena = crate::ui::Arena::new();
     let mut error = ApiError {
         kind: -1,
         message: ptr::null_mut(),
@@ -1671,8 +1667,6 @@ fn preview_text(
             crate::message::emsg_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
             crate::api::helpers::clear_error(&mut error);
         }
-        let memory = crate::options::host::cmdline_arena_finish(&mut arena);
-        crate::options::host::cmdline_arena_free(memory);
     }
     window
         .linked_mut::<BufferTag>(win::BUFFER)

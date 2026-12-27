@@ -103,18 +103,14 @@ pub mod helpers_hf {
         (1 << 63) + 1
     }
     #[inline(always)]
-    pub(crate) fn packed() -> *const u8 {
-        PACKED_API_METADATA.as_ptr()
-    }
-    #[inline(always)]
     pub(crate) fn scratch() -> *mut u8 {
         crate::startup::globals_retired::IObuff.get().cast::<u8>()
     }
 }
 
 pub(crate) use crate::script::api_build::{
-    Slots, alloc_nul_bytes, arena_array_of, arena_bytes, arena_dict_of, arena_ptr, array,
-    empty_array, lines_of, nil, pair, with_scratch_arena,
+    Slots, alloc_nul_bytes, arena_array_of, arena_bytes, arena_dict_of, array, empty_array,
+    lines_of, nil, pair, with_scratch_arena,
 };
 pub(crate) use crate::script::api_object::{
     boolean, borrowed, dictionary, empty_dict, empty_string, integer, string,
@@ -921,62 +917,31 @@ pub(crate) fn find_tab_live(id: i32, err: &mut Error) -> Option<TabpageId> {
     }
     tab
 }
-#[derive(Clone, Copy)]
+/// The API metadata, unpacked once, and the arena that holds it.
 struct ApiMetadataCache {
     object: Object,
-    _memory: *mut c_void,
-}
-
-impl ApiMetadataCache {
-    const fn empty() -> Self {
-        Self {
-            object: nil(),
-            _memory: ptr::null_mut(),
-        }
-    }
-
-    fn is_initialized(&self) -> bool {
-        self.object.kind != 0
-    }
+    _memory: Arena,
 }
 
 thread_local! {
-    static API_METADATA_CACHE: Cell<ApiMetadataCache> = const { Cell::new(ApiMetadataCache::empty()) };
+    static API_METADATA_CACHE: std::cell::OnceCell<ApiMetadataCache> =
+        const { std::cell::OnceCell::new() };
 }
 
 pub(crate) fn metadata_cached() -> Object {
-    let cached = API_METADATA_CACHE.with(Cell::get);
-    if cached.is_initialized() {
-        return cached.object;
+    API_METADATA_CACHE.with(|cache| cache.get_or_init(unpack_metadata).object)
+}
+
+fn unpack_metadata() -> ApiMetadataCache {
+    let mut arena = Arena::new();
+    let mut err = OwnedError::default();
+    let object = unpacker::unpack(PACKED_API_METADATA, &mut arena, err.slot());
+    if err.has_error() || object.kind != 6 {
+        std::process::abort();
     }
-    // SAFETY: `PACKED_API_METADATA` is a valid static msgpack blob; `unpacker` initializes `arena`.
-    unsafe {
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let object = unpacker::reovim_unpack(
-            helpers_hf::packed(),
-            PACKED_API_METADATA.len(),
-            &mut arena,
-            &mut err,
-        );
-        if err.kind != -1 || object.kind != 6 {
-            std::process::abort();
-        }
-        let memory = allocation::reovim_arena_finish(&mut arena).cast();
-        API_METADATA_CACHE.with(|cell| {
-            cell.set(ApiMetadataCache {
-                object,
-                _memory: memory,
-            });
-        });
-        object
+    ApiMetadataCache {
+        object,
+        _memory: arena,
     }
 }
 
@@ -1363,10 +1328,10 @@ mod tests {
     }
 
     #[test]
-    fn api_metadata_cache_starts_uninitialized() {
-        let cache = super::ApiMetadataCache::empty();
-        assert!(!cache.is_initialized());
-        assert_eq!(cache.object.kind, 0);
+    fn api_metadata_is_a_dict_that_its_arena_holds() {
+        let metadata = super::unpack_metadata();
+        assert_eq!(metadata.object.kind, 6);
+        assert!(!metadata._memory.is_empty());
     }
 
     #[test]
@@ -1586,11 +1551,7 @@ mod tests {
         assert!(copied_null.data.is_null());
         assert_eq!(copied_null.size, 0);
 
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
+        let mut arena = Arena::new();
         let empty_non_null = String {
             data: c"".as_ptr().cast_mut().cast(),
             size: 0,

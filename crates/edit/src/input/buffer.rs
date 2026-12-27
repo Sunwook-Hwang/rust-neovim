@@ -63,17 +63,12 @@ pub(crate) mod host {
             },
             size: bytes.len(),
         };
-        let mut arena = crate::script::api_object::UiArena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
+        let mut arena = crate::script::api_object::UiArena::new();
         let mut error = crate::decoration::ApiError {
             kind: -1,
             message: ptr::null_mut(),
         };
-        // SAFETY: `text`, `arena`, and `error` are valid stack-owned structs on the main thread;
-        // `cmdline_arena_finish`/`cmdline_arena_free` release any blocks allocated by the paste API.
+        // SAFETY: `text`, `arena`, and `error` are valid stack-owned structs on the main thread.
         unsafe {
             for _ in 0..count {
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
@@ -86,8 +81,6 @@ pub(crate) mod host {
                 }
             }
             clear_error(&mut error);
-            let memory = crate::options::host::cmdline_arena_finish(&mut arena);
-            crate::options::host::cmdline_arena_free(memory);
         }
     }
     pub(crate) use crate::storage::memline::lifecycle::reovim_storage_sync_all as file_sync;

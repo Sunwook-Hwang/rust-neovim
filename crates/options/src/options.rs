@@ -3683,9 +3683,9 @@ fn option_type_cstr(kind: i32) -> &'static CStr {
 fn option_type_name(kind: i32) -> *const u8 {
     option_type_cstr(kind).as_ptr().cast()
 }
-export!(reovim_vimoption2dict, (option:&VimOption, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void) -> crate::script::api_object::ApiDict, {
+export!(reovim_vimoption2dict, (option:&VimOption, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, {
     let index = option.index;
-    let mut dict = crate::options::host::arena_dict(arena,13);
+    let mut dict = crate::script::api_build::arena_dict_of(arena,13,&[]);
     let scopes = option.scopes;
     let scope = if scopes & 4 != 0 { c"buf" } else if scopes & 2 != 0 { c"win" } else { c"global" };
     let option_flags = lifecycle::reovim_get_option_flags(index);
@@ -3720,19 +3720,20 @@ export!(reovim_vimoption2dict, (option:&VimOption, flags:i32, buffer:*mut c_void
     dict.size = 13;
     dict
 });
-export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, {
+export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:Option<&mut crate::allocation::Arena>, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, {
 
     let index = if name.data.is_null() { -1 } else { lookup::find(core::slice::from_raw_parts(name.data, name.size)) };
     if index == -1 { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(error,name.data); return crate::script::api_object::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
     reovim_vimoption2dict(lifecycle::reovim_get_option(index),flags,buffer,window,arena)
 });
-export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_object::ApiDict, {
-    let mut dict = crate::options::host::arena_dict(arena,OPTION_COUNT);
+export!(reovim_get_all_vimoptions, (arena:Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, {
+    let mut arena = arena;
+    let mut dict = crate::script::api_build::arena_dict_of(arena.as_deref_mut(),OPTION_COUNT,&[]);
     debug_assert!(dict.capacity>=OPTION_COUNT);
     let items = core::slice::from_raw_parts_mut(dict.items, OPTION_COUNT);
     for (index, slot) in items.iter_mut().enumerate() {
         let option = lifecycle::reovim_get_option(index as i32);
-        let value = reovim_vimoption2dict(option,1,reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),arena);
+        let value = reovim_vimoption2dict(option,1,reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),arena.as_deref_mut());
         let key = api_option_string(Some(option.name.to_bytes()));
         *slot = crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}};
     }

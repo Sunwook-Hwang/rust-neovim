@@ -171,7 +171,7 @@ mod upcall_exports {
     }
 
     // --- F4: event/{channel,rpc_channel} ---
-    use crate::allocation::{Arena, Block};
+    use crate::allocation::Arena;
     use crate::event::channel as ch;
     use crate::event::rpc_channel as rpc;
     use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error};
@@ -217,8 +217,8 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_ch_send_native, ch::send, (id: u64, data: *mut u8, len: usize, owned: bool, error: *mut *const u8) -> usize);
     safe_export!(reovim_upcall_ev_ch_job_start_native, ch::job_start, (argv: *mut *mut u8, exepath: *const u8, out: Reader, err: Reader, on_exit: Callback, pty: bool, rpc_mode: bool, overlapped: bool, detach: bool, stdin: i32, cwd: *const u8, width: u16, height: u16, env: *mut Dict, status: *mut i64) -> *mut c_void);
     safe_export!(reovim_upcall_ev_ch_from_stdio_native, ch::from_stdio, (rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64);
-    safe_export!(reovim_upcall_ev_ch_info_native, ch::info, (id: u64, arena: *mut Arena) -> ApiDict);
-    safe_export!(reovim_upcall_ev_ch_all_info_native, ch::all_info, (arena: *mut Arena) -> Array);
+    safe_export!(safe reovim_upcall_ev_ch_info_native, ch::info, (id: u64, arena: Option<&mut Arena>) -> ApiDict);
+    safe_export!(safe reovim_upcall_ev_ch_all_info_native, ch::all_info, (arena: Option<&mut Arena>) -> Array);
     safe_export!(reovim_upcall_ev_ch_connect, ch::connect_with_stack_req, (tcp: bool, address: *const u8, rpc: bool, on_output: Reader, timeout: i32, error: *mut *const u8) -> u64);
 
     #[unsafe(export_name = "reovim_upcall_ev_ch_connect_raw")]
@@ -235,7 +235,7 @@ mod upcall_exports {
     }
 
     safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
-    safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: *mut *mut Block, err: *mut Error) -> ApiObject);
+    safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: *mut Error) -> ApiObject);
     safe_export!(reovim_upcall_ev_rpc_write_raw, rpc::write_raw, (id: u64, buffer: *mut crate::event::wstream::Buffer) -> bool);
     safe_export!(reovim_upcall_ev_rpc_set_client_info, rpc::set_info, (id: u64, info: ApiDict));
     safe_export!(reovim_upcall_ev_rpc_get_client_info, rpc::get_info, (chan: *mut c_void, key: *const u8) -> *const u8);

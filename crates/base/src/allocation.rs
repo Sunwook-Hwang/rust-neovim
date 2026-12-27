@@ -1,12 +1,13 @@
-//! Allocation recovery, arena ownership and linked-list merging on native memory.
+//! Allocation recovery and arena ownership on native memory.
 use core::{
     cell::Cell,
     ffi::{CStr, c_void},
+    mem::MaybeUninit,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
 // C string primitives preserve terminated/bounded reads, including page boundaries.
-use crate::ffi::libc_ext::{strcmp, strncmp, strncpy, strnlen};
+use crate::ffi::libc_ext::{strncpy, strnlen};
 
 #[repr(C)]
 pub struct Block {
@@ -56,11 +57,152 @@ impl ReusePool {
         while self.pop().is_some() {}
     }
 }
+/// Memory for values that go together: a chain of blocks, of which the first is being filled. The
+/// blocks go when the arena does; the borrow checker keeps every slice of [`Arena::slots`] inside of
+/// that time. A raw pointer made from one is dead then, as with any owner.
 #[repr(C)]
 pub struct Arena {
-    pub block: *mut u8,
-    pub position: usize,
-    pub size: usize,
+    block: *mut Block,
+    position: usize,
+    size: usize,
+}
+impl Default for Arena {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Drop for Arena {
+    #[inline]
+    fn drop(&mut self) {
+        if !self.block.is_null() {
+            self.release_blocks();
+        }
+    }
+}
+impl Arena {
+    /// An arena without memory: the first [`Self::slots`] takes a block.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        }
+    }
+
+    /// Whether no block belongs to the arena.
+    pub const fn is_empty(&self) -> bool {
+        self.block.is_null()
+    }
+
+    /// `count` slots for a `T`, not initialized.
+    #[inline]
+    pub fn slots<T>(&mut self, count: usize) -> &mut [MaybeUninit<T>] {
+        arena_slots(Some(self), count)
+    }
+
+    /// `bytes` and a NUL after them; the slice is without the NUL.
+    #[inline]
+    pub fn copy_text(&mut self, bytes: &[u8]) -> &mut [u8] {
+        let (text, end) = self.slots::<u8>(bytes.len() + 1).split_at_mut(bytes.len());
+        end[0].write(0);
+        text.write_copy_of_slice(bytes)
+    }
+
+    /// The address of `size` new bytes in the chain.
+    #[inline]
+    fn place(&mut self, size: usize, align: bool) -> *mut u8 {
+        if !self.block.is_null()
+            && let Some(placement) = try_bump_place(self.position, self.size, size, align)
+        {
+            return self.take(placement);
+        }
+        self.place_slow(size, align)
+    }
+
+    #[inline]
+    fn take(&mut self, placement: BumpPlacement) -> *mut u8 {
+        self.position = placement.next_position;
+        self.block.cast::<u8>().wrapping_add(placement.offset)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn place_slow(&mut self, size: usize, align: bool) -> *mut u8 {
+        if self.block.is_null() {
+            self.start_block();
+        }
+        match plan_slow_arena_alloc(self.position, self.size, size, align) {
+            SlowAllocPlan::CurrentBlock(placement) => self.take(placement),
+            SlowAllocPlan::Oversize {
+                header_size,
+                total_bytes,
+            } => {
+                ops::inc_allocated();
+                let block = reovim_xmalloc(total_bytes).cast::<Block>();
+                // SAFETY: `total_bytes` holds a header, and the first block of the chain is live. The
+                // new block goes behind it, so that the first one is filled further.
+                unsafe { block.write(ptr::replace(self.block, Block { previous: block })) };
+                block.cast::<u8>().wrapping_add(header_size)
+            }
+            SlowAllocPlan::NewBlock(placement) => {
+                self.start_block();
+                self.take(placement)
+            }
+        }
+    }
+
+    /// Puts an empty block at the head of the chain.
+    fn start_block(&mut self) {
+        let block = reovim_alloc_block().cast::<Block>();
+        let previous = self.block;
+        // SAFETY: the block is new and has `ARENA_BLOCK_SIZE` bytes, more than a header.
+        unsafe { block.write(Block { previous }) };
+        // A fresh block starts aligned at offset zero; reserve its fixed header directly.
+        self.block = block;
+        self.position = ARENA_HEADER_SIZE;
+        self.size = ARENA_BLOCK_SIZE;
+    }
+
+    #[inline(never)]
+    fn release_blocks(&mut self) {
+        let first = core::mem::replace(&mut self.block, ptr::null_mut());
+        self.position = 0;
+        self.size = 0;
+        // SAFETY: the blocks of the chain are live and belonged to this arena alone. The first one has
+        // the size of the reuse pool, each other one the size that it was asked for.
+        unsafe {
+            let mut block = (*first).previous;
+            reovim_free_block(first.cast());
+            while !block.is_null() {
+                let previous = (*block).previous;
+                ops::free(block.cast());
+                block = previous;
+            }
+        }
+    }
+}
+/// `count` slots for a `T`, not initialized, in `arena`, or on the editor heap when there is none:
+/// then [`reovim_xfree`] releases them.
+#[inline]
+pub fn arena_slots<T>(arena: Option<&mut Arena>, count: usize) -> &mut [MaybeUninit<T>] {
+    const { assert!(align_of::<T>() <= align_of::<u64>()) };
+    let size = count
+        .checked_mul(size_of::<T>())
+        .filter(|&size| size <= isize::MAX as usize)
+        .expect("arena allocation byte length overflow");
+    let place = match arena {
+        Some(arena) => arena.place(size, align_of::<T>() > 1),
+        None => arena_malloc(size).cast(),
+    };
+    // SAFETY: `place` is new memory of `size` bytes with the alignment of `T`, which nobody else
+    // refers to; the blocks stay as long as the arena is borrowed.
+    unsafe { core::slice::from_raw_parts_mut(place.cast(), count) }
+}
+// Keep malloc recovery code out of the small normal arena path.
+#[inline(never)]
+fn arena_malloc(size: usize) -> *mut c_void {
+    alloc_or_exit(size)
 }
 #[cfg(not(test))]
 pub mod ops {
@@ -639,71 +781,9 @@ pub unsafe fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_vo
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmemcpyz(
-    destination: *mut c_void,
-    source: *const c_void,
-    length: usize,
-) -> *mut c_void {
-    // SAFETY: Caller guarantees non-overlapping `source[..length]` and writable `destination[..=length]`.
-    unsafe {
-        let src = if length == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(source.cast::<u8>(), length)
-        };
-        let dst = core::slice::from_raw_parts_mut(destination.cast::<u8>(), length + 1);
-        copy_with_nul(dst, src);
-        destination
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstpcpy(destination: *mut u8, source: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees NUL-terminated `source` and non-overlapping writable `destination`.
-    unsafe {
-        let length = CStr::from_ptr(source.cast()).count_bytes();
-        ptr::copy_nonoverlapping(source, destination, length + 1);
-        destination.add(length)
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_xstrdup(text: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `text` and live `host`.
     unsafe { reovim_xmemdupz(text.cast(), CStr::from_ptr(text.cast()).count_bytes()).cast() }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrdupnul(text: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `text` is null or NUL-terminated and `host` is live.
-    unsafe {
-        if text.is_null() {
-            reovim_xmallocz(0).cast()
-        } else {
-            reovim_xstrdup(text)
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmemrchr(source: *const c_void, character: u8, length: usize) -> *mut c_void {
-    if length == 0 {
-        return ptr::null_mut();
-    }
-    // SAFETY: Caller guarantees `source` is readable for `length` bytes.
-    let slice = unsafe { core::slice::from_raw_parts(source.cast::<u8>(), length) };
-    slice
-        .iter()
-        .rposition(|&b| b == character)
-        .map_or(ptr::null_mut(), |idx| {
-            source.cast::<u8>().wrapping_add(idx).cast_mut().cast()
-        })
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrndup(text: *const u8, length: usize) -> *mut u8 {
-    // SAFETY: Caller guarantees `text` is readable up to NUL or `length` bytes and `host` is live.
-    unsafe { reovim_xmemdupz(text.cast(), strnlen(text.cast(), length)).cast() }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -714,74 +794,6 @@ pub unsafe fn reovim_xmemdup(source: *const c_void, length: usize) -> *mut c_voi
         if length != 0 {
             ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
         }
-        result
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_strequal(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: Caller guarantees `a` and `b` are null or NUL-terminated C strings.
-    unsafe {
-        if a.is_null() || b.is_null() {
-            return a == b;
-        }
-        let mut index = 0;
-        loop {
-            let left = *a.add(index);
-            if left != *b.add(index) {
-                return false;
-            }
-            if left == 0 {
-                return true;
-            }
-            index += 1;
-            if index == 8 {
-                return strcmp(a.add(index), b.add(index)) == 0;
-            }
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_strnequal(a: *const u8, b: *const u8, maximum: usize) -> bool {
-    // SAFETY: Caller guarantees `a` and `b` are null or readable up to NUL / `maximum` bytes.
-    unsafe {
-        if a.is_null() || b.is_null() {
-            return a == b;
-        }
-        if maximum > 16 {
-            return strncmp(a.cast(), b.cast(), maximum) == 0;
-        }
-        for index in 0..maximum {
-            let left = *a.add(index);
-            if left != *b.add(index) {
-                return false;
-            }
-            if left == 0 {
-                return true;
-            }
-        }
-        true
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_time_to_bytes(time: i64, output: *mut u8) {
-    // SAFETY: Caller guarantees `output` is writable for 8 bytes.
-    let dst = unsafe { core::slice::from_raw_parts_mut(output, 8) };
-    dst.copy_from_slice(&(time as u64).to_be_bytes());
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_finish(arena: *mut Arena) -> *mut Block {
-    // SAFETY: Caller supplies a valid writable `Arena`.
-    unsafe {
-        let result = (*arena).block.cast();
-        arena.write(Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        });
         result
     }
 }
@@ -799,79 +811,7 @@ pub fn reovim_arena_align_offset(offset: u64) -> usize {
     let alignment = core::mem::size_of::<*mut c_void>().max(core::mem::size_of::<f64>()) as u64;
     offset.wrapping_add(alignment - 1) as usize & !(alignment as usize - 1)
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena) {
-    // SAFETY: Caller supplies a valid writable `Arena` and live `AllocationHost`.
-    unsafe {
-        let previous = (*arena).block.cast::<Block>();
-        (*arena).block = reovim_alloc_block().cast();
-        // A fresh block starts aligned at offset zero; reserve its fixed header directly.
-        (*arena).position = ARENA_HEADER_SIZE;
-        (*arena).size = ARENA_BLOCK_SIZE;
-        (*(*arena).block.cast::<Block>()).previous = previous;
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) -> *mut c_void {
-    // SAFETY: Caller supplies null or a valid `Arena` and a live `AllocationHost`.
-    unsafe {
-        if arena.is_null() {
-            return arena_malloc(size);
-        }
-        if !(*arena).block.is_null()
-            && let Some(placement) = try_bump_place((*arena).position, (*arena).size, size, align)
-        {
-            let result = (*arena).block.add(placement.offset);
-            (*arena).position = placement.next_position;
-            return result.cast();
-        }
-        arena_alloc_slow(&mut *arena, size, align)
-    }
-}
 
-// Keep malloc recovery code out of the small normal arena path.
-#[inline(never)]
-fn arena_malloc(size: usize) -> *mut c_void {
-    alloc_or_exit(size)
-}
-
-#[cold]
-#[inline(never)]
-fn arena_alloc_slow(arena: &mut Arena, size: usize, align: bool) -> *mut c_void {
-    // SAFETY: `arena` is an exclusively borrowed live `Arena` backed by the editor allocator.
-    unsafe {
-        if arena.block.is_null() {
-            reovim_arena_alloc_block(arena);
-        }
-        match plan_slow_arena_alloc(arena.position, arena.size, size, align) {
-            SlowAllocPlan::CurrentBlock(placement) => {
-                let result = arena.block.add(placement.offset);
-                arena.position = placement.next_position;
-                result.cast()
-            }
-            SlowAllocPlan::Oversize {
-                header_size,
-                total_bytes,
-            } => {
-                ops::inc_allocated();
-                let allocation = reovim_xmalloc(total_bytes).cast::<u8>();
-                let current = arena.block.cast::<Block>();
-                let block = allocation.cast::<Block>();
-                (*block).previous = (*current).previous;
-                (*current).previous = block;
-                allocation.add(header_size).cast()
-            }
-            SlowAllocPlan::NewBlock(placement) => {
-                reovim_arena_alloc_block(arena);
-                let result = arena.block.add(placement.offset);
-                arena.position = placement.next_position;
-                result.cast()
-            }
-        }
-    }
-}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_free_block(block: *mut c_void) {
@@ -880,167 +820,6 @@ pub unsafe fn reovim_free_block(block: *mut c_void) {
         if !ops::push_reuse_block(block.cast::<Block>()) {
             ops::free(block);
         }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_mem_free(memory: *mut Block) {
-    // SAFETY: Caller transfers ownership of the `Block` linked list allocated by `host`.
-    unsafe {
-        let mut block = memory;
-        if !block.is_null() {
-            let first = block;
-            block = (*block).previous;
-            reovim_free_block(first.cast());
-        }
-        while !block.is_null() {
-            let next = (*block).previous;
-            ops::free(block.cast());
-            block = next;
-        }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_allocz(arena: *mut Arena, size: usize) -> *mut u8 {
-    // SAFETY: Caller supplies null or a valid `Arena` and live `host`; allocation has `size + 1` bytes.
-    unsafe {
-        let result = reovim_arena_alloc(arena, size.wrapping_add(1), false).cast::<u8>();
-        *result.add(size) = 0;
-        result
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_memdupz(arena: *mut Arena, text: *const u8, size: usize) -> *mut u8 {
-    // SAFETY: Caller guarantees `text` is readable for `size` bytes and `arena`/`host` are valid.
-    unsafe {
-        let result = reovim_arena_allocz(arena, size);
-        let src = if size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, size)
-        };
-        let dst = core::slice::from_raw_parts_mut(result, size + 1);
-        copy_with_nul(dst, src);
-        result
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_arena_strdup(arena: *mut Arena, text: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees NUL-terminated `text` and valid `arena`/`host`.
-    unsafe { reovim_arena_memdupz(arena, text, CStr::from_ptr(text.cast()).count_bytes()) }
-}
-pub type Get = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
-pub type Set = unsafe extern "C" fn(*mut c_void, *mut c_void);
-pub type Compare = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mergesort_list(
-    head: *mut c_void,
-    get_next: Get,
-    set_next: Set,
-    get_previous: Get,
-    set_previous: Set,
-    compare: Compare,
-) -> *mut c_void {
-    // SAFETY: Caller guarantees a well-formed doubly-linked list and valid link/compare callbacks.
-    unsafe {
-        if head.is_null() || get_next(head).is_null() {
-            return head;
-        }
-        let mut head = head;
-        let mut size = 1usize;
-        loop {
-            let mut new_head = ptr::null_mut::<c_void>();
-            let mut tail = ptr::null_mut();
-            let mut current = head;
-            let mut merges = 0usize;
-            while !current.is_null() {
-                merges += 1;
-                let mut left = current;
-                let mut right = left;
-                for _ in 0..size {
-                    if right.is_null() {
-                        break;
-                    }
-                    right = get_next(right);
-                }
-                let mut next = right;
-                for _ in 0..size {
-                    if next.is_null() {
-                        break;
-                    }
-                    next = get_next(next);
-                }
-                let left_end = if right.is_null() {
-                    ptr::null_mut()
-                } else {
-                    get_previous(right)
-                };
-                if !left_end.is_null() {
-                    set_next(left_end, ptr::null_mut());
-                }
-                if !right.is_null() {
-                    set_previous(right, ptr::null_mut());
-                }
-                let right_end = if next.is_null() {
-                    ptr::null_mut()
-                } else {
-                    get_previous(next)
-                };
-                if !right_end.is_null() {
-                    set_next(right_end, ptr::null_mut());
-                }
-                if !next.is_null() {
-                    set_previous(next, ptr::null_mut());
-                }
-                let mut merged = ptr::null_mut::<c_void>();
-                let mut merged_tail = ptr::null_mut::<c_void>();
-                while !left.is_null() || !right.is_null() {
-                    let chosen = if left.is_null() {
-                        let chosen = right;
-                        right = get_next(right);
-                        chosen
-                    } else if right.is_null() || compare(left, right) <= 0 {
-                        let chosen = left;
-                        left = get_next(left);
-                        chosen
-                    } else {
-                        let chosen = right;
-                        right = get_next(right);
-                        chosen
-                    };
-                    if !merged_tail.is_null() {
-                        set_next(merged_tail, chosen);
-                        set_previous(chosen, merged_tail);
-                        merged_tail = chosen;
-                    } else {
-                        merged = chosen;
-                        merged_tail = chosen;
-                        set_previous(chosen, ptr::null_mut());
-                    }
-                }
-                if new_head.is_null() {
-                    new_head = merged;
-                } else {
-                    set_next(tail, merged);
-                    set_previous(merged, tail);
-                }
-                // Both input runs were terminated before merging. The last chosen
-                // node is therefore already the tail; no callback traversal is needed.
-                tail = merged_tail;
-                current = next;
-            }
-            head = new_head;
-            // One merged run covers the entire list, without a preliminary length scan.
-            if merges <= 1 {
-                break;
-            }
-            size *= 2;
-        }
-        head
     }
 }
 /// # Safety

@@ -11,11 +11,12 @@ use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error as reovim_api_indirect_reovim_unpacker_error,
 };
 use crate::{
-    allocation::{Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free},
+    allocation::Arena,
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair, ApiString as String,
     },
+    script::api_own::set_error,
     upcalls_l6_ui::reovim_upcall_l6u_cl_ascii_runs_negotiated,
 };
 use core::{ffi::c_void, mem, ptr};
@@ -119,7 +120,7 @@ impl Default for Unpacker {
                 kind: K_ERROR_TYPE_NONE,
                 message: ptr::null_mut(),
             },
-            arena: empty_arena(),
+            arena: Arena::new(),
             events: 0,
             calls: 0,
             ui: UiHandler {
@@ -141,16 +142,7 @@ pub struct Field {
 }
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 
-fn empty_arena() -> Arena {
-    Arena {
-        block: ptr::null_mut(),
-        position: 0,
-        size: 0,
-    }
-}
-
 trait ArenaExt {
-    fn alloc_uninit_slice<T>(&mut self, count: usize, align: bool) -> &mut [mem::MaybeUninit<T>];
     fn alloc_cstr_uninit(&mut self, len: usize) -> (String, &mut [mem::MaybeUninit<u8>]);
     fn alloc_cstr(&mut self, bytes: &[u8]) -> String;
     fn alloc_array(&mut self, count: usize) -> (Array, &mut [mem::MaybeUninit<Object>]);
@@ -159,21 +151,8 @@ trait ArenaExt {
 
 impl ArenaExt for Arena {
     #[inline]
-    fn alloc_uninit_slice<T>(&mut self, count: usize, align: bool) -> &mut [mem::MaybeUninit<T>] {
-        let byte_len = count
-            .checked_mul(mem::size_of::<T>())
-            .expect("arena allocation byte length overflow");
-        // SAFETY: `self` is an exclusively borrowed `Arena`; `reovim_arena_alloc` returns a
-        // valid non-null pointer (aligned when `align` is true) for `count` `T` slots.
-        unsafe {
-            let raw = reovim_arena_alloc(self, byte_len, align).cast::<mem::MaybeUninit<T>>();
-            core::slice::from_raw_parts_mut(raw, count)
-        }
-    }
-
-    #[inline]
     fn alloc_cstr_uninit(&mut self, len: usize) -> (String, &mut [mem::MaybeUninit<u8>]) {
-        let buf = self.alloc_uninit_slice::<u8>(len + 1, false);
+        let buf = self.slots::<u8>(len + 1);
         buf[len].write(0);
         let data = buf.as_mut_ptr().cast::<u8>();
         let (body, _) = buf.split_at_mut(len);
@@ -191,7 +170,7 @@ impl ArenaExt for Arena {
 
     #[inline]
     fn alloc_array(&mut self, count: usize) -> (Array, &mut [mem::MaybeUninit<Object>]) {
-        let items = self.alloc_uninit_slice::<Object>(count, true);
+        let items = self.slots::<Object>(count);
         let array = Array {
             size: count,
             capacity: count,
@@ -202,7 +181,7 @@ impl ArenaExt for Arena {
 
     #[inline]
     fn alloc_dict(&mut self, count: usize) -> Dict {
-        let items = self.alloc_uninit_slice::<ApiPair>(count, true);
+        let items = self.slots::<ApiPair>(count);
         Dict {
             size: count,
             capacity: count,
@@ -562,19 +541,10 @@ pub unsafe extern "C" fn reovim_unpacker_init(p: *mut Unpacker) {
         kind: K_ERROR_TYPE_NONE,
         message: ptr::null_mut(),
     };
-    u.arena = empty_arena();
+    u.arena = Arena::new();
     u.has_line = false;
 }
 
-/// # Safety
-/// Caller passes an `Unpacker` initialized by `reovim_unpacker_init`.
-pub unsafe extern "C" fn reovim_unpacker_teardown(p: *mut Unpacker) {
-    // SAFETY: Caller passes an initialized `Unpacker` being torn down.
-    unsafe {
-        let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
-        reovim_arena_mem_free(memory);
-    }
-}
 // Complete compact objects avoid parser stack initialization and walk callbacks.
 // Preflight finishes before arena allocation; fragmented/non-flat objects use mpack.
 #[inline]
@@ -676,45 +646,28 @@ fn compact_object(bytes: &[u8], arena: &mut Arena) -> Option<Object> {
         }
     }
 }
-/// # Safety
-/// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
-pub unsafe extern "C" fn reovim_unpack(
-    mut data: *const u8,
-    mut size: usize,
-    arena: *mut Arena,
-    error: *mut Error,
-) -> Object {
-    // SAFETY: Caller passes readable `data[..size]`, live `Arena`, and writable `Error`.
-    unsafe {
-        let arena = &mut *arena;
-        if size != 0 {
-            let bytes = core::slice::from_raw_parts(data, size);
-            if let Some(value) = compact_object(bytes, arena) {
-                return value;
-            }
-        }
-        let mut unpacker = Unpacker::default();
-        mpack_parser_init(&mut unpacker.parser, 0);
-        let p = ptr::from_mut(&mut unpacker);
-        (*p).parser.data.pointer = p.cast();
-        mem::swap(arena, &mut (*p).arena);
-        let status = mpack_parse(
-            ptr::addr_of_mut!((*p).parser),
-            &mut data,
-            &mut size,
-            enter,
-            nop,
-        );
-        mem::swap(&mut (*p).arena, arena);
-        if let Some(m) = unpack_status_message(status, size) {
-            reovim_api_indirect_reovim_unpacker_error(
-                error,
-                K_ERROR_TYPE_EXCEPTION,
-                m.as_ptr().cast(),
-            );
-        }
-        unpacker.result
+/// The value that `bytes` hold in msgpack, in `arena`.
+pub fn unpack(bytes: &[u8], arena: &mut Arena, error: &mut Error) -> Object {
+    if let Some(value) = compact_object(bytes, arena) {
+        return value;
     }
+    let mut unpacker = Unpacker::default();
+    mpack_parser_init(&mut unpacker.parser, 0);
+    mem::swap(arena, &mut unpacker.arena);
+    let p = ptr::from_mut(&mut unpacker);
+    let mut data = bytes.as_ptr();
+    let mut size = bytes.len();
+    // SAFETY: `p` is alive until the parser is done, whose callbacks reach it by its data pointer, and
+    // `data` and `size` are the bytes that are left of `bytes`.
+    let status = unsafe {
+        (*p).parser.data.pointer = p.cast();
+        mpack_parse(&raw mut (*p).parser, &mut data, &mut size, enter, nop)
+    };
+    mem::swap(&mut unpacker.arena, arena);
+    if let Some(m) = unpack_status_message(status, size) {
+        set_error(error, K_ERROR_TYPE_EXCEPTION, m.to_bytes());
+    }
+    unpacker.result
 }
 fn header(u: &mut Unpacker) -> bool {
     assert_eq!(u.unpack_error.kind, K_ERROR_TYPE_NONE);
@@ -825,7 +778,7 @@ fn redraw(u: &mut Unpacker) -> bool {
                     return Ok(());
                 }
                 u.state = 14;
-                u.arena = empty_arena();
+                u.arena = Arena::new();
             }
             if u.state == 14 {
                 if cursor.read_typed(ARRAY)?.length as i32 != 5 {
@@ -928,7 +881,7 @@ pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
                 (*p).state = 10;
             } else {
                 (*p).state = if (*p).kind == 1 { 1 } else { 2 };
-                (*p).arena = empty_arena();
+                (*p).arena = Arena::new();
             }
         }
         let mut ready = false;
@@ -941,7 +894,7 @@ pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
                 ready = true;
             } else {
                 assert_eq!((*p).state, 12);
-                (*p).arena = empty_arena();
+                (*p).arena = Arena::new();
                 (*p).state = 13;
             }
         }

@@ -414,7 +414,6 @@ pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::event::proc::entry_proc_stop as proc_stop;
 pub(super) use crate::filesystem::operations::os_mkdir;
-pub(super) use crate::foundations::memory_retired::arena_mem_free;
 pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;
 pub(super) use crate::message::reovim_verbose_enter_scroll as verbose_enter_scroll;
