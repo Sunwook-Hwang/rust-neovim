@@ -534,9 +534,12 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
         VarScope::Local => return userfunc::list_func_vars(first),
         VarScope::Args => return,
     };
-    if let Some(dict) = scope.dict() {
-        dict.with(|dict| list_dict_vars(dict, prefix, unset, first));
-    }
+    let lend = |use_dict: &mut dyn FnMut(&Dict)| {
+        if let Some(dict) = scope.dict() {
+            dict.with(use_dict);
+        }
+    };
+    list_dict_vars(lend, prefix, unset, first);
 }
 
 /// The text of a `v:` variable, `""` for none.
@@ -1121,24 +1124,41 @@ fn list_value(prefix: &CStr, name: &[u8], kind: i32, text: &CStr, first: &mut i3
 fn echo_text(value: &Value) -> CString {
     encode::to_c_string(encode::echo(value))
 }
-/// Lists the variables of `dict` that `:filter` lets through; a String that was never set only when
-/// `unset` is true.
-pub(super) fn list_dict_vars(dict: &Dict, prefix: &CStr, unset: bool, first: &mut i32) {
-    for (item, _) in dict.items() {
-        let (key, value) = (item.name(), &item.value);
+/// Lists the variables of the dictionary that `lend` gives to its argument, those that `:filter` lets
+/// through; a String that was never set only when `unset` is true.
+///
+/// Every line can wait at the more prompt, and an autocommand can remove variables there, or the
+/// buffer that owns them. So the dictionary is lent for one variable at a time, by name, and one that
+/// is gone is left out.
+pub(super) fn list_dict_vars(
+    lend: impl Fn(&mut dyn FnMut(&Dict)),
+    prefix: &CStr,
+    unset: bool,
+    first: &mut i32,
+) {
+    let mut names: Vec<CString> = Vec::new();
+    lend(&mut |dict| names.extend(dict.items().map(|(item, _)| item.name().to_owned())));
+    for name in names {
         if reovim_base::editor_globals::got_int() {
             break;
         }
         let mut filter = [0u8; 1025];
-        let _ = format_filter_key(prefix.to_bytes(), key.to_bytes(), &mut filter);
+        let _ = format_filter_key(prefix.to_bytes(), name.to_bytes(), &mut filter);
         if crate::message::filtered_cstr(CStr::from_bytes_until_nul(&filter).unwrap_or(c"")) {
             continue;
         }
-        if unset
-            || value.scalar_snapshot() != Some(crate::value::ScalarSnapshot::NullContainer(STRING))
-        {
-            let text = echo_text(value);
-            list_value(prefix, key.to_bytes(), value.kind, &text, first);
+        let mut shown = None;
+        lend(&mut |dict| {
+            let Some(item) = dict.find_item(name.to_bytes()) else {
+                return;
+            };
+            let null = crate::value::ScalarSnapshot::NullContainer(STRING);
+            if unset || item.value.scalar_snapshot() != Some(null) {
+                shown = Some((item.value.kind, echo_text(&item.value)));
+            }
+        });
+        if let Some((kind, text)) = shown {
+            list_value(prefix, name.to_bytes(), kind, &text, first);
         }
     }
 }

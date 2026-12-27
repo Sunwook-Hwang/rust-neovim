@@ -483,7 +483,7 @@ fn eval_lambda(
     } else if cursor.peek() == b'(' {
         let site = CallSite {
             selfdict: None,
-            base: Some(&mut base),
+            base: Some(&base),
             lua_name: None,
         };
         call_func_rettv(e, cursor, context, ret, site)

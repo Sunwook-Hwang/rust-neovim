@@ -48,7 +48,7 @@ fn click(function: &CStr, id: i32, button: i32) {
         Value::new(TypedPayload::Unknown),
     ];
     let mut ret = Value::new(TypedPayload::Unknown);
-    crate::value::expression::evaluator::call_vim_function(&function, &mut args, &mut ret);
+    crate::value::expression::evaluator::call_vim_function(function, &mut args, &mut ret);
     ret.clear();
     with_mouse_state(|s| s.got_click = false);
 }

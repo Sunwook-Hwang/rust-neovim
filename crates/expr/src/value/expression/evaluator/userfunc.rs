@@ -1997,7 +1997,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
             }
             .map(|name| parser::deref_func_name(name, flags & 4 != 0));
             if let Some(called) = called {
-                if let Some(partial) = partial.as_deref_mut() {
+                if let Some(partial) = partial {
                     *partial = called.partial;
                 }
                 if let Some(name) = called.name {
@@ -4010,11 +4010,14 @@ pub fn reovim_user_get_user_func_name(
 }
 /// Lists the local variables of the running function.
 pub(super) fn list_func_vars(first: &mut i32) {
-    with_current_call(|fc| {
-        if fc.locals.refs > 0 {
-            vars::list_dict_vars(&fc.locals, c"l:", false, first);
-        }
-    });
+    let lend = |use_dict: &mut dyn FnMut(&Dict)| {
+        with_current_call(|fc| {
+            if fc.locals.refs > 0 {
+                use_dict(&fc.locals);
+            }
+        });
+    };
+    vars::list_dict_vars(lend, c"l:", false, first);
 }
 
 pub mod direct {
