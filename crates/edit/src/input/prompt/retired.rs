@@ -3,7 +3,7 @@
 //! now live here. Every pointer names the same object or function as the original C
 //! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
-use super::{reovim_get_keystroke, reovim_prompt_for_input};
+use super::reovim_get_keystroke;
 use core::ffi::c_void;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
@@ -23,9 +23,3 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
 
 /// `get_keystroke()` of the retired file.
 pub use super::reovim_get_keystroke as get_keystroke;
-
-/// `prompt_for_input()` of the retired file.
-///
-/// # Safety
-/// `prompt` is null or a NUL-terminated string; `mouse_used` is null or writable.
-pub use super::reovim_prompt_for_input as prompt_for_input;

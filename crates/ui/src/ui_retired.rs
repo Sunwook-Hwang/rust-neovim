@@ -60,12 +60,9 @@ thread_local! {
     static UI_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(crate) fn ui_ext_ptr() -> *mut bool {
-    UI_EXT.with(|e| e.as_ptr().cast())
-}
-
-pub(crate) fn ui_count_ptr() -> *mut usize {
-    UI_COUNT.with(Cell::as_ptr)
+/// How many UIs there are.
+pub(crate) fn ui_count() -> usize {
+    UI_COUNT.get()
 }
 
 pub(super) fn set_ui_ext(ext: [bool; EXT_COUNT]) {

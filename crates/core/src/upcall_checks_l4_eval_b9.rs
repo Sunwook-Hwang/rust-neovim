@@ -120,7 +120,7 @@ c!(reovim_upcall_l4e_v_internal_str, (U, *mut u8));
 c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
 c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
-c!(reovim_upcall_l4e_p_var_redir_str, (U, N));
+r!(reovim_upcall_l4e_p_var_redir_str, (&[u8]));
 c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
 r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
 r!(reovim_upcall_l4e_p_set_selfdict, (&mut Tv, &mut Dict));

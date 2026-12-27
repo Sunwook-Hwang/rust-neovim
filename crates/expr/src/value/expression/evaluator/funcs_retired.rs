@@ -100,7 +100,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::main_loop;
-    pub(crate) use crate::startup::globals_retired::on_print;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
     pub(crate) use crate::storage::buffer_retired::buflist_findnr;
     pub(crate) use crate::storage::buffer_retired::buflist_findpat;
@@ -127,7 +126,7 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char as schar_from_char;
-    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get as schar_get;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_text as schar_text;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start as ui_busy_start;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop as ui_busy_stop;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_current_col as ui_current_col;

@@ -371,7 +371,7 @@ pub mod upcall_exports {
         argument: Option<&core::ffi::CStr>,
         callback: crate::value::Callback,
         keys: reovim_base::expand::PromptKeys<'_>,
-    ) -> *mut u8 {
+    ) -> Option<reovim_base::allocation::HeapText> {
         crate::completion::reovim_getcmdline_prompt(
             first, prompt, highlight, context, argument, callback, keys,
         )
@@ -501,14 +501,14 @@ pub extern "C-unwind" fn reovim_upcall_l4e_should_abort(ret: i32) -> bool {
     crate::ex_eval::retired::c_should_abort(ret)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_cause_errthrow")]
-pub extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
-    mesg: *const u8,
+pub fn reovim_upcall_l4e_cause_errthrow(
+    message: &core::ffi::CStr,
     multiline: bool,
+    concat: bool,
     severe: bool,
-    ignore: bool,
-    suppress: *mut bool,
+    ignore: &mut bool,
 ) -> bool {
-    crate::ex_eval::pending::reovim_cause_errthrow(mesg, multiline, severe, ignore, suppress)
+    crate::ex_eval::pending::reovim_cause_errthrow(message, multiline, concat, severe, ignore)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_enter_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_enter_cleanup(csp: *mut core::ffi::c_void) {

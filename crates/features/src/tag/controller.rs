@@ -502,10 +502,7 @@ pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i
                     }
                     if choose {
                         let n = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                            ptr::null_mut(),
-                            0,
-                            false,
-                            ptr::null_mut(),
+                            None, 0, false, None,
                         );
                         if n <= 0 || n > cached_count() || reovim_base::editor_globals::got_int() {
                             if use_stack {

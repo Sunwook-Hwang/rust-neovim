@@ -174,27 +174,8 @@ fn set_fileformat(format: i32, flags: i32) {
 
 use crate::autocmd::retired::has_autocmd;
 use crate::options::option_retired::c_set_option_value_give_err as dn_set_option_value_give_err;
-use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as dn_prompt_for_input;
+use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-
-#[inline]
-fn prompt_for_input(
-    prompt: &core::ffi::CStr,
-    highlight: i32,
-    one_key: bool,
-    mouse: Option<&mut bool>,
-) -> i32 {
-    let mouse_ptr = mouse.map_or(ptr::null_mut(), |m| m as *mut bool);
-    // SAFETY: `prompt` is a valid NUL-terminated CStr; `mouse_ptr` is either null or a live `&mut bool`.
-    unsafe {
-        dn_prompt_for_input(
-            prompt.as_ptr().cast_mut().cast(),
-            highlight,
-            one_key,
-            mouse_ptr,
-        )
-    }
-}
 
 #[inline]
 fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
@@ -572,7 +553,7 @@ pub(super) fn recovery_external() -> bool {
 }
 pub(super) fn recovery_choose() -> i32 {
     prompt_for_input(
-        c"Enter number of swap file to use (0 to quit): ",
+        Some(c"Enter number of swap file to use (0 to quit): "),
         0,
         false,
         None,

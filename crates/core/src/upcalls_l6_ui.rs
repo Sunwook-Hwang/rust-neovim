@@ -4,6 +4,7 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
 use crate::event::unpacker::GridEvent;
+use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
 use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use core::ffi::c_void;
@@ -67,13 +68,21 @@ unsafe extern "Rust" {
     );
 }
 #[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "Rust" {
+    /// Gives a message to the UIs that draw messages themselves.
+    pub safe fn reovim_upcall_l6u_msg_show(message: &ShownMessage<'_>);
+    pub safe fn reovim_upcall_l6u_msg_showmode(chunks: &[ExtChunk]);
+    /// `previous_command`: only the messages of the last command.
+    pub safe fn reovim_upcall_l6u_msg_history_show(entries: &[HistoryEntry], previous_command: B);
+}
+#[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_init();
     pub safe fn reovim_upcall_l6u_do_autocmd_uienter_all();
     pub safe fn reovim_upcall_l6u_flush();
     pub safe fn reovim_upcall_l6u_has(a: N) -> B;
-    pub fn reovim_upcall_l6u_ext() -> *mut B;
-    pub fn reovim_upcall_l6u_count() -> *mut usize;
+    /// How many UIs there are.
+    pub safe fn reovim_upcall_l6u_count() -> usize;
     pub safe fn reovim_upcall_l6u_cursor_shape();
     pub safe fn reovim_upcall_l6u_cursor_shape_no_check_conceal();
     pub safe fn reovim_upcall_l6u_cursor_goto(a: N, b: N);
@@ -115,11 +124,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_cmdline_hide(a: I, b: B);
     pub fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
     pub fn reovim_upcall_l6u_c_set_icon(a: S);
-    pub fn reovim_upcall_l6u_c_msg_history_show(a: A, b: B);
     /// `d` is the screen character of the line above the messages.
     pub safe fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: u32, e: I, f: I);
-    pub fn reovim_upcall_l6u_c_msg_show(a: S, b: A, c: B, d: B, e: B, f: O, g: S);
-    pub fn reovim_upcall_l6u_c_msg_showmode(a: A);
     pub safe fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
     pub fn reovim_upcall_l6u_c_win_float_pos(
         a: I,
@@ -295,9 +301,14 @@ mod link_test_stubs {
     use super::*;
     type V = *mut c_void;
     crate::upcall_link_test_stubs! {
-        singleton reovim_upcall_l6u_count() -> *mut usize;
-        reovim_upcall_l6u_ext() -> *mut B;
+        reovim_upcall_l6u_count() -> usize;
     }
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_msg_show(_: &ShownMessage<'_>) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_msg_showmode(_: &[ExtChunk]) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_msg_history_show(_: &[HistoryEntry], _: B) {}
     // Rust values are lent to these two, so they have the Rust ABI.
     #[unsafe(no_mangle)]
     pub(crate) fn reovim_upcall_l6u_menu_get_cmd_modes(_: &core::ffi::CStr, _: B) -> N {
@@ -328,9 +339,7 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_resize(I, I, I);
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
         reovim_upcall_l6u_c_hl_attr_define(N, HlAttrs);
-        reovim_upcall_l6u_c_msg_history_show(A, B);
         reovim_upcall_l6u_c_msg_set_pos(I, I, B, u32, I, I);
-        reovim_upcall_l6u_c_msg_show(S, A, B, B, B, O, S);
         reovim_upcall_l6u_c_msg_showcmd(A);
         reovim_upcall_l6u_c_option_set(S, O);
         reovim_upcall_l6u_c_restart(S);

@@ -10,6 +10,9 @@ type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
 type U = *const u8;
 macro_rules! c {
+    ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
+        const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
+    };
     ($n:ident, ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: unsafe extern "C-unwind" fn($($a),*) -> $r = decls::$n; let _: unsafe extern "C-unwind" fn($($a),*) -> $r = defs::$n; };
     };
@@ -81,6 +84,9 @@ c!(
 c!(reovim_upcall_l5c_setmouse, ());
 c!(reovim_upcall_l5c_reset_dragwin, ());
 c!(reovim_upcall_l5c_mouse_find_win_inner, (*mut N, *mut N, *mut N) -> V);
-c!(reovim_upcall_l5c_jump_to_mouse, (N, *mut B, N) -> N);
+c!(
+    reovim_upcall_l5c_jump_to_mouse,
+    rust(N, Option<&mut B>, N) -> N
+);
 c!(reovim_upcall_l5c_cursor_mode_uses_syn_id, (N) -> B);
 c!(reovim_upcall_l5c_parse_shape_opt, (N) -> U);

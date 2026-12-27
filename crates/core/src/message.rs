@@ -1,8 +1,17 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
 pub mod capture;
 mod kind;
+pub mod output;
 pub mod retired;
-use crate::script::api_object::ApiString;
+use crate::allocation::Arena;
+use crate::script::{
+    api_build::{arena_array_of, arena_dict_of, array, pair, with_scratch_arena},
+    api_object::{
+        ApiArray, ApiObject, ApiString, boolean, dictionary, empty_string, integer, lent,
+        string as string_object,
+    },
+    api_value::{ApiValue, string_bytes, text_bytes},
+};
 use crate::unicode::CHARTAB;
 use crate::value::{
     TypedPayload,
@@ -12,32 +21,21 @@ use core::ptr;
 use kind::MessageId;
 pub use kind::PendingKind;
 use reovim_base::message_kind::MessageKind;
+use reovim_base::output_files::{REDIRECTION, VERBOSE};
 use reovim_base::screen_grid::{
     GridView, LineSpan, default_grid, default_view, message_grid, message_view, messages_throttled,
     set_message_view,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Chunk {
-    pub text: ApiString,
-    pub highlight: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Highlighted {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut Chunk,
-}
+/// A piece of a message, with the highlight group it is shown in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HistoryChunk {
-    /// NUL-terminated byte payload for display/API handoff.
+pub struct MessageChunk {
+    /// With a NUL behind it, and maybe others in it.
     text: Vec<u8>,
     highlight: i32,
 }
 
-impl HistoryChunk {
-    fn from_bytes(bytes: &[u8], highlight: i32) -> Self {
+impl MessageChunk {
+    pub fn from_bytes(bytes: &[u8], highlight: i32) -> Self {
         let mut text = Vec::with_capacity(bytes.len() + 1);
         text.extend_from_slice(bytes);
         text.push(0);
@@ -49,15 +47,21 @@ impl HistoryChunk {
         &self.text[..self.text.len().saturating_sub(1)]
     }
 
+    /// The text up to its first NUL.
+    fn cstr(&self) -> &core::ffi::CStr {
+        core::ffi::CStr::from_bytes_until_nul(&self.text).unwrap_or(c"")
+    }
+
     #[inline]
     fn cstr_bytes(&self) -> &[u8] {
         self.text.split(|&b| b == 0).next().unwrap_or(&[])
     }
 }
 
+/// A message of the history.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HistoryEntry {
-    chunks: Vec<HistoryChunk>,
+pub struct HistoryEntry {
+    chunks: Vec<MessageChunk>,
     kind: Option<PendingKind>,
     temporary: bool,
     append: bool,
@@ -67,6 +71,33 @@ impl HistoryEntry {
     #[inline]
     fn kind_bytes(&self) -> Option<&[u8]> {
         self.kind.as_deref().map(core::ffi::CStr::to_bytes)
+    }
+
+    /// `entries` as the array of the UI event `msg_history_show`; it borrows their texts.
+    pub fn api_array(entries: &[Self], arena: &mut Arena) -> ApiArray {
+        let items: Vec<ApiObject> = entries
+            .iter()
+            .map(|entry| {
+                let content: Vec<ApiObject> = entry
+                    .chunks
+                    .iter()
+                    .map(|chunk| {
+                        let attr = host::syn_id2attr(chunk.highlight);
+                        chunk_object(attr, chunk.bytes(), chunk.highlight, arena)
+                    })
+                    .collect();
+                let content = array(arena_array_of(Some(arena), &content));
+                array(arena_array_of(
+                    Some(arena),
+                    &[
+                        lent_text(entry.kind_bytes().unwrap_or_default()),
+                        content,
+                        boolean(entry.append),
+                    ],
+                ))
+            })
+            .collect();
+        arena_array_of(Some(arena), &items)
     }
 }
 
@@ -141,7 +172,7 @@ impl MessageHistory {
 
     fn push(
         &mut self,
-        chunks: Vec<HistoryChunk>,
+        chunks: Vec<MessageChunk>,
         kind: Option<PendingKind>,
         append: bool,
         temporary: bool,
@@ -199,8 +230,9 @@ thread_local! {
         core::cell::RefCell::new(ExtChunkBuffer::default());
 }
 
+/// A piece of a message for the UIs that draw messages themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ExtChunk {
+pub struct ExtChunk {
     attr: i32,
     /// NUL-terminated once sealed in `finish_current`; raw bytes while pending.
     text: Vec<u8>,
@@ -246,56 +278,51 @@ impl ExtChunkBuffer {
     }
 }
 
-fn with_ext_chunks_api_array<R>(
-    chunks: &[ExtChunk],
-    f: impl FnOnce(crate::script::api_object::ApiArray) -> R,
-) -> R {
-    use crate::script::api_object::{ApiArray, ApiData, ApiObject};
-    let mut tuples: Vec<[ApiObject; 3]> = chunks
-        .iter()
-        .map(|chunk| {
-            let text_len = chunk.text.len().saturating_sub(1);
-            let text = ApiString {
-                data: if text_len == 0 {
-                    ptr::null_mut()
-                } else {
-                    chunk.text.as_ptr().cast_mut()
-                },
-                size: text_len,
-            };
-            [
-                integer(i64::from(chunk.attr)),
-                ApiObject {
-                    kind: 4,
-                    data: ApiData { string: text },
-                },
-                integer(i64::from(chunk.highlight)),
-            ]
-        })
-        .collect();
-    let mut items: Vec<ApiObject> = tuples
-        .iter_mut()
-        .map(|tuple| ApiObject {
-            kind: 5,
-            data: ApiData {
-                array: ApiArray {
-                    size: 3,
-                    capacity: 3,
-                    items: tuple.as_mut_ptr(),
-                },
-            },
-        })
-        .collect();
-    let array = ApiArray {
-        size: items.len(),
-        capacity: items.capacity(),
-        items: if items.is_empty() {
-            ptr::null_mut()
-        } else {
-            items.as_mut_ptr()
-        },
-    };
-    f(array)
+impl ExtChunk {
+    /// `chunks` as the content of a UI event; it borrows their texts.
+    pub fn api_array(chunks: &[Self], arena: &mut Arena) -> ApiArray {
+        let items: Vec<ApiObject> = chunks
+            .iter()
+            .map(|chunk| {
+                let text = &chunk.text[..chunk.text.len().saturating_sub(1)];
+                chunk_object(chunk.attr, text, chunk.highlight, arena)
+            })
+            .collect();
+        arena_array_of(Some(arena), &items)
+    }
+}
+
+/// A message for the UIs that draw messages themselves (`msg_show`).
+pub struct ShownMessage<'a> {
+    pub kind: Option<&'a core::ffi::CStr>,
+    pub chunks: &'a [ExtChunk],
+    pub replace_last: bool,
+    pub history: bool,
+    pub append: bool,
+    /// An integer or a text; it borrows a text.
+    pub id: ApiObject,
+    pub trigger: Option<&'a core::ffi::CStr>,
+}
+
+/// `[attr, text, highlight]`.
+fn chunk_object(attr: i32, text: &[u8], highlight: i32, arena: &mut Arena) -> ApiObject {
+    array(arena_array_of(
+        Some(arena),
+        &[
+            integer(i64::from(attr)),
+            lent_text(text),
+            integer(i64::from(highlight)),
+        ],
+    ))
+}
+
+/// `text` as a string that borrows it.
+fn lent_text(text: &[u8]) -> ApiObject {
+    string_object(if text.is_empty() {
+        empty_string()
+    } else {
+        lent(text)
+    })
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScrollChunk {
@@ -497,7 +524,7 @@ impl ConfirmState {
         }
     }
 }
-#[repr(C)]
+/// What `nvim_echo()` says of a progress message besides its text.
 pub struct MessageData {
     pub source: ApiString,
     pub percent: i64,
@@ -505,22 +532,13 @@ pub struct MessageData {
     pub status: ApiString,
     pub data: crate::script::api_object::ApiDict,
 }
-pub unsafe fn reovim_hl_msg_free(message: Highlighted) {
-    // SAFETY: Caller passes a C-owned `Highlighted` whose chunk buffers and `items` array are heap-allocated.
-    unsafe {
-        for &chunk in highlighted_chunks(&message) {
-            reovim_base::allocation::ops::free(chunk.text.data.cast());
-        }
-        reovim_base::allocation::ops::free(message.items.cast());
-    }
-}
 fn clear_history(keep: i32) {
     HISTORY.with(|h| h.borrow_mut().clear(keep));
 }
 fn clear_temporary() {
     HISTORY.with(|h| h.borrow_mut().clear_temporary());
 }
-fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
+fn push_history_chunks(chunks: Vec<MessageChunk>, temporary: bool) {
     HISTORY.with(|h| h.borrow_mut().take_pending_clear_temp());
     if reovim_base::editor_globals::msg_hist_off() || reovim_base::editor_globals::msg_silent() != 0
     {
@@ -530,22 +548,6 @@ fn push_history_chunks(chunks: Vec<HistoryChunk>, temporary: bool) {
     let kind = host::kind();
     HISTORY.with(|h| h.borrow_mut().push(chunks, kind, append, temporary));
     host::history_added().store(true, core::sync::atomic::Ordering::Relaxed);
-}
-unsafe fn copy_highlighted_chunks(message: Highlighted) -> Vec<HistoryChunk> {
-    // SAFETY: Caller passes a valid `Highlighted` with `message.size` initialized `Chunk`s.
-    unsafe {
-        let slice = highlighted_chunks(&message);
-        let mut chunks = Vec::with_capacity(slice.len());
-        for &chunk in slice {
-            let bytes = if chunk.text.data.is_null() || chunk.text.size == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
-            };
-            chunks.push(HistoryChunk::from_bytes(bytes, chunk.highlight));
-        }
-        chunks
-    }
 }
 #[inline]
 fn trim_history_newlines(mut bytes: &[u8]) -> &[u8] {
@@ -568,7 +570,7 @@ fn add_history_bytes(bytes: &[u8], highlight: i32) {
     if trimmed.is_empty() {
         return;
     }
-    push_history_chunks(vec![HistoryChunk::from_bytes(trimmed, highlight)], false);
+    push_history_chunks(vec![MessageChunk::from_bytes(trimmed, highlight)], false);
 }
 
 fn end_line() {
@@ -1246,139 +1248,20 @@ pub extern "C-unwind" fn reovim_msg_outnum(number: i32) {
     out_number(number)
 }
 
-fn empty_array() -> crate::script::api_object::ApiArray {
-    crate::script::api_object::ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-/// Copies `src` into a freshly C-allocated (`xmalloc`) array and returns `(items, size, capacity)`.
-/// Returns `(null, 0, 0)` when `src` is empty.
-fn alloc_c_slice<T: Copy>(src: &[T]) -> (*mut T, usize, usize) {
-    if src.is_empty() {
-        return (ptr::null_mut(), 0, 0);
-    }
-    let byte_len = core::mem::size_of_val(src);
-    // SAFETY: `byte_len > 0` and `src` is valid for `src.len()` contiguous `Copy` items; ownership transfers to C `free`.
-    let dst = unsafe {
-        let dst = crate::allocation::xmalloc(byte_len).cast::<T>();
-        ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
-        dst
-    };
-    (dst, src.len(), src.len())
-}
-
-/// Allocates a C-owned (`xmalloc`) NUL-terminated copy of `bytes` (always non-null).
-fn alloc_c_cstr(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes; `reovim_xmemdupz` allocates `len + 1` NUL-terminated bytes.
-    unsafe { crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
-/// Allocates a C-owned NUL-terminated `ApiString` copy of `bytes` (or an empty null `ApiString`).
-fn alloc_api_string(bytes: &[u8]) -> ApiString {
-    if bytes.is_empty() {
-        return ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        };
-    }
-    ApiString {
-        data: alloc_c_cstr(bytes),
-        size: bytes.len(),
-    }
-}
 #[inline]
-const fn nil_object() -> crate::script::api_object::ApiObject {
-    crate::script::api_object::ApiObject {
-        kind: retired::K_OBJECT_TYPE_NIL,
-        data: crate::script::api_object::ApiData { integer: 0 },
+fn api_object_integer(obj: ApiObject) -> Option<i64> {
+    match ApiValue::decode(&obj) {
+        Some(ApiValue::Integer(number)) => Some(number),
+        _ => None,
     }
 }
 
 #[inline]
-const fn integer(value: i64) -> crate::script::api_object::ApiObject {
-    crate::script::api_object::ApiObject {
-        kind: retired::K_OBJECT_TYPE_INTEGER,
-        data: crate::script::api_object::ApiData { integer: value },
-    }
-}
-
-#[inline]
-const fn dict_object(
-    dict: crate::script::api_object::ApiDict,
-) -> crate::script::api_object::ApiObject {
-    crate::script::api_object::ApiObject {
-        kind: retired::K_OBJECT_TYPE_DICT,
-        data: crate::script::api_object::ApiData { dict },
-    }
-}
-
-#[inline]
-fn api_object_integer(obj: crate::script::api_object::ApiObject) -> Option<i64> {
-    if obj.kind == retired::K_OBJECT_TYPE_INTEGER {
-        // SAFETY: `kind == K_OBJECT_TYPE_INTEGER` guarantees `data.integer` is the active union arm.
-        Some(unsafe { obj.data.integer })
-    } else {
-        None
-    }
-}
-
-#[inline]
-fn next_ext_message_id(
-    current: crate::script::api_object::ApiObject,
-    cur_next: i64,
-) -> (i64, crate::script::api_object::ApiObject) {
+fn next_ext_message_id(current: ApiObject, cur_next: i64) -> (i64, ApiObject) {
     let updated_next = cur_next + i64::from(api_object_integer(current) == Some(cur_next));
     (updated_next, integer(updated_next))
 }
 
-#[inline]
-fn api_string_cstr(text: &'static core::ffi::CStr) -> ApiString {
-    ApiString {
-        data: text.as_ptr().cast::<u8>().cast_mut(),
-        size: text.to_bytes().len(),
-    }
-}
-#[inline]
-fn api_string_opt_cstr(text: Option<&core::ffi::CStr>) -> ApiString {
-    match text {
-        Some(cstr) => ApiString {
-            data: cstr.as_ptr().cast::<u8>().cast_mut(),
-            size: cstr.to_bytes().len(),
-        },
-        None => ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        },
-    }
-}
-fn init_chunks() -> *mut crate::script::api_object::ApiArray {
-    let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
-    reovim_base::editor_globals::set_msg_col(0);
-    let mut entries = Vec::with_capacity(chunks.len());
-    for chunk in chunks {
-        let text_len = chunk.text.len().saturating_sub(1);
-        let pair = [
-            integer(i64::from(chunk.attr)),
-            string_object(alloc_api_string(&chunk.text[..text_len])),
-            integer(i64::from(chunk.highlight)),
-        ];
-        let (items, size, capacity) = alloc_c_slice(&pair);
-        entries.push(array_object(crate::script::api_object::ApiArray {
-            size,
-            capacity,
-            items,
-        }));
-    }
-    let (items, size, capacity) = alloc_c_slice(&entries);
-    let out = crate::script::api_object::ApiArray {
-        size,
-        capacity,
-        items,
-    };
-    alloc_c_slice(&[out]).0
-}
 fn emit_chunk() {
     EXT_CHUNKS.with(|cell| cell.borrow_mut().finish_current());
 }
@@ -1399,23 +1282,19 @@ fn show_external() {
     if !chunks.is_empty() {
         reovim_base::editor_globals::set_msg_col(0);
         let id = host::message_id();
-        with_ext_chunks_api_array(&chunks, |content| {
-            let kind = host::kind();
-            let trigger = host::trigger();
-            host::ui_msg_show(
-                api_string_opt_cstr(kind.as_deref()),
-                content,
-                reovim_base::editor_globals::msg_ext_overwrite(),
-                host::history_added().load(core::sync::atomic::Ordering::Relaxed),
-                host::append().load(core::sync::atomic::Ordering::Relaxed),
-                id.object(),
-                api_string_opt_cstr(trigger.as_deref()),
-            );
+        retired::ui_msg_show(&ShownMessage {
+            kind: host::kind().as_deref(),
+            chunks: &chunks,
+            replace_last: reovim_base::editor_globals::msg_ext_overwrite(),
+            history: host::history_added().load(core::sync::atomic::Ordering::Relaxed),
+            append: host::append().load(core::sync::atomic::Ordering::Relaxed),
+            id: id.object(),
+            trigger: host::trigger().as_deref(),
         });
         if !host::history_added().load(core::sync::atomic::Ordering::Relaxed) {
             let history_chunks = chunks
                 .into_iter()
-                .map(|chunk| HistoryChunk {
+                .map(|chunk| MessageChunk {
                     text: chunk.text,
                     highlight: chunk.highlight,
                 })
@@ -1441,12 +1320,7 @@ fn flush_showmode() {
         emit_chunk();
         let chunks = EXT_CHUNKS.with(|cell| cell.borrow_mut().take_chunks());
         reovim_base::editor_globals::set_msg_col(0);
-        with_ext_chunks_api_array(&chunks, |content| {
-            // SAFETY: Main-thread UI callback with borrowed `EXT_CHUNKS` `ApiArray`.
-            unsafe {
-                retired::ui_call_msg_showmode(content);
-            }
-        });
+        retired::ui_msg_showmode(&chunks);
     }
 }
 fn use_printf() -> bool {
@@ -1459,18 +1333,15 @@ fn use_printf() -> bool {
 fn show_empty_text() {
     if host::ui_ext_messages() {
         flush_external();
-        host::ui_msg_show(
-            api_string_cstr(c"empty"),
-            empty_array(),
-            false,
-            false,
-            false,
-            integer(-1),
-            ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            },
-        );
+        retired::ui_msg_show(&ShownMessage {
+            kind: Some(c"empty"),
+            chunks: &[],
+            replace_last: false,
+            history: false,
+            append: false,
+            id: integer(-1),
+            trigger: None,
+        });
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
     }
 }
@@ -1508,9 +1379,6 @@ fn deliver_bytes(bytes: &[u8], highlight: i32, history: bool, empty_cstr: bool) 
     reovim_base::editor_globals::set_need_fileinfo(false);
 }
 
-pub extern "C-unwind" fn reovim_msg_ext_init_chunks() -> *mut crate::script::api_object::ApiArray {
-    init_chunks()
-}
 pub extern "C-unwind" fn reovim_msg_ext_emit_chunk() {
     emit_chunk();
 }
@@ -1524,41 +1392,27 @@ pub extern "C-unwind" fn reovim_msg_use_printf() -> i32 {
     i32::from(use_printf())
 }
 
-fn verbose_open() -> i32 {
-    if host::verbose_stream()
-        .load(core::sync::atomic::Ordering::Relaxed)
-        .is_null()
-        && !host::verbose_opened().load(core::sync::atomic::Ordering::Relaxed)
-    {
+/// Opens the file of 'verbosefile', once. False when that failed now.
+fn verbose_open() -> bool {
+    if !VERBOSE.is_open() && !host::verbose_opened().load(core::sync::atomic::Ordering::Relaxed) {
         host::verbose_opened().store(true, core::sync::atomic::Ordering::Relaxed);
-        let verbose_file = reovim_base::option_values::VERBOSEFILE.read();
-        let path = verbose_file.as_ptr().cast();
-        // SAFETY: `path` is NUL-terminated and valid while `verbose_file` is held.
-        let stream = unsafe {
-            let stream = retired::os_fopen(path, c"a".as_ptr().cast());
-            if stream.is_null() {
-                semsg_fmt(reovim_base::errors::E_NOTOPEN, &[FormatArg::from_ptr(path)]);
-            }
-            stream
-        };
-        host::verbose_stream().store(stream, core::sync::atomic::Ordering::Relaxed);
-        if stream.is_null() {
-            return 0;
+        // A copy: the message of the error can run user code that sets the option.
+        let name: std::ffi::CString = reovim_base::option_values::VERBOSEFILE.read().to_owned();
+        let file = reovim_base::output_files::open(&name, true).ok();
+        if file.is_none() {
+            semsg_fmt(reovim_base::errors::E_NOTOPEN, &[FormatArg::Str(&name)]);
+            return false;
         }
+        VERBOSE.replace(file);
     }
-    1
+    true
 }
 fn verbose_stop() {
-    let stream =
-        host::verbose_stream().swap(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
-    if !stream.is_null() {
-        // SAFETY: `stream` was opened by `os_fopen` and swapped out exclusively once.
-        unsafe { retired::fclose(stream) };
-    }
+    VERBOSE.close();
     host::verbose_opened().store(false, core::sync::atomic::Ordering::Relaxed);
 }
 fn redirecting() -> bool {
-    host::has_redirect_file()
+    REDIRECTION.is_open()
         || host::has_verbose_file()
         || reovim_base::editor_globals::redir_reg() != 0
         || (reovim_base::editor_globals::redir_vname() != 0)
@@ -1584,80 +1438,45 @@ fn redirect_bytes(bytes: &[u8]) {
     if reovim_base::editor_globals::redir_off() {
         return;
     }
-    if host::has_verbose_file()
-        && host::verbose_stream()
-            .load(core::sync::atomic::Ordering::Relaxed)
-            .is_null()
-    {
+    if host::has_verbose_file() && !VERBOSE.is_open() {
         verbose_open();
     }
     if !redirecting() {
         return;
     }
-    // SAFETY: Main-thread message redirection targets and C-ABI upcalls uphold Neovim invariants.
-    unsafe {
-        let first = bytes.first().copied().unwrap_or(0);
-        if first != b'\n' && first != b'\r' {
-            while host::redirection_column().load(core::sync::atomic::Ordering::Relaxed)
-                < reovim_base::editor_globals::msg_col()
-            {
-                capture::write(b" ");
-                if reovim_base::editor_globals::redir_reg() != 0 {
-                    crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                        reovim_base::editor_globals::redir_reg(),
-                        c" ".as_ptr().cast(),
-                        1,
-                        1,
-                    );
-                } else if reovim_base::editor_globals::redir_vname() != 0 {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
-                        c" ".as_ptr().cast(),
-                        -1,
-                    );
-                } else {
-                    let redir = host::read_global(host::redirect_file());
-                    if !redir.is_null() {
-                        retired::fputs(c" ".as_ptr().cast(), redir);
-                    }
-                }
-                let verbose_fd = host::verbose_stream().load(core::sync::atomic::Ordering::Relaxed);
-                if !verbose_fd.is_null() {
-                    retired::fputs(c" ".as_ptr().cast(), verbose_fd);
-                }
-                host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let first = bytes.first().copied().unwrap_or(0);
+    if first != b'\n' && first != b'\r' {
+        while host::redirection_column().load(core::sync::atomic::Ordering::Relaxed)
+            < reovim_base::editor_globals::msg_col()
+        {
+            capture::write(b" ");
+            if reovim_base::editor_globals::redir_reg() != 0 {
+                add_to_register(b" ");
+            } else if reovim_base::editor_globals::redir_vname() != 0 {
+                add_to_variable(b" ");
+            } else {
+                REDIRECTION.write(b" ");
             }
+            VERBOSE.write(b" ");
+            host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         }
-        let capturing = capture::is_active();
-        capture::write(bytes);
-        if reovim_base::editor_globals::redir_reg() != 0 {
-            crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-                reovim_base::editor_globals::redir_reg(),
-                bytes.as_ptr(),
-                bytes.len() as isize,
-                1,
-            );
-        }
-        if reovim_base::editor_globals::redir_vname() != 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
-                bytes.as_ptr(),
-                bytes.len() as i32,
-            );
-        }
-        let redir = host::read_global(host::redirect_file());
-        for &b in bytes {
-            if reovim_base::editor_globals::redir_reg() == 0
-                && reovim_base::editor_globals::redir_vname() == 0
-                && !capturing
-                && !redir.is_null()
-            {
-                retired::fputc((b as i8) as i32, redir);
-            }
-            let verbose_fd = host::verbose_stream().load(core::sync::atomic::Ordering::Relaxed);
-            if !verbose_fd.is_null() {
-                retired::fputc((b as i8) as i32, verbose_fd);
-            }
-            advance_redirection_column(b);
-        }
+    }
+    let capturing = capture::is_active();
+    capture::write(bytes);
+    let to_register = reovim_base::editor_globals::redir_reg() != 0;
+    if to_register {
+        add_to_register(bytes);
+    }
+    let to_variable = reovim_base::editor_globals::redir_vname() != 0;
+    if to_variable {
+        add_to_variable(bytes);
+    }
+    if !to_register && !to_variable && !capturing {
+        REDIRECTION.write(bytes);
+    }
+    VERBOSE.write(bytes);
+    for &b in bytes {
+        advance_redirection_column(b);
     }
     if reovim_base::editor_globals::msg_silent() != 0 {
         reovim_base::editor_globals::set_msg_col(
@@ -1665,73 +1484,68 @@ fn redirect_bytes(bytes: &[u8]) {
         );
     }
 }
+/// Adds `text` to the register of `:redir @{a-z}`.
+fn add_to_register(text: &[u8]) {
+    let register = reovim_base::editor_globals::redir_reg();
+    crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(register, text, true);
+}
+/// Adds `text` to the variable of `:redir => {var}`.
+fn add_to_variable(text: &[u8]) {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(text);
+}
 
 fn console_bytes(bytes: &[u8]) {
     let bytes = match bytes.iter().position(|&b| b == 0) {
         Some(i) => &bytes[..i],
         None => bytes,
     };
-    // SAFETY: Main-thread message subsystem state and print callback/stdio streams uphold Neovim invariants.
-    unsafe {
-        if !(*host::print_callback()).is_none() {
-            let mut cstr_buf = Vec::with_capacity(bytes.len() + 1);
-            cstr_buf.extend_from_slice(bytes);
-            cstr_buf.push(0);
-            let argument = crate::value::Value::new(TypedPayload::Text(cstr_buf.as_mut_ptr()));
-            let mut result = crate::value::Value::unknown();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                &*host::print_callback(),
-                &mut [argument, crate::value::Value::unknown()],
-                &mut result,
+    if let Some(callback) = output::print_callback() {
+        let text = TypedPayload::Text(crate::value::duplicate_bytes(bytes));
+        let mut arguments = [
+            crate::value::Value::new(text),
+            crate::value::Value::unknown(),
+        ];
+        let mut result = crate::value::Value::unknown();
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&callback, &mut arguments, &mut result);
+        arguments[0].clear();
+        result.clear();
+        return;
+    }
+    let info = reovim_base::editor_globals::info_message();
+    let silent = reovim_base::editor_globals::silent_mode();
+    let shown = !(silent && host::verbose_level_val() == 0);
+    let returns = !info && !silent && !reovim_base::editor_globals::headless_mode();
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let rest = &bytes[pos..];
+        let (length, code) = crate::utf8::decode_with_length_slice(rest);
+        let length = length.clamp(1, rest.len());
+        if rest[0] == b'\n' && returns {
+            out.push(b'\r');
+        }
+        out.extend_from_slice(&rest[..length]);
+        let cells = host::char2cells(code);
+        if rest[0] == b'\r' || rest[0] == b'\n' {
+            reovim_base::editor_globals::set_msg_col(0);
+            reovim_base::editor_globals::set_msg_didout(false);
+        } else {
+            reovim_base::editor_globals::set_msg_col(
+                reovim_base::editor_globals::msg_col() + cells,
             );
-            result.clear();
-            return;
+            reovim_base::editor_globals::set_msg_didout(true);
         }
-        let mut pos = 0usize;
-        while pos < bytes.len() {
-            let rest = &bytes[pos..];
-            let (length, code) = crate::utf8::decode_with_length_slice(rest);
-            let length = length.clamp(1, rest.len());
-            if !(reovim_base::editor_globals::silent_mode() && host::verbose_level_val() == 0) {
-                let mut buffer = [0u8; 8];
-                let offset = usize::from(
-                    rest[0] == b'\n'
-                        && !reovim_base::editor_globals::info_message()
-                        && !reovim_base::editor_globals::silent_mode()
-                        && !reovim_base::editor_globals::headless_mode(),
-                );
-                if offset != 0 {
-                    buffer[0] = b'\r';
-                }
-                let copy_len = length.min(buffer.len() - 1 - offset);
-                buffer[offset..offset + copy_len].copy_from_slice(&rest[..copy_len]);
-                buffer[offset + copy_len] = 0;
-                retired::fputs(
-                    buffer.as_ptr(),
-                    if reovim_base::editor_globals::info_message() {
-                        host::read_global(host::standard_out())
-                    } else {
-                        host::read_global(host::standard_error())
-                    },
-                );
-            }
-            let cells = host::char2cells(code);
-            if rest[0] == b'\r' || rest[0] == b'\n' {
-                reovim_base::editor_globals::set_msg_col(0);
-                reovim_base::editor_globals::set_msg_didout(false);
-            } else {
-                reovim_base::editor_globals::set_msg_col(
-                    reovim_base::editor_globals::msg_col() + cells,
-                );
-                reovim_base::editor_globals::set_msg_didout(true);
-            }
-            pos += length;
-        }
+        pos += length;
+    }
+    if shown && info {
+        output::write_stdout(&out);
+    } else if shown {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), &out);
     }
 }
 
 pub extern "C-unwind" fn reovim_verbose_open() -> i32 {
-    verbose_open()
+    i32::from(verbose_open())
 }
 pub extern "C-unwind" fn reovim_verbose_stop() {
     verbose_stop()
@@ -2102,194 +1916,186 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
         );
         return;
     }
-    // SAFETY: Main-thread message grid and L6 grid/UI upcalls uphold Neovim invariants.
-    unsafe {
-        let print_attr =
-            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
-        validate_grid();
-        reovim_base::editor_globals::set_cmdline_was_last_drawn(
-            reovim_base::editor_globals::redrawing_cmdline(),
-        );
-        let mut pending = -1;
-        let mut source = DisplaySource::Borrowed(bytes);
-        let mut pos = 0usize;
-        let mut saved_start = 0usize;
-        loop {
-            if reovim_base::editor_globals::msg_col() >= host::columns_val() {
-                if reovim_base::option_values::MORE.get() && !recurse {
-                    let chunk = &source.as_bytes()[saved_start..pos];
-                    SCROLLBACK.with(|sb| {
-                        sb.borrow_mut()
-                            .store_bytes(chunk, highlight, saved_column, true);
-                    });
-                    saved_start = pos;
-                    saved_column = 0;
-                }
-                if reovim_base::editor_globals::msg_no_more()
-                    && reovim_base::editor_globals::lines_left() == 0
-                {
-                    break;
-                }
-                reovim_base::editor_globals::set_msg_col(0);
-                reovim_base::editor_globals::set_msg_row(
-                    reovim_base::editor_globals::msg_row() + 1,
-                );
-                reovim_base::editor_globals::set_msg_didout(false);
+    let print_attr =
+        crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
+    validate_grid();
+    reovim_base::editor_globals::set_cmdline_was_last_drawn(
+        reovim_base::editor_globals::redrawing_cmdline(),
+    );
+    let mut pending = -1;
+    let mut source = DisplaySource::Borrowed(bytes);
+    let mut pos = 0usize;
+    let mut saved_start = 0usize;
+    loop {
+        if reovim_base::editor_globals::msg_col() >= host::columns_val() {
+            if reovim_base::option_values::MORE.get() && !recurse {
+                let chunk = &source.as_bytes()[saved_start..pos];
+                SCROLLBACK.with(|sb| {
+                    sb.borrow_mut()
+                        .store_bytes(chunk, highlight, saved_column, true);
+                });
+                saved_start = pos;
+                saved_column = 0;
             }
-            if reovim_base::editor_globals::msg_row() >= host::rows_val() {
-                reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
-                if reovim_base::editor_globals::msg_no_more()
-                    && reovim_base::editor_globals::lines_left() == 0
-                {
-                    break;
-                }
-                if !recurse {
-                    if pending >= 0 {
-                        line_flush();
-                        pending = -1;
-                    }
-                    scroll_up(true, false);
-                    increment_scrolled();
-                    host::set_wait_return(true);
-                    reovim_base::editor_globals::set_redraw_cmdline(true);
-                    if reovim_base::editor_globals::cmdline_row() > 0
-                        && !reovim_base::editor_globals::exmode_active()
-                    {
-                        reovim_base::editor_globals::set_cmdline_row(
-                            reovim_base::editor_globals::cmdline_row() - 1,
-                        );
-                    }
-                    if reovim_base::editor_globals::lines_left() > 0 {
-                        reovim_base::editor_globals::set_lines_left(
-                            reovim_base::editor_globals::lines_left() - 1,
-                        );
-                    }
-                    if reovim_base::option_values::MORE.get()
-                        && reovim_base::editor_globals::lines_left() == 0
-                        && host::state_val() != retired::MODE_HITRETURN
-                        && !reovim_base::editor_globals::msg_no_more()
-                        && !reovim_base::editor_globals::exmode_active()
-                    {
-                        if more_prompt(0) {
-                            let mut buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
-                            let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-                            buf.truncate(nul);
-                            source = DisplaySource::Owned(buf);
-                            pos = 0;
-                            saved_start = 0;
-                        }
-                        if reovim_base::editor_globals::quit_more() {
-                            return;
-                        }
-                    }
-                }
-            }
-            if pos >= source.as_bytes().len() {
+            if reovim_base::editor_globals::msg_no_more()
+                && reovim_base::editor_globals::lines_left() == 0
+            {
                 break;
             }
-            let cur_byte = source.as_bytes()[pos];
-            if reovim_base::editor_globals::msg_row() != pending
-                && (cur_byte >= 0x20 || cur_byte == b'\t')
+            reovim_base::editor_globals::set_msg_col(0);
+            reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::msg_row() + 1);
+            reovim_base::editor_globals::set_msg_didout(false);
+        }
+        if reovim_base::editor_globals::msg_row() >= host::rows_val() {
+            reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
+            if reovim_base::editor_globals::msg_no_more()
+                && reovim_base::editor_globals::lines_left() == 0
             {
+                break;
+            }
+            if !recurse {
                 if pending >= 0 {
                     line_flush();
+                    pending = -1;
                 }
-                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-                    message_view(),
-                    reovim_base::editor_globals::msg_row(),
-                );
-                pending = reovim_base::editor_globals::msg_row();
-            }
-            if cur_byte >= 0x20 {
-                let rest = &source.as_bytes()[pos..];
-                let mut cells = unicode_cells_slice(rest);
-                let len = cluster_slice(rest, true);
-                if cells > 1 && reovim_base::editor_globals::msg_col() == host::columns_val() - 1 {
-                    let attr = host::default_hl_at(retired::HLF_AT);
-                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                        reovim_base::editor_globals::msg_col(),
-                        c">".as_ptr().cast(),
-                        1,
-                        attr,
+                scroll_up(true, false);
+                increment_scrolled();
+                host::set_wait_return(true);
+                reovim_base::editor_globals::set_redraw_cmdline(true);
+                if reovim_base::editor_globals::cmdline_row() > 0
+                    && !reovim_base::editor_globals::exmode_active()
+                {
+                    reovim_base::editor_globals::set_cmdline_row(
+                        reovim_base::editor_globals::cmdline_row() - 1,
                     );
-                    cells = 1;
-                } else {
-                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
+                }
+                if reovim_base::editor_globals::lines_left() > 0 {
+                    reovim_base::editor_globals::set_lines_left(
+                        reovim_base::editor_globals::lines_left() - 1,
+                    );
+                }
+                if reovim_base::option_values::MORE.get()
+                    && reovim_base::editor_globals::lines_left() == 0
+                    && host::state_val() != retired::MODE_HITRETURN
+                    && !reovim_base::editor_globals::msg_no_more()
+                    && !reovim_base::editor_globals::exmode_active()
+                {
+                    if more_prompt(0) {
+                        let mut buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
+                        let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                        buf.truncate(nul);
+                        source = DisplaySource::Owned(buf);
+                        pos = 0;
+                        saved_start = 0;
+                    }
+                    if reovim_base::editor_globals::quit_more() {
+                        return;
+                    }
+                }
+            }
+        }
+        if pos >= source.as_bytes().len() {
+            break;
+        }
+        let cur_byte = source.as_bytes()[pos];
+        if reovim_base::editor_globals::msg_row() != pending
+            && (cur_byte >= 0x20 || cur_byte == b'\t')
+        {
+            if pending >= 0 {
+                line_flush();
+            }
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
+                message_view(),
+                reovim_base::editor_globals::msg_row(),
+            );
+            pending = reovim_base::editor_globals::msg_row();
+        }
+        if cur_byte >= 0x20 {
+            let rest = &source.as_bytes()[pos..];
+            let mut cells = unicode_cells_slice(rest);
+            let len = cluster_slice(rest, true);
+            if cells > 1 && reovim_base::editor_globals::msg_col() == host::columns_val() - 1 {
+                let attr = host::default_hl_at(retired::HLF_AT);
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
+                    reovim_base::editor_globals::msg_col(),
+                    b">",
+                    attr,
+                );
+                cells = 1;
+            } else {
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
+                    reovim_base::editor_globals::msg_col(),
+                    &rest[..len as usize],
+                    print_attr,
+                );
+                pos += len as usize;
+            }
+            reovim_base::editor_globals::set_msg_didout(true);
+            reovim_base::editor_globals::set_msg_col(
+                reovim_base::editor_globals::msg_col() + cells,
+            );
+        } else {
+            pos += 1;
+            match cur_byte {
+                b'\n' => {
+                    reovim_base::editor_globals::set_msg_didout(false);
+                    reovim_base::editor_globals::set_msg_col(0);
+                    reovim_base::editor_globals::set_msg_row(
+                        reovim_base::editor_globals::msg_row() + 1,
+                    );
+                    if reovim_base::option_values::MORE.get() && !recurse {
+                        let chunk = &source.as_bytes()[saved_start..pos];
+                        SCROLLBACK.with(|sb| {
+                            sb.borrow_mut()
+                                .store_bytes(chunk, highlight, saved_column, true);
+                        });
+                        saved_start = pos;
+                        saved_column = 0;
+                    }
+                }
+                b'\r' => reovim_base::editor_globals::set_msg_col(0),
+                8 => {
+                    if reovim_base::editor_globals::msg_col() != 0 {
+                        reovim_base::editor_globals::set_msg_col(
+                            reovim_base::editor_globals::msg_col() - 1,
+                        );
+                    }
+                }
+                b'\t' => loop {
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
                         reovim_base::editor_globals::msg_col(),
-                        rest.as_ptr(),
-                        len,
+                        b" ",
                         print_attr,
                     );
-                    pos += len as usize;
-                }
-                reovim_base::editor_globals::set_msg_didout(true);
-                reovim_base::editor_globals::set_msg_col(
-                    reovim_base::editor_globals::msg_col() + cells,
-                );
-            } else {
-                pos += 1;
-                match cur_byte {
-                    b'\n' => {
-                        reovim_base::editor_globals::set_msg_didout(false);
-                        reovim_base::editor_globals::set_msg_col(0);
-                        reovim_base::editor_globals::set_msg_row(
-                            reovim_base::editor_globals::msg_row() + 1,
-                        );
-                        if reovim_base::option_values::MORE.get() && !recurse {
-                            let chunk = &source.as_bytes()[saved_start..pos];
-                            SCROLLBACK.with(|sb| {
-                                sb.borrow_mut()
-                                    .store_bytes(chunk, highlight, saved_column, true);
-                            });
-                            saved_start = pos;
-                            saved_column = 0;
-                        }
+                    reovim_base::editor_globals::set_msg_col(
+                        reovim_base::editor_globals::msg_col() + 1,
+                    );
+                    if reovim_base::editor_globals::msg_col() == host::columns_val()
+                        || reovim_base::editor_globals::msg_col() & 7 == 0
+                    {
+                        break;
                     }
-                    b'\r' => reovim_base::editor_globals::set_msg_col(0),
-                    8 => {
-                        if reovim_base::editor_globals::msg_col() != 0 {
-                            reovim_base::editor_globals::set_msg_col(
-                                reovim_base::editor_globals::msg_col() - 1,
-                            );
-                        }
-                    }
-                    b'\t' => loop {
-                        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                            reovim_base::editor_globals::msg_col(),
-                            c" ".as_ptr().cast(),
-                            1,
-                            print_attr,
-                        );
-                        reovim_base::editor_globals::set_msg_col(
-                            reovim_base::editor_globals::msg_col() + 1,
-                        );
-                        if reovim_base::editor_globals::msg_col() == host::columns_val()
-                            || reovim_base::editor_globals::msg_col() & 7 == 0
-                        {
-                            break;
-                        }
-                    },
-                    7 => host::beep(host::shell_bell()),
-                    _ => {}
-                }
+                },
+                7 => host::beep(host::shell_bell()),
+                _ => {}
             }
         }
-        if pending >= 0 {
-            line_flush();
-        }
-        cursor_goto(
-            reovim_base::editor_globals::msg_row(),
-            reovim_base::editor_globals::msg_col(),
-        );
-        if reovim_base::option_values::MORE.get() && !recurse {
-            let chunk = &source.as_bytes()[saved_start..pos];
-            SCROLLBACK.with(|sb| {
-                sb.borrow_mut()
-                    .store_bytes(chunk, highlight, saved_column, false);
-            });
-        }
-        check();
     }
+    if pending >= 0 {
+        line_flush();
+    }
+    cursor_goto(
+        reovim_base::editor_globals::msg_row(),
+        reovim_base::editor_globals::msg_col(),
+    );
+    if reovim_base::option_values::MORE.get() && !recurse {
+        let chunk = &source.as_bytes()[saved_start..pos];
+        SCROLLBACK.with(|sb| {
+            sb.borrow_mut()
+                .store_bytes(chunk, highlight, saved_column, false);
+        });
+    }
+    check();
 }
 
 pub extern "C-unwind" fn reovim_msg_check() {
@@ -2433,31 +2239,19 @@ pub fn reovim_msg_id_exists(id: i64) -> bool {
 
 fn more_message(full: bool) {
     let rows = host::rows_val();
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        let attr = host::default_hl_at(retired::HLF_M);
-        let attr =
-            crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(message_view(), rows - 1);
-        let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-            0,
-            c"-- More --".as_ptr().cast(),
-            -1,
+    let attr = host::default_hl_at(retired::HLF_M);
+    let attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(grid_highlight(), attr);
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(message_view(), rows - 1);
+    let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(0, b"-- More --", attr);
+    if full {
+        len += crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_text(
+            len,
+            b" SPACE/d/j: screen/page/line down, b/u/k: up, q: quit ",
             attr,
         );
-        if full {
-            len += crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                len,
-                c" SPACE/d/j: screen/page/line down, b/u/k: up, q: quit "
-                    .as_ptr()
-                    .cast(),
-                -1,
-                attr,
-            );
-        }
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_cursor_goto(len);
-        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
     }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_cursor_goto(len);
+    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
 }
 fn pager_clear(start: i32, end: i32) {
     host::grid_clear(start, end, 0, host::columns_val());
@@ -2548,154 +2342,149 @@ fn more_prompt(typed: i32) -> bool {
     if typed == 0 {
         more_message(false);
     }
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        loop {
-            let code = if used != 0 {
-                let c = used;
-                used = 0;
-                c
-            } else {
-                crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(
-                    crate::event::loop_state::resize_events(),
-                )
-            };
-            let mut scroll;
-            match classify_pager_key(code, host::rows_val()) {
-                PagerAction::Scroll(delta) => scroll = delta,
-                PagerAction::ScrollToEnd => {
-                    scroll = 999999;
-                    reovim_base::editor_globals::set_lines_left(999999);
-                }
-                PagerAction::Exit { enter_cmdline } => {
-                    scroll = 0;
-                    let confirm_used = CONFIRM.with(|c| c.borrow().is_used());
-                    if enter_cmdline && !confirm_used {
-                        crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(
-                            i32::from(b':'),
-                        );
-                        reovim_base::editor_globals::set_cmdline_row(host::rows_val() - 1);
-                        reovim_base::editor_globals::set_skip_redraw(true);
-                        host::set_wait_return(false);
-                    }
-                    if confirm_used {
-                        result = true;
-                    } else {
-                        reovim_base::editor_globals::set_got_int(true);
-                        reovim_base::editor_globals::set_quit_more(true);
-                    }
-                    reovim_base::editor_globals::set_lines_left(host::rows_val() - 1);
-                }
-                PagerAction::ProcessEvents => {
-                    crate::event::loop_state::run_waiting(crate::event::loop_state::resize_events());
-                    redraw = true;
-                    scroll = 0;
-                }
-                PagerAction::ShowHelp => {
-                    more_message(true);
-                    continue;
-                }
+    loop {
+        let code = if used != 0 {
+            let c = used;
+            used = 0;
+            c
+        } else {
+            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(
+                crate::event::loop_state::resize_events(),
+            )
+        };
+        let mut scroll;
+        match classify_pager_key(code, host::rows_val()) {
+            PagerAction::Scroll(delta) => scroll = delta,
+            PagerAction::ScrollToEnd => {
+                scroll = 999999;
+                reovim_base::editor_globals::set_lines_left(999999);
             }
-            debug_assert!(scroll == 0 || !redraw);
-            // Read after the events: one of them may have resized the screen.
-            let rows = host::rows_val();
-            if scroll != 0 || redraw {
-                if scroll < 0 || redraw {
-                    let mut chunk = SCROLLBACK.with(|sb| {
-                        let sb = sb.borrow();
-                        let mut cur = match last {
-                            None => sb.last_line_start(),
-                            Some(l) => sb.prev_line_start(l),
+            PagerAction::Exit { enter_cmdline } => {
+                scroll = 0;
+                let confirm_used = CONFIRM.with(|c| c.borrow().is_used());
+                if enter_cmdline && !confirm_used {
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(i32::from(
+                        b':',
+                    ));
+                    reovim_base::editor_globals::set_cmdline_row(host::rows_val() - 1);
+                    reovim_base::editor_globals::set_skip_redraw(true);
+                    host::set_wait_return(false);
+                }
+                if confirm_used {
+                    result = true;
+                } else {
+                    reovim_base::editor_globals::set_got_int(true);
+                    reovim_base::editor_globals::set_quit_more(true);
+                }
+                reovim_base::editor_globals::set_lines_left(host::rows_val() - 1);
+            }
+            PagerAction::ProcessEvents => {
+                crate::event::loop_state::run_waiting(crate::event::loop_state::resize_events());
+                redraw = true;
+                scroll = 0;
+            }
+            PagerAction::ShowHelp => {
+                more_message(true);
+                continue;
+            }
+        }
+        debug_assert!(scroll == 0 || !redraw);
+        // Read after the events: one of them may have resized the screen.
+        let rows = host::rows_val();
+        if scroll != 0 || redraw {
+            if scroll < 0 || redraw {
+                let mut chunk = SCROLLBACK.with(|sb| {
+                    let sb = sb.borrow();
+                    let mut cur = match last {
+                        None => sb.last_line_start(),
+                        Some(l) => sb.prev_line_start(l),
+                    };
+                    let mut i = 0;
+                    while i < rows - 2 {
+                        let Some(idx) = cur else { break };
+                        let Some(prev) = sb.prev_line_start(idx) else {
+                            break;
                         };
+                        cur = Some(prev);
+                        i += 1;
+                    }
+                    cur
+                });
+                if let Some(mut chunk_idx) = chunk
+                    && (chunk_idx > 0 || redraw)
+                {
+                    SCROLLBACK.with(|sb| {
+                        let sb = sb.borrow();
                         let mut i = 0;
-                        while i < rows - 2 {
-                            let Some(idx) = cur else { break };
-                            let Some(prev) = sb.prev_line_start(idx) else {
+                        while i > scroll {
+                            let Some(prev) = sb.prev_line_start(chunk_idx) else {
                                 break;
                             };
-                            cur = Some(prev);
-                            i += 1;
+                            chunk_idx = prev;
+                            last = match last {
+                                None => sb.last_line_start(),
+                                Some(l) => sb.prev_line_start(l),
+                            };
+                            i -= 1;
                         }
-                        cur
                     });
-                    if let Some(mut chunk_idx) = chunk
-                        && (chunk_idx > 0 || redraw)
-                    {
-                        SCROLLBACK.with(|sb| {
-                            let sb = sb.borrow();
-                            let mut i = 0;
-                            while i > scroll {
-                                let Some(prev) = sb.prev_line_start(chunk_idx) else {
-                                    break;
-                                };
-                                chunk_idx = prev;
-                                last = match last {
-                                    None => sb.last_line_start(),
-                                    Some(l) => sb.prev_line_start(l),
-                                };
-                                i -= 1;
-                            }
-                        });
-                        chunk = Some(chunk_idx);
-                        if scroll == -1 && !redraw {
-                            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_ins_lines(
-                                message_grid(),
-                                0,
-                                1,
-                                rows,
-                                0,
-                                host::columns_val(),
-                            );
-                            pager_clear(0, 1);
-                            display_scroll_line(0, chunk_idx);
-                        } else {
-                            pager_clear(0, rows);
-                            let mut row = 0;
-                            while let Some(idx) = chunk
-                                && row < rows - 1
-                            {
-                                chunk = display_scroll_line(row, idx);
-                                reovim_base::editor_globals::adjust_msg_scrolled(1);
-                                row += 1;
-                            }
-                            redraw = false;
+                    chunk = Some(chunk_idx);
+                    if scroll == -1 && !redraw {
+                        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_ins_lines(
+                            message_grid(),
+                            0,
+                            1,
+                            rows,
+                            0,
+                            host::columns_val(),
+                        );
+                        pager_clear(0, 1);
+                        display_scroll_line(0, chunk_idx);
+                    } else {
+                        pager_clear(0, rows);
+                        let mut row = 0;
+                        while let Some(idx) = chunk
+                            && row < rows - 1
+                        {
+                            chunk = display_scroll_line(row, idx);
+                            reovim_base::editor_globals::adjust_msg_scrolled(1);
+                            row += 1;
                         }
-                        scroll = 0;
+                        redraw = false;
                     }
-                } else {
-                    if reovim_base::editor_globals::cmdline_row() >= rows
-                        && !host::ui_ext_messages()
-                    {
-                        scroll_up(true, false);
-                        reovim_base::editor_globals::adjust_msg_scrolled(1);
-                    }
-                    while scroll > 0
-                        && let Some(last_idx) = last
-                    {
-                        if throttle() && !messages_throttled() {
-                            reovim_base::editor_globals::set_msg_scrolled_at_flush(
-                                reovim_base::editor_globals::msg_scrolled_at_flush() - 1,
-                            );
-                            reovim_base::editor_globals::set_msg_grid_scroll_discount(
-                                reovim_base::editor_globals::msg_grid_scroll_discount() + 1,
-                            );
-                        }
-                        scroll_up(true, false);
-                        increment_scrolled();
-                        pager_clear(rows - 2, rows - 1);
-                        last = display_scroll_line(rows - 2, last_idx);
-                        scroll -= 1;
-                    }
+                    scroll = 0;
                 }
-                if scroll <= 0 {
-                    pager_clear(rows - 1, rows);
-                    more_message(false);
-                    continue;
+            } else {
+                if reovim_base::editor_globals::cmdline_row() >= rows && !host::ui_ext_messages() {
+                    scroll_up(true, false);
+                    reovim_base::editor_globals::adjust_msg_scrolled(1);
                 }
-                reovim_base::editor_globals::set_lines_left(scroll);
+                while scroll > 0
+                    && let Some(last_idx) = last
+                {
+                    if throttle() && !messages_throttled() {
+                        reovim_base::editor_globals::set_msg_scrolled_at_flush(
+                            reovim_base::editor_globals::msg_scrolled_at_flush() - 1,
+                        );
+                        reovim_base::editor_globals::set_msg_grid_scroll_discount(
+                            reovim_base::editor_globals::msg_grid_scroll_discount() + 1,
+                        );
+                    }
+                    scroll_up(true, false);
+                    increment_scrolled();
+                    pager_clear(rows - 2, rows - 1);
+                    last = display_scroll_line(rows - 2, last_idx);
+                    scroll -= 1;
+                }
             }
-            break;
+            if scroll <= 0 {
+                pager_clear(rows - 1, rows);
+                more_message(false);
+                continue;
+            }
+            reovim_base::editor_globals::set_lines_left(scroll);
         }
+        break;
     }
     let rows = host::rows_val();
     pager_clear(rows - 1, rows);
@@ -3376,163 +3165,157 @@ impl Drop for WaitReturnInputScope {
 }
 
 fn wait_return(redraw: i32) {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if redraw == 1 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
-        }
-        if host::ui_ext_messages() {
-            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                c"Press any key to continue".as_ptr().cast_mut().cast(),
-                retired::HLF_M,
-                true,
-                ptr::null_mut(),
-            );
-            return;
-        }
-        if reovim_base::editor_globals::msg_silent() != 0
-            || (reovim_base::editor_globals::headless_mode() && host::ui_count_val() == 0)
-        {
-            return;
-        }
-        if reovim_base::editor_globals::vgetc_busy() > 0 {
-            return;
-        }
-        host::set_wait_return(true);
-        if reovim_base::editor_globals::no_wait_return() != 0 {
-            if !reovim_base::editor_globals::exmode_active() {
-                reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            }
-            return;
-        }
-        reovim_base::editor_globals::set_redir_off(true);
-        let old_state = host::state_val();
-        let mut code;
-        if reovim_base::editor_globals::quit_more() {
-            code = 13;
-            reovim_base::editor_globals::set_quit_more(false);
-            reovim_base::editor_globals::set_got_int(false);
-        } else if reovim_base::editor_globals::exmode_active() {
-            puts_bytes(b" ", 0, false);
-            code = 13;
-            reovim_base::editor_globals::set_got_int(false);
-        } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
-            code = 13;
-        } else {
-            host::set_state(retired::MODE_HITRETURN);
-            host::set_mouse();
+    if redraw == 1 {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
+    }
+    if host::ui_ext_messages() {
+        crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+            Some(c"Press any key to continue"),
+            retired::HLF_M,
+            true,
+            None,
+        );
+        return;
+    }
+    if reovim_base::editor_globals::msg_silent() != 0
+        || (reovim_base::editor_globals::headless_mode() && host::ui_count_val() == 0)
+    {
+        return;
+    }
+    if reovim_base::editor_globals::vgetc_busy() > 0 {
+        return;
+    }
+    host::set_wait_return(true);
+    if reovim_base::editor_globals::no_wait_return() != 0 {
+        if !reovim_base::editor_globals::exmode_active() {
             reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            if reovim_base::editor_globals::need_check_timestamps() {
-                crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
-            }
-            if host::command_height_val() == 0
-                && !host::ui_ext_messages()
-                && reovim_base::editor_globals::msg_scrolled() == 0
-            {
-                validate_grid();
-                scroll_up(false, true);
-                reovim_base::editor_globals::adjust_msg_scrolled(1);
-                reovim_base::editor_globals::set_cmdline_row(host::rows_val() - 1);
-            }
-            if host::message_flags().load(core::sync::atomic::Ordering::Relaxed)
-                & retired::K_OPT_MOPT_FLAG_HIT_ENTER
-                != 0
-            {
-                hit_return(true);
-                loop {
-                    let interrupted = reovim_base::editor_globals::got_int();
-                    {
-                        let _scope = WaitReturnInputScope::enter();
-                        code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
-                        if interrupted && reovim_base::editor_globals::global_busy() == 0 {
-                            reovim_base::editor_globals::set_got_int(false);
-                        }
+        }
+        return;
+    }
+    reovim_base::editor_globals::set_redir_off(true);
+    let old_state = host::state_val();
+    let mut code;
+    if reovim_base::editor_globals::quit_more() {
+        code = 13;
+        reovim_base::editor_globals::set_quit_more(false);
+        reovim_base::editor_globals::set_got_int(false);
+    } else if reovim_base::editor_globals::exmode_active() {
+        puts_bytes(b" ", 0, false);
+        code = 13;
+        reovim_base::editor_globals::set_got_int(false);
+    } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
+        code = 13;
+    } else {
+        host::set_state(retired::MODE_HITRETURN);
+        host::set_mouse();
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        if reovim_base::editor_globals::need_check_timestamps() {
+            crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
+        }
+        if host::command_height_val() == 0
+            && !host::ui_ext_messages()
+            && reovim_base::editor_globals::msg_scrolled() == 0
+        {
+            validate_grid();
+            scroll_up(false, true);
+            reovim_base::editor_globals::adjust_msg_scrolled(1);
+            reovim_base::editor_globals::set_cmdline_row(host::rows_val() - 1);
+        }
+        if host::message_flags().load(core::sync::atomic::Ordering::Relaxed)
+            & retired::K_OPT_MOPT_FLAG_HIT_ENTER
+            != 0
+        {
+            hit_return(true);
+            loop {
+                let interrupted = reovim_base::editor_globals::got_int();
+                {
+                    let _scope = WaitReturnInputScope::enter();
+                    code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
+                    if interrupted && reovim_base::editor_globals::global_busy() == 0 {
+                        reovim_base::editor_globals::set_got_int(false);
                     }
-                    if reovim_base::option_values::MORE.get() {
-                        let rows = host::rows_val();
-                        if is_wait_return_back_key(code) {
-                            if reovim_base::editor_globals::msg_scrolled() > rows {
-                                more_prompt(code);
-                            } else {
-                                reovim_base::editor_globals::set_msg_didout(false);
-                                code = host::ignored_keys()[0];
-                                reovim_base::editor_globals::set_msg_col(0);
-                            }
-                            if reovim_base::editor_globals::quit_more() {
-                                code = 13;
-                                reovim_base::editor_globals::set_quit_more(false);
-                                reovim_base::editor_globals::set_got_int(false);
-                            } else if code != host::ignored_keys()[0] {
-                                code = host::ignored_keys()[0];
-                                hit_return(false);
-                            }
-                        } else if reovim_base::editor_globals::msg_scrolled() > rows - 2
-                            && is_wait_return_forward_key(code)
-                        {
+                }
+                if reovim_base::option_values::MORE.get() {
+                    let rows = host::rows_val();
+                    if is_wait_return_back_key(code) {
+                        if reovim_base::editor_globals::msg_scrolled() > rows {
+                            more_prompt(code);
+                        } else {
+                            reovim_base::editor_globals::set_msg_didout(false);
                             code = host::ignored_keys()[0];
+                            reovim_base::editor_globals::set_msg_col(0);
                         }
-                    }
-                    if !((interrupted && code == 3) || host::ignored_keys().contains(&code)) {
-                        break;
+                        if reovim_base::editor_globals::quit_more() {
+                            code = 13;
+                            reovim_base::editor_globals::set_quit_more(false);
+                            reovim_base::editor_globals::set_got_int(false);
+                        } else if code != host::ignored_keys()[0] {
+                            code = host::ignored_keys()[0];
+                            hit_return(false);
+                        }
+                    } else if reovim_base::editor_globals::msg_scrolled() > rows - 2
+                        && is_wait_return_forward_key(code)
+                    {
+                        code = host::ignored_keys()[0];
                     }
                 }
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-                if retired::CLICK_KEYS.contains(&code) {
-                    host::mouse_position();
-                } else if !is_wait_return_dismiss_key(code) {
-                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(
-                        reovim_base::editor_globals::vgetc_char(),
-                        reovim_base::editor_globals::vgetc_mod_mask(),
-                        true,
-                    );
-                    reovim_base::editor_globals::set_do_redraw(true);
+                if !((interrupted && code == 3) || host::ignored_keys().contains(&code)) {
+                    break;
                 }
-            } else {
-                code = 13;
-                crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_sleep(
-                    i64::from(host::message_wait().load(core::sync::atomic::Ordering::Relaxed)),
+            }
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+            if retired::CLICK_KEYS.contains(&code) {
+                host::mouse_position();
+            } else if !is_wait_return_dismiss_key(code) {
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(
+                    reovim_base::editor_globals::vgetc_char(),
+                    reovim_base::editor_globals::vgetc_mod_mask(),
                     true,
                 );
+                reovim_base::editor_globals::set_do_redraw(true);
             }
-        }
-        reovim_base::editor_globals::set_redir_off(false);
-        if is_wait_return_cmdline_key(code) {
-            if !reovim_base::editor_globals::exmode_active() {
-                reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            }
-            reovim_base::editor_globals::set_skip_redraw(true);
-            reovim_base::editor_globals::set_do_redraw(false);
-        }
-        let temporary_state = host::state_val();
-        host::set_state(old_state);
-        host::set_mouse();
-        check();
-        host::set_wait_return(false);
-        reovim_base::editor_globals::set_did_wait_return(true);
-        reovim_base::editor_globals::set_emsg_on_display(false);
-        reovim_base::editor_globals::set_lines_left(-1);
-        reset_source();
-        if KEEP_MSG.with_borrow(|kept| {
-            kept.as_deref().is_some_and(|k| {
-                screen_size_cstr(k)
-                    >= (host::rows_val() - reovim_base::editor_globals::cmdline_row() - 1)
-                        * host::columns_val()
-                        + reovim_base::editor_globals::sc_col()
-            })
-        }) {
-            clear_keep_msg_text();
-        }
-        if temporary_state == retired::MODE_SETWSIZE {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
-        } else if !reovim_base::editor_globals::skip_redraw()
-            && (redraw == 1 || (reovim_base::editor_globals::msg_scrolled() != 0 && redraw != -1))
-            && let Some(window) = crate::value::window::host::curwin_live()
-        {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                window,
-                retired::REDRAW_KINDS[0],
+        } else {
+            code = 13;
+            crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_sleep(
+                i64::from(host::message_wait().load(core::sync::atomic::Ordering::Relaxed)),
+                true,
             );
         }
+    }
+    reovim_base::editor_globals::set_redir_off(false);
+    if is_wait_return_cmdline_key(code) {
+        if !reovim_base::editor_globals::exmode_active() {
+            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        }
+        reovim_base::editor_globals::set_skip_redraw(true);
+        reovim_base::editor_globals::set_do_redraw(false);
+    }
+    let temporary_state = host::state_val();
+    host::set_state(old_state);
+    host::set_mouse();
+    check();
+    host::set_wait_return(false);
+    reovim_base::editor_globals::set_did_wait_return(true);
+    reovim_base::editor_globals::set_emsg_on_display(false);
+    reovim_base::editor_globals::set_lines_left(-1);
+    reset_source();
+    if KEEP_MSG.with_borrow(|kept| {
+        kept.as_deref().is_some_and(|k| {
+            screen_size_cstr(k)
+                >= (host::rows_val() - reovim_base::editor_globals::cmdline_row() - 1)
+                    * host::columns_val()
+                    + reovim_base::editor_globals::sc_col()
+        })
+    }) {
+        clear_keep_msg_text();
+    }
+    if temporary_state == retired::MODE_SETWSIZE {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
+    } else if !reovim_base::editor_globals::skip_redraw()
+        && (redraw == 1 || (reovim_base::editor_globals::msg_scrolled() != 0 && redraw != -1))
+        && let Some(window) = crate::value::window::host::curwin_live()
+    {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, retired::REDRAW_KINDS[0]);
     }
 }
 pub extern "C-unwind" fn reovim_reset_last_sourcing() {
@@ -3661,60 +3444,55 @@ fn error_cstr(
     reovim_base::editor_globals::add_called_emsg(1);
     let severe = reovim_base::editor_globals::emsg_severe() != 0;
     reovim_base::editor_globals::set_emsg_severe(0);
-    // SAFETY: Main-thread message subsystem state, source frame, and error upcalls uphold Neovim invariants.
-    unsafe {
-        if reovim_base::editor_globals::emsg_off() == 0 || host::debug_option_contains(b't') {
-            let mut ignore = false;
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow(
-                text.as_ptr().cast(),
-                multiple,
-                host::multihl().load(core::sync::atomic::Ordering::Relaxed) > 1,
-                severe,
-                &raw mut ignore,
-            ) {
-                if !ignore {
-                    reovim_base::editor_globals::adjust_did_emsg(1);
-                }
-                return true;
+    if reovim_base::editor_globals::emsg_off() == 0 || host::debug_option_contains(b't') {
+        let mut ignore = false;
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow(
+            text,
+            multiple,
+            host::multihl().load(core::sync::atomic::Ordering::Relaxed) > 1,
+            severe,
+            &mut ignore,
+        ) {
+            if !ignore {
+                reovim_base::editor_globals::adjust_did_emsg(1);
             }
-            if reovim_base::editor_globals::in_assert_fails()
-                && !reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.is_set()
-            {
-                reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.replace(Some(text.to_owned()));
-                with_source_location(|loc| {
-                    reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(loc.line));
-                    reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT
-                        .replace(std::ffi::CString::new(loc.name.unwrap_or(b"")).ok());
-                });
-            }
-            host::v_set_cstr(retired::VV_ERRMSG, text);
-            if reovim_base::editor_globals::emsg_silent() != 0 {
-                redirect_silent_error(text.to_bytes());
-                with_source_location(|loc| {
-                    retired::reovim_message_error_log(true, text, loc.name, loc.line)
-                });
-                return true;
-            }
-            with_source_location(|loc| {
-                retired::reovim_message_error_log(false, text, loc.name, loc.line)
-            });
-            reovim_base::editor_globals::set_ex_exitval(1);
-            reovim_base::editor_globals::set_msg_silent(0);
-            reovim_base::editor_globals::set_cmd_silent(false);
-            if reovim_base::editor_globals::global_busy() != 0 {
-                reovim_base::editor_globals::set_global_busy(
-                    reovim_base::editor_globals::global_busy() + 1,
-                );
-            }
-            if reovim_base::option_values::ERRORBELLS.get() {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-            } else {
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(
-                    retired::FLUSH_MINIMAL,
-                );
-            }
-            reovim_base::editor_globals::adjust_did_emsg(1);
+            return true;
         }
+        if reovim_base::editor_globals::in_assert_fails()
+            && !reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.is_set()
+        {
+            reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.replace(Some(text.to_owned()));
+            with_source_location(|loc| {
+                reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(loc.line));
+                reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT
+                    .replace(std::ffi::CString::new(loc.name.unwrap_or(b"")).ok());
+            });
+        }
+        host::v_set_cstr(retired::VV_ERRMSG, text);
+        if reovim_base::editor_globals::emsg_silent() != 0 {
+            redirect_silent_error(text.to_bytes());
+            with_source_location(|loc| {
+                retired::reovim_message_error_log(true, text, loc.name, loc.line)
+            });
+            return true;
+        }
+        with_source_location(|loc| {
+            retired::reovim_message_error_log(false, text, loc.name, loc.line)
+        });
+        reovim_base::editor_globals::set_ex_exitval(1);
+        reovim_base::editor_globals::set_msg_silent(0);
+        reovim_base::editor_globals::set_cmd_silent(false);
+        if reovim_base::editor_globals::global_busy() != 0 {
+            reovim_base::editor_globals::set_global_busy(
+                reovim_base::editor_globals::global_busy() + 1,
+            );
+        }
+        if reovim_base::option_values::ERRORBELLS.get() {
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
+        } else {
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(retired::FLUSH_MINIMAL);
+        }
+        reovim_base::editor_globals::adjust_did_emsg(1);
     }
     reovim_base::editor_globals::set_emsg_on_display(true);
     if reovim_base::editor_globals::msg_scrolled() != 0 {
@@ -3820,21 +3598,21 @@ fn format_progress_prefix_chunks(
     status: &[u8],
     percent: i64,
     resolve_group: impl Fn(&[u8]) -> i32,
-) -> Vec<HistoryChunk> {
+) -> Vec<MessageChunk> {
     let mut prefix = Vec::new();
     if let Some(title_bytes) = title
         && !title_bytes.is_empty()
     {
         let highlight =
             ProgressStatus::parse(status).map_or(0, |st| resolve_group(st.highlight_group()));
-        prefix.push(HistoryChunk::from_bytes(title_bytes, highlight));
-        prefix.push(HistoryChunk::from_bytes(b": ", 0));
+        prefix.push(MessageChunk::from_bytes(title_bytes, highlight));
+        prefix.push(MessageChunk::from_bytes(b": ", 0));
     }
     if percent > 0 {
         let mut buffer = [0u8; 10];
         let pct_len = format_progress_percent(percent, &mut buffer);
         let highlight = resolve_group(b"WarningMsg");
-        prefix.push(HistoryChunk::from_bytes(&buffer[..pct_len], highlight));
+        prefix.push(MessageChunk::from_bytes(&buffer[..pct_len], highlight));
     }
     prefix
 }
@@ -3868,19 +3646,6 @@ impl ProgressStatus {
     }
 }
 
-/// Views a `Highlighted` chunk list as a safe slice when non-empty.
-///
-/// # Safety
-/// If `message.size > 0`, `message.items` must be valid for `message.size` contiguous `Chunk`s.
-pub unsafe fn highlighted_chunks(message: &Highlighted) -> &[Chunk] {
-    if message.size == 0 || message.items.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `message.items` points to `message.size` valid `Chunk`s.
-        unsafe { core::slice::from_raw_parts(message.items, message.size) }
-    }
-}
-
 /// Starts a message of highlighted chunks.
 fn begin_multihl(id: MessageId, kind: Option<PendingKind>) {
     reovim_base::editor_globals::adjust_no_wait_return(1);
@@ -3911,134 +3676,68 @@ pub fn show_lua_print(text: &[u8]) {
     );
     host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     msg_multiline_bytes(text, 0, true, false, &mut false);
-    push_history_chunks(vec![HistoryChunk::from_bytes(text, 0)], false);
+    push_history_chunks(vec![MessageChunk::from_bytes(text, 0)], false);
     end_multihl();
 }
 
-#[allow(clippy::too_many_arguments)] // Preserve the connected Native message contract.
-/// Shows a highlighted message and returns its id.
-///
-/// # Safety
-/// `id` and `chunks` hold live text; `data` is null or a live `MessageData`; `clear` is writable.
-pub unsafe fn reovim_msg_multihl(
-    mut id: crate::script::api_object::ApiObject,
-    chunks: Highlighted,
+/// Shows `chunks` as one message and returns its id: `id`, or a new one when that is nil.
+pub fn show_chunks(
+    mut id: ApiObject,
+    chunks: Vec<MessageChunk>,
     kind: Option<PendingKind>,
     history: bool,
     err: bool,
-    data: *mut MessageData,
-    clear: *mut bool,
-) -> crate::script::api_object::ApiObject {
-    // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-    unsafe {
-        if id.kind == retired::K_OBJECT_TYPE_NIL {
-            let next = host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            id = integer(next);
-        } else if let Some(id_val) = api_object_integer(id)
-            && !(id_val > 0 && id_val < host::next_id().load(core::sync::atomic::Ordering::Relaxed))
-        {
-            std::process::abort();
-        }
-        let progress = kind.as_deref() == Some(c"progress");
-        if progress && host::progress_target().load(core::sync::atomic::Ordering::Relaxed) & 1 == 0
-        {
-            *clear = true;
-            return id;
-        }
-        let mut need_clear = false;
-        begin_multihl(
-            if id.kind == retired::K_OBJECT_TYPE_STRING {
-                let text = id.data.string;
-                MessageId::Text(if text.size == 0 {
-                    std::rc::Rc::default()
-                } else {
-                    core::slice::from_raw_parts(text.data, text.size).into()
-                })
-            } else {
-                MessageId::Object(id)
-            },
-            kind.clone(),
-        );
-
-        let mut progress_owned: Option<Vec<HistoryChunk>> = None;
-        if progress && !data.is_null() {
-            let d = &*data;
-            let title = (d.title.size != 0 && !d.title.data.is_null())
-                .then(|| core::slice::from_raw_parts(d.title.data, d.title.size));
-            let status = if d.status.data.is_null() {
-                &[][..]
-            } else {
-                core::ffi::CStr::from_ptr(d.status.data.cast()).to_bytes()
-            };
-            let mut prefix = format_progress_prefix_chunks(title, status, d.percent, |group| {
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group)
-            });
-            if !prefix.is_empty() {
-                *clear = true;
-                prefix.extend(copy_highlighted_chunks(chunks));
-                progress_owned = Some(prefix);
-            }
-        }
-
-        if let Some(owned) = progress_owned {
-            for chunk in &owned {
-                host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                if err {
-                    let text_cstr =
-                        core::ffi::CStr::from_bytes_until_nul(&chunk.text).unwrap_or(c"");
-                    error_cstr(text_cstr, kind.clone(), chunk.highlight, true);
-                } else {
-                    msg_multiline_bytes(
-                        chunk.bytes(),
-                        chunk.highlight,
-                        true,
-                        false,
-                        &mut need_clear,
-                    );
-                }
-                debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
-            }
-            if history && chunks.size != 0 {
-                push_history_chunks(owned, false);
-            }
-        } else {
-            for &chunk in highlighted_chunks(&chunks) {
-                host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                if err {
-                    let text_cstr = if chunk.text.data.is_null() {
-                        c""
-                    } else {
-                        core::ffi::CStr::from_ptr(chunk.text.data.cast())
-                    };
-                    error_cstr(text_cstr, kind.clone(), chunk.highlight, true);
-                } else {
-                    let slice = if chunk.text.data.is_null() || chunk.text.size == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(chunk.text.data, chunk.text.size)
-                    };
-                    msg_multiline_bytes(slice, chunk.highlight, true, false, &mut need_clear);
-                }
-                debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
-            }
-            if history && chunks.size != 0 {
-                let owned = copy_highlighted_chunks(chunks);
-                push_history_chunks(owned, false);
-                if progress {
-                    *clear = true;
-                } else {
-                    reovim_hl_msg_free(chunks);
-                }
-            }
-        }
-        end_multihl();
-        if id.kind > retired::K_OBJECT_TYPE_STRING {
-            // The list, dict or function of this id belongs to the caller.
-            let next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
-            host::set_message_id(MessageId::Object(integer(next)));
-        }
-        id
+    data: &MessageData,
+) -> ApiObject {
+    if id.kind == retired::K_OBJECT_TYPE_NIL {
+        let next = host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        id = integer(next);
+    } else if api_object_integer(id).is_some_and(|id| !reovim_msg_id_exists(id)) {
+        std::process::abort();
     }
+    let progress = kind.as_deref() == Some(c"progress");
+    if progress && host::progress_target().load(core::sync::atomic::Ordering::Relaxed) & 1 == 0 {
+        return id;
+    }
+    begin_multihl(
+        match ApiValue::decode(&id) {
+            Some(ApiValue::String(text)) => MessageId::Text(string_bytes(text).into()),
+            _ => MessageId::Object(id),
+        },
+        kind.clone(),
+    );
+    let mut shown = if progress {
+        format_progress_prefix_chunks(
+            Some(string_bytes(&data.title)),
+            text_bytes(&data.status),
+            data.percent,
+            |group| crate::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(group),
+        )
+    } else {
+        Vec::new()
+    };
+    shown.extend(chunks);
+    let mut need_clear = false;
+    for chunk in &shown {
+        host::multihl().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if err {
+            error_cstr(chunk.cstr(), kind.clone(), chunk.highlight, true);
+        } else {
+            msg_multiline_bytes(chunk.bytes(), chunk.highlight, true, false, &mut need_clear);
+        }
+        debug_assert!(!host::ui_ext_messages() || kind.is_none() || host::kind() == kind);
+    }
+    // The title of a progress message is enough for the history.
+    if history && !shown.is_empty() {
+        push_history_chunks(shown, false);
+    }
+    end_multihl();
+    if id.kind > retired::K_OBJECT_TYPE_STRING {
+        // The list, dict or function of this id belongs to the caller.
+        let next = host::next_id().load(core::sync::atomic::Ordering::Relaxed);
+        host::set_message_id(MessageId::Object(integer(next)));
+    }
+    id
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MessagesPolicy {
@@ -4130,20 +3829,6 @@ fn policy() -> i32 {
     HISTORY.with(|h| h.borrow_mut().set_maximum(parsed.history));
     1
 }
-fn string_object(text: ApiString) -> crate::script::api_object::ApiObject {
-    crate::script::api_object::ApiObject {
-        kind: 4,
-        data: crate::script::api_object::ApiData { string: text },
-    }
-}
-fn array_object(
-    array: crate::script::api_object::ApiArray,
-) -> crate::script::api_object::ApiObject {
-    crate::script::api_object::ApiObject {
-        kind: 5,
-        data: crate::script::api_object::ApiData { array },
-    }
-}
 fn emit_history_entry_chunks(entry: &HistoryEntry) {
     let id = integer(host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed));
     reovim_base::editor_globals::adjust_no_wait_return(1);
@@ -4167,112 +3852,6 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
     end();
 }
 
-fn with_history_api_array<R>(
-    snapshot: &[HistoryEntry],
-    f: impl FnOnce(crate::script::api_object::ApiArray) -> R,
-) -> R {
-    use crate::script::api_object::{ApiArray, ApiData, ApiObject};
-    let mut all_parts: Vec<Vec<[ApiObject; 3]>> = snapshot
-        .iter()
-        .map(|item| {
-            item.chunks
-                .iter()
-                .map(|chunk| {
-                    let attr = host::syn_id2attr(chunk.highlight);
-                    let bytes = chunk.bytes();
-                    let text = ApiString {
-                        data: if bytes.is_empty() {
-                            ptr::null_mut()
-                        } else {
-                            bytes.as_ptr().cast_mut()
-                        },
-                        size: bytes.len(),
-                    };
-                    [
-                        integer(i64::from(attr)),
-                        string_object(text),
-                        integer(i64::from(chunk.highlight)),
-                    ]
-                })
-                .collect()
-        })
-        .collect();
-    let mut all_contents: Vec<Vec<ApiObject>> = all_parts
-        .iter_mut()
-        .map(|parts| {
-            parts
-                .iter_mut()
-                .map(|part| {
-                    array_object(ApiArray {
-                        size: 3,
-                        capacity: 3,
-                        items: part.as_mut_ptr(),
-                    })
-                })
-                .collect()
-        })
-        .collect();
-    let mut entry_tuples: Vec<[ApiObject; 3]> = snapshot
-        .iter()
-        .zip(all_contents.iter_mut())
-        .map(|(item, content)| {
-            let kind_str = item.kind_bytes().map_or(
-                ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-                |bytes| ApiString {
-                    data: if bytes.is_empty() {
-                        ptr::null_mut()
-                    } else {
-                        bytes.as_ptr().cast_mut()
-                    },
-                    size: bytes.len(),
-                },
-            );
-            let content_arr = ApiArray {
-                size: content.len(),
-                capacity: content.capacity(),
-                items: if content.is_empty() {
-                    ptr::null_mut()
-                } else {
-                    content.as_mut_ptr()
-                },
-            };
-            [
-                string_object(kind_str),
-                array_object(content_arr),
-                ApiObject {
-                    kind: 1,
-                    data: ApiData {
-                        boolean: item.append,
-                    },
-                },
-            ]
-        })
-        .collect();
-    let mut entries_items: Vec<ApiObject> = entry_tuples
-        .iter_mut()
-        .map(|tuple| {
-            array_object(ApiArray {
-                size: 3,
-                capacity: 3,
-                items: tuple.as_mut_ptr(),
-            })
-        })
-        .collect();
-    let array = ApiArray {
-        size: entries_items.len(),
-        capacity: entries_items.capacity(),
-        items: if entries_items.is_empty() {
-            ptr::null_mut()
-        } else {
-            entries_items.as_mut_ptr()
-        },
-    };
-    f(array)
-}
-
 fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
     let ext_messages = host::ui_ext_messages();
     let snapshot = HISTORY.with(|h| {
@@ -4291,12 +3870,7 @@ fn show_history(only_recent: bool, address_count: i32, lastline: i32) {
         }
     }
     if !ext_entries.is_empty() {
-        with_history_api_array(&ext_entries, |entries| {
-            // SAFETY: `entries` borrows live `ext_entries` slices for the synchronous UI call.
-            unsafe {
-                retired::ui_call_msg_history_show(entries, only_recent);
-            }
-        });
+        retired::ui_msg_history_show(&ext_entries, only_recent);
     }
 }
 pub extern "C-unwind" fn reovim_messagesopt_changed() -> i32 {
@@ -4567,54 +4141,51 @@ pub fn do_dialog_bytes(
     reovim_base::editor_globals::adjust_no_wait_return(1);
     let hotkeys = show_dialog_bytes(text_bytes, buttons_bytes, default);
     let result;
-    // SAFETY: Main-thread dialog input loop invokes L5 input upcalls with live prompt buffers.
-    unsafe {
-        loop {
-            if host::ui_count_val() == 0
-                && crate::upcalls_l5_input::reovim_upcall_l5i_os_input_available() == 0
-            {
-                result = default;
-                break;
-            }
-            let mut buttons_buf = CONFIRM.with(|c| c.borrow().buttons_or_empty());
-            let code = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                buttons_buf.as_mut_ptr(),
-                retired::HLF_M,
-                true,
-                ptr::null_mut(),
-            );
-            if matches!(code, 13 | 0) {
-                result = default;
-                break;
-            }
-            if matches!(code, 3 | 27) {
-                result = 0;
-                break;
-            }
-            if code < 0 {
-                reovim_base::editor_globals::set_msg_didout(false);
-                reovim_base::editor_globals::set_msg_didany(false);
-                continue;
-            }
-            if code == 58 && ex_command {
-                result = default;
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(58, 0, false);
-                break;
-            }
-            let code = crate::value::mbyte::reovim_mb_tolower(code);
-            let hotkeys_bytes = &hotkeys[..hotkeys.len().saturating_sub(1)];
-            if let Some(selected) = find_dialog_hotkey(
-                hotkeys_bytes,
-                code,
-                |s| crate::utf8::decode_with_length_slice(s).1,
-                |s| cluster_slice(s, false) as usize,
-            ) {
-                result = selected;
-                break;
-            }
+    loop {
+        if host::ui_count_val() == 0
+            && crate::upcalls_l5_input::reovim_upcall_l5i_os_input_available() == 0
+        {
+            result = default;
+            break;
+        }
+        let buttons = CONFIRM.with(|c| c.borrow().buttons_or_empty());
+        let code = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+            core::ffi::CStr::from_bytes_until_nul(&buttons).ok(),
+            retired::HLF_M,
+            true,
+            None,
+        );
+        if matches!(code, 13 | 0) {
+            result = default;
+            break;
+        }
+        if matches!(code, 3 | 27) {
+            result = 0;
+            break;
+        }
+        if code < 0 {
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_didany(false);
+            continue;
         }
+        if code == 58 && ex_command {
+            result = default;
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(58, 0, false);
+            break;
+        }
+        let code = crate::value::mbyte::reovim_mb_tolower(code);
+        let hotkeys_bytes = &hotkeys[..hotkeys.len().saturating_sub(1)];
+        if let Some(selected) = find_dialog_hotkey(
+            hotkeys_bytes,
+            code,
+            |s| crate::utf8::decode_with_length_slice(s).1,
+            |s| cluster_slice(s, false) as usize,
+        ) {
+            result = selected;
+            break;
+        }
+        reovim_base::editor_globals::set_msg_didout(false);
+        reovim_base::editor_globals::set_msg_didany(false);
     }
     CONFIRM.with(|c| c.borrow_mut().clear_text());
     reovim_base::editor_globals::set_msg_silent(saved_silent);
@@ -4794,176 +4365,165 @@ pub fn msg_prt_line_bytes(bytes: &[u8], mut list: bool) {
         list = true;
     }
     let chars = curwin.read(win::LIST_CHAR_STATE);
-    // SAFETY: Main-thread message subsystem state and `ListChars` pointers uphold Neovim invariants.
-    unsafe {
-        let leadmultispace = chars.leadmultispace.map(GlyphRun::glyphs);
-        let multispace = chars.multispace.map(GlyphRun::glyphs);
-        let bounds = if list {
-            ListWhitespaceBounds::compute(
-                bytes,
-                chars.lead != 0 || leadmultispace.is_some() || chars.leadtab1 != 0,
-                chars.trail != 0,
-            )
-        } else {
-            ListWhitespaceBounds {
-                lead_end: None,
-                trail_start: None,
-            }
-        };
-
-        if bytes.is_empty() && !(list && chars.eol != 0) {
-            put_character(32, 0);
+    let leadmultispace = chars.leadmultispace.map(GlyphRun::glyphs);
+    let multispace = chars.multispace.map(GlyphRun::glyphs);
+    let bounds = if list {
+        ListWhitespaceBounds::compute(
+            bytes,
+            chars.lead != 0 || leadmultispace.is_some() || chars.leadtab1 != 0,
+            chars.trail != 0,
+        )
+    } else {
+        ListWhitespaceBounds {
+            lead_end: None,
+            trail_start: None,
         }
+    };
 
-        let mut pos = 0usize;
-        let mut col = 0i32;
-        let mut extra = 0i32;
-        let mut extra_char = 0u32;
-        let mut final_char = 0u32;
-        let mut extra_buf = [0u8; 16];
-        let mut extra_pos = 0usize;
-        let mut extra_len = 0usize;
-        let mut highlight = 0i32;
-        let mut spaces = false;
-        let mut space_position = 0usize;
-        let mut emitted_eol = false;
+    if bytes.is_empty() && !(list && chars.eol != 0) {
+        put_character(32, 0);
+    }
 
-        loop {
-            if reovim_base::editor_globals::got_int() {
+    let mut pos = 0usize;
+    let mut col = 0i32;
+    let mut extra = 0i32;
+    let mut extra_char = 0u32;
+    let mut final_char = 0u32;
+    let mut extra_buf = [0u8; 16];
+    let mut extra_pos = 0usize;
+    let mut extra_len = 0usize;
+    let mut highlight = 0i32;
+    let mut spaces = false;
+    let mut space_position = 0usize;
+    let mut emitted_eol = false;
+
+    loop {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let sc;
+        if extra > 0 {
+            extra -= 1;
+            if extra == 0 && final_char != 0 {
+                sc = final_char;
+            } else if extra_char != 0 {
+                sc = extra_char;
+            } else if extra_pos < extra_len {
+                sc = ascii_character(extra_buf[extra_pos]);
+                extra_pos += 1;
+            } else {
+                sc = 0;
+            }
+        } else {
+            if emitted_eol {
                 break;
             }
-            let sc;
-            if extra > 0 {
-                extra -= 1;
-                if extra == 0 && final_char != 0 {
-                    sc = final_char;
-                } else if extra_char != 0 {
-                    sc = extra_char;
-                } else if extra_pos < extra_len {
-                    sc = ascii_character(extra_buf[extra_pos]);
-                    extra_pos += 1;
+            let rest = &bytes[pos..];
+            let length = cluster_slice(rest, false);
+            if length > 1 {
+                let clen = length as usize;
+                col += unicode_cells_slice(rest);
+                let mut buffer = [0u8; 32];
+                let buf_len = if length >= retired::MB_MAXBYTES {
+                    buffer[0] = b'?';
+                    1
+                } else if chars.nbsp != 0
+                    && list
+                    && matches!(crate::utf8::decode_with_length_slice(rest).1, 160 | 0x202f)
+                {
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_schar_text(chars.nbsp, &mut buffer)
+                } else {
+                    let copy_len = clen.min(rest.len()).min(buffer.len() - 1);
+                    buffer[..copy_len].copy_from_slice(&rest[..copy_len]);
+                    copy_len
+                };
+                puts_bytes(&buffer[..buf_len], 0, false);
+                pos = (pos + clen).min(bytes.len());
+                continue;
+            }
+            highlight = 0;
+            let idx = pos;
+            let code = bytes.get(idx).copied().unwrap_or(0);
+            if idx < bytes.len() {
+                pos += 1;
+            }
+            if code >= 128 {
+                col += host::char2cells(i32::from(code));
+                put_character(i32::from(code), 0);
+                continue;
+            }
+            extra_char = 0;
+            final_char = 0;
+            extra_pos = 0;
+            extra_len = 0;
+            if list {
+                spaces = is_multispace_at(bytes, idx, col);
+                if !spaces {
+                    space_position = 0;
+                }
+            }
+            if code == b'\t' && (!list || chars.tab1 != 0) {
+                extra = crate::value::window::host::curbuf_live()
+                    .map_or(8 - col % 8, |buffer| buffer.tab_cells(col))
+                    - 1;
+                if !list {
+                    sc = ascii_character(b' ');
+                    extra_char = sc;
+                } else {
+                    let (first, second, last) =
+                        resolve_list_tab_chars(&chars, bounds.is_leading(idx), extra);
+                    sc = first;
+                    extra_char = second;
+                    final_char = last;
+                    highlight = retired::HLF_0;
+                }
+            } else if code == 0 && list && chars.eol != 0 {
+                emitted_eol = true;
+                sc = chars.eol;
+                highlight = retired::HLF_AT;
+            } else if code != 0 && CHARTAB.cells(code) > 1 {
+                extra = CHARTAB.cells(code) - 1;
+                let tlen = translated_copy(i32::from(code), true, &mut extra_buf);
+                if tlen > 0 {
+                    sc = ascii_character(extra_buf[0]);
+                    extra_pos = 1;
+                    extra_len = tlen;
                 } else {
                     sc = 0;
                 }
+                highlight = retired::HLF_0;
+            } else if code == b' ' {
+                let ctx = ListSpaceContext {
+                    chars: &chars,
+                    bounds,
+                    list,
+                    leadmultispace,
+                    multispace,
+                };
+                let (resolved, hl) = ctx.resolve(idx, spaces, &mut space_position);
+                sc = resolved;
+                highlight = hl;
             } else {
-                if emitted_eol {
-                    break;
-                }
-                let rest = &bytes[pos..];
-                let length = cluster_slice(rest, false);
-                if length > 1 {
-                    let clen = length as usize;
-                    col += unicode_cells_slice(rest);
-                    let mut buffer = [0u8; 22];
-                    let buf_len = if length >= retired::MB_MAXBYTES {
-                        buffer[0] = b'?';
-                        1
-                    } else if chars.nbsp != 0
-                        && list
-                        && matches!(crate::utf8::decode_with_length_slice(rest).1, 160 | 0x202f)
-                    {
-                        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
-                            buffer.as_mut_ptr(),
-                            chars.nbsp,
-                        )
-                    } else {
-                        let copy_len = clen.min(rest.len()).min(buffer.len() - 1);
-                        buffer[..copy_len].copy_from_slice(&rest[..copy_len]);
-                        copy_len
-                    };
-                    puts_bytes(&buffer[..buf_len], 0, false);
-                    pos = (pos + clen).min(bytes.len());
-                    continue;
-                }
-                highlight = 0;
-                let idx = pos;
-                let code = bytes.get(idx).copied().unwrap_or(0);
-                if idx < bytes.len() {
-                    pos += 1;
-                }
-                if code >= 128 {
-                    col += host::char2cells(i32::from(code));
-                    put_character(i32::from(code), 0);
-                    continue;
-                }
-                extra_char = 0;
-                final_char = 0;
-                extra_pos = 0;
-                extra_len = 0;
-                if list {
-                    spaces = is_multispace_at(bytes, idx, col);
-                    if !spaces {
-                        space_position = 0;
-                    }
-                }
-                if code == b'\t' && (!list || chars.tab1 != 0) {
-                    extra = crate::value::window::host::curbuf_live()
-                        .map_or(8 - col % 8, |buffer| buffer.tab_cells(col))
-                        - 1;
-                    if !list {
-                        sc = ascii_character(b' ');
-                        extra_char = sc;
-                    } else {
-                        let (first, second, last) =
-                            resolve_list_tab_chars(&chars, bounds.is_leading(idx), extra);
-                        sc = first;
-                        extra_char = second;
-                        final_char = last;
-                        highlight = retired::HLF_0;
-                    }
-                } else if code == 0 && list && chars.eol != 0 {
-                    emitted_eol = true;
-                    sc = chars.eol;
-                    highlight = retired::HLF_AT;
-                } else if code != 0 && CHARTAB.cells(code) > 1 {
-                    extra = CHARTAB.cells(code) - 1;
-                    let tlen = translated_copy(i32::from(code), true, &mut extra_buf);
-                    if tlen > 0 {
-                        sc = ascii_character(extra_buf[0]);
-                        extra_pos = 1;
-                        extra_len = tlen;
-                    } else {
-                        sc = 0;
-                    }
-                    highlight = retired::HLF_0;
-                } else if code == b' ' {
-                    let ctx = ListSpaceContext {
-                        chars: &chars,
-                        bounds,
-                        list,
-                        leadmultispace,
-                        multispace,
-                    };
-                    let (resolved, hl) = ctx.resolve(idx, spaces, &mut space_position);
-                    sc = resolved;
-                    highlight = hl;
-                } else {
-                    sc = ascii_character(code);
-                }
+                sc = ascii_character(code);
             }
-            if sc == 0 {
-                break;
-            }
-            let mut buffer = [0u8; 32];
-            let buf_len =
-                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buffer.as_mut_ptr(), sc);
-            puts_bytes(&buffer[..buf_len], highlight, false);
-            col += 1;
         }
+        if sc == 0 {
+            break;
+        }
+        let mut buffer = [0u8; 32];
+        let buf_len = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_text(sc, &mut buffer);
+        puts_bytes(&buffer[..buf_len], highlight, false);
+        col += 1;
     }
     if reovim_base::editor_globals::msg_silent() == 0 {
         clear_eos();
     }
 }
 pub fn msg_home_replace_cstr(name: Option<&core::ffi::CStr>, highlight: i32) {
-    let name_ptr = name.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `name_ptr` is null or a valid NUL-terminated C string; `home_replace_save` returns an owned xmalloc'd C string.
-    unsafe {
-        let text = retired::home_replace_save(ptr::null_mut(), name_ptr);
-        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        outtrans_bytes(bytes, highlight, false);
-        reovim_base::allocation::ops::free(text.cast());
-    }
+    let name = name.unwrap_or_default().to_bytes();
+    let mut text = vec![0; name.len() + 3];
+    let length = crate::environment::home::home_replace_into(name, &mut text, false);
+    outtrans_bytes(&text[..length], highlight, false);
 }
 
 fn abort_formatted() {
@@ -5030,112 +4590,39 @@ pub fn msg_progress_buf<'a>(
         0
     };
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf[offset..]).unwrap_or(c"");
-    let text_bytes = cstr.to_bytes();
-    let mut chunk = [
-        string_object(ApiString {
-            data: if text_bytes.is_empty() {
-                ptr::null_mut()
-            } else {
-                text_bytes.as_ptr().cast_mut()
-            },
-            size: text_bytes.len(),
-        }),
-        integer(i64::from(highlight)),
-    ];
-    let mut chunks = [array_object(crate::script::api_object::ApiArray {
-        size: 2,
-        capacity: 2,
-        items: chunk.as_mut_ptr(),
-    })];
-    // SAFETY: `chunks`, `id`, and `status` are live for the synchronous echo call.
-    unsafe {
-        retired::reovim_api_indirect_reovim_message_echo(
-            crate::script::api_object::ApiArray {
-                size: 1,
-                capacity: 1,
-                items: chunks.as_mut_ptr(),
-            },
-            id.as_ptr().cast(),
-            status.as_ptr().cast(),
-        );
-    }
+    retired::echo_progress(cstr.to_bytes(), highlight, id, status);
     host::ui_flush();
     cstr
 }
 
-/// Assembles the `Progress` autocmd `v:event` key-value pairs and optional source C string.
-fn build_progress_pairs(
-    id: crate::script::api_object::ApiObject,
-    messages: crate::script::api_object::ApiArray,
-    data: Option<&MessageData>,
-) -> ([crate::script::api_object::ApiPair; 7], usize, *const u8) {
-    let empty_pair = crate::script::api_object::ApiPair {
-        key: api_string_cstr(c""),
-        value: nil_object(),
-    };
-    let mut pairs = [empty_pair; 7];
-    pairs[0] = crate::script::api_object::ApiPair {
-        key: api_string_cstr(c"id"),
-        value: id,
-    };
-    pairs[1] = crate::script::api_object::ApiPair {
-        key: api_string_cstr(c"text"),
-        value: array_object(messages),
-    };
-    let Some(d) = data else {
-        return (pairs, 2, c"".as_ptr().cast());
-    };
-    let extra = [
-        (c"percent", integer(d.percent)),
-        (c"source", string_object(d.source)),
-        (c"status", string_object(d.status)),
-        (c"title", string_object(d.title)),
-        (c"data", dict_object(d.data)),
-    ];
-    for (i, (key, value)) in extra.into_iter().enumerate() {
-        pairs[i + 2] = crate::script::api_object::ApiPair {
-            key: api_string_cstr(key),
-            value,
-        };
-    }
-    let source = if d.source.size > 0 {
-        d.source.data.cast_const()
-    } else {
-        c"".as_ptr().cast()
-    };
-    (pairs, 7, source)
-}
-
-pub fn progress_autocmd(
-    id: crate::script::api_object::ApiObject,
-    chunks: &[Chunk],
-    data: Option<&MessageData>,
-) {
+/// Fires the event `Progress` for a message whose text was `chunks`.
+pub fn progress_autocmd(id: ApiObject, chunks: &[MessageChunk], data: &MessageData) {
     if !retired::reovim_message_has_progress() {
         return;
     }
-    let mut message_objs: Vec<crate::script::api_object::ApiObject> = chunks
-        .iter()
-        .map(|chunk| string_object(chunk.text))
-        .collect();
-    let messages = crate::script::api_object::ApiArray {
-        size: message_objs.len(),
-        capacity: message_objs.capacity(),
-        items: message_objs.as_mut_ptr(),
-    };
-    let (mut pairs, size, source) = build_progress_pairs(id, messages, data);
-    let event = dict_object(crate::script::api_object::ApiDict {
-        size,
-        capacity: pairs.len(),
-        items: pairs.as_mut_ptr(),
+    let source = std::ffi::CString::new(text_bytes(&data.source)).unwrap_or_default();
+    with_scratch_arena(|arena| {
+        let texts: Vec<ApiObject> = chunks
+            .iter()
+            .map(|chunk| string_object(lent(chunk.bytes())))
+            .collect();
+        let texts = array(arena_array_of(Some(arena), &texts));
+        let event = arena_dict_of(
+            Some(arena),
+            7,
+            &[
+                pair(c"id", id),
+                pair(c"text", texts),
+                pair(c"percent", integer(data.percent)),
+                pair(c"source", string_object(data.source)),
+                pair(c"status", string_object(data.status)),
+                pair(c"title", string_object(data.title)),
+                pair(c"data", dictionary(data.data)),
+            ],
+        );
+        retired::reovim_message_progress_event(Some(&source), &dictionary(event));
     });
-    // SAFETY: `source` and `event` borrow live stack/slice data for the synchronous autocmd call.
-    unsafe {
-        let source = (!source.is_null()).then(|| core::ffi::CStr::from_ptr(source.cast()));
-        retired::reovim_message_progress_event(source, &event);
-    }
 }
-/// Pure Safe Rust formatter for `"E354: Invalid register name: '<name>'\0"`.
 fn format_invreg_error(name: &[u8], out: &mut [u8]) -> usize {
     if out.is_empty() {
         return 0;
@@ -5266,17 +4753,17 @@ pub mod host {
 
     #[inline]
     pub(super) fn ui_count_val() -> usize {
-        read_global(ui_count())
+        crate::upcalls_l6_ui::reovim_upcall_l6u_count()
     }
 
     #[inline]
     pub fn ui_ext_messages() -> bool {
-        read_global(ui_ext().wrapping_add(4))
+        crate::upcalls_l6_ui::ui_has_messages()
     }
 
     #[inline]
     pub(super) fn ui_ext_multigrid() -> bool {
-        read_global(ui_ext().wrapping_add(6))
+        crate::upcalls_l6_ui::reovim_upcall_l6u_has(6)
     }
 
     #[inline]
@@ -5326,7 +4813,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn filter_force_val() -> bool {
-        read_global(filter_force())
+        filter_force()
     }
 
     #[inline]
@@ -5337,11 +4824,6 @@ pub mod host {
     #[inline]
     pub(super) fn display_uhex() -> bool {
         reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX)
-    }
-
-    #[inline]
-    pub(super) fn has_redirect_file() -> bool {
-        !read_global(redirect_file()).is_null()
     }
 
     #[inline]
@@ -5407,39 +4889,8 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn ui_msg_show(
-        kind: super::ApiString,
-        content: crate::script::api_object::ApiArray,
-        replace_last: bool,
-        history: bool,
-        append: bool,
-        msg_id: crate::script::api_object::ApiObject,
-        trigger: super::ApiString,
-    ) {
-        // SAFETY: Main-thread UI callback with caller-validated `ApiString` and `ApiArray` views.
-        unsafe {
-            super::retired::ui_call_msg_show(
-                kind,
-                content,
-                replace_last,
-                history,
-                append,
-                msg_id,
-                trigger,
-            );
-        }
-    }
-
-    #[inline]
     pub(crate) fn mouse_position() {
-        // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
-        unsafe {
-            let _ = crate::upcalls_l5_cursor::reovim_upcall_l5c_jump_to_mouse(
-                8,
-                core::ptr::null_mut(),
-                0,
-            );
-        }
+        let _ = crate::upcalls_l5_cursor::reovim_upcall_l5c_jump_to_mouse(8, None, 0);
     }
 }
 
@@ -5457,15 +4908,6 @@ pub fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
 }
 
 pub use crate::format::printf::{FormatArg, format_message};
-
-pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
-    if capacity == 0 || dst.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller guarantees pointer is non-null and valid for the given capacity.
-    let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
-    copy_fixed_message(slice, text)
-}
 
 /// Appends `text` (stopping at the first NUL) onto the existing NUL-terminated string in `dst`.
 pub fn append_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
@@ -6024,7 +5466,6 @@ mod tests {
         let idx = super::format_i32_cstr(i32::MIN, &mut buf);
         assert_eq!(&buf[idx..], b"-2147483648\0");
 
-        assert_eq!(super::empty_array().size, 0);
         assert_eq!(super::integer(7).kind, 2);
     }
 
@@ -6177,19 +5618,19 @@ mod tests {
         // Push permanent and temporary entries.
         hist.take_pending_clear_temp();
         hist.push(
-            vec![super::HistoryChunk::from_bytes(b"first", 1)],
+            vec![super::MessageChunk::from_bytes(b"first", 1)],
             Some(MessageKind::Echomsg.into()),
             false,
             false,
         );
         hist.push(
-            vec![super::HistoryChunk::from_bytes(b"temp1", 2)],
+            vec![super::MessageChunk::from_bytes(b"temp1", 2)],
             None,
             true,
             true,
         );
         hist.push(
-            vec![super::HistoryChunk::from_bytes(b"second", 3)],
+            vec![super::MessageChunk::from_bytes(b"second", 3)],
             Some(MessageKind::Echoerr.into()),
             false,
             false,
@@ -6223,7 +5664,7 @@ mod tests {
 
         // New entry after clear_temporary becomes the new temp_start.
         hist.push(
-            vec![super::HistoryChunk::from_bytes(b"third", 4)],
+            vec![super::MessageChunk::from_bytes(b"third", 4)],
             None,
             false,
             false,
@@ -6243,7 +5684,7 @@ mod tests {
 
         // clear(0) empties both permanent and temporary entries.
         hist.push(
-            vec![super::HistoryChunk::from_bytes(b"temp2", 5)],
+            vec![super::MessageChunk::from_bytes(b"temp2", 5)],
             None,
             false,
             true,
@@ -6329,12 +5770,10 @@ mod tests {
         assert_eq!(chunks[1].text, b"!\0");
         assert!(buf.take_chunks().is_empty());
 
-        // Borrowed ApiArray view exposes exact lengths without allocating C heap.
-        let mut seen_sizes = Vec::new();
-        super::with_ext_chunks_api_array(&chunks, |arr| {
-            seen_sizes.push(arr.size);
+        super::with_scratch_arena(|arena| {
+            assert_eq!(super::ExtChunk::api_array(&chunks, arena).size, 2);
+            assert_eq!(super::ExtChunk::api_array(&[], arena).size, 0);
         });
-        assert_eq!(seen_sizes, vec![2]);
     }
 
     #[test]
@@ -6477,7 +5916,7 @@ mod tests {
         let (same_next, same_obj) = super::next_ext_message_id(super::integer(3), 7);
         assert_eq!(same_next, 7);
         assert_eq!(super::api_object_integer(same_obj), Some(7));
-        let (nil_next, _) = super::next_ext_message_id(super::nil_object(), 7);
+        let (nil_next, _) = super::next_ext_message_id(crate::script::api_build::nil(), 7);
         assert_eq!(nil_next, 7);
 
         let saved = super::host::message_id();
@@ -6487,17 +5926,6 @@ mod tests {
             Some(42)
         );
         super::host::set_message_id(saved);
-
-        let empty_arr = crate::script::api_object::ApiArray {
-            size: 0,
-            capacity: 0,
-            items: core::ptr::null_mut(),
-        };
-        let (pairs, size, source) = super::build_progress_pairs(super::integer(5), empty_arr, None);
-        assert_eq!(size, 2);
-        assert_eq!(pairs[0].key.size, 2);
-        assert_eq!(pairs[1].key.size, 4);
-        assert!(!source.is_null());
     }
 
     #[test]
@@ -6665,17 +6093,5 @@ mod tests {
             0
         );
         super::host::redirection_column().store(prev_col, core::sync::atomic::Ordering::Relaxed);
-
-        let none_api = super::api_string_opt_cstr(None);
-        assert!(none_api.data.is_null());
-        assert_eq!(none_api.size, 0);
-        let some_api = super::api_string_opt_cstr(Some(c"echomsg"));
-        assert!(!some_api.data.is_null());
-        assert_eq!(some_api.size, 7);
-
-        let (empty_ptr, empty_len, empty_cap) = super::alloc_c_slice::<i32>(&[]);
-        assert!(empty_ptr.is_null());
-        assert_eq!(empty_len, 0);
-        assert_eq!(empty_cap, 0);
     }
 }

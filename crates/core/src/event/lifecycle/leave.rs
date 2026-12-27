@@ -161,6 +161,7 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
             if super::used_stdin() {
                 stream::set_blocking(0, true);
             }
+            reovim_base::output_files::flush_all();
             exit(2);
         }
         signal_reject_deadly();

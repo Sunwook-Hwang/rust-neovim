@@ -1,4 +1,5 @@
 //! Compile-time signature verification for all L6 `ui`/`ui_client` downcalls (`R1b`).
+use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
 use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
 use crate::ui::upcall_exports as defs;
 use crate::upcalls_l6_ui as decls;
@@ -42,8 +43,7 @@ c!(reovim_upcall_l6u_init, ());
 c!(reovim_upcall_l6u_do_autocmd_uienter_all, ());
 c!(reovim_upcall_l6u_flush, ());
 c!(reovim_upcall_l6u_has, (N) -> B);
-c!(reovim_upcall_l6u_ext, () -> *mut B);
-c!(reovim_upcall_l6u_count, () -> *mut usize);
+c!(reovim_upcall_l6u_count, () -> usize);
 c!(reovim_upcall_l6u_cursor_shape, ());
 c!(reovim_upcall_l6u_cursor_shape_no_check_conceal, ());
 c!(reovim_upcall_l6u_cursor_goto, (N, N));
@@ -86,10 +86,10 @@ c!(reovim_upcall_l6u_c_cmdline_block_hide, ());
 c!(reovim_upcall_l6u_c_cmdline_hide, (I, B));
 c!(reovim_upcall_l6u_c_cmdline_special_char, (S, B, I));
 c!(reovim_upcall_l6u_c_set_icon, (S));
-c!(reovim_upcall_l6u_c_msg_history_show, (A, B));
+r!(reovim_upcall_l6u_msg_history_show, (&[HistoryEntry], B));
 c!(reovim_upcall_l6u_c_msg_set_pos, (I, I, B, u32, I, I));
-c!(reovim_upcall_l6u_c_msg_show, (S, A, B, B, B, O, S));
-c!(reovim_upcall_l6u_c_msg_showmode, (A));
+r!(reovim_upcall_l6u_msg_show, (&ShownMessage<'_>));
+r!(reovim_upcall_l6u_msg_showmode, (&[ExtChunk]));
 c!(reovim_upcall_l6u_c_win_external_pos, (I, N));
 c!(
     reovim_upcall_l6u_c_win_float_pos,

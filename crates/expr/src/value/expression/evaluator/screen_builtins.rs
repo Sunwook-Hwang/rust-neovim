@@ -54,10 +54,9 @@ fn screen_cell(args: &[Value]) -> Option<(u32, i32)> {
 }
 
 /// The text of a screen character.
-fn cell_text(character: u32, buf: &mut [u8; 33]) -> &[u8] {
-    // SAFETY: a screen character with its NUL takes at most 32 bytes.
-    unsafe { funcs_retired::native::schar_get(buf.as_mut_ptr(), character) };
-    CStr::from_bytes_until_nul(buf).unwrap_or(c"").to_bytes()
+fn cell_text(character: u32, buf: &mut [u8; 32]) -> &[u8] {
+    let length = funcs_retired::native::schar_text(character, buf);
+    &buf[..length]
 }
 
 pub fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
@@ -67,7 +66,7 @@ pub fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
     let ch = screen_cell(args).map_or(-1, |(ch, _)| {
-        first_cell_codepoint(cell_text(ch, &mut [0; 33]))
+        first_cell_codepoint(cell_text(ch, &mut [0; 32]))
     });
     safe_tv::set_number(ret, ch);
 }
@@ -78,14 +77,14 @@ pub fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
     let Some((ch, _)) = cell else {
         return;
     };
-    for cp in decode_cell_codepoints(cell_text(ch, &mut [0; 33])) {
+    for cp in decode_cell_codepoints(cell_text(ch, &mut [0; 32])) {
         out.push_number(cp);
     }
 }
 
 pub fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
     match screen_cell(args) {
-        Some((ch, _)) => safe_tv::set_string_bytes(ret, cell_text(ch, &mut [0; 33])),
+        Some((ch, _)) => safe_tv::set_string_bytes(ret, cell_text(ch, &mut [0; 32])),
         None => {
             ValueMut::from_value(ret).set_empty_string();
         }

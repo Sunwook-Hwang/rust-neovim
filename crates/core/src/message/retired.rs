@@ -1,12 +1,11 @@
 //! Retired `src/nvim/message.c` symbols and host table (`reovim_message_core_host`).
 
 use super::kind::{KindSlot, MessageId};
-use super::{Highlighted, PendingKind, host};
+use super::{PendingKind, host};
 use crate::script::api_object::{ApiData, ApiObject};
 use core::cell::Cell;
-use core::ffi::{CStr, c_void};
-use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64};
 use reovim_base::message_kind::MessageKind;
 use std::rc::Rc;
 
@@ -65,7 +64,6 @@ const AUGROUP_ALL: i32 = -3;
 pub(super) const K_OBJECT_TYPE_NIL: i32 = 0;
 pub(super) const K_OBJECT_TYPE_INTEGER: i32 = 2;
 pub(super) const K_OBJECT_TYPE_STRING: i32 = 4;
-pub(super) const K_OBJECT_TYPE_DICT: i32 = 6;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
 // File-static state previously defined in `message.c`.
@@ -73,7 +71,6 @@ static MSG_FLAGS: AtomicI32 =
     AtomicI32::new(K_OPT_MOPT_FLAG_HIT_ENTER | K_OPT_MOPT_FLAG_HISTORY | K_OPT_MOPT_FLAG_PROGRESS);
 static MSG_WAIT: AtomicI32 = AtomicI32::new(0);
 static PROGRESS_MSG_TARGET: AtomicI32 = AtomicI32::new(PROGRESS_TARGET_CMD);
-static VERBOSE_FD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static VERBOSE_DID_OPEN: AtomicBool = AtomicBool::new(false);
 static KEEP_MSG_MORE: AtomicBool = AtomicBool::new(false);
 thread_local! {
@@ -102,35 +99,20 @@ static MESSAGE_SHOWMODE_CLEAR: AtomicBool = AtomicBool::new(false);
 static MESSAGE_MORE_ENTERED: AtomicBool = AtomicBool::new(false);
 static MESSAGE_KEEP_ENTERED: AtomicI32 = AtomicI32::new(0);
 static MESSAGE_SOURCE_RECURSIVE: AtomicBool = AtomicBool::new(false);
-thread_local! {
-    static MESSAGE_ERROR_BUFFER: core::cell::UnsafeCell<[u8; IOSIZE]> =
-        const { core::cell::UnsafeCell::new([0; IOSIZE]) };
-    /// Made by the first message that needs it: most sessions show none.
-    static MESSAGE_MULTILINE_BUFFER: core::cell::OnceCell<&'static [Cell<u8>; MULTILINE_CAPACITY]> =
-        const { core::cell::OnceCell::new() };
-}
 
 const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
-pub(super) use crate::ffi::libc_ext::{fclose, fputs};
-pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-use crate::startup::globals_retired::{
-    CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, IObuff, cmdmod, on_print, redir_fd,
-};
+use crate::startup::globals_retired::{CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, IObuff, cmdmod};
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
-    reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
-    reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
-    reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
+    reovim_upcall_l6u_msg_history_show as ui_msg_history_show,
+    reovim_upcall_l6u_msg_show as ui_msg_show, reovim_upcall_l6u_msg_showmode as ui_msg_showmode,
 };
 pub(super) use crate::upcalls_runtime::reovim_upcall_rt_estack_sfile as estack_sfile;
 
-pub use crate::ffi::libc_ext::fputc;
-use crate::ffi::libc_ext::{stderr, stdout};
-
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo as reovim_api_indirect_reovim_message_echo;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_echo_progress as echo_progress;
 
 #[inline]
 fn error_log_level_and_prefix(silent: bool) -> (i32, &'static str) {
@@ -145,8 +127,6 @@ fn delay_log_suffix(testing: bool) -> &'static str {
         ""
     }
 }
-
-pub(super) use crate::environment::home::home_replace_save_c as home_replace_save;
 
 pub(super) fn reovim_message_schedule(text: &[u8], multiline: bool) {
     let end = text
@@ -261,16 +241,6 @@ pub mod host_fns {
         super::PRE_VERBOSE_KIND.set(kind);
     }
     #[inline(always)]
-    pub fn ui_ext() -> *mut bool {
-        // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
-    }
-    #[inline(always)]
-    pub(crate) fn ui_count() -> *mut usize {
-        // SAFETY: Link-time L6 ui downcall returning singleton ui_count pointer.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_count() }
-    }
-    #[inline(always)]
     pub(crate) fn highlights() -> [i32; 2] {
         [HLF_8, HLF_T]
     }
@@ -309,28 +279,8 @@ pub mod host_fns {
         &super::MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
-    pub(crate) fn redirect_file() -> *const *mut c_void {
-        super::redir_fd.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn verbose_stream() -> &'static AtomicPtr<c_void> {
-        &super::VERBOSE_FD
-    }
-    #[inline(always)]
     pub(crate) fn verbose_opened() -> &'static AtomicBool {
         &super::VERBOSE_DID_OPEN
-    }
-    #[inline(always)]
-    pub(crate) fn print_callback() -> *mut crate::value::Callback {
-        super::on_print.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn standard_out() -> *const *mut c_void {
-        &raw const super::stdout
-    }
-    #[inline(always)]
-    pub(crate) fn standard_error() -> *const *mut c_void {
-        &raw const super::stderr
     }
     #[inline(always)]
     pub(crate) fn position_flushed() -> &'static AtomicI32 {
@@ -402,16 +352,8 @@ pub mod host_fns {
         }
     }
     #[inline(always)]
-    pub(crate) fn filter_force() -> *const bool {
-        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_force` at `CMDMOD_FILTER_FORCE`.
-        unsafe {
-            super::cmdmod
-                .get()
-                .cast_const()
-                .cast::<u8>()
-                .add(CMDMOD_FILTER_FORCE)
-                .cast()
-        }
+    pub(crate) fn filter_force() -> bool {
+        super::cmdmod.flag(CMDMOD_FILTER_FORCE)
     }
     #[inline(always)]
     pub(crate) fn progress_target() -> &'static AtomicI32 {
@@ -432,17 +374,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn io_capacity() -> usize {
         IOSIZE
-    }
-    #[inline(always)]
-    pub fn error_buffer() -> *mut u8 {
-        super::MESSAGE_ERROR_BUFFER.with(|cell| cell.get().cast())
-    }
-    #[inline(always)]
-    pub fn multiline_buffer() -> *mut u8 {
-        let buffer = super::MESSAGE_MULTILINE_BUFFER.with(|buffer| {
-            *buffer.get_or_init(|| Box::leak(Box::new([const { Cell::new(0) }; _])))
-        });
-        buffer.as_ptr().cast_mut().cast()
     }
     #[inline(always)]
     pub fn multiline_capacity() -> usize {
@@ -474,14 +405,36 @@ pub unsafe extern "C-unwind" fn emsg(text: *const u8) -> bool {
     super::emsg_cstr(unsafe { CStr::from_ptr(text.cast()) })
 }
 
+/// A chunk of a message as LuaJIT FFI users declare it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Chunk {
+    pub text: crate::script::api_object::ApiString,
+    pub highlight: i32,
+}
+/// A message as LuaJIT FFI users declare it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Highlighted {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut Chunk,
+}
 /// Declared by LuaJIT FFI users.
 ///
 /// # Safety
 /// `message` owns its chunks, and they are not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn hl_msg_free(message: Highlighted) {
-    // SAFETY: the caller hands the chunks over.
-    unsafe { super::reovim_hl_msg_free(message) }
+    // SAFETY: the caller hands over `size` chunks, their texts and the block that holds them, all
+    // from the allocator of the editor.
+    unsafe {
+        for index in 0..message.size {
+            let text = (*message.items.add(index)).text.data;
+            reovim_base::allocation::ops::free(text.cast());
+        }
+        reovim_base::allocation::ops::free(message.items.cast());
+    }
 }
 
 #[cfg(test)]

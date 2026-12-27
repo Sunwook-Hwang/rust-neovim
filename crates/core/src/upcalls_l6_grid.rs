@@ -88,6 +88,8 @@ unsafe extern "Rust" {
     /// The character and the attribute that column `col` of the line in work shows now.
     pub safe fn reovim_upcall_l6g_grid_line_cell(col: i32) -> (u32, i32);
     /// Puts `text` at column `col` of the line in work and returns its width.
+    /// Writes the text of a screen character to `out`, and gives its length.
+    pub safe fn reovim_upcall_l6g_schar_text(character: u32, out: &mut [u8; 32]) -> usize;
     pub safe fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32;
     /// Shows the menu `items` with line `selected` marked. `changed` says that they are not the
     /// items shown before; a menu of the command line starts at column `start`.
@@ -110,7 +112,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_schar_from_char(p0: i32) -> u32;
     pub fn reovim_upcall_l6g_schar_from_str(p0: *const u8) -> u32;
     pub fn reovim_upcall_l6g_schar_from_buf(p0: *const u8, p1: usize) -> u32;
-    pub fn reovim_upcall_l6g_schar_get(p0: *mut u8, p1: u32) -> usize;
     pub safe fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
     pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
@@ -240,6 +241,9 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_grid_line_cell(_: i32) -> (u32, i32) {
         (0, 0)
     }
+    pub fn reovim_upcall_l6g_schar_text(_: u32, _: &mut [u8; 32]) -> usize {
+        0
+    }
     pub fn reovim_upcall_l6g_grid_line_text(_: i32, _: &[u8], _: i32) -> i32 {
         0
     }
@@ -289,7 +293,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_buf(*const u8, usize) -> u32;
         reovim_upcall_l6g_schar_from_char(i32) -> u32;
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
-        reovim_upcall_l6g_schar_get(*mut u8, u32) -> usize;
         reovim_upcall_l6g_stl_build_stl_str_hl(V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32;
         reovim_upcall_l6g_stl_get_trans_bufname(V);
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;

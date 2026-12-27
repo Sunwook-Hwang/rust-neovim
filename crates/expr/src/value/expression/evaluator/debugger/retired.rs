@@ -369,9 +369,9 @@ pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i
     }
 }
 
-/// Safe Rust debugger prompt reader returning an RAII `OwnedCStr`.
-pub(super) fn prompt_line() -> Option<OwnedCStr> {
-    OwnedCStr::from_raw(getcmdline_prompt(
+/// The line that the user types at the prompt of the debugger.
+pub(super) fn prompt_line() -> Option<crate::allocation::HeapText> {
+    getcmdline_prompt(
         b'>' as i32,
         None,
         0,
@@ -379,7 +379,7 @@ pub(super) fn prompt_line() -> Option<OwnedCStr> {
         None,
         crate::value::Callback::None,
         reovim_base::expand::PromptKeys::default(),
-    ))
+    )
 }
 
 /// Runs `line` as if it was typed at the `:` prompt, which more lines are read from.

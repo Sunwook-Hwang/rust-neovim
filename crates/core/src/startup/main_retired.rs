@@ -669,6 +669,7 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
 pub(super) fn exit_process(r: c_int) -> ! {
     crate::key_trace::flush();
     let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
+    reovim_base::output_files::flush_all();
     std::process::exit(code)
 }
 

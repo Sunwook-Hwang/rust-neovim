@@ -96,8 +96,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_dig_do(a: N) -> N;
     pub safe fn reovim_upcall_l5i_dig_get(a: B) -> N;
     pub fn reovim_upcall_l5i_dig_keymap_ga_clear(a: V);
-    pub fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
-    pub fn reovim_upcall_l5i_prompt_get_keystroke(a: Option<Queue>) -> N;
+    pub safe fn reovim_upcall_l5i_prompt_get_keystroke(a: Option<Queue>) -> N;
     pub fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
     pub safe fn reovim_upcall_l5i_map_langmap_init();
     pub safe fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
@@ -106,7 +105,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub fn reovim_upcall_l5i_reg_set_expr_line(a: *mut u8);
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
-    pub fn reovim_upcall_l5i_reg_write_contents(a: N, b: U, c: isize, d: N);
     pub fn reovim_upcall_l5i_reg_write_contents_ex(a: N, b: U, c: isize, d: B, e: N, f: N);
     pub fn reovim_upcall_l5i_reg_write_contents_lst(a: N, b: *mut *mut u8, c: B, d: N, e: N);
     pub fn reovim_upcall_l5i_reg_get_spec(a: N, b: *mut *mut u8, c: *mut B, d: B) -> B;
@@ -250,6 +248,16 @@ unsafe extern "Rust" {
         fuzzy: Option<&core::ffi::CStr>,
         matches: &mut reovim_base::found_names::NameMatches<'_>,
     ) -> Option<reovim_base::found_names::FoundNames>;
+    /// Asks for a number, or for one key; without a prompt the usual one for a number is shown.
+    /// `mouse_used` is set when the answer was a click.
+    pub safe fn reovim_upcall_l5i_prompt_for_input(
+        prompt: Option<&core::ffi::CStr>,
+        highlight: N,
+        one_key: B,
+        mouse_used: Option<&mut B>,
+    ) -> N;
+    /// Writes `text` to a register, or adds it with `append`.
+    pub safe fn reovim_upcall_l5i_reg_write_contents(register: N, text: &[u8], append: B);
     /// Adds a line to history `kind`: `in_mapping`, `separator`.
     pub safe fn reovim_upcall_l5i_h_add(
         kind: N,
@@ -320,6 +328,19 @@ mod link_test_stubs {
     ) -> Option<reovim_base::found_names::FoundNames> {
         None
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_prompt_for_input(
+        _: Option<&core::ffi::CStr>,
+        _: N,
+        _: B,
+        _: Option<&mut B>,
+    ) -> N {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_write_contents(_: N, _: &[u8], _: B) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_h_add(_: N, _: &core::ffi::CStr, _: usize, _: B, _: u8) {}
@@ -415,7 +436,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_os_line_breakcheck();
         reovim_upcall_l5i_os_stop();
         reovim_upcall_l5i_os_veryfast_breakcheck();
-        reovim_upcall_l5i_prompt_for_input(*mut u8, N, B, *mut B) -> N;
         reovim_upcall_l5i_prompt_get_keystroke(Option<Queue>) -> N;
         reovim_upcall_l5i_reg_cmdline_paste(N, B, B) -> B;
         reovim_upcall_l5i_reg_do_execreg(N, N, N, N) -> N;
@@ -432,7 +452,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
         reovim_upcall_l5i_reg_set_expr_line(*mut u8);
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;
-        reovim_upcall_l5i_reg_write_contents(N, U, isize, N);
         reovim_upcall_l5i_reg_write_contents_ex(N, U, isize, B, N, N);
         reovim_upcall_l5i_reg_write_contents_lst(N, *mut *mut u8, B, N, N);
         reovim_upcall_l5i_st_get_mode(*mut u8);

@@ -1,16 +1,15 @@
 //! Channel builtin argument control uses Rust value serialization and job lookup.
-use self::channel_builtins_funcs_retired::on_print;
 use super::*;
 use crate::event::{
     loop_state::{main_events, root_of_loop, run_waiting},
     multiqueue::Queue,
 };
+use crate::message::output::set_print_callback;
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
 
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
 const PTY_TYPE: i32 = 1;
-const PRINT_CALLBACK: *mut Callback = on_print.get().cast();
 /// `kChannelStreamProc`.
 const STREAM_PROC: i32 = 0;
 
@@ -345,10 +344,10 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
     };
     let mut reader = empty_callback_reader();
     let opts = arg0.dict_ptr();
-    // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread; `PRINT_CALLBACK` and `reader` are valid.
+    // SAFETY: `opts` (when non-null) is a live `Dict` on the main thread.
     let (id, err_msg) = unsafe {
         let mut rpc = false;
-        PRINT_CALLBACK.write(Callback::None);
+        set_print_callback(Callback::None);
         if let Some(dict) = opts.as_mut() {
             rpc = dict.number(b"rpc").unwrap_or(0) != 0;
             let Some(on_stdin) = dict.callback(b"on_stdin") else {
@@ -358,7 +357,7 @@ pub fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
             let Some(print) = dict.callback(b"on_print") else {
                 return;
             };
-            PRINT_CALLBACK.write(print);
+            set_print_callback(print);
             reader.buffered = dict.number(b"stdin_buffered").unwrap_or(0) != 0;
             if reader.buffered && reader.callback.is_none() {
                 reader.dict = crate::value::DictHandle::new(dict);

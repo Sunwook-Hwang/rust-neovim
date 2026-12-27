@@ -185,10 +185,18 @@ pub fn reovim_upcall_l5i_dig_put(definitions: &[u8]) {
 e!(safe reovim_upcall_l5i_dig_do, (a: N) -> N, id::reovim_do_digraph(a));
 e!(safe reovim_upcall_l5i_dig_get, (a: B) -> N, id::reovim_get_digraph(a));
 e!(reovim_upcall_l5i_dig_keymap_ga_clear, (a: V), id::reovim_keymap_ga_clear(&mut *a.cast()));
-e!(reovim_upcall_l5i_prompt_for_input, (a: *mut u8, b: N, c: B, d: *mut B) -> N, ipr::prompt_for_input(a, b, c, d));
 #[unsafe(export_name = "reovim_upcall_l5i_st_enter")]
 pub fn reovim_upcall_l5i_st_enter(mode: &mut dyn reovim_base::input_mode::InputMode) {
     ist::reovim_state_enter(mode);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_prompt_for_input(
+    prompt: Option<&core::ffi::CStr>,
+    highlight: N,
+    one_key: B,
+    mouse_used: Option<&mut B>,
+) -> N {
+    ip::prompt_for_input(prompt, highlight, one_key, mouse_used)
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5i_prompt_ask_yesno(question: &CStr) -> N {
@@ -230,7 +238,10 @@ e!(reovim_upcall_l5i_reg_do_put, (a: N, b: V, c: N, d: N, e: N), irr::entry_do_p
 e!(safe reovim_upcall_l5i_reg_op_yank, (operator: &mut OperatorArguments, b: B) -> B, inp::register::op_yank(operator, b));
 e!(reovim_upcall_l5i_reg_set_expr_line, (a: *mut u8), irr::entry_set_expr_line(a));
 e!(safe reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_yank_reg(a, b));
-e!(reovim_upcall_l5i_reg_write_contents, (a: N, b: U, c: isize, d: N), irr::entry_write_reg_contents(a, b, c, d));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_write_contents(register: N, text: &[u8], append: B) {
+    ir::write_register(register, text, append, -1, -1);
+}
 e!(reovim_upcall_l5i_reg_write_contents_ex, (a: N, b: U, c: isize, d: B, e: N, f: N), irr::entry_write_reg_contents_ex(a, b, c, d, e, f));
 e!(reovim_upcall_l5i_reg_write_contents_lst, (a: N, b: *mut *mut u8, c: B, d: N, e: N), irr::entry_write_reg_contents_lst(a, b, c, d, e));
 e!(reovim_upcall_l5i_reg_get_spec, (a: N, b: *mut *mut u8, c: *mut B, d: B) -> B, irr::entry_get_spec_reg(a, b, c, d));

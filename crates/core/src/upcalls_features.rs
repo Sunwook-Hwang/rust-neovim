@@ -73,7 +73,7 @@ unsafe extern "Rust" {
         argument: Option<&core::ffi::CStr>,
         callback: crate::value::Callback,
         keys: reovim_base::expand::PromptKeys<'_>,
-    ) -> *mut u8;
+    ) -> Option<reovim_base::allocation::HeapText>;
     /// Calls `receive` once with everything `pattern` matches in a completion of its own.
     pub safe fn reovim_upcall_feat_cmp_expand_matches(
         context: i32,
@@ -434,8 +434,8 @@ mod test_stubs {
         _argument: Option<&core::ffi::CStr>,
         _callback: crate::value::Callback,
         _keys: reovim_base::expand::PromptKeys<'_>,
-    ) -> *mut u8 {
-        core::ptr::null_mut()
+    ) -> Option<reovim_base::allocation::HeapText> {
+        None
     }
     pub fn reovim_upcall_feat_cmp_expand_text(
         _: i32,

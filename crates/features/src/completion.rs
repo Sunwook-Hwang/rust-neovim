@@ -4347,7 +4347,7 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     preview!=0
 });
 
-safe_export!(reovim_getcmdline_prompt, (first:i32,prompt:Option<&CStr>,highlight:i32,expand:i32,argument:Option<&CStr>,callback:crate::value::Callback,keys:expand::PromptKeys<'_>) -> *mut u8, {
+safe_export!(reovim_getcmdline_prompt, (first:i32,prompt:Option<&CStr>,highlight:i32,expand:i32,argument:Option<&CStr>,callback:crate::value::Callback,keys:expand::PromptKeys<'_>) -> Option<crate::allocation::HeapText>, {
     let saved_column = reovim_base::editor_globals::msg_col();
     let outer=command_line::begin();
     let line=command_line::current();
@@ -4372,7 +4372,7 @@ safe_export!(reovim_getcmdline_prompt, (first:i32,prompt:Option<&CStr>,highlight
     if let Some(outer)=outer { command_line::end(line,outer); }
     reovim_base::editor_globals::set_msg_silent(message_silent);reovim_base::editor_globals::set_cmd_silent(silent);
     if command_line::current().is_active() { reovim_base::editor_globals::set_msg_col(saved_column); }
-    result
+    crate::allocation::HeapText::from_raw(result)
 });
 
 safe_export!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:*const u8) -> (), {
@@ -5079,8 +5079,8 @@ pub(crate) fn reovim_get_user_input(
         expand::PromptKeys::default(),
     );
     reovim_base::editor_globals::set_ex_normal_busy(busy);
-    if !line.is_null() {
-        answer.set_payload(TypedPayload::Text(line));
+    if let Some(line) = line {
+        answer.set_payload(TypedPayload::Text(line.into_raw()));
     } else if let Some(text) = &cancel {
         answer.set_payload(TypedPayload::Text(
             crate::allocation::HeapText::from(text.as_c_str()).into_raw(),

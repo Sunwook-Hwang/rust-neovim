@@ -64,7 +64,7 @@ check_upcall_l6g!(
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_char, (i32) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_str, (*const u8) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_buf, (*const u8, usize) -> u32);
-check_upcall_l6g!(reovim_upcall_l6g_schar_get, (*mut u8, u32) -> usize);
+check_upcall_l6g!(reovim_upcall_l6g_schar_text, rust (u32, &mut [u8; 32]) -> usize);
 check_upcall_l6g!(reovim_upcall_l6g_schar_high, (u32) -> bool);
 check_upcall_l6g!(reovim_upcall_l6g_schar_get_first_codepoint, (u32) -> i32);
 check_upcall_l6g!(

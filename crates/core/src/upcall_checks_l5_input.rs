@@ -109,7 +109,10 @@ c!(reovim_upcall_l5i_dig_put, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_dig_do, (N) -> N);
 c!(reovim_upcall_l5i_dig_get, (B) -> N);
 c!(reovim_upcall_l5i_dig_keymap_ga_clear, (V));
-c!(reovim_upcall_l5i_prompt_for_input, (*mut u8, N, B, *mut B) -> N);
+c!(
+    reovim_upcall_l5i_prompt_for_input,
+    rust(Option<&core::ffi::CStr>, N, B, Option<&mut B>) -> N
+);
 c!(reovim_upcall_l5i_prompt_ask_yesno, rust (&core::ffi::CStr) -> N);
 c!(reovim_upcall_l5i_prompt_get_keystroke, (Option<Queue>) -> N);
 c!(reovim_upcall_l5i_map_set_context, rust (&reovim_base::expand::Expand, &core::ffi::CStr, &core::ffi::CStr, B, B, B, N) -> ());
@@ -139,7 +142,7 @@ c!(reovim_upcall_l5i_reg_do_put, (N, V, N, N, N));
 c!(reovim_upcall_l5i_reg_op_yank, (&mut OperatorArguments, B) -> B);
 c!(reovim_upcall_l5i_reg_set_expr_line, (*mut u8));
 c!(reovim_upcall_l5i_reg_valid_yank, (N, B) -> B);
-c!(reovim_upcall_l5i_reg_write_contents, (N, U, isize, N));
+c!(reovim_upcall_l5i_reg_write_contents, rust (N, &[u8], B) -> ());
 c!(
     reovim_upcall_l5i_reg_write_contents_ex,
     (N, U, isize, B, N, N)

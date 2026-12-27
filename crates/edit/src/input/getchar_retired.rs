@@ -177,8 +177,7 @@ const fn s(text: &CStr) -> *const u8 {
 pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
     // SAFETY: `name` is a valid NUL-terminated path and `error` is a libuv error code.
     unsafe {
-        let fmt =
-            crate::input::prompt::prompt_hf::translate(s(c"Cannot open for reading: \"%s\": %s\n"));
+        let fmt = s(c"Cannot open for reading: \"%s\": %s\n");
         fprintf(stderr, fmt, name.as_ptr(), UvError(error).message_ptr());
     }
 }

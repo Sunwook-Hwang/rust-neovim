@@ -73,9 +73,18 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_setmouse();
     pub safe fn reovim_upcall_l5c_reset_dragwin();
     pub fn reovim_upcall_l5c_mouse_find_win_inner(a: *mut N, b: *mut N, c: *mut N) -> V;
-    pub fn reovim_upcall_l5c_jump_to_mouse(a: N, b: *mut B, c: N) -> N;
     pub safe fn reovim_upcall_l5c_cursor_mode_uses_syn_id(a: N) -> B;
     pub safe fn reovim_upcall_l5c_parse_shape_opt(a: N) -> U;
+}
+#[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "Rust" {
+    /// Moves the cursor, or what is dragged, to the mouse; `inclusive` is set when the character
+    /// under the mouse belongs to the text.
+    pub safe fn reovim_upcall_l5c_jump_to_mouse(
+        flags: N,
+        inclusive: Option<&mut B>,
+        button: N,
+    ) -> N;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -83,6 +92,10 @@ unsafe extern "C-unwind" {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5c_jump_to_mouse(_: N, _: Option<&mut B>, _: N) -> N {
+        0
+    }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l5c_approximate_botline_win(W<'_>);
         reovim_upcall_l5c_changed_cline_bef_curs(W<'_>);
@@ -110,7 +123,6 @@ mod link_test_stubs {
         reovim_upcall_l5c_getviscol() -> N;
         reovim_upcall_l5c_getvvcol(V, *mut Position, *mut N, *mut N, *mut N);
         reovim_upcall_l5c_invalidate_botline_win(W<'_>);
-        reovim_upcall_l5c_jump_to_mouse(N, *mut B, N) -> N;
         reovim_upcall_l5c_linetabsize_col(N, *mut u8) -> N;
         reovim_upcall_l5c_text_cells(W<'_>, N, U, N) -> N;
         reovim_upcall_l5c_linetabsize_eol(W<'_>, N) -> N;

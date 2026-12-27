@@ -2,7 +2,7 @@
 use super::ranges::Exarg;
 use crate::runtime_rs::uv::error::UvError;
 use crate::{
-    environment::expand::expand_env_save,
+    environment::expand::expand_env_owned,
     filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
     message::{FormatArg, semsg_fmt},
 };
@@ -10,7 +10,9 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::output_files::{self, REDIRECTION};
 use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RedirTarget {
@@ -73,116 +75,99 @@ fn parse_redir_target(arg: &[u8]) -> RedirTarget {
     }
     RedirTarget::Invalid
 }
-// Redirection state lives in Native globals; these accessors keep the former Host field casts.
-fn file() -> *mut *mut c_void {
-    crate::startup::globals_retired::redir_fd
-        .get()
-        .cast::<*mut c_void>()
+/// Whether a command may write the output file `name`, which `force` lets overwrite another one.
+/// When not, the user knows why.
+fn may_write(name: &CStr, force: bool, append: bool) -> bool {
+    let refusal = if cfg!(unix) && os_isdir(name) {
+        c"E17: \"%s\" is a directory"
+    } else if !force && !append && os_path_exists(name) {
+        c"E189: \"%s\" exists (add ! to override)"
+    } else {
+        return true;
+    };
+    semsg_fmt(refusal, &[FormatArg::Str(name)]);
+    false
 }
+const CANNOT_OPEN: &CStr = c"E190: Cannot open \"%s\" for writing";
 /// Opens the output file `name` of a command, which `force` lets overwrite another one; null, and the
 /// user knows why, when that fails. The stream is the caller's.
 pub fn reovim_cmd_open_output(name: &CStr, force: bool, mode: &CStr) -> *mut c_void {
-    let failed = |format: &CStr| {
-        semsg_fmt(format, &[FormatArg::Str(name)]);
-        ptr::null_mut()
-    };
-    if cfg!(unix) && os_isdir(name) {
-        return failed(c"E17: \"%s\" is a directory");
-    }
-    if !force && !mode.to_bytes().starts_with(b"a") && os_path_exists(name) {
-        return failed(c"E189: \"%s\" exists (add ! to override)");
+    if !may_write(name, force, mode.to_bytes().starts_with(b"a")) {
+        return ptr::null_mut();
     }
     // SAFETY: Both are NUL-terminated.
     let stream = unsafe { reovim_os_fopen(name.as_ptr().cast(), mode.as_ptr().cast()) };
     if stream.is_null() {
-        return failed(c"E190: Cannot open \"%s\" for writing");
+        semsg_fmt(CANNOT_OPEN, &[FormatArg::Str(name)]);
     }
     stream
 }
-/// # Safety
-/// Redirection stream/variable services retain Native close and callback ordering.
 pub fn reovim_cmd_close_redirection() {
-    // SAFETY: Main-thread redirection file global is initialized.
-    unsafe {
-        if !(*file()).is_null() {
-            super::ex_docmd_retired::fclose(*file());
-            *file() = ptr::null_mut();
-        }
-        reovim_base::editor_globals::set_redir_reg(0);
-        if reovim_base::editor_globals::redir_vname() != 0 {
-            super::ex_docmd_retired::var_redir_stop();
-            reovim_base::editor_globals::set_redir_vname(0);
-        }
+    REDIRECTION.close();
+    reovim_base::editor_globals::set_redir_reg(0);
+    if reovim_base::editor_globals::redir_vname() != 0 {
+        super::ex_docmd_retired::var_redir_stop();
+        reovim_base::editor_globals::set_redir_vname(0);
     }
 }
+/// `:redir`.
 pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; redirection globals are reread after callbacks.
-    unsafe {
-        let arg = e.arg;
-        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        match parse_redir_target(arg_bytes) {
-            RedirTarget::End => {
-                reovim_cmd_close_redirection();
-            }
-            RedirTarget::File {
-                append,
-                path_offset,
-            } => {
-                let mode = if append { c"a" } else { c"w" };
-                reovim_cmd_close_redirection();
-                let name = expand_env_save(arg.add(path_offset));
-                if name.is_null() {
-                    return;
+    let arg = e.arg_cstr();
+    let from = |offset: usize| {
+        CStr::from_bytes_with_nul(&arg.to_bytes_with_nul()[offset..]).unwrap_or(c"")
+    };
+    let invalid = || {
+        semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::Str(arg)]);
+    };
+    match parse_redir_target(arg.to_bytes()) {
+        RedirTarget::End | RedirTarget::RegisterEmpty => reovim_cmd_close_redirection(),
+        RedirTarget::File {
+            append,
+            path_offset,
+        } => {
+            reovim_cmd_close_redirection();
+            let name = CString::new(expand_env_owned(from(path_offset))).unwrap_or_default();
+            if may_write(&name, e.forceit != 0, append) {
+                let file = output_files::open(&name, append).ok();
+                if file.is_none() {
+                    semsg_fmt(CANNOT_OPEN, &[FormatArg::Str(&name)]);
                 }
-                *file() = reovim_cmd_open_output(CStr::from_ptr(name.cast()), e.forceit != 0, mode);
-                crate::allocation::reovim_xfree(name.cast());
+                REDIRECTION.replace(file);
             }
-            RedirTarget::RegisterEmpty => {
-                reovim_cmd_close_redirection();
-            }
-            RedirTarget::Register { reg, clear } => {
-                reovim_cmd_close_redirection();
-                if super::ex_docmd_retired::valid_yank_reg(i32::from(reg as i8), true)
-                    && reg != b'_'
-                {
-                    reovim_base::editor_globals::set_redir_reg(i32::from(reg));
-                    if clear {
-                        super::ex_docmd_retired::write_reg_contents(
-                            reovim_base::editor_globals::redir_reg(),
-                            c"".as_ptr().cast(),
-                            0,
-                            0,
-                        );
-                    }
-                } else {
-                    reovim_base::editor_globals::set_redir_reg(0);
-                    semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
+        }
+        RedirTarget::Register { reg, clear } => {
+            reovim_cmd_close_redirection();
+            if super::ex_docmd_retired::valid_yank_reg(i32::from(reg as i8), true) && reg != b'_' {
+                reovim_base::editor_globals::set_redir_reg(i32::from(reg));
+                if clear {
+                    super::ex_docmd_retired::write_reg_contents(i32::from(reg), b"", false);
                 }
-            }
-            RedirTarget::RegisterInvalid => {
-                reovim_cmd_close_redirection();
+            } else {
                 reovim_base::editor_globals::set_redir_reg(0);
-                semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
-            }
-            RedirTarget::Variable {
-                append,
-                name_offset,
-            } => {
-                reovim_cmd_close_redirection();
-                if super::ex_docmd_retired::var_redir_start(arg.add(name_offset), append) == 1 {
-                    reovim_base::editor_globals::set_redir_vname(1);
-                }
-            }
-            RedirTarget::Invalid => {
-                semsg_fmt(c"E475: Invalid argument: %s", &[FormatArg::from_ptr(e.arg)]);
+                invalid();
             }
         }
-        if !(*file()).is_null()
-            || reovim_base::editor_globals::redir_reg() != 0
-            || reovim_base::editor_globals::redir_vname() != 0
-        {
-            reovim_base::editor_globals::set_redir_off(false);
+        RedirTarget::RegisterInvalid => {
+            reovim_cmd_close_redirection();
+            reovim_base::editor_globals::set_redir_reg(0);
+            invalid();
         }
+        RedirTarget::Variable {
+            append,
+            name_offset,
+        } => {
+            reovim_cmd_close_redirection();
+            if super::ex_docmd_retired::var_redir_start(from(name_offset), append) {
+                reovim_base::editor_globals::set_redir_vname(1);
+            }
+        }
+        RedirTarget::Invalid => invalid(),
+    }
+    if REDIRECTION.is_open()
+        || reovim_base::editor_globals::redir_reg() != 0
+        || reovim_base::editor_globals::redir_vname() != 0
+    {
+        reovim_base::editor_globals::set_redir_off(false);
     }
 }
 /// # Safety

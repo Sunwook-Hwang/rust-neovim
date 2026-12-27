@@ -464,7 +464,6 @@ pub(crate) mod host {
             &[crate::message::FormatArg::Str(text)],
         );
     }
-    pub(crate) use crate::input::prompt::prompt_hf::translate;
     pub(crate) use crate::value::expression::evaluator::vars::set_vim_char as set_character;
     pub(crate) fn warn_mapping(from: &[u8], to: &[u8]) {
         let mut text = [0; crate::input::IO_CAPACITY];

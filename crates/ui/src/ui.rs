@@ -1831,15 +1831,4 @@ mod tests {
         assert_eq!(snapshot_debug.term_name, None);
         assert_eq!(ui_info_pairs(&snapshot_debug, EMPTY_API_STRING).len(), 20);
     }
-
-    #[test]
-    fn thread_local_ui_and_screen_ptrs_are_stable_and_non_null() {
-        let ext1 = retired::ui_ext_ptr();
-        let ext2 = retired::ui_ext_ptr();
-        assert!(!ext1.is_null() && ext1 == ext2);
-
-        let cnt1 = retired::ui_count_ptr();
-        let cnt2 = retired::ui_count_ptr();
-        assert!(!cnt1.is_null() && cnt1 == cnt2);
-    }
 }

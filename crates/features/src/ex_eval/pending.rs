@@ -23,14 +23,15 @@ pub(crate) fn strip_vim_error_prefix_offset(bytes: &[u8]) -> usize {
 
 /// # Safety
 /// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
-pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
-    message: *const u8,
+pub(crate) fn reovim_cause_errthrow(
+    message: &CStr,
     multiline: bool,
     concat: bool,
     severe: bool,
-    ignore: *mut bool,
+    ignore: &mut bool,
 ) -> bool {
-    // SAFETY: Caller passes valid `message` and `ignore` pointers on the editor main thread.
+    let message: *const u8 = message.as_ptr().cast();
+    // SAFETY: `message` is NUL-terminated, and the list of messages is the main thread's own.
     unsafe {
         if reovim_base::editor_globals::suppress_errthrow() {
             return false;

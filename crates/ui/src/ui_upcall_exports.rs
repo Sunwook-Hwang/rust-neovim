@@ -1,5 +1,7 @@
 //! L6 (`ui` and `ui_client`) link-time downcall shims for L1–L5 (`upcalls_l6_ui.rs`).
-use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
+use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
+use crate::script::api_build::with_scratch_arena;
+use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs, empty_string, lent};
 use crate::ui as u;
 use crate::ui::retired as ur;
 use crate::value::abi_types::ScreenGrid;
@@ -56,8 +58,7 @@ e!(
 );
 e!(safe reovim_upcall_l6u_flush, (), u::flush());
 e!(safe reovim_upcall_l6u_has, (ext: N) -> B, ur::ui_has(ext));
-e!(raw reovim_upcall_l6u_ext, () -> *mut B, ur::ui_ext_ptr());
-e!(raw reovim_upcall_l6u_count, () -> *mut usize, ur::ui_count_ptr());
+e!(safe reovim_upcall_l6u_count, () -> usize, ur::ui_count());
 e!(safe reovim_upcall_l6u_cursor_shape, (), u::ui_cursor_shape());
 e!(
     safe reovim_upcall_l6u_cursor_shape_no_check_conceal,
@@ -130,10 +131,35 @@ e!(
 e!(safe reovim_upcall_l6u_c_cmdline_hide, (lv: I, ab: B), ur::ui_call_cmdline_hide(lv, ab));
 e!(raw reovim_upcall_l6u_c_cmdline_special_char, (c: S, sh: B, lv: I), ur::ui_call_cmdline_special_char(c, sh, lv));
 e!(raw reovim_upcall_l6u_c_set_icon, (ic: S), ur::ui_call_set_icon(ic));
-e!(raw reovim_upcall_l6u_c_msg_history_show, (e: A, pc: B), ur::ui_call_msg_history_show(e, pc));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_msg_history_show(entries: &[HistoryEntry], previous_command: B) {
+    with_scratch_arena(|arena| {
+        ur::ui_call_msg_history_show(HistoryEntry::api_array(entries, arena), previous_command);
+    });
+}
 e!(safe reovim_upcall_l6u_c_msg_set_pos, (g: I, r: I, sc: B, sep: u32, z: I, ci: I), ur::ui_call_msg_set_pos(g, r, sc, sep, z, ci));
-e!(raw reovim_upcall_l6u_c_msg_show, (k: S, c: A, rl: B, h: B, ap: B, id: O, tr: S), ur::ui_call_msg_show(k, c, rl, h, ap, id, tr));
-e!(raw reovim_upcall_l6u_c_msg_showmode, (c: A), ur::ui_call_msg_showmode(c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_msg_show(message: &ShownMessage<'_>) {
+    let text = |text: Option<&core::ffi::CStr>| match text {
+        Some(text) => lent(text.to_bytes()),
+        None => empty_string(),
+    };
+    with_scratch_arena(|arena| {
+        ur::ui_call_msg_show(
+            text(message.kind),
+            ExtChunk::api_array(message.chunks, arena),
+            message.replace_last,
+            message.history,
+            message.append,
+            message.id,
+            text(message.trigger),
+        );
+    });
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_msg_showmode(chunks: &[ExtChunk]) {
+    with_scratch_arena(|arena| ur::ui_call_msg_showmode(ExtChunk::api_array(chunks, arena)));
+}
 e!(safe reovim_upcall_l6u_c_win_external_pos, (g: I, w: N), ur::ui_call_win_external_pos(g, w));
 e!(raw reovim_upcall_l6u_c_win_float_pos, (g: I, w: N, a: S, ag: I, ar: f64, ac: f64, me: B, z: I, ci: I, sr: I, sc: I), ur::ui_call_win_float_pos(ur::WinFloatPosArgs { grid: g, win: w, anchor: a, anchor_grid: ag, anchor_row: ar, anchor_col: ac, mouse_enabled: me, zindex: z, compindex: ci, screen_row: sr, screen_col: sc }));
 e!(safe reovim_upcall_l6u_c_win_pos, (g: I, w: N, sr: I, sc: I, wd: I, ht: I), ur::ui_call_win_pos(g, w, sr, sc, wd, ht));

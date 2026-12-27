@@ -1512,16 +1512,7 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
     let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
         return false;
     };
-    let len = text.to_bytes().len() as isize;
-    // SAFETY: `text` has `len` bytes, which are copied.
-    unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
-            register,
-            text.as_ptr().cast(),
-            len,
-            0,
-        );
-    }
+    crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(register, text.to_bytes(), false);
     true
 }
 /// Removes what `lv` names; `force` is the `!` of `:unlet!`. False when that failed.
@@ -1704,23 +1695,6 @@ pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
         })
         && cursor.peek() == 0
 }
-parser!(var_redir_start, (_e, name: *mut u8, append_value: bool) -> i32, {
-    // SAFETY: `name` is a NUL-terminated lvalue expression.
-    let name = unsafe { CStr::from_ptr(name.cast()) };
-    i32::from(redirection::start(name, append_value))
-});
-parser!(var_redir_str, (_e, source: *const u8, length: i32) -> (), {
-    // SAFETY: `source` is NUL-terminated (if `length == -1`) or readable for `length` bytes.
-    let bytes = unsafe {
-        let len = if length == -1 {
-            garray::string_len(source)
-        } else {
-            length as usize
-        };
-        core::slice::from_raw_parts(source, len)
-    };
-    redirection::append(bytes);
-});
 /// Pure Safe Rust formatter writing `<prefix>:<name>\0` into `dst`.
 #[inline]
 pub(super) fn write_prefixed_varname(prefix: u8, name: &[u8], dst: &mut [u8]) {
@@ -2150,8 +2124,15 @@ pub unsafe extern "C-unwind" fn reovim_v_throwpoint(old: *mut u8) -> *mut u8 {
 pub extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
     set_vcount(count, count1, previous);
 }
-parser_export!(var_redir_start, reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
-parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: i32) -> ());
+/// Starts to put the messages into the variable that the expression `name` names. False when that
+/// failed.
+pub fn reovim_var_redir_start(name: &CStr, append_value: bool) -> bool {
+    redirection::start(name, append_value)
+}
+/// Adds `text` to the messages for the variable.
+pub(crate) fn var_redir_append(text: &[u8]) {
+    redirection::append(text);
+}
 pub extern "C-unwind" fn reovim_var_redir_stop() {
     redirection::stop();
 }

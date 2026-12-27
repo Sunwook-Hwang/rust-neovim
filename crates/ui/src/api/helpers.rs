@@ -58,18 +58,6 @@ pub struct Key {
     pub highlight: bool,
 }
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Key;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Chunk {
-    pub text: String,
-    pub highlight: i32,
-}
-#[repr(C)]
-pub struct Message {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut Chunk,
-}
 // `HLF_E` and script ID constants.
 /// `HLF_E` (highlight_defs.h).
 const HLF_E: i32 = 6;
@@ -108,12 +96,13 @@ pub mod helpers_hf {
     }
 }
 
+use crate::message::MessageChunk;
 pub(crate) use crate::script::api_build::{
     Slots, alloc_nul_bytes, arena_array_of, arena_bytes, arena_dict_of, array, empty_array,
     lines_of, nil, pair, with_scratch_arena,
 };
 pub(crate) use crate::script::api_object::{
-    boolean, borrowed, dictionary, empty_dict, empty_string, integer, string,
+    boolean, borrowed, dictionary, empty_dict, empty_string, integer, lent, string,
 };
 pub use crate::script::api_own::clear_error;
 pub(crate) use crate::script::api_own::{
@@ -947,48 +936,23 @@ fn unpack_metadata() -> ApiMetadataCache {
 pub fn metadata() -> Object {
     metadata_cached()
 }
-/// RAII staging buffer for `parse_message` chunks; frees heap-owned chunk text on drop unless
-/// transferred into a C-owned `Message`.
-struct OwnedMessageChunks(Vec<Chunk>);
-
-impl Drop for OwnedMessageChunks {
-    fn drop(&mut self) {
-        for chunk in self.0.drain(..) {
-            // SAFETY: Every chunk text buffer is null or was heap-allocated by `cbuf_slice`.
-            unsafe { allocation::reovim_xfree(chunk.text.data.cast()) };
-        }
-    }
-}
-
-const fn empty_message() -> Message {
-    Message {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-
-pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
+/// The chunks of `nvim_echo()`; `err` is set when they are wrong.
+pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Vec<MessageChunk> {
     let items = array_items(&chunks);
-    let mut out = OwnedMessageChunks(Vec::with_capacity(items.len()));
+    let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Some(a) = expect_array(item, c"chunk", err) else {
-            return empty_message();
+            return Vec::new();
         };
         let parts = array_items(a);
         let Some(ApiValue::String(s)) = parts.first().and_then(ApiValue::decode) else {
             set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
-            return empty_message();
+            return Vec::new();
         };
         if parts.len() > 2 {
             set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
-            return empty_message();
+            return Vec::new();
         }
-        let text = if s.data.is_null() {
-            empty_string()
-        } else {
-            cbuf_slice(string_bytes(s))
-        };
         let highlight = if let Some(hl_obj) = parts.get(1) {
             hl_id(hl_obj, b"text highlight", err)
         } else if is_err {
@@ -996,18 +960,9 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
         } else {
             0
         };
-        out.0.push(Chunk { text, highlight });
+        out.push(MessageChunk::from_bytes(string_bytes(s), highlight));
     }
-    let staged = mem::take(&mut out.0);
-    if staged.is_empty() {
-        return empty_message();
-    }
-    let owned = super::extmark::vec_into_native_vec(staged);
-    Message {
-        size: owned.size,
-        capacity: owned.capacity,
-        items: owned.items,
-    }
+    out
 }
 pub(crate) fn mark(
     buf: Option<LiveBuffer<'_>>,
@@ -1433,7 +1388,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_bool_value_and_empty_message_are_pure() {
+    fn decode_bool_value_is_pure() {
         assert_eq!(
             decode_bool_value(Some(ApiValue::Boolean(true)), false),
             Some(true)
@@ -1448,11 +1403,6 @@ mod tests {
         );
         assert_eq!(decode_bool_value(Some(ApiValue::Nil), true), Some(true));
         assert_eq!(decode_bool_value(Some(ApiValue::Float(1.0)), false), None);
-
-        let msg = empty_message();
-        assert_eq!(msg.size, 0);
-        assert_eq!(msg.capacity, 0);
-        assert!(msg.items.is_null());
     }
 
     #[test]

@@ -1308,95 +1308,92 @@ fn echo_valid(
     true
 }
 pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut Error) -> Object {
-    let parsed = helpers::parse_message(chunks, opts.err, err);
-    let message = crate::message::Highlighted {
-        size: parsed.size,
-        capacity: parsed.capacity,
-        items: parsed.items.cast(),
-    };
-    let mut id = integer(-1);
-    // SAFETY: Message printing, verbose/truncate globals, and hl_msg_free run on the main thread.
-    unsafe {
-        if err.kind != -1 {
-            crate::message::reovim_hl_msg_free(message);
-            return id;
-        }
-        let mut kind: Option<crate::message::PendingKind> = (!opts.kind.data.is_null())
-            .then(|| crate::message::PendingKind::caller(CStr::from_ptr(opts.kind.data.cast())));
-        if opts.verbose {
-            crate::message::reovim_verbose_enter();
-        } else if kind.is_none() {
-            let default = if opts.err {
-                reovim_base::message_kind::MessageKind::Echoerr
-            } else if history {
-                reovim_base::message_kind::MessageKind::Echomsg
-            } else {
-                reovim_base::message_kind::MessageKind::Echo
-            };
-            kind = Some(default.into());
-        }
-        let kind_slice = kind.as_deref().map(CStr::to_bytes);
-        let status_slice = helpers::text_or_null(&opts.status);
-        let id_int = match Arg::from(&opts.id) {
-            Arg::Int(id) => Some(id),
-            _ => None,
-        };
-        let progress = kind_slice == Some(b"progress");
-        if !echo_valid(opts, kind_slice, status_slice, id_int, progress, err) {
-            crate::message::reovim_hl_msg_free(message);
-            return id;
-        }
-        let mut data = crate::message::MessageData {
-            title: opts.title,
-            status: opts.status,
-            percent: opts.percent,
-            data: opts.data,
-            source: opts.source,
-        };
-        let (saved_wait, saved_lines, saved_any) = (
-            reovim_base::editor_globals::need_wait_return(),
-            reovim_base::editor_globals::lines_left(),
-            reovim_base::editor_globals::msg_didany(),
-        );
-        let mut needs_clear = !history;
-        if opts._truncate {
-            reovim_base::editor_globals::adjust_no_wait_return(1);
-            reovim_base::editor_globals::set_lines_left(0);
-            reovim_base::editor_globals::set_msg_didany(true);
-            reovim_base::editor_globals::set_msg_no_more(true);
-        }
-        id = crate::message::reovim_msg_multihl(
-            opts.id,
-            message,
-            kind,
-            history,
-            opts.err,
-            &mut data,
-            &mut needs_clear,
-        );
-        if opts._truncate {
-            reovim_base::editor_globals::set_msg_no_more(false);
-            reovim_base::editor_globals::set_msg_didany(saved_any);
-            reovim_base::editor_globals::set_lines_left(saved_lines);
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-            reovim_base::editor_globals::set_need_wait_return(saved_wait);
-        }
-        if opts.verbose {
-            crate::message::reovim_verbose_leave();
-            crate::message::reovim_verbose_stop();
-        }
-        if progress {
-            crate::message::progress_autocmd(
-                id,
-                crate::message::highlighted_chunks(&message),
-                Some(&data),
-            );
-        }
-        if needs_clear {
-            crate::message::reovim_hl_msg_free(message);
-        }
-        id
+    let chunks = helpers::parse_message(chunks, opts.err, err);
+    if err.kind != -1 {
+        return integer(-1);
     }
+    let mut kind = helpers::text_or_null(&opts.kind).map(|kind| {
+        crate::message::PendingKind::caller(&std::ffi::CString::new(kind).unwrap_or_default())
+    });
+    if opts.verbose {
+        crate::message::reovim_verbose_enter();
+    } else if kind.is_none() {
+        let default = if opts.err {
+            reovim_base::message_kind::MessageKind::Echoerr
+        } else if history {
+            reovim_base::message_kind::MessageKind::Echomsg
+        } else {
+            reovim_base::message_kind::MessageKind::Echo
+        };
+        kind = Some(default.into());
+    }
+    let kind_slice = kind.as_deref().map(CStr::to_bytes);
+    let status_slice = helpers::text_or_null(&opts.status);
+    let id_int = match Arg::from(&opts.id) {
+        Arg::Int(id) => Some(id),
+        _ => None,
+    };
+    let progress = kind_slice == Some(b"progress");
+    if !echo_valid(opts, kind_slice, status_slice, id_int, progress, err) {
+        return integer(-1);
+    }
+    let data = crate::message::MessageData {
+        title: opts.title,
+        status: opts.status,
+        percent: opts.percent,
+        data: opts.data,
+        source: opts.source,
+    };
+    let (saved_wait, saved_lines, saved_any) = (
+        reovim_base::editor_globals::need_wait_return(),
+        reovim_base::editor_globals::lines_left(),
+        reovim_base::editor_globals::msg_didany(),
+    );
+    if opts._truncate {
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+        reovim_base::editor_globals::set_lines_left(0);
+        reovim_base::editor_globals::set_msg_didany(true);
+        reovim_base::editor_globals::set_msg_no_more(true);
+    }
+    // The event `Progress` comes after the message, which the history keeps then.
+    let texts = progress.then(|| chunks.clone());
+    let id = crate::message::show_chunks(opts.id, chunks, kind, history, opts.err, &data);
+    if opts._truncate {
+        reovim_base::editor_globals::set_msg_no_more(false);
+        reovim_base::editor_globals::set_msg_didany(saved_any);
+        reovim_base::editor_globals::set_lines_left(saved_lines);
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        reovim_base::editor_globals::set_need_wait_return(saved_wait);
+    }
+    if opts.verbose {
+        crate::message::reovim_verbose_leave();
+        crate::message::reovim_verbose_stop();
+    }
+    if let Some(texts) = texts {
+        crate::message::progress_autocmd(id, &texts, &data);
+    }
+    id
+}
+
+/// Shows `text` as the progress of the editor's own work `id`.
+pub(super) fn echo_progress(text: &[u8], highlight: i32, id: &CStr, status: &CStr) {
+    let options = EchoOptions {
+        kind: helpers::lent(b"progress"),
+        source: helpers::lent(b"nvim"),
+        status: helpers::lent(status.to_bytes()),
+        id: helpers::string(helpers::lent(id.to_bytes())),
+        ..EchoOptions::default()
+    };
+    helpers::with_scratch_arena(|arena| {
+        let chunk = [
+            helpers::string(helpers::lent(text)),
+            integer(i64::from(highlight)),
+        ];
+        let chunk = helpers::array(helpers::arena_array_of(Some(arena), &chunk));
+        let chunks = helpers::arena_array_of(Some(arena), &[chunk]);
+        let mut error = helpers::OwnedError::default();
+        echo(chunks, false, &options, error.slot());
+    });
 }
 
 fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {

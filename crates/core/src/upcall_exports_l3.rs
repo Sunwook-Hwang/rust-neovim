@@ -274,26 +274,23 @@ pub extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
     count: i32,
     msg_scroll_save: i32,
 ) -> i32 {
-    // SAFETY: the prompt gets no callback data and a local `mouse_used`; the row count is a global.
-    unsafe {
-        let mut mouse_used = false;
-        reovim_base::editor_globals::set_cmdmsg_rl(false);
-        reovim_base::editor_globals::set_msg_col(0);
-        let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-            core::ptr::null_mut(),
-            0,
-            false,
-            &raw mut mouse_used,
-        );
-        if mouse_used {
-            selected = count + 1
-                - (reovim_base::editor_globals::cmdline_row()
-                    - reovim_base::editor_globals::mouse_row());
-        }
-        reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
-        reovim_base::editor_globals::set_msg_scroll(msg_scroll_save);
-        selected
+    let mut mouse_used = false;
+    reovim_base::editor_globals::set_cmdmsg_rl(false);
+    reovim_base::editor_globals::set_msg_col(0);
+    let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+        None,
+        0,
+        false,
+        Some(&mut mouse_used),
+    );
+    if mouse_used {
+        selected = count + 1
+            - (reovim_base::editor_globals::cmdline_row()
+                - reovim_base::editor_globals::mouse_row());
     }
+    reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows());
+    reovim_base::editor_globals::set_msg_scroll(msg_scroll_save);
+    selected
 }
 
 /// Takes the Visual area as the word for `z=`: ends Visual mode with the cursor at its start.

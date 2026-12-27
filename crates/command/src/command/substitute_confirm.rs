@@ -136,24 +136,19 @@ impl Question<'_> {
         }
         move_cursor(|cursor| cursor.col = self.start.col);
         let prompt = build_confirm_caret_prompt(first, last);
-        // SAFETY: The answer is null or a text that is freed here.
-        let key = unsafe {
-            let answer = getcmdline_prompt(
-                -1,
-                CStr::from_bytes_until_nul(&prompt).ok(),
-                0,
-                EXPAND_NOTHING,
-                None,
-                empty_callback(),
-                reovim_base::expand::PromptKeys::default(),
-            );
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
-                crate::message::msg_putchar(10);
-            }
-            let key = answer.as_ref().map_or(0, |&key| i32::from(key));
-            reovim_xfree(answer.cast());
-            key
-        };
+        let answer = getcmdline_prompt(
+            -1,
+            CStr::from_bytes_until_nul(&prompt).ok(),
+            0,
+            EXPAND_NOTHING,
+            None,
+            empty_callback(),
+            reovim_base::expand::PromptKeys::default(),
+        );
+        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
+            crate::message::msg_putchar(10);
+        }
+        let key = answer.map_or(0, |answer| i32::from(answer.to_bytes_with_nul()[0]));
         if editor_globals::ex_normal_busy() != 0 && key == 0 {
             return i32::from(b'q');
         }

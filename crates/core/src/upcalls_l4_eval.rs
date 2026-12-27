@@ -24,7 +24,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
-    pub fn reovim_upcall_l4e_cause_errthrow(a: U, b: B, c: B, d: B, e: *mut B) -> B;
     pub fn reovim_upcall_l4e_enter_cleanup(a: V);
     pub fn reovim_upcall_l4e_leave_cleanup(a: V);
     pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
@@ -115,7 +114,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
     pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
-    pub fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
@@ -259,6 +257,17 @@ unsafe extern "Rust" {
         sandbox: B,
         simple: B,
     ) -> Option<std::ffi::CString>;
+    /// Adds `text` to the messages that `:redir =>` puts into a variable.
+    pub safe fn reovim_upcall_l4e_p_var_redir_str(text: &[u8]);
+    /// Whether the error `message` becomes an exception, or is dropped when `ignore` is set after it.
+    /// `E_INTERR` is known by its address.
+    pub safe fn reovim_upcall_l4e_cause_errthrow(
+        message: &core::ffi::CStr,
+        multiline: B,
+        concat: B,
+        severe: B,
+        ignore: &mut B,
+    ) -> B;
     /// Stores a copy of a text, up to its first NUL, in the `v:` variable `index`.
     pub safe fn reovim_upcall_l4e_v_set_text(index: N, text: Option<&[u8]>);
     /// The text of the `v:` variable at `index`, `""` for none.
@@ -627,6 +636,12 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_v_set_text(_: N, _: Option<&[u8]>) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_p_var_redir_str(_: &[u8]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_cause_errthrow(_: &core::ffi::CStr, _: B, _: B, _: B, _: &mut B) -> B {
+        false
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_v_get_text(_: N) -> std::ffi::CString {
         std::ffi::CString::default()
     }
@@ -692,7 +707,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_e_timer_teardown();
         reovim_upcall_l4e_e_tv_dict_watcher_notify(crate::value::DictHandle, U, *mut Tv, *mut Tv);
         reovim_upcall_l4e_e_user_get_scriptlocal_funcname(*mut u8) -> *mut u8;
-        reovim_upcall_l4e_p_var_redir_str(U, N);
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
@@ -763,7 +777,6 @@ mod link_test_stubs_split {
     crate::upcall_link_test_stubs! {
         reovim_upcall_l3_regex_is_ident(N) -> B;
         reovim_upcall_l3_regex_is_file(N) -> B;
-        reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
     }
     crate::upcall_link_test_stubs! {
         safe:

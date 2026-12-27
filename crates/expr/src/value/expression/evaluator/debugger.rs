@@ -984,11 +984,10 @@ pub fn reovim_debug_loop(cmd_cstr: &CStr) {
         retired::msg_starthere();
         if let Some(ref line) = line {
             let (action, new_last_cmd) =
-                parse_debug_prompt_cmd(line.as_bytes(), retired::debug_last_command_get());
+                parse_debug_prompt_cmd(line.to_bytes(), retired::debug_last_command_get());
             retired::debug_last_command_set(new_last_cmd);
             let is_ex = matches!(action, DebugPromptAction::ExecuteEx);
-            if let Some(interrupt) = dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
-            {
+            if let Some(interrupt) = dispatch_debug_prompt_action(action, cmd_cstr, line) {
                 if interrupt {
                     reovim_base::editor_globals::set_got_int(true);
                 }

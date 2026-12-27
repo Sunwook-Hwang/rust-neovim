@@ -33,6 +33,13 @@ unsafe extern "Rust" {
         args: &mut [crate::value::Value],
         result: &mut crate::value::Value,
     );
+    /// `nvim_echo()` of a progress message of the editor.
+    pub safe fn reovim_upcall_l6a_echo_progress(
+        text: &[u8],
+        highlight: i32,
+        id: &core::ffi::CStr,
+        status: &core::ffi::CStr,
+    );
     pub safe fn reovim_upcall_l6a_reovim_api_dispatch_native(
         name: &[u8],
         err: &mut Error,
@@ -141,11 +148,6 @@ unsafe extern "C-unwind" {
         value: i64,
         error: E,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
-        chunks: Array,
-        id: *const u8,
-        status: *const u8,
-    );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
         text: *const u8,
         highlight: i32,
@@ -210,6 +212,14 @@ pub use rust_test_stubs::*;
 mod rust_test_stubs {
     use super::*;
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_echo_progress(
+        _: &[u8],
+        _: i32,
+        _: &core::ffi::CStr,
+        _: &core::ffi::CStr,
+    ) {
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_dispatch_native(_: &[u8], _: &mut Error) -> Handler {
         Handler::default()
@@ -305,7 +315,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(Array, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(*const u8, V);

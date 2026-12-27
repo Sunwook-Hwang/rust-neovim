@@ -199,7 +199,8 @@ pub fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
     let mut flags = 0;
     let mut matchid = 0;
-    let mut text = [0u8; 65];
+    let mut text = [0u8; 32];
+    let mut text_length = 0;
     let (line, col) = location(args);
     if in_lines(line)
         && col >= 0
@@ -236,7 +237,7 @@ pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
                             };
                         }
                         if ch != 0 {
-                            funcs_retired::native::schar_get(text.as_mut_ptr(), ch);
+                            text_length = funcs_retired::native::schar_text(ch, &mut text);
                         }
                     }
                 }
@@ -245,8 +246,7 @@ pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
     }
     if let Some(mut list) = ValueMut::from_value(ret).alloc_list(3) {
         list.append_number(i64::from(flags & CONCEAL != 0));
-        let text_bytes = CStr::from_bytes_until_nul(&text).map_or(&[][..], CStr::to_bytes);
-        list.append_bytes(text_bytes);
+        list.append_bytes(&text[..text_length]);
         list.append_number(i64::from(matchid));
     }
 }

@@ -41,38 +41,33 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         return;
     }
     let mut mouse = false;
-    // SAFETY: `args[0]` is a live `LIST` and message hooks are valid on the editor main thread.
-    let selected = unsafe {
-        funcs_retired::native::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
-        funcs_retired::native::msg_start();
-        let rows = crate::value::window::host::rows_val();
-        reovim_base::editor_globals::set_msg_row(rows - 1);
-        reovim_base::editor_globals::set_lines_left(rows);
-        reovim_base::editor_globals::set_msg_scroll(1);
-        funcs_retired::native::msg_clr_eos();
-        let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
-        // Showing a line can wait for a key, and a timer that runs meanwhile can change the list.
-        let mut lines = ListWalk::new(&args[0]);
-        while let Some(line) = lines
-            .as_mut()
-            .and_then(|lines| lines.step_to_new(OwnedValue::copy_of))
-        {
-            let mut buf = [0u8; 65];
-            let text = safe_tv::get_string_buf(line.as_ref(), &mut buf).unwrap_or(c"");
-            crate::message::msg_puts_bytes(text.to_bytes());
-            if !ui_messages || !lines.as_ref().is_some_and(ListWalk::is_on_last) {
-                funcs_retired::native::msg_putchar(10);
-            }
+    funcs_retired::native::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Confirm);
+    funcs_retired::native::msg_start();
+    let rows = crate::value::window::host::rows_val();
+    reovim_base::editor_globals::set_msg_row(rows - 1);
+    reovim_base::editor_globals::set_lines_left(rows);
+    reovim_base::editor_globals::set_msg_scroll(1);
+    funcs_retired::native::msg_clr_eos();
+    let ui_messages = input_builtins_funcs_retired::reovim_evaluator_input_messages();
+    // Showing a line can wait for a key, and a timer that runs meanwhile can change the list.
+    let mut lines = ListWalk::new(&args[0]);
+    while let Some(line) = lines
+        .as_mut()
+        .and_then(|lines| lines.step_to_new(OwnedValue::copy_of))
+    {
+        let mut buf = [0u8; 65];
+        let text = safe_tv::get_string_buf(line.as_ref(), &mut buf).unwrap_or(c"");
+        crate::message::msg_puts_bytes(text.to_bytes());
+        if !ui_messages || !lines.as_ref().is_some_and(ListWalk::is_on_last) {
+            funcs_retired::native::msg_putchar(10);
         }
-        let mut selected =
-            funcs_retired::native::prompt_for_input(ptr::null_mut(), 0, false, &mut mouse);
-        if mouse {
-            selected = safe_tv::list_ref(&args[0]).map_or(0, List::len)
-                - (reovim_base::editor_globals::cmdline_row()
-                    - reovim_base::editor_globals::mouse_row());
-        }
-        selected
-    };
+    }
+    let mut selected = funcs_retired::native::prompt_for_input(None, 0, false, Some(&mut mouse));
+    if mouse {
+        selected = safe_tv::list_ref(&args[0]).map_or(0, List::len)
+            - (reovim_base::editor_globals::cmdline_row()
+                - reovim_base::editor_globals::mouse_row());
+    }
     safe_tv::set_number(ret, i64::from(selected));
 }
 

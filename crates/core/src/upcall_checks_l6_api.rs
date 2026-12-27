@@ -133,8 +133,8 @@ check_upcall_l6a!(
     (crate::value::DictHandle, *const u8, i64, E)
 );
 check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo,
-    (Array, *const u8, *const u8)
+    reovim_upcall_l6a_echo_progress,
+    rust(&[u8], i32, &core::ffi::CStr, &core::ffi::CStr) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline,
