@@ -503,20 +503,9 @@ pub(crate) fn find_vimgrep_pattern(text: &CStr, terminate: bool) -> Option<Vimgr
 
 /// The place in `text` of the `delimiter` that ends the pattern `text` starts with, or its end.
 pub(crate) fn skip_pattern(text: &CStr, delimiter: u8, magic: bool) -> usize {
-    let start = text.as_ptr().cast_mut().cast::<u8>();
-    let none = ptr::null_mut();
-    // SAFETY: `text` ends in a NUL. Without a place for a copy the scan only reads.
-    let end = unsafe {
-        crate::regex::reovim_skip_regexp_ex(
-            start,
-            i32::from(delimiter),
-            i32::from(magic),
-            ptr::null_mut(),
-            none,
-            none,
-        )
-    };
-    end.addr() - start.addr()
+    // As in C, a delimiter that is no `char` value stops at the end only.
+    let delimiter = if delimiter.is_ascii() { delimiter } else { 0 };
+    crate::regex::split_pattern(text.to_bytes(), delimiter, magic).end
 }
 
 /// # Safety

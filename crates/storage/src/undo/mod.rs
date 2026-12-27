@@ -707,9 +707,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_first_changed() {
     }
 }
 
-/// # Safety
-/// Current saved U line is owned; Native callbacks retain the current-buffer reentry contract.
-pub unsafe extern "C-unwind" fn reovim_undo_line() {
+/// "U": the line that was changed last gets its text from before the changes back.
+pub fn reovim_undo_line() {
     let Some(mut buf) = memline::current_live_mut() else {
         return;
     };

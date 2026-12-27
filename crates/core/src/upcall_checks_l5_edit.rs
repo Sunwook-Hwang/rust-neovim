@@ -31,6 +31,7 @@ r!(reovim_upcall_l5e_m_get_visual, (BufferRef, N) -> Option<Mark>);
 r!(reovim_upcall_l5e_m_check, (Option<&Mark>) -> Result<(), Option<&'static CStr>>);
 r!(reovim_upcall_l5e_m_move_to, (Option<Mark>, N) -> N);
 r!(reovim_upcall_l5e_op_cursor_pos_info, (Option<DictMut<'_>>) -> ());
+r!(reovim_upcall_l5e_find_match, (N) -> Option<Position>);
 r!(reovim_upcall_l5e_op_starts_open_comment, (&CStr) -> bool);
 c!(reovim_upcall_l5e_m_free_all, ());
 c!(reovim_upcall_l5e_m_adjust, (N, N, N, N, N));
@@ -87,7 +88,6 @@ c!(reovim_upcall_l5e_i_inindent, (N) -> B);
 c!(reovim_upcall_l5e_i_native_message, (U));
 c!(reovim_upcall_l5e_i_native_message_arg, (U, U));
 c!(reovim_upcall_l5e_i_native_tabstop, () -> N);
-c!(reovim_upcall_l5e_i_native_edit_findmatch, (N) -> *mut Position);
 c!(
     reovim_upcall_l5e_ci_parse_cino,
     (&mut reovim_base::typed_refs::LiveBufferMut<'_>)

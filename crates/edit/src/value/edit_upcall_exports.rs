@@ -88,7 +88,7 @@ e!(safe reovim_upcall_l5e_m_view_make, (a: LiveWindow<'_>, b: Position) -> MarkV
 e!(reovim_upcall_l5e_m_fm_getname, (a: *mut Mark, b: N) -> *mut u8, m::reovim_fm_getname(&*a, b));
 e!(reovim_upcall_l5e_m_mb_adjustpos, (a: V, b: *mut Position), mr::entry_mark_mb_adjustpos(a, b));
 e!(reovim_upcall_l5e_m_forget_file, (a: V, b: N), mr::entry_mark_forget_file(a, b));
-e!(reovim_upcall_l5e_m_global_iter, (a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV, m::direct::mark_global_iter(a, b, c));
+e!(reovim_upcall_l5e_m_global_iter, (a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV, match (b.as_mut(), c.as_mut()) { (Some(name), Some(mark)) => m::reovim_mark_global_iter(a, name, mark), _ => core::ptr::null() });
 e!(safe reovim_upcall_l5e_i_set_indent, (a: N, b: N) -> B, ir::entry_set_indent(a, b));
 e!(reovim_upcall_l5e_i_copy_indent, (a: N, b: *mut u8) -> B, ind::reovim_copy_indent(a, b));
 e!(safe reovim_upcall_l5e_i_get_indent, () -> N, io::get_indent());
@@ -116,7 +116,6 @@ e!(safe reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a));
 e!(reovim_upcall_l5e_i_native_message, (a: U), ir::native_message(a));
 e!(reovim_upcall_l5e_i_native_message_arg, (a: U, b: U), ir::native_message_arg(a, b));
 e!(safe reovim_upcall_l5e_i_native_tabstop, () -> N, ir::native_tabstop());
-e!(safe reovim_upcall_l5e_i_native_edit_findmatch, (a: N) -> *mut Position, ir::native_edit_findmatch(a));
 e!(safe reovim_upcall_l5e_ci_parse_cino, (buffer: &mut LiveBufferMut<'_>), cir::parse_cino(buffer));
 e!(reovim_upcall_l5e_ci_is_pos_in_string, (a: U, b: N) -> N, cir::native_is_pos_in_string(a, b));
 e!(reovim_upcall_l5e_ci_cin_is_cinword, (a: U) -> B, cir::native_cin_is_cinword(a));
@@ -140,3 +139,9 @@ e!(safe reovim_upcall_l5e_op_block_prep, (operator: &OperatorArguments, lnum: N,
 e!(safe reovim_upcall_l5e_op_charwise_block_prep, (start: Position, end: Position, lnum: N, inclusive: B) -> BlockSpan, op::charwise_block_prep(start, end, lnum, inclusive));
 e!(safe reovim_upcall_l5e_tf_comp_textwidth, (a: B) -> N, tfr::entry_comp_textwidth(a));
 e!(safe reovim_upcall_l5e_tf_has_format_option, (a: N) -> B, tfr::entry_has_format_option(a));
+
+/// The bracket that matches the one at the cursor, or the open `initc`: C `findmatch()`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5e_find_match(initc: i32) -> Option<crate::value::mbyte::Position> {
+    crate::search::patterns::find_match_limit(None, initc, 0, 0)
+}

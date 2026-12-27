@@ -280,12 +280,6 @@ fn current_indent(buf: LiveBuffer<'_>) -> i32 {
     indentation(buf, memline::reovim_ml_get(cursor().line))
 }
 
-/// The bracket that matches the one at the cursor, or the open `initc` (`findmatch()`).
-fn find_match(initc: i32) -> Option<Position> {
-    // SAFETY: The result is null or the search's static position, which is copied at once.
-    unsafe { retired::native_edit_findmatch(initc).as_ref().copied() }
-}
-
 fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, do_si: bool) {
     // SAFETY: Caller guarantees `w.saved`, `buf`, and cursor remain live across edit helpers.
     unsafe {
@@ -334,7 +328,9 @@ fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, d
                         while idx < text_bytes.len() {
                             if text_bytes[idx] == b'/' && text_bytes[idx - 1] == b'*' {
                                 set_cursor_col(idx as i32);
-                                if let Some(matched) = find_match(0) {
+                                if let Some(matched) =
+                                    crate::upcalls::reovim_upcall_l5e_find_match(0)
+                                {
                                     set_cursor_line(matched.line);
                                     w.new_indent = current_indent(buf);
                                     break;
@@ -351,7 +347,9 @@ fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, d
                     let (last, paren_col) = smart_forward_line_tail(line_bytes);
                     if let Some(col) = paren_col {
                         set_cursor_col(col as i32);
-                        if let Some(matched) = find_match(i32::from(b'(')) {
+                        if let Some(matched) =
+                            crate::upcalls::reovim_upcall_l5e_find_match(i32::from(b'('))
+                        {
                             set_cursor_line(matched.line);
                             w.new_indent = current_indent(buf);
                             text = memline::reovim_ml_get(cursor().line);
@@ -621,7 +619,7 @@ fn comment(
         {
             let old = cursor();
             set_cursor_col(comment_end_off as i32);
-            if let Some(matched) = find_match(0) {
+            if let Some(matched) = crate::upcalls::reovim_upcall_l5e_find_match(0) {
                 set_cursor_line(matched.line);
                 w.new_indent = current_indent(buf);
             }

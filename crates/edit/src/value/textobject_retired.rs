@@ -15,10 +15,8 @@ pub(crate) use crate::cursor::retired::{
 };
 pub(crate) use crate::cursor::viewport::retired::entry_adjust_skipcol as adjust_skipcol;
 pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(crate) use crate::os_shell::utfc_ptr2len;
 pub(crate) use crate::input::edit::retired::entry_oneleft as oneleft;
-pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
+pub(crate) use crate::os_shell::utfc_ptr2len;
 pub(crate) use crate::search::patterns::retired::{
     entry_findmatch as findmatch, entry_findmatchlimit as findmatchlimit,
     entry_linewhite as linewhite,
@@ -27,7 +25,8 @@ pub(crate) use crate::storage::memline::native::{
     dec, decl, gchar_pos, inc, incl, ml_get, ml_get_len, ml_get_pos,
 };
 pub(crate) use crate::text_unicode::entry_vim_strchr as vim_strchr;
-pub(crate) use crate::value::expression::evaluator::search_builtins::search_builtins_funcs_retired::do_searchpair;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 pub(crate) use crate::value::indent::retired::entry_inindent as inindent;
 pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(crate) use crate::value::mbyte::retired::{utf_class, utf_head_off};

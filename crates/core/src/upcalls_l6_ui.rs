@@ -22,10 +22,7 @@ type N = i32;
 pub const K_UI_MESSAGES: i32 = 4;
 
 /// Queries whether the active UI handles `kUIMessages` externally.
-///
-/// # Safety
-/// Must be called on the editor main thread with initialized UI capabilities.
-pub unsafe extern "C" fn ui_has_messages() -> bool {
+pub fn ui_has_messages() -> bool {
     reovim_upcall_l6u_has(K_UI_MESSAGES)
 }
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_ui`.

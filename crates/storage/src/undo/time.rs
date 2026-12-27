@@ -64,12 +64,13 @@ fn unseen(header: Option<&Header>, mark: i32, no_mark: i32) -> bool {
     header.is_some_and(|h| h.walk != mark && h.walk != no_mark)
 }
 
-/// # Safety
-/// The current buffer's undo tree is well formed; warning/apply callbacks retain Native reentry semantics.
+/// Goes back or forward in the undo states of the current buffer by `step` changes, seconds or file
+/// writes, or to the state number `step` when `absolute`.
 // Native callbacks can set the interrupt flag while traversing the tree.
 #[allow(clippy::while_immutable_condition)]
-pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
-    // SAFETY: Caller guarantees the current buffer and its undo tree are live and well formed.
+pub fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
+    // SAFETY: the undo tree of the current buffer is only changed by this module, which keeps it
+    // well formed. Its headers are looked up in the buffer again after each step.
     unsafe {
         if retired::text_locked() {
             retired::text_locked_msg();

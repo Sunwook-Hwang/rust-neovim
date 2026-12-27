@@ -95,20 +95,9 @@ fn findmatch_pos(what: i32, flags: Option<i32>) -> Option<Position> {
 
 #[inline]
 fn search_pair(start_pat: &CStr, end_pat: &CStr, dir: i32) -> i32 {
-    // SAFETY: Main-thread editor runtime; `start_pat` and `end_pat` are valid NUL-terminated C strings.
-    unsafe {
-        retired::do_searchpair(
-            start_pat.as_ptr().cast(),
-            c"".as_ptr().cast(),
-            end_pat.as_ptr().cast(),
-            dir,
-            ptr::null(),
-            0,
-            ptr::null_mut(),
-            0,
-            0,
-        )
-    }
+    crate::value::expression::evaluator::search_builtins::reovim_search_pair(
+        start_pat, c"", end_pat, dir, None, 0, None, 0, 0,
+    )
 }
 
 fn cluster_len_in_slice(line: &[u8], col: usize, arabic_shaping: bool) -> usize {

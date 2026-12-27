@@ -1037,17 +1037,18 @@ pub(crate) fn mark(
                     return false;
                 }
             };
-        let mut position = crate::value::mbyte::Position {
+        let position = crate::value::mbyte::Position {
             line,
             col,
             extra: 0,
         };
-        let ok = crate::value::marks::reovim_setmark_pos(
+        let ok = crate::value::marks::set_mark_pos(
             mark_char as i32,
-            &mut position,
+            position,
+            false,
             live_buf.number(),
-            ptr::null_mut(),
-        ) != 0;
+            None,
+        );
         (deleting, ok)
     };
     if !ok {

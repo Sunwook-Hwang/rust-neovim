@@ -64,7 +64,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_i_native_message(a: U);
     pub fn reovim_upcall_l5e_i_native_message_arg(a: U, b: U);
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> N;
-    pub safe fn reovim_upcall_l5e_i_native_edit_findmatch(a: N) -> *mut Position;
     pub safe fn reovim_upcall_l5e_ci_parse_cino(buffer: &mut LiveBufferMut<'_>);
     pub fn reovim_upcall_l5e_ci_is_pos_in_string(a: U, b: N) -> N;
     pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: U) -> B;
@@ -102,6 +101,7 @@ unsafe extern "C-unwind" {
 
 // Marks by value: both sides are Rust.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l5e_find_match(initc: i32) -> Option<crate::value::mbyte::Position>;
     /// Reads `text`, or the 'breakindentopt' of `window`, into the fields of `window`. False when it is
     /// not valid.
     pub safe fn reovim_upcall_l5e_i_briopt_check(

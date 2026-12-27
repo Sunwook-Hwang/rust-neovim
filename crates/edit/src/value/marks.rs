@@ -457,25 +457,10 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
     do_markset_autocmd(key as i8, pos, b_raw);
     1
 }
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i32 {
-    if c < 0 {
-        return 0;
-    }
-    // SAFETY: Caller passes null or readable `Position` pointer `p` and null or valid `View` pointer `view`.
-    let (pos_opt, view_val) = unsafe {
-        (
-            p.as_ref().copied(),
-            view.as_ref().copied().unwrap_or_else(default_view),
-        )
-    };
-    let Some(pos) = pos_opt else {
-        return 0;
-    };
-    let p_is_curwin_cursor =
-        crate::value::window::host::curwin_live().is_some_and(|w| p == w.field_ptr(win::CURSOR));
-    setmark_pos_live(c, pos, p_is_curwin_cursor, num, view_val)
+/// Sets mark `c` for the file `num` at `pos`. `is_cursor`: the place is the cursor of the window
+/// itself, so mark `'` also puts it into the jump list.
+pub fn set_mark_pos(c: i32, pos: Position, is_cursor: bool, num: i32, view: Option<View>) -> bool {
+    c >= 0 && setmark_pos_live(c, pos, is_cursor, num, view.unwrap_or_else(default_view)) != 0
 }
 /// Steps the changelist index by `count` within `0..len`, returning `None` if empty or
 /// already clamped at the target boundary.
@@ -846,33 +831,13 @@ fn validate_buf_line_bounds(line: i32, buf_lines: Option<i32>) -> Result<(), Mar
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_check_line_bounds(
-    b: *mut c_void,
-    m: *mut Mark,
-    error: *mut *const u8,
-) -> bool {
-    // SAFETY: Caller passes null or live `buf_T*` `b`, null or readable `*const Mark` `m`, and null or writable `error`.
-    let (buf_lines, mark_opt, error_out) = unsafe {
-        (
-            LiveBuffer::from_raw(b).map(LiveBuffer::line_count),
-            m.as_ref(),
-            error.as_mut(),
-        )
-    };
-    let Some(mark) = mark_opt else {
-        return false;
-    };
-    if let Err(err) = validate_buf_line_bounds(mark.position.line, buf_lines) {
-        if let Some(err_out) = error_out {
-            *err_out = err.as_ptr();
-        }
-        return false;
-    }
-    true
+pub(super) fn mark_check_line_bounds(
+    buffer: Option<LiveBuffer<'_>>,
+    mark: &Mark,
+) -> Result<(), &'static CStr> {
+    validate_buf_line_bounds(mark.position.line, buffer.map(LiveBuffer::line_count))
+        .map_err(MarkCheckError::as_cstr)
 }
-use reovim_mark_check_line_bounds as check_bounds;
 
 fn mark_check_opt(mark: Option<(i32, i32)>) -> Result<(), Option<MarkCheckError>> {
     let cur = crate::value::window::host::curbuf_live();
@@ -881,27 +846,6 @@ fn mark_check_opt(mark: Option<(i32, i32)>) -> Result<(), Option<MarkCheckError>
     validate_mark_position(mark, cur_fnum, cur_lines)
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
-    // SAFETY: Caller passes null or readable `*const Mark` `m` and null or writable `error`.
-    let (mark, error_out) = unsafe {
-        (
-            m.as_ref().map(|r| (r.position.line, r.number)),
-            error.as_mut(),
-        )
-    };
-    match mark_check_opt(mark) {
-        Ok(()) => true,
-        Err(Some(code)) => {
-            if let Some(err_out) = error_out {
-                *err_out = code.as_ptr();
-            }
-            false
-        }
-        Err(None) => false,
-    }
-}
 /// Whether the cursor can go to the mark, or why not; an invalid line has no message.
 pub(crate) fn mark_check(mark: Option<&Mark>) -> Result<(), Option<&'static CStr>> {
     mark_check_opt(mark.map(|mark| (mark.position.line, mark.number)))
@@ -928,10 +872,7 @@ fn switch_to_mark_buf(m: &Mark, pcmark: bool) -> i32 {
 }
 
 fn emit_mark_check_error(err: MarkCheckError) {
-    // SAFETY: `err.as_ptr()` points to a static NUL-terminated error message.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_message)(err.as_ptr());
-    }
+    crate::message::emsg_cstr(err.as_cstr());
 }
 
 pub fn reovim_mark_view_restore(m: Option<&Mark>) {
@@ -1013,15 +954,6 @@ pub(crate) fn mark_move_to_opt(mark: Option<Mark>, flags: i32) -> i32 {
     result
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_move_to(m: *mut Mark, flags: i32) -> i32 {
-    // SAFETY: Caller passes null or a valid readable `*const Mark`.
-    let mark = unsafe { m.as_ref().copied() };
-    mark_move_to_opt(mark, flags)
-}
-use reovim_mark_move_to as mark_move_to;
-
 /// Pure Safe Rust search over mark positions for the closest mark after (`dir == 1`)
 /// or before (`dir != 1`) `start`.
 fn find_next_mark_positions(
@@ -1069,8 +1001,7 @@ pub fn reovim_getnextmark(start: Position, dir: i32, begin: bool) -> Option<Mark
 }
 /// Whether two paths name the same file ('fileignorecase').
 fn same_file_name(a: &CStr, b: &CStr) -> bool {
-    // SAFETY: both are NUL-terminated for the whole call.
-    unsafe { crate::paths::retired::entry_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) == 0 }
+    crate::paths::native::same_name(a, b)
 }
 
 fn fmarks_check_one(m: &mut ExtendedMark, name: &CStr, buf_num: i32) -> bool {
@@ -1138,15 +1069,11 @@ use reovim_copy_jumplist as copy_jumplist;
 ///
 /// # Safety
 /// `out` is null or writable. The name it gets stays valid until the jump list changes.
-pub unsafe fn reovim_mark_jumplist_iter(
+pub fn reovim_mark_jumplist_iter(
     iter: *const c_void,
-    w: *mut c_void,
-    out: *mut ExtendedMark,
+    window: WindowId,
+    out: &mut ExtendedMark,
 ) -> *const c_void {
-    // SAFETY: `out` is null or writable for this call.
-    let (Some(window), Some(out)) = (WindowId::from_ptr(w), unsafe { out.as_mut() }) else {
-        return ptr::null();
-    };
     // The cursor is the number of the next jump, not an address.
     let i = iter.addr();
     window.with_jumps(|jumps| {
@@ -1189,16 +1116,11 @@ fn next_global_mark_entry(cur_iter: *const c_void) -> Option<(u8, ExtendedMark, 
 
 /// # Safety
 /// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_global_iter(
+pub fn reovim_mark_global_iter(
     iter: *const c_void,
-    name: *mut c_char,
-    out: *mut ExtendedMark,
+    name_ref: &mut c_char,
+    out_ref: &mut ExtendedMark,
 ) -> *const c_void {
-    // SAFETY: Caller passes null or writable `name` and `out` pointers.
-    let (name_opt, out_opt) = unsafe { (name.as_mut(), out.as_mut()) };
-    let (Some(name_ref), Some(out_ref)) = (name_opt, out_opt) else {
-        return ptr::null();
-    };
     *name_ref = 0;
     let Some((ch, mark, next)) = next_global_mark_entry(iter) else {
         return ptr::null();
@@ -1308,12 +1230,11 @@ pub(crate) fn adjust_mb_pos(b: LiveBuffer<'_>, p: &mut Position) {
     }
 }
 
-pub unsafe fn mark_mb_adjustpos(b: *mut c_void, p: *mut Position) {
-    // SAFETY: the caller gives null or a live buffer, and null or a writable position.
-    let (Some(buf), Some(pos)) = (unsafe { (LiveBuffer::from_raw(b), p.as_mut()) }) else {
-        return;
-    };
-    adjust_mb_pos(buf, pos);
+/// Moves a column that is inside of a character to its first byte.
+pub fn mark_mb_adjustpos(buffer: Option<LiveBuffer<'_>>, position: Option<&mut Position>) {
+    if let (Some(buffer), Some(position)) = (buffer, position) {
+        adjust_mb_pos(buffer, position);
+    }
 }
 /// # Safety
 /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
@@ -1368,20 +1289,9 @@ fn get_buf_local_marks_live(live_b: LiveBuffer<'_>, list: &mut ListMut<'_>) {
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_get_buf_local_marks(b: *mut c_void, l: *mut List) {
-    let Some(b_ref) = BufferRef::from_raw(b) else {
-        return;
-    };
-    let live_b = buf_live_mut(b_ref);
-    // SAFETY: Caller passes a valid writable `List*` `l`.
-    let Some(mut list) = (unsafe { ListMut::from_raw(l) }) else {
-        return;
-    };
-    get_buf_local_marks_live(live_b.as_ref(), &mut list);
+pub fn reovim_get_buf_local_marks(buffer: BufferRef, list: &mut ListMut<'_>) {
+    get_buf_local_marks_live(buf_live_mut(buffer).as_ref(), list);
 }
-use reovim_get_buf_local_marks as get_buf_local_marks;
 
 fn get_global_marks_live(list: &mut ListMut<'_>) {
     let mut name = [b'\'', b' ', 0];
@@ -1406,16 +1316,9 @@ fn get_global_marks_live(list: &mut ListMut<'_>) {
     }
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_get_global_marks(l: *mut List) {
-    // SAFETY: Caller passes a valid writable `List*` `l`.
-    let Some(mut list) = (unsafe { ListMut::from_raw(l) }) else {
-        return;
-    };
-    get_global_marks_live(&mut list);
+pub fn reovim_get_global_marks(list: &mut ListMut<'_>) {
+    get_global_marks_live(list);
 }
-use reovim_get_global_marks as get_global_marks;
 
 fn bounded_copy_slice(dest: &mut [u8], source: &[u8]) {
     if dest.is_empty() {
@@ -2214,16 +2117,12 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
                 w.write(win::CURSOR, cursor);
             }
             if adjust_folds {
-                // SAFETY: `w` is a live `win_T*` on the main editor thread.
-                unsafe {
-                    crate::fold::reovim_fold_adjust(w.as_ptr(), first, last, amount, after);
-                }
+                crate::fold::fold_adjust(w, first, last, amount, after);
             }
         }
     });
-    // SAFETY: `b_ptr` is a live `buf_T*` on the main editor thread.
-    unsafe {
-        reovim_display::diff::reovim_diff_mark_adjust(b_ptr, first, last, amount, after);
+    if let Some(buffer) = BufferRef::from_raw(b_ptr) {
+        reovim_display::diff::diff_mark_adjust(buffer, first, last, amount, after);
     }
     for_each_wininfo_mut(&live_b, |mut info| {
         let mut pos = info.read(WININFO_MARK_POS);

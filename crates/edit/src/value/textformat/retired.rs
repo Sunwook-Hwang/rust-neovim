@@ -29,9 +29,8 @@ pub(super) use crate::input::edit::retired::{
     entry_set_can_cindent as set_can_cindent, entry_undisplay_dollar as undisplay_dollar,
 };
 pub(super) use crate::input::os::line_breakcheck;
-pub(super) use crate::search::patterns::retired::entry_check_linecomment as check_linecomment;
 pub(super) use crate::storage::change::retired::{
-    del_bytes, del_char, get_leader_len, ins_bytes, ins_str, open_line,
+    del_bytes, del_char, ins_bytes, ins_str, open_line,
 };
 pub(super) use crate::storage::memline::native::{ml_get, ml_get_len, ml_replace};
 pub(super) use crate::storage::undo::retired::{

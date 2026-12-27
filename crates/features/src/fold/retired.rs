@@ -296,7 +296,7 @@ safe_entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold
 safe_entry!("cloneFoldGrowArray",entry_cloneFoldGrowArray,(from:*mut GArray,to:*mut GArray)->(),reovim_fold_clone(from,to));
 safe_entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,array:*mut GArray)->(),reovim_fold_delete_tree(buffer,array));
 safe_entry!("foldMarkAdjust",entry_foldMarkAdjust,(w:Window,line1:i32,line2:i32,amount:i32,after:i32)->(),
-    fold_adjust_internal(w,line1,line2,amount,after));
+    fold_adjust(&mut live_window_mut(w),line1,line2,amount,after));
 safe_entry!("getDeepestNesting",entry_getDeepestNesting,(w:Window)->i32,fold_deepest_window_internal(w));
 safe_entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
     reovim_fold_move_range(w,array,line1,line2,dest));

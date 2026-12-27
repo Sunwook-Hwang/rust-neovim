@@ -246,12 +246,8 @@ pub(crate) mod host {
         ))
     }
     pub(crate) fn set_search_pattern(text: &[u8]) {
-        let mut pattern = text[..memchr::memchr(0, text).unwrap_or(text.len())].to_vec();
-        pattern.push(0);
-        // SAFETY: the pattern ends with a NUL and is copied.
-        unsafe {
-            crate::search::patterns::reovim_set_last_search_pat(pattern.as_ptr(), 0, 1, true)
-        };
+        let pattern = &text[..memchr::memchr(0, text).unwrap_or(text.len())];
+        crate::search::patterns::set_last_search_pat(pattern, 0, true, true);
     }
     /// The number of the buffer whose name matches; -1, with an error, when there is not one.
     pub(crate) fn buffer_by_pattern(pattern: &[u8]) -> i32 {

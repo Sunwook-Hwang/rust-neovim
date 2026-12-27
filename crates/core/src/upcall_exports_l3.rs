@@ -451,21 +451,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
 /// Searches forward for `pattern`, for `:spellrepall`.
 #[unsafe(export_name = "reovim_upcall_l3_out_do_search")]
 pub fn reovim_upcall_l3_out_do_search(pattern: &CStr) -> bool {
-    let len = pattern.count_bytes();
-    // SAFETY: the pattern is a C string of `len` bytes that is only read; the other pointers are null.
-    let found = unsafe {
-        crate::search::patterns::reovim_do_search(
-            core::ptr::null_mut(),
-            47,
-            47,
-            pattern.as_ptr().cast_mut().cast(),
-            len,
-            1,
-            0x400,
-            core::ptr::null_mut(),
-        )
-    };
-    found != 0
+    crate::search::patterns::do_search(None, 47, 47, pattern, 1, 0x400, None) != 0
 }
 
 /// Makes `text` line `lnum` of the current buffer.

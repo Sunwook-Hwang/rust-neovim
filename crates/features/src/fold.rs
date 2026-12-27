@@ -668,7 +668,27 @@ macro_rules! export {($internal:ident,$name:ident,($($arg:ident:$ty:ty),*)->$ret
 };}
 safe_query_export!(pub(crate) reovim_fold_clone,(from:*mut GArray,to:*mut GArray)->(),{clone_tree_safe(FoldList::from_ref(&*from),&mut FoldListMut::from_mut(&mut *to))});
 safe_query_export!(pub(crate) reovim_fold_delete_tree,(buffer:*mut c_void,array:*mut GArray)->(),{let _=buffer;delete_tree_safe(&mut FoldListMut::from_mut(&mut *array))});
-export!(fold_adjust_internal,reovim_fold_adjust,(window:*mut c_void,line1:i32,line2:i32,amount:i32,after:i32)->(),{let mut line1=line1;let mut line2=line2;if amount==i32::MAX&&line2>=line1&&line2-line1>=-after{line2=line1-after-1;}line2=line2.max(line1);let insert_mode=host::in_insert_mode();if insert_mode&&amount==1&&line2==i32::MAX{line1-=1;}let ga=&mut *live_window_mut(window).field_ptr(reovim_state::typed_refs::win::FOLDS).cast::<GArray>();adjust_safe(&mut FoldListMut::from_mut(ga),line1,line2,amount,after,insert_mode)});
+/// Moves the folds of `window` with the lines `line1` to `line2`, as `mark_adjust()` does.
+pub fn fold_adjust(
+    window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+    mut line1: i32,
+    mut line2: i32,
+    amount: i32,
+    after: i32,
+) {
+    // Deleted lines: only the folds up to the last line that goes.
+    if amount == i32::MAX && line2 >= line1 && line2 - line1 >= -after {
+        line2 = line1 - after - 1;
+    }
+    line2 = line2.max(line1);
+    // A line that is opened in Insert mode goes into the fold of the line before it.
+    let insert_mode = host::in_insert_mode();
+    if insert_mode && amount == 1 && line2 == i32::MAX {
+        line1 -= 1;
+    }
+    let mut folds = FoldListMut::from_window(window);
+    adjust_safe(&mut folds, line1, line2, amount, after, insert_mode);
+}
 pub(crate) fn reovim_fold_copy_state(from: *mut c_void, to: *mut c_void) {
     let src_win = live_window(from);
     let mut dst_win = live_window_mut(to);

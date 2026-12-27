@@ -284,7 +284,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_i_may_do_si() -> bool;
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> bool;
     pub fn reovim_upcall_l5e_i_size_ts(a: *const u8, b: i64, c: *mut i32) -> i32;
-    pub safe fn reovim_upcall_l5e_i_native_edit_findmatch(a: i32) -> *mut reovim_base::Position;
     pub fn reovim_upcall_l5e_ci_cin_is_cinword(a: *const u8) -> bool;
     pub safe fn reovim_upcall_l5e_ci_do_c_expr_indent();
     pub safe fn reovim_upcall_l5e_ci_in_cinkeys(a: i32, b: i32, c: bool) -> bool;
@@ -359,6 +358,7 @@ unsafe extern "Rust" {
         source: &core::ffi::CStr,
         one: bool,
     ) -> Vec<u8>;
+    pub safe fn reovim_upcall_l5e_find_match(initc: i32) -> Option<reovim_base::Position>;
     /// What the shell expands `patterns` to.
     pub safe fn reovim_upcall_l2_path_os_expand_wildcards(
         patterns: &[&core::ffi::CStr],

@@ -1,6 +1,7 @@
 //! Indentation scans and wrapped-line indentation share the editor's options.
 use super::*;
 use crate::value::mbyte::Position;
+use core::ffi::CStr;
 mod host {
     use super::*;
     #[inline(always)]
@@ -310,49 +311,48 @@ export!(reovim_indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32 => {
     indent_size_ts_bytes(bytes, ts, vts_slice)
 });
 fn get_number_indent(line: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` line and options are live.
-    unsafe {
-        if line > crate::cursor::curbuf().read(reovim_state::typed_refs::buf::LINES) {
-            return -1;
-        }
-        let mut pos = Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        };
-        let lead =
-            if reovim_base::live_state::mode_state() & 0x10 != 0 || retired::native_edit_format() {
-                retired::native_edit_leader(retired::native_edit_line(
-                    reovim_base::live_state::current_buffer_ptr(),
-                    line,
-                ))
-            } else {
-                0
-            };
-        let pattern = crate::cursor::curbuf()
-            .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
-            .unwrap_or_default();
-        if let Some(mut found) = crate::regex::Match::compile(pattern, 1) {
-            let text =
-                retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), line)
-                    .add(lead as usize);
-            if found.is_match(core::ffi::CStr::from_ptr(text.cast()))
-                && let Some((_, end)) = found.range(0)
-            {
-                pos.line = line;
-                pos.col = lead + end as i32;
-            }
-        }
-        if pos.line == 0
-            || *retired::native_edit_line(reovim_base::live_state::current_buffer_ptr(), pos.line)
-                .add(pos.col as usize)
-                == 0
-        {
-            -1
-        } else {
-            host::vcol(&mut pos)
-        }
+    let buffer = crate::cursor::curbuf();
+    if line > buffer.read(reovim_state::typed_refs::buf::LINES) {
+        return -1;
     }
+    let formats_comments =
+        reovim_base::live_state::mode_state() & 0x10 != 0 || retired::native_edit_format();
+    let pattern = buffer
+        .read_cstr(reovim_state::typed_refs::buf::FORMATLIST)
+        .unwrap_or_default();
+    let compiled = crate::regex::Match::compile(pattern, 1);
+    // The pattern can ask for other lines, so the text is a copy.
+    let text = crate::storage::memline::with_buf_line_cstr(crate::cursor::curbuf(), line, |text| {
+        CStr::from_bytes_until_nul(text)
+            .unwrap_or_default()
+            .to_owned()
+    });
+    let lead = if formats_comments {
+        crate::storage::change::leader::current_leader_length(text.to_bytes(), false, true)
+    } else {
+        0
+    };
+    let Some(mut found) = compiled else {
+        return -1;
+    };
+    let after_leader =
+        CStr::from_bytes_with_nul(&text.to_bytes_with_nul()[lead as usize..]).unwrap_or_default();
+    let end = found
+        .is_match(after_leader)
+        .then(|| found.range(0))
+        .flatten();
+    let Some((_, end)) = end else {
+        return -1;
+    };
+    let col = lead + end as i32;
+    if text.to_bytes().get(col as usize).is_none() {
+        return -1;
+    }
+    host::vcol(&mut Position {
+        line,
+        col,
+        extra: 0,
+    })
 }
 export!(safe reovim_get_number_indent,get_number_indent,(line:i32) -> i32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

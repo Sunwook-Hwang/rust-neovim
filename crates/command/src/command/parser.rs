@@ -942,20 +942,8 @@ fn search_address(
     reovim_base::editor_globals::set_searchcmdlen(0);
     let flags = if silent { id(32) } else { id(33) | id(34) };
     let direction = i32::from(delimiter);
-    // SAFETY: The search only reads `text`, for its length and the NUL; it takes no operator and no
-    // other arguments.
-    let found = unsafe {
-        super::ex_docmd_retired::do_search(
-            ptr::null_mut(),
-            direction,
-            direction,
-            text.as_ptr().cast_mut().cast(),
-            text.count_bytes(),
-            1,
-            flags,
-            ptr::null_mut(),
-        )
-    };
+    let found =
+        crate::search::patterns::do_search(None, direction, direction, text, 1, flags, None);
     let line = window_cursor::cursor().line;
     window_cursor::set_cursor(saved);
     if found == 0 {

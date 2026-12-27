@@ -554,31 +554,14 @@ pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mu
 pub(in crate::value::normal_mode) fn search(
     oap: Option<&mut crate::input::buffer::OperatorArguments>,
     dir: i32,
-    pat: &[u8],
+    pat: &core::ffi::CStr,
     count: i32,
     opt: i32,
     wrapped: Option<&mut i32>,
 ) -> i32 {
     let mut args = crate::search::patterns::SearchArgs::default();
-    let oap_ptr = oap.map_or(ptr::null_mut(), |o| ptr::from_mut(o).cast());
-    let pat_ptr = if pat.is_empty() {
-        ptr::null_mut()
-    } else {
-        pat.as_ptr().cast_mut()
-    };
-    // SAFETY: `oap_ptr` and `pat_ptr` are valid.
-    let i = unsafe {
-        do_search(
-            oap_ptr,
-            dir,
-            dir,
-            pat_ptr,
-            pat.len(),
-            count,
-            opt | SEARCH_OPT_ECHO_MSG,
-            &mut args,
-        )
-    };
+    let opt = opt | SEARCH_OPT_ECHO_MSG;
+    let i = crate::search::patterns::do_search(oap, dir, dir, pat, count, opt, Some(&mut args));
     if let Some(w) = wrapped {
         *w = args.wrapped;
     }
@@ -968,15 +951,7 @@ pub(in crate::value::normal_mode) fn ex_input(key: bool, keep: bool) -> bool {
     crate::command::commandline::run_lines(None, Some(source), flags) != 0
 }
 pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> bool {
-    // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.
-    unsafe {
-        get_leader_len(
-            line.as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            false,
-            true,
-        ) > 0
-    }
+    crate::storage::change::leader::current_leader_length(line.to_bytes(), false, true) > 0
 }
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
     crate::message::reovim_messaging()
@@ -1002,8 +977,7 @@ pub(in crate::value::normal_mode) fn ascii_info() {
     reovim_do_ascii();
 }
 pub(in crate::value::normal_mode) fn undo_timeline(step: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { undo_time(step, false, false, false) }
+    crate::storage::undo::time::undo_time(step, false, false, false);
 }
 pub(in crate::value::normal_mode) fn fold_erase_error() {
     emsg_cstr(c"E352: Cannot erase folds with current 'foldmethod'");

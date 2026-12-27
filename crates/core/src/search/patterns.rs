@@ -1,5 +1,6 @@
 //! Searching, and what it remembers of the last patterns.
 use core::{ffi::c_void, ptr};
+use std::borrow::Cow;
 #[path = "path.rs"]
 pub(crate) mod path;
 #[path = "remembered.rs"]
@@ -251,7 +252,7 @@ fn apply_last_search_pat(
         && index == retired::last_index().load(core::sync::atomic::Ordering::Relaxed)
         && !reovim_base::editor_globals::no_hlsearch()
 }
-fn set_last_search_pat(pat_bytes: &[u8], index: i32, magic: bool, setlast: bool) {
+pub fn set_last_search_pat(pat_bytes: &[u8], index: i32, magic: bool, setlast: bool) {
     if apply_last_search_pat(pat_bytes, index, magic, setlast, time()) {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(self::retired::UPD_SOME_VALID);
     }
@@ -2944,335 +2945,365 @@ fn step_position_by_offset(
     remaining
 }
 
-/// # Safety
-/// Caller passes valid `oap`, `pat[..patlen]`, and optional `SearchArgs` on the editor main thread.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_do_search(
-    oap: *mut c_void,
+/// Does the commands "/pattern/offset" of `pattern`, one after the other when ";" joins them, and
+/// moves the cursor. Returns 0 for no match, 1 for a match and 2 for a match with a line offset.
+///
+/// `count` and `options` (`SEARCH_*`) are those of C `do_search()`. `operator` becomes inclusive for
+/// an offset from the end of the match.
+pub fn do_search(
+    mut operator: Option<&mut OperatorArguments>,
     mut dir: i32,
     mut delimiter: i32,
+    pattern: &core::ffi::CStr,
+    count: i32,
+    options: i32,
+    mut extra: Option<&mut SearchArgs>,
+) -> i32 {
+    reovim_base::editor_globals::set_searchcmdlen(0);
+    let old_offset = retired::update_slot(retired::PatternSlot::Search, |slot| {
+        if slot.offset.line && retired::cpo_contains(b'o') {
+            slot.offset.line = false;
+            slot.offset.amount = 0;
+        }
+        slot.offset
+    });
+    let lines = || {
+        crate::value::window::host::curbuf_live()
+            .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES))
+    };
+    let mut pos = read_cursor();
+    if dir == 0 {
+        dir = i32::from(old_offset.dir);
+    } else {
+        retired::update_slot(retired::PatternSlot::Search, |slot| {
+            slot.offset.dir = dir as u8;
+        });
+        state::reovim_search_set_forward();
+    }
+    if options & 1 != 0 {
+        dir = if dir == 47 { 63 } else { 47 };
+    }
+    let fold = crate::upcalls_features::reovim_upcall_feat_fold_has_folding;
+    let current = crate::value::window::host::curwin_live().expect("live curwin");
+    if dir == 47 {
+        if fold(current, pos.line, None, Some(&mut pos.line)) {
+            pos.col = i32::MAX - 2;
+        }
+    } else if fold(current, pos.line, Some(&mut pos.line), None) {
+        pos.col = 0;
+    }
+    if reovim_base::editor_globals::no_hlsearch() && options & 0x400 == 0 {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(self::retired::UPD_SOME_VALID);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
+    }
+    // The commands that are left are `text[at..]`. The text is a copy once a "\\?" in it became
+    // "?"; `patlen` is the length for 'searchcmdlen', which a second copy does not change.
+    let mut text = Cow::Borrowed(pattern.to_bytes());
+    let mut at = 0;
+    let mut patlen = text.len();
+    let mut message = Vec::<u8>::new();
+    let mut has_offset = false;
+    let mut after_semicolon = false;
+    let result = 'command: loop {
+        let mut search_fallback: Option<SharedText> = None;
+        let mut empty_or_delim = false;
+        let first_byte = text.get(at).copied().unwrap_or(0);
+        if first_byte == 0 || i32::from(first_byte) == delimiter {
+            empty_or_delim = true;
+            if retired::read_slot(retired::PatternSlot::Search, |slot| slot.text.is_none()) {
+                search_fallback = retired::pattern_slot(retired::PatternSlot::Substitute).text;
+                if search_fallback.is_none() {
+                    missing_pattern(false);
+                    break 'command 0;
+                }
+            }
+        }
+        let mut from_pattern = at..at;
+        let mut unclosed = None;
+        if first_byte != 0 {
+            let span = crate::regex::split_pattern(
+                &text[at..],
+                i8::try_from(delimiter).map_or(0, |d| d as u8),
+                magic_set(),
+            );
+            let length = span.pattern.len();
+            let shortened = (span.pattern.len() != span.end)
+                .then(|| [&span.pattern[..], &text[at + span.end..]].concat());
+            let first_copy = shortened.is_some() && matches!(text, Cow::Borrowed(_));
+            if let Some(shortened) = shortened {
+                if first_copy {
+                    reovim_base::editor_globals::set_searchcmdlen(
+                        reovim_base::editor_globals::searchcmdlen()
+                            + patlen.wrapping_sub(shortened.len()) as i32,
+                    );
+                    patlen = shortened.len();
+                    text = Cow::Owned(shortened);
+                    at = 0;
+                } else {
+                    text.to_mut().splice(at.., shortened);
+                }
+            }
+            let end = at + length;
+            from_pattern = at..end;
+            let closed = text
+                .get(end)
+                .is_some_and(|&byte| i32::from(byte) == delimiter);
+            if !closed && after_semicolon && !first_copy && !empty_or_delim {
+                unclosed = Some([&text[at..], b"\0"].concat());
+            }
+            let rest_start = end + usize::from(closed);
+            let rest = &text[rest_start..];
+            let (off_line, off_end, off_amount, off_consumed) =
+                parse_search_offset(rest, options & 0x10 != 0);
+            retired::update_slot(retired::PatternSlot::Search, |slot| {
+                slot.offset = Offset {
+                    dir: slot.offset.dir,
+                    line: off_line,
+                    end: off_end,
+                    amount: off_amount,
+                };
+            });
+            let consumed = rest_start + off_consumed - at;
+            reovim_base::editor_globals::set_searchcmdlen(
+                reovim_base::editor_globals::searchcmdlen() + consumed as i32,
+            );
+            patlen = patlen.wrapping_sub(consumed);
+            at += consumed;
+        }
+        let search_from_pat = &text[from_pattern];
+        let search_slice: &[u8] = if empty_or_delim {
+            search_fallback.as_ref().map_or(&[], SharedText::bytes)
+        } else {
+            search_from_pat
+        };
+        // As in nvim, "//" after a cleared search pattern looks for the ":s" pattern but
+        // remembers only what stands before the delimiter: nothing. A bare "/" keeps it all.
+        let saved_len = if first_byte == 0 {
+            search_slice.len()
+        } else {
+            search_from_pat.len()
+        };
+        let cur_slot = retired::pattern_slot(retired::PatternSlot::Search);
+        let mut show_stats = false;
+        if options & 2 != 0
+            && messaging()
+            && reovim_base::editor_globals::msg_silent() == 0
+            && (!reovim_base::editor_globals::cmd_silent() || !short_message(b'S'))
+        {
+            let mut offset = [0u8; 40];
+            command_ui(SearchCmdUiStep::Start);
+            let offset_len = if !reovim_base::editor_globals::cmd_silent() {
+                format_search_offset_display(dir as u8, &cur_slot.offset, &mut offset)
+            } else {
+                0
+            };
+            let silent = reovim_base::editor_globals::cmd_silent();
+            let build_msg = |pat_slice: &[u8]| {
+                let len = pat_slice.len();
+                let size = if !short_message(b'S') || silent {
+                    let available = if external_messages() {
+                        0
+                    } else if reovim_base::editor_globals::msg_scrolled() != 0 && !silent {
+                        ((retired::rows_val() - reovim_base::editor_globals::msg_row())
+                            * retired::columns_val()
+                            - 1) as usize
+                    } else {
+                        ((retired::rows_val() - reovim_base::editor_globals::msg_row() - 1)
+                            * retired::columns_val()
+                            + reovim_base::editor_globals::sc_col()
+                            - 1) as usize
+                    };
+                    available.max(len + offset_len + 16 + 3)
+                } else {
+                    len + offset_len + 3
+                };
+                let compose = !silent && composing_first(decode_utf8_char(pat_slice));
+                build_search_message_buf(
+                    size,
+                    dir as u8,
+                    pat_slice,
+                    &offset[..offset_len],
+                    compose,
+                    silent,
+                )
+            };
+            message = if search_slice.is_empty() {
+                retired::with_pattern_view(retired::PatternSlot::Search, |bytes, text, slot| {
+                    build_msg(if slot.unclosed {
+                        text.to_bytes_with_nul()
+                    } else {
+                        bytes
+                    })
+                })
+            } else if let Some(text) = &unclosed {
+                build_msg(text)
+            } else {
+                build_msg(&search_slice[..saved_len])
+            };
+            if !silent {
+                command_ui(SearchCmdUiStep::BusyStart);
+                if let Some(truncated_bytes) =
+                    truncate_message(core::ffi::CStr::from_bytes_until_nul(&message).unwrap_or(c""))
+                {
+                    message = truncated_bytes;
+                }
+                if crate::value::window::host::curwin_live().is_some_and(|w| {
+                    w.read(reovim_base::typed_refs::win::RIGHTLEFT) != 0
+                        && w.read_cstr_bytes(reovim_base::typed_refs::win::RLCMD)
+                            .first()
+                            == Some(&b's')
+                }) {
+                    let text_len = core::ffi::CStr::from_bytes_until_nul(&message)
+                        .map_or(0, |text| text.to_bytes().len());
+                    message = reverse_bytes(&message[..text_len]);
+                    rotate_leading_spaces_to_end(&mut message[..text_len]);
+                }
+                command_ui(SearchCmdUiStep::DisplayAndFinish(
+                    core::ffi::CStr::from_bytes_until_nul(&message).unwrap_or(c""),
+                ));
+            }
+            show_stats = !short_message(b'S');
+        }
+        let offset = cur_slot.offset;
+        if !offset.line && offset.amount != 0 && pos.col < i32::MAX - 2 {
+            let remaining_steps = step_position_by_offset(&mut pos, offset.amount, false);
+            if remaining_steps != 0 {
+                if offset.amount > 0 {
+                    pos.line = 0;
+                    pos.col = i32::MAX;
+                } else {
+                    pos.line = lines() + 1;
+                    pos.col = 0;
+                }
+            }
+        }
+        let chained = text.get(at) == Some(&b';');
+        let flags = i32::from(cur_slot.offset.end) * 0x40
+            + (options & (0x400 | 0x800 | 0x20 | 0x0c | 0x100 | if chained { 0 } else { 0x80 }));
+        let matched = searchit(
+            SearchQuery {
+                win: crate::value::window::host::curwin_live(),
+                buf: crate::value::window::host::curbuf_live(),
+                dir: if dir == 47 { 1 } else { -1 },
+                pat: search_slice,
+                saved_len,
+                count,
+                options: flags,
+                pat_use: 2,
+            },
+            &mut pos,
+            None,
+            extra.as_deref_mut(),
+        );
+        if unclosed.is_some() && options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0 {
+            retired::update_slot(retired::PatternSlot::Search, |slot| slot.unclosed = true);
+        }
+        let came_round = extra.as_ref().is_some_and(|extra| extra.wrapped != 0);
+        let wrapped = !short_message(b's') && came_round;
+        if matched == 0 {
+            break 'command 0;
+        }
+        if cur_slot.offset.end
+            && let Some(operator) = operator.as_deref_mut()
+        {
+            operator.inclusive = true;
+        }
+        let mut result = 1;
+        if came_round {
+            wrapped_autocmd();
+        }
+        if options & 0x80 == 0 || chained {
+            let original = pos;
+            let offset = cur_slot.offset;
+            if offset.line {
+                pos.line = (i64::from(pos.line).wrapping_add(offset.amount))
+                    .clamp(1, i64::from(lines())) as i32;
+                pos.col = 0;
+                result = 2;
+            } else if pos.col < i32::MAX - 2 {
+                step_position_by_offset(&mut pos, offset.amount, true);
+            }
+            if (pos.line, pos.col, pos.extra) != (original.line, original.col, original.extra) {
+                has_offset = true;
+            }
+        }
+        if show_stats {
+            let mut cur = read_cursor();
+            let recompute = count != 1
+                || has_offset
+                || (retired::fold_flags_val() & FOLD_SEARCH == 0
+                    && crate::value::window::host::curwin_live()
+                        .is_some_and(|w| fold(w, cur.line, None, None)));
+            cmdline_search_stat(
+                dir,
+                &mut pos,
+                &mut cur,
+                wrapped,
+                &mut message,
+                recompute,
+                retired::max_search_count_val() as i32,
+                40,
+            );
+        }
+        if options & 0x10 == 0 || !chained {
+            if options & 0x200 != 0 {
+                previous_mark();
+            }
+            write_cursor(pos);
+            crate::value::window::host::curwin_live_mut()
+                .expect("live curwin")
+                .write(reovim_base::typed_refs::win::SET_CURSWANT, 1);
+            break 'command result;
+        }
+        dir = i32::from(text.get(at + 1).copied().unwrap_or(0));
+        delimiter = dir;
+        if dir != 63 && dir != 47 {
+            search_error(SearchErrorKind::ExpectedSlashOrQuestion);
+            break 'command 0;
+        }
+        at += 2;
+        patlen = patlen.saturating_sub(2);
+        after_semicolon = true;
+    };
+    if options & 0x400 != 0 || retired::cmd_flags_val() & 0x1000 != 0 {
+        retired::update_slot(retired::PatternSlot::Search, |slot| {
+            slot.offset = old_offset;
+        });
+    }
+    result
+}
+
+/// # Safety
+/// `oap` is null or a valid `OperatorArguments`, `pat` null or a NUL-terminated text of `patlen`
+/// bytes, `extra` null or a valid `SearchArgs`; nothing else uses them during the call.
+#[allow(clippy::too_many_arguments)]
+unsafe fn reovim_do_search(
+    oap: *mut c_void,
+    dir: i32,
+    delimiter: i32,
     pat: *mut u8,
-    mut patlen: usize,
+    _patlen: usize,
     count: i32,
     options: i32,
     extra: *mut SearchArgs,
 ) -> i32 {
-    // SAFETY: Called on the main thread with valid `oap`, `pat[..patlen]`, and optional `SearchArgs`.
-    unsafe {
-        reovim_base::editor_globals::set_searchcmdlen(0);
-        let old_offset = retired::update_slot(retired::PatternSlot::Search, |slot| {
-            if slot.offset.line && retired::cpo_contains(b'o') {
-                slot.offset.line = false;
-                slot.offset.amount = 0;
-            }
-            slot.offset
-        });
-        let lines = || {
-            crate::value::window::host::curbuf_live()
-                .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES))
-        };
-        let mut pos = read_cursor();
-        if dir == 0 {
-            dir = i32::from(old_offset.dir);
-        } else {
-            retired::update_slot(retired::PatternSlot::Search, |slot| {
-                slot.offset.dir = dir as u8;
-            });
-            state::reovim_search_set_forward();
-        }
-        if options & 1 != 0 {
-            dir = if dir == 47 { 63 } else { 47 };
-        }
-        let fold = crate::upcalls_features::reovim_upcall_feat_fold_has_folding;
-        let current = crate::value::window::host::curwin_live().expect("live curwin");
-        if dir == 47 {
-            if fold(current, pos.line, None, Some(&mut pos.line)) {
-                pos.col = i32::MAX - 2;
-            }
-        } else if fold(current, pos.line, Some(&mut pos.line), None) {
-            pos.col = 0;
-        }
-        if reovim_base::editor_globals::no_hlsearch() && options & 0x400 == 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-                self::retired::UPD_SOME_VALID,
-            );
-            crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
-        }
-        let mut copied = ptr::null_mut();
-        let mut remaining: &[u8] = if pat.is_null() {
-            &[]
-        } else {
-            core::ffi::CStr::from_ptr(pat.cast()).to_bytes_with_nul()
-        };
-        let mut message = Vec::<u8>::new();
-        let mut has_offset = false;
-        let mut after_semicolon = false;
-        let result = 'command: loop {
-            let mut search_fallback: Option<SharedText> = None;
-            let mut empty_or_delim = false;
-            let first_byte = remaining.first().copied().unwrap_or(0);
-            if first_byte == 0 || i32::from(first_byte) == delimiter {
-                empty_or_delim = true;
-                if retired::read_slot(retired::PatternSlot::Search, |slot| slot.text.is_none()) {
-                    search_fallback = retired::pattern_slot(retired::PatternSlot::Substitute).text;
-                    if search_fallback.is_none() {
-                        missing_pattern(false);
-                        break 'command 0;
-                    }
-                }
-            }
-            let mut search_from_pat: &[u8] = &[];
-            let mut unclosed = None;
-            if first_byte != 0 {
-                let previous = copied;
-                let pat_cstr = core::ffi::CStr::from_bytes_until_nul(remaining).unwrap_or(c"");
-                let p = skip_regexp_ex(pat_cstr, delimiter, magic_set(), Some(&mut copied), None);
-                let base_ptr: *const u8 = if copied != previous {
-                    let copied_with_nul =
-                        core::ffi::CStr::from_ptr(copied.cast()).to_bytes_with_nul();
-                    let new_len = copied_with_nul.len().saturating_sub(1);
-                    reovim_base::editor_globals::set_searchcmdlen(
-                        reovim_base::editor_globals::searchcmdlen()
-                            + patlen.wrapping_sub(new_len) as i32,
-                    );
-                    remaining = copied_with_nul;
-                    patlen = new_len;
-                    copied.cast_const()
-                } else {
-                    pat_cstr.as_ptr().cast()
-                };
-                let max_off = remaining.len().saturating_sub(1);
-                let p_off = (p.offset_from(base_ptr) as usize).min(max_off);
-                let rest_start = if i32::from(remaining[p_off]) == delimiter {
-                    search_from_pat = &remaining[..p_off];
-                    (p_off + 1).min(max_off)
-                } else {
-                    search_from_pat = &remaining[..p_off];
-                    if after_semicolon && copied == previous && !empty_or_delim {
-                        unclosed = core::ffi::CStr::from_bytes_until_nul(remaining).ok();
-                    }
-                    p_off
-                };
-                let rest = &remaining[rest_start..max_off];
-                let (off_line, off_end, off_amount, off_consumed) =
-                    parse_search_offset(rest, options & 0x10 != 0);
-                retired::update_slot(retired::PatternSlot::Search, |slot| {
-                    slot.offset = Offset {
-                        dir: slot.offset.dir,
-                        line: off_line,
-                        end: off_end,
-                        amount: off_amount,
-                    };
-                });
-                let consumed = (rest_start + off_consumed).min(max_off);
-                reovim_base::editor_globals::set_searchcmdlen(
-                    reovim_base::editor_globals::searchcmdlen() + consumed as i32,
-                );
-                patlen = patlen.wrapping_sub(consumed);
-                remaining = &remaining[consumed..];
-            }
-            let search_slice: &[u8] = if empty_or_delim {
-                search_fallback.as_ref().map_or(&[], SharedText::bytes)
-            } else {
-                search_from_pat
-            };
-            // As in nvim, "//" after a cleared search pattern looks for the ":s" pattern but
-            // remembers only what stands before the delimiter: nothing. A bare "/" keeps it all.
-            let saved_len = if first_byte == 0 {
-                search_slice.len()
-            } else {
-                search_from_pat.len()
-            };
-            let cur_slot = retired::pattern_slot(retired::PatternSlot::Search);
-            let mut show_stats = false;
-            if options & 2 != 0
-                && messaging()
-                && reovim_base::editor_globals::msg_silent() == 0
-                && (!reovim_base::editor_globals::cmd_silent() || !short_message(b'S'))
-            {
-                let mut offset = [0u8; 40];
-                command_ui(SearchCmdUiStep::Start);
-                let offset_len = if !reovim_base::editor_globals::cmd_silent() {
-                    format_search_offset_display(dir as u8, &cur_slot.offset, &mut offset)
-                } else {
-                    0
-                };
-                let silent = reovim_base::editor_globals::cmd_silent();
-                let build_msg = |pat_slice: &[u8]| {
-                    let len = pat_slice.len();
-                    let size = if !short_message(b'S') || silent {
-                        let available = if external_messages() {
-                            0
-                        } else if reovim_base::editor_globals::msg_scrolled() != 0 && !silent {
-                            ((retired::rows_val() - reovim_base::editor_globals::msg_row())
-                                * retired::columns_val()
-                                - 1) as usize
-                        } else {
-                            ((retired::rows_val() - reovim_base::editor_globals::msg_row() - 1)
-                                * retired::columns_val()
-                                + reovim_base::editor_globals::sc_col()
-                                - 1) as usize
-                        };
-                        available.max(len + offset_len + 16 + 3)
-                    } else {
-                        len + offset_len + 3
-                    };
-                    let compose = !silent && composing_first(decode_utf8_char(pat_slice));
-                    build_search_message_buf(
-                        size,
-                        dir as u8,
-                        pat_slice,
-                        &offset[..offset_len],
-                        compose,
-                        silent,
-                    )
-                };
-                message = if search_slice.is_empty() {
-                    retired::with_pattern_view(retired::PatternSlot::Search, |bytes, text, slot| {
-                        build_msg(if slot.unclosed {
-                            text.to_bytes_with_nul()
-                        } else {
-                            bytes
-                        })
-                    })
-                } else if let Some(text) = unclosed {
-                    build_msg(text.to_bytes_with_nul())
-                } else {
-                    build_msg(&search_slice[..saved_len])
-                };
-                if !silent {
-                    command_ui(SearchCmdUiStep::BusyStart);
-                    if let Some(truncated_bytes) = truncate_message(
-                        core::ffi::CStr::from_bytes_until_nul(&message).unwrap_or(c""),
-                    ) {
-                        message = truncated_bytes;
-                    }
-                    if crate::value::window::host::curwin_live().is_some_and(|w| {
-                        w.read(reovim_base::typed_refs::win::RIGHTLEFT) != 0
-                            && w.read_cstr_bytes(reovim_base::typed_refs::win::RLCMD)
-                                .first()
-                                == Some(&b's')
-                    }) {
-                        let text_len = core::ffi::CStr::from_bytes_until_nul(&message)
-                            .map_or(0, |text| text.to_bytes().len());
-                        message = reverse_bytes(&message[..text_len]);
-                        rotate_leading_spaces_to_end(&mut message[..text_len]);
-                    }
-                    command_ui(SearchCmdUiStep::DisplayAndFinish(
-                        core::ffi::CStr::from_bytes_until_nul(&message).unwrap_or(c""),
-                    ));
-                }
-                show_stats = !short_message(b'S');
-            }
-            let offset = cur_slot.offset;
-            if !offset.line && offset.amount != 0 && pos.col < i32::MAX - 2 {
-                let remaining_steps = step_position_by_offset(&mut pos, offset.amount, false);
-                if remaining_steps != 0 {
-                    if offset.amount > 0 {
-                        pos.line = 0;
-                        pos.col = i32::MAX;
-                    } else {
-                        pos.line = lines() + 1;
-                        pos.col = 0;
-                    }
-                }
-            }
-            let chained = remaining.first() == Some(&b';');
-            let flags = i32::from(cur_slot.offset.end) * 0x40
-                + (options
-                    & (0x400 | 0x800 | 0x20 | 0x0c | 0x100 | if chained { 0 } else { 0x80 }));
-            let extra_ref = (!extra.is_null()).then(|| &mut *extra);
-            let matched = searchit(
-                SearchQuery {
-                    win: crate::value::window::host::curwin_live(),
-                    buf: crate::value::window::host::curbuf_live(),
-                    dir: if dir == 47 { 1 } else { -1 },
-                    pat: search_slice,
-                    saved_len,
-                    count,
-                    options: flags,
-                    pat_use: 2,
-                },
-                &mut pos,
-                None,
-                extra_ref,
-            );
-            if unclosed.is_some() && options & 0x400 == 0 && retired::cmd_flags_val() & 0x1000 == 0
-            {
-                retired::update_slot(retired::PatternSlot::Search, |slot| slot.unclosed = true);
-            }
-            let wrapped = !short_message(b's') && !extra.is_null() && (*extra).wrapped != 0;
-            if matched == 0 {
-                break 'command 0;
-            }
-            if cur_slot.offset.end && !oap.is_null() {
-                (*oap.cast::<crate::value::abi_types::OperatorArguments>()).inclusive = true;
-            }
-            let mut result = 1;
-            if !extra.is_null() && (*extra).wrapped != 0 {
-                wrapped_autocmd();
-            }
-            if options & 0x80 == 0 || chained {
-                let original = pos;
-                let offset = cur_slot.offset;
-                if offset.line {
-                    pos.line = (i64::from(pos.line).wrapping_add(offset.amount))
-                        .clamp(1, i64::from(lines())) as i32;
-                    pos.col = 0;
-                    result = 2;
-                } else if pos.col < i32::MAX - 2 {
-                    step_position_by_offset(&mut pos, offset.amount, true);
-                }
-                if (pos.line, pos.col, pos.extra) != (original.line, original.col, original.extra) {
-                    has_offset = true;
-                }
-            }
-            if show_stats {
-                let mut cur = read_cursor();
-                let recompute = count != 1
-                    || has_offset
-                    || (retired::fold_flags_val() & FOLD_SEARCH == 0
-                        && crate::value::window::host::curwin_live()
-                            .is_some_and(|w| fold(w, cur.line, None, None)));
-                cmdline_search_stat(
-                    dir,
-                    &mut pos,
-                    &mut cur,
-                    wrapped,
-                    &mut message,
-                    recompute,
-                    retired::max_search_count_val() as i32,
-                    40,
-                );
-            }
-            if options & 0x10 == 0 || !chained {
-                if options & 0x200 != 0 {
-                    previous_mark();
-                }
-                write_cursor(pos);
-                crate::value::window::host::curwin_live_mut()
-                    .expect("live curwin")
-                    .write(reovim_base::typed_refs::win::SET_CURSWANT, 1);
-                break 'command result;
-            }
-            dir = i32::from(remaining.get(1).copied().unwrap_or(0));
-            delimiter = dir;
-            if dir != 63 && dir != 47 {
-                search_error(SearchErrorKind::ExpectedSlashOrQuestion);
-                break 'command 0;
-            }
-            remaining = &remaining[2..];
-            patlen = patlen.saturating_sub(2);
-            after_semicolon = true;
-        };
-        if options & 0x400 != 0 || retired::cmd_flags_val() & 0x1000 != 0 {
-            retired::update_slot(retired::PatternSlot::Search, |slot| {
-                slot.offset = old_offset;
-            });
-        }
-        crate::allocation::xfree(copied.cast());
-        result
-    }
+    // SAFETY: the caller upholds the contract above.
+    let (operator, pattern, extra) = unsafe {
+        (
+            oap.cast::<OperatorArguments>().as_mut(),
+            (!pat.is_null()).then(|| core::ffi::CStr::from_ptr(pat.cast())),
+            extra.as_mut(),
+        )
+    };
+    do_search(
+        operator,
+        dir,
+        delimiter,
+        pattern.unwrap_or(c""),
+        count,
+        options,
+        extra,
+    )
 }
 
 #[inline]
@@ -4056,32 +4087,8 @@ fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
 
 use crate::os_time::reovim_os_time as time;
 use crate::value::mbyte::reovim_mb_isupper as upper;
-#[inline]
-fn skip_regexp_ex(
-    pat: &core::ffi::CStr,
-    delim: i32,
-    magic: bool,
-    copy: Option<&mut *mut u8>,
-    magic_out: Option<&mut i32>,
-) -> *mut u8 {
-    // SAFETY: `pat` is a valid NUL-terminated CStr; optional `copy`/`magic_out` point to valid stack slots.
-    unsafe {
-        crate::regex::reovim_skip_regexp_ex(
-            pat.as_ptr().cast_mut().cast(),
-            delim,
-            i32::from(magic),
-            copy.map_or(ptr::null_mut(), core::ptr::from_mut),
-            ptr::null_mut(),
-            magic_out.map_or(ptr::null_mut(), core::ptr::from_mut),
-        )
-    }
-}
-#[inline]
 fn magic(pat: &core::ffi::CStr) -> i32 {
-    let mut m = 3i32;
-    let use_magic = magic_set();
-    skip_regexp_ex(pat, 0, use_magic, None, Some(&mut m));
-    m
+    crate::regex::split_pattern(pat.to_bytes(), 0, magic_set()).magic
 }
 pub use crate::options::reovim_magic_isset as magic_set;
 /// Makes `pat` the newest line of the search history, or adds its first `len` bytes when the history

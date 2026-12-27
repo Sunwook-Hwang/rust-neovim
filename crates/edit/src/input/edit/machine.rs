@@ -413,15 +413,11 @@ use crate::command::lifecycle::reovim_cmd_expression_locked as expression_locked
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter as terminal_enter;
 #[inline]
 fn error(which: i32) {
-    // SAFETY: Single-threaded editor runtime; `e_sandbox` and `e_textlock` are static C error strings.
-    unsafe {
-        crate::input::buffer::host::error(core::ffi::CStr::from_ptr(
-            ([
-                reovim_base::errors::E_SANDBOX.as_ptr().cast(),
-                reovim_base::errors::E_TEXTLOCK.as_ptr().cast(),
-            ])[usize::from(which != 0)],
-        ));
-    }
+    let messages = [
+        reovim_base::errors::E_SANDBOX,
+        reovim_base::errors::E_TEXTLOCK,
+    ];
+    crate::input::buffer::host::error(messages[usize::from(which != 0)]);
 }
 
 #[repr(C)]

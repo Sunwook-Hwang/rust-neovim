@@ -75,7 +75,6 @@ use crate::storage::change::retired::del_bytes;
 use crate::storage::change::retired::del_char;
 use crate::storage::change::retired::del_lines;
 pub(crate) use crate::storage::change::retired::get_last_leader_offset;
-use crate::storage::change::retired::get_leader_len;
 pub(crate) use crate::storage::change::retired::ins_char;
 pub(crate) use crate::storage::change::retired::ins_str;
 use crate::storage::change::retired::truncate_line;

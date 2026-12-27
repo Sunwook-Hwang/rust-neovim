@@ -602,10 +602,9 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             normal_search(
                 cap,
                 i32::from(if forward { b'/' } else { b'?' }),
-                command.as_mut_ptr().cast(),
-                n,
+                pattern,
                 0,
-                ptr::null_mut(),
+                None,
             );
         } else {
             command.push(0);

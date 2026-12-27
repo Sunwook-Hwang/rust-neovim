@@ -1178,7 +1178,7 @@ pub fn reovim_nv_search(cap: &mut Command) {
     }
 
     // SAFETY: `get_cmdline` returned a non-null NUL-terminated C string buffer.
-    let pat = unsafe { core::ffi::CStr::from_ptr(buf).to_bytes() };
+    let pat = unsafe { core::ffi::CStr::from_ptr(buf) };
     let moved = !pos_eq(save_cursor, cursor());
     let opt = if cap.argument != 0 || moved {
         0
@@ -1186,7 +1186,7 @@ pub fn reovim_nv_search(cap: &mut Command) {
         SEARCH_MARK
     };
     let dir = cap.character;
-    normal_search_slice(cap, dir, pat, opt, None);
+    normal_search(cap, dir, pat, opt, None);
 }
 use reovim_nv_search as nv_search;
 
@@ -1196,14 +1196,14 @@ pub fn reovim_nv_next(cap: &mut Command) {
     let old = cursor();
     let mut wrapped = 0;
     let opt = SEARCH_MARK | cap.argument;
-    let i = normal_search_slice(cap, 0, &[], opt, Some(&mut wrapped));
+    let i = normal_search(cap, 0, c"", opt, Some(&mut wrapped));
 
     if i == 1 && wrapped == 0 && pos_eq(old, cursor()) {
         // Avoid getting stuck on the current cursor position, which can happen when
         // an offset is given and the cursor is on the last char in the buffer:
         // Repeat with count + 1.
         cap.count_one += 1;
-        normal_search_slice(cap, 0, &[], SEARCH_MARK | cap.argument, None);
+        normal_search(cap, 0, c"", SEARCH_MARK | cap.argument, None);
         cap.count_one -= 1;
     }
 
@@ -1214,10 +1214,10 @@ pub fn reovim_nv_next(cap: &mut Command) {
 }
 use reovim_nv_next as nv_next;
 
-fn normal_search_slice(
+fn normal_search(
     cap: &mut Command,
     dir: i32,
-    pat: &[u8],
+    pat: &core::ffi::CStr,
     opt: i32,
     wrapped: Option<&mut i32>,
 ) -> i32 {
@@ -1259,29 +1259,6 @@ fn normal_search_slice(
 /// Uses only cap->count1 and cap->oap from "cap".
 ///
 /// @return  0 for failure, 1 for found, 2 for found and line offset added.
-/// # Safety
-/// Raw pointer arguments satisfy the normal-mode C ABI contract.
-pub unsafe fn reovim_normal_search(
-    cap: &mut Command,
-    dir: i32,
-    pat: *mut c_char,
-    patlen: usize,
-    opt: i32,
-    wrapped: *mut i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `pat` is valid for `patlen` bytes when non-null and
-    // `wrapped` is either null or a valid writable `*mut i32`.
-    let (pat_slice, wrapped_ref) = unsafe {
-        let pat_slice = if pat.is_null() || patlen == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(pat.cast::<u8>(), patlen)
-        };
-        (pat_slice, wrapped.as_mut())
-    };
-    normal_search_slice(cap, dir, pat_slice, opt, wrapped_ref)
-}
-use reovim_normal_search as normal_search;
 
 /// Character search commands.
 /// cap->arg is BACKWARD for 'F' and 'T', FORWARD for 'f' and 't', true for
@@ -1667,10 +1644,7 @@ pub fn reovim_nv_undo_line(cap: &mut Command) {
         return;
     }
 
-    // SAFETY: Single-threaded editor runtime; undo state and `curbuf` are live.
-    unsafe {
-        retired::u_undoline();
-    }
+    crate::storage::undo::reovim_undo_line();
     set_curswant_later(true);
 }
 use reovim_nv_undo_line as nv_undo_line;

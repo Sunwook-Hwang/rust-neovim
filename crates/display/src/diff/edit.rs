@@ -181,16 +181,7 @@ fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_mark_adjust(
-    buf: *mut c_void,
-    first: i32,
-    last: i32,
-    amount: i32,
-    after: i32,
-) {
-    let Some(buffer) = BufferRef::from_raw(buf) else {
-        return;
-    };
+pub fn diff_mark_adjust(buffer: BufferRef, first: i32, last: i32, amount: i32, after: i32) {
     for tab in TabpageId::all() {
         if let Some(slot) = tab.with_diff(|diff| diff.slot(buffer)) {
             diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after));

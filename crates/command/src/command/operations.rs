@@ -787,10 +787,7 @@ pub(crate) fn reovim_ex_later(e: &mut ExCommand<'_>) {
         Err(err) => emit_operation_error(err),
         Ok(spec) => {
             let step = spec.signed_step(dir);
-            // SAFETY: `undo_time` updates the active buffer's undo timeline on the main thread.
-            unsafe {
-                super::ex_docmd_retired::undo_time(step, spec.sec, spec.file, false);
-            }
+            crate::storage::undo::time::undo_time(step, spec.sec, spec.file, false);
         }
     }
 }

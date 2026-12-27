@@ -543,7 +543,6 @@ pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
 use crate::message::reovim_emsg_multiline as emsg_multiline;
 pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
-pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
 pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;

@@ -306,19 +306,8 @@ fn goto_line(line: i32, column: i32, visual: i8, pattern: Option<&CStr>) {
 
     let search_missed = {
         if let Some(pattern) = pattern {
-            // SAFETY: the pattern is a text of `count_bytes()` bytes that the search only reads.
-            unsafe {
-                patterns::reovim_do_search(
-                    ptr::null_mut(),
-                    i32::from(b'/'),
-                    i32::from(b'/'),
-                    pattern.as_ptr().cast_mut().cast(),
-                    pattern.count_bytes(),
-                    1,
-                    0x400,
-                    ptr::null_mut(),
-                ) == 0
-            }
+            let slash = i32::from(b'/');
+            patterns::do_search(None, slash, slash, pattern, 1, 0x400, None) == 0
         } else if column > 0 {
             if visual == VISUAL_COLUMN
                 && let Some(curwin) = window::host::curwin_live()

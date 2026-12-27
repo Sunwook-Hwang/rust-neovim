@@ -499,7 +499,7 @@ fn reovim_search_common(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn reovim_search_pair(
+pub fn reovim_search_pair(
     start: &core::ffi::CStr,
     middle: &core::ffi::CStr,
     end: &core::ffi::CStr,

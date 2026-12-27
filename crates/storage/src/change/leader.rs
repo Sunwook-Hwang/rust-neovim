@@ -242,6 +242,39 @@ fn last_leader_bytes(line: &[u8], comments: &[u8]) -> (i32, Option<usize>) {
     (result, flag_offset)
 }
 
+/// The comment leader that a line has under the current buffer's 'comments'.
+pub struct CommentLeader {
+    /// Bytes up to the end of the leader; 0 without one. Of the last leader in a line: its place,
+    /// or -1.
+    pub offset: i32,
+    /// What 'comments' says from the flags of the matching part on.
+    pub flags: Option<Vec<u8>>,
+}
+impl CommentLeader {
+    fn new((offset, flags): (i32, Option<usize>), comments: &[u8]) -> Self {
+        let flags = flags.map(|at| comments[at..].to_vec());
+        Self { offset, flags }
+    }
+    /// The leader at the start of `line`: C `get_leader_len()`.
+    pub fn of(line: &[u8], backward: bool, space: bool) -> Self {
+        let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+        Self::new(
+            leader_length_bytes(line, comments, backward, space),
+            comments,
+        )
+    }
+    /// The last leader in `line`: C `get_last_leader_offset()`.
+    pub fn last_of(line: &[u8]) -> Self {
+        let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+        Self::new(last_leader_bytes(line, comments), comments)
+    }
+}
+/// Bytes of the comment leader at the start of `line`, with the space after it when `space`.
+pub fn current_leader_length(line: &[u8], backward: bool, space: bool) -> i32 {
+    let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+    leader_length_bytes(line, comments, backward, space).0
+}
+
 /// # Safety
 /// Line/options are terminated; flags, when non-NULL, receives a borrowed pointer into the live comments option.
 pub unsafe extern "C" fn reovim_change_leader_length(

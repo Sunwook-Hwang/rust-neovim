@@ -5,6 +5,7 @@ use crate::cursor::mouse::control::Command;
 use crate::cursor::plines::LineCells;
 use crate::input::buffer::OperatorArguments;
 use crate::message::emsg_cstr;
+use crate::storage::change::leader::CommentLeader;
 use crate::value::abi_types::BlockSpan;
 use crate::value::mbyte::Position;
 use core::cell::Cell;
@@ -1810,39 +1811,21 @@ pub(crate) fn skip_comment(
     process: bool,
     include_space: bool,
 ) -> (usize, bool) {
-    // SAFETY: `line` is a valid NUL-terminated buffer line and `curbuf` comment options are live.
-    unsafe {
-        let raw = line.as_ptr().cast_mut().cast::<u8>();
-        let mut comment_flags: *mut u8 = ptr::null_mut();
-        let leader_offset = ops_hf::last_leader_offset(raw, &raw mut comment_flags);
-
-        let is_comment = leader_offset != -1
-            && !comment_flags_has_com_end(
-                core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes(),
-            );
-
-        if !process {
-            return (0, is_comment);
-        }
-
-        let lead_len = crate::storage::change::retired::get_leader_len(
-            raw,
-            &raw mut comment_flags,
-            false,
-            include_space,
-        );
-
-        if lead_len == 0 {
-            return (0, is_comment);
-        }
-
-        let flags = core::ffi::CStr::from_ptr(comment_flags.cast()).to_bytes();
-        if !comment_flags_has_com_end(flags) {
-            return (lead_len as usize, is_comment);
-        }
-
-        (0, is_comment)
+    let line = line.to_bytes();
+    let last = CommentLeader::last_of(line);
+    let last_flags = last.flags.as_deref().unwrap_or_default();
+    let is_comment = last.offset != -1 && !comment_flags_has_com_end(last_flags);
+    if !process {
+        return (0, is_comment);
     }
+
+    let leader = CommentLeader::of(line, false, include_space);
+    // The flags of the last leader count when the first one gives none.
+    let flags = leader.flags.as_deref().unwrap_or(last_flags);
+    if leader.offset == 0 || comment_flags_has_com_end(flags) {
+        return (0, is_comment);
+    }
+    (leader.offset as usize, is_comment)
 }
 
 const OP_INDENT: i32 = 8;
@@ -4971,6 +4954,7 @@ fn format_addsub_number(spec: AddsubFormatSpec) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::change::leader::CommentLeader;
 
     #[test]
     fn resolve_op_type_specials_and_table_lookup() {

@@ -81,12 +81,12 @@ e!(
 e!(
     reovim_upcall_l5e_m_get_global_marks,
     (a: V),
-    m::reovim_get_global_marks(a.cast())
+    if let Some(mut list) = crate::value::ListMut::from_raw(a.cast()) { m::reovim_get_global_marks(&mut list) }
 );
 e!(
     reovim_upcall_l5e_m_get_buf_local_marks,
     (a: V, b: V),
-    m::reovim_get_buf_local_marks(a, b.cast())
+    if let (Some(buffer), Some(mut list)) = (reovim_state::typed_refs::BufferRef::from_raw(a), crate::value::ListMut::from_raw(b.cast())) { m::reovim_get_buf_local_marks(buffer, &mut list) }
 );
 
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).

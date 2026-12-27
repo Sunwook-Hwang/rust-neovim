@@ -17,7 +17,7 @@ mod transfer;
 mod update;
 pub(crate) mod windows;
 
-pub use edit::reovim_diff_mark_adjust;
+pub use edit::diff_mark_adjust;
 pub use status::reovim_diff_redraw;
 
 use crate::allocation::xfree;

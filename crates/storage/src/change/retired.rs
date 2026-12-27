@@ -44,7 +44,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l5e_ci_do_c_expr_indent as do_c_expr_indent,
     reovim_upcall_l5e_ci_in_cinkeys as in_cinkeys, reovim_upcall_l5e_i_copy_indent as copy_indent,
     reovim_upcall_l5e_i_get_sw_value as get_sw_value, reovim_upcall_l5e_i_may_do_si as may_do_si,
-    reovim_upcall_l5e_i_native_edit_findmatch as native_edit_findmatch,
     reovim_upcall_l5e_i_set_indent as set_indent, reovim_upcall_l5e_i_size_ts as size_ts,
     reovim_upcall_l5e_i_use_indentexpr_for_lisp as use_indentexpr_for_lisp,
     reovim_upcall_l5e_m_adjust as mark_adjust, reovim_upcall_l5e_m_col_adjust as mark_col_adjust,

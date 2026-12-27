@@ -509,20 +509,10 @@ fn find_cmd_after_isearch_cmd(xp: &Expand, argument: &CStr) -> Option<usize> {
 }
 /// Offset of the first byte after a pattern that `delimiter` ends, or of the end of `text`.
 fn skip_pattern(text: &CStr, delimiter: u8) -> usize {
-    let start = text.as_ptr().cast::<u8>().cast_mut();
-    let magic = i32::from(crate::options::reovim_magic_isset());
-    // SAFETY: `text` is NUL-terminated and, without a `newp`, only read; the result points into it.
-    unsafe {
-        crate::regex::reovim_skip_regexp_ex(
-            start,
-            delimiter.into(),
-            magic,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-        .offset_from_unsigned(start)
-    }
+    // As in C, a delimiter that is no `char` value stops at the end only.
+    let delimiter = if delimiter.is_ascii() { delimiter } else { 0 };
+    let magic = crate::options::reovim_magic_isset();
+    crate::regex::split_pattern(text.to_bytes(), delimiter, magic).end
 }
 /// Offset of the command that follows `:s/pattern/replacement/`.
 fn find_cmd_after_substitute_cmd(argument: &CStr) -> Option<usize> {
@@ -3178,9 +3168,12 @@ safe_export!(reovim_empty_pattern_magic, (pattern:*mut u8,length:usize,magic:i32
 });
 safe_export!(reovim_empty_pattern, (pattern:*mut u8,length:usize,delimiter:i32) -> bool, {
     if length == 0 { return true; }
-    let mut magic = 3;
-    crate::regex::reovim_skip_regexp_ex(pattern,delimiter,crate::options::reovim_magic_isset() as i32,
-        ptr::null_mut(),ptr::null_mut(),&mut magic);
+    let span = crate::regex::split_pattern(
+        CStr::from_ptr(pattern.cast()).to_bytes(),
+        i8::try_from(delimiter).map_or(0, |delimiter| delimiter as u8),
+        crate::options::reovim_magic_isset(),
+    );
+    let magic = span.magic;
     reovim_empty_pattern_magic(pattern,length,magic)
 });
 
@@ -3222,8 +3215,12 @@ safe_export!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Po
     let search_delimiter = if optional && CHARTAB.has(i32::from(*text), CharTable::IDENT, false) { b' ' as i32 }
         else { let value = *text as i32; text = text.add(1); value };
     *delimiter = search_delimiter;
-    let mut magic = 0;
-    let end = crate::regex::reovim_skip_regexp_ex(text,search_delimiter,crate::options::reovim_magic_isset() as i32,ptr::null_mut(),ptr::null_mut(),&mut magic);
+    let span = crate::regex::split_pattern(
+        CStr::from_ptr(text.cast()).to_bytes(),
+        i8::try_from(search_delimiter).map_or(0, |delimiter| delimiter as u8),
+        crate::options::reovim_magic_isset(),
+    );
+    let (end, magic) = (text.add(span.end), span.magic);
     let last_pattern = end == text && *end as i32 == search_delimiter;
     if end == text && !last_pattern { return false; }
     if !last_pattern {
@@ -3362,8 +3359,10 @@ safe_export!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*m
         let time = crate::profile_retired::profile_setlimit(500);
         let mut extra = crate::search::patterns::SearchArgs{stop_line:0,time:Some(time),timed_out:0,wrapped:0};
         let next = line.replace_byte(skip+length,0);
+        // The search has the pattern for itself: the command line may change while it runs.
+        let pattern = CStr::from_ptr(line.text_ptr().add(skip as usize).cast()).to_owned();
         reovim_base::editor_globals::add_emsg_off(1);
-        found = crate::search::patterns::reovim_do_search(ptr::null_mut(),if first == b':' as i32 { b'/' as i32 } else { first },delimiter,line.text_ptr().add(skip as usize).cast_mut(),length as usize,count,flags,&mut extra);
+        found = crate::search::patterns::do_search(None,if first == b':' as i32 { b'/' as i32 } else { first },delimiter,&pattern,count,flags,Some(&mut extra));
         reovim_base::editor_globals::add_emsg_off(-(1));
         line.replace_byte(skip+length,next);
         let cursor = curwin_live().expect("curwin is non-null").read(win::CURSOR);

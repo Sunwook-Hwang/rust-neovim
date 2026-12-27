@@ -12,20 +12,12 @@ pub(super) const FOLD_TAG: u32 = 128;
 const VALID_REDRAW: i32 = 10;
 const BUFREAD_EVENT: i32 = 12;
 use crate::options::field as slot;
-fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
-    // SAFETY: `p` points to a readable `len`-byte search pattern on the editor main thread.
-    unsafe {
-        crate::search::patterns::reovim_do_search(
-            ptr::null_mut(),
-            dir,
-            dir,
-            p,
-            len,
-            1,
-            flags,
-            ptr::null_mut(),
-        )
-    }
+/// The pattern that a buffer holds up to its NUL.
+fn pattern_text(buffer: &[u8]) -> &CStr {
+    CStr::from_bytes_until_nul(buffer).unwrap_or(c"")
+}
+fn search(dir: i32, pattern: &CStr, flags: i32) -> bool {
+    crate::search::patterns::do_search(None, dir, dir, pattern, 1, flags, None) != 0
 }
 /// Pure Safe Rust formatter for fallback tag-jump guess regexes (`^<name>\s*(` or
 /// `^\[#a-zA-Z_]\.\*\<<name>\s*(`), NUL-terminated into `dst`.
@@ -212,7 +204,6 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     .add(1);
                 }
                 if text > end.wrapping_sub(1) {
-                    let mut len = end.offset_from(pattern) as usize;
                     let old_wrap = reovim_base::option_values::WRAPSCAN.get();
                     let old_ic = reovim_base::option_values::IGNORECASE.get();
                     let old_scs = reovim_base::option_values::SMARTCASE.get();
@@ -231,29 +222,25 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     .line = if tag.line > 0 { tag.line - 1 } else { 0 };
                     if search(
                         i32::from(*pattern),
-                        pattern.add(1),
-                        len.wrapping_sub(1),
+                        CStr::from_ptr(pattern.add(1).cast()),
                         flags,
-                    ) != 0
-                    {
+                    ) {
                         ret = 1;
                     } else {
                         let mut found = 1;
                         reovim_base::option_values::IGNORECASE.set(true);
-                        if search(
+                        if !search(
                             i32::from(*pattern),
-                            pattern.add(1),
-                            len.wrapping_sub(1),
+                            CStr::from_ptr(pattern.add(1).cast()),
                             flags,
-                        ) == 0
-                        {
+                        ) {
                             found = 2;
                             let name_bytes = tag.name();
                             let pat_buf = core::slice::from_raw_parts_mut(pattern, LINE_SIZE);
-                            len = format_tag_guess_pattern(pat_buf, name_bytes, false);
-                            if search(47, pattern, len, flags) == 0 {
-                                len = format_tag_guess_pattern(pat_buf, name_bytes, true);
-                                if search(47, pattern, len, flags) == 0 {
+                            format_tag_guess_pattern(pat_buf, name_bytes, false);
+                            if !search(47, pattern_text(pat_buf), flags) {
+                                format_tag_guess_pattern(pat_buf, name_bytes, true);
+                                if !search(47, pattern_text(pat_buf), flags) {
                                     found = 0;
                                 }
                             }

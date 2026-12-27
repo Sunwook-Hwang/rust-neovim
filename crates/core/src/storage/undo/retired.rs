@@ -241,14 +241,14 @@ safe_entry!("u_undo",entry_u_undo,(count: i32)->(),replay::undo_command(count, f
 safe_entry!("u_redo",entry_u_redo,(count: i32)->(),replay::undo_command(count, true));
 entry!("u_undo_and_forget",entry_u_undo_and_forget,(count:i32,event:bool)->bool,
     replay::undo_forget(count,event));
-entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bool)->(),
+safe_entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bool)->(),
     time::undo_time(step,sec,file,absolute));
 safe_entry!("u_sync",entry_u_sync,(force: bool)->(),reovim_undo_sync(force));
 entry!("u_find_first_changed",entry_u_find_first_changed,()->(),reovim_undo_first_changed());
 entry!("u_clearall",entry_u_clearall,(b:*mut c_void)->(),reovim_undo_clear(b));
 entry!("u_blockfree",entry_u_blockfree,(b:*mut c_void)->(),reovim_undo_block_free(b));
 entry!("u_clearline",entry_u_clearline,(b:*mut c_void)->(),reovim_undo_clear_line(b));
-entry!("u_undoline",entry_u_undoline,()->(),reovim_undo_line());
+safe_entry!("u_undoline",entry_u_undoline,()->(),reovim_undo_line());
 entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffer_changed(b));
 safe_entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
 safe_entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());

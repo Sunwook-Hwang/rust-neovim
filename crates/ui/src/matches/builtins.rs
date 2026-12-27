@@ -404,15 +404,9 @@ pub fn ex_match(e: &mut ExCommand<'_>) {
                 return;
             }
             let delimiter = text[delimiter_at];
-            let end = regex::reovim_skip_regexp_ex(
-                text[delimiter_at + 1..].as_ptr().cast_mut(),
-                delimiter as i8 as i32,
-                1,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-            .offset_from(text.as_ptr()) as usize;
+            let end = delimiter_at
+                + 1
+                + regex::split_pattern(&text[delimiter_at + 1..], delimiter, true).end;
             if e.skip == 0 {
                 let after = text.get(end + 1..).unwrap_or(&[]);
                 if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {

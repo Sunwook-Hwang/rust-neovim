@@ -22,8 +22,8 @@ pub(crate) use crate::input::edit::ui::reovim_get_nolist_virtcol as get_nolist_v
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg_cstr;
 use crate::startup::globals_retired::Align8;
+use crate::storage::change::retired::changed_lines;
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
-use crate::storage::change::retired::{changed_lines, get_leader_len};
 use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 use crate::storage::undo::retired::{
     entry_u_clearline as u_clearline, entry_u_savecommon as u_savecommon,
@@ -46,7 +46,6 @@ pub(super) use crate::value::expression::evaluator::eval_to_number;
 
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
-use crate::search::patterns::retired::entry_findmatch as findmatch;
 pub(super) use crate::search::patterns::retired::entry_linewhite as linewhite;
 
 /// `kOptIndentexpr` and `kOptVartabstop` (options_enum.generated.h), `OPT_LOCAL`.
@@ -145,10 +144,6 @@ pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
 pub(super) extern "C" fn native_edit_format() -> bool {
     has_format_option(FO_Q_COMS)
 }
-pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
-    // SAFETY: Caller supplies a valid NUL-terminated line string `s`.
-    unsafe { get_leader_len(s, ptr::null_mut(), false, true) }
-}
 pub(super) use tv_get_lnum as native_edit_lnum;
 pub(super) extern "C" fn native_edit_insecure() -> bool {
     was_set_insecurely(
@@ -159,10 +154,6 @@ pub(super) extern "C" fn native_edit_insecure() -> bool {
 }
 pub(super) extern "C" fn native_edit_set_lnum(n: i64) {
     set_vim_var_nr(VV_LNUM, n);
-}
-pub(crate) extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
-    // SAFETY: Single-threaded editor runtime; `findmatch` accepts null start position.
-    unsafe { findmatch(ptr::null_mut(), c) }
 }
 pub(super) extern "C" fn native_edit_shift(left: bool, round: bool, amount: i32, call: bool) {
     shift_line(left, round, amount, i32::from(call))

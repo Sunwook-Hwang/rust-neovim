@@ -2687,21 +2687,7 @@ fn with_window_block<R>(f: impl FnOnce(&mut SynBlock) -> R) -> R {
 /// Offset in `line` of the `delim` that ends the pattern starting at `from`, or of the NUL
 /// when there is none (Vim's `skip_regexp()` with 'magic').
 fn skip_pattern(line: &core::ffi::CStr, from: usize, delim: u8) -> usize {
-    let begin = line.as_ptr().cast::<u8>().cast_mut();
-    let start = begin.wrapping_add(from);
-    // SAFETY: `from <= line.len()`, so `start` points into `line`; with null `newp` the
-    // regexp scanner only reads up to the NUL and returns a pointer into the same string.
-    let end = unsafe {
-        crate::regex::reovim_skip_regexp_ex(
-            start,
-            i32::from(delim as i8),
-            1,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
-    end as usize - begin as usize
+    from + crate::regex::split_pattern(&line.to_bytes()[from..], delim, true).end
 }
 /// The NUL-terminated suffix of `line` starting at `off` (`off <= line.to_bytes().len()`).
 fn c_suffix(line: &core::ffi::CStr, off: usize) -> &core::ffi::CStr {
