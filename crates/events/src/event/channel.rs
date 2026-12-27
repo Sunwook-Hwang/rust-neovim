@@ -15,7 +15,7 @@ use crate::script::api_object::{
 };
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
 use crate::{
-    allocation::{Arena, reovim_xfree, reovim_xmemdup},
+    allocation::{Arena, reovim_xfree},
     autocmd::dispatch::direct::has_event,
     garray,
     os_shell::reovim_shell_free_argv,
@@ -915,7 +915,6 @@ pub(crate) fn send(
     unsafe {
         let ch = find(id);
         let mut written = 0;
-        let mut release = true;
         if ch.is_null() {
             *error = channel_hf::err_invchan();
         } else {
@@ -955,29 +954,22 @@ pub(crate) fn send(
                     } else if is_rpc {
                         *error = channel_hf::err_raw_to_rpc();
                     } else {
-                        let payload = if owned {
-                            data.cast()
+                        let bytes: Rc<[u8]> = if len == 0 {
+                            Rc::default()
                         } else {
-                            reovim_xmemdup(data.cast(), len)
+                            core::slice::from_raw_parts(data, len).into()
                         };
-                        let buffer = wstream::reovim_event_wstream_wstream_new_buffer(
-                            payload,
-                            len,
-                            1,
-                            Some(free_bytes),
-                        );
-                        written = if wstream::reovim_event_wstream_wstream_write(input, buffer) == 0
+                        written = if wstream::reovim_event_wstream_wstream_write(input, bytes) == 0
                         {
                             len
                         } else {
                             0
                         };
-                        release = false;
                     }
                 }
             }
         }
-        if owned && release {
+        if owned {
             reovim_xfree(data.cast());
         }
         written
@@ -1261,9 +1253,12 @@ unsafe extern "C" fn term_write(bytes: *const u8, len: usize, ch: Channel) {
         if read::<bool>(input, super::stream_host::CLOSED) {
             return;
         }
-        let data = reovim_xmemdup(bytes.cast(), len);
-        let buf = wstream::reovim_event_wstream_wstream_new_buffer(data, len, 1, Some(free_bytes));
-        wstream::reovim_event_wstream_wstream_write(input, buf);
+        let bytes: Rc<[u8]> = if len == 0 {
+            Rc::default()
+        } else {
+            core::slice::from_raw_parts(bytes, len).into()
+        };
+        wstream::reovim_event_wstream_wstream_write(input, bytes);
     }
 }
 unsafe extern "C" fn term_resize(width: u16, height: u16, ch: Channel) {
@@ -1763,11 +1758,6 @@ pub(crate) fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> 
         (*ch.cast::<ChannelRepr>()).id
     }
 }
-pub(super) unsafe extern "C" fn free_bytes(p: *mut c_void) {
-    // SAFETY: Wstream buffer callback frees payload allocated by `reovim_xmemdup`/`reovim_xmalloc`.
-    unsafe { reovim_xfree(p) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

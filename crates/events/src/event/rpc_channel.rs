@@ -649,14 +649,13 @@ unsafe fn request_event(mut e: Request) {
         clear_error(&mut err);
     }
 }
-pub(crate) fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer) -> bool {
-    channel_write(find(channel_id), buffer)
+pub(crate) fn write_raw(channel_id: u64, bytes: Rc<[u8]>) -> bool {
+    channel_write(find(channel_id), bytes)
 }
-fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
-    // SAFETY: `ch` is null or a live RPC `Channel`, and `buffer` is an owned `WBuffer`.
+fn channel_write(ch: Channel, bytes: Rc<[u8]>) -> bool {
+    // SAFETY: `ch` is null or a live RPC `Channel`.
     unsafe {
         let Some(live) = LiveChannel::from_raw(ch) else {
-            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer);
             return false;
         };
         let (closed, kind, events, instream, ch_id) = live.with_mut(|ch_ref| {
@@ -674,15 +673,14 @@ fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
             )
         });
         if closed {
-            wstream::reovim_event_wstream_wstream_release_wbuffer(buffer);
             return false;
         }
         let err = if kind == StreamKind::Internal as i32 {
             channel::incref(ch);
-            multiqueue::put_or_run(events, move || internal_read(ch, buffer));
+            multiqueue::put_or_run(events, move || internal_read(ch, bytes));
             0
         } else {
-            wstream::reovim_event_wstream_wstream_write_try(instream, buffer)
+            wstream::reovim_event_wstream_wstream_write_try(instream, bytes)
         };
         if err != 0 {
             let mut msg = Message::new();
@@ -695,20 +693,19 @@ fn channel_write(ch: Channel, buffer: *mut wstream::Buffer) -> bool {
     }
 }
 /// # Safety
-/// `ch` is a live channel, one of its references goes to this event, and so does `buffer`.
-unsafe fn internal_read(ch: Channel, buffer: *mut wstream::Buffer) {
+/// `ch` is a live channel, and one of its references goes to this event.
+unsafe fn internal_read(ch: Channel, bytes: Rc<[u8]>) {
     // SAFETY: As above.
     unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let p = live.with(|c| c.rpc.unpacker.get());
-        (*p).data = (*buffer).data.cast();
-        (*p).size = (*buffer).size;
+        (*p).data = bytes.as_ptr().cast_mut();
+        (*p).size = bytes.len();
         parse(live);
         if (*p).size > 0 && !live.with(|c| c.rpc.closed.get()) {
             close_error(live, Some(c"internal channel: internal error"), 4);
         }
         channel::decref(ch);
-        wstream::reovim_event_wstream_wstream_release_wbuffer(buffer);
     }
 }
 fn send_error(
@@ -846,16 +843,12 @@ fn buffer_finish(buffer: &mut packer::Buffer) {
     unsafe {
         let len = buffer.cursor.addr().saturating_sub(buffer.start.addr());
         if len > 0 {
-            let b = wstream::reovim_event_wstream_wstream_new_buffer(
-                buffer.start.cast(),
-                len,
-                buffer.integer as usize,
-                Some(channel::free_bytes),
-            );
+            let bytes: Rc<[u8]> = core::slice::from_raw_parts(buffer.start, len).into();
+            reovim_xfree(buffer.start.cast());
             let chans =
                 core::slice::from_raw_parts(buffer.data.cast::<Channel>(), buffer.integer as usize);
             for &ch in chans {
-                channel_write(ch, b);
+                channel_write(ch, Rc::clone(&bytes));
             }
         } else {
             reovim_xfree(buffer.start.cast());

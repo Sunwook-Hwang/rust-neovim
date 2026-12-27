@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr, slice,
 };
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// Fixed-capacity inline buffer for the current batched redraw event name (`< 32` bytes).
 #[derive(Clone, Copy)]
@@ -479,14 +479,6 @@ fn alloc(ui: &mut RemoteUi) {
     ui.packer.end = block.wrapping_add(UI_BUF_SIZE);
 }
 
-// Deferred stream callback has no context argument; use the canonical Native allocation owner.
-/// # Safety
-/// Block is transferred by the canonical stream and belongs to the Native allocation owner.
-pub unsafe extern "C" fn reovim_api_ui_release_block(block: *mut c_void) {
-    // SAFETY: `block` was allocated by `reovim_alloc_block` and transferred to wstream.
-    unsafe { allocation::reovim_free_block(block) }
-}
-
 fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
     let size = ui.packer_pos();
     if size == 0 {
@@ -499,18 +491,15 @@ fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
         ui.events = 0;
         ui.with_packer(|w| w.patch_u16_be_at(events_off, events));
     }
-    // SAFETY: `packer.start` is a `UI_BUF_SIZE` block allocated via `reovim_alloc_block` with `size`
-    // bytes written; `wstream` takes ownership and releases it via `reovim_api_ui_release_block`.
-    unsafe {
-        let buffer = wstream::reovim_event_wstream_wstream_new_buffer(
-            ui.packer.start.cast(),
-            size,
-            1,
-            Some(reovim_api_ui_release_block),
-        );
-        rpc_channel::reovim_rpc_channel_rpc_write_raw(ui.channel, buffer);
-    }
-    ui.packer.start = ptr::null_mut();
+    // SAFETY: `packer.start` is a `UI_BUF_SIZE` block of `reovim_alloc_block` with `size` bytes written. It
+    // goes back to the pool here, and the packer forgets it before anything can use it again.
+    let bytes = unsafe {
+        let start = core::mem::replace(&mut ui.packer.start, ptr::null_mut());
+        let bytes: Rc<[u8]> = slice::from_raw_parts(start, size).into();
+        allocation::reovim_free_block(start.cast());
+        bytes
+    };
+    rpc_channel::reovim_rpc_channel_rpc_write_raw(ui.channel, bytes);
     ui.packer.cursor = ptr::null_mut();
     ui.packer.end = ptr::null_mut();
     ui.flushed_events = true;

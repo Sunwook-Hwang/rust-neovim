@@ -1,7 +1,11 @@
 //! Native stream buffers and request storage borrowed from editor streams and sockets.
 
-use super::{ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_native_buffers};
+use super::super::handles::Request;
+use super::{
+    callbacks, ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_native_buffers,
+};
 use core::{ffi::c_void, ptr};
+use std::rc::Rc;
 
 // Verified C struct layouts and libuv/OS constants (macOS arm64 / LP64).
 const UV_GETADDRINFO_ADDRINFO_OFFSET: usize = 144;
@@ -87,38 +91,66 @@ pub unsafe fn read_file(loop_: *mut c_void, fd: i32, buf: *mut c_void, position:
     }
 }
 
-pub unsafe fn write_stream(
-    req: *mut c_void,
+const UV_WRITE: i32 = 3;
+
+/// A write that libuv has not finished: the bytes it reads from, and what runs when it is done with them.
+struct Write {
+    bytes: Rc<[u8]>,
+    done: Box<dyn FnOnce(i32)>,
+}
+
+/// Queues `bytes[from..]` on `stream`. The request has its own reference to the bytes, which goes before
+/// `done` runs with the status. When libuv refuses the request its error is the result, and `done` never runs.
+///
+/// # Safety
+/// `stream` is an open libuv stream of the main loop, and `done` may run until its handle is closed.
+pub unsafe fn write_shared(
     stream: *mut c_void,
-    data: *mut c_void,
-    size: usize,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
+    bytes: Rc<[u8]>,
+    from: usize,
+    done: impl FnOnce(i32) + 'static,
 ) -> i32 {
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
-    unsafe {
-        let buf = Buffer::new(data, size);
-        write_native_buffers(req, stream, (&raw const buf).cast(), 1, cb as *const c_void)
-    }
+    let rest = &bytes[from..];
+    let buf = Buffer::new(rest.as_ptr().cast_mut().cast(), rest.len());
+    let write = Write {
+        bytes,
+        done: Box::new(done),
+    };
+    Request::submit(UV_WRITE, write, |request| {
+        // SAFETY: the caller has the open stream. The request owns the bytes until `written` takes it, and
+        // libuv copies the buffer record.
+        unsafe {
+            write_native_buffers(
+                request,
+                stream,
+                (&raw const buf).cast(),
+                1,
+                written as *const c_void,
+            )
+        }
+    })
+    .map_or_else(|error| error.0, |()| 0)
 }
 
-pub unsafe fn try_write_stream(stream: *mut c_void, data: *mut c_void, size: usize) -> i32 {
-    // SAFETY: The caller provides an initialized `uv_stream_t` and readable `data[..size]`.
-    unsafe {
-        let buf = Buffer::new(data, size);
-        crate::ffi::libuv::uv_try_write(stream, (&raw const buf).cast(), 1)
-    }
+unsafe extern "C" fn written(request: *mut c_void, status: i32) {
+    callbacks::run_trampoline(|| {
+        // SAFETY: libuv completes each request that `write_shared` submitted exactly once.
+        let write = unsafe { Request::<Write>::take(request) }.data;
+        drop(write.bytes);
+        (write.done)(status);
+    });
 }
 
-pub unsafe fn write_file(
-    loop_: *mut c_void,
-    fd: i32,
-    data: *mut c_void,
-    size: usize,
-    position: i64,
-) -> (i32, isize) {
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
+pub unsafe fn try_write_stream(stream: *mut c_void, bytes: &[u8]) -> i32 {
+    let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
+    // SAFETY: The caller provides an initialized `uv_stream_t`; libuv only reads the bytes.
+    unsafe { crate::ffi::libuv::uv_try_write(stream, (&raw const buf).cast(), 1) }
+}
+
+pub unsafe fn write_file(loop_: *mut c_void, fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
+    let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
+    // SAFETY: The caller provides an initialized loop; libuv only reads the bytes.
     unsafe {
-        let buf = Buffer::new(data, size);
         let mut req = [0u64; 55];
         let error = ffi::uv_fs_write(
             loop_,

@@ -194,10 +194,6 @@ unsafe extern "C-unwind" {
         result_mem: &mut Arena,
         err: *mut Error,
     ) -> ApiObject;
-    pub fn reovim_upcall_ev_rpc_write_raw(
-        id: u64,
-        buffer: *mut crate::event::wstream::Buffer,
-    ) -> bool;
 }
 
 // The argument is lent here, so the Rust ABI is used.
@@ -234,6 +230,8 @@ pub use test_stubs::*;
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Writes `bytes` to a channel as they are. False when it is closed or refuses them.
+    pub safe fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<[u8]>) -> bool;
     pub safe fn reovim_upcall_ev_ac_expand_get_augroup_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
@@ -391,7 +389,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_connect_raw(bool, *const u8, bool, *const Reader, i32, *mut *const u8, *mut c_void) -> u64;
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
         reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
-        reovim_upcall_ev_rpc_write_raw(u64, *mut crate::event::wstream::Buffer) -> bool;
     }
 
     #[unsafe(no_mangle)]

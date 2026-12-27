@@ -104,13 +104,7 @@ fn start_streams(proc: &mut LibuvProcStorage, r: &Request<'_>, buf: *mut Vec<u8>
             rstream::reovim_event_rstream_rstream_start(stream, cb, buf.cast());
         }
         if has_input {
-            let data = wstream::reovim_event_wstream_wstream_new_buffer(
-                r.input.as_ptr().cast_mut().cast(),
-                r.input.len(),
-                1,
-                None,
-            );
-            if wstream::reovim_event_wstream_wstream_write(input, data) != 0 {
+            if wstream::reovim_event_wstream_wstream_write(input, r.input.into()) != 0 {
                 child::reovim_event_proc_proc_stop(proc_ptr);
                 return false;
             }
