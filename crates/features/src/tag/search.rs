@@ -109,8 +109,7 @@ pub(super) fn find(search: &Search<'_>) -> Option<TagMatches> {
             && (all || s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get());
         for round in 1..=2 {
             s.linear = s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get() || round == 2;
-            let mut files = TagFiles::default();
-            while let Some(file) = files.next() {
+            for file in TagFiles::default() {
                 reovim_base::text::strlcpy_bytes(&mut s.filename, file.to_bytes());
                 super::collect::reovim_tag_in_file(&mut s, filename);
                 if s.stop {

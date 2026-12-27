@@ -49,9 +49,11 @@ pub struct TagFiles {
     help_index: usize,
 }
 
-impl TagFiles {
+impl Iterator for TagFiles {
+    type Item = CString;
+
     /// The name of the next tags file.
-    pub fn next(&mut self) -> Option<CString> {
+    fn next(&mut self) -> Option<CString> {
         let started = self.parts.is_some();
         let parts = self.parts.get_or_insert_with(|| {
             let local = curbuf_live().map_or(&b""[..], |b| b.read_cstr_bytes(buf::TAGS));
@@ -101,7 +103,9 @@ impl TagFiles {
             self.walking = self.search.is_some();
         }
     }
+}
 
+impl TagFiles {
     /// The next tags file of the help: those of the runtime path, then the one of 'helpfile'.
     fn next_help(&mut self) -> Option<CString> {
         let count = super::retired::tag_fnames_len();
