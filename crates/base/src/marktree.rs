@@ -632,8 +632,10 @@ pub fn invalid_key() -> Key {
         decor: InlineDecoration::Highlight(decor::InlineHighlight::NONE),
     }
 }
+/// What a mark is found by. As in nvim this has the lower 31 bits of the id: two ids that differ only in
+/// the highest bit name the same mark.
 pub fn lookup_id(namespace: u32, id: u32, end: bool) -> u64 {
-    u64::from(namespace) << 33 | u64::from(id) << 1 | u64::from(end)
+    u64::from(namespace) << 33 | u64::from(id << 1) | u64::from(end)
 }
 pub fn lookup_key(key: &Key) -> u64 {
     lookup_id(key.namespace, key.id, key.flags & END != 0)

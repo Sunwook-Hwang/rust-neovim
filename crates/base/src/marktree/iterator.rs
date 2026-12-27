@@ -10,8 +10,9 @@ pub(crate) fn find_key_index_by_id(keys: &[Key], id: u64) -> Option<usize> {
 /// Whether a key is the one named `id`: by its number first, which few keys share.
 #[inline]
 fn names(id: u64) -> impl Fn(&Key) -> bool {
-    let (namespace, number, end) = ((id >> 33) as u32, (id >> 1) as u32, id & 1 != 0);
-    move |key| key.id == number && key.namespace == namespace && (key.flags & END != 0) == end
+    // The highest bit of a number is not part of `id`, see `lookup_id`.
+    let (namespace, number, end) = ((id >> 33) as u32, id as u32 & !1, id & 1 != 0);
+    move |key| key.id << 1 == number && key.namespace == namespace && (key.flags & END != 0) == end
 }
 
 /// Constructs the search key used by `marktree_itr_get_ext`.
