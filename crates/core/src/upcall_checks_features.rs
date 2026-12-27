@@ -50,7 +50,10 @@ check_upcall_feat!(reovim_upcall_feat_tag_set_tagstack, (*mut c_void, *const c_v
 check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 
 // --- F2: quickfix ---
-check_upcall_feat!(reovim_upcall_feat_qf_current_entry, (*mut c_void) -> i32);
+check_upcall_feat!(
+    reovim_upcall_feat_qf_current_entry,
+    (reovim_state::typed_refs::LiveWindow<'_>) -> i32
+);
 check_upcall_feat!(reovim_upcall_feat_qf_set_ref_in_quickfix, (i32) -> bool);
 check_upcall_feat!(reovim_upcall_feat_qf_init, () -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_resize_stack, (i32));

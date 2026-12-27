@@ -62,7 +62,6 @@ check_upcall_l6s!(reovim_upcall_l6s_skip_showmode, () -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_showmode, () -> i32);
 check_upcall_l6s!(reovim_upcall_l6s_unshowmode, (bool));
 check_upcall_l6s!(reovim_upcall_l6s_clearmode, ());
-check_upcall_l6s!(reovim_upcall_l6s_screen_window_highlight, (*mut c_void, i32) -> i32);
 check_upcall_l6s!(reovim_upcall_l6s_screen_message_highlight, () -> i32);
 check_upcall_l6s!(
     reovim_upcall_l6s_win_scroll_lines,

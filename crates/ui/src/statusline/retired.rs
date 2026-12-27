@@ -197,14 +197,7 @@ pub(super) const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
 /// `HL_ATTR(group)`
 pub(crate) fn reovim_status_global_attribute(group: i32) -> i32 {
-    // SAFETY: `hl_attr_active` is initialized with `HLF_COUNT` slots and `group` is a valid HLF index.
-    unsafe {
-        *(*globals_retired::hl_attr_active
-            .get()
-            .cast_const()
-            .cast::<*const i32>())
-        .offset(group as isize)
-    }
+    reovim_base::group_attributes::active().get(group)
 }
 /// `ui_call_tabline_update((Tabpage)tab, tabs, (Buffer)buffer, buffers);`
 pub(super) fn reovim_status_tabline_event(
@@ -234,24 +227,7 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
   unsafe{$body}
  }
 }}
-entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp));
 entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf));
-entry!("stl_connected",stl_connected,(wp:*mut c_void)->bool,super::reovim_stl_connected(wp));
-entry!("win_redr_winbar",win_redr_winbar,(wp:*mut c_void),super::reovim_win_redr_winbar(wp));
-entry!(
-    "redraw_ruler",
-    redraw_ruler,
-    (),
-    super::reovim_redraw_ruler()
-);
-entry!("fillchar_status",fillchar_status,(group:*mut i32,wp:*mut c_void)->u32,super::reovim_fillchar_status(group,wp));
-entry!("redraw_custom_statusline",redraw_custom_statusline,(wp:*mut c_void),super::reovim_redraw_custom_statusline(wp));
-entry!(
-    "draw_tabline",
-    draw_tabline,
-    (),
-    super::reovim_draw_tabline()
-);
 entry!("build_statuscol_str",build_statuscol_str,(wp:*mut c_void,lnum:i32,relnum:i32,buf:*mut u8,stcp:*mut StatusColumn)->i32,
     super::reovim_build_statuscol_str(wp,lnum,relnum,buf,stcp));
 // `int build_stl_str_hl(win_T *wp, char *out, size_t outlen, char *fmt, OptIndex opt_idx,

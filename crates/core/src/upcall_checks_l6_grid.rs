@@ -79,10 +79,19 @@ check_upcall_l6g!(reovim_upcall_l6g_ui_comp_layers_adjust, (usize, bool));
 check_upcall_l6g!(reovim_upcall_l6g_ui_comp_get_grid_at_coord, rust (i32, i32) -> G<'static>);
 check_upcall_l6g!(reovim_upcall_l6g_ui_comp_mouse_focus, rust (i32, i32) -> Option<G<'static>>);
 check_upcall_l6g!(reovim_upcall_l6g_stl_string_width, (*const u8) -> i32);
-check_upcall_l6g!(reovim_upcall_l6g_stl_connected, (V) -> bool);
-check_upcall_l6g!(reovim_upcall_l6g_stl_fillchar_status, (*mut i32, V) -> u32);
-check_upcall_l6g!(reovim_upcall_l6g_stl_win_redr_status, (V));
-check_upcall_l6g!(reovim_upcall_l6g_stl_draw_tabline, ());
+check_upcall_l6g!(
+    reovim_upcall_l6g_stl_connected,
+    rust(LiveWindow<'_>) -> bool
+);
+check_upcall_l6g!(
+    reovim_upcall_l6g_stl_fillchar_status,
+    rust(&mut i32, LiveWindow<'_>) -> u32
+);
+check_upcall_l6g!(
+    reovim_upcall_l6g_stl_win_redr_status,
+    rust(LiveWindow<'_>) -> ()
+);
+check_upcall_l6g!(reovim_upcall_l6g_stl_draw_tabline, rust() -> ());
 check_upcall_l6g!(reovim_upcall_l6g_stl_get_trans_bufname, (V));
 check_upcall_l6g!(reovim_upcall_l6g_stl_global_attribute, (i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_stl_build_stl_str_hl, (V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32);

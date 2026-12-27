@@ -201,7 +201,11 @@ syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax
 syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::reovim_syn_get_stack_item(a0));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::reovim_syn_get_sub_char());
-syn_upcall!(reovim_upcall_l6u_syn_present, (w: *mut c_void) -> bool, crate::syntax::entry_syntax_present(w));
+/// Whether text of `window` can have syntax items.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_present(window: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
+    crate::syntax::syntax_present(window)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_syn_get_syntax_name(
     xp: &reovim_base::expand::Expand,

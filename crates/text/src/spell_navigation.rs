@@ -123,7 +123,7 @@ pub(crate) fn move_to(
     let moved = unsafe {
         let mut found_len = 0;
         let mut attr = HLF_COUNT;
-        let has_syntax = syntax_present(w.as_ptr());
+        let has_syntax = syntax_present(w);
         let mut data_buf: Vec<u8> = Vec::new();
         let mut skip = 0;
         let mut capcol: i32 = -1;

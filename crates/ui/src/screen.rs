@@ -100,10 +100,8 @@ fn try_enter_recursive_update() -> Option<ScreenFlagGuard> {
         }
     })
 }
-fn fold_info_direct(win: reovim_state::typed_refs::WindowRef, line: i32) -> FoldInfo {
-    // SAFETY: `win` is a live `win_T` on the main editor thread.
-    let info = unsafe { crate::fold::reovim_fold_info(win.as_ptr(), line) };
-    info.into()
+fn fold_info_direct(win: LiveWindow<'_>, line: i32) -> FoldInfo {
+    crate::fold::reovim_fold_info(win, line).into()
 }
 /// `offsetof(win_T, w_nrwidth_line_count)`
 pub(crate) const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
@@ -149,19 +147,15 @@ fn must_redraw(kind: i32) {
         );
     }
 }
-/// # Safety
-/// Window is live or null only while exiting; host points to native editor state.
-pub unsafe extern "C" fn reovim_redraw_later(window: *mut c_void, kind: i32) {
-    // SAFETY: Caller supplies a live `win_T` pointer or null while exiting.
-    let mut live = unsafe { LiveWindowMut::from_raw(window) };
-    schedule(live.as_mut(), kind);
+/// Redraws `window` later; without one only what is redrawn at the end is noted.
+pub fn reovim_redraw_later(window: *mut c_void, kind: i32) {
+    schedule(LiveWindowMut::find(window).as_mut(), kind);
 }
 pub(crate) fn redraw_live_later(win: &mut LiveWindowMut<'_>, kind: i32) {
     schedule(Some(win), kind);
 }
 pub(crate) fn redraw_later(win: LiveWindow<'_>, kind: i32) {
-    // SAFETY: `win` is live, and no other reference to it is used while the redraw is noted.
-    schedule(Some(&mut unsafe { win.raw().as_live_mut() }), kind);
+    schedule(Some(&mut win.to_mut()), kind);
 }
 pub fn reovim_set_must_redraw(kind: i32) {
     must_redraw(kind);
@@ -212,9 +206,9 @@ fn schedule_range_live(w: &mut LiveWindowMut<'_>, start: i32, end: i32) {
     }
 }
 fn schedule_range(window: WindowRef, start: i32, end: i32) {
-    // SAFETY: `window` is a live `win_T` on the main editor thread.
-    let mut w = unsafe { window.as_live_mut() };
-    schedule_range_live(&mut w, start, end);
+    if let Some(mut w) = window.live_mut() {
+        schedule_range_live(&mut w, start, end);
+    }
 }
 /// Schedules a range redraw `[start, end]` on `window`.
 pub fn reovim_redraw_win_range_later(window: WindowRef, start: i32, end: i32) {
@@ -315,24 +309,17 @@ pub fn reovim_status_redraw_buf(buffer: BufferRef) {
 pub fn reovim_redraw_statuslines() {
     for w in host::windows_live_iter() {
         if w.read(win::REDR_STATUS) {
-            let win_ptr = w.as_ptr();
-            // SAFETY: `win_ptr` is a live `win_T` and statusline/highlight hosts are initialized.
-            unsafe {
-                crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
-                crate::statusline::reovim_win_redr_winbar(win_ptr);
-                crate::statusline::reovim_win_redr_status(win_ptr);
-            }
+            crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(Some(w));
+            crate::statusline::reovim_win_redr_winbar(w);
+            crate::statusline::reovim_win_redr_status(w);
         }
     }
-    // SAFETY: Highlight, tabline, and title hosts are live on the main editor thread.
-    unsafe {
-        crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut());
-        if reovim_base::editor_globals::redraw_tabline() {
-            crate::statusline::reovim_draw_tabline();
-        }
-        if reovim_base::editor_globals::need_maketitle() != 0 {
-            crate::value::window::reovim_maketitle();
-        }
+    crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(None);
+    if reovim_base::editor_globals::redraw_tabline() {
+        crate::statusline::reovim_draw_tabline();
+    }
+    if reovim_base::editor_globals::need_maketitle() != 0 {
+        crate::value::window::reovim_maketitle();
     }
 }
 /// Marks the status lines along the bottom edge of the layout tree under `frame` for redraw.
@@ -424,12 +411,11 @@ pub(crate) fn win_cursorline_standout(live_win: LiveWindow<'_>) -> bool {
     )
 }
 fn win_update_cursorline_live(live_win: &mut LiveWindowMut<'_>, info: &mut FoldInfo) {
-    let win_ref = live_win.as_ref().raw();
     let standout = win_cursorline_standout(live_win.as_ref());
     let cursor_line = live_win.read(win::CURSOR).line;
     live_win.write(win::CURSORLINE_ROW, if standout { cursor_line } else { 0 });
     if live_win.read(win::CURSORLINE) != 0 {
-        *info = fold_info_direct(win_ref, cursor_line);
+        *info = fold_info_direct(live_win.as_ref(), cursor_line);
         if info.level != 0 && info.lines > 0 {
             live_win.write(win::CURSORLINE_ROW, info.line);
         }
@@ -437,9 +423,9 @@ fn win_update_cursorline_live(live_win: &mut LiveWindowMut<'_>, info: &mut FoldI
 }
 /// Updates the cursorline row and fold info for `window`.
 pub fn reovim_win_update_cursorline(win_ref: WindowRef, info: &mut FoldInfo) {
-    // SAFETY: `win_ref` is a live `WindowRef` on the main editor thread.
-    let mut live_win = unsafe { win_ref.as_live_mut() };
-    win_update_cursorline_live(&mut live_win, info);
+    if let Some(mut live_win) = win_ref.live_mut() {
+        win_update_cursorline_live(&mut live_win, info);
+    }
 }
 /// Checks and schedules cursor-line conceal updates in the current window.
 pub fn reovim_conceal_check_cursor_line() {
@@ -509,8 +495,7 @@ fn number_width_live(live_win: &mut LiveWindowMut<'_>) -> i32 {
 
 /// Computes the number-column width for `window`.
 pub(crate) fn number_width(window: LiveWindow<'_>) -> i32 {
-    // SAFETY: `window` is live, and only the cached width in it is written.
-    number_width_live(&mut unsafe { window.raw().as_live_mut() })
+    number_width_live(&mut window.to_mut())
 }
 
 fn trim_trailing_zero_sign_width(mut maximum: i32, counts: &[i32; 9]) -> i32 {
@@ -566,16 +551,14 @@ pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
     live_win.read(win::SIGN_WIDTH) != old || rebuild
 }
 /// Computes the fold-column width for `window` given extra column width `col`.
-pub fn reovim_compute_foldcolumn(window: WindowRef, col: i32) -> i32 {
-    let is_cur = is_current_win(window);
+pub fn reovim_compute_foldcolumn(live_win: LiveWindow<'_>, col: i32) -> i32 {
+    let is_cur = is_current_win(live_win.raw());
     let min_width = host::min_width_val();
     let min = if is_cur && min_width == 0 {
         1
     } else {
         min_width as i32
     };
-    // SAFETY: `window` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { window.as_live() };
     let fold = crate::value::window::win_fdccol_count(Some(live_win));
     fold.min(live_win.view_width() - (col + min))
 }
@@ -836,12 +819,10 @@ fn corner_connector(win: LiveWindow<'_>, corner: i32) -> u32 {
     win.read(win::FILL_CHAR_STATE).characters[SEP_FILLCHAR_INDICES[index]]
 }
 fn window_highlight(win: LiveWindow<'_>, hl: i32) -> i32 {
-    // SAFETY: `win` is a live `win_T` and highlight globals are initialized on the main editor thread.
-    unsafe { retired::reovim_screen_window_highlight(win.as_ptr(), hl) }
+    win.group_attribute(hl)
 }
 fn window_bg_attr(win: LiveWindow<'_>) -> i32 {
-    // SAFETY: `win` is a live `win_T` and highlight globals are initialized on the main editor thread.
-    unsafe { crate::highlight::core::abi::reovim_hlcore_win_bg_attr(win.as_ptr()) }
+    crate::highlight::core::abi::reovim_hlcore_win_bg_attr(win)
 }
 pub(crate) fn start_window_grid_line(win: LiveWindow<'_>, row: i32) {
     crate::grid::controller::grid_line_start(win.read(win::GRIDVIEW), row);
@@ -933,7 +914,7 @@ pub(crate) fn win_scroll_lines(w: LiveWindow<'_>, row: i32, count: i32) {
         crate::grid::controller::grid_ins_lines(grid, row, count, end, col, width);
     }
 }
-fn win_draw_end_live(
+pub(crate) fn win_draw_end_live(
     w: LiveWindow<'_>,
     cell: u32,
     margin: bool,
@@ -943,7 +924,7 @@ fn win_draw_end_live(
 ) {
     debug_assert!((0..HIGHLIGHT_COUNT).contains(&highlight));
     let width = w.view_width();
-    let fold = reovim_compute_foldcolumn(w.raw(), 0);
+    let fold = reovim_compute_foldcolumn(w, 0);
     let signs = w.read(win::SIGN_WIDTH);
     let rtl = w.read(win::RIGHTLEFT) != 0;
     let has_num = w.read(win::NUMBER) != 0 || w.read(win::RELATIVENUMBER) != 0;
@@ -989,9 +970,7 @@ fn win_draw_end_live(
         crate::grid::controller::grid_line_flush();
     }
 }
-/// # Safety
-/// `win` must point to a live `win_T` on the main editor thread.
-pub unsafe fn reovim_win_draw_end(
+pub fn reovim_win_draw_end(
     win: *mut c_void,
     cell: u32,
     margin: bool,
@@ -999,8 +978,7 @@ pub unsafe fn reovim_win_draw_end(
     end: i32,
     highlight: i32,
 ) {
-    // SAFETY: Caller supplies a live `win_T` pointer.
-    if let Some(w) = unsafe { LiveWindow::from_raw(win) } {
+    if let Some(w) = LiveWindow::find(win) {
         win_draw_end_live(w, cell, margin, start, end, highlight);
     }
 }
@@ -1087,7 +1065,7 @@ fn compute_rtl_cursor_col(view_width: i32, wcol: i32, char_width: i32) -> i32 {
     view_width - wcol - char_width
 }
 
-fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
+pub(crate) fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
     if !(force || reovim_redrawing()) {
         return;
     }
@@ -1118,11 +1096,8 @@ fn setcursor_mayforce_live(w: LiveWindow<'_>, force: bool) {
         crate::ui::reovim_ui_grid_cursor_goto(grid.handle.get(), row, col);
     }
 }
-/// # Safety
-/// `win` must point to a live `win_T` on the main editor thread.
-pub unsafe fn reovim_setcursor_mayforce(win: *mut c_void, force: bool) {
-    // SAFETY: Caller supplies a live `win_T` pointer.
-    if let Some(w) = unsafe { LiveWindow::from_raw(win) } {
+pub fn reovim_setcursor_mayforce(win: *mut c_void, force: bool) {
+    if let Some(w) = LiveWindow::find(win) {
         setcursor_mayforce_live(w, force);
     }
 }
@@ -1470,7 +1445,7 @@ pub fn reovim_update_screen() -> i32 {
         }
         crate::compositor::reovim_ui_comp_set_screen_valid(true);
         crate::decoration::providers_start();
-        if crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut()) {
+        if crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(None) {
             reovim_base::editor_globals::set_redraw_cmdline(true);
             reovim_base::editor_globals::set_redraw_tabline(true);
         }
@@ -1496,17 +1471,16 @@ pub fn reovim_update_screen() -> i32 {
             }
         }
         if reovim_base::editor_globals::redraw_tabline() || kind >= 40 {
-            crate::highlight::core::abi::reovim_hlcore_update_window_hl(
-                host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-                kind >= 40,
-            );
+            if let Some(curwin) = host::curwin_live_mut() {
+                crate::highlight::core::abi::reovim_hlcore_update_window_hl(curwin, kind >= 40);
+            }
             let cur_tab = reovim_base::live_state::current_tab();
             for t in TabpageId::all() {
                 if Some(t) != cur_tab
                     && let Some(tw) = t.current_win()
                 {
                     crate::highlight::core::abi::reovim_hlcore_update_window_hl(
-                        tw.as_ptr(),
+                        tw.to_mut(),
                         kind >= 40,
                     );
                 }
@@ -1514,20 +1488,19 @@ pub fn reovim_update_screen() -> i32 {
             crate::statusline::reovim_draw_tabline();
         }
         let mut win_cur = host::firstwin_live_mut();
-        while let Some(mut w) = win_cur {
+        while let Some(w) = win_cur {
             crate::highlight::core::abi::reovim_hlcore_update_window_hl(
-                w.as_ptr(),
+                w.as_ref().to_mut(),
                 kind >= 40 || highlights_changed,
             );
-            let win_ptr = w.as_ptr();
-            if let Some(mut live_buf) = w.linked_mut::<BufferTag>(win::BUFFER)
+            let window = w.as_ref();
+            if let Some(mut live_buf) = window.buffer().map(LiveBuffer::to_mut)
                 && live_buf.read(buf::MOD_SET)
             {
-                let buf_ptr = live_buf.as_ptr();
                 if live_buf.read(buf::MOD_TICK_SYN) < reovim_base::live_state::display_tick()
-                    && crate::syntax::reovim_syntax_present(win_ptr)
+                    && crate::syntax::reovim_syntax_present(window)
                 {
-                    crate::syntax::reovim_syn_stack_apply_changes(buf_ptr);
+                    crate::syntax::reovim_syn_stack_apply_changes(live_buf.as_ref());
                     live_buf.write(buf::MOD_TICK_SYN, reovim_base::live_state::display_tick());
                 }
                 if live_buf.read(buf::MOD_TICK_DECOR) < reovim_base::live_state::display_tick() {
@@ -1541,13 +1514,12 @@ pub fn reovim_update_screen() -> i32 {
         (*SEARCH_HIGHLIGHT).regexp.prog = None;
         win_cur = host::firstwin_live_mut();
         while let Some(mut w) = win_cur {
-            let win_ptr = w.as_ptr();
             let grid = w.as_ref().grid();
             if w.read(win::REDRAW_TYPE) == 50 && w.read(win::FLOATING) && grid.has_cells() {
                 crate::grid::controller::grid_invalidate(grid);
                 w.write(win::REDRAW_TYPE, 40);
             }
-            crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
+            crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(Some(w.as_ref()));
             crate::grid::controller::win_grid_alloc(&mut w);
             if w.as_ref().float_facts().bordered
                 && (w.read(win::BORDER_REDRAW) || w.read(win::REDRAW_TYPE) >= 40)
@@ -1558,7 +1530,8 @@ pub fn reovim_update_screen() -> i32 {
                     &w.read(win::BORDER_LOOK).attrs,
                     w.read(win::BORDER_ADJ),
                     w.read(win::BLEND) as i32,
-                    w.read(win::NS_HL_ATTR),
+                    w.read(win::NS_HL_ATTR)
+                        .unwrap_or_else(reovim_base::group_attributes::active),
                 );
             }
             if w.read(win::REDRAW_TYPE) != 0 {
@@ -1569,8 +1542,8 @@ pub fn reovim_update_screen() -> i32 {
                 reovim_win_update(w.raw());
             }
             if w.read(win::REDR_STATUS) {
-                crate::statusline::reovim_win_redr_winbar(win_ptr);
-                crate::statusline::reovim_win_redr_status(win_ptr);
+                crate::statusline::reovim_win_redr_winbar(w.as_ref());
+                crate::statusline::reovim_win_redr_status(w.as_ref());
             }
             win_cur = w.into_next();
         }
@@ -1581,14 +1554,12 @@ pub fn reovim_update_screen() -> i32 {
         }
         reovim_end_search_hl();
         if crate::popupmenu::reovim_pum_drawn() && reovim_base::editor_globals::must_redraw_pum() {
-            crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(
-                host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-            );
+            crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(host::curwin_live());
             crate::popupmenu::reovim_pum_redraw();
         } else if (reovim_base::live_state::mode_state() & 8) != 0 {
             crate::popupmenu::reovim_pum_check_clear();
         }
-        crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut());
+        crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(None);
         win_cur = host::firstwin_live_mut();
         while let Some(mut w) = win_cur {
             if let Some(mut live_buf) = w.linked_mut::<BufferTag>(win::BUFFER) {
@@ -1901,11 +1872,11 @@ pub fn reovim_showmode() -> i32 {
                     };
                     let width = |text: &Option<std::ffi::CString>| {
                         text.as_deref()
-                            .map_or(0, |t| crate::statusline::string_width(t.as_ptr().cast()))
+                            .map_or(0, |t| crate::statusline::string_width(t.to_bytes()))
                     };
                     let extra_width = width(&extra);
                     let pre_width = width(&pre);
-                    let sub_width = crate::statusline::string_width(sub.as_ptr().cast());
+                    let sub_width = crate::statusline::string_width(sub.to_bytes());
                     let (remaining, fits_main) =
                         submode_fits(available, sub_width, pre_width, extra_width);
                     if remaining > 0 {
@@ -2024,7 +1995,6 @@ pub(crate) fn reovim_win_update_modified_range(
     redraw_type: &mut i32,
     rows: &mut UpdateRows,
 ) {
-    let win_ptr = win.as_ptr();
     let top_end = &mut rows.top_end;
     let modified_top = &mut rows.modified_top;
     let modified_bottom = &mut rows.modified_bottom;
@@ -2052,7 +2022,7 @@ pub(crate) fn reovim_win_update_modified_range(
             let top = buffer.read(buf::MOD_TOP);
             if *modified_top == 0 || *modified_top > top {
                 *modified_top = top;
-                if crate::syntax::reovim_syntax_present(win_ptr) {
+                if crate::syntax::reovim_syntax_present(win.as_ref()) {
                     *modified_top = (*modified_top - buffer.read(buf::SYN_SYNC_LINEBREAKS)).max(1);
                 }
             }
@@ -2075,22 +2045,17 @@ pub(crate) fn reovim_win_update_modified_range(
         }
         if *modified_top != 0 && crate::decoration_lifecycle::lines_concealed(win.as_ref()) {
             let init_top = win.read(win::TOPLINE);
-            let has_foldcolumn = reovim_compute_foldcolumn(win.raw(), 0) > 0;
+            let has_foldcolumn = reovim_compute_foldcolumn(win.as_ref(), 0) > 0;
             let (top, bottom) = rows.lines.known(win.read(win::LINES_VALID)).around(
                 init_top,
                 *modified_top,
                 *modified_bottom,
                 has_foldcolumn,
             );
-            crate::fold::reovim_fold_has(win_ptr, *modified_top, modified_top, ptr::null_mut());
+            crate::fold::has_folding(win.as_ref(), *modified_top, Some(modified_top), None);
             *modified_top = (*modified_top).min(top);
             *modified_bottom -= 1;
-            crate::fold::reovim_fold_has(
-                win_ptr,
-                *modified_bottom,
-                ptr::null_mut(),
-                modified_bottom,
-            );
+            crate::fold::has_folding(win.as_ref(), *modified_bottom, None, Some(modified_bottom));
             *modified_bottom += 1;
             *modified_bottom = (*modified_bottom).max(bottom);
         }
@@ -2098,7 +2063,7 @@ pub(crate) fn reovim_win_update_modified_range(
         if *modified_top != 0 && *modified_top < top {
             if *modified_bottom > top {
                 *modified_top = top;
-            } else if crate::syntax::reovim_syntax_present(win_ptr) {
+            } else if crate::syntax::reovim_syntax_present(win.as_ref()) {
                 *top_end = 1;
             }
         }
@@ -2112,7 +2077,6 @@ pub(crate) fn reovim_win_update_top_rows(
     redraw_type: &mut i32,
     rows: &mut UpdateRows,
 ) -> i32 {
-    let win_ptr = win.as_ptr();
     win.write(win::REDRAW_TOP, 0);
     win.write(win::REDRAW_BOT, 0);
     reovim_base::editor_globals::set_search_hl_has_cursor_lnum(0);
@@ -2128,14 +2092,11 @@ pub(crate) fn reovim_win_update_top_rows(
     }
     let mut top = win.read(win::TOPLINE);
     let line_count = buffer.line_count();
-    // SAFETY: `win_ptr` is a live `win_T` and decoration/fold queries run on the main thread.
-    unsafe {
-        while top < line_count
-            && crate::decoration::reovim_decor_conceal_line(win.as_ref(), top - 1, false)
-        {
-            top += 1;
-            crate::fold::reovim_fold_has(win_ptr, top, ptr::null_mut(), &mut top);
-        }
+    while top < line_count
+        && crate::decoration::reovim_decor_conceal_line(win.as_ref(), top - 1, false)
+    {
+        top += 1;
+        crate::fold::has_folding(win.as_ref(), top, None, Some(&mut top));
     }
     top
 }
@@ -2147,7 +2108,6 @@ pub(crate) fn reovim_win_update_scroll_cache(
     concealed_top: i32,
     rows: &mut UpdateRows,
 ) {
-    let win_ptr = win.as_ptr();
     let modified_top = rows.modified_top;
     let top_end = &mut rows.top_end;
     let middle_start = &mut rows.middle_start;
@@ -2155,126 +2115,122 @@ pub(crate) fn reovim_win_update_scroll_cache(
     let bottom_start = &mut rows.bottom_start;
     let bottom_scroll_start = &mut rows.bottom_scroll_start;
     let scrolled_down = &mut rows.scrolled_down;
-    // SAFETY: `win` is live and its buffer belongs to it on the main editor thread.
-    unsafe {
-        if matches!(*redraw_type, 10 | 35 | 20 | 25)
-            && !win.read(win::BOTFILL)
-            && !win.read(win::OLD_BOTFILL)
+    if matches!(*redraw_type, 10 | 35 | 20 | 25)
+        && !win.read(win::BOTFILL)
+        && !win.read(win::OLD_BOTFILL)
+    {
+        let first_line = rows.lines.get(0);
+        if modified_top != 0
+            && win.read(win::TOPLINE) == modified_top
+            && (!first_line.valid || concealed_top == first_line.line)
         {
-            let first_line = rows.lines.get(0);
-            if modified_top != 0
-                && win.read(win::TOPLINE) == modified_top
-                && (!first_line.valid || concealed_top == first_line.line)
-            {
-                // The unchanged topline begins a modification; later changed-line scrolling handles it.
-            } else if first_line.valid
-                && (concealed_top < first_line.line
-                    || (concealed_top == first_line.line
-                        && win.read(win::TOPFILL) > win.read(win::OLD_TOPFILL)))
-            {
-                let distance = if crate::decoration_lifecycle::lines_concealed(win.as_ref()) {
-                    let mut count = 0;
-                    let mut line = win.read(win::TOPLINE);
-                    while line < first_line.line {
-                        count += i32::from(!crate::decoration::reovim_decor_conceal_line(
-                            win.as_ref(),
-                            line - 1,
-                            false,
-                        ));
-                        if count >= win.as_ref().view_height() - 2 {
-                            break;
-                        }
-                        crate::fold::reovim_fold_has(win_ptr, line, ptr::null_mut(), &mut line);
-                        line += 1;
-                    }
-                    count
-                } else {
-                    first_line.line - win.read(win::TOPLINE)
-                };
-                if distance < win.as_ref().view_height() - 2 {
-                    let mut scrolled = crate::cursor::plines::plines_range(
+            // The unchanged topline begins a modification; later changed-line scrolling handles it.
+        } else if first_line.valid
+            && (concealed_top < first_line.line
+                || (concealed_top == first_line.line
+                    && win.read(win::TOPFILL) > win.read(win::OLD_TOPFILL)))
+        {
+            let distance = if crate::decoration_lifecycle::lines_concealed(win.as_ref()) {
+                let mut count = 0;
+                let mut line = win.read(win::TOPLINE);
+                while line < first_line.line {
+                    count += i32::from(!crate::decoration::reovim_decor_conceal_line(
                         win.as_ref(),
-                        win.read(win::TOPLINE),
-                        first_line.line - 1,
-                        win.as_ref().view_height(),
-                    );
-                    if first_line.line != win.read(win::TOPLINE) {
-                        scrolled += crate::value::window::host::get_window_fill(
-                            win.as_ref(),
-                            first_line.line,
-                        ) - win.read(win::OLD_TOPFILL);
+                        line - 1,
+                        false,
+                    ));
+                    if count >= win.as_ref().view_height() - 2 {
+                        break;
                     }
-                    if scrolled != 0 && scrolled < win.as_ref().view_height() - 2 {
-                        win_scroll_lines(win.as_ref(), 0, scrolled);
-                        *bottom_scroll_start = 0;
-                        let known = win.read(win::LINES_VALID);
-                        if known > 0 {
-                            *top_end = scrolled;
-                            *scrolled_down = true;
-                            let height = win.as_ref().view_height();
-                            let known = rows.lines.known(known);
-                            win.write(
-                                win::LINES_VALID,
-                                known.open(0, distance as usize, height, false),
-                            );
-                        }
-                    } else {
-                        *middle_start = 0;
+                    crate::fold::has_folding(win.as_ref(), line, None, Some(&mut line));
+                    line += 1;
+                }
+                count
+            } else {
+                first_line.line - win.read(win::TOPLINE)
+            };
+            if distance < win.as_ref().view_height() - 2 {
+                let mut scrolled = crate::cursor::plines::plines_range(
+                    win.as_ref(),
+                    win.read(win::TOPLINE),
+                    first_line.line - 1,
+                    win.as_ref().view_height(),
+                );
+                if first_line.line != win.read(win::TOPLINE) {
+                    scrolled +=
+                        crate::value::window::host::get_window_fill(win.as_ref(), first_line.line)
+                            - win.read(win::OLD_TOPFILL);
+                }
+                if scrolled != 0 && scrolled < win.as_ref().view_height() - 2 {
+                    win_scroll_lines(win.as_ref(), 0, scrolled);
+                    *bottom_scroll_start = 0;
+                    let known = win.read(win::LINES_VALID);
+                    if known > 0 {
+                        *top_end = scrolled;
+                        *scrolled_down = true;
+                        let height = win.as_ref().view_height();
+                        let known = rows.lines.known(known);
+                        win.write(
+                            win::LINES_VALID,
+                            known.open(0, distance as usize, height, false),
+                        );
                     }
                 } else {
                     *middle_start = 0;
                 }
             } else {
-                let topline = win.read(win::TOPLINE);
-                let known = rows.lines.known(win.read(win::LINES_VALID));
-                if let Some((found, mut row)) = known.place_of(topline) {
-                    if first_line.line == topline {
-                        row += win.read(win::OLD_TOPFILL);
-                    } else {
-                        row += crate::value::window::host::get_window_fill(win.as_ref(), topline);
-                    }
-                    row -= win.read(win::TOPFILL);
-                    if row > 0 {
-                        win_scroll_lines(win.as_ref(), 0, -row);
-                        *bottom_start = win.as_ref().view_height() - row;
-                        *bottom_scroll_start = *bottom_start;
-                    }
-                    if row == 0 || *bottom_start < 999 {
-                        let limit = if row > 0 {
-                            win.as_ref().view_height() - row
-                        } else {
-                            i32::MAX
-                        };
-                        let (end_row, count) = known.close(found, 0, 0, limit);
-                        *bottom_start = end_row;
-                        win.write(win::LINES_VALID, count);
-                        if crate::cursor::plines::may_fill(win.as_ref()) && *bottom_start > 0 {
-                            let first = crate::cursor::viewport::correct_topline(
-                                win.as_ref(),
-                                topline,
-                                None,
-                                true,
-                                None,
-                            ) as u16;
-                            rows.lines.change(0, |entry| entry.rows = first);
-                        }
-                    }
-                } else {
-                    *middle_start = 0;
-                }
-            }
-            if *middle_start == 0 {
-                *middle_end = win.as_ref().view_height();
+                *middle_start = 0;
             }
         } else {
-            *middle_start = 0;
+            let topline = win.read(win::TOPLINE);
+            let known = rows.lines.known(win.read(win::LINES_VALID));
+            if let Some((found, mut row)) = known.place_of(topline) {
+                if first_line.line == topline {
+                    row += win.read(win::OLD_TOPFILL);
+                } else {
+                    row += crate::value::window::host::get_window_fill(win.as_ref(), topline);
+                }
+                row -= win.read(win::TOPFILL);
+                if row > 0 {
+                    win_scroll_lines(win.as_ref(), 0, -row);
+                    *bottom_start = win.as_ref().view_height() - row;
+                    *bottom_scroll_start = *bottom_start;
+                }
+                if row == 0 || *bottom_start < 999 {
+                    let limit = if row > 0 {
+                        win.as_ref().view_height() - row
+                    } else {
+                        i32::MAX
+                    };
+                    let (end_row, count) = known.close(found, 0, 0, limit);
+                    *bottom_start = end_row;
+                    win.write(win::LINES_VALID, count);
+                    if crate::cursor::plines::may_fill(win.as_ref()) && *bottom_start > 0 {
+                        let first = crate::cursor::viewport::correct_topline(
+                            win.as_ref(),
+                            topline,
+                            None,
+                            true,
+                            None,
+                        ) as u16;
+                        rows.lines.change(0, |entry| entry.rows = first);
+                    }
+                }
+            } else {
+                *middle_start = 0;
+            }
+        }
+        if *middle_start == 0 {
             *middle_end = win.as_ref().view_height();
         }
-        if *redraw_type == 35 {
-            *middle_start = 0;
-            *middle_end = win.as_ref().view_height();
-            *redraw_type = 40;
-        }
+    } else {
+        *middle_start = 0;
+        *middle_end = win.as_ref().view_height();
+    }
+    if *redraw_type == 35 {
+        *middle_start = 0;
+        *middle_end = win.as_ref().view_height();
+        *redraw_type = 40;
     }
 }
 
@@ -2839,7 +2795,7 @@ fn win_update_rows(
                         && (state.line < state.modified_bottom
                             || state.did_update == 3
                             || (state.did_update == 2
-                                && crate::syntax::reovim_syntax_present(win_ptr)
+                                && crate::syntax::reovim_syntax_present(win.as_ref())
                                 && ((crate::fold::reovim_fold_method_syntax(win_ptr)
                                     && crate::fold::any_folding(win.as_ref()))
                                     || crate::syntax::reovim_syntax_check_changed(state.line)))
@@ -2854,7 +2810,7 @@ fn win_update_rows(
                 let fold = if win.read(win::CURSORLINE) != 0 && state.line == cursor_lnum {
                     cursor_fold
                 } else {
-                    fold_info_direct(win.raw(), state.line)
+                    fold_info_direct(win.as_ref(), state.line)
                 };
                 if fold.lines > 0 {
                     // 'foldtext' runs code that may add marks.
@@ -2910,15 +2866,18 @@ fn win_update_rows(
                     );
                     if state.syntax_last != 0
                         && state.syntax_last + 1 < state.line
-                        && crate::syntax::reovim_syntax_present(win_ptr)
+                        && crate::syntax::reovim_syntax_present(win.as_ref())
                     {
-                        crate::syntax::reovim_syntax_end_parsing(win_ptr, state.syntax_last + 1);
+                        crate::syntax::reovim_syntax_end_parsing(
+                            win.as_ref(),
+                            state.syntax_last + 1,
+                        );
                     }
                     let display_buffer_line = !concealed
                         && (fold.lines == 0
                             || win.as_ref().read_cstr_bytes(win::FOLDTEXT).is_empty());
                     state.row = retired::reovim_screen_draw_line(
-                        win.raw(),
+                        win.as_ref(),
                         state.line,
                         state.start_row,
                         view_height,
@@ -2956,11 +2915,11 @@ fn win_update_rows(
                         )
                     {
                         last_line += 1;
-                        crate::fold::reovim_fold_has(
-                            win_ptr,
+                        crate::fold::has_folding(
+                            win.as_ref(),
                             last_line,
-                            ptr::null_mut(),
-                            &mut last_line,
+                            None,
+                            Some(&mut last_line),
                         );
                     }
                     state.lines.change(index, |entry| {
@@ -3001,11 +2960,11 @@ fn win_update_rows(
                     let fold = if win.read(win::CURSORLINE) != 0 && state.line == cursor_lnum {
                         cursor_fold
                     } else {
-                        fold_info_direct(win.raw(), state.line)
+                        fold_info_direct(win.as_ref(), state.line)
                     };
                     let cached_rows = i32::from(state.lines.get(index).rows);
                     retired::reovim_screen_draw_line(
-                        win.raw(),
+                        win.as_ref(),
                         state.line,
                         state.start_row,
                         view_height,
@@ -3063,7 +3022,6 @@ pub(crate) fn reovim_win_update_bottom(
     state: &mut UpdateRows,
     old_bottom: &mut i32,
 ) -> bool {
-    let win_ptr = win.as_ptr();
     win.write(win::LAST_CURSORLINE, win.read(win::CURSORLINE_ROW));
     let last_rnu = if win.read(win::RELATIVENUMBER) != 0 {
         win.read(win::CURSOR).line
@@ -3079,119 +3037,115 @@ pub(crate) fn reovim_win_update_bottom(
     win.write(win::EMPTY_ROWS, 0);
     win.write(win::FILLER_ROWS, 0);
     let is_curwin = is_current_win(win.as_ref().raw());
-    // SAFETY: `win`, `DISPLAY_TICK`, highlight, syntax, grid, and linebuf state are live on the main thread.
-    unsafe {
-        win.write(win::DISPLAY_TICK, reovim_base::live_state::display_tick());
-        if state.syntax_last != 0 && crate::syntax::reovim_syntax_present(win_ptr) {
-            crate::syntax::reovim_syntax_end_parsing(win_ptr, state.syntax_last + 1);
-        }
-        let view_height = win.as_ref().view_height();
-        let view_width = win.as_ref().view_width();
-        if !state.eof && !state.did_line {
-            let attribute = crate::highlight::core::hl_combine_attr_safe(
-                window_bg_attr(win.as_ref()),
-                window_highlight(win.as_ref(), AT_HIGHLIGHT),
+    win.write(win::DISPLAY_TICK, reovim_base::live_state::display_tick());
+    if state.syntax_last != 0 && crate::syntax::reovim_syntax_present(win.as_ref()) {
+        crate::syntax::reovim_syntax_end_parsing(win.as_ref(), state.syntax_last + 1);
+    }
+    let view_height = win.as_ref().view_height();
+    let view_width = win.as_ref().view_width();
+    if !state.eof && !state.did_line {
+        let attribute = crate::highlight::core::hl_combine_attr_safe(
+            window_bg_attr(win.as_ref()),
+            window_highlight(win.as_ref(), AT_HIGHLIGHT),
+        );
+        if state.line == win.read(win::TOPLINE) {
+            win.write(win::BOTLINE, state.line + 1);
+        } else if crate::cursor::plines::fill(win.as_ref(), state.line)
+            >= view_height - state.start_row
+        {
+            win.write(win::BOTLINE, state.line);
+            win.write(win::FILLER_ROWS, view_height - state.start_row);
+        } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_TRUNCATE) {
+            start_window_grid_line(win.as_ref(), view_height - 1);
+            crate::grid::controller::grid_line_fill(
+                0,
+                view_width.min(3),
+                win.read(win::FILL_LASTLINE),
+                attribute,
             );
-            if state.line == win.read(win::TOPLINE) {
-                win.write(win::BOTLINE, state.line + 1);
-            } else if crate::cursor::plines::fill(win.as_ref(), state.line)
-                >= view_height - state.start_row
-            {
-                win.write(win::BOTLINE, state.line);
-                win.write(win::FILLER_ROWS, view_height - state.start_row);
-            } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_TRUNCATE) {
-                start_window_grid_line(win.as_ref(), view_height - 1);
-                crate::grid::controller::grid_line_fill(
-                    0,
-                    view_width.min(3),
-                    win.read(win::FILL_LASTLINE),
-                    attribute,
-                );
-                crate::grid::controller::grid_line_fill(3, view_width, SPACE, attribute);
-                crate::grid::controller::grid_line_flush();
-                crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
-                win.write(win::BOTLINE, state.line);
-            } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_LASTLINE) {
-                start_window_grid_line(win.as_ref(), view_height - 1);
-                let width =
-                    if crate::grid::controller::grid_line_cell((view_width - 3).max(0)).0 == 0 {
-                        4
-                    } else {
-                        3
-                    };
-                crate::grid::controller::grid_line_fill(
-                    (view_width - width).max(0),
-                    view_width,
-                    win.read(win::FILL_LASTLINE),
-                    attribute,
-                );
-                crate::grid::controller::grid_line_flush();
-                crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
-                win.write(win::BOTLINE, state.line);
+            crate::grid::controller::grid_line_fill(3, view_width, SPACE, attribute);
+            crate::grid::controller::grid_line_flush();
+            crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
+            win.write(win::BOTLINE, state.line);
+        } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_LASTLINE) {
+            start_window_grid_line(win.as_ref(), view_height - 1);
+            let width = if crate::grid::controller::grid_line_cell((view_width - 3).max(0)).0 == 0 {
+                4
             } else {
-                win_draw_end_live(
-                    win.as_ref(),
-                    win.read(win::FILL_LASTLINE),
-                    true,
-                    state.start_row,
-                    view_height,
-                    AT_HIGHLIGHT,
-                );
-                crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
-                win.write(win::BOTLINE, state.line);
-            }
-        } else {
-            let line_count = buffer.line_count();
-            if state.eof {
-                win.write(win::BOTLINE, line_count + 1);
-                let botline = win.read(win::BOTLINE);
-                let fill = crate::cursor::plines::fill(win.as_ref(), botline);
-                if fill > 0 && !win.read(win::BOTFILL) && state.row < view_height {
-                    let fold = FoldInfo {
-                        line: 0,
-                        level: 0,
-                        low_level: 0,
-                        lines: 0,
-                    };
-                    state.row = retired::reovim_screen_draw_line(
-                        win.raw(),
-                        botline,
-                        state.row,
-                        view_height,
-                        0,
-                        false,
-                        false,
-                        fold,
-                        &mut state.shared,
-                    );
-                    if win.read(win::REDR_STATUSCOL) {
-                        state.eof = false;
-                        return true;
-                    }
-                }
-            } else if reovim_base::editor_globals::dollar_vcol() == -1 || !is_curwin {
-                win.write(win::BOTLINE, state.line);
-            }
-            let eob_start = eob_draw_start_row(
-                state.bottom_scroll_start,
-                state.middle_start,
-                state.middle_end,
-                state.row,
-                state.modified_bottom,
-                line_count,
+                3
+            };
+            crate::grid::controller::grid_line_fill(
+                (view_width - width).max(0),
+                view_width,
+                win.read(win::FILL_LASTLINE),
+                attribute,
             );
+            crate::grid::controller::grid_line_flush();
+            crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
+            win.write(win::BOTLINE, state.line);
+        } else {
             win_draw_end_live(
                 win.as_ref(),
-                win.read(win::FILL_EOB),
-                false,
-                eob_start,
+                win.read(win::FILL_LASTLINE),
+                true,
+                state.start_row,
                 view_height,
-                EOB_HIGHLIGHT,
+                AT_HIGHLIGHT,
             );
-            crate::cursor::viewport::empty_rows(win.as_ref(), state.row);
+            crate::cursor::viewport::empty_rows(win.as_ref(), state.start_row);
+            win.write(win::BOTLINE, state.line);
         }
-        false
+    } else {
+        let line_count = buffer.line_count();
+        if state.eof {
+            win.write(win::BOTLINE, line_count + 1);
+            let botline = win.read(win::BOTLINE);
+            let fill = crate::cursor::plines::fill(win.as_ref(), botline);
+            if fill > 0 && !win.read(win::BOTFILL) && state.row < view_height {
+                let fold = FoldInfo {
+                    line: 0,
+                    level: 0,
+                    low_level: 0,
+                    lines: 0,
+                };
+                state.row = retired::reovim_screen_draw_line(
+                    win.as_ref(),
+                    botline,
+                    state.row,
+                    view_height,
+                    0,
+                    false,
+                    false,
+                    fold,
+                    &mut state.shared,
+                );
+                if win.read(win::REDR_STATUSCOL) {
+                    state.eof = false;
+                    return true;
+                }
+            }
+        } else if reovim_base::editor_globals::dollar_vcol() == -1 || !is_curwin {
+            win.write(win::BOTLINE, state.line);
+        }
+        let eob_start = eob_draw_start_row(
+            state.bottom_scroll_start,
+            state.middle_start,
+            state.middle_end,
+            state.row,
+            state.modified_bottom,
+            line_count,
+        );
+        win_draw_end_live(
+            win.as_ref(),
+            win.read(win::FILL_EOB),
+            false,
+            eob_start,
+            view_height,
+            EOB_HIGHLIGHT,
+        );
+        crate::cursor::viewport::empty_rows(win.as_ref(), state.row);
     }
+    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3326,7 +3280,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             let used = conceal_cursor_line(win.as_ref());
             SCREEN_FLAGS.with(|f| f.conceal_cursor_used.set(used));
         }
-        crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(win_ptr);
+        crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(Some(win.as_ref()));
         rows.line = win.read(win::TOPLINE);
         if crate::spell::incoming::reovim_spell_window_direct(win_ptr) {
             rows.shared.spell.has_spell = true;

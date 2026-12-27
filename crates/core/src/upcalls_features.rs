@@ -142,7 +142,9 @@ unsafe extern "C-unwind" {
 
     // --- F2: quickfix ---
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_feat_qf_current_entry(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> i32;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool;
     #[cfg(not(test))]
@@ -508,7 +510,9 @@ mod test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_: *mut c_void) {}
 
     // --- F2: quickfix ---
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(_: *mut c_void) -> i32 {
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> i32 {
         0
     }
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(_: i32) -> bool {

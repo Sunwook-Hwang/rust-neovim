@@ -420,24 +420,7 @@ fn lookup_hl_attr(table: &[i32], hlf: i32) -> i32 {
 
 // `win_hl_attr()` from highlight.h.
 fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
-    let ns = win.read(reovim_state::typed_refs::win::NS_HL_ATTR);
-    let use_ns = !ns.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0;
-    // SAFETY: `ns` (when non-null) and `hl_attr_active` point to `HLF_COUNT`-element `i32` highlight tables.
-    let table = unsafe {
-        let ptr = if use_ns {
-            ns.cast_const()
-        } else {
-            *globals::hl_attr_active
-                .get()
-                .cast_const()
-                .cast::<*const i32>()
-        };
-        if ptr.is_null() {
-            return 0;
-        }
-        core::slice::from_raw_parts(ptr, HLF_COUNT)
-    };
-    lookup_hl_attr(table, hlf)
+    win.group_attribute(hlf)
 }
 
 fn curwin_ve_flags() -> u32 {

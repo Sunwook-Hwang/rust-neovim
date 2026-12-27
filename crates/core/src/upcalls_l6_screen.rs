@@ -50,7 +50,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
     pub safe fn reovim_upcall_l6s_unshowmode(force: bool);
     pub safe fn reovim_upcall_l6s_clearmode();
-    pub fn reovim_upcall_l6s_screen_window_highlight(wp: *mut c_void, hl: i32) -> i32;
     pub safe fn reovim_upcall_l6s_screen_message_highlight() -> i32;
     pub safe fn reovim_upcall_l6s_win_scroll_lines(win: LiveWindow<'_>, row: i32, count: i32);
     pub safe fn reovim_upcall_l6s_default_grid_alloc() -> bool;
@@ -86,7 +85,6 @@ mod link_test_stubs {
         reovim_upcall_l6s_screen_invalidate_highlights();
         reovim_upcall_l6s_screen_message_highlight() -> i32;
         reovim_upcall_l6s_screen_resize(i32, i32);
-        reovim_upcall_l6s_screen_window_highlight(*mut c_void, i32) -> i32;
         reovim_upcall_l6s_set_must_redraw(i32);
         reovim_upcall_l6s_setcursor();
         reovim_upcall_l6s_setcursor_mayforce(*mut c_void, bool);

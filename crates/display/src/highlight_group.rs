@@ -1,5 +1,6 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
+use reovim_base::group_attributes::{ANNOUNCED, GLOBAL};
 use reovim_state::script::{api_build::Slots, api_object::ApiPair, keyset::KeyDict_get_highlight};
 use reovim_storage::highlight_init_tables as init_tables;
 pub mod retired;
@@ -767,42 +768,39 @@ pub extern "C" fn reovim_combine_stl_hlt(
             "hlf index out of bounds"
         );
     }
-    // SAFETY: `hlf` is bounds-checked above when `alternate == 0`, and `count + index + 1` is populated below.
-    unsafe {
-        let mut destination = if alternate == 0 {
-            let mut g = Group::zeroed();
-            let hlf_attr = *host::highlight_attrs().add(hlf as usize);
-            g.cterm = hlf_attr;
-            g.gui = hlf_attr;
-            g
-        } else {
-            host::get_group(alternate - 1)
-        };
-        destination.link = 0;
-        let source = host::get_group(id - 1);
-        let base = host::get_group(status - 1);
-        destination.cterm ^= source.cterm ^ base.cterm;
-        if source.cterm_fg != base.cterm_fg {
-            destination.cterm_fg = source.cterm_fg;
-        }
-        if source.cterm_bg != base.cterm_bg {
-            destination.cterm_bg = source.cterm_bg;
-        }
-        destination.gui ^= source.gui ^ base.gui;
-        if source.rgb_fg != base.rgb_fg {
-            destination.rgb_fg = source.rgb_fg;
-        }
-        if source.rgb_bg != base.rgb_bg {
-            destination.rgb_bg = source.rgb_bg;
-        }
-        if source.rgb_sp != base.rgb_sp {
-            destination.rgb_sp = source.rgb_sp;
-        }
-        host::ensure_group_len((count + index + 1) as usize);
-        host::set_group(count + index, destination);
-        set_attr(count + index);
-        boundary::reovim_group_syn_id2attr(count + index + 1)
+    let mut destination = if alternate == 0 {
+        let mut g = Group::zeroed();
+        let hlf_attr = GLOBAL.get(hlf);
+        g.cterm = hlf_attr;
+        g.gui = hlf_attr;
+        g
+    } else {
+        host::get_group(alternate - 1)
+    };
+    destination.link = 0;
+    let source = host::get_group(id - 1);
+    let base = host::get_group(status - 1);
+    destination.cterm ^= source.cterm ^ base.cterm;
+    if source.cterm_fg != base.cterm_fg {
+        destination.cterm_fg = source.cterm_fg;
     }
+    if source.cterm_bg != base.cterm_bg {
+        destination.cterm_bg = source.cterm_bg;
+    }
+    destination.gui ^= source.gui ^ base.gui;
+    if source.rgb_fg != base.rgb_fg {
+        destination.rgb_fg = source.rgb_fg;
+    }
+    if source.rgb_bg != base.rgb_bg {
+        destination.rgb_bg = source.rgb_bg;
+    }
+    if source.rgb_sp != base.rgb_sp {
+        destination.rgb_sp = source.rgb_sp;
+    }
+    host::ensure_group_len((count + index + 1) as usize);
+    host::set_group(count + index, destination);
+    set_attr(count + index);
+    boundary::reovim_group_syn_id2attr(count + index + 1)
 }
 
 pub extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
@@ -1292,89 +1290,81 @@ pub extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
 
 /// Recomputes built-in UI highlight attributes and invalidates provider caches.
 pub extern "C" fn reovim_highlight_changed() {
-    // SAFETY: Highlight globals, built-in name tables, and UI attribute arrays are live on the main thread.
-    unsafe {
-        let mut status = -1;
-        let mut inactive_status = 0;
-        reovim_base::editor_globals::set_need_highlight_changed(false);
-        let attributes = host::highlight_attrs().cast_mut();
-        *attributes = 0;
-        for builtin in 1..host::builtin_count() {
-            let Some(name) = crate::highlight_core::HLF_NAMES[builtin as usize] else {
-                continue;
-            };
-            let id = check_group(name.to_bytes());
-            if id == 0 {
-                std::process::abort();
+    let mut status = -1;
+    let mut inactive_status = 0;
+    reovim_base::editor_globals::set_need_highlight_changed(false);
+    GLOBAL.set(0, 0);
+    for builtin in 1..host::builtin_count() {
+        let Some(name) = crate::highlight_core::HLF_NAMES[builtin as usize] else {
+            continue;
+        };
+        let id = check_group(name.to_bytes());
+        if id == 0 {
+            std::process::abort();
+        }
+        let mut namespace = -1;
+        let mut resolved_id = id;
+        final_id(&mut namespace, &mut resolved_id);
+        if builtin == host::inactive_status_group() {
+            inactive_status = resolved_id;
+        } else if builtin == host::status_group() {
+            status = resolved_id;
+        }
+        let attribute = crate::highlight::core::hl_get_ui_attr(
+            namespace,
+            builtin,
+            resolved_id,
+            builtin == host::inactive_group(),
+        );
+        GLOBAL.set(builtin, attribute);
+        if attribute != ANNOUNCED.get(builtin) {
+            if builtin == host::message_group() {
+                reovim_base::editor_globals::set_clear_cmdline(true);
+                reovim_base::screen_grid::message_grid()
+                    .blending
+                    .set(crate::highlight::core::syn_attr2entry(attribute).hl_blend > -1);
             }
-            let mut namespace = -1;
-            let mut resolved_id = id;
-            final_id(&mut namespace, &mut resolved_id);
-            if builtin == host::inactive_status_group() {
-                inactive_status = resolved_id;
-            } else if builtin == host::status_group() {
-                status = resolved_id;
-            }
-            *attributes.add(builtin as usize) = crate::highlight::core::hl_get_ui_attr(
-                namespace,
-                builtin,
-                resolved_id,
-                builtin == host::inactive_group(),
+            host::group_event(
+                crate::decoration::ApiString {
+                    data: name.as_ptr().cast_mut().cast(),
+                    size: name.count_bytes(),
+                },
+                attribute,
             );
-            if *attributes.add(builtin as usize)
-                != *host::previous_attributes().add(builtin as usize)
-            {
-                if builtin == host::message_group() {
-                    reovim_base::editor_globals::set_clear_cmdline(true);
-                    reovim_base::screen_grid::message_grid().blending.set(
-                        crate::highlight::core::syn_attr2entry(*attributes.add(builtin as usize))
-                            .hl_blend
-                            > -1,
-                    );
-                }
-                host::group_event(
-                    crate::decoration::ApiString {
-                        data: name.as_ptr().cast_mut().cast(),
-                        size: name.count_bytes(),
-                    },
-                    *attributes.add(builtin as usize),
-                );
-                *host::previous_attributes().add(builtin as usize) =
-                    *attributes.add(builtin as usize);
-            }
+            ANNOUNCED.set(builtin, attribute);
         }
-        let count = host::groups_len();
-        host::ensure_group_len(count as usize + 10);
-        if status == -1 {
-            host::set_group(count + 9, Group::zeroed());
-            status = count + 10;
-        }
-        for i in 0..9 {
-            let name = [b'U', b's', b'e', b'r', b'1' + i as u8];
-            let id = lookup_slice(&name);
-            if id == 0 {
-                reovim_base::editor_globals::HIGHLIGHT_USER.set(i, 0);
-                reovim_base::editor_globals::HIGHLIGHT_STLNC.set(i, 0);
-            } else {
-                let mut optional = false;
-                reovim_base::editor_globals::HIGHLIGHT_USER
-                    .set(i, syn_ns_id2attr_ref(-1, id, &mut optional));
-                reovim_base::editor_globals::HIGHLIGHT_STLNC.set(
-                    i,
-                    reovim_combine_stl_hlt(
-                        id,
-                        status,
-                        inactive_status,
-                        count,
-                        i as i32,
-                        host::inactive_status_group(),
-                    ),
-                );
-            }
-        }
-        host::truncate_groups(count as usize);
-        crate::decoration::reovim_decor_provider_invalidate_hl();
     }
+    let count = host::groups_len();
+    host::ensure_group_len(count as usize + 10);
+    if status == -1 {
+        host::set_group(count + 9, Group::zeroed());
+        status = count + 10;
+    }
+    for i in 0..9 {
+        let name = [b'U', b's', b'e', b'r', b'1' + i as u8];
+        let id = lookup_slice(&name);
+        if id == 0 {
+            reovim_base::editor_globals::HIGHLIGHT_USER.set(i, 0);
+            reovim_base::editor_globals::HIGHLIGHT_STLNC.set(i, 0);
+        } else {
+            let mut optional = false;
+            reovim_base::editor_globals::HIGHLIGHT_USER
+                .set(i, syn_ns_id2attr_ref(-1, id, &mut optional));
+            reovim_base::editor_globals::HIGHLIGHT_STLNC.set(
+                i,
+                reovim_combine_stl_hlt(
+                    id,
+                    status,
+                    inactive_status,
+                    count,
+                    i as i32,
+                    host::inactive_status_group(),
+                ),
+            );
+        }
+    }
+    host::truncate_groups(count as usize);
+    crate::decoration::reovim_decor_provider_invalidate_hl();
 }
 pub extern "C-unwind" fn list_highlight() {
     for i in (0..10).rev() {

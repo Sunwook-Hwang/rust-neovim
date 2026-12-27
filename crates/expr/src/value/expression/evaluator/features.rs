@@ -125,10 +125,8 @@ pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
         FeatureQuery::LookupTableOrProvider if has_static_feature_bytes(name_bytes) => true,
         query => {
             let alias = provider_feature_alias(name_bytes, UNIX);
-            let curwin_ptr =
-                crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
             let name_ptr: *const u8 = name.as_ptr().cast();
-            // SAFETY: `name` and `alias` are valid NUL-terminated CStrs and `curwin_ptr` is null or a live `win_T*`.
+            // SAFETY: `name` and `alias` are valid NUL-terminated CStrs.
             unsafe {
                 match query {
                     FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
@@ -142,7 +140,8 @@ pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
                     }
                     FeatureQuery::VimStarting => reovim_base::editor_globals::starting() != 0,
                     FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
-                    FeatureQuery::SyntaxItems => funcs_retired::native::syntax_present(curwin_ptr),
+                    FeatureQuery::SyntaxItems => crate::value::window::host::curwin_live()
+                        .is_some_and(funcs_retired::native::syntax_present),
                     FeatureQuery::LookupTableOrProvider => {
                         // Native get_vim_var_nr reads the union during Lua bootstrap, before
                         // all builtin variable type tags have been initialized.

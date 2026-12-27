@@ -15,6 +15,7 @@ use ::core::{
     mem, ptr,
     sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
 };
+use reovim_base::group_attributes::GroupAttributes;
 use reovim_state::highlight::{HlAttrs, blend, combine, force_colors};
 use std::{
     collections::HashMap,
@@ -252,11 +253,10 @@ impl AttrTable {
 
 /// Owned, `Send + Sync` namespace highlight tables replacing `ns_hls` and `ns_hl_attr`.
 ///
-/// Each entry in `attrs` owns a heap-allocated `Box<[i32]>` whose address remains stable for
-/// the lifetime of the entry, replacing raw `xmalloc` allocations in `update_ns_hl`.
+/// A table in `attrs` stays for the life of the editor: windows keep the one they are drawn with.
 struct NamespaceTable {
     colors: HashMap<(i32, i32), ColorItem>,
-    attrs: HashMap<i32, Box<[i32]>>,
+    attrs: HashMap<i32, &'static GroupAttributes>,
 }
 
 impl NamespaceTable {
@@ -283,17 +283,14 @@ impl NamespaceTable {
         self.colors.clear();
     }
 
-    fn get_attrs_ptr(&self, ns: i32) -> *mut i32 {
-        self.attrs
-            .get(&ns)
-            .map_or(ptr::null_mut(), |buf| buf.as_ptr().cast_mut())
+    fn get_attrs(&self, ns: i32) -> Option<&'static GroupAttributes> {
+        self.attrs.get(&ns).copied()
     }
 
-    fn get_or_alloc_attrs_ptr(&mut self, ns: i32, count: usize) -> *mut i32 {
+    fn get_or_alloc_attrs(&mut self, ns: i32) -> &'static GroupAttributes {
         self.attrs
             .entry(ns)
-            .or_insert_with(|| vec![0i32; count].into_boxed_slice())
-            .as_mut_ptr()
+            .or_insert_with(|| Box::leak(Box::new(GroupAttributes::new())))
     }
 }
 
@@ -329,19 +326,19 @@ pub(crate) fn ns_put_color(ns: i32, group: i32, item: ColorItem) {
 }
 
 #[inline]
-pub(crate) fn ns_get_attrs_ptr(ns: i32) -> *mut i32 {
+pub(crate) fn ns_get_attrs(ns: i32) -> Option<&'static GroupAttributes> {
     NS_TABLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get_attrs_ptr(ns)
+        .get_attrs(ns)
 }
 
 #[inline]
-pub(crate) fn ns_get_or_alloc_attrs_ptr(ns: i32, count: usize) -> *mut i32 {
+pub(crate) fn ns_get_or_alloc_attrs(ns: i32) -> &'static GroupAttributes {
     NS_TABLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get_or_alloc_attrs_ptr(ns, count)
+        .get_or_alloc_attrs(ns)
 }
 
 #[inline]
@@ -412,20 +409,6 @@ impl UrlInterner {
 }
 
 static URL_TABLE: LazyLock<Mutex<UrlInterner>> = LazyLock::new(|| Mutex::new(UrlInterner::new()));
-#[inline(always)]
-pub fn attributes() -> *mut i32 {
-    crate::startup::globals_retired::highlight_attr.get().cast()
-}
-#[inline(always)]
-pub(crate) fn last_attributes() -> *mut i32 {
-    crate::startup::globals_retired::highlight_attr_last
-        .get()
-        .cast()
-}
-#[inline(always)]
-pub fn active_attributes() -> *mut *mut i32 {
-    crate::startup::globals_retired::hl_attr_active.get().cast()
-}
 /// Built-in highlight group names (`hlf_names[]`) indexed by `HLF_*`;
 /// `HLF_NONE` (index 0) has no group.
 pub(crate) const HLF_NAMES: [Option<&::core::ffi::CStr>; retired::HLF_COUNT as usize] = [
@@ -516,10 +499,6 @@ pub(crate) fn constants() -> [i32; 6] {
         retired::HLF_BORDER,
         0,
     ]
-}
-#[inline(always)]
-pub fn window_offsets() -> [usize; 8] {
-    retired::WINDOW_OFFSETS
 }
 #[inline(always)]
 pub(crate) fn too_many_text() -> &'static core::ffi::CStr {
@@ -651,12 +630,9 @@ pub fn clear_hl_tables_safe(reinit: bool) {
     }
     URL_TABLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     if reinit {
-        // SAFETY: Main-thread highlight invalidation hooks and `last_attributes` reset.
-        unsafe {
-            ptr::write_bytes(self::last_attributes(), 0xff, retired::HLF_COUNT as usize);
-            crate::highlight_group::retired::highlight_attr_set_all();
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-        }
+        reovim_base::group_attributes::ANNOUNCED.fill(-1);
+        crate::highlight_group::retired::highlight_attr_set_all();
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
         crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
     }
 }
@@ -730,8 +706,8 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
             );
             index += 1;
         }
-        let attrs = core::slice::from_raw_parts(self::attributes(), retired::HLF_COUNT as usize);
-        for (i, &attr) in attrs.iter().enumerate() {
+        for i in 0..reovim_base::group_attributes::GROUPS {
+            let attr = reovim_base::group_attributes::GLOBAL.get(i as i32);
             let object = hlf_name_object(i);
             crate::highlight::core::retired::reovim_hl_remote_group(
                 ui.cast(),
@@ -1086,10 +1062,11 @@ pub extern "C" fn hl_invalidate_blends() {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear_blends();
-    // SAFETY: Main-thread highlight invalidation and current-window update.
-    unsafe {
-        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-        namespace::update_window_hl(reovim_base::live_state::current_window_ptr(), true);
+    crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
+    if let Some(window) =
+        reovim_base::typed_refs::LiveWindowMut::find(reovim_base::live_state::current_window_ptr())
+    {
+        namespace::update_window_hl(window, true);
     }
 }
 
@@ -1178,20 +1155,15 @@ mod cache_tests {
         assert!(ns.contains_color(1, 5));
         assert_eq!(ns.get_color(1, 5, default).attr, 42);
 
-        assert!(ns.get_attrs_ptr(1).is_null());
-        let ptr1 = ns.get_or_alloc_attrs_ptr(1, 76);
-        assert!(!ptr1.is_null());
-        assert_eq!(ns.get_attrs_ptr(1), ptr1);
-        // Inserting other namespaces does not move the heap allocation for namespace 1.
-        for other in 2..40 {
-            let p = ns.get_or_alloc_attrs_ptr(other, 76);
-            assert!(!p.is_null());
-        }
-        assert_eq!(ns.get_attrs_ptr(1), ptr1);
+        assert!(ns.get_attrs(1).is_none());
+        ns.get_or_alloc_attrs(1).set(3, 42);
+        // Another namespace has a table of its own.
+        ns.get_or_alloc_attrs(2).set(3, 1);
+        assert_eq!(ns.get_attrs(1).map(|attrs| attrs.get(3)), Some(42));
 
         ns.clear_colors();
         assert!(!ns.contains_color(1, 5));
-        assert_eq!(ns.get_attrs_ptr(1), ptr1);
+        assert_eq!(ns.get_attrs(1).map(|attrs| attrs.get(3)), Some(42));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Fold-text evaluation boundary and filler transitions.
 use super::{LIST_FOLD, field};
 use crate::{decoration::VirtChunk, drawline::LineVars, screen::FoldInfo};
+use reovim_state::typed_refs::LiveWindow;
 use reovim_state::typed_refs::WindowRef;
 
 #[repr(C)]
@@ -13,7 +14,7 @@ pub struct State {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reovim_winline_fold(
-    w: WindowRef,
+    w: LiveWindow<'_>,
     line: &mut LineVars,
     draw_folded: bool,
     has_foldtext: bool,
@@ -32,7 +33,7 @@ pub(super) fn reovim_winline_fold(
             let offset = out.position.offset_from(out.text) as i32;
             scratch.fill(b' ');
             line.extra_pointer = crate::fold::text::get_text(
-                w.as_live(),
+                w,
                 line.line,
                 line.line + info.lines - 1,
                 crate::fold::FoldInfo {
@@ -54,7 +55,7 @@ pub(super) fn reovim_winline_fold(
             line.extra_cell = 0;
             line.final_cell = 0;
             *line.extra_pointer.add(line.extra_count as usize) = 0;
-            let buffer = w.as_live().buffer().expect("live w_buffer");
+            let buffer = w.buffer().expect("live w_buffer");
             out.text = crate::storage::memline::buf_line_ptr(buffer, line.line);
             out.position = out.text.offset(offset as isize);
         }
@@ -63,7 +64,7 @@ pub(super) fn reovim_winline_fold(
             && line.column < width
             && (has_foldtext
                 || (*out.position == 0
-                    && (*w.field(reovim_state::typed_refs::win::LIST) == 0
+                    && (w.read(reovim_state::typed_refs::win::LIST) == 0
                         || !eol_pending
                         || eol == 0)))
         {

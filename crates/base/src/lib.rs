@@ -64,6 +64,7 @@ pub mod change_list;
 pub mod char_options;
 pub mod globals_retired;
 pub mod grapheme;
+pub mod group_attributes;
 mod handle_index;
 pub mod hash;
 pub mod hashtab;

@@ -16,7 +16,6 @@ pub(super) const NUMBUFLEN: usize = 65;
 pub(super) const W_BUFFER: usize = reovim_base::typed_refs::win::BUFFER.offset();
 pub(super) const W_CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 pub(super) const W_TOPLINE: usize = reovim_base::typed_refs::win::TOPLINE.offset();
-pub(super) const W_NS_HL_ATTR: usize = 40;
 pub(super) const W_P_LIST: usize = 948;
 pub(super) const W_P_WRAP: usize = 1108;
 pub(super) const W_SKIPCOL: usize = 388;

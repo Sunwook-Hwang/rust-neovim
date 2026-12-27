@@ -34,8 +34,7 @@ macro_rules! upcall_export {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys target L6 screen ABI contract; static host is a singleton.
-            unsafe { $body }
+            $body
         }
     };
 }
@@ -151,7 +150,6 @@ upcall_export!(safe reovim_upcall_l6s_skip_showmode, () -> bool, super::reovim_s
 upcall_export!(safe reovim_upcall_l6s_showmode, () -> i32, super::showmode());
 upcall_export!(safe reovim_upcall_l6s_unshowmode, (force: bool), super::unshowmode(force));
 upcall_export!(safe reovim_upcall_l6s_clearmode, (), super::reovim_clearmode());
-upcall_export!(reovim_upcall_l6s_screen_window_highlight, (wp: *mut c_void, hl: i32) -> i32, super::retired::reovim_screen_window_highlight(wp, hl));
 upcall_export!(safe reovim_upcall_l6s_screen_message_highlight, () -> i32, super::retired::reovim_screen_message_highlight());
 #[unsafe(export_name = "reovim_upcall_l6s_win_scroll_lines")]
 pub extern "C-unwind" fn reovim_upcall_l6s_win_scroll_lines(

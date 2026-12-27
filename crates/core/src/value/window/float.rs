@@ -429,7 +429,7 @@ fn win_float_valid_ref(target: WindowRef) -> bool {
     false
 }
 
-fn win_float_find_preview() -> *mut c_void {
+pub fn win_float_find_preview() -> *mut c_void {
     let mut cur = super::host::lastwin_live();
     while let Some(win) = cur {
         if !win.is_floating() {
@@ -448,7 +448,7 @@ export!(
     () -> *mut c_void,
     { win_float_find_preview() }
 );
-pub use entry_win_float_find_preview as reovim_win_float_find_preview;
+pub use win_float_find_preview as reovim_win_float_find_preview;
 
 /// The window that is entered when the float `target` leaves `explicit_tab`.
 pub fn win_float_find_altwin(
@@ -526,7 +526,7 @@ fn find_preview_buffer_live<'a>(
     }
 }
 
-fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
+pub fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
     use reovim_base::typed_refs::{buf, win};
     let (wcol, wrow) =
         super::host::curwin_live().map_or((0, 0), |cw| (cw.read(win::WCOL), cw.read(win::WROW)));
@@ -584,7 +584,7 @@ export!(
     (enter: bool, new_buffer: bool) -> *mut c_void,
     { win_float_create_preview(enter, new_buffer) }
 );
-pub use entry_win_float_create_preview as reovim_win_float_create_preview;
+pub use win_float_create_preview as reovim_win_float_create_preview;
 
 export!(
     entry_custom "win_border_height",

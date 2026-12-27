@@ -36,94 +36,91 @@ pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax;
 
 /// Redraw and fire insert-mode cursor/text-changed autocommands.
 pub fn reovim_ins_redraw(ready: bool) {
-    // SAFETY: Single-threaded editor runtime; insert buffers, event state, and current window are live.
-    unsafe {
-        if crate::input::buffer::reovim_char_avail() {
-            return;
-        }
-        let position = cursor();
-        let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
-        if ready
-            && crate::input::edit::text::has_event(EVENTS[0])
-            && (live_state::last_cursormoved_window_ptr() != live_state::current_window_ptr()
-                || last.line != position.line
-                || last.col != position.col
-                || last.extra != position.extra)
-            && !crate::input::complete::host::popup_visible()
-        {
-            if syntax(live_state::current_window_ptr())
-                && reovim_base::editor_globals::must_redraw() != 0
-            {
-                screen();
-            }
-            cursor_want();
-            super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
-            live_state::note_cursormoved_window(live_state::current_window());
-            reovim_base::editor_globals::LAST_CURSORMOVED.set(cursor());
-        }
-        for (index, &tick_field) in TICK_FIELDS.iter().enumerate() {
-            if !ready
-                || !crate::input::edit::text::has_event(EVENTS[index + 1])
-                || crate::input::complete::host::popup_visible() != (index == 1)
-            {
-                continue;
-            }
-            let (saved_tick, changed_tick, buf_ref) = {
-                let b = live_state::current_buffer().expect("live curbuf");
-                (b.read(tick_field), b.read(buf::CHANGEDTICK), b)
-            };
-            if saved_tick != changed_tick {
-                with_autocmd_save(buf_ref, || {
-                    crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[index + 1]));
-                });
-                let new_tick = {
-                    let mut b = live_state::current_buffer_mut().expect("live curbuf");
-                    let now = b.read(buf::CHANGEDTICK);
-                    b.write(tick_field, now);
-                    now
-                };
-                if changed_tick != new_tick {
-                    let line = cursor().line;
-                    crate::storage::undo::reovim_undo_save_current(line, line + 1);
-                }
-            }
-        }
-        if ready {
-            scrolled_resized();
-        }
-        if ready
-            && crate::input::edit::text::has_event(EVENTS[3])
-            && !crate::input::complete::host::popup_visible()
-            && live_state::current_buffer()
-                .expect("live curbuf")
-                .read(buf::CHANGED_INVALID)
-        {
-            crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[3]));
-            live_state::current_buffer_mut()
-                .expect("live curbuf")
-                .write(buf::CHANGED_INVALID, false);
-        }
-        crate::input::state::reovim_may_trigger_safestate(
-            ready
-                && !crate::input::complete::tail::reovim_ins_compl_active()
-                && !crate::input::complete::host::popup_visible(),
-        );
-        clear_popup();
-        cursor_info(false);
-        if reovim_base::editor_globals::must_redraw() != 0 {
-            screen();
-        } else {
-            status();
-            if reovim_base::editor_globals::clear_cmdline()
-                || reovim_base::editor_globals::redraw_cmdline()
-                || reovim_base::editor_globals::redraw_mode()
-            {
-                crate::input::edit::controller::show_mode();
-            }
-        }
-        crate::input::edit::controller::set_cursor();
-        reovim_base::editor_globals::set_emsg_on_display(false);
+    if crate::input::buffer::reovim_char_avail() {
+        return;
     }
+    let position = cursor();
+    let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
+    if ready
+        && crate::input::edit::text::has_event(EVENTS[0])
+        && (live_state::last_cursormoved_window_ptr() != live_state::current_window_ptr()
+            || last.line != position.line
+            || last.col != position.col
+            || last.extra != position.extra)
+        && !crate::input::complete::host::popup_visible()
+    {
+        if crate::value::window::host::curwin_live().is_some_and(syntax)
+            && reovim_base::editor_globals::must_redraw() != 0
+        {
+            screen();
+        }
+        cursor_want();
+        super::controller::reovim_ins_apply_autocmds(EVENTS[0]);
+        live_state::note_cursormoved_window(live_state::current_window());
+        reovim_base::editor_globals::LAST_CURSORMOVED.set(cursor());
+    }
+    for (index, &tick_field) in TICK_FIELDS.iter().enumerate() {
+        if !ready
+            || !crate::input::edit::text::has_event(EVENTS[index + 1])
+            || crate::input::complete::host::popup_visible() != (index == 1)
+        {
+            continue;
+        }
+        let (saved_tick, changed_tick, buf_ref) = {
+            let b = live_state::current_buffer().expect("live curbuf");
+            (b.read(tick_field), b.read(buf::CHANGEDTICK), b)
+        };
+        if saved_tick != changed_tick {
+            with_autocmd_save(buf_ref, || {
+                crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[index + 1]));
+            });
+            let new_tick = {
+                let mut b = live_state::current_buffer_mut().expect("live curbuf");
+                let now = b.read(buf::CHANGEDTICK);
+                b.write(tick_field, now);
+                now
+            };
+            if changed_tick != new_tick {
+                let line = cursor().line;
+                crate::storage::undo::reovim_undo_save_current(line, line + 1);
+            }
+        }
+    }
+    if ready {
+        scrolled_resized();
+    }
+    if ready
+        && crate::input::edit::text::has_event(EVENTS[3])
+        && !crate::input::complete::host::popup_visible()
+        && live_state::current_buffer()
+            .expect("live curbuf")
+            .read(buf::CHANGED_INVALID)
+    {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(EVENTS[3]));
+        live_state::current_buffer_mut()
+            .expect("live curbuf")
+            .write(buf::CHANGED_INVALID, false);
+    }
+    crate::input::state::reovim_may_trigger_safestate(
+        ready
+            && !crate::input::complete::tail::reovim_ins_compl_active()
+            && !crate::input::complete::host::popup_visible(),
+    );
+    clear_popup();
+    cursor_info(false);
+    if reovim_base::editor_globals::must_redraw() != 0 {
+        screen();
+    } else {
+        status();
+        if reovim_base::editor_globals::clear_cmdline()
+            || reovim_base::editor_globals::redraw_cmdline()
+            || reovim_base::editor_globals::redraw_mode()
+        {
+            crate::input::edit::controller::show_mode();
+        }
+    }
+    crate::input::edit::controller::set_cursor();
+    reovim_base::editor_globals::set_emsg_on_display(false);
 }
 
 pub(crate) use crate::cursor::viewport::reovim_update_curswant as cursor_want;

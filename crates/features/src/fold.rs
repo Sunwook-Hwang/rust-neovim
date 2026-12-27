@@ -1141,17 +1141,10 @@ fn find_fold(
     }
     true
 }
-fn fold_info(window: *mut c_void, line: i32) -> FoldInfo {
+fn fold_info(window: reovim_state::typed_refs::LiveWindow<'_>, line: i32) -> FoldInfo {
     let mut info = FoldInfo::default();
     let mut last = 0;
-    if has_fold(
-        live_window(window),
-        line,
-        None,
-        Some(&mut last),
-        false,
-        Some(&mut info),
-    ) {
+    if has_fold(window, line, None, Some(&mut last), false, Some(&mut info)) {
         info.lines = last - line + 1;
     }
     info
@@ -1219,13 +1212,12 @@ pub fn has_folding(
     has_fold(window, line, first, last, true, None)
 }
 export!(fold_has_internal,reovim_fold_has,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32)->bool,{has_folding(live_window(window),line,first.as_mut(),last.as_mut())});
-/// # Safety
-/// `window` must be a live `win_T` on the editor main thread; retained as `unsafe fn` for `crates/ui` caller.
-pub unsafe fn reovim_fold_info(window: *mut c_void, line: i32) -> FoldInfo {
+/// The closed fold `line` is in, and how many lines of it follow.
+pub fn reovim_fold_info(window: reovim_state::typed_refs::LiveWindow<'_>, line: i32) -> FoldInfo {
     fold_info(window, line)
 }
 pub fn reovim_fold_line_folded(window: *mut c_void, line: i32) -> bool {
-    fold_info(window, line).lines != 0
+    fold_info(live_window(window), line).lines != 0
 }
 pub(crate) fn reovim_fold_adjust_cursor(window: *mut c_void) {
     let mut w = live_window_mut(window);

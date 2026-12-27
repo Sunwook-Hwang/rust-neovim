@@ -4900,9 +4900,9 @@ safe_export!(reovim_redraw_wildmenu, (xp:&Expand,found:&FoundNames,selected:i32,
         }
     }
     let mut group=0;
-    let win_ptr = curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    let fill=crate::upcalls_l6_grid::reovim_upcall_l6g_stl_fillchar_status(&mut group, win_ptr);
-    let attribute=crate::upcalls_l6_screen::reovim_upcall_l6s_screen_window_highlight(win_ptr,group);
+    let window=curwin_live().expect("a current window");
+    let fill=crate::upcalls_l6_grid::reovim_upcall_l6g_stl_fillchar_status(&mut group, window);
+    let attribute=window.group_attribute(group);
     let mut length=if *first==0 { *buffer=0;0 } else { *buffer=b'<';*buffer.add(1)=b' ';*buffer.add(2)=0;2 };
     cells=length as i32;
     let mut index = *first;

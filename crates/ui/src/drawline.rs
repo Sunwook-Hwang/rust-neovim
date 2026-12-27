@@ -9,9 +9,6 @@ use reovim_state::typed_refs::{
 use std::rc::Rc;
 
 #[repr(C)]
-pub struct LineDeps {}
-
-#[repr(C)]
 pub struct LineVars {
     pub line: i32,
     pub fold: FoldInfo,
@@ -236,30 +233,14 @@ const VALID_WINDOW_COLUMN: i32 = 2;
 pub(crate) fn screen_host() -> *const Screen {
     &Screen
 }
-#[inline]
-pub(crate) fn grid_host() -> *const crate::grid::controller::GridCtl {
-    &crate::grid::controller::GridCtl
-}
 pub(crate) use crate::cursor::viewport::col_off as column_offset;
 use crate::cursor::viewport::col_off2 as column_offset2;
 
 use crate::screen::load;
 fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
-    let Ok(index) = usize::try_from(kind) else {
-        return 0;
-    };
-    let local = win.read(win::NS_HL_ATTR);
-    // SAFETY: Highlight attribute tables are initialized on the main editor thread and `index` is a valid highlight index.
-    unsafe {
-        let attrs = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
-            local
-        } else {
-            *crate::highlight::core::active_attributes()
-        };
-        core::slice::from_raw_parts(attrs, index + 1)[index]
-    }
+    win.group_attribute(kind)
 }
-use crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs as blend;
+use crate::highlight::core::hl_blend_attrs_safe as blend;
 use crate::highlight::core::hl_combine_attr_safe as combine;
 use crate::highlight::core::syn_attr2entry_safe as attribute_entry;
 use crate::highlight_group::boundary::reovim_group_syn_id2attr as group_attribute;
@@ -420,15 +401,7 @@ fn put_character(
     let maximum = destination.len() as i32;
     debug_assert!(!destination.is_empty() && destination[0] != 0);
     let cells = if text[0] == b'\t' {
-        // SAFETY: For `'\t'`, `buffer` has a valid/null `TABSTOPS` pointer.
-        unsafe {
-            crate::render::reovim_tabstop_padding(
-                column,
-                buffer.read(buf::TABSTOP_VALUE),
-                buffer.read(buf::TABSTOPS).cast_const(),
-            )
-        }
-        .min(maximum)
+        buffer.tab_cells(column).min(maximum)
     } else if text[0] < 128 {
         1
     } else {
@@ -572,63 +545,12 @@ pub(crate) fn fill_foldcolumn_core(
         }
     }
 }
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn reovim_fill_foldcolumn(
-    win: *mut c_void,
-    fold: FoldInfo,
-    line: i32,
-    attr: i32,
-    width: i32,
-    virtual_line: bool,
-    offset: *mut i32,
-    output_columns: *mut i32,
-    output: *mut u32,
-) {
-    let wlen = width.max(0) as usize;
-    // SAFETY: Caller passes a live window pointer and valid output buffers (or `offset` into `linebuf`).
-    let (win_ref, output_target, linebuf_offset) = unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(win).as_live();
-        if !output.is_null() {
-            let columns = core::slice::from_raw_parts_mut(output_columns, wlen);
-            let chars = core::slice::from_raw_parts_mut(output, wlen);
-            (win_ref, Some((columns, chars)), None)
-        } else {
-            (win_ref, None, Some(&mut *offset))
-        }
-    };
-    let spec = FoldFillSpec {
-        fold,
-        line,
-        attr,
-        width,
-        virtual_line,
-    };
-    if let Some((columns, chars)) = output_target {
-        fill_foldcolumn_core(win_ref, spec, FoldTarget::Output { columns, chars });
-    } else if let Some(off) = linebuf_offset {
-        let needed = (*off).max(0) as usize + wlen;
-        crate::grid::controller::with_linebuf_mut(|char_buf, attr_buf, vcol| {
-            fill_foldcolumn_core(
-                win_ref,
-                spec,
-                FoldTarget::Linebuf {
-                    offset: off,
-                    vcol: &mut vcol[..needed],
-                    attr_buf: &mut attr_buf[..needed],
-                    char_buf: &mut char_buf[..needed],
-                },
-            );
-        });
-    }
-}
-
 pub(crate) fn reovim_get_extra_buf(size: usize) -> *mut u8 {
     EXTRA_LINE_BUF.with_borrow_mut(|b| b.ensure_size(size).as_mut_ptr())
 }
 pub(crate) use advance_color as reovim_advance_color_col;
-pub(crate) fn reovim_margin_columns_win(win: WindowRef) -> (i32, i32) {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { win.as_live() };
+pub(crate) fn reovim_margin_columns_win(win: LiveWindow<'_>) -> (i32, i32) {
+    let live_win = win;
     let (offset, offset2) = (column_offset(live_win), column_offset2(live_win));
     let width1 = live_win.read(win::VIEW_WIDTH) - offset;
     let width2 = width1 + offset2;
@@ -685,7 +607,7 @@ pub(crate) fn reovim_draw_col_buf(
 }
 pub(crate) use fill_column as reovim_draw_col_fill;
 pub(crate) fn reovim_draw_foldcolumn(live_win: LiveWindow<'_>, line: &mut LineVars) {
-    let win = live_win.raw();
+    let win = live_win;
     let width = crate::screen::reovim_compute_foldcolumn(win, 0);
     if width <= 0 {
         return;
@@ -763,18 +685,7 @@ pub(crate) fn reovim_draw_sign(
         fill_column(line, ascii_cell(b' '), 2, column_attr);
     }
 }
-// Shared predicate; `_host` kept for callers passing `StatusHost.lines` (`*const c_void`).
-/// # Safety
-/// Window pointer obeys the native line-rendering contract.
-pub unsafe extern "C" fn reovim_use_cursor_line_highlight(
-    win: *mut c_void,
-    line: i32,
-    _host: *const LineDeps,
-) -> bool {
-    // SAFETY: Caller passes a valid non-null window pointer.
-    let live_win = unsafe { WindowRef::from_raw_unchecked(win).as_live() };
-    cursorline_highlight(live_win, line)
-}
+pub(crate) use cursorline_highlight as reovim_use_cursor_line_highlight;
 
 fn is_cursor_number_row(
     cursorline_active: bool,
@@ -939,25 +850,21 @@ pub(crate) fn reovim_get_rightmost_vcol(live_win: LiveWindow<'_>, columns: &[i32
     max_non_negative_column(right, columns)
 }
 pub(crate) fn reovim_apply_cursorline_highlight(live_win: LiveWindow<'_>, line: &mut LineVars) {
-    let win = live_win.raw();
+    let win = live_win;
     line.cursorline_attribute = window_attribute(live_win, CURSORLINE_HIGHLIGHT);
     let is_quickfix = live_win
         .read_linked::<reovim_state::typed_refs::BufferTag>(win::BUFFER)
         .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix));
-    // SAFETY: Highlight table, screen state, and quickfix queries run on the main editor thread.
-    unsafe {
-        let attrs = attribute_entry(line.cursorline_attribute);
-        if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
-            line.low_priority_attribute = line.cursorline_attribute;
-        } else if (reovim_base::live_state::mode_state() & 0x10) == 0
-            && is_quickfix
-            && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win.as_ptr())
-                == line.line
-        {
-            line.line_attribute = combine(line.cursorline_attribute, line.line_attribute);
-        } else {
-            line.line_attribute = line.cursorline_attribute;
-        }
+    let attrs = attribute_entry(line.cursorline_attribute);
+    if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
+        line.low_priority_attribute = line.cursorline_attribute;
+    } else if (reovim_base::live_state::mode_state() & 0x10) == 0
+        && is_quickfix
+        && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win) == line.line
+    {
+        line.line_attribute = combine(line.cursorline_attribute, line.line_attribute);
+    } else {
+        line.line_attribute = line.cursorline_attribute;
     }
 }
 pub(crate) fn reovim_win_line_start(live_win: LiveWindow<'_>, line: &mut LineVars) {
@@ -980,50 +887,40 @@ fn invoke_range_end_coords(
         (line - 1, end)
     }
 }
-pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, offset: i32) -> i32 {
+pub(crate) fn reovim_invoke_range_next(
+    win: LiveWindow<'_>,
+    line: i32,
+    begin: i32,
+    offset: i32,
+) -> i32 {
     let offset = offset.max(1);
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let buffer = win.as_live().read(win::BUFFER);
-        let text = crate::value::window::eval_retired::reovim_buffer_get_line(buffer, line);
-        let length =
-            crate::value::window::eval_retired::reovim_buffer_get_line_len(buffer.cast(), line);
-        let line_bytes = core::slice::from_raw_parts(text, length.max(0) as usize + 1);
+    let buffer = win.buffer().expect("live w_buffer");
+    let (length, end) = crate::storage::memline::with_buf_line_cstr(buffer, line, |text| {
+        let length = text.len() as i32 - 1;
         let end = if offset <= length - begin {
             let end = begin + offset;
-            let mb_off = if end >= 0 && (end as usize) < line_bytes.len() {
-                crate::value::mbyte::reovim_mb_off_next(
-                    line_bytes.as_ptr(),
-                    line_bytes[end as usize..].as_ptr(),
-                )
-            } else {
-                0
-            };
-            end + mb_off
+            end + usize::try_from(end).map_or(0, |at| reovim_base::mbyte::next_off(text, at) as i32)
         } else {
             i32::MAX
         };
-        let (end_row, end_col) = invoke_range_end_coords(line, begin, offset, length, end);
-        crate::decoration::providers_invoke_range(win.as_live(), line - 1, begin, end_row, end_col);
-        crate::cursor::viewport::validate_vcol(win.as_live());
-        end
-    }
+        (length, end)
+    });
+    let (end_row, end_col) = invoke_range_end_coords(line, begin, offset, length, end);
+    crate::decoration::providers_invoke_range(win, line - 1, begin, end_row, end_col);
+    crate::cursor::viewport::validate_vcol(win);
+    end
 }
 pub(crate) fn reovim_decor_providers_setup(
     rows: i32,
     from_start: bool,
     line: i32,
     column: i32,
-    win: WindowRef,
+    win: LiveWindow<'_>,
 ) -> i32 {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let (live_win, off1, off2) = unsafe {
-        let live_win = win.as_live();
-        let off1 = column_offset(live_win);
-        let off2 = column_offset2(live_win);
-        crate::decoration::providers_invoke_line(live_win, line - 1);
-        (live_win, off1, off2)
-    };
+    let live_win = win;
+    let off1 = column_offset(live_win);
+    let off2 = column_offset2(live_win);
+    crate::decoration::providers_invoke_line(live_win, line - 1);
     crate::cursor::viewport::validate_vcol(live_win);
     let width = live_win.read(win::VIEW_WIDTH) - off1;
     let remaining = if live_win.read(win::WRAP) != 0 {
@@ -1066,11 +963,13 @@ fn fill_breakindent_cells(line: &mut LineVars, count: i32, base_attr: i32, margi
     }
     advance_selection_bounds(line, before);
 }
-pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap_attribute: i32) {
-    let win_ptr = win.as_ptr();
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let (live_win, plan) = unsafe {
-        let live_win = win.as_live();
+pub(crate) fn reovim_handle_breakindent(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
+    gap_attribute: i32,
+) {
+    let (live_win, plan) = {
+        let live_win = win;
         if live_win.read(win::BREAKINDENT) != 0
             && (line.row > line.start_row + line.filler_lines || line.need_showbreak)
         {
@@ -1078,11 +977,12 @@ pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap
             if line.diff_highlight != 0 {
                 attr = combine(attr, window_attribute(live_win, line.diff_highlight));
             }
-            let text = crate::value::window::eval_retired::reovim_buffer_get_line(
-                live_win.read(win::BUFFER).cast(),
-                line.line,
-            );
-            let mut count = crate::value::indent::reovim_get_breakindent_win(win_ptr, text);
+            let buffer = live_win.buffer().expect("live w_buffer");
+            let mut count =
+                crate::storage::memline::with_buf_line_cstr(buffer, line.line, |text| {
+                    let text = core::ffi::CStr::from_bytes_until_nul(text).unwrap_or_default();
+                    crate::value::indent::get_breakindent_win(live_win, text)
+                });
             if line.row == line.start_row {
                 count -= column_offset2(live_win);
                 if line.extra_count < 0 {
@@ -1116,12 +1016,11 @@ pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap
     }
 }
 pub(crate) fn reovim_handle_showbreak_and_filler(
-    win: WindowRef,
+    win: LiveWindow<'_>,
     line: &mut LineVars,
     gap_attribute: i32,
 ) {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let live_win = unsafe { win.as_live() };
+    let live_win = win;
     let remaining = live_win.read(win::VIEW_WIDTH) - line.offset;
     if line.filler_todo > line.filler_lines - line.virtual_line_count {
         fill_column(line, ascii_cell(b' '), remaining, 0);
@@ -1293,7 +1192,7 @@ fn write_virt_text_cell(
 }
 
 pub(crate) fn reovim_draw_virt_text_item(
-    buffer: BufferRef,
+    buffer: LiveBuffer<'_>,
     mut column: i32,
     text: &[VirtChunk],
     mode: i32,
@@ -1301,82 +1200,75 @@ pub(crate) fn reovim_draw_virt_text_item(
     mut virtual_column: i32,
     mut skip_cells: i32,
 ) -> i32 {
-    // SAFETY: `buffer` is a live `BufferRef`; `text` chunks and `linebuf_*` are valid on the main thread.
-    unsafe {
-        let live_buf = buffer.as_live();
-        let mut src_bytes: &[u8] = &[];
-        let mut attribute = 0;
-        let mut position = 0;
-        if column < maximum {
-            crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
-                while column < maximum {
-                    if skip_cells >= 0 && src_bytes.is_empty() {
-                        if position >= text.len() {
-                            break;
-                        }
-                        attribute = 0;
-                        let Some(source) =
-                            crate::decoration::next_virt_chunk(text, &mut position, &mut attribute)
-                        else {
-                            break;
-                        };
-                        src_bytes = source.to_bytes();
+    let live_buf = buffer;
+    let mut src_bytes: &[u8] = &[];
+    let mut attribute = 0;
+    let mut position = 0;
+    if column < maximum {
+        crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
+            while column < maximum {
+                if skip_cells >= 0 && src_bytes.is_empty() {
+                    if position >= text.len() {
+                        break;
                     }
-                    while skip_cells > 0 && !src_bytes.is_empty() {
-                        let length = cluster_length(src_bytes);
-                        let cells = if src_bytes[0] == b'\t' {
-                            crate::render::reovim_tabstop_padding(
-                                virtual_column,
-                                live_buf.read(buf::TABSTOP_VALUE),
-                                live_buf.read(buf::TABSTOPS).cast_const(),
-                            )
-                        } else {
-                            slice_cells(src_bytes)
-                        };
-                        skip_cells -= cells;
-                        virtual_column += cells;
-                        src_bytes = &src_bytes[length..];
-                    }
-                    let mut drawing: &[u8] = if skip_cells < 0 { b" " } else { src_bytes };
-                    if drawing.is_empty() {
-                        continue;
-                    }
-                    debug_assert!(skip_cells <= 0);
-                    let mut through = false;
-                    let col_idx = column as usize;
-                    let attr = match mode {
-                        2 => combine(attrs[col_idx], attribute),
-                        3 => {
-                            through = drawing[0] == b' ';
-                            blend(attrs[col_idx], attribute, &mut through)
-                        }
-                        _ => attribute,
+                    attribute = 0;
+                    let Some(source) =
+                        crate::decoration::next_virt_chunk(text, &mut position, &mut attribute)
+                    else {
+                        break;
                     };
-                    let cells = write_virt_text_cell(
-                        live_buf,
-                        chars,
-                        attrs,
-                        VirtCellDraw {
-                            column,
-                            maximum,
-                            virtual_column,
-                            attr,
-                            through,
-                        },
-                        &mut drawing,
-                    );
-                    column += cells;
-                    if skip_cells < 0 {
-                        skip_cells += 1;
-                    } else {
-                        virtual_column += cells;
-                        src_bytes = drawing;
-                    }
+                    src_bytes = source.to_bytes();
                 }
-            });
-        }
-        column
+                while skip_cells > 0 && !src_bytes.is_empty() {
+                    let length = cluster_length(src_bytes);
+                    let cells = if src_bytes[0] == b'\t' {
+                        live_buf.tab_cells(virtual_column)
+                    } else {
+                        slice_cells(src_bytes)
+                    };
+                    skip_cells -= cells;
+                    virtual_column += cells;
+                    src_bytes = &src_bytes[length..];
+                }
+                let mut drawing: &[u8] = if skip_cells < 0 { b" " } else { src_bytes };
+                if drawing.is_empty() {
+                    continue;
+                }
+                debug_assert!(skip_cells <= 0);
+                let mut through = false;
+                let col_idx = column as usize;
+                let attr = match mode {
+                    2 => combine(attrs[col_idx], attribute),
+                    3 => {
+                        through = drawing[0] == b' ';
+                        blend(attrs[col_idx], attribute, &mut through)
+                    }
+                    _ => attribute,
+                };
+                let cells = write_virt_text_cell(
+                    live_buf,
+                    chars,
+                    attrs,
+                    VirtCellDraw {
+                        column,
+                        maximum,
+                        virtual_column,
+                        attr,
+                        through,
+                    },
+                    &mut drawing,
+                );
+                column += cells;
+                if skip_cells < 0 {
+                    skip_cells += 1;
+                } else {
+                    virtual_column += cells;
+                    src_bytes = drawing;
+                }
+            }
+        });
     }
+    column
 }
 /// One active range placed on the row being drawn.
 struct PlacedVirt {
@@ -1470,15 +1362,14 @@ struct VirtPlacement {
 }
 
 pub(crate) fn reovim_draw_virt_text(
-    win: WindowRef,
-    buffer: BufferRef,
+    win: LiveWindow<'_>,
+    buffer: LiveBuffer<'_>,
     offset: i32,
     end_column: &mut i32,
     row: i32,
 ) {
     use crate::decoration::with_decor_state;
-    // SAFETY: `win` is the live window whose line is being drawn.
-    let maximum = unsafe { win.as_live() }.read(win::VIEW_WIDTH);
+    let maximum = win.read(win::VIEW_WIDTH);
     let (do_eol, count) = with_decor_state(|state| (state.eol_col > -1, state.active_len()));
     let mut placement = VirtPlacement {
         offset,
@@ -1555,59 +1446,50 @@ fn write_skipcol_overflow_markers(view_width: i32, skip_num: bool) {
 }
 
 pub(crate) fn reovim_wlv_put_linebuf(
-    win: WindowRef,
+    win: LiveWindow<'_>,
     line: &LineVars,
     end_column: i32,
     clear_end: bool,
     background: i32,
     mut flags: i32,
 ) {
-    // SAFETY: `win` is a live `WindowRef`; `linebuf_*` and grid controller are active on the main thread.
-    unsafe {
-        let live_win = win.as_live();
-        let view_width = live_win.read(win::VIEW_WIDTH);
-        let view = live_win.read(win::GRIDVIEW);
-        let mut start = 0;
-        // What is behind the last cell of the window belongs to its neighbour. Only the right half
-        // of a double-width cell in the last column goes there: the separator, drawn after it, sees
-        // by it that the character is cut. (Mirrored, that half has no place in the row.)
-        let rightleft = live_win.read(win::RIGHTLEFT) != 0;
-        let cut_cell = !rightleft && line.column - line.bogus_columns > view_width;
-        let mut end = end_column.min(view_width + i32::from(cut_cell));
-        let mut clear_width = if clear_end { view_width } else { end };
-        debug_assert!(flags & 1 == 0);
-        if rightleft {
-            crate::grid::controller::linebuf_mirror(
-                &mut start,
-                &mut end,
-                &mut clear_width,
-                view_width,
-            );
-            flags |= 1;
-        }
-        if line.row == 0
-            && live_win.read(win::SKIPCOL) > 0
-            && !reovim_base::option_values::has_showbreak(live_win)
-            && !(live_win.read(win::LIST) != 0 && live_win.read(win::LIST_CHAR_STATE).precedes != 0)
-        {
-            let skip_num =
-                live_win.read(win::NUMBER) != 0 && live_win.read(win::RELATIVENUMBER) != 0;
-            write_skipcol_overflow_markers(view_width, skip_num);
-        }
-        let (grid, row, offset) = view.adjust(line.row, 0);
-        crate::grid::controller::grid_put_linebuf(
-            grid,
-            row,
-            offset,
-            start,
-            end,
-            clear_width,
-            background,
-            0,
-            line.virtual_column - 1,
-            flags,
-        );
+    let live_win = win;
+    let view_width = live_win.read(win::VIEW_WIDTH);
+    let view = live_win.read(win::GRIDVIEW);
+    let mut start = 0;
+    // What is behind the last cell of the window belongs to its neighbour. Only the right half
+    // of a double-width cell in the last column goes there: the separator, drawn after it, sees
+    // by it that the character is cut. (Mirrored, that half has no place in the row.)
+    let rightleft = live_win.read(win::RIGHTLEFT) != 0;
+    let cut_cell = !rightleft && line.column - line.bogus_columns > view_width;
+    let mut end = end_column.min(view_width + i32::from(cut_cell));
+    let mut clear_width = if clear_end { view_width } else { end };
+    debug_assert!(flags & 1 == 0);
+    if rightleft {
+        crate::grid::controller::linebuf_mirror(&mut start, &mut end, &mut clear_width, view_width);
+        flags |= 1;
     }
+    if line.row == 0
+        && live_win.read(win::SKIPCOL) > 0
+        && !reovim_base::option_values::has_showbreak(live_win)
+        && !(live_win.read(win::LIST) != 0 && live_win.read(win::LIST_CHAR_STATE).precedes != 0)
+    {
+        let skip_num = live_win.read(win::NUMBER) != 0 && live_win.read(win::RELATIVENUMBER) != 0;
+        write_skipcol_overflow_markers(view_width, skip_num);
+    }
+    let (grid, row, offset) = view.adjust(line.row, 0);
+    crate::grid::controller::grid_put_linebuf(
+        grid,
+        row,
+        offset,
+        start,
+        end,
+        clear_width,
+        background,
+        0,
+        line.virtual_column - 1,
+        flags,
+    );
 }
 
 fn build_statuscol_str(
@@ -1663,14 +1545,13 @@ fn statuscol_highlights<'a>(
 }
 
 pub(crate) fn reovim_draw_statuscol(
-    win: WindowRef,
+    win: LiveWindow<'_>,
     line: &mut LineVars,
     virtual_line: i32,
     column_rows: i32,
     column: &mut crate::statusline::StatusColumn,
 ) {
-    // SAFETY: `win` is a live `WindowRef` and `column` is a valid mutable `StatusColumn` on the main thread.
-    let mut live_win = unsafe { win.as_live_mut() };
+    let mut live_win = win.to_mut();
     let line_number =
         line.line - i32::from(line.virtual_line_count - line.filler_todo < line.virtual_below);
     let relative = if virtual_line == -line.filler_lines
@@ -1798,26 +1679,17 @@ pub fn reovim_drawline_free_all_mem() {
     EXTRA_LINE_BUF.with_borrow_mut(ExtraLineBuffer::release);
 }
 
-pub(crate) fn reovim_get_lcs_ext(
-    win: WindowRef,
-    wrap_flags: usize,
-    ext: usize,
-    insecure: u32,
-) -> u32 {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread and `wrap_flags`/`ext` are valid `win_T` `u32` offsets.
-    unsafe {
-        let live_win = win.as_live();
-        if live_win.read(win::WRAP) != 0 {
-            return 0;
-        }
-        if load::<u32>(win.as_ptr(), wrap_flags) & insecure != 0 {
-            return ascii_cell(b'>');
-        }
-        if live_win.read(win::LIST) != 0 {
-            load(win.as_ptr(), ext)
-        } else {
-            0
-        }
+pub(crate) fn reovim_get_lcs_ext(win: LiveWindow<'_>, insecure: u32) -> u32 {
+    if win.read(win::WRAP) != 0 {
+        return 0;
+    }
+    if win.read(win::WRAP_FLAGS) & insecure != 0 {
+        return ascii_cell(b'>');
+    }
+    if win.read(win::LIST) != 0 {
+        win.read(win::LIST_CHAR_STATE).extends
+    } else {
+        0
     }
 }
 

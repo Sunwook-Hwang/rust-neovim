@@ -375,69 +375,62 @@ pub fn ex_match(e: &mut ExCommand<'_>) {
         return;
     }
     let id = e.line2;
-    // SAFETY: `curwin` is a live window and `e.arg` the NUL-terminated argument of a live
-    // `Exarg` on the main editor thread; nothing writes to the argument, and every offset
-    // passed back as a pointer is at most its length.
-    unsafe {
-        let mut curwin =
-            WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr())
-                .as_live_mut();
-        if e.skip == 0 {
-            match_delete(&mut curwin, id, false);
+    let mut curwin =
+        crate::value::window::host::curwin_live_mut().expect("there is a current window");
+    if e.skip == 0 {
+        match_delete(&mut curwin, id, false);
+    }
+    let arg_text = e.arg_cstr();
+    let text = arg_text.to_bytes();
+    let at = |offset: usize| text.get(offset).copied().unwrap_or(0);
+    let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
+    let end = if ends(at(0)) {
+        0
+    } else if is_ex_match_none(text) {
+        4
+    } else {
+        let split = text
+            .iter()
+            .position(|&b| matches!(b, b' ' | b'\t'))
+            .unwrap_or(text.len());
+        let delimiter_at = split + white_len(&text[split..]);
+        if delimiter_at == text.len() {
+            report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(arg_text));
+            return;
         }
-        let arg_text = e.arg_cstr();
-        let text = arg_text.to_bytes();
-        let at = |offset: usize| text.get(offset).copied().unwrap_or(0);
-        let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
-        let end = if ends(at(0)) {
-            0
-        } else if is_ex_match_none(text) {
-            4
-        } else {
-            let split = text
-                .iter()
-                .position(|&b| matches!(b, b' ' | b'\t'))
-                .unwrap_or(text.len());
-            let delimiter_at = split + white_len(&text[split..]);
-            if delimiter_at == text.len() {
-                report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(arg_text));
+        let delimiter = text[delimiter_at];
+        let end =
+            delimiter_at + 1 + regex::split_pattern(&text[delimiter_at + 1..], delimiter, true).end;
+        if e.skip == 0 {
+            let after = text.get(end + 1..).unwrap_or(&[]);
+            if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {
+                let message = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
+                    c"E488: Trailing characters: %s",
+                    CStr::from_bytes_until_nul(&arg_text.to_bytes_with_nul()[end..]).ok(),
+                );
+                e.set_error_ptr(message);
                 return;
             }
-            let delimiter = text[delimiter_at];
-            let end = delimiter_at
-                + 1
-                + regex::split_pattern(&text[delimiter_at + 1..], delimiter, true).end;
-            if e.skip == 0 {
-                let after = text.get(end + 1..).unwrap_or(&[]);
-                if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {
-                    let message = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
-                        c"E488: Trailing characters: %s",
-                        CStr::from_bytes_until_nul(&arg_text.to_bytes_with_nul()[end..]).ok(),
-                    );
-                    e.set_error_ptr(message);
-                    return;
-                }
-                if at(end) != delimiter {
-                    report_match_error(
-                        MatchError::InvalidArg2,
-                        MatchErrorArg::Text(&owned_text(&text[delimiter_at..])),
-                    );
-                    return;
-                }
-                match_add(
-                    &mut curwin,
-                    &text[..split],
-                    MatchTarget::Pattern(&text[delimiter_at + 1..end]),
-                    10,
-                    id,
-                    0,
+            if at(end) != delimiter {
+                report_match_error(
+                    MatchError::InvalidArg2,
+                    MatchErrorArg::Text(&owned_text(&text[delimiter_at..])),
                 );
+                return;
             }
-            end
-        };
-        let next = text[end..].iter().position(|b| matches!(b, b'|' | b'\n'));
-        e.set_next_in_arg(next.map(|next| end + next + 1));
-    }
+            match_add(
+                &mut curwin,
+                &text[..split],
+                MatchTarget::Pattern(&text[delimiter_at + 1..end]),
+                10,
+                id,
+                0,
+            );
+        }
+        end
+    };
+    let next = text[end..].iter().position(|b| matches!(b, b'|' | b'\n'));
+    e.set_next_in_arg(next.map(|next| end + next + 1));
 }
 
 #[cfg(test)]

@@ -85,15 +85,7 @@ upcall_export!(reovim_upcall_l6g_schar_get, (buf_out: *mut u8, sc: u32) -> usize
 upcall_export!(safe reovim_upcall_l6g_schar_high, (sc: u32) -> bool, abi::reovim_grid_schar_high(sc));
 upcall_export!(safe reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i32, abi::reovim_grid_schar_get_first_codepoint(sc));
 upcall_export!(safe reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
-upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, stl::string_width(text));
-upcall_export!(reovim_upcall_l6g_stl_connected, (win: *mut c_void) -> bool, stl::reovim_stl_connected(win));
-upcall_export!(reovim_upcall_l6g_stl_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, stl::reovim_fillchar_status(group, win));
-upcall_export!(reovim_upcall_l6g_stl_win_redr_status, (win: *mut c_void), stl::reovim_win_redr_status(win));
-upcall_export!(
-    reovim_upcall_l6g_stl_draw_tabline,
-    (),
-    stl::reovim_draw_tabline()
-);
+upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, if text.is_null() { 0 } else { stl::string_width(core::ffi::CStr::from_ptr(text.cast()).to_bytes()) });
 upcall_export!(reovim_upcall_l6g_stl_get_trans_bufname, (buf: *mut c_void), stl::retired::get_trans_bufname(buf));
 upcall_export!(safe reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
 upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));
@@ -215,6 +207,22 @@ pub fn reovim_upcall_l6g_grid_ins_lines(
 #[unsafe(export_name = "reovim_upcall_l6g_grid_line_start")]
 pub fn reovim_upcall_l6g_grid_line_start(view: GridView, row: i32) {
     super::controller::grid_line_start(view, row);
+}
+#[unsafe(export_name = "reovim_upcall_l6g_stl_connected")]
+pub fn reovim_upcall_l6g_stl_connected(win: LiveWindow<'_>) -> bool {
+    stl::is_window_connected(win)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_stl_fillchar_status")]
+pub fn reovim_upcall_l6g_stl_fillchar_status(group: &mut i32, win: LiveWindow<'_>) -> u32 {
+    stl::reovim_fillchar_status(group, win)
+}
+#[unsafe(export_name = "reovim_upcall_l6g_stl_win_redr_status")]
+pub fn reovim_upcall_l6g_stl_win_redr_status(win: LiveWindow<'_>) {
+    stl::reovim_win_redr_status(win);
+}
+#[unsafe(export_name = "reovim_upcall_l6g_stl_draw_tabline")]
+pub fn reovim_upcall_l6g_stl_draw_tabline() {
+    stl::reovim_draw_tabline();
 }
 #[unsafe(export_name = "reovim_upcall_l6g_win_grid_alloc")]
 pub fn reovim_upcall_l6g_win_grid_alloc(win: &mut LiveWindowMut<'_>) {

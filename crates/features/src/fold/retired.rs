@@ -265,7 +265,7 @@ safe_entry!("hasFolding",entry_hasFolding,(w:Window,line:i32,first:*mut i32,last
 safe_entry!("hasFoldingWin",entry_hasFoldingWin,(w:Window,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,
     fold_has_window_internal(w,line,first,last,cache,info));
 safe_entry!("lineFolded",entry_lineFolded,(w:Window,line:i32)->bool,reovim_fold_line_folded(w,line));
-safe_entry!("fold_info",entry_fold_info,(w:Window,line:i32)->FoldInfo,fold_info(w,line));
+safe_entry!("fold_info",entry_fold_info,(w:Window,line:i32)->FoldInfo,fold_info(live_window(w),line));
 safe_entry!("foldmethodIsManual",entry_foldmethodIsManual,(w:Window)->bool,reovim_fold_method_manual(w));
 safe_entry!("foldmethodIsIndent",entry_foldmethodIsIndent,(w:Window)->bool,reovim_fold_method_indent(w));
 safe_entry!("foldmethodIsExpr",entry_foldmethodIsExpr,(w:Window)->bool,reovim_fold_method_expr(w));

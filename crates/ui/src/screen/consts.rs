@@ -45,7 +45,6 @@ pub(crate) const SPACE: u32 = 32;
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
 /// `offsetof(win_T, w_ns_hl_attr)`
-pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
 /// `offsetof(win_T, w_stl_cursor)`
 pub(crate) const WIN_STATUS_CURSOR: usize = 712;
 /// `offsetof(win_T, w_stl_empty)`

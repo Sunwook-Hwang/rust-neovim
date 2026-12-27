@@ -133,7 +133,7 @@ c!(reovim_upcall_l6u_syn_get_info, (*mut i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_id, (*mut c_void, i32, i32, i32, *mut bool, i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_stack_item, (i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_sub_char, () -> i32);
-c!(reovim_upcall_l6u_syn_present, (*mut c_void) -> bool);
+r!(reovim_upcall_l6u_syn_present, (reovim_base::typed_refs::LiveWindow<'_>) -> bool);
 r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
 r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32) -> *mut u8);
 c!(reovim_upcall_l6u_syn_maybe_enable, ());

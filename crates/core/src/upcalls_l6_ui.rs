@@ -168,7 +168,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_stack_item(a0: i32) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_sub_char() -> i32;
-    pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
     pub fn reovim_upcall_l6u_syn_stack_free_all(block: *mut c_void);
     pub safe fn reovim_upcall_l6u_sign_free_all();
@@ -186,6 +185,9 @@ pub use ui_client_test_stubs::*;
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_syn_present(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l6u_syn_get_syntax_name(
         xp: &reovim_base::expand::Expand,
         idx: i32,
@@ -213,6 +215,11 @@ unsafe extern "Rust" {
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod ui_client_test_stubs {
     use super::*;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_present(_: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
+        false
+    }
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6u_syn_get_syntax_name(
@@ -354,7 +361,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_syn_get_id(V, N, N, N, *mut B, N) -> N;
         reovim_upcall_l6u_syn_get_stack_item(N) -> N;
         reovim_upcall_l6u_syn_get_sub_char() -> N;
-        reovim_upcall_l6u_syn_present(V) -> B;
         reovim_upcall_l6u_syn_maybe_enable();
         reovim_upcall_l6u_syn_stack_free_all(V);
         reovim_upcall_l6u_sign_free_all();

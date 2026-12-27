@@ -1,13 +1,9 @@
 //! Retired `drawline.c` (REOVIM_RUST_CORE): its C entry points and native helper callbacks.
 #![allow(non_upper_case_globals)]
 use crate::screen::{FoldInfo, SharedByLines};
-use core::{ffi::c_void, ptr};
 
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
 pub(super) use reovim_display::diff::retired::{diff_check_with_linestatus, diff_find_change};
-
-// Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
-pub static reovim_line_host: super::LineDeps = super::LineDeps {};
 
 /// Pure-Rust line-number formatter matching `left ? "%-*d " : "%*d "` (`RS-004`).
 pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: i32) {
@@ -68,7 +64,7 @@ pub(crate) struct LinePlace {
 
 /// Draws a line of `win` and returns the row behind it.
 pub(crate) fn draw_line(
-    win: reovim_state::typed_refs::WindowRef,
+    win: reovim_state::typed_refs::LiveWindow<'_>,
     place: LinePlace,
     shared: &mut SharedByLines,
 ) -> i32 {
@@ -84,39 +80,6 @@ pub(crate) fn draw_line(
         &mut None,
         &mut None,
     )
-}
-
-/// `bool use_cursor_line_highlight(win_T *wp, linenr_T lnum)`
-///
-/// # Safety
-/// Retains the C entry point of the retired `drawline.c`; Native editor state is live.
-pub unsafe extern "C" fn use_cursor_line_highlight(wp: *mut c_void, lnum: i32) -> bool {
-    unsafe { super::reovim_use_cursor_line_highlight(wp, lnum, ptr::null()) }
-}
-
-/// `void fill_foldcolumn(win_T *wp, foldinfo_T foldinfo, linenr_T lnum, int attr, int fdc,
-///   bool is_virt, int *wlv_off, colnr_T *out_vcol, schar_T *out_buffer)`
-///
-/// # Safety
-/// Retains the C entry point of the retired `drawline.c`; Native editor state is live.
-#[unsafe(export_name = "fill_foldcolumn")]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn fill_foldcolumn(
-    wp: *mut c_void,
-    foldinfo: FoldInfo,
-    lnum: i32,
-    attr: i32,
-    fdc: i32,
-    is_virt: bool,
-    wlv_off: *mut i32,
-    out_vcol: *mut i32,
-    out_buffer: *mut u32,
-) {
-    unsafe {
-        super::reovim_fill_foldcolumn(
-            wp, foldinfo, lnum, attr, fdc, is_virt, wlv_off, out_vcol, out_buffer,
-        )
-    }
 }
 
 /// `void drawline_free_all_mem(void)`: `#ifdef EXITFREE` in C; nothing calls it here.

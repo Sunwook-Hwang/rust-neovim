@@ -70,14 +70,7 @@ fn reovim_intro_grid_start(window_grid: bool, row: i32) {
 }
 
 fn reovim_intro_special_key() -> i32 {
-    // SAFETY: `hl_attr_active` points to the live highlight attribute table on the main thread.
-    unsafe {
-        let hl_attr_active = *globals_retired::hl_attr_active
-            .get()
-            .cast_const()
-            .cast::<*const i32>();
-        core::slice::from_raw_parts(hl_attr_active, HLF_8 + 1)[HLF_8]
-    }
+    reovim_base::group_attributes::active().get(HLF_8 as i32)
 }
 
 fn do_intro_line(row: i32, mesg: &CStr, colon: bool, is_logo: bool) {

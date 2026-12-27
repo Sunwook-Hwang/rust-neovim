@@ -118,10 +118,7 @@ fn display_showcmd_statusline(clear: bool) {
         return;
     }
     crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
-        // SAFETY: Single-threaded editor runtime; `w` is the live current window.
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_win_redr_status(w.as_ptr());
-        }
+        crate::upcalls_l6_grid::reovim_upcall_l6g_stl_win_redr_status(w.as_ref());
     });
     crate::value::normal_mode::retired::callbacks::set_cursor();
 }
@@ -131,10 +128,7 @@ fn display_showcmd_tabline(clear: bool) {
         reovim_base::editor_globals::set_redraw_tabline(true);
         return;
     }
-    // SAFETY: Single-threaded editor runtime; tabline grid state is initialized.
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline();
-    }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline();
     crate::value::normal_mode::retired::callbacks::set_cursor();
 }
 

@@ -15,7 +15,7 @@ use core::{
     ptr,
 };
 use reovim_state::typed_refs::BufferRef;
-use reovim_state::typed_refs::LiveBufferMut;
+use reovim_state::typed_refs::LiveBuffer;
 
 use core::pin::Pin;
 use std::collections::HashMap;
@@ -720,8 +720,7 @@ pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListM
     }
 }
 fn with_buf_tree<R>(buffer: BufferRef, f: impl FnOnce(&crate::marktree::Tree) -> R) -> R {
-    // SAFETY: `buffer` is a live `BufferRef` on the main editor thread.
-    let buffer = unsafe { buffer.as_live() };
+    let buffer = buffer.live().expect("a live buffer");
     buffer.with_extmarks(|marks| f(&marks.tree))
 }
 
@@ -786,7 +785,8 @@ pub(crate) fn buf_set_sign(
             } else {
                 0
             };
-        let count = buffer.line_count();
+        let mut buffer = buffer.live_mut().expect("a live buffer");
+        let count = buffer.as_ref().line_count();
         let mark = crate::extmark::NewMark {
             start: (count.min(line) - 1, 0),
             end: None,
@@ -797,12 +797,7 @@ pub(crate) fn buf_set_sign(
             no_undo: true,
             invalidate: true,
         };
-        *id = crate::extmark::extmark_set(
-            &mut LiveBufferMut::from_raw(buffer.as_ptr()).expect("a live buffer"),
-            ns,
-            *id,
-            &mark,
-        );
+        *id = crate::extmark::extmark_set(&mut buffer, ns, *id, &mark);
     }
 }
 
@@ -939,9 +934,9 @@ fn deletable_sign_marks(
 
 /// Deletes the extmark `(ns, id)` of `buffer` with its decoration; false when there is none.
 fn delete_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> bool {
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main editor thread.
-    let buf = unsafe { LiveBufferMut::from_raw(buffer.as_ptr()) };
-    buf.is_some_and(|mut buf| crate::extmark::extmark_del_id(&mut buf, ns, id))
+    buffer
+        .live_mut()
+        .is_some_and(|mut buf| crate::extmark::extmark_del_id(&mut buf, ns, id))
 }
 
 pub(crate) fn sign_place(
@@ -1100,8 +1095,7 @@ pub(crate) fn sign_get_placed_in_buf(
     out: &mut value::ListMut<'_>,
 ) {
     let ns = group_get_ns(group);
-    // SAFETY: `buffer` is a live `BufferRef` on the main editor thread.
-    let nr = unsafe { buffer.number() };
+    let nr = buffer.live().map_or(0, LiveBuffer::number);
     let mut dict = value::DictMut::alloc().expect("sign placed buf dict alloc");
     dict.add_number(b"bufnr", i64::from(nr));
     let mut signs = Vec::new();
@@ -1167,33 +1161,29 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
         report_invalid_id(id);
         return -1;
     }
-    // SAFETY: `buffer` is a live `BufferRef`; `reovim_upcall_l5c_check_cursor_lnum` and
-    // `buffer.as_live()` run on the main editor thread.
-    unsafe {
-        if value::window::buf_jump_open_win(buffer).is_some() {
-            let mut win = crate::value::window::host::curwin_live_mut()
-                .expect("current window is non-null after jump");
-            let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);
-            pos.line = line;
-            win.write(reovim_state::typed_refs::win::CURSOR, pos);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(win.as_ref());
-            crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
-        } else {
-            let live_buf = buffer.as_live();
-            if live_buf
-                .read(reovim_state::typed_refs::buf::FNAME)
-                .is_null()
-            {
-                report_plain_error(SignError::NoBufferName);
-                return -1;
-            }
-            let name_bytes = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FNAME);
-            let mut cmd = vec![0u8; name_bytes.len() + 24];
-            let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-                core::ffi::CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
-            );
+    if value::window::buf_jump_open_win(buffer).is_some() {
+        let mut win = crate::value::window::host::curwin_live_mut()
+            .expect("current window is non-null after jump");
+        let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);
+        pos.line = line;
+        win.write(reovim_state::typed_refs::win::CURSOR, pos);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(win.as_ref());
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
+    } else {
+        let live_buf = buffer.live().expect("a live buffer");
+        if live_buf
+            .read(reovim_state::typed_refs::buf::FNAME)
+            .is_null()
+        {
+            report_plain_error(SignError::NoBufferName);
+            return -1;
         }
+        let name_bytes = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FNAME);
+        let mut cmd = vec![0u8; name_bytes.len() + 24];
+        let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
+            core::ffi::CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
+        );
     }
     crate::fold::reovim_fold_open_cursor();
     line

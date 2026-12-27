@@ -448,60 +448,56 @@ fn border_width_from_value(value: &[u8], none_val: &[u8], shadow_val: &[u8]) -> 
 
 fn vertical(
     size: i32,
-    target: Option<WindowRef>,
+    target: Option<LiveWindow<'_>>,
     cursor: i32,
     above: i32,
     below: i32,
     border: i32,
 ) {
-    // SAFETY: Caller invokes on the main editor thread with valid window/global state.
-    unsafe {
-        pum_state(|s| {
-            let p_ph = reovim_base::option_values::PUMHEIGHT.get();
-            let place_above = should_place_above(size, cursor, above, below, border, p_ph);
-            s.above.set(place_above);
-            let is_cmd =
-                reovim_base::live_state::mode_state() & COMMAND_MODE != 0 && target.is_none();
-            let (row, height) = if place_above {
-                let context = if is_cmd {
-                    0
-                } else if let Some(win_ref) = target {
-                    let live_win = win_ref.as_live();
-                    2.min(live_win.read(win::WROW) - live_win.read(win::CLINE_ROW))
-                } else {
-                    0
-                };
-                compute_vertical_above(size, cursor, above, border, p_ph, context)
+    pum_state(|s| {
+        let p_ph = reovim_base::option_values::PUMHEIGHT.get();
+        let place_above = should_place_above(size, cursor, above, below, border, p_ph);
+        s.above.set(place_above);
+        let is_cmd = reovim_base::live_state::mode_state() & COMMAND_MODE != 0 && target.is_none();
+        let (row, height) = if place_above {
+            let context = if is_cmd {
+                0
+            } else if let Some(win_ref) = target {
+                let live_win = win_ref;
+                2.min(live_win.read(win::WROW) - live_win.read(win::CLINE_ROW))
             } else {
-                let context = if is_cmd {
-                    0
-                } else if let Some(win_ref) = target {
-                    // The callback may change editor state; borrow only after it returns.
-                    validate_height(win_ref.as_live());
-                    let live_win = win_ref.as_live();
-                    3.min(
-                        live_win.read(win::CLINE_ROW) + live_win.read(win::CLINE_HEIGHT)
-                            - live_win.read(win::WROW),
-                    )
-                } else {
-                    0
-                };
-                let cmdline_row = reovim_base::editor_globals::cmdline_row();
-                compute_vertical_below(VerticalBelowInput {
-                    size,
-                    cursor,
-                    above,
-                    below,
-                    border,
-                    p_ph,
-                    cmdline_row,
-                    context,
-                })
+                0
             };
-            s.row.set(row);
-            s.height.set(height);
-        })
-    }
+            compute_vertical_above(size, cursor, above, border, p_ph, context)
+        } else {
+            let context = if is_cmd {
+                0
+            } else if let Some(win_ref) = target {
+                // The callback may change editor state; borrow only after it returns.
+                validate_height(win_ref);
+                let live_win = win_ref;
+                3.min(
+                    live_win.read(win::CLINE_ROW) + live_win.read(win::CLINE_HEIGHT)
+                        - live_win.read(win::WROW),
+                )
+            } else {
+                0
+            };
+            let cmdline_row = reovim_base::editor_globals::cmdline_row();
+            compute_vertical_below(VerticalBelowInput {
+                size,
+                cursor,
+                above,
+                below,
+                border,
+                p_ph,
+                cmdline_row,
+                context,
+            })
+        };
+        s.row.set(row);
+        s.height.set(height);
+    })
 }
 #[derive(Clone, Copy, Debug)]
 struct HorizontalLayoutInput {
@@ -671,12 +667,11 @@ impl MouseAnchorBounds {
     }
 }
 
-fn horizontal(target: Option<WindowRef>, cursor: i32, border: i32) {
+fn horizontal(target: Option<LiveWindow<'_>>, cursor: i32, border: i32) {
     let max = crate::value::window::host::columns_val().max(match target {
         None => 0,
         Some(win_ref) => {
-            // SAFETY: `win_ref` is a live main-thread window reference for the current popup target.
-            let live_win = unsafe { win_ref.as_live() };
+            let live_win = win_ref;
             live_win.read(win::COL) + live_win.read(win::VIEW_WIDTH)
         }
     });
@@ -704,17 +699,10 @@ fn border_width() -> i32 {
     border_width_from_value(border.to_bytes(), b"none", b"shadow")
 }
 fn window_attribute(kind: i32) -> i32 {
-    let local = crate::value::window::host::curwin_live()
-        .map_or(ptr::null_mut(), |w| w.read(win::NS_HL_ATTR));
-    // SAFETY: Main-thread highlight attribute table and optional window-local table are live.
-    unsafe {
-        let attrs = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
-            local
-        } else {
-            *crate::highlight::core::active_attributes()
-        };
-        *attrs.offset(kind as isize)
-    }
+    crate::value::window::host::curwin_live().map_or_else(
+        || reovim_base::group_attributes::active().get(kind),
+        |window| window.group_attribute(kind),
+    )
 }
 use crate::highlight::core::hl_combine_attr_safe as combine_safe;
 thread_local! {
@@ -1114,28 +1102,21 @@ fn check_clear() {
         if s.visible.get() || !s.drawn.get() {
             return;
         }
-        // SAFETY: Runs on the main editor thread with live `popup_grid()`, UI extensions, and compositor.
-        unsafe {
-            if s.external.get() {
-                crate::ui::retired::ui_call_popupmenu_hide();
-            } else {
-                crate::compositor::reovim_ui_comp_remove_grid(popup_grid());
-                if crate::ui::reovim_ui_has(6) {
-                    crate::ui::retired::ui_call_win_close(popup_grid().handle.get() as i64);
-                    crate::ui::retired::ui_call_grid_destroy(popup_grid().handle.get() as i64);
-                }
-                popup_grid().free_cells();
+        if s.external.get() {
+            crate::ui::retired::ui_call_popupmenu_hide();
+        } else {
+            crate::compositor::reovim_ui_comp_remove_grid(popup_grid());
+            if crate::ui::reovim_ui_has(6) {
+                crate::ui::retired::ui_call_win_close(popup_grid().handle.get() as i64);
+                crate::ui::retired::ui_call_grid_destroy(popup_grid().handle.get() as i64);
             }
-            s.drawn.set(false);
-            s.external.set(false);
-            let preview = crate::value::window::reovim_win_float_find_preview();
-            if !preview.is_null() {
-                crate::value::window::win_close(
-                    reovim_base::typed_refs::LiveWindow::from_raw(preview),
-                    false,
-                    false,
-                );
-            }
+            popup_grid().free_cells();
+        }
+        s.drawn.set(false);
+        s.external.set(false);
+        let preview = crate::value::window::reovim_win_float_find_preview();
+        if !preview.is_null() {
+            crate::value::window::win_close(LiveWindow::find(preview), false, false);
         }
     });
 }
@@ -1387,148 +1368,141 @@ fn preview_window_bounds(mut below: i32) -> (i32, i32) {
 /// Shows `items`, or another line of them when they did not change.
 pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, start: i32) {
     let size = items.items.len() as i32;
-    // SAFETY: the grids and windows of the editor are read on its main thread.
-    unsafe {
-        pum_state(|state| {
-            if !state.visible.get() {
-                state.external.set(
-                    crate::ui::reovim_ui_has(1)
-                        || (reovim_base::live_state::mode_state() & COMMAND_MODE != 0
-                            && crate::ui::reovim_ui_has(3)),
-                );
-            }
-            state.rightleft.set(
-                reovim_base::live_state::mode_state() & COMMAND_MODE == 0
-                    && crate::value::window::host::curwin_live()
-                        .expect("live curwin")
-                        .read(win::RIGHTLEFT)
-                        != 0,
+    pum_state(|state| {
+        if !state.visible.get() {
+            state.external.set(
+                crate::ui::reovim_ui_has(1)
+                    || (reovim_base::live_state::mode_state() & COMMAND_MODE != 0
+                        && crate::ui::reovim_ui_has(3)),
             );
-            let border = border_width();
-            let mut repeat = 0;
-            loop {
-                state.visible.set(true);
-                state.drawn.set(true);
-                let current = crate::value::window::host::curwin_live().expect("live curwin");
-                validate_column(current);
-                let current = crate::value::window::host::curwin_live().expect("live curwin");
-                let command = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
-                let cmdline_row = reovim_base::editor_globals::cmdline_row();
-                let mut below = if command {
+        }
+        state.rightleft.set(
+            reovim_base::live_state::mode_state() & COMMAND_MODE == 0
+                && crate::value::window::host::curwin_live()
+                    .expect("live curwin")
+                    .read(win::RIGHTLEFT)
+                    != 0,
+        );
+        let border = border_width();
+        let mut repeat = 0;
+        loop {
+            state.visible.set(true);
+            state.drawn.set(true);
+            let current = crate::value::window::host::curwin_live().expect("live curwin");
+            validate_column(current);
+            let current = crate::value::window::host::curwin_live().expect("live curwin");
+            let command = reovim_base::live_state::mode_state() & COMMAND_MODE != 0;
+            let cmdline_row = reovim_base::editor_globals::cmdline_row();
+            let mut below = if command {
+                cmdline_row
+            } else {
+                cmdline_row.max(current.read(win::ROW) + current.read(win::VIEW_HEIGHT))
+            };
+            let target = if command {
+                reovim_base::command_window::drawn_in()
+            } else {
+                Some(current)
+            };
+            state.window_row_offset.set(0);
+            state.window_col_offset.set(0);
+            let mut row;
+            let mut col;
+            if command {
+                let command_window = reovim_base::command_window::drawn_in();
+                let external_command = crate::ui::reovim_ui_has(0);
+                row = if let Some(cw) = command_window {
+                    cw.read(win::WROW)
+                } else if external_command {
+                    0
+                } else {
                     cmdline_row
-                } else {
-                    cmdline_row.max(current.read(win::ROW) + current.read(win::VIEW_HEIGHT))
                 };
-                let cmdline_win_ptr = crate::value::window::host::cmdline_win_ptr();
-                let target = if command {
-                    cmdline_win_ptr
+                col = (if let Some(cw) = command_window {
+                    cw.config().cmdline_offset.unwrap_or(i32::MAX)
                 } else {
-                    current.as_ptr()
+                    0
+                }) + start;
+                col %= if let Some(cw) = command_window {
+                    cw.read(win::VIEW_WIDTH)
+                } else {
+                    crate::value::window::host::columns_val()
                 };
-                state.window_row_offset.set(0);
-                state.window_col_offset.set(0);
-                let mut row;
-                let mut col;
-                if command {
-                    let command_window = reovim_base::command_window::drawn_in();
-                    let external_command = crate::ui::reovim_ui_has(0);
-                    row = if let Some(cw) = command_window {
-                        cw.read(win::WROW)
-                    } else if external_command {
-                        0
-                    } else {
-                        cmdline_row
-                    };
-                    col = (if let Some(cw) = command_window {
-                        cw.config().cmdline_offset.unwrap_or(i32::MAX)
-                    } else {
-                        0
-                    }) + start;
-                    col %= if let Some(cw) = command_window {
-                        cw.read(win::VIEW_WIDTH)
-                    } else {
-                        crate::value::window::host::columns_val()
-                    };
-                    state.anchor_grid.set(if external_command { -1 } else { 1 });
+                state.anchor_grid.set(if external_command { -1 } else { 1 });
+            } else {
+                row = current.read(win::WROW);
+                col = if state.rightleft.get() {
+                    current.read(win::VIEW_WIDTH) - current.read(win::WCOL) - 1
                 } else {
-                    row = current.read(win::WROW);
-                    col = if state.rightleft.get() {
-                        current.read(win::VIEW_WIDTH) - current.read(win::WCOL) - 1
+                    current.read(win::WCOL)
+                };
+            }
+            if let Some(target_live) = target {
+                let view = target_live.read(win::GRIDVIEW);
+                // A window that was never drawn has no grid yet: anchor to the default grid.
+                let window_grid = view.target;
+                state
+                    .anchor_grid
+                    .set(window_grid.map_or(1, |g| g.handle.get()));
+                row += view.row;
+                col += view.col;
+                if !is_default_grid(view.target) {
+                    row += target_live.read(win::ROW);
+                    col += target_live.read(win::COL);
+                    if window_grid.is_none() || !crate::ui::reovim_ui_has(6) {
+                        state.anchor_grid.set(1);
                     } else {
-                        current.read(win::WCOL)
-                    };
-                }
-                if let Some(target_live) = LiveWindow::from_raw(target) {
-                    let view = target_live.read(win::GRIDVIEW);
-                    // A window that was never drawn has no grid yet: anchor to the default grid.
-                    let window_grid = view.target;
-                    state
-                        .anchor_grid
-                        .set(window_grid.map_or(1, |g| g.handle.get()));
-                    row += view.row;
-                    col += view.col;
-                    if !is_default_grid(view.target) {
-                        row += target_live.read(win::ROW);
-                        col += target_live.read(win::COL);
-                        if window_grid.is_none() || !crate::ui::reovim_ui_has(6) {
-                            state.anchor_grid.set(1);
-                        } else {
-                            state.window_row_offset.set(target_live.read(win::ROW));
-                            state.window_col_offset.set(target_live.read(win::COL));
-                        }
+                        state.window_row_offset.set(target_live.read(win::ROW));
+                        state.window_col_offset.set(target_live.read(win::COL));
                     }
-                }
-                if state.external.get() {
-                    if changed {
-                        // A UI callback can add matches to the text: it is shown from a copy.
-                        let text = items.text.read().to_vec();
-                        let views = items.items.iter().map(|item| PumItemView::new(item, &text));
-                        show_external(
-                            views,
-                            selected,
-                            row - state.window_row_offset.get(),
-                            col - state.window_col_offset.get(),
-                        );
-                    } else {
-                        crate::ui::retired::ui_call_popupmenu_select(selected as i64);
-                        return;
-                    }
-                }
-                // Read tab/window links after UI callbacks, which may reenter the editor.
-                let above;
-                (above, below) = preview_window_bounds(below);
-                let target_ref = WindowRef::from_raw(target);
-                vertical(size, target_ref, row, above, below, border);
-                if border == 0 && (state.height.get() < 1 || (state.height.get() == 1 && size > 1))
-                {
-                    return;
-                }
-                let last = state.items.replace(Some(Rc::clone(&items)));
-                let changed = !last.is_some_and(|last| Rc::ptr_eq(&last, &items));
-                state.size.set(size);
-                if state.external.get() {
-                    return;
-                }
-                if repeat == 0 {
-                    compute_size_cached(changed);
-                }
-                state.scrollbar.set(i32::from(state.height.get() < size));
-                horizontal(target_ref, col, border);
-                if !set_selected(selected, repeat) {
-                    break;
-                }
-                repeat += 1;
-                if repeat > 2 {
-                    break;
                 }
             }
-            popup_grid().zindex.set(
-                POPUP_ZINDEX
-                    [usize::from(reovim_base::live_state::mode_state() & COMMAND_MODE != 0)],
-            );
-            redraw();
-        })
-    }
+            if state.external.get() {
+                if changed {
+                    // A UI callback can add matches to the text: it is shown from a copy.
+                    let text = items.text.read().to_vec();
+                    let views = items.items.iter().map(|item| PumItemView::new(item, &text));
+                    show_external(
+                        views,
+                        selected,
+                        row - state.window_row_offset.get(),
+                        col - state.window_col_offset.get(),
+                    );
+                } else {
+                    crate::ui::retired::ui_call_popupmenu_select(selected as i64);
+                    return;
+                }
+            }
+            // Read tab/window links after UI callbacks, which may reenter the editor.
+            let above;
+            (above, below) = preview_window_bounds(below);
+            vertical(size, target, row, above, below, border);
+            if border == 0 && (state.height.get() < 1 || (state.height.get() == 1 && size > 1)) {
+                return;
+            }
+            let last = state.items.replace(Some(Rc::clone(&items)));
+            let changed = !last.is_some_and(|last| Rc::ptr_eq(&last, &items));
+            state.size.set(size);
+            if state.external.get() {
+                return;
+            }
+            if repeat == 0 {
+                compute_size_cached(changed);
+            }
+            state.scrollbar.set(i32::from(state.height.get() < size));
+            horizontal(target, col, border);
+            if !set_selected(selected, repeat) {
+                break;
+            }
+            repeat += 1;
+            if repeat > 2 {
+                break;
+            }
+        }
+        popup_grid().zindex.set(
+            POPUP_ZINDEX[usize::from(reovim_base::live_state::mode_state() & COMMAND_MODE != 0)],
+        );
+        redraw();
+    })
 }
 // preview_text sets wrap=false and uses lnum=0, so init_charsize_arg always
 // selects the fast path with no virtual-text iterator or wrapping services.
@@ -1673,38 +1647,34 @@ pub fn reovim_pum_set_info(selected: i32, info: Option<&CStr>) -> *mut c_void {
     {
         return ptr::null_mut();
     }
-    // SAFETY: `info` is an optional `&CStr`; preview window operations run on the main editor thread.
-    unsafe {
-        crate::autocmd::retired::block_autocmds();
-        reovim_base::editor_globals::adjust_redrawing_disabled(1);
-        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
-        let mut window = crate::value::window::reovim_win_float_find_preview();
-        let created = window.is_null();
-        if created {
-            window = crate::value::window::reovim_win_float_create_preview(false, true);
-            // Preserve the Native failure path, including its existing suppression counters.
-            if window.is_null() {
-                return ptr::null_mut();
-            }
+    crate::autocmd::retired::block_autocmds();
+    reovim_base::editor_globals::adjust_redrawing_disabled(1);
+    reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
+    let mut window = crate::value::window::reovim_win_float_find_preview();
+    let created = window.is_null();
+    if created {
+        window = crate::value::window::reovim_win_float_create_preview(false, true);
+        // Preserve the Native failure path, including its existing suppression counters.
+        if window.is_null() {
+            return ptr::null_mut();
         }
-        let mut live_win = LiveWindowMut::from_raw(window).expect("non-null preview window");
-        if created {
-            live_win.write(win::TOPLINE, 1);
-            live_win.write(win::FIXBUF, 1);
-        }
-        let win_ref = live_win.raw();
-        let mut line = 0;
-        let mut width = 0;
-        preview_text(&mut live_win, info, &mut line, &mut width);
-        reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
-        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        crate::screen::redraw_live_later(&mut live_win, REDRAW_NOT_VALID);
-        if !adjust_info(win_ref, width) {
-            window = ptr::null_mut();
-        }
-        crate::autocmd::retired::unblock_autocmds();
-        window
     }
+    let mut live_win = LiveWindowMut::find(window).expect("non-null preview window");
+    if created {
+        live_win.write(win::TOPLINE, 1);
+        live_win.write(win::FIXBUF, 1);
+    }
+    let mut line = 0;
+    let mut width = 0;
+    preview_text(&mut live_win, info, &mut line, &mut width);
+    reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
+    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+    crate::screen::redraw_live_later(&mut live_win, REDRAW_NOT_VALID);
+    if !adjust_info(&mut live_win, width) {
+        window = ptr::null_mut();
+    }
+    crate::autocmd::retired::unblock_autocmds();
+    window
 }
 fn mouse_event_option(enabled: bool) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
@@ -1720,98 +1690,93 @@ fn mouse_event_option(enabled: bool) {
     );
 }
 pub(crate) fn reovim_pum_show_popupmenu(menu: &crate::menu::ownership::Menu) {
-    // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
-    unsafe {
-        undisplay(true);
-        pum_state(|state| {
-            state.size.set(0);
-            let mode = crate::menu::execution::reovim_get_menu_mode_flag(
-                reovim_base::live_state::mode_state(),
-                reovim_base::editor_globals::visual_active(),
-                reovim_base::editor_globals::visual_select(),
-                reovim_base::editor_globals::finish_op(),
-            );
-            let mut names = Vec::new();
-            let entries = menu.children.menus();
-            for entry in &entries {
-                let displayed = entry.displayed().to_bytes();
-                if crate::text::menu_is_separator_bytes(displayed) {
-                    names.push(&b""[..]);
-                } else if entry.modes.get() & entry.enabled.get() & mode != 0 {
-                    names.push(displayed);
-                }
+    undisplay(true);
+    pum_state(|state| {
+        state.size.set(0);
+        let mode = crate::menu::execution::reovim_get_menu_mode_flag(
+            reovim_base::live_state::mode_state(),
+            reovim_base::editor_globals::visual_active(),
+            reovim_base::editor_globals::visual_select(),
+            reovim_base::editor_globals::finish_op(),
+        );
+        let mut names = Vec::new();
+        let entries = menu.children.menus();
+        for entry in &entries {
+            let displayed = entry.displayed().to_bytes();
+            if crate::text::menu_is_separator_bytes(displayed) {
+                names.push(&b""[..]);
+            } else if entry.modes.get() & entry.enabled.get() & mode != 0 {
+                names.push(displayed);
             }
-            state.size.set(names.len() as i32);
-            if names.is_empty() {
-                crate::menu::retired::MenuTreeError::OtherMode.report();
-                return;
+        }
+        state.size.set(names.len() as i32);
+        if names.is_empty() {
+            crate::menu::retired::MenuTreeError::OtherMode.report();
+            return;
+        }
+        let is_non_empty: Vec<bool> = names.iter().map(|name| !name.is_empty()).collect();
+        let items = Rc::new(MenuItems::plain(names.into_iter()));
+        state.items.replace(Some(items));
+        compute_size_cached(true);
+        state.scrollbar.set(0);
+        state.height.set(state.size.get());
+        state.rightleft.set(
+            crate::value::window::host::curwin_live()
+                .expect("live curwin")
+                .read(win::RIGHTLEFT)
+                != 0,
+        );
+        position_at_mouse(20);
+        state.selected.set(-1);
+        state.first.set(0);
+        if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
+            mouse_event_option(true);
+        }
+        loop {
+            state.visible.set(true);
+            state.drawn.set(true);
+            popup_grid().zindex.set(POPUP_ZINDEX[1]);
+            redraw();
+            if let Some(window) = crate::value::window::host::curwin_live() {
+                crate::screen::setcursor_mayforce_live(window, true);
             }
-            let is_non_empty: Vec<bool> = names.iter().map(|name| !name.is_empty()).collect();
-            let items = Rc::new(MenuItems::plain(names.into_iter()));
-            state.items.replace(Some(items));
-            compute_size_cached(true);
-            state.scrollbar.set(0);
-            state.height.set(state.size.get());
-            state.rightleft.set(
-                crate::value::window::host::curwin_live()
-                    .expect("live curwin")
-                    .read(win::RIGHTLEFT)
-                    != 0,
-            );
-            position_at_mouse(20);
-            state.selected.set(-1);
-            state.first.set(0);
-            if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
-                mouse_event_option(true);
+            let key = crate::input::buffer::reovim_vgetc();
+            if key == 27 || key == 3 || state.items.borrow().is_none() {
+                break;
             }
-            loop {
-                state.visible.set(true);
-                state.drawn.set(true);
-                popup_grid().zindex.set(POPUP_ZINDEX[1]);
-                redraw();
-                let cur_ptr = crate::value::window::host::curwin_live()
-                    .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                crate::screen::reovim_setcursor_mayforce(cur_ptr, true);
-                let key = crate::input::buffer::reovim_vgetc();
-                if key == 27 || key == 3 || state.items.borrow().is_none() {
-                    break;
-                }
-                if key == 13 || key == 10 {
+            if key == 13 || key == 10 {
+                execute_menu(menu, mode);
+                break;
+            }
+            if key == b'k' as i32 || key == KEYS[0] || key == KEYS[1] {
+                state
+                    .selected
+                    .set(step_menu_selection(state.selected.get(), &is_non_empty, -1));
+            } else if key == b'j' as i32 || key == KEYS[2] || key == KEYS[3] {
+                state
+                    .selected
+                    .set(step_menu_selection(state.selected.get(), &is_non_empty, 1));
+            } else if key == KEYS[4] {
+                crate::input::buffer::reovim_vungetc(key);
+                break;
+            } else if key == KEYS[5] || key == KEYS[6] || key == KEYS[7] {
+                select_mouse();
+            } else if key == KEYS[8] || key == KEYS[9] || key == KEYS[10] {
+                select_mouse();
+                if state.selected.get() >= 0 {
                     execute_menu(menu, mode);
                     break;
                 }
-                if key == b'k' as i32 || key == KEYS[0] || key == KEYS[1] {
-                    state.selected.set(step_menu_selection(
-                        state.selected.get(),
-                        &is_non_empty,
-                        -1,
-                    ));
-                } else if key == b'j' as i32 || key == KEYS[2] || key == KEYS[3] {
-                    state
-                        .selected
-                        .set(step_menu_selection(state.selected.get(), &is_non_empty, 1));
-                } else if key == KEYS[4] {
-                    crate::input::buffer::reovim_vungetc(key);
+                if key == KEYS[8] || key == KEYS[9] {
                     break;
-                } else if key == KEYS[5] || key == KEYS[6] || key == KEYS[7] {
-                    select_mouse();
-                } else if key == KEYS[8] || key == KEYS[9] || key == KEYS[10] {
-                    select_mouse();
-                    if state.selected.get() >= 0 {
-                        execute_menu(menu, mode);
-                        break;
-                    }
-                    if key == KEYS[8] || key == KEYS[9] {
-                        break;
-                    }
                 }
             }
-            undisplay(true);
-            if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
-                mouse_event_option(false);
-            }
-        })
-    }
+        }
+        undisplay(true);
+        if !reovim_base::option_values::MOUSEMOVEEVENT.get() {
+            mouse_event_option(false);
+        }
+    })
 }
 pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
     if mouse == 0 {
@@ -2039,7 +2004,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                 with_pum_item(selected, |item| item.is_none_or(|it| it.info.is_none()));
             if floating && selected_info_null {
                 let window = crate::value::window::reovim_win_float_find_preview();
-                if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
+                if let Some(mut live_win) = LiveWindowMut::find(window) {
                     let config = FloatConfig {
                         hide: true,
                         ..FloatConfig::clone(&live_win.as_ref().config())
@@ -2082,8 +2047,8 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             resized = crate::command::printing::reovim_tag_prepare_preview(false);
                         } else {
                             let window = crate::value::window::reovim_win_float_find_preview();
-                            if let Some(win_ref) = WindowRef::from_raw(window) {
-                                enter_window(win_ref, false);
+                            if let Some(win_ref) = LiveWindow::find(window) {
+                                enter_window(win_ref.raw(), false);
                             } else if !crate::value::window::reovim_win_float_create_preview(
                                 true, true,
                             )
@@ -2151,7 +2116,9 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             }
                             let cur_win_ref = update_preview_window_state(s, previous);
                             if floating
-                                && !adjust_info(cur_win_ref, width)
+                                && !cur_win_ref
+                                    .live_mut()
+                                    .is_some_and(|mut window| adjust_info(&mut window, width))
                                 && valid_window(saved_window)
                             {
                                 enter_window(saved_window, false);
@@ -2548,9 +2515,7 @@ fn redraw() {
                     let through = crate::highlight_group::check_group(b"PmenuShadowThrough");
                     apply_shadow_border_hl_ids(&mut border.hl_ids, through, blend);
                 }
-                let base_border_attr = (*crate::highlight::core::active_attributes())
-                    .add(highlights[8] as usize)
-                    .read();
+                let base_border_attr = reovim_base::group_attributes::active().get(highlights[8]);
                 for (&id, attr_slot) in border.hl_ids.iter().zip(&mut look.attrs) {
                     *attr_slot = if id != 0 {
                         crate::highlight::core::hl_get_ui_attr(-1, highlights[8], id, false)
@@ -2622,7 +2587,7 @@ fn redraw() {
                     &look.attrs,
                     [1; 4],
                     0,
-                    ptr::null_mut(),
+                    reovim_base::group_attributes::active(),
                 );
                 if !shadow {
                     row += 1;
@@ -2841,43 +2806,39 @@ fn redraw() {
         }
     });
 }
-fn adjust_info(window: WindowRef, width: i32) -> bool {
-    let win_ptr = window.as_ptr();
-    // SAFETY: `window` is a live preview `WindowRef` on the main editor thread.
-    unsafe {
-        let mut live_win = window.as_live_mut();
-        let mut config = FloatConfig::clone(&live_win.as_ref().config());
-        pum_state(|state| {
-            let Some((new_width, new_col)) = compute_info_popup_placement(
-                state.col.get(),
-                state.width.get(),
-                border_width().max(state.scrollbar.get()),
-                crate::value::window::host::columns_val(),
-                width,
-            ) else {
-                if let Some(id) = WindowId::from_ptr(win_ptr) {
-                    id.change_config(|config| config.hide = true);
-                }
-                return false;
-            };
-            config.width = new_width;
-            config.col = new_col as f64;
-            config.anchor = Anchor::Nw;
-            let count = live_win.as_ref().buffer().map_or(0, LiveBuffer::line_count);
-            live_win.write(win::VIEW_WIDTH, new_width);
-            let height = line_height(
-                live_win.as_ref(),
-                live_win.read(win::TOPLINE),
-                count,
-                crate::value::window::host::rows_val(),
-            );
-            config.height = height;
-            config.row = state.row.get() as f64;
-            config.hide = false;
-            crate::value::window::win_config_float(&mut live_win, config);
-            true
-        })
-    }
+fn adjust_info(live_win: &mut LiveWindowMut<'_>, width: i32) -> bool {
+    let win_ptr = live_win.as_ptr();
+    let mut config = FloatConfig::clone(&live_win.as_ref().config());
+    pum_state(|state| {
+        let Some((new_width, new_col)) = compute_info_popup_placement(
+            state.col.get(),
+            state.width.get(),
+            border_width().max(state.scrollbar.get()),
+            crate::value::window::host::columns_val(),
+            width,
+        ) else {
+            if let Some(id) = WindowId::from_ptr(win_ptr) {
+                id.change_config(|config| config.hide = true);
+            }
+            return false;
+        };
+        config.width = new_width;
+        config.col = new_col as f64;
+        config.anchor = Anchor::Nw;
+        let count = live_win.as_ref().buffer().map_or(0, LiveBuffer::line_count);
+        live_win.write(win::VIEW_WIDTH, new_width);
+        let height = line_height(
+            live_win.as_ref(),
+            live_win.read(win::TOPLINE),
+            count,
+            crate::value::window::host::rows_val(),
+        );
+        config.height = height;
+        config.row = state.row.get() as f64;
+        config.hide = false;
+        crate::value::window::win_config_float(live_win, config);
+        true
+    })
 }
 
 pub fn reovim_pum_check_clear() {

@@ -414,7 +414,7 @@ pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
             return;
         };
         let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
-        let info = reovim_fold_info(window(), n);
+        let info = reovim_fold_info(LiveWindow::from_raw(window()).expect("a current window"), n);
         if info.lines > 0 {
             let mut buf = [0u8; 51];
             let mut vt = Vec::new();

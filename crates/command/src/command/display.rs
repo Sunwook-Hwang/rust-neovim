@@ -121,8 +121,7 @@ pub(crate) fn reovim_ex_redrawstatus(e: &mut ExCommand<'_>) {
 }
 pub(crate) fn reovim_ex_redrawtabline(_e: &mut ExCommand<'_>) {
     with_redrawing(|| {
-        // SAFETY: Drawing the tab line needs only the editor main thread.
-        unsafe { super::ex_docmd_retired::draw_tabline() };
+        super::ex_docmd_retired::draw_tabline();
     });
     ui::reovim_upcall_l6u_flush();
 }

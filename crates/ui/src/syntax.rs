@@ -1222,7 +1222,7 @@ fn syn_stack_apply_changes_block(key: usize, sync_linebreaks: i32, buffer: LiveB
         clear_syn_state(&mut entry);
     }
 }
-fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
+pub fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
     let buf_block = buffer.field_ptr(buf::SYNBLOCK).cast::<SynBlock>();
     let buf_sync_linebreaks = buffer.read(buf::SYN_SYNC_LINEBREAKS);
     syn_stack_apply_changes_block(block_key(buf_block), buf_sync_linebreaks, buffer);
@@ -1237,7 +1237,7 @@ fn syn_stack_apply_changes(buffer: LiveBuffer<'_>) {
         }
     }
 }
-export!(entry_body "syn_stack_apply_changes", entry_syn_stack_apply_changes, reovim_syn_stack_apply_changes, (buffer:*mut c_void)->(), if let Some(live_buf) = LiveBuffer::from_raw(buffer) { syn_stack_apply_changes(live_buf); });
+pub use syn_stack_apply_changes as reovim_syn_stack_apply_changes;
 fn syn_stack_cleanup(key: usize, buf_lines: i32) -> bool {
     let rows = syn_hf::rows();
     let mut freed = Vec::new();
@@ -1456,7 +1456,7 @@ fn syn_stack_equal_slices(
     }
     true
 }
-fn syntax_end_parsing(window: LiveWindow<'_>, lnum: i32) {
+pub fn syntax_end_parsing(window: LiveWindow<'_>, lnum: i32) {
     let syn_block = with_rt(|rt| rt.syn_block);
     if syn_block != window.read(win::SYNTAX).cast() {
         return;
@@ -1481,7 +1481,7 @@ fn syntax_end_parsing(window: LiveWindow<'_>, lnum: i32) {
         }
     });
 }
-export!(entry_body "syntax_end_parsing", entry_syntax_end_parsing, reovim_syntax_end_parsing, (window:*mut c_void,lnum:i32)->(), if let Some(live_win) = LiveWindow::from_raw(window) { syntax_end_parsing(live_win, lnum); });
+pub use syntax_end_parsing as reovim_syntax_end_parsing;
 fn syntax_check_changed(lnum: i32) -> bool {
     let mut changed = true;
     let (valid, cur_lnum, syn_block) =
@@ -1973,10 +1973,10 @@ fn syn_get_foldlevel(window: &mut LiveWindowMut<'_>, line: i32) -> i32 {
     level
 }
 export!(entry_body "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, (window:*mut c_void,line:i32)->i32, LiveWindowMut::from_raw(window).map_or(0, |mut w| syn_get_foldlevel(&mut w, line)));
-fn syntax_present(window: LiveWindow<'_>) -> bool {
+pub fn syntax_present(window: LiveWindow<'_>) -> bool {
     window_syn_block(window).is_some_and(SynBlock::is_present)
 }
-export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, LiveWindow::from_raw(window).is_some_and(syntax_present));
+pub use syntax_present as reovim_syntax_present;
 fn check_state_ends() {
     while let Some((mut si, lnum, col, syn_block, syn_buf)) = with_rt(|rt| {
         let top = rt.current_state.last()?;
@@ -2439,7 +2439,9 @@ fn syntax_start(window: &mut LiveWindowMut<'_>, line: i32) {
     }
     syn_start_line();
 }
-export!(entry_keep_body "syntax_start", entry_syntax_start, reovim_syntax_start, (window:*mut c_void,line:i32)->(), if let Some(mut live_win) = LiveWindowMut::from_raw(window) { syntax_start(&mut live_win, line); });
+pub fn reovim_syntax_start(window: LiveWindow<'_>, line: i32) {
+    syntax_start(&mut window.to_mut(), line);
+}
 /// Pure Safe Rust start-line calculation for `syn_sync`.
 fn compute_sync_start_line(start_line: i32, sync_minlines: i32, sync_maxlines: i32) -> i32 {
     if sync_minlines > start_line {

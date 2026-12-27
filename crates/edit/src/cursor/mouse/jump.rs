@@ -12,8 +12,7 @@ fn col_offset(w: LiveWindow<'_>) -> i32 {
     crate::cursor::viewport::col_off(w)
 }
 fn status_line_connected(w: LiveWindow<'_>) -> bool {
-    // SAFETY: `w` is a live window.
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_connected(w.as_ptr()) }
+    crate::upcalls_l6_grid::reovim_upcall_l6g_stl_connected(w)
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

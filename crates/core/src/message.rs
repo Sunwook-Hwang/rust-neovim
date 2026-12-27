@@ -5380,7 +5380,7 @@ pub mod host {
 
     #[inline]
     pub fn default_hl_at(idx: i32) -> i32 {
-        read_global(read_global(default_hl()).wrapping_add(idx as usize))
+        reovim_base::group_attributes::active().get(idx)
     }
 
     #[inline]

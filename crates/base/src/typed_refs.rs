@@ -2106,8 +2106,19 @@ pub mod win {
     pub const WINVAR: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_WINVAR);
 
     // Wave 2B `win_T` descriptors (1:1 verified against `spec/buffer_defs.h`).
-    /// `offsetof(win_T, w_ns_hl_attr)` (`int *`)
-    pub const NS_HL_ATTR: FieldOffset<WindowTag, *mut i32> = FieldOffset::new(40);
+    /// `offsetof(win_T, w_ns_hl_attr)`
+    pub const NS_HL_ATTR: FieldOffset<
+        WindowTag,
+        Option<&'static crate::group_attributes::GroupAttributes>,
+    > = FieldOffset::new(40);
+    /// `offsetof(win_T, w_ns_hl_active)` (`int`)
+    pub const NS_HL_ACTIVE: FieldOffset<WindowTag, i32> = FieldOffset::new(32);
+    /// `offsetof(win_T, w_hl_attr_normal)` (`int`)
+    pub const HL_ATTR_NORMAL: FieldOffset<WindowTag, i32> = FieldOffset::new(92);
+    /// `offsetof(win_T, w_hl_attr_normalnc)` (`int`)
+    pub const HL_ATTR_NORMAL_NC: FieldOffset<WindowTag, i32> = FieldOffset::new(96);
+    /// `offsetof(win_T, w_hl_needs_update)` (`bool`)
+    pub const HL_NEEDS_UPDATE: FieldOffset<WindowTag, bool> = FieldOffset::new(100);
     /// `offsetof(win_T, w_cursor)` (`pos_T`)
     pub const CURSOR: FieldOffset<WindowTag, crate::Position> = FieldOffset::new(136);
     /// `offsetof(win_T, w_cursorline)` (`linenr_T` / `i32`)
@@ -2118,6 +2129,12 @@ pub mod win {
     pub const OLD_CURSOR_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(168);
     /// `offsetof(win_T, w_old_visual_lnum)` (`linenr_T` / `i32`)
     pub const OLD_VISUAL_LNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(180);
+    /// `offsetof(win_T, w_old_cursor_fcol)` (`colnr_T`)
+    pub const OLD_CURSOR_FCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(172);
+    /// `offsetof(win_T, w_old_cursor_lcol)` (`colnr_T`)
+    pub const OLD_CURSOR_LCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(176);
+    /// `offsetof(win_T, w_p_culopt_flags)`
+    pub const CURSORLINEOPT_FLAGS: FieldOffset<WindowTag, u32> = FieldOffset::new(4096);
     /// `offsetof(win_T, w_last_cursor_lnum_rnu)` (`linenr_T` / `i32`)
     pub const LAST_CURSOR_LNUM_RNU: FieldOffset<WindowTag, i32> = FieldOffset::new(192);
     /// `offsetof(win_T, w_p_fcs_chars.msgsep)` (`schar_T` / `u32`)
@@ -2990,6 +3007,9 @@ mod tests {
         assert_aligned(win::LAST_CURSORLINE);
         assert_aligned(win::OLD_CURSOR_LNUM);
         assert_aligned(win::OLD_VISUAL_LNUM);
+        assert_aligned(win::OLD_CURSOR_FCOL);
+        assert_aligned(win::OLD_CURSOR_LCOL);
+        assert_aligned(win::CURSORLINEOPT_FLAGS);
         assert_aligned(win::LAST_CURSOR_LNUM_RNU);
         assert_aligned(win::FILL_MSGSEP);
         assert_aligned(win::FILL_LASTLINE);

@@ -57,6 +57,12 @@ unsafe extern "Rust" {
         width: i32,
     );
     pub safe fn reovim_upcall_l6g_grid_line_start(view: GridView, row: i32);
+    /// Whether the status line of `win` goes on in the window to its right.
+    pub safe fn reovim_upcall_l6g_stl_connected(win: LiveWindow<'_>) -> bool;
+    /// The character that fills the status line of `win`, and in `group` its highlight group.
+    pub safe fn reovim_upcall_l6g_stl_fillchar_status(group: &mut i32, win: LiveWindow<'_>) -> u32;
+    pub safe fn reovim_upcall_l6g_stl_win_redr_status(win: LiveWindow<'_>);
+    pub safe fn reovim_upcall_l6g_stl_draw_tabline();
     /// Gives the grid of `win` cells or frees them, for how the window is drawn now.
     pub safe fn reovim_upcall_l6g_win_grid_alloc(win: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_l6g_ui_comp_remove_grid(grid: &'static ScreenGrid);
@@ -109,10 +115,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
     pub fn reovim_upcall_l6g_stl_string_width(p0: *const u8) -> i32;
-    pub fn reovim_upcall_l6g_stl_connected(p0: V) -> bool;
-    pub fn reovim_upcall_l6g_stl_fillchar_status(p0: *mut i32, p1: V) -> u32;
-    pub fn reovim_upcall_l6g_stl_win_redr_status(p0: V);
-    pub fn reovim_upcall_l6g_stl_draw_tabline();
     pub fn reovim_upcall_l6g_stl_get_trans_bufname(p0: V);
     pub fn reovim_upcall_l6g_stl_global_attribute(p0: i32) -> i32;
     pub fn reovim_upcall_l6g_stl_build_stl_str_hl(
@@ -209,6 +211,14 @@ mod tui_test_stubs {
     }
     pub fn reovim_upcall_l6g_grid_line_start(_: GridView, _: i32) {}
     pub fn reovim_upcall_l6g_win_grid_alloc(_: &mut LiveWindowMut<'_>) {}
+    pub fn reovim_upcall_l6g_stl_connected(_: LiveWindow<'_>) -> bool {
+        false
+    }
+    pub fn reovim_upcall_l6g_stl_fillchar_status(_: &mut i32, _: LiveWindow<'_>) -> u32 {
+        0
+    }
+    pub fn reovim_upcall_l6g_stl_win_redr_status(_: LiveWindow<'_>) {}
+    pub fn reovim_upcall_l6g_stl_draw_tabline() {}
     pub fn reovim_upcall_l6g_ui_comp_remove_grid(_: &'static ScreenGrid) {}
     pub fn reovim_upcall_l6g_ui_comp_put_grid(
         _: &'static ScreenGrid,
@@ -281,13 +291,9 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_schar_get(*mut u8, u32) -> usize;
         reovim_upcall_l6g_stl_build_stl_str_hl(V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32;
-        reovim_upcall_l6g_stl_connected(V) -> bool;
-        reovim_upcall_l6g_stl_draw_tabline();
-        reovim_upcall_l6g_stl_fillchar_status(*mut i32, V) -> u32;
         reovim_upcall_l6g_stl_get_trans_bufname(V);
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;
         reovim_upcall_l6g_stl_string_width(*const u8) -> i32;
-        reovim_upcall_l6g_stl_win_redr_status(V);
         reovim_upcall_l6g_terminal_alloc(V, TerminalOptions) -> V;
         reovim_upcall_l6g_terminal_buf(V) -> i32;
         reovim_upcall_l6g_terminal_check_refresh();

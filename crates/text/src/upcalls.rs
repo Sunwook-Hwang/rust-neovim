@@ -15,6 +15,9 @@ pub enum VisualWord {
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_syn_present(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     /// The spell file `name` is read until [`reovim_upcall_l3_spell_source_end`].
     pub safe fn reovim_upcall_l3_spell_source_begin(name: &core::ffi::CStr);
     pub safe fn reovim_upcall_l3_spell_source_end();
@@ -123,7 +126,6 @@ unsafe extern "C-unwind" {
         kind: i32,
     );
     pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
-    pub fn reovim_upcall_l6u_syn_present(w: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_decor_spell_col(
         w: *mut c_void,
         lnum: i32,

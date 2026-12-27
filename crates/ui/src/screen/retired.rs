@@ -40,26 +40,6 @@ pub(crate) fn suspended_text() -> VirtText {
 }
 
 // `static` C callbacks of the retired file, ported one to one.
-/// `win_hl_attr(wp, hl)`: `((wp->w_ns_hl_attr && ns_hl_fast < 0) ? wp->w_ns_hl_attr
-///   : hl_attr_active)[hl]`, with `w_ns_hl_attr` read through the host.
-pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) -> i32 {
-    unsafe {
-        let own = wp
-            .cast::<u8>()
-            .add(super::WIN_NAMESPACE_ATTRS)
-            .cast::<*mut i32>()
-            .read();
-        let attrs = if !own.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
-            own
-        } else {
-            *globals::hl_attr_active
-                .get()
-                .cast_const()
-                .cast::<*mut i32>()
-        };
-        *attrs.offset(hl as isize)
-    }
-}
 /// `HL_ATTR(HLF_MSG)`
 pub(crate) fn reovim_screen_message_highlight() -> i32 {
     crate::statusline::retired::reovim_status_global_attribute(63)
@@ -86,7 +66,7 @@ pub(super) fn reovim_screen_send_window_extmark(
 /// and the check goes on in the next line as if this one were not there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reovim_screen_draw_line(
-    win: reovim_state::typed_refs::WindowRef,
+    win: LiveWindow<'_>,
     line: i32,
     start: i32,
     end: i32,
@@ -135,12 +115,6 @@ macro_rules! entry {
             $rust($($arg),*)
         }
     };
-    ($(#[$meta:meta])* $c:ident => $rust:path, ($($arg:ident : $ty:ty),*) $(-> $ret:ty)?) => {
-        entry!(@emit $(#[$meta])* $c, ($($arg: $ty),*) $(-> $ret)?, {
-            // SAFETY: C entry caller upholds the `drawscreen.c` pointer contract.
-            unsafe { $rust($($arg),*) }
-        });
-    };
 }
 
 entry!(safe conceal_check_cursor_line => reovim_conceal_check_cursor_line, ());
@@ -151,7 +125,7 @@ entry!(safe update_screen => super::reovim_update_screen, () -> i32);
 entry!(safe start_search_hl => super::reovim_start_search_hl, ());
 entry!(safe end_search_hl => super::reovim_end_search_hl, ());
 entry!(safe setcursor => super::reovim_setcursor, ());
-entry!(setcursor_mayforce => super::reovim_setcursor_mayforce, (wp: *mut c_void, force: bool));
+entry!(safe setcursor_mayforce => super::reovim_setcursor_mayforce, (wp: *mut c_void, force: bool));
 entry!(safe redraw_custom_title_later => reovim_redraw_custom_title_later, () -> bool);
 entry!(safe show_cursor_info_later => super::reovim_show_cursor_info_later, (force: bool));
 entry!(safe skip_showmode => super::reovim_skip_showmode, () -> bool);
@@ -164,14 +138,13 @@ entry!(@emit win_scroll_lines, (wp: Option<LiveWindow<'_>>, row: i32, line_count
         super::win_scroll_lines(win, row, line_count);
     }
 });
-entry!(win_draw_end => super::reovim_win_draw_end,
+entry!(safe win_draw_end => super::reovim_win_draw_end,
     (wp: *mut c_void, c1: u32, draw_margin: bool, startrow: i32, endrow: i32, hl: i32));
-entry!(@emit compute_foldcolumn, (wp: *mut c_void, col: i32) -> i32,
-    reovim_state::typed_refs::WindowRef::from_raw(wp)
-        .map_or(0, |win| reovim_compute_foldcolumn(win, col)));
+entry!(@emit compute_foldcolumn, (wp: Option<LiveWindow<'_>>, col: i32) -> i32,
+    wp.map_or(0, |win| reovim_compute_foldcolumn(win, col)));
 entry!(@emit number_width, (wp: Option<LiveWindow<'_>>) -> i32,
     wp.map_or(0, super::number_width));
-entry!(redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
+entry!(safe redraw_later => reovim_redraw_later, (wp: *mut c_void, kind: i32));
 entry!(safe redraw_all_later => reovim_redraw_all_later, (kind: i32));
 entry!(safe set_must_redraw => reovim_set_must_redraw, (kind: i32));
 entry!(safe screen_invalidate_highlights => super::reovim_screen_invalidate_highlights, ());

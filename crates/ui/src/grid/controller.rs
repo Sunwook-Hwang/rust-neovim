@@ -1,6 +1,7 @@
 //! Grid storage and buffered row controllers borrow Native-owned allocations.
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::float_config::{BorderChunk, BorderText, FloatConfig, TextAlign};
+use reovim_base::group_attributes::GroupAttributes;
 use reovim_base::screen_grid::{
     GridCells, GridView, LineSpan, ScreenGrid, default_grid, message_grid,
 };
@@ -547,14 +548,6 @@ pub(crate) fn with_line_cells(f: impl FnOnce(&mut LineBufPlanesMut<'_>)) {
     });
 }
 
-pub struct GridCtl;
-
-impl GridCtl {
-    #[inline(always)]
-    pub(crate) fn default_hl(&self) -> *mut *mut i32 {
-        crate::startup::globals_retired::hl_attr_active.get().cast()
-    }
-}
 #[inline]
 fn schar_high(sc: u32) -> bool {
     sc.to_ne_bytes()[0] == 255
@@ -1810,27 +1803,16 @@ fn grid_draw_border_safe(
 }
 /// Draws the border of a float, with its title and footer, on the outer cells of `grid`.
 /// `attrs` has the attribute of each border cell, `adjust` counts the cells of the top, right, bottom
-/// and left side.
-///
-/// # Safety
-/// `hl` is null or the highlight table of a window.
-pub unsafe fn grid_draw_border(
+/// and left side, `hl` is the highlight table of the window.
+pub fn grid_draw_border(
     grid: &'static ScreenGrid,
     cfg: &FloatConfig,
     attrs: &[i32; 8],
     adjust: [i32; 4],
     winbl: i32,
-    hl: *mut i32,
+    hl: &GroupAttributes,
 ) {
-    // SAFETY: Caller passes a highlight table or null, which stands for the active one.
-    let default_hls = unsafe {
-        let hl_tbl = if hl.is_null() {
-            *GridCtl.default_hl()
-        } else {
-            hl
-        };
-        [*hl_tbl.add(BORDER_HL[0]), *hl_tbl.add(BORDER_HL[1])]
-    };
+    let default_hls = BORDER_HL.map(|group| hl.get(group as i32));
     let debug_invalid = reovim_base::editor_globals::full_screen()
         && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
     grid_draw_border_safe(
@@ -1848,7 +1830,7 @@ pub unsafe fn grid_draw_border(
 
 /// Encodes the first screen character in `bytes` into `(schar, first_codepoint)`.
 ///
-/// Matches [`api_schar`] for NUL-terminated text by stopping at the first NUL byte.
+/// Stops at the first NUL byte.
 pub(crate) fn api_schar_bytes(bytes: &[u8]) -> (u32, i32) {
     let bytes = match bytes.iter().position(|&b| b == 0) {
         Some(end) => &bytes[..end],
@@ -1871,28 +1853,6 @@ pub(crate) fn api_schar_bytes(bytes: &[u8]) -> (u32, i32) {
         },
         schar_from_slice,
     )
-}
-
-/// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.
-///
-/// # Safety
-/// Text is NUL terminated, `firstc` is writable and the Native glyph/Unicode owners remain live.
-pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u32 {
-    // SAFETY: caller guarantees `p` is NUL-terminated, `firstc` is writable, and `host` is live.
-    unsafe {
-        if *p < 0x80 && (*p == 0 || *p.add(1) < 0x80) {
-            *firstc = i32::from(*p);
-            return u32::from(*p);
-        }
-        let arabic = crate::value::mbyte::arabic_shaping();
-        crate::render::ptr2schar(
-            p,
-            firstc,
-            |c| c >= 128 && !crate::utf8proc::grapheme_break(32, c),
-            |a, b, state| crate::grapheme::composes(a, b, state, arabic),
-            |p, n| schar_from_buf(p, n),
-        )
-    }
 }
 
 #[cfg(test)]

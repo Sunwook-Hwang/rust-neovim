@@ -545,7 +545,8 @@ thread_local! {
         std::cell::RefCell::new(BreakindentCache::default());
 }
 
-fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 {
+/// The cells that 'breakindent' puts before the wrapped part of `line_cstr` in `win`.
+pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 {
     let w = win.as_ptr();
     let line = line_cstr.as_ptr().cast_mut().cast::<u8>();
     // SAFETY: `WindowRef` guarantees `w` and its buffer are live; `line_cstr` is NUL-terminated.

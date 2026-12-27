@@ -1,7 +1,8 @@
 //! Namespace/provider caches and per-window attribute state.
 use super::*;
 use crate::decoration;
-use reovim_base::typed_refs::{LiveWindowMut, win};
+use reovim_base::group_attributes::{self, GLOBAL};
+use reovim_base::typed_refs::{LiveWindow, LiveWindowMut, win};
 fn provider(id: i32) -> *mut decoration::Provider {
     decoration::reovim_get_decor_provider(id, true)
 }
@@ -256,41 +257,31 @@ pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
     result
 }
 pub extern "C" fn hl_check_ns() -> bool {
-    // SAFETY: Namespace globals and maps are initialized and live for the editor process.
-    unsafe {
-        let ns = resolve_active_namespace(
-            reovim_base::editor_globals::ns_hl_fast(),
-            reovim_base::editor_globals::ns_hl_win(),
-            reovim_base::editor_globals::ns_hl_global(),
-        );
-        if reovim_base::editor_globals::ns_hl_active() == ns {
-            return false;
-        }
-        reovim_base::editor_globals::set_ns_hl_active(ns);
-        *super::active_attributes() = super::attributes();
-        if ns > 0 {
-            update_ns_hl(ns);
-            let attrs = super::ns_get_attrs_ptr(ns);
-            if !attrs.is_null() {
-                *super::active_attributes() = attrs;
-            }
-        }
-        reovim_base::editor_globals::set_need_highlight_changed(true);
-        true
+    let ns = resolve_active_namespace(
+        reovim_base::editor_globals::ns_hl_fast(),
+        reovim_base::editor_globals::ns_hl_win(),
+        reovim_base::editor_globals::ns_hl_global(),
+    );
+    if reovim_base::editor_globals::ns_hl_active() == ns {
+        return false;
     }
+    reovim_base::editor_globals::set_ns_hl_active(ns);
+    group_attributes::set_active(&GLOBAL);
+    if ns > 0 {
+        update_ns_hl(ns);
+        if let Some(attributes) = super::ns_get_attrs(ns) {
+            group_attributes::set_active(attributes);
+        }
+    }
+    reovim_base::editor_globals::set_need_highlight_changed(true);
+    true
 }
-/// # Safety
-/// Window is optional; namespace field is readable for a live window.
-pub unsafe extern "C" fn win_check_ns_hl(window: *mut c_void) -> bool {
-    // SAFETY: Caller passes null or a live window pointer with initialized `w_ns_hl`.
-    unsafe {
-        reovim_base::editor_globals::set_ns_hl_win(if window.is_null() {
-            -1
-        } else {
-            *field::<i32>(window, super::window_offsets()[0])
-        });
-        hl_check_ns()
-    }
+/// Draws with the namespace of `window` from now on, or with none of a window. Whether that is another
+/// one than before.
+pub fn win_check_ns_hl(window: Option<LiveWindow<'_>>) -> bool {
+    let ns = window.map_or(-1, |window| window.read(win::NS_HL));
+    reovim_base::editor_globals::set_ns_hl_win(ns);
+    hl_check_ns()
 }
 /// # Safety
 /// Optional/attrs outputs are writable and group/namespace services are live.
@@ -324,149 +315,113 @@ pub extern "C" fn update_ns_hl(ns: i32) {
         if (*p).hl_cached {
             return;
         }
-        let hlf_count = super::retired::HLF_COUNT as usize;
-        let attrs = core::slice::from_raw_parts_mut(
-            super::ns_get_or_alloc_attrs_ptr(ns, hlf_count),
-            hlf_count,
-        );
+        let attrs = super::ns_get_or_alloc_attrs(ns);
         for (index, name) in super::HLF_NAMES.iter().enumerate() {
             let Some(name) = name else { continue };
             let id = crate::highlight_group::check_group(name.to_bytes());
             let idx_i32 = index as i32;
             let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
-            attrs[index] = hl_get_ui_attr(ns, idx_i32, id, optional);
+            attrs.set(idx_i32, hl_get_ui_attr(ns, idx_i32, id, optional));
         }
         let id = crate::highlight_group::check_group(b"Normal");
-        attrs[0] = hl_get_ui_attr(ns, -1, id, true);
+        attrs.set(0, hl_get_ui_attr(ns, -1, id, true));
         (*provider(ns)).hl_cached = true;
     }
 }
-/// # Safety
-/// Window remains owned across highlight callbacks; offsets match Native window/config fields.
-pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
-    // SAFETY: Caller passes a live window pointer; `WINDOW_OFFSETS` match `win_T` and attribute slices have `HLF_COUNT` entries.
-    unsafe {
-        let o = super::window_offsets();
-        let hlf_count = super::retired::HLF_COUNT as usize;
-        let ns = *field::<i32>(window, o[0]);
-        update_ns_hl(ns);
-        if ns != *field::<i32>(window, o[1]) || (*field::<*mut i32>(window, o[2])).is_null() {
-            *field::<i32>(window, o[1]) = ns;
-            let attrs = super::ns_get_attrs_ptr(ns);
-            *field::<*mut i32>(window, o[2]) = if attrs.is_null() {
-                super::attributes()
-            } else {
-                attrs
-            };
+/// Computes the attributes `live` is drawn with, when its namespace changed or something else asks
+/// for it.
+pub fn update_window_hl(mut live: LiveWindowMut<'_>, invalid: bool) {
+    let ns = live.read(win::NS_HL);
+    update_ns_hl(ns);
+    let own = live.read(win::NS_HL_ATTR);
+    let attrs = match own.filter(|_| ns == live.read(win::NS_HL_ACTIVE)) {
+        Some(attrs) => attrs,
+        None => {
+            let attrs = super::ns_get_attrs(ns).unwrap_or(&GLOBAL);
+            live.write(win::NS_HL_ACTIVE, ns);
+            live.write(win::NS_HL_ATTR, Some(attrs));
+            attrs
         }
-        let attrs_ptr = *field::<*mut i32>(window, o[2]);
-        let attrs_slice = core::slice::from_raw_parts(attrs_ptr, hlf_count);
-        if !*field::<bool>(window, o[3]) && !invalid {
-            return;
-        }
-        *field::<bool>(window, o[3]) = false;
-        let floating = *field::<bool>(window, o[4]);
-        let Some(mut live) = LiveWindowMut::from_raw(window) else {
-            return;
-        };
-        let facts = live.as_ref().float_facts();
-        let internal_float = floating && !facts.external;
-        let float_idx = super::constants()[1] as usize;
-        let active_slice = core::slice::from_raw_parts(*super::active_attributes(), hlf_count);
-        let base_slice = core::slice::from_raw_parts(super::attributes(), hlf_count);
-        let normal = resolve_window_normal_attr(
-            internal_float,
-            attrs_slice[float_idx],
-            ns,
-            attrs_slice[0],
-            active_slice[float_idx],
-            base_slice[float_idx],
-        );
-        *field::<i32>(window, o[5]) = normal;
-        if floating {
-            let blended = super::hl_apply_winblend_safe(
-                *field::<i64>(window, o[6]) as i32,
-                *field::<i32>(window, o[5]),
-            );
-            *field::<i32>(window, o[5]) = blended;
-        }
-        let mut look = live.read(win::BORDER_LOOK);
-        look.shadow = false;
-        if floating
-            && facts.bordered
-            && let Some(border) = &live.as_ref().config().border
-        {
-            let winblend = *field::<i64>(window, o[6]) as i32;
-            let border_idx = super::constants()[4];
-            let default_border = attrs_slice[border_idx as usize];
-            // Neighbours mostly have the same group.
-            let mut before = None;
-            for (dst, &id) in look.attrs.iter_mut().zip(&border.hl_ids) {
-                if let Some((same, attr)) = before
-                    && same == id
-                {
-                    *dst = attr;
-                    continue;
-                }
-                let base_attr = if id != 0 {
-                    hl_get_ui_attr(ns, border_idx, id, false)
-                } else {
-                    default_border
-                };
-                let blended = super::hl_apply_winblend_safe(winblend, base_attr);
-                if super::syn_attr2entry_safe(blended).hl_blend > 0 {
-                    look.shadow = true;
-                }
-                before = Some((id, blended));
-                *dst = blended;
+    };
+    if !live.read(win::HL_NEEDS_UPDATE) && !invalid {
+        return;
+    }
+    live.write(win::HL_NEEDS_UPDATE, false);
+    let floating = live.read(win::FLOATING);
+    let facts = live.as_ref().float_facts();
+    let internal_float = floating && !facts.external;
+    let float_group = super::constants()[1];
+    let mut normal = resolve_window_normal_attr(
+        internal_float,
+        attrs.get(float_group),
+        ns,
+        attrs.get(0),
+        group_attributes::active().get(float_group),
+        GLOBAL.get(float_group),
+    );
+    if floating {
+        normal = super::hl_apply_winblend_safe(live.read(win::BLEND) as i32, normal);
+    }
+    live.write(win::HL_ATTR_NORMAL, normal);
+    let mut look = live.read(win::BORDER_LOOK);
+    look.shadow = false;
+    if floating
+        && facts.bordered
+        && let Some(border) = &live.as_ref().config().border
+    {
+        let winblend = live.read(win::BLEND) as i32;
+        let border_group = super::constants()[4];
+        let default_border = attrs.get(border_group);
+        // Neighbours mostly have the same group.
+        let mut before = None;
+        for (dst, &id) in look.attrs.iter_mut().zip(&border.hl_ids) {
+            if let Some((same, attr)) = before
+                && same == id
+            {
+                *dst = attr;
+                continue;
             }
-        }
-        live.write(win::BORDER_LOOK, look);
-        crate::options::lifecycle::reovim_check_blending(&mut live);
-        let inactive_idx = super::constants()[0] as usize;
-        let inactive = attrs_slice[inactive_idx];
-        let normal_nc = if inactive == 0 {
-            let active_inactive =
-                core::slice::from_raw_parts(*super::active_attributes(), hlf_count)[inactive_idx];
-            super::hl_combine_attr_safe(active_inactive, *field::<i32>(window, o[5]))
-        } else {
-            inactive
-        };
-        *field::<i32>(window, o[7]) = normal_nc;
-        if floating {
-            let blended = super::hl_apply_winblend_safe(
-                *field::<i64>(window, o[6]) as i32,
-                *field::<i32>(window, o[7]),
-            );
-            *field::<i32>(window, o[7]) = blended;
-        }
-    }
-}
-/// # Safety
-/// Window and current/active namespace attributes obey Native view lifetimes.
-pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a live window pointer; namespace attribute arrays are initialized.
-    unsafe {
-        let ns_fast = reovim_base::editor_globals::ns_hl_fast();
-        let is_current = window == reovim_base::live_state::current_window_ptr();
-        let local = if ns_fast < 0 {
-            let offset = if is_current {
-                super::window_offsets()[5]
+            let base_attr = if id != 0 {
+                hl_get_ui_attr(ns, border_group, id, false)
             } else {
-                super::window_offsets()[7]
+                default_border
             };
-            *field::<i32>(window, offset)
-        } else {
-            0
-        };
-        let active = core::slice::from_raw_parts(
-            *super::active_attributes(),
-            super::retired::HLF_COUNT as usize,
-        );
-        let active_normal = active[0];
-        let active_inactive = active[super::constants()[0] as usize];
-        select_win_bg_attr(ns_fast, is_current, local, active_normal, active_inactive)
+            let blended = super::hl_apply_winblend_safe(winblend, base_attr);
+            if super::syn_attr2entry_safe(blended).hl_blend > 0 {
+                look.shadow = true;
+            }
+            before = Some((id, blended));
+            *dst = blended;
+        }
     }
+    live.write(win::BORDER_LOOK, look);
+    crate::options::lifecycle::reovim_check_blending(&mut live);
+    let inactive_group = super::constants()[0];
+    let mut normal_nc = attrs.get(inactive_group);
+    if normal_nc == 0 {
+        let inactive = group_attributes::active().get(inactive_group);
+        normal_nc = super::hl_combine_attr_safe(inactive, live.read(win::HL_ATTR_NORMAL));
+    }
+    if floating {
+        normal_nc = super::hl_apply_winblend_safe(live.read(win::BLEND) as i32, normal_nc);
+    }
+    live.write(win::HL_ATTR_NORMAL_NC, normal_nc);
+}
+/// The attribute behind the text of `window`.
+pub fn win_bg_attr(window: LiveWindow<'_>) -> i32 {
+    let ns_fast = reovim_base::editor_globals::ns_hl_fast();
+    let is_current = window.as_ptr() == reovim_base::live_state::current_window_ptr();
+    let local = if ns_fast >= 0 {
+        0
+    } else if is_current {
+        window.read(win::HL_ATTR_NORMAL)
+    } else {
+        window.read(win::HL_ATTR_NORMAL_NC)
+    };
+    let active = group_attributes::active();
+    let active_normal = active.get(0);
+    let active_inactive = active.get(super::constants()[0]);
+    select_win_bg_attr(ns_fast, is_current, local, active_normal, active_inactive)
 }
 
 #[cfg(test)]

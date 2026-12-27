@@ -76,12 +76,8 @@ pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &High
             || cur_num != c.buffer
             || flags != c.flags
         {
-            let mut status = 0;
-            reovim_diff_check_with_linestatus(
-                reovim_base::live_state::current_window_ptr(),
-                line,
-                &mut status,
-            );
+            let status = crate::value::window::host::curwin_live()
+                .map_or(0, |win| reovim_diff_check_with_linestatus(win, line).1);
             c.id = match status {
                 -1 => {
                     c.start = i32::MAX;

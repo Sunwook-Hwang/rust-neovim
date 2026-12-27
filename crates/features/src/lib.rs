@@ -99,13 +99,10 @@ pub mod upcall_exports {
     use crate::quickfix::retired as qr;
 
     #[unsafe(export_name = "reovim_upcall_feat_qf_current_entry")]
-    /// # Safety
-    /// `wp` is null or a live main-thread `win_T*`.
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32 {
-        // SAFETY: The C caller passes null or a live main-thread `win_T*`.
-        qf::window_state::reovim_qf_current(unsafe {
-            reovim_state::typed_refs::LiveWindow::from_raw(wp)
-        })
+    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(
+        window: reovim_state::typed_refs::LiveWindow<'_>,
+    ) -> i32 {
+        qf::window_state::reovim_qf_current(Some(window))
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_set_ref_in_quickfix")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool {

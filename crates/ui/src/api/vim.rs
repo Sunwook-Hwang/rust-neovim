@@ -136,10 +136,6 @@ pub mod vim_hf {
         ([128, 254, 88])
     }
     #[inline(always)]
-    pub fn grids() -> *const crate::grid::controller::GridCtl {
-        &crate::grid::controller::GridCtl
-    }
-    #[inline(always)]
     pub(crate) fn runtime_flags() -> [i32; 2] {
         ([512, 1])
     }
@@ -1503,32 +1499,28 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
 }
 
 fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {
-    let win = wref.as_ptr();
-    // SAFETY: `wref` is a live `win_T` on the main thread.
-    unsafe {
-        let mut wmut = wref.raw().as_live_mut();
-        if opts.statuscolumn && !wref.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
-            wmut.write(win::NRWIDTH_LINES, 0);
-            crate::cursor::viewport::changed_window_setting(wref);
-        }
-        let row = wref.read(win::GRIDVIEW).row;
-        crate::grid::controller::win_grid_alloc(&mut wmut);
-        if wref.read(win::LINES_VALID) == 0 || wref.read(win::GRIDVIEW).row != row {
-            *flush = true;
-        }
-        if opts.statusline || opts.winbar {
-            if *flush {
-                wmut.set_redr_status(true);
-            } else {
-                hlcore::namespace::win_check_ns_hl(win);
-                if opts.winbar {
-                    crate::statusline::reovim_win_redr_winbar(win);
-                }
-                if opts.statusline {
-                    crate::statusline::reovim_win_redr_status(win);
-                }
-                hlcore::namespace::win_check_ns_hl(ptr::null_mut());
+    let mut wmut = wref.to_mut();
+    if opts.statuscolumn && !wref.read_cstr_bytes(win::STATUSCOLUMN).is_empty() {
+        wmut.write(win::NRWIDTH_LINES, 0);
+        crate::cursor::viewport::changed_window_setting(wref);
+    }
+    let row = wref.read(win::GRIDVIEW).row;
+    crate::grid::controller::win_grid_alloc(&mut wmut);
+    if wref.read(win::LINES_VALID) == 0 || wref.read(win::GRIDVIEW).row != row {
+        *flush = true;
+    }
+    if opts.statusline || opts.winbar {
+        if *flush {
+            wmut.set_redr_status(true);
+        } else {
+            hlcore::namespace::win_check_ns_hl(Some(wref));
+            if opts.winbar {
+                crate::statusline::reovim_win_redr_winbar(wref);
             }
+            if opts.statusline {
+                crate::statusline::reovim_win_redr_status(wref);
+            }
+            hlcore::namespace::win_check_ns_hl(None);
         }
     }
 }
@@ -1579,101 +1571,98 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         validation(err, b"at least one action required");
         return;
     }
-    // SAFETY: Screen/window/buffer redraw globals run on the main thread.
-    unsafe {
-        let has_valid = present & vim_hf::redraw_bits()[2] != 0;
-        let has_range = present & vim_hf::redraw_bits()[3] != 0;
-        if has_valid {
-            let kind = if opts.valid { UPD_VALID } else { UPD_NOT_VALID };
-            if let Some(w) = win {
-                screen::reovim_redraw_later(w.as_ptr(), kind);
-            } else if let Some(b) = buf {
-                screen::reovim_redraw_buf_later(b.raw(), kind);
-            } else {
-                screen::reovim_redraw_all_later(kind);
+    let has_valid = present & vim_hf::redraw_bits()[2] != 0;
+    let has_range = present & vim_hf::redraw_bits()[3] != 0;
+    if has_valid {
+        let kind = if opts.valid { UPD_VALID } else { UPD_NOT_VALID };
+        if let Some(w) = win {
+            screen::reovim_redraw_later(w.as_ptr(), kind);
+        } else if let Some(b) = buf {
+            screen::reovim_redraw_buf_later(b.raw(), kind);
+        } else {
+            screen::reovim_redraw_all_later(kind);
+        }
+    }
+    if has_range {
+        let Some((begin_raw, end_raw)) = redraw_range(helpers::array_items(&opts.range)) else {
+            validation(err, b"Invalid 'range': Expected 2-tuple of Integers");
+            return;
+        };
+        if let Some(rbuf) = win
+            .and_then(|w| w.read_linked::<BufferTag>(win::BUFFER))
+            .or(buf)
+            .or_else(crate::value::window::host::curbuf_live)
+        {
+            let (begin, end) = clamp_redraw_range(begin_raw, end_raw, rbuf.line_count());
+            if begin < end {
+                screen::reovim_redraw_buf_range_later(rbuf.raw(), 1 + begin, end);
             }
         }
-        if has_range {
-            let Some((begin_raw, end_raw)) = redraw_range(helpers::array_items(&opts.range)) else {
-                validation(err, b"Invalid 'range': Expected 2-tuple of Integers");
-                return;
-            };
-            if let Some(rbuf) = win
-                .and_then(|w| w.read_linked::<BufferTag>(win::BUFFER))
-                .or(buf)
-                .or_else(crate::value::window::host::curbuf_live)
-            {
-                let (begin, end) = clamp_redraw_range(begin_raw, end_raw, rbuf.line_count());
-                if begin < end {
-                    screen::reovim_redraw_buf_range_later(rbuf.raw(), 1 + begin, end);
-                }
-            }
-        }
-        if has_valid || has_range {
-            opts.flush = if present & vim_hf::redraw_bits()[4] != 0 {
-                opts.flush
-            } else {
-                true
-            };
-        }
-        let mut flush_ui = opts.flush;
-        if opts.tabline {
-            if reovim_base::editor_globals::redraw_tabline()
-                && crate::value::window::host::firstwin_live()
-                    .is_some_and(|fw| fw.read(win::LINES_VALID) == 0)
-            {
-                opts.flush = true;
-            } else {
-                crate::statusline::reovim_draw_tabline();
-            }
-            flush_ui = true;
-        }
-        let saved_lazy = reovim_base::option_values::LAZYREDRAW.get();
-        let saved_disabled = reovim_base::editor_globals::redrawing_disabled();
-        reovim_base::editor_globals::set_redrawing_disabled(0);
-        reovim_base::option_values::LAZYREDRAW.set(false);
-        if opts.statuscolumn || opts.statusline || opts.winbar {
-            let mut flush_flag = opts.flush;
-            if let Some(wref) = win {
-                redraw_status(wref, opts, &mut flush_flag);
-            } else if let Some(ct) = reovim_base::live_state::current_tab() {
-                for wref in ct.windows() {
-                    if buf.is_none_or(|b| wref.read(win::BUFFER) == b.as_ptr()) {
-                        redraw_status(wref, opts, &mut flush_flag);
-                    }
-                }
-            }
-            opts.flush = flush_flag;
-            flush_ui = true;
-        }
-        let cwin_live = win.or_else(crate::value::window::host::curwin_live);
-        let cwin = cwin_live.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        if opts.cursor
-            && cwin_live.is_some_and(|w| {
-                let target = w.read(win::GRIDVIEW).target;
-                target.is_none_or(|grid| !grid.valid.get())
-            })
+    }
+    if has_valid || has_range {
+        opts.flush = if present & vim_hf::redraw_bits()[4] != 0 {
+            opts.flush
+        } else {
+            true
+        };
+    }
+    let mut flush_ui = opts.flush;
+    if opts.tabline {
+        if reovim_base::editor_globals::redraw_tabline()
+            && crate::value::window::host::firstwin_live()
+                .is_some_and(|fw| fw.read(win::LINES_VALID) == 0)
         {
             opts.flush = true;
+        } else {
+            crate::statusline::reovim_draw_tabline();
         }
-        if opts.flush
-            && !reovim_base::live_state::command_preview()
-            && let Some(cw) = crate::value::window::host::curwin_live()
-        {
-            crate::cursor::viewport::validate_cursor_win(cw);
-            crate::cursor::viewport::scroll::update_topline(cw);
-            screen::reovim_update_screen();
-        }
-        if opts.cursor {
-            screen::reovim_setcursor_mayforce(cwin, true);
-            flush_ui = true;
-        }
-        if flush_ui {
-            crate::ui::reovim_ui_flush();
-        }
-        reovim_base::editor_globals::set_redrawing_disabled(saved_disabled);
-        reovim_base::option_values::LAZYREDRAW.set(saved_lazy);
+        flush_ui = true;
     }
+    let saved_lazy = reovim_base::option_values::LAZYREDRAW.get();
+    let saved_disabled = reovim_base::editor_globals::redrawing_disabled();
+    reovim_base::editor_globals::set_redrawing_disabled(0);
+    reovim_base::option_values::LAZYREDRAW.set(false);
+    if opts.statuscolumn || opts.statusline || opts.winbar {
+        let mut flush_flag = opts.flush;
+        if let Some(wref) = win {
+            redraw_status(wref, opts, &mut flush_flag);
+        } else if let Some(ct) = reovim_base::live_state::current_tab() {
+            for wref in ct.windows() {
+                if buf.is_none_or(|b| wref.read(win::BUFFER) == b.as_ptr()) {
+                    redraw_status(wref, opts, &mut flush_flag);
+                }
+            }
+        }
+        opts.flush = flush_flag;
+        flush_ui = true;
+    }
+    let cwin_live = win.or_else(crate::value::window::host::curwin_live);
+    let cwin = cwin_live.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    if opts.cursor
+        && cwin_live.is_some_and(|w| {
+            let target = w.read(win::GRIDVIEW).target;
+            target.is_none_or(|grid| !grid.valid.get())
+        })
+    {
+        opts.flush = true;
+    }
+    if opts.flush
+        && !reovim_base::live_state::command_preview()
+        && let Some(cw) = crate::value::window::host::curwin_live()
+    {
+        crate::cursor::viewport::validate_cursor_win(cw);
+        crate::cursor::viewport::scroll::update_topline(cw);
+        screen::reovim_update_screen();
+    }
+    if opts.cursor {
+        screen::reovim_setcursor_mayforce(cwin, true);
+        flush_ui = true;
+    }
+    if flush_ui {
+        crate::ui::reovim_ui_flush();
+    }
+    reovim_base::editor_globals::set_redrawing_disabled(saved_disabled);
+    reovim_base::option_values::LAZYREDRAW.set(saved_lazy);
 }
 fn complete_set(
     index: i64,
@@ -1993,12 +1982,11 @@ fn eval_statusline(
                 helpers::set_expected_bytes(err, b"fillchar", b"single character", None);
                 return helpers::empty_dict();
             }
-            let mut c = 0;
-            fill = crate::grid::controller::api_schar(
+            fill = crate::grid::controller::api_schar_bytes(core::slice::from_raw_parts(
                 opts.fillchar.data,
-                &mut c,
-                &crate::grid::controller::GridCtl,
-            );
+                opts.fillchar.size,
+            ))
+            .0;
         }
         let mut bools = i32::from(opts.use_winbar) + i32::from(opts.use_tabline);
         let win_live = if opts.use_tabline {
@@ -2046,11 +2034,8 @@ fn eval_statusline(
             column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
             let mut fold = crate::screen::FoldInfo::default();
             screen::reovim_win_update_cursorline(win_live.raw(), &mut fold);
-            let use_cursorline_hl = crate::drawline::reovim_use_cursor_line_highlight(
-                win,
-                line,
-                crate::statusline::status_hf::lines(),
-            );
+            let use_cursorline_hl =
+                crate::drawline::reovim_use_cursor_line_highlight(win_live, line);
             column.sign_cursorline = if use_cursorline_hl { cursor_id } else { 0 };
             (scl_id, stc_id) = resolve_statuscol_hl_ids(
                 use_cursorline_hl,
@@ -2077,7 +2062,7 @@ fn eval_statusline(
                 fill = read(win, crate::statusline::status_hf::winbar_character());
             } else {
                 let mut group = 0;
-                fill = crate::statusline::reovim_fillchar_status(&mut group, win);
+                fill = crate::statusline::reovim_fillchar_status(&mut group, win_live);
             }
         }
         let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {

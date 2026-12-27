@@ -1,7 +1,7 @@
 //! End-of-line selection, column highlights and final row submission.
 use super::{
-    COMBINE_MODE, CURRENT_LINE_OFFSETS, CURRENT_LINE_VALID, CURSORCOLUMN_ATTRIBUTE, DIFF_FLAGS,
-    INCREASING_VCOL, attribute, combine, diff_attribute, field, screen_search,
+    COMBINE_MODE, CURRENT_LINE_VALID, CURSORCOLUMN_ATTRIBUTE, DIFF_FLAGS, INCREASING_VCOL,
+    attribute, combine, diff_attribute, field, screen_search,
 };
 use crate::{
     decoration::VirtChunk,
@@ -9,11 +9,12 @@ use crate::{
     matches::DrawnMatches,
     value::mbyte::Position,
 };
+use reovim_state::typed_refs::LiveWindow;
 use reovim_state::typed_refs::{BufferRef, WindowRef};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reovim_winline_eol_highlight(
-    w: WindowRef,
+    w: LiveWindow<'_>,
     line: &mut LineVars,
     column: i32,
     width: i32,
@@ -25,23 +26,18 @@ pub(super) fn reovim_winline_eol_highlight(
 ) {
     // SAFETY: `w` is a live `WindowRef`, `line` is valid, and screen line buffers are sized for the window width.
     unsafe {
-        let previous = crate::matches::get_prevcol_hl_flag(
-            w.as_live(),
-            &*screen_search(),
-            matches,
-            column - 1,
-        );
+        let previous =
+            crate::matches::get_prevcol_hl_flag(w, &*screen_search(), matches, column - 1);
         if eol_pending
             && ((area != 0
                 && line.virtual_column == line.from_column
                 && (reovim_base::editor_globals::visual_mode() != 22
                     || line.line == reovim_base::editor_globals::VISUAL.get().line
                     || line.line
-                        == (*field::<Position>(
-                            reovim_base::live_state::current_window_ptr(),
-                            crate::value::window::host::win_cursor(),
-                        ))
-                        .line))
+                        == crate::value::window::host::curwin_live()
+                            .expect("a current window")
+                            .read(reovim_state::typed_refs::win::CURSOR)
+                            .line))
                 || previous)
         {
             crate::grid::controller::with_line_cells(|row| {
@@ -80,9 +76,9 @@ pub(super) fn reovim_winline_eol_highlight(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reovim_winline_eol_finish(
-    w: WindowRef,
+    w: LiveWindow<'_>,
     line: &mut LineVars,
-    buffer: BufferRef,
+    buffer: reovim_state::typed_refs::LiveBuffer<'_>,
     start_row: i32,
     start_column: i32,
     width: i32,
@@ -96,122 +92,123 @@ pub(super) fn reovim_winline_eol_finish(
     in_current: bool,
     has_fold: bool,
 ) {
-    // SAFETY: `w` and `buffer` are live main-thread refs; screen line buffers have their allocated capacities.
-    unsafe {
-        line.virtual_column = line
-            .virtual_column
-            .max(start_column + line.column - column_offset(w.as_live()));
-        line.column -= line.bogus_columns;
-        line.bogus_columns = 0;
-        crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);
-        if has_decor {
-            crate::decoration::decor_redraw_eol(
-                w.as_live(),
-                &mut line.line_attribute,
-                line.column + i32::from(eol_pending && eol_offset == 0),
-            );
-        }
-        if line.column < width {
-            crate::grid::controller::with_linebuf_mut(|_, _, vcols| {
-                let base_off = line.offset as usize;
-                for i in line.column..width {
-                    vcols[base_off + (i - line.column) as usize] =
-                        line.virtual_column + i - line.column;
-                }
-            });
-        }
-        let window_buffer = *w.field(reovim_state::typed_refs::win::BUFFER);
-        let terminal = !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(window_buffer)
-            .field(reovim_state::typed_refs::buf::TERMINAL))
-        .is_null();
-        let virtual_cursor = *w.field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
-        let cursor = field::<Position>(w.as_ptr(), crate::value::window::host::win_cursor());
-        let highlight_cursor = *w.field(reovim_state::typed_refs::win::CURSORCOLUMN) != 0;
-        if (highlight_cursor
-            && virtual_cursor >= line.virtual_column - line.conceal_offset - eol_offset
-            && (virtual_cursor as isize)
-                < width as isize * (line.row - start_row + 1) as isize + start_column as isize
-            && line.line != (*cursor).line)
-            || !line.color_columns.is_empty()
-            || line.low_priority_attribute != 0
-            || line.line_attribute != 0
-            || line.diff_highlight != 0
-            || terminal
-        {
-            let mut right =
-                crate::drawline::reovim_get_rightmost_vcol(w.as_live(), line.color_columns);
-            let cuc = attribute(w, CURSORCOLUMN_ATTRIBUTE);
-            let mc = attribute(w, MARGIN_HIGHLIGHT);
-            if line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1] {
-                line.diff_highlight = DIFF_FLAGS[3];
-                diff_attribute(w, line);
-            }
-            let diff = if line.diff_highlight != 0 {
-                attribute(w, line.diff_highlight)
-            } else {
-                0
-            };
-            let base = combine(line.low_priority_attribute, diff);
-            if base != 0 || line.line_attribute != 0 || terminal {
-                right = i32::MAX;
-            }
-            crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
-                while line.column < width {
-                    let off = line.offset as usize;
-                    chars[off] = super::super::ascii_cell(b' ');
-                    let column = line.virtual_column - line.conceal_offset;
-                    crate::drawline::reovim_advance_color_col(line, column);
-                    let mut attr = base;
-                    if highlight_cursor && column == virtual_cursor && line.line != (*cursor).line {
-                        attr = combine(attr, cuc);
-                    } else if line.color_columns.first() == Some(&column) {
-                        attr = combine(attr, mc);
-                    }
-                    if terminal
-                        && let Ok(idx) = usize::try_from(line.virtual_column)
-                        && let Some(&term_attr) = terminal_attrs.get(idx)
-                    {
-                        attr = combine(attr, term_attr);
-                    }
-                    attr = combine(attr, line.line_attribute);
-                    attrs[off] = attr;
-                    line.offset += 1;
-                    line.column += 1;
-                    line.virtual_column += 1;
-                    if line.virtual_column - line.conceal_offset > right {
-                        break;
-                    }
-                }
-            });
-        }
-        if !fold_text.is_empty() {
-            crate::drawline::reovim_draw_virt_text_item(
-                buffer,
-                col_offset,
-                fold_text,
-                COMBINE_MODE,
-                width,
-                0,
-                0,
-            );
-        }
-        crate::drawline::reovim_draw_virt_text(w, buffer, col_offset, &mut line.column, line.row);
-        crate::drawline::reovim_wlv_put_linebuf(
+    line.virtual_column = line
+        .virtual_column
+        .max(start_column + line.column - column_offset(w));
+    line.column -= line.bogus_columns;
+    line.bogus_columns = 0;
+    crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);
+    if has_decor {
+        crate::decoration::decor_redraw_eol(
             w,
-            line,
-            line.column,
-            true,
-            background,
-            INCREASING_VCOL,
+            &mut line.line_attribute,
+            line.column + i32::from(eol_pending && eol_offset == 0),
         );
-        line.row += 1;
-        if in_current {
-            let current = reovim_base::live_state::current_window_ptr();
-            *field::<i32>(current, CURRENT_LINE_OFFSETS[0]) = start_row;
-            *field::<i32>(current, CURRENT_LINE_OFFSETS[1]) = line.row - start_row;
-            *field::<bool>(current, CURRENT_LINE_OFFSETS[2]) = has_fold;
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
-                .field(reovim_state::typed_refs::win::VALID) |= CURRENT_LINE_VALID;
+    }
+    if line.column < width {
+        crate::grid::controller::with_linebuf_mut(|_, _, vcols| {
+            let base_off = line.offset as usize;
+            for i in line.column..width {
+                vcols[base_off + (i - line.column) as usize] =
+                    line.virtual_column + i - line.column;
+            }
+        });
+    }
+    let terminal = w.buffer().is_some_and(|buffer| {
+        !buffer
+            .read(reovim_state::typed_refs::buf::TERMINAL)
+            .is_null()
+    });
+    let virtual_cursor = w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+    let cursor = w.read(reovim_state::typed_refs::win::CURSOR);
+    let highlight_cursor = w.read(reovim_state::typed_refs::win::CURSORCOLUMN) != 0;
+    if (highlight_cursor
+        && virtual_cursor >= line.virtual_column - line.conceal_offset - eol_offset
+        && (virtual_cursor as isize)
+            < width as isize * (line.row - start_row + 1) as isize + start_column as isize
+        && line.line != cursor.line)
+        || !line.color_columns.is_empty()
+        || line.low_priority_attribute != 0
+        || line.line_attribute != 0
+        || line.diff_highlight != 0
+        || terminal
+    {
+        let mut right = crate::drawline::reovim_get_rightmost_vcol(w, line.color_columns);
+        let cuc = attribute(w, CURSORCOLUMN_ATTRIBUTE);
+        let mc = attribute(w, MARGIN_HIGHLIGHT);
+        if line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1] {
+            line.diff_highlight = DIFF_FLAGS[3];
+            diff_attribute(w, line);
         }
+        let diff = if line.diff_highlight != 0 {
+            attribute(w, line.diff_highlight)
+        } else {
+            0
+        };
+        let base = combine(line.low_priority_attribute, diff);
+        if base != 0 || line.line_attribute != 0 || terminal {
+            right = i32::MAX;
+        }
+        crate::grid::controller::with_linebuf_mut(|chars, attrs, _| {
+            while line.column < width {
+                let off = line.offset as usize;
+                chars[off] = super::super::ascii_cell(b' ');
+                let column = line.virtual_column - line.conceal_offset;
+                crate::drawline::reovim_advance_color_col(line, column);
+                let mut attr = base;
+                if highlight_cursor && column == virtual_cursor && line.line != cursor.line {
+                    attr = combine(attr, cuc);
+                } else if line.color_columns.first() == Some(&column) {
+                    attr = combine(attr, mc);
+                }
+                if terminal
+                    && let Ok(idx) = usize::try_from(line.virtual_column)
+                    && let Some(&term_attr) = terminal_attrs.get(idx)
+                {
+                    attr = combine(attr, term_attr);
+                }
+                attr = combine(attr, line.line_attribute);
+                attrs[off] = attr;
+                line.offset += 1;
+                line.column += 1;
+                line.virtual_column += 1;
+                if line.virtual_column - line.conceal_offset > right {
+                    break;
+                }
+            }
+        });
+    }
+    if !fold_text.is_empty() {
+        crate::drawline::reovim_draw_virt_text_item(
+            buffer,
+            col_offset,
+            fold_text,
+            COMBINE_MODE,
+            width,
+            0,
+            0,
+        );
+    }
+    crate::drawline::reovim_draw_virt_text(w, buffer, col_offset, &mut line.column, line.row);
+    crate::drawline::reovim_wlv_put_linebuf(
+        w,
+        line,
+        line.column,
+        true,
+        background,
+        INCREASING_VCOL,
+    );
+    line.row += 1;
+    if in_current {
+        let mut current = crate::value::window::host::curwin_live_mut().expect("a current window");
+        current.write(reovim_state::typed_refs::win::CLINE_ROW, start_row);
+        current.write(
+            reovim_state::typed_refs::win::CLINE_HEIGHT,
+            line.row - start_row,
+        );
+        current.write(reovim_state::typed_refs::win::CLINE_FOLDED, has_fold);
+        current.update(reovim_state::typed_refs::win::VALID, |valid| {
+            *valid |= CURRENT_LINE_VALID
+        });
     }
 }

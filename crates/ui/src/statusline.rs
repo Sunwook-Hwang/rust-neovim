@@ -1,8 +1,4 @@
 //! Status-line rendering borrows native strings, click arrays and screen storage.
-#[inline(always)]
-fn grid_host() -> *const crate::grid::controller::GridCtl {
-    &crate::grid::controller::GridCtl
-}
 use crate::screen::Screen;
 use crate::value::TypedPayload;
 use crate::value::window::host::{
@@ -177,10 +173,6 @@ pub(crate) mod status_hf {
         retired::builder_ptr()
     }
     #[inline(always)]
-    pub(crate) fn lines() -> *const crate::drawline::LineDeps {
-        (&raw const crate::drawline::retired::reovim_line_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn allowed_items() -> *const u8 {
         retired::STL_ALL.as_ptr()
     }
@@ -249,20 +241,9 @@ fn slice_text_width(bytes: &[u8], arabic: bool) -> i32 {
     crate::grid::controller::with_width_table(|table| slice_text_width_with(bytes, table, arabic))
 }
 
-/// # Safety
-/// Caller passes a valid NUL-terminated UTF-8 string and live options host.
-pub(crate) unsafe fn string_width(text: *const u8) -> i32 {
-    if text.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 string and live arabic/bidi options.
-    let (bytes, arabic) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
-            reovim_base::live_state::arabic_shaping(),
-        )
-    };
-    slice_text_width(bytes, arabic)
+/// The cells that `text` takes.
+pub(crate) fn string_width(text: &[u8]) -> i32 {
+    slice_text_width(text, reovim_base::live_state::arabic_shaping())
 }
 
 pub(crate) fn slice_cluster_cells(bytes: &[u8]) -> i32 {
@@ -476,7 +457,7 @@ fn fill_click_table(
 }
 /// Pure Safe Rust check whether `win` is horizontally connected to a sibling frame
 /// (`stl_connected`: true when some ancestor frame has a next non-column sibling).
-fn is_window_connected(w: LiveWindow<'_>) -> bool {
+pub fn is_window_connected(w: LiveWindow<'_>) -> bool {
     let mut frame = w.frame();
     while let Some(fr) = frame {
         let Some(parent) = fr.parent() else {
@@ -501,9 +482,6 @@ fn should_redraw_winbar(w: LiveWindow<'_>, global_winbar: &[u8]) -> bool {
         && (!global_winbar.is_empty() || !w.read_cstr_bytes(win::WINBAR).is_empty())
 }
 
-export!(reovim_stl_connected, (win: *mut c_void) -> bool, {
-    is_window_connected(WindowRef::from_raw_unchecked(win).as_live())
-});
 export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
     let spname = crate::value::window::buf_spname(reovim_base::typed_refs::LiveBuffer::from_raw(buffer));
     if let Some(spname) = spname {
@@ -514,55 +492,78 @@ export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), {
     }
     crate::value::expression::text::trans_characters(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY));
 });
-export!(reovim_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, {
-    let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    if curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
-        *group = ACTIVE_HIGHLIGHT; win_live.read(WIN_FILL_ACTIVE)
-    } else { *group = INACTIVE_HIGHLIGHT; win_live.read(WIN_FILL_INACTIVE) }
-});
-export!(reovim_redraw_custom_statusline, (win: *mut c_void) -> (), {
-    if status_hf::custom_busy() { return; }
+/// The character that fills the status line of `win_live`, and in `group` its highlight group.
+pub fn reovim_fillchar_status(group: &mut i32, win_live: LiveWindow<'_>) -> u32 {
+    if curwin_live() == Some(win_live) {
+        *group = ACTIVE_HIGHLIGHT;
+        win_live.read(WIN_FILL_ACTIVE)
+    } else {
+        *group = INACTIVE_HIGHLIGHT;
+        win_live.read(WIN_FILL_INACTIVE)
+    }
+}
+pub fn reovim_redraw_custom_statusline(win: LiveWindow<'_>) {
+    if status_hf::custom_busy() {
+        return;
+    }
     status_hf::set_custom_busy(true);
-    reovim_win_redr_custom(win, false, false, false);
+    reovim_win_redr_custom(Some(win), false, false, false);
     status_hf::set_custom_busy(false);
-});
-export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
-    if status_hf::winbar_busy() { return; }
+}
+pub fn reovim_win_redr_winbar(win_live: LiveWindow<'_>) {
+    if status_hf::winbar_busy() {
+        return;
+    }
     status_hf::set_winbar_busy(true);
-    let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    if should_redraw_winbar(win_live, reovim_base::option_values::WINBAR.read().to_bytes()) {
-        reovim_win_redr_custom(win, true, false, false);
+    if should_redraw_winbar(
+        win_live,
+        reovim_base::option_values::WINBAR.read().to_bytes(),
+    ) {
+        reovim_win_redr_custom(Some(win_live), true, false, false);
     }
     status_hf::set_winbar_busy(false);
-});
-export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
+}
+pub fn reovim_win_redr_status(win_live: LiveWindow<'_>) {
     let global = crate::value::window::reovim_global_stl_height() > 0;
-    if status_hf::status_busy() || (reovim_base::editor_globals::wild_menu_showing() != 0 && !crate::ui::reovim_ui_has(3)) { return; }
+    if status_hf::status_busy()
+        || (reovim_base::editor_globals::wild_menu_showing() != 0 && !crate::ui::reovim_ui_has(3))
+    {
+        return;
+    }
     status_hf::set_status_busy(true);
-    let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-    win_mut.set_redr_status(false);
-    let win_live = win_mut.as_ref();
-    let is_curwin = curwin_live().is_some_and(|cw| cw.as_ptr() == win);
+    win_live.to_mut().set_redr_status(false);
+    let is_curwin = curwin_live() == Some(win_live);
     if win_live.status_height() == 0 && !(global && is_curwin) {
         reovim_base::editor_globals::set_redraw_cmdline(true);
     } else if !crate::screen::reovim_redrawing() {
-        win_mut.set_redr_status(true);
-    } else if !win_live.read_cstr_bytes(win::STATUSLINE).is_empty() || !win_live.is_floating()
-        || (global && is_curwin) {
-        reovim_redraw_custom_statusline(win);
+        win_live.to_mut().set_redr_status(true);
+    } else if !win_live.read_cstr_bytes(win::STATUSLINE).is_empty()
+        || !win_live.is_floating()
+        || (global && is_curwin)
+    {
+        reovim_redraw_custom_statusline(win_live);
     }
     let mut group = SEPARATOR_HIGHLIGHT;
-    let win_live = WindowRef::from_raw_unchecked(win).as_live();
     if win_live.vsep() != 0 && win_live.status_height() != 0 && crate::screen::reovim_redrawing() {
-        let character = if is_window_connected(win_live) { reovim_fillchar_status(&mut group, win) }
-            else { win_live.read(WIN_FILL_VERTICAL) };
-        let attr = crate::screen::retired::reovim_screen_window_highlight(win, group);
-        crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), win_live.row() + win_live.height());
-        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(win_live.col() + win_live.width(), character, attr);
+        let character = if is_window_connected(win_live) {
+            reovim_fillchar_status(&mut group, win_live)
+        } else {
+            win_live.read(WIN_FILL_VERTICAL)
+        };
+        let attr = win_live.group_attribute(group);
+        crate::grid::controller::grid_line_start(
+            reovim_base::screen_grid::default_view(),
+            win_live.row() + win_live.height(),
+        );
+        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+            win_live.col() + win_live.width(),
+            character,
+            attr,
+        );
         crate::grid::controller::abi::reovim_grid_grid_line_flush();
     }
     status_hf::set_status_busy(false);
-});
+}
 
 thread_local! {
     static STATUSCOL_FORMAT_SCRATCH: std::cell::Cell<Option<Vec<u8>>> =
@@ -697,211 +698,340 @@ impl Drop for CustomRedrawScratchGuard {
     }
 }
 
-export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler: bool, ui_event: bool) -> (), {
-    use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-    let global = crate::value::window::reovim_global_stl_height() > 0;
-    let win_opt = WindowRef::from_raw(win).map(|w| w.as_live());
-    let mut grid = if let Some(wl) = win_opt && wl.is_floating() && !global {
-        wl.grid()
-    } else { reovim_base::screen_grid::default_grid() };
-    if status_hf::render_busy() { return; }
-    status_hf::set_render_busy(true);
-    let mut column = 0;
-    let mut scope = 0;
-    let mut row;
-    let mut width;
-    let mut group;
-    let mut fill;
-    let attribute;
-    // Held until the format is copied: the expressions in it can set the option.
-    let global_format;
-    let mut format;
-    let option;
-    if let Some(win_live) = win_opt {
-        if draw_winbar {
-            option = status_hf::option_indices()[1];
-            let local = win_live.read(win::WINBAR);
-            global_format = reovim_base::option_values::WINBAR.read();
-            format = if *local != 0 { local } else { global_format.as_ptr().cast_mut().cast::<u8>() };
-            scope = if *local != 0 { LOCAL_OPTION } else { 0 };
-            row = -1;
-            (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
-            if row < 0 { status_hf::set_render_busy(false); return; }
-            fill = win_live.read(WIN_BAR_CHAR);
-            group = if win == reovim_base::live_state::current_window_ptr() { status_hf::groups()[1] } else { status_hf::groups()[2] };
-            attribute = crate::screen::retired::reovim_screen_window_highlight(win, group);
-            width = win_live.read(win::VIEW_WIDTH);
-            if let Some(window) = WindowId::from_ptr(win) {
-                window.reset_clicks(ClickArea::Winbar, width);
-            }
+/// Draws the status line, window bar or ruler that an option of the user describes, or without a window
+/// the tab line.
+pub fn reovim_win_redr_custom(
+    win_opt: Option<LiveWindow<'_>>,
+    draw_winbar: bool,
+    draw_ruler: bool,
+    ui_event: bool,
+) {
+    // SAFETY: the format is copied before an expression in it runs, and `highlights` are the records the
+    // builder just wrote, up to the one without a start.
+    unsafe {
+        use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+        let global = crate::value::window::reovim_global_stl_height() > 0;
+        let mut grid = if let Some(wl) = win_opt
+            && wl.is_floating()
+            && !global
+        {
+            wl.grid()
         } else {
-            let in_status = win_live.read(win::STATUS_HEIGHT) != 0 || global;
-            if win_live.is_floating() && !global && !draw_ruler {
-                row = win_live.read(win::ROW_OFFSET) + win_live.read(win::VIEW_HEIGHT);
-                column = win_live.read(win::COL_OFFSET);
+            reovim_base::screen_grid::default_grid()
+        };
+        if status_hf::render_busy() {
+            return;
+        }
+        status_hf::set_render_busy(true);
+        let mut column = 0;
+        let mut scope = 0;
+        let mut row;
+        let mut width;
+        let mut group;
+        let mut fill;
+        let attribute;
+        // Held until the format is copied: the expressions in it can set the option.
+        let global_format;
+        let mut format;
+        let option;
+        if let Some(win_live) = win_opt {
+            if draw_winbar {
+                option = status_hf::option_indices()[1];
+                let local = win_live.read(win::WINBAR);
+                global_format = reovim_base::option_values::WINBAR.read();
+                format = if *local != 0 {
+                    local
+                } else {
+                    global_format.as_ptr().cast_mut().cast::<u8>()
+                };
+                scope = if *local != 0 { LOCAL_OPTION } else { 0 };
+                row = -1;
+                (grid, row, column) = win_live.read(win::GRIDVIEW).adjust(row, column);
+                if row < 0 {
+                    status_hf::set_render_busy(false);
+                    return;
+                }
+                fill = win_live.read(WIN_BAR_CHAR);
+                group = if Some(win_live) == curwin_live() {
+                    status_hf::groups()[1]
+                } else {
+                    status_hf::groups()[2]
+                };
+                attribute = win_live.group_attribute(group);
                 width = win_live.read(win::VIEW_WIDTH);
-            } else {
-                row = if global { reovim_base::live_state::screen_rows() - reovim_base::option_values::CMDHEIGHT.get() as i32 - 1 }
-                    else { win_live.read(win::ROW) + win_live.read(win::HEIGHT) };
-                width = if in_status && !global { win_live.read(win::WIDTH) } else { reovim_base::live_state::screen_columns() };
-            }
-            group = 0;
-            fill = reovim_fillchar_status(&mut group, win);
-            if let Some(window) = WindowId::from_ptr(win) {
-                window.reset_clicks(ClickArea::Status, width);
-            }
-            if draw_ruler {
-                global_format = reovim_base::option_values::RULERFORMAT.read();
-                format = global_format.as_ptr().cast_mut().cast::<u8>();
-                option = status_hf::option_indices()[2];
-                let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-                format = format.add(ruler_format_group_body_offset(format_bytes));
-                column = (reovim_base::editor_globals::ru_col() - (reovim_base::live_state::screen_columns() - width)).max((width + 1) / 2);
-                width -= column;
-                if !in_status {
-                    row = reovim_base::live_state::screen_rows() - 1;
-                    (grid, row, column) = reovim_base::screen_grid::message_view().adjust(row, column);
-                    width -= 1;
-                    fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
-                    group = status_hf::groups()[3];
+                if let Some(window) = win_live.id() {
+                    window.reset_clicks(ClickArea::Winbar, width);
                 }
             } else {
-                option = status_hf::option_indices()[3];
-                let local = win_live.read(win::STATUSLINE);
-                global_format = reovim_base::option_values::STATUSLINE.read();
-                format = if *local != 0 { local } else { global_format.as_ptr().cast_mut().cast::<u8>() };
-                scope = if *local != 0 { LOCAL_OPTION } else { 0 };
+                let in_status = win_live.read(win::STATUS_HEIGHT) != 0 || global;
+                if win_live.is_floating() && !global && !draw_ruler {
+                    row = win_live.read(win::ROW_OFFSET) + win_live.read(win::VIEW_HEIGHT);
+                    column = win_live.read(win::COL_OFFSET);
+                    width = win_live.read(win::VIEW_WIDTH);
+                } else {
+                    row = if global {
+                        reovim_base::live_state::screen_rows()
+                            - reovim_base::option_values::CMDHEIGHT.get() as i32
+                            - 1
+                    } else {
+                        win_live.read(win::ROW) + win_live.read(win::HEIGHT)
+                    };
+                    width = if in_status && !global {
+                        win_live.read(win::WIDTH)
+                    } else {
+                        reovim_base::live_state::screen_columns()
+                    };
+                }
+                group = 0;
+                fill = reovim_fillchar_status(&mut group, win_live);
+                if let Some(window) = win_live.id() {
+                    window.reset_clicks(ClickArea::Status, width);
+                }
+                if draw_ruler {
+                    global_format = reovim_base::option_values::RULERFORMAT.read();
+                    format = global_format.as_ptr().cast_mut().cast::<u8>();
+                    option = status_hf::option_indices()[2];
+                    let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+                    format = format.add(ruler_format_group_body_offset(format_bytes));
+                    column = (reovim_base::editor_globals::ru_col()
+                        - (reovim_base::live_state::screen_columns() - width))
+                        .max((width + 1) / 2);
+                    width -= column;
+                    if !in_status {
+                        row = reovim_base::live_state::screen_rows() - 1;
+                        (grid, row, column) =
+                            reovim_base::screen_grid::message_view().adjust(row, column);
+                        width -= 1;
+                        fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
+                        group = status_hf::groups()[3];
+                    }
+                } else {
+                    option = status_hf::option_indices()[3];
+                    let local = win_live.read(win::STATUSLINE);
+                    global_format = reovim_base::option_values::STATUSLINE.read();
+                    format = if *local != 0 {
+                        local
+                    } else {
+                        global_format.as_ptr().cast_mut().cast::<u8>()
+                    };
+                    scope = if *local != 0 { LOCAL_OPTION } else { 0 };
+                }
+                attribute = win_live.group_attribute(group);
+                if !win_live.is_floating() && in_status && !global {
+                    column += win_live.read(win::COL);
+                }
             }
-            attribute = crate::screen::retired::reovim_screen_window_highlight(win, group);
-            if !win_live.is_floating() && in_status && !global { column += win_live.read(win::COL); }
-        }
-    } else {
-        global_format = reovim_base::option_values::TABLINE.read();
-        format = global_format.as_ptr().cast_mut().cast::<u8>();
-        row = 0;
-        fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
-        group = status_hf::groups()[0];
-        attribute = status_hf::global_attribute(group);
-        width = reovim_base::live_state::screen_columns();
-        option = status_hf::option_indices()[0];
-    }
-    if width <= 0 { status_hf::set_render_busy(false); return; }
-    let evaluation_window = if win.is_null() {
-        curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
-    } else {
-        win
-    };
-    let mut eval_win_mut = WindowRef::from_raw_unchecked(evaluation_window).as_live_mut();
-    let saved_cursorbind = eval_win_mut.read(win::CURSORBIND);
-    eval_win_mut.write(win::CURSORBIND, 0);
-    let mut scratch_guard = CustomRedrawScratchGuard::take();
-    let scratch = scratch_guard.get_mut();
-    scratch.format_buf.clear();
-    // SAFETY: `format` is a valid NUL-terminated statusline/winbar/tabline/ruler C string
-    // for the duration of `reovim_win_redr_custom`.
-    scratch
-        .format_buf
-        .extend_from_slice(core::ffi::CStr::from_ptr(format.cast()).to_bytes_with_nul());
-    let mut highlights = ptr::null_mut();
-    let mut clicks = Vec::new();
-    reovim_build_stl_str_hl(evaluation_window, scratch.buffer.as_mut_ptr(), scratch.buffer.len(), scratch.format_buf.as_mut_ptr(), option, scope,
-        fill, width, &mut highlights, ptr::null_mut(), &raw mut clicks, ptr::null_mut());
-    WindowRef::from_raw_unchecked(evaluation_window)
-        .as_live_mut()
-        .write(win::CURSORBIND, saved_cursorbind);
-    let buffer = scratch.buffer.as_slice();
-    let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-    let start_column = column;
-    if !ui_event { crate::grid::controller::screengrid_line_start(grid, row, 0); }
-    let mut current_attribute = attribute;
-    let mut current_group = group;
-    // Builder highlight arrays end with a record whose `start` is null.
-    let mut count = 0;
-    while !(*highlights.add(count)).start.is_null() { count += 1; }
-    let records = core::slice::from_raw_parts(highlights, count);
-    let mut text_pos = 0usize;
-    let buf_base = buffer.as_ptr() as usize;
-    if ui_event {
-        scratch.ui_strings.clear();
-        scratch.ui_spans.clear();
-    }
-    // Each record closes the text segment before it; the segment after the last runs to the end.
-    for index in 0..=records.len() {
-        let rec = records.get(index);
-        let end_pos = rec.map_or(length, |r| (r.start as usize).saturating_sub(buf_base).min(length));
-        let source = buffer.get(text_pos..length).unwrap_or_default();
-        let size = crate::value::expression::text::transstr_buf_host(source, Some(end_pos.saturating_sub(text_pos)), &mut scratch.translated[..], true);
-        if !ui_event {
-            if size > 0 { column += crate::grid::controller::grid_line_puts_slice(column, &scratch.translated[..size], true, current_attribute); }
-        }
-        else {
-            let start = scratch.ui_strings.len();
-            scratch.ui_strings.extend_from_slice(&scratch.translated[..size]);
-            scratch.ui_strings.push(0);
-            scratch.ui_spans.push((current_attribute, start, size, current_group));
-        }
-        let Some(rec) = rec else { break };
-        text_pos = end_pos;
-        if rec.user_highlight == 0 {
-            current_attribute = attribute; current_group = group;
-        } else if rec.user_highlight < 0 {
-            let new = crate::highlight_group::boundary::reovim_group_syn_id2attr(-rec.user_highlight);
-            current_attribute = if rec.item == b'$' as i32 { crate::highlight::core::hl_combine_attr_safe(current_attribute, new) } else { new };
-            current_group = -rec.user_highlight;
         } else {
-            let attributes = if let Some(wl) = win_opt && win != reovim_base::live_state::current_window_ptr() && wl.read(win::STATUS_HEIGHT) != 0 {
-                &reovim_base::editor_globals::HIGHLIGHT_STLNC
-            } else { &reovim_base::editor_globals::HIGHLIGHT_USER };
-            let mut name = *b"User0";
-            name[4] = (rec.user_highlight as u8).wrapping_add(b'0');
-            current_attribute = attributes.get((rec.user_highlight - 1) as usize);
-            current_group = crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
+            global_format = reovim_base::option_values::TABLINE.read();
+            format = global_format.as_ptr().cast_mut().cast::<u8>();
+            row = 0;
+            fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
+            group = status_hf::groups()[0];
+            attribute = status_hf::global_attribute(group);
+            width = reovim_base::live_state::screen_columns();
+            option = status_hf::option_indices()[0];
         }
-        if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute); }
-    }
-    if ui_event {
-        scratch.ui_chunks.clear();
-        scratch.ui_chunks.reserve(scratch.ui_spans.len());
-        let strings_base = scratch.ui_strings.as_mut_ptr();
-        for &(attr, start, size, grp) in &scratch.ui_spans {
-            scratch.ui_chunks.push([
-                ApiObject { kind: 2, data: ApiData { integer: attr as i64 } },
-                ApiObject { kind: 4, data: ApiData { string: ApiString { data: strings_base.add(start), size } } },
-                ApiObject { kind: 2, data: ApiData { integer: grp as i64 } },
-            ]);
+        if width <= 0 {
+            status_hf::set_render_busy(false);
+            return;
         }
-        scratch.ui_content.clear();
-        scratch.ui_content.reserve(scratch.ui_chunks.len());
-        for chunk in &mut scratch.ui_chunks {
-            scratch.ui_content.push(ApiObject {
-                kind: 5,
-                data: ApiData { array: ApiArray { size: 3, capacity: 3, items: chunk.as_mut_ptr() } },
+        let Some(evaluation_window) = win_opt.or_else(curwin_live) else {
+            status_hf::set_render_busy(false);
+            return;
+        };
+        let mut eval_win_mut = evaluation_window.to_mut();
+        let saved_cursorbind = eval_win_mut.read(win::CURSORBIND);
+        eval_win_mut.write(win::CURSORBIND, 0);
+        let mut scratch_guard = CustomRedrawScratchGuard::take();
+        let scratch = scratch_guard.get_mut();
+        scratch.format_buf.clear();
+        // SAFETY: `format` is a valid NUL-terminated statusline/winbar/tabline/ruler C string
+        // for the duration of `reovim_win_redr_custom`.
+        scratch
+            .format_buf
+            .extend_from_slice(core::ffi::CStr::from_ptr(format.cast()).to_bytes_with_nul());
+        let mut highlights = ptr::null_mut();
+        let mut clicks = Vec::new();
+        reovim_build_stl_str_hl(
+            evaluation_window.as_ptr(),
+            scratch.buffer.as_mut_ptr(),
+            scratch.buffer.len(),
+            scratch.format_buf.as_mut_ptr(),
+            option,
+            scope,
+            fill,
+            width,
+            &mut highlights,
+            ptr::null_mut(),
+            &raw mut clicks,
+            ptr::null_mut(),
+        );
+        evaluation_window
+            .to_mut()
+            .write(win::CURSORBIND, saved_cursorbind);
+        let buffer = scratch.buffer.as_slice();
+        let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        let start_column = column;
+        if !ui_event {
+            crate::grid::controller::screengrid_line_start(grid, row, 0);
+        }
+        let mut current_attribute = attribute;
+        let mut current_group = group;
+        // Builder highlight arrays end with a record whose `start` is null.
+        let mut count = 0;
+        while !(*highlights.add(count)).start.is_null() {
+            count += 1;
+        }
+        let records = core::slice::from_raw_parts(highlights, count);
+        let mut text_pos = 0usize;
+        let buf_base = buffer.as_ptr() as usize;
+        if ui_event {
+            scratch.ui_strings.clear();
+            scratch.ui_spans.clear();
+        }
+        // Each record closes the text segment before it; the segment after the last runs to the end.
+        for index in 0..=records.len() {
+            let rec = records.get(index);
+            let end_pos = rec.map_or(length, |r| {
+                (r.start as usize).saturating_sub(buf_base).min(length)
             });
+            let source = buffer.get(text_pos..length).unwrap_or_default();
+            let size = crate::value::expression::text::transstr_buf_host(
+                source,
+                Some(end_pos.saturating_sub(text_pos)),
+                &mut scratch.translated[..],
+                true,
+            );
+            if !ui_event {
+                if size > 0 {
+                    column += crate::grid::controller::grid_line_puts_slice(
+                        column,
+                        &scratch.translated[..size],
+                        true,
+                        current_attribute,
+                    );
+                }
+            } else {
+                let start = scratch.ui_strings.len();
+                scratch
+                    .ui_strings
+                    .extend_from_slice(&scratch.translated[..size]);
+                scratch.ui_strings.push(0);
+                scratch
+                    .ui_spans
+                    .push((current_attribute, start, size, current_group));
+            }
+            let Some(rec) = rec else { break };
+            text_pos = end_pos;
+            if rec.user_highlight == 0 {
+                current_attribute = attribute;
+                current_group = group;
+            } else if rec.user_highlight < 0 {
+                let new =
+                    crate::highlight_group::boundary::reovim_group_syn_id2attr(-rec.user_highlight);
+                current_attribute = if rec.item == b'$' as i32 {
+                    crate::highlight::core::hl_combine_attr_safe(current_attribute, new)
+                } else {
+                    new
+                };
+                current_group = -rec.user_highlight;
+            } else {
+                let attributes = if let Some(wl) = win_opt
+                    && Some(wl) != curwin_live()
+                    && wl.read(win::STATUS_HEIGHT) != 0
+                {
+                    &reovim_base::editor_globals::HIGHLIGHT_STLNC
+                } else {
+                    &reovim_base::editor_globals::HIGHLIGHT_USER
+                };
+                let mut name = *b"User0";
+                name[4] = (rec.user_highlight as u8).wrapping_add(b'0');
+                current_attribute = attributes.get((rec.user_highlight - 1) as usize);
+                current_group =
+                    crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
+            }
+            if current_attribute != attribute {
+                current_attribute =
+                    crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute);
+            }
         }
-        crate::ui::retired::ui_call_msg_ruler(ApiArray {
-            size: scratch.ui_content.len(),
-            capacity: scratch.ui_content.capacity(),
-            items: scratch.ui_content.as_mut_ptr(),
-        });
-        status_hf::set_external_ruler(true);
-    } else {
-        crate::grid::controller::abi::reovim_grid_grid_line_fill(column, start_column + width, fill, current_attribute);
-        crate::grid::controller::abi::reovim_grid_grid_line_flush();
-        let text = CStr::from_bytes_until_nul(buffer).map_or(&[][..], CStr::to_bytes);
-        // The expressions in the format ran since the table was reset, and may have closed the window.
-        if win.is_null() {
-            let mut table = click_table::take_tabline_clicks();
-            fill_click_table(&mut table, &clicks, text, width, true);
-            click_table::store_tabline_clicks(table);
-        } else if let Some(window) = WindowId::from_ptr(win) {
-            let area = if draw_winbar { ClickArea::Winbar } else { ClickArea::Status };
-            let mut table = window.take_clicks(area);
-            fill_click_table(&mut table, &clicks, text, width, false);
-            window.store_clicks(area, table);
+        if ui_event {
+            scratch.ui_chunks.clear();
+            scratch.ui_chunks.reserve(scratch.ui_spans.len());
+            let strings_base = scratch.ui_strings.as_mut_ptr();
+            for &(attr, start, size, grp) in &scratch.ui_spans {
+                scratch.ui_chunks.push([
+                    ApiObject {
+                        kind: 2,
+                        data: ApiData {
+                            integer: attr as i64,
+                        },
+                    },
+                    ApiObject {
+                        kind: 4,
+                        data: ApiData {
+                            string: ApiString {
+                                data: strings_base.add(start),
+                                size,
+                            },
+                        },
+                    },
+                    ApiObject {
+                        kind: 2,
+                        data: ApiData {
+                            integer: grp as i64,
+                        },
+                    },
+                ]);
+            }
+            scratch.ui_content.clear();
+            scratch.ui_content.reserve(scratch.ui_chunks.len());
+            for chunk in &mut scratch.ui_chunks {
+                scratch.ui_content.push(ApiObject {
+                    kind: 5,
+                    data: ApiData {
+                        array: ApiArray {
+                            size: 3,
+                            capacity: 3,
+                            items: chunk.as_mut_ptr(),
+                        },
+                    },
+                });
+            }
+            crate::ui::retired::ui_call_msg_ruler(ApiArray {
+                size: scratch.ui_content.len(),
+                capacity: scratch.ui_content.capacity(),
+                items: scratch.ui_content.as_mut_ptr(),
+            });
+            status_hf::set_external_ruler(true);
+        } else {
+            crate::grid::controller::abi::reovim_grid_grid_line_fill(
+                column,
+                start_column + width,
+                fill,
+                current_attribute,
+            );
+            crate::grid::controller::abi::reovim_grid_grid_line_flush();
+            let text = CStr::from_bytes_until_nul(buffer).map_or(&[][..], CStr::to_bytes);
+            // The expressions in the format ran since the table was reset, and may have closed the window.
+            if win_opt.is_none() {
+                let mut table = click_table::take_tabline_clicks();
+                fill_click_table(&mut table, &clicks, text, width, true);
+                click_table::store_tabline_clicks(table);
+            } else if let Some(window) = win_opt.and_then(LiveWindow::id) {
+                let area = if draw_winbar {
+                    ClickArea::Winbar
+                } else {
+                    ClickArea::Status
+                };
+                let mut table = window.take_clicks(area);
+                fill_click_table(&mut table, &clicks, text, width, false);
+                window.store_clicks(area, table);
+            }
         }
+        status_hf::set_render_busy(false);
     }
-    status_hf::set_render_busy(false);
-});
+}
 
 export!(reovim_ui_ext_tabline_update, () -> (), {
     use crate::api::helpers::{arena_array_of, arena_dict_of, dictionary, pair, with_scratch_arena};
@@ -996,194 +1126,406 @@ fn clamp_ruler_buffer_width(buffer: &mut [u8], column: i32, width: i32, arabic: 
     });
 }
 
-export!(reovim_draw_tabline, () -> (), {
-    let inactive = status_hf::global_attribute(status_hf::tab_groups()[0]);
-    let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
-    let separators = reovim_base::editor_globals::t_colors() < 8;
-    if !reovim_base::screen_grid::default_grid().has_cells() { return; }
-    reovim_base::editor_globals::set_redraw_tabline(false);
-    if crate::ui::reovim_ui_has(2) { reovim_ui_ext_tabline_update(); return; }
-    if crate::value::window::reovim_tabline_height() < 1 { return; }
-    click_table::reset_tabline_clicks(reovim_base::live_state::screen_columns());
-    if reovim_base::option_values::TABLINE.first_byte() != 0 {
-        reovim_win_redr_custom(ptr::null_mut(), false, false, false);
-    } else {
-        let total_tabs = TabpageId::all().count() as i32;
-        let mut column = 0;
-        let cols = reovim_base::live_state::screen_columns();
-        let arabic = reovim_base::live_state::arabic_shaping();
-        let mut clicks = click_table::take_tabline_clicks();
-        crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
-        let tab_width = (if total_tabs > 0 { (cols - 1 + total_tabs / 2) / total_tabs } else { 0 }).max(6);
-        let mut attr = inactive;
-        let mut count = 0;
-        let cur_tab = reovim_base::live_state::current_tab();
-        let topframe = reovim_base::frame_store::topframe();
-        for tab in TabpageId::all() {
-            if column >= cols - 4 { break; }
-            let start = column;
-            let (current_window_live, mut win_opt) = if Some(tab) == cur_tab {
-                (curwin_live(), firstwin_live())
+pub fn reovim_draw_tabline() {
+    // SAFETY: the names are written in the name buffer, which is as long as is said.
+    unsafe {
+        let inactive = status_hf::global_attribute(status_hf::tab_groups()[0]);
+        let fill_attr = status_hf::global_attribute(status_hf::groups()[0]);
+        let separators = reovim_base::editor_globals::t_colors() < 8;
+        if !reovim_base::screen_grid::default_grid().has_cells() {
+            return;
+        }
+        reovim_base::editor_globals::set_redraw_tabline(false);
+        if crate::ui::reovim_ui_has(2) {
+            reovim_ui_ext_tabline_update();
+            return;
+        }
+        if crate::value::window::reovim_tabline_height() < 1 {
+            return;
+        }
+        click_table::reset_tabline_clicks(reovim_base::live_state::screen_columns());
+        if reovim_base::option_values::TABLINE.first_byte() != 0 {
+            reovim_win_redr_custom(None, false, false, false);
+        } else {
+            let total_tabs = TabpageId::all().count() as i32;
+            let mut column = 0;
+            let cols = reovim_base::live_state::screen_columns();
+            let arabic = reovim_base::live_state::arabic_shaping();
+            let mut clicks = click_table::take_tabline_clicks();
+            crate::grid::controller::grid_line_start(reovim_base::screen_grid::default_view(), 0);
+            let tab_width = (if total_tabs > 0 {
+                (cols - 1 + total_tabs / 2) / total_tabs
             } else {
-                (tab.current_win(), tab.first_win())
-            };
-            let current_window = current_window_live.map_or(ptr::null_mut(), |w| w.as_ptr());
-            let is_topframe = topframe.is_some() && tab.frame() == topframe;
-            if is_topframe { attr = crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[1]); }
-            if separators && column > 0 { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'|', 0, 0, 0]), attr); column += 1; }
-            if !is_topframe { attr = crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[0]); }
-            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
-            let mut modified = false;
-            let mut windows = 0;
-            while let Some(w) = win_opt {
-                if w.is_focusable() && !w.is_hidden() {
-                    windows += 1;
-                    if let Some(b) = w.buffer()
-                        && crate::value::window::eval_retired::reovim_window_buffer_changed(b.as_ptr())
-                    {
-                        modified = true;
-                    }
+                0
+            })
+            .max(6);
+            let mut attr = inactive;
+            let mut count = 0;
+            let cur_tab = reovim_base::live_state::current_tab();
+            let topframe = reovim_base::frame_store::topframe();
+            for tab in TabpageId::all() {
+                if column >= cols - 4 {
+                    break;
                 }
-                win_opt = w.next();
-            }
-            if modified || windows > 1 {
-                if windows > 1 {
-                    let length = format_count(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY), windows);
-                    if column + length >= cols - 3 { break; }
-                    crate::grid::controller::abi::reovim_grid_grid_line_puts(column, status_hf::name_buffer(), length,
-                        crate::highlight::core::hl_combine_attr_safe(attr, crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[2])));
+                let start = column;
+                let (current_window_live, mut win_opt) = if Some(tab) == cur_tab {
+                    (curwin_live(), firstwin_live())
+                } else {
+                    (tab.current_win(), tab.first_win())
+                };
+                let attributes = current_window_live.map_or_else(
+                    reovim_base::group_attributes::active,
+                    LiveWindow::group_attributes,
+                );
+                let is_topframe = topframe.is_some() && tab.frame() == topframe;
+                if is_topframe {
+                    attr = attributes.get(status_hf::tab_groups()[1]);
+                }
+                if separators && column > 0 {
+                    crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                        column,
+                        u32::from_ne_bytes([b'|', 0, 0, 0]),
+                        attr,
+                    );
+                    column += 1;
+                }
+                if !is_topframe {
+                    attr = attributes.get(status_hf::tab_groups()[0]);
+                }
+                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                    column,
+                    u32::from_ne_bytes([b' ', 0, 0, 0]),
+                    attr,
+                );
+                column += 1;
+                let mut modified = false;
+                let mut windows = 0;
+                while let Some(w) = win_opt {
+                    if w.is_focusable() && !w.is_hidden() {
+                        windows += 1;
+                        if let Some(b) = w.buffer()
+                            && crate::value::window::eval_retired::reovim_window_buffer_changed(
+                                b.as_ptr(),
+                            )
+                        {
+                            modified = true;
+                        }
+                    }
+                    win_opt = w.next();
+                }
+                if modified || windows > 1 {
+                    if windows > 1 {
+                        let length = format_count(
+                            core::slice::from_raw_parts_mut(
+                                status_hf::name_buffer(),
+                                NAME_CAPACITY,
+                            ),
+                            windows,
+                        );
+                        if column + length >= cols - 3 {
+                            break;
+                        }
+                        crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                            column,
+                            status_hf::name_buffer(),
+                            length,
+                            crate::highlight::core::hl_combine_attr_safe(
+                                attr,
+                                attributes.get(status_hf::tab_groups()[2]),
+                            ),
+                        );
+                        column += length;
+                    }
+                    if modified {
+                        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                            column,
+                            u32::from_ne_bytes([b'+', 0, 0, 0]),
+                            attr,
+                        );
+                        column += 1;
+                    }
+                    crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                        column,
+                        u32::from_ne_bytes([b' ', 0, 0, 0]),
+                        attr,
+                    );
+                    column += 1;
+                }
+                let room = start - column + tab_width - 1;
+                if room > 0 {
+                    if let Some(b) = current_window_live.and_then(LiveWindow::buffer) {
+                        reovim_get_trans_bufname(b.as_ptr());
+                    }
+                    crate::paths::shorten_dir_text(
+                        core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY),
+                        1,
+                        status_hf::path_flags(),
+                        arabic,
+                    );
+                    let name_bytes = core::ffi::CStr::from_ptr(status_hf::name_buffer().cast())
+                        .to_bytes_with_nul();
+                    let (name_offset, mut length) =
+                        trim_tab_name_to_width(name_bytes, room, arabic);
+                    length = length.min(cols - column - 1);
+                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                        column,
+                        name_bytes[name_offset..].as_ptr(),
+                        -1,
+                        attr,
+                    );
                     column += length;
                 }
-                if modified { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'+', 0, 0, 0]), attr); column += 1; }
-                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
-            }
-            let room = start - column + tab_width - 1;
-            if room > 0 {
-                if let Some(b) = current_window_live.and_then(LiveWindow::buffer) {
-                    reovim_get_trans_bufname(b.as_ptr());
-                }
-                crate::paths::shorten_dir_text(
-                    core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY),
-                    1,
-                    status_hf::path_flags(),
-                    arabic,
+                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                    column,
+                    u32::from_ne_bytes([b' ', 0, 0, 0]),
+                    attr,
                 );
-                let name_bytes = core::ffi::CStr::from_ptr(status_hf::name_buffer().cast()).to_bytes_with_nul();
-                let (name_offset, mut length) = trim_tab_name_to_width(name_bytes, room, arabic);
-                length = length.min(cols - column - 1);
-                crate::grid::controller::abi::reovim_grid_grid_line_puts(column, name_bytes[name_offset..].as_ptr(), -1, attr);
-                column += length;
+                column += 1;
+                count += 1;
+                clicks.fill(start..column, &ClickAction::SelectTab(count));
             }
-            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
-            count += 1;
-            clicks.fill(start..column, &ClickAction::SelectTab(count));
+            clicks.fill(column..cols, &ClickAction::SelectTab(0));
+            crate::grid::controller::abi::reovim_grid_grid_line_fill(
+                column,
+                cols,
+                u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]),
+                fill_attr,
+            );
+            if reovim_base::option_values::SHOWCMD.get()
+                && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't'
+            {
+                let size = 10.min(cols - column - i32::from(count > 1) * 3);
+                if size > 0 {
+                    let showcmd = reovim_base::editor_globals::showcmd_buf();
+                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                        cols - size - i32::from(count > 1) * 2,
+                        showcmd.as_ptr(),
+                        size,
+                        inactive,
+                    );
+                }
+            }
+            if count > 1 {
+                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                    cols - 1,
+                    u32::from_ne_bytes([b'X', 0, 0, 0]),
+                    inactive,
+                );
+                clicks.fill(cols - 1..cols, &ClickAction::CloseTab(999));
+            }
+            click_table::store_tabline_clicks(clicks);
+            crate::grid::controller::abi::reovim_grid_grid_line_flush();
         }
-        clicks.fill(column..cols, &ClickAction::SelectTab(0));
-        crate::grid::controller::abi::reovim_grid_grid_line_fill(column, cols, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
-        if reovim_base::option_values::SHOWCMD.get() && reovim_base::option_values::SHOWCMDLOC.first_byte() == b't' {
-            let size = 10.min(cols - column - i32::from(count > 1) * 3);
-            if size > 0 { let showcmd = reovim_base::editor_globals::showcmd_buf(); crate::grid::controller::abi::reovim_grid_grid_line_puts(cols - size - i32::from(count > 1) * 2, showcmd.as_ptr(), size, inactive); }
-        }
-        if count > 1 {
-            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(cols - 1, u32::from_ne_bytes([b'X', 0, 0, 0]), inactive);
-            clicks.fill(cols - 1..cols, &ClickAction::CloseTab(999));
-        }
-        click_table::store_tabline_clicks(clicks);
-        crate::grid::controller::abi::reovim_grid_grid_line_flush();
+        reovim_base::editor_globals::set_redraw_tabline(false);
     }
-    reovim_base::editor_globals::set_redraw_tabline(false);
-});
+}
 
-export!(reovim_redraw_ruler, () -> (), {
-    use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-    let win = if let Some(cw) = curwin_live()
-        && !is_window_aucmd(cw)
-        && cw.status_height() == 0
-    {
-        cw.as_ptr()
-    } else {
-        crate::value::window::lastwin_nofloating(None).map_or(ptr::null_mut(), |win| win.as_ptr())
-    };
-    let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    let global = crate::value::window::reovim_global_stl_height() > 0;
-    if !reovim_base::option_values::RULER.get() || win_live.status_height() > 0 || global
-        || (reovim_base::option_values::CMDHEIGHT.get() == 0 && !crate::ui::reovim_ui_has(4)) {
-        if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
-            crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
-            status_hf::set_external_ruler(false);
-        } else if status_hf::ruler_column_drawn() > 0 {
-            reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
-            reovim_base::editor_globals::set_msg_row(reovim_base::live_state::screen_rows() - 1);
-            crate::message::reovim_msg_clr_eos();
+pub fn reovim_redraw_ruler() {
+    // SAFETY: the ruler is written in buffers of this function, which are as long as is said.
+    unsafe {
+        use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
+        let win = if let Some(cw) = curwin_live()
+            && !is_window_aucmd(cw)
+            && cw.status_height() == 0
+        {
+            cw.as_ptr()
+        } else {
+            crate::value::window::lastwin_nofloating(None)
+                .map_or(ptr::null_mut(), |win| win.as_ptr())
+        };
+        let win_live = WindowRef::from_raw_unchecked(win).as_live();
+        let global = crate::value::window::reovim_global_stl_height() > 0;
+        if !reovim_base::option_values::RULER.get()
+            || win_live.status_height() > 0
+            || global
+            || (reovim_base::option_values::CMDHEIGHT.get() == 0 && !crate::ui::reovim_ui_has(4))
+        {
+            if status_hf::external_ruler() && crate::ui::reovim_ui_has(4) {
+                crate::ui::retired::ui_call_msg_ruler(ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                });
+                status_hf::set_external_ruler(false);
+            } else if status_hf::ruler_column_drawn() > 0 {
+                reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
+                reovim_base::editor_globals::set_msg_row(
+                    reovim_base::live_state::screen_rows() - 1,
+                );
+                crate::message::reovim_msg_clr_eos();
+            }
+            status_hf::set_ruler_column_drawn(-1);
+            return;
         }
-        status_hf::set_ruler_column_drawn(-1);
-        return;
-    }
-    let cursor = win_live.read(win::CURSOR);
-    let buf_live = win_live.buffer().expect("window has buffer");
-    if cursor.line > buf_live.line_count() { return; }
-    if win_live.status_height() == 0 && !global && reovim_base::editor_globals::has_edit_submode(reovim_base::editor_globals::EditSubmode::Mode) { return; }
-    let part_of_status = win_live.status_height() != 0 || global;
-    if reovim_base::option_values::RULERFORMAT.first_byte() != 0 && (reovim_base::option_values::CMDHEIGHT.get() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
-        reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4));
-        return;
-    }
-    let arabic = reovim_base::live_state::arabic_shaping();
-    let mut group = status_hf::groups()[3];
-    let offset = if win_live.status_height() != 0 { win_live.col() } else { 0 };
-    let width = if win_live.status_height() != 0 { win_live.width() } else { reovim_base::live_state::screen_columns() };
-    let fill = if part_of_status { reovim_fillchar_status(&mut group, win) } else { u32::from_ne_bytes([b' ', 0, 0, 0]) };
-    let attribute = if part_of_status { crate::screen::retired::reovim_screen_window_highlight(win, group) } else { status_hf::global_attribute(group) };
-    let mut virtual_column = win_live.read(win::VIRTUAL_COLUMN);
-    if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
-        let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
-        win_mut.write(win::LIST, 0);
-        status_hf::virtual_column(WindowRef::from_raw_unchecked(win).as_live(), &mut virtual_column);
-        win_mut.write(win::LIST, 1);
-    }
-    let empty_line = reovim_base::live_state::mode_state() & 16 == 0 && *crate::value::window::eval_retired::reovim_buffer_get_line(buf_live.as_ptr(), cursor.line) == 0;
-    let mut buffer = [0u8; 70];
-    let line = if buf_live.has_no_lines() { 0 } else { cursor.line as i64 };
-    let mut length = format_line(&mut buffer, line);
-    length += crate::value::window::frame::col_print_slice(&mut buffer[length as usize..],
-        if empty_line { 0 } else { cursor.col + 1 }, virtual_column + 1) as i32;
-    let mut relative = [0u8; 70];
-    let relative_length = crate::value::window::frame::get_rel_pos(Some(win_live), &mut relative);
-    let mut occupied = length + slice_text_width(&relative, arabic);
-    if win_live.status_height() == 0 && !global { occupied += 1; }
-    let column = (reovim_base::editor_globals::ru_col() - (reovim_base::live_state::screen_columns() - width)).max((width + 1) / 2);
-    if column + occupied < width {
-        while column + occupied < width && 70 > length + relative_length + 1 {
-            length += crate::grid::controller::schar_write_into(fill, &mut buffer[length as usize..]) as i32;
+        let cursor = win_live.read(win::CURSOR);
+        let buf_live = win_live.buffer().expect("window has buffer");
+        if cursor.line > buf_live.line_count() {
+            return;
+        }
+        if win_live.status_height() == 0
+            && !global
+            && reovim_base::editor_globals::has_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Mode,
+            )
+        {
+            return;
+        }
+        let part_of_status = win_live.status_height() != 0 || global;
+        if reovim_base::option_values::RULERFORMAT.first_byte() != 0
+            && (reovim_base::option_values::CMDHEIGHT.get() > 0
+                || (crate::ui::reovim_ui_has(4) && !part_of_status))
+        {
+            reovim_win_redr_custom(Some(win_live), false, true, crate::ui::reovim_ui_has(4));
+            return;
+        }
+        let arabic = reovim_base::live_state::arabic_shaping();
+        let mut group = status_hf::groups()[3];
+        let offset = if win_live.status_height() != 0 {
+            win_live.col()
+        } else {
+            0
+        };
+        let width = if win_live.status_height() != 0 {
+            win_live.width()
+        } else {
+            reovim_base::live_state::screen_columns()
+        };
+        let fill = if part_of_status {
+            reovim_fillchar_status(&mut group, win_live)
+        } else {
+            u32::from_ne_bytes([b' ', 0, 0, 0])
+        };
+        let attribute = if part_of_status {
+            win_live.group_attribute(group)
+        } else {
+            status_hf::global_attribute(group)
+        };
+        let mut virtual_column = win_live.read(win::VIRTUAL_COLUMN);
+        if win_live.read(win::LIST) != 0 && win_live.read(win::LIST_CHAR_STATE).tab1 == 0 {
+            let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
+            win_mut.write(win::LIST, 0);
+            status_hf::virtual_column(
+                WindowRef::from_raw_unchecked(win).as_live(),
+                &mut virtual_column,
+            );
+            win_mut.write(win::LIST, 1);
+        }
+        let empty_line = reovim_base::live_state::mode_state() & 16 == 0
+            && *crate::value::window::eval_retired::reovim_buffer_get_line(
+                buf_live.as_ptr(),
+                cursor.line,
+            ) == 0;
+        let mut buffer = [0u8; 70];
+        let line = if buf_live.has_no_lines() {
+            0
+        } else {
+            cursor.line as i64
+        };
+        let mut length = format_line(&mut buffer, line);
+        length += crate::value::window::frame::col_print_slice(
+            &mut buffer[length as usize..],
+            if empty_line { 0 } else { cursor.col + 1 },
+            virtual_column + 1,
+        ) as i32;
+        let mut relative = [0u8; 70];
+        let relative_length =
+            crate::value::window::frame::get_rel_pos(Some(win_live), &mut relative);
+        let mut occupied = length + slice_text_width(&relative, arabic);
+        if win_live.status_height() == 0 && !global {
             occupied += 1;
         }
-        reovim_base::text::strlcpy_bytes(&mut buffer[length as usize..], &relative[..relative_length as usize]);
-    }
-    if crate::ui::reovim_ui_has(4) && !part_of_status {
-        let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
-        let mut chunk = [
-            ApiObject { kind: 2, data: ApiData { integer: attribute as i64 } },
-            ApiObject { kind: 4, data: ApiData { string: ApiString { data: buffer.as_mut_ptr(), size: length } } },
-            ApiObject { kind: 2, data: ApiData { integer: status_hf::groups()[3] as i64 } },
-        ];
-        debug_assert!(attribute == status_hf::global_attribute(status_hf::groups()[3]));
-        let mut content = ApiObject { kind: 5, data: ApiData { array: ApiArray { size: 3, capacity: 3, items: chunk.as_mut_ptr() } } };
-        crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 1, capacity: 1, items: &mut content });
-        status_hf::set_external_ruler(true);
-        status_hf::set_ruler_column_drawn(1);
-    } else {
-        if status_hf::external_ruler() {
-            crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
-            status_hf::set_external_ruler(false);
+        let column = (reovim_base::editor_globals::ru_col()
+            - (reovim_base::live_state::screen_columns() - width))
+            .max((width + 1) / 2);
+        if column + occupied < width {
+            while column + occupied < width && 70 > length + relative_length + 1 {
+                length +=
+                    crate::grid::controller::schar_write_into(fill, &mut buffer[length as usize..])
+                        as i32;
+                occupied += 1;
+            }
+            reovim_base::text::strlcpy_bytes(
+                &mut buffer[length as usize..],
+                &relative[..relative_length as usize],
+            );
         }
-        clamp_ruler_buffer_width(&mut buffer, column, width, arabic);
-        crate::grid::controller::grid_line_start(reovim_base::screen_grid::message_view(), reovim_base::live_state::screen_rows() - 1);
-        status_hf::set_ruler_column_drawn(offset + column);
-        let printed = crate::grid::controller::abi::reovim_grid_grid_line_puts(status_hf::ruler_column_drawn(), buffer.as_ptr(), -1, attribute);
-        crate::grid::controller::abi::reovim_grid_grid_line_fill(status_hf::ruler_column_drawn() + printed, offset + width, fill, attribute);
-        crate::grid::controller::abi::reovim_grid_grid_line_flush();
+        if crate::ui::reovim_ui_has(4) && !part_of_status {
+            let length = buffer
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(buffer.len());
+            let mut chunk = [
+                ApiObject {
+                    kind: 2,
+                    data: ApiData {
+                        integer: attribute as i64,
+                    },
+                },
+                ApiObject {
+                    kind: 4,
+                    data: ApiData {
+                        string: ApiString {
+                            data: buffer.as_mut_ptr(),
+                            size: length,
+                        },
+                    },
+                },
+                ApiObject {
+                    kind: 2,
+                    data: ApiData {
+                        integer: status_hf::groups()[3] as i64,
+                    },
+                },
+            ];
+            debug_assert!(attribute == status_hf::global_attribute(status_hf::groups()[3]));
+            let mut content = ApiObject {
+                kind: 5,
+                data: ApiData {
+                    array: ApiArray {
+                        size: 3,
+                        capacity: 3,
+                        items: chunk.as_mut_ptr(),
+                    },
+                },
+            };
+            crate::ui::retired::ui_call_msg_ruler(ApiArray {
+                size: 1,
+                capacity: 1,
+                items: &mut content,
+            });
+            status_hf::set_external_ruler(true);
+            status_hf::set_ruler_column_drawn(1);
+        } else {
+            if status_hf::external_ruler() {
+                crate::ui::retired::ui_call_msg_ruler(ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                });
+                status_hf::set_external_ruler(false);
+            }
+            clamp_ruler_buffer_width(&mut buffer, column, width, arabic);
+            crate::grid::controller::grid_line_start(
+                reovim_base::screen_grid::message_view(),
+                reovim_base::live_state::screen_rows() - 1,
+            );
+            status_hf::set_ruler_column_drawn(offset + column);
+            let printed = crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                status_hf::ruler_column_drawn(),
+                buffer.as_ptr(),
+                -1,
+                attribute,
+            );
+            crate::grid::controller::abi::reovim_grid_grid_line_fill(
+                status_hf::ruler_column_drawn() + printed,
+                offset + width,
+                fill,
+                attribute,
+            );
+            crate::grid::controller::abi::reovim_grid_grid_line_flush();
+        }
     }
-});
+}
 
 #[derive(Clone)]
 pub struct StatusItem {
@@ -2540,7 +2882,7 @@ fn stl_special_value(
         return;
     };
     let fold_width = if v.option == b'C' {
-        crate::screen::reovim_compute_foldcolumn(win.raw(), 0)
+        crate::screen::reovim_compute_foldcolumn(win, 0)
     } else {
         0
     };

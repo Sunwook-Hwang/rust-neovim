@@ -372,17 +372,7 @@ fn advance_empty_match(s: &mut Search, line: &[u8]) {
 }
 
 fn window_attr(win: LiveWindow<'_>, n: i32) -> i32 {
-    let local = win.read(win::NS_HL_ATTR);
-    // SAFETY: `win` is live and the selected attribute table has at least `HLF_LC + 1` entries.
-    let table = unsafe {
-        let ptr = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
-            local
-        } else {
-            *crate::highlight::core::active_attributes()
-        };
-        core::slice::from_raw_parts(ptr, (HLF_LC + 1) as usize)
-    };
-    table.get(n as usize).copied().unwrap_or(0)
+    win.group_attribute(n)
 }
 
 pub(crate) fn get_match(win: LiveWindow<'_>, id: i32) -> Option<Rc<Match>> {

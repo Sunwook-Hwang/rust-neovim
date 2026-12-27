@@ -333,10 +333,6 @@ pub mod host_fns {
         &raw const super::stderr
     }
     #[inline(always)]
-    pub(crate) fn default_hl() -> *mut *mut i32 {
-        crate::startup::globals_retired::hl_attr_active.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn position_flushed() -> &'static AtomicI32 {
         &super::MSG_GRID_POS_AT_FLUSH
     }

@@ -253,21 +253,11 @@ pub(super) fn fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
     total
 }
 
-pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
-    win: *mut c_void,
-    line: i32,
-    result: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes a live `win_T` pointer and optional writable `result` out-pointer.
-    unsafe {
-        let state = LiveWindow::from_raw(win).map_or_else(LineState::default, |win| {
-            line_state(win, line, !result.is_null())
-        });
-        if !result.is_null() {
-            *result = state.status;
-        }
-        state.fill
-    }
+/// The filler lines above `line` of `win`, and how the line itself differs: 0 when it does not, -1 when it
+/// changed and less when the other buffers do not have it.
+pub fn reovim_diff_check_with_linestatus(win: LiveWindow<'_>, line: i32) -> (i32, i32) {
+    let state = line_state(win, line, true);
+    (state.fill, state.status)
 }
 
 /// The filler lines above `line` of `win`: 0 without "filler" in 'diffopt'.

@@ -20,10 +20,6 @@ pub(super) const HLF_NFLOAT: i32 = 62;
 pub(super) const HLF_PNI: i32 = 41;
 pub(super) const HLF_PST: i32 = 50;
 pub(super) const HLF_BORDER: i32 = 64;
-/// `win_T` field offsets of the original initializer, in `window_offsets[]` order:
-/// w_ns_hl, w_ns_hl_active, w_ns_hl_attr, w_hl_needs_update, w_floating,
-/// w_hl_attr_normal, w_p_winbl, w_hl_attr_normalnc.
-pub(super) const WINDOW_OFFSETS: [usize; 8] = [24, 32, 40, 100, 10417, 92, 1192, 96];
 /// `KEYSET_OPTIDX_highlight__*` (generated keysets_defs.h), in the C `masks[]` order:
 /// reverse bold italic underline undercurl underdouble underdotted underdashed standout
 /// strikethrough altfont dim blink conceal overline fg_indexed bg_indexed nocombine default
@@ -62,18 +58,13 @@ entry!("ns_hl_def",entry_ns_hl_def,(ns_id:i32,hl_id:i32,attrs:HlAttrs,link_id:i3
 entry!("ns_get_hl",entry_ns_get_hl,(ns_hl:*mut i32,hl_id:i32,link:bool,nodefault:bool)->i32,
     namespace::ns_get_hl(&mut *ns_hl,hl_id,link,nodefault));
 safe_entry!("hl_check_ns",entry_hl_check_ns,()->bool,namespace::hl_check_ns());
-entry!("win_check_ns_hl",entry_win_check_ns_hl,(wp:*mut c_void)->bool,
-    namespace::win_check_ns_hl(wp));
 entry!("hl_ns_get_attrs",entry_hl_ns_get_attrs,(ns_id:i32,hl_id:i32,optional:*mut bool,
     attrs:*mut HlAttrs)->bool,namespace::hl_ns_get_attrs(ns_id,hl_id,optional,attrs));
 safe_entry!("hl_get_ui_attr",entry_hl_get_ui_attr,(ns_id:i32,idx:i32,final_id:i32,optional:bool)->i32,
     super::hl_get_ui_attr(ns_id,idx,final_id,optional));
 safe_entry!("hl_apply_winblend",entry_hl_apply_winblend,(winbl:i32,attr:i32)->i32,
     super::hl_apply_winblend_safe(winbl,attr));
-entry!("update_window_hl",entry_update_window_hl,(wp:*mut c_void,invalid:bool)->(),
-    namespace::update_window_hl(wp,invalid));
 safe_entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id));
-entry!("win_bg_attr",entry_win_bg_attr,(wp:*mut c_void)->i32,namespace::win_bg_attr(wp));
 safe_entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline_safe());
 entry!("hl_add_url",entry_hl_add_url,(attr:i32,url:*const u8)->i32,super::hl_add_url(attr,url));
 safe_entry!("hl_get_url",entry_hl_get_url,(index: u32)->*const u8,super::hl_get_url(index));

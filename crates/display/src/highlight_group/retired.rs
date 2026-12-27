@@ -3313,10 +3313,6 @@ pub(super) mod host_fns {
         color_scratch_ptr()
     }
     #[inline(always)]
-    pub(crate) fn highlight_attrs() -> *const i32 {
-        globals_retired::highlight_attr.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn dict_fields() -> [usize; 8] {
         [346, 347, 88, 152, 280, 56, 120, 248]
     }
@@ -3343,10 +3339,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn set_loading_colors(value: bool) {
         LOADING_COLORS.with(|flag| flag.set(value));
-    }
-    #[inline(always)]
-    pub(crate) fn previous_attributes() -> *mut i32 {
-        globals_retired::highlight_attr_last.get().cast()
     }
     #[inline(always)]
     pub(crate) fn builtin_count() -> i32 {
