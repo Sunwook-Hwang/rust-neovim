@@ -232,10 +232,8 @@ fn is_insert_mode() -> bool {
 }
 
 fn line_comment_col(lnum: i32) -> i32 {
-    let mut buf = line_bytes(lnum);
-    buf.push(0);
-    // SAFETY: `buf` is explicitly NUL-terminated and remains live for the call.
-    unsafe { retired::check_linecomment(buf.as_mut_ptr()) }
+    let line = std::ffi::CString::new(line_bytes(lnum)).unwrap_or_default();
+    crate::search::patterns::check_linecomment_cstr(&line)
 }
 
 fn cstr_screen_size(bytes: &[u8]) -> i32 {

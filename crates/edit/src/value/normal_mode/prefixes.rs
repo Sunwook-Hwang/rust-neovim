@@ -282,19 +282,14 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             Some(b'+' | 10 | 13 | b't' | b'.' | b'z' | b'^' | b'-' | b'b') => {
                 if key == Some(b'+') && cap.count == 0 {
                     viewport::validate_botline_win(curwin());
-                    let below = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                        .read(reovim_state::typed_refs::win::BOTLINE);
+                    let below = curwin().read(reovim_state::typed_refs::win::BOTLINE);
                     set_cursor_line(below.min(line_count()));
                 } else if key == Some(b'^') {
                     if cap.count != 0 {
                         viewport::scroll::scroll_cursor_bot(curwin(), 0, true);
-                        set_cursor_line(
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                                .read(reovim_state::typed_refs::win::TOPLINE),
-                        );
+                        set_cursor_line(curwin().read(reovim_state::typed_refs::win::TOPLINE));
                     } else {
-                        let top = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                            .read(reovim_state::typed_refs::win::TOPLINE);
+                        let top = curwin().read(reovim_state::typed_refs::win::TOPLINE);
                         set_cursor_line((top - 1).max(1));
                     }
                 }
@@ -317,18 +312,11 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
                 if matches!(key, Some(b'H' | b'L')) {
-                    cap.count_one = count.wrapping_mul(
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-                            / 2,
-                    );
+                    cap.count_one = count
+                        .wrapping_mul(curwin().read(reovim_state::typed_refs::win::VIEW_WIDTH) / 2);
                 }
-                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                    .read(reovim_state::typed_refs::win::WRAP)
-                    == 0
-                {
-                    let left = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                        .read(reovim_state::typed_refs::win::LEFTCOL);
+                if curwin().read(reovim_state::typed_refs::win::WRAP) == 0 {
+                    let left = curwin().read(reovim_state::typed_refs::win::LEFTCOL);
                     let dist = cap.count_one;
                     let next = if matches!(dispatch, Some(b'H' | b'h')) {
                         if dist > left {
@@ -343,10 +331,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                 }
             }
             Some(b's' | b'e') => {
-                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                    .read(reovim_state::typed_refs::win::WRAP)
-                    == 0
-                {
+                if curwin().read(reovim_state::typed_refs::win::WRAP) == 0 {
                     let mut col = 0;
                     let start = key == Some(b's');
                     if !folded() {
@@ -360,8 +345,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     let col = if start {
                         (i64::from(col) - siso).max(0) as i32
                     } else {
-                        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                        let width = curwin().read(reovim_state::typed_refs::win::VIEW_WIDTH)
                             - viewport::col_off(curwin());
                         (i64::from(col)
                             .saturating_add(siso)
@@ -369,12 +353,10 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                             .saturating_add(1))
                         .clamp(0, i64::from(i32::MAX)) as i32
                     };
-                    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                        .read(reovim_state::typed_refs::win::LEFTCOL)
-                        != col
-                    {
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                            .field(reovim_state::typed_refs::win::LEFTCOL) = col;
+                    if curwin().read(reovim_state::typed_refs::win::LEFTCOL) != col {
+                        curwin()
+                            .to_mut()
+                            .write(reovim_state::typed_refs::win::LEFTCOL, col);
                         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin(), 40);
                     }
                 }
@@ -502,9 +484,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
         }
         if old_enabled != *enabled() {
             if fold::reovim_fold_method_diff(win())
-                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win())
-                    .read(reovim_state::typed_refs::win::SCROLLBIND)
-                    != 0
+                && curwin().read(reovim_state::typed_refs::win::SCROLLBIND) != 0
             {
                 for window in reovim_base::live_state::windows() {
                     let other = window.as_ptr();
@@ -513,10 +493,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                         && window.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
                     {
                         *field(other, crate::fold::host::enabled()) = *enabled();
-                        viewport::changed_window_setting(
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                                .as_live(),
-                        );
+                        viewport::changed_window_setting(window);
                     }
                 }
             }

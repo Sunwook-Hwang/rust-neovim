@@ -95,7 +95,9 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 reovim_state::typed_refs::BufferTag,
                 Position,
             > = reovim_state::typed_refs::FieldOffset::new(7704);
-            *crate::cursor::curbuf().field_ptr(BUF_OP_START) = cursor();
+            crate::cursor::curbuf()
+                .to_mut()
+                .write(BUF_OP_START, cursor());
             let state = reovim_base::live_state::mode_state();
             if cap.composing_length > 0 {
                 let composing = cap.composing.split(|&byte| byte == 0).next();
@@ -126,7 +128,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 reovim_state::typed_refs::BufferTag,
                 Position,
             > = reovim_state::typed_refs::FieldOffset::new(7728);
-            *crate::cursor::curbuf().field_ptr(BUF_OP_END) = cursor();
+            crate::cursor::curbuf().to_mut().write(BUF_OP_END, cursor());
             set_curswant_later(true);
             edit::reovim_set_last_insert(c);
         }

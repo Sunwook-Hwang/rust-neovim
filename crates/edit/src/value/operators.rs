@@ -166,20 +166,15 @@ fn with_equalprg_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
 
 #[inline]
 fn ml_replace_line(lnum: i32, line: XmallocLineBuf) {
-    let newp = line.into_xmalloc_cstr();
-    // SAFETY: `newp` is a freshly allocated NUL-terminated `xmalloc` buffer transferred to `ml_replace`.
-    unsafe {
-        let _ = crate::storage::memline::native::ml_replace(lnum, newp, false);
-    }
+    crate::storage::memline::replace_current_line(
+        lnum,
+        crate::storage::memline::line_text(line.as_slice()),
+    );
 }
 
 #[inline]
 fn changed_lines_full(lnum: i32, lnume: i32) {
-    let b = crate::cursor::curbuf();
-    // SAFETY: `curbuf` change tracking is live on the main editor thread.
-    unsafe {
-        crate::storage::change::retired::changed_lines(b.as_ptr(), lnum, 0, lnume, 0, true);
-    }
+    crate::storage::change::views::lines_changed(crate::cursor::curbuf(), lnum, 0, lnume, 0, true);
 }
 
 #[inline]

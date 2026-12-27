@@ -35,7 +35,7 @@ pub(super) fn soft() -> i32 {
 pub fn reovim_ins_tab() -> bool {
     // SAFETY: Single-threaded editor runtime; current buffer/window and insert services are live.
     unsafe {
-        let curbuf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast());
+        let curbuf = crate::cursor::curbuf();
         if super::with_edit_state(|s| s.insstart_blank_vcol)
             == crate::input::edit::movement::MAX_COLUMN
             && cursor().line == reovim_base::editor_globals::INSSTART.get().line

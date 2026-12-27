@@ -891,10 +891,10 @@ fn auto_format(trailblank: bool, prev_line: bool) {
         let line_num = cursor().line;
         if cursor().col == len {
             let newline = append_trailing_space_line(curbuf, line_num);
-            // SAFETY: Transfers ownership of `xmalloc`-allocated NUL-terminated `newline` to `ml_replace`.
-            unsafe {
-                let _ = retired::ml_replace(line_num, newline.into_xmalloc_cstr(), false);
-            }
+            crate::storage::memline::replace_current_line(
+                line_num,
+                crate::storage::memline::line_text(newline.as_slice()),
+            );
             // remove the space later
             DID_ADD_SPACE.with(|c| c.set(true));
         } else {

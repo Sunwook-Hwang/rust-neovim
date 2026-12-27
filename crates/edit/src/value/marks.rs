@@ -177,14 +177,12 @@ fn find_buf_live_mut<'a>(num: i32) -> Option<LiveBufferMut<'a>> {
 
 #[inline]
 fn buf_live_mut<'a>(b: BufferRef) -> LiveBufferMut<'a> {
-    // SAFETY: `b` is a non-null live `buf_T` handle on the main editor thread.
-    unsafe { b.as_live_mut() }
+    b.live_mut().expect("the buffer of a mark is in use")
 }
 
 #[inline]
 fn win_live_mut<'a>(w: WindowRef) -> LiveWindowMut<'a> {
-    // SAFETY: `w` is a non-null live `win_T` handle on the main editor thread.
-    unsafe { w.as_live_mut() }
+    w.live_mut().expect("the window of a mark is open")
 }
 
 fn for_each_wininfo_mut(b: &LiveBufferMut<'_>, mut f: impl FnMut(LiveWinInfoMut<'_>)) {

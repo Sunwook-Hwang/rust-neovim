@@ -19,22 +19,19 @@ use reovim_base::typed_refs::LiveWindowMut;
 /// `RESET_FMARK(&curbuf->b_last_insert, curwin->w_cursor, curbuf->b_fnum,
 /// mark_view_make(curwin, curwin->w_cursor))`.
 pub(super) extern "C" fn reovim_insert_exit_mark() {
-    use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
-    // SAFETY: Single-threaded editor runtime; `curwin` and `curbuf` are live.
-    unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr());
-        let cursor = *win_ref.field(win::CURSOR).cast::<Position>();
-        let view = crate::value::marks::reovim_mark_view_make(win_ref, cursor);
-        if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
-            let mark = crate::value::marks::Mark {
-                position: cursor,
-                number: buffer.as_ref().number(),
-                timestamp: crate::os_time::reovim_os_time(),
-                view,
-                additional: ptr::null_mut(),
-            };
-            buffer.set_mark(reovim_base::buffer_marks::BufferMark::LAST_INSERT, mark);
-        }
+    use reovim_state::typed_refs::{BufferRef, buf, win};
+    let win_ref = crate::cursor::curwin();
+    let cursor = win_ref.read(win::CURSOR);
+    let view = crate::value::marks::reovim_mark_view_make(win_ref.raw(), cursor);
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        let mark = crate::value::marks::Mark {
+            position: cursor,
+            number: buffer.as_ref().number(),
+            timestamp: crate::os_time::reovim_os_time(),
+            view,
+            additional: ptr::null_mut(),
+        };
+        buffer.set_mark(reovim_base::buffer_marks::BufferMark::LAST_INSERT, mark);
     }
 }
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.

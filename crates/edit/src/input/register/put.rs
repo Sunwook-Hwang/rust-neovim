@@ -6,7 +6,7 @@ use crate::{
     value::{
         indent, indent_options,
         mbyte::{Position, utf_head_off_slice},
-        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol, xmalloc_cstr},
+        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol},
     },
 };
 use core::ptr;
@@ -165,21 +165,8 @@ fn cluster_len(bytes: &[u8]) -> usize {
 }
 
 #[inline]
-fn replace(n: i32, line: NewLine) {
-    // SAFETY: `line` owns a fresh NUL-terminated line of `xmalloc`, transferred to `ml_replace`.
-    unsafe {
-        memline::reovim_ml_replace_current(n, line.0, false);
-    }
-}
-
-/// The text of a line in the allocation that the buffer takes over in [`replace`].
-struct NewLine(*mut u8);
-
-impl NewLine {
-    /// `parts` one after the other, each copied once.
-    fn of(parts: &[&[u8]]) -> Self {
-        Self(xmalloc_cstr(parts))
-    }
+fn replace(n: i32, line: Vec<u8>) {
+    memline::replace_current_line(n, memline::line_text(&line));
 }
 
 #[inline]
@@ -226,19 +213,15 @@ fn splice_lines(
 
 #[inline]
 fn changed_lines(first: i32, col: i32, last: i32, extra: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` change tracking is live.
-    unsafe {
-        change::views::reovim_change_lines(curbuf_live().as_ptr(), first, col, last, extra, true)
-    }
+    change::views::lines_changed(curbuf_live(), first, col, last, extra, true);
 }
 
 pub(crate) use change::views::changed_bytes;
 
 #[inline]
 fn update_changes(line: i32, old: i64, new: i64) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` change listeners are live.
-    unsafe {
-        crate::storage::updates::reovim_update_changes(curbuf_live().as_ptr(), line, old, new)
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        crate::storage::updates::changes_live(&mut buffer, line, old, new);
     }
 }
 
@@ -806,7 +789,7 @@ fn put_blockwise(
         };
         text_col = plan_text_col;
         total = inserted;
-        replace(cur_line, NewLine::of(&[built.as_slice()]));
+        replace(cur_line, [built.as_slice()].concat());
         splice_columns(cur_line - 1, text_col, deleted, total as i32 + appended);
         update_cursor(|c| {
             c.line += 1;
@@ -907,7 +890,7 @@ fn put_charwise_single(
                 let at = col.max(0) as usize;
                 let parts = charwise_single_parts(old, at, &text);
                 head_offset = head_offset_in(&parts, at + total - 1) as i32;
-                NewLine::of(&parts)
+                parts.concat()
             });
             replace(number, line);
             if number == cursor().line {
@@ -981,7 +964,7 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
                     let split_col = (col.max(0) as usize).min(old_bytes.len());
                     (
                         build_charwise_tail_line(last_bytes, &old_bytes[split_col..]),
-                        NewLine::of(&[&old_bytes[..split_col], first_yank]),
+                        [&old_bytes[..split_col], first_yank].concat(),
                     )
                 });
             memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
@@ -1240,7 +1223,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                         (
                             split_idx,
                             build_charwise_tail_line(&[], &cur_slice[split_idx..]),
-                            NewLine::of(&[&cur_slice[..split_idx]]),
+                            [&cur_slice[..split_idx]].concat(),
                         )
                     });
                 split = split_idx as i32;

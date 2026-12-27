@@ -684,7 +684,9 @@ pub unsafe fn reovim_do_mouse(
                         reovim_base::window_cursor::update_cursor(super::word_end);
                     }
                 }
-                *crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
+                crate::cursor::curwin()
+                    .to_mut()
+                    .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
             }
             if is_click {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
@@ -731,6 +733,7 @@ pub fn reovim_nv_mouse(cap: &mut control::Command) {
 }
 /// Handle a mouse click/drag/release in Insert mode.
 pub fn reovim_ins_mouse(c: i32) {
+    use reovim_base::typed_refs::LiveWindow;
     // SAFETY: Single-threaded editor runtime; window validity and insert arrow state are live.
     unsafe {
         let old = reovim_base::live_state::current_window_ptr();
@@ -739,16 +742,16 @@ pub fn reovim_ins_mouse(c: i32) {
         if reovim_do_mouse(None, c, -1, 1, false) {
             let new = reovim_base::live_state::current_window_ptr();
             if reovim_base::live_state::current_window_ptr() != old
+                && let Some(window) = LiveWindow::find(old)
                 && crate::value::window::control::reovim_win_valid(old)
             {
-                reovim_base::live_state::show_window(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).as_live(),
-                );
+                reovim_base::live_state::show_window(window);
                 if crate::value::window::host::curbuf_live()
                     .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
                 {
-                    *crate::cursor::curbuf()
-                        .field_ptr(reovim_state::typed_refs::buf::PROMPT_INSERT) = 65;
+                    crate::cursor::curbuf()
+                        .to_mut()
+                        .write(reovim_state::typed_refs::buf::PROMPT_INSERT, 65);
                 }
             }
             crate::input::edit::arrow::start_arrow(
@@ -759,11 +762,10 @@ pub fn reovim_ins_mouse(c: i32) {
                 },
             );
             if reovim_base::live_state::current_window_ptr() != new
+                && let Some(window) = LiveWindow::find(new)
                 && crate::value::window::control::reovim_win_valid(new)
             {
-                reovim_base::live_state::show_window(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(new).as_live(),
-                );
+                reovim_base::live_state::show_window(window);
             }
             crate::input::edit::reovim_set_can_cindent(true);
         }

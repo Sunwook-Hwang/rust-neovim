@@ -736,7 +736,8 @@ fn find_linecomment_offset(line: &[u8], lisp: bool, is_in_string: impl Fn(i32) -
     i32::MAX
 }
 
-fn check_linecomment_cstr(line: &core::ffi::CStr) -> i32 {
+/// Where a line comment starts in `line`, `MAXCOL` without one.
+pub fn check_linecomment_cstr(line: &core::ffi::CStr) -> i32 {
     let lisp = crate::value::window::host::curbuf_live()
         .is_some_and(|b| b.read(reovim_base::typed_refs::buf::LISP) != 0);
     find_linecomment_offset(line.to_bytes(), lisp, |offset| {

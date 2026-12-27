@@ -54,7 +54,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
     save_common(&mut buf, top, bottom, new_bottom, reload)
 }
 
-pub(crate) fn save_common(
+/// Saves the lines between `top` and `bottom` for undo; 0 when that failed.
+pub fn save_common(
     buf: &mut LiveBufferMut<'_>,
     top: i32,
     bottom: i32,

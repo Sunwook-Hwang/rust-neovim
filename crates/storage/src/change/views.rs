@@ -38,36 +38,39 @@ fn update_mod_region(region: ModRegion, line: i32, end: i32, extra: i32) -> ModR
     }
 }
 
+/// Adds the lines `line` to `end` to the part of `buffer` that is drawn again.
+fn redraw_range(buffer: LiveBuffer<'_>, line: i32, mut end: i32, extra: i32) {
+    if extra != 0 && buffer.has_extmarks() {
+        end += 1 + i32::from(extra < 0 && retired::metadata(buffer, 0) != 0);
+    }
+    let next = update_mod_region(
+        ModRegion {
+            set: buffer.read(buf::MOD_SET),
+            top: buffer.read(buf::MOD_TOP),
+            bot: buffer.read(buf::MOD_BOT),
+            xlines: buffer.read(buf::MOD_XLINES),
+        },
+        line,
+        end,
+        extra,
+    );
+    let mut buffer = buffer.to_mut();
+    buffer.write(buf::MOD_SET, next.set);
+    buffer.write(buf::MOD_TOP, next.top);
+    buffer.write(buf::MOD_BOT, next.bot);
+    buffer.write(buf::MOD_XLINES, next.xlines);
+}
+
 /// # Safety
-/// Buffer modification region and marktree counters are initialized; metadata access preserves Native kinds.
+/// `b` is only looked up; nothing happens when there is no such buffer.
 pub unsafe extern "C" fn reovim_change_redraw_range(
     b: *mut c_void,
     line: i32,
-    mut end: i32,
+    end: i32,
     extra: i32,
 ) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` with initialized modification region and marktree.
-    unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b).as_live();
-        if extra != 0 && buf_ref.has_extmarks() {
-            end += 1 + i32::from(extra < 0 && retired::metadata(buf_ref, 0) != 0);
-        }
-        let next = update_mod_region(
-            ModRegion {
-                set: buf_ref.read(buf::MOD_SET),
-                top: buf_ref.read(buf::MOD_TOP),
-                bot: buf_ref.read(buf::MOD_BOT),
-                xlines: buf_ref.read(buf::MOD_XLINES),
-            },
-            line,
-            end,
-            extra,
-        );
-        let raw_buf = buf_ref.raw();
-        raw_buf.write(buf::MOD_SET, next.set);
-        raw_buf.write(buf::MOD_TOP, next.top);
-        raw_buf.write(buf::MOD_BOT, next.bot);
-        raw_buf.write(buf::MOD_XLINES, next.xlines);
+    if let Some(buffer) = LiveBuffer::find(b) {
+        redraw_range(buffer, line, end, extra);
     }
 }
 
@@ -134,8 +137,34 @@ fn diff_redraw(line: i32, end: i32) {
     }
 }
 
+/// Lines `line` to `end` (exclusive) of `buffer` changed from column `col` on, `extra` lines were added.
+pub fn lines_changed(
+    buffer: LiveBuffer<'_>,
+    line: i32,
+    col: i32,
+    end: i32,
+    extra: i32,
+    event: bool,
+) {
+    redraw_range(buffer, line, end, extra);
+    let curwin = super::curwin();
+    if extra == 0
+        && curwin.read(win::DIFF) != 0
+        && curwin.read(win::BUFFER) == buffer.as_ptr()
+        && retired::diff_internal() == 0
+    {
+        diff_redraw(line, end);
+    }
+    common::change_common(buffer, line, col, end, extra);
+    if event {
+        let lines = i64::from(end + extra - line);
+        // SAFETY: the buffer is live, and nothing here is used after its listeners ran.
+        unsafe { retired::update_changes(buffer.as_ptr(), line, lines, i64::from(end - line)) };
+    }
+}
+
 /// # Safety
-/// Buffer ranges, current diff windows and callbacks obey Native notification ordering.
+/// `b` is only looked up; nothing happens when there is no such buffer.
 pub unsafe extern "C-unwind" fn reovim_change_lines(
     b: *mut c_void,
     line: i32,
@@ -144,40 +173,15 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
     extra: i32,
     event: bool,
 ) {
-    // SAFETY: Caller guarantees `b` and current window/tab chains obey Native notification contracts.
-    unsafe {
-        reovim_change_redraw_range(b, line, end, extra);
-        let curwin = super::curwin();
-        if extra == 0
-            && curwin.read(win::DIFF) != 0
-            && curwin.read(win::BUFFER) == b
-            && retired::diff_internal() == 0
-        {
-            diff_redraw(line, end);
-        }
-        common::change_common(
-            BufferRef::from_raw_unchecked(b).as_live(),
-            line,
-            col,
-            end,
-            extra,
-        );
-        if event {
-            retired::update_changes(
-                b,
-                line,
-                i64::from(end + extra - line),
-                i64::from(end - line),
-            );
-        }
+    if let Some(buffer) = LiveBuffer::find(b) {
+        lines_changed(buffer, line, col, end, extra, event);
     }
 }
 
 /// Marks line `line` of the current buffer as changed from column `col` on: windows, diffs, the
 /// change list and listeners.
 pub fn changed_bytes(line: i32, col: i32) {
-    // SAFETY: The current buffer is live.
-    unsafe { reovim_change_redraw_range(current(), line, line + 1, 0) };
+    redraw_range(super::curbuf(), line, line + 1, 0);
     common::change_common(super::curbuf(), line, col, line + 1, 0);
     let window = reovim_base::live_state::current_window_ptr();
     // SAFETY: The current window and its buffer are live. The upcalls get nothing else but numbers.

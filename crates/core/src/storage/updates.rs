@@ -490,7 +490,8 @@ fn notify(buf: &mut LiveBufferMut<'_>, mode: NotifyMode, values: &[i64], send_ti
     mutate_updates(buf, false, |entry| entry.callbacks.truncate(j));
 }
 
-fn changes_live(buf: &mut LiveBufferMut<'_>, line: i32, added: i64, removed: i64) {
+/// Tells the listeners of `buf` that lines from `line` on were replaced.
+pub fn changes_live(buf: &mut LiveBufferMut<'_>, line: i32, added: i64, removed: i64) {
     let (bytes, points, units) = reovim_storage::memline::ml_flush_deleted_live(buf);
     if !buf.as_ref().updates_active() {
         return;

@@ -786,8 +786,7 @@ pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
     } else {
         0
     };
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { open_line(dir, flags, 0, ptr::null_mut()) }
+    crate::storage::change::open::open_line(dir, flags, 0, None)
 }
 pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
     let standout =
@@ -835,9 +834,8 @@ pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
     u_savesub(lnum) != 0
 }
 pub(in crate::value::normal_mode) fn clear_line() {
-    if let Some(buf) = crate::value::window::host::curbuf_live() {
-        // SAFETY: Single-threaded editor runtime; `buf` is a live buffer reference.
-        unsafe { u_clearline(buf.as_ptr()) }
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        crate::storage::undo::clear_line(&mut buffer);
     }
 }
 pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i32) {

@@ -333,11 +333,7 @@ pub(crate) use ml_get_pos_len as reovim_ops_pos_len;
 pub(crate) use ml_get_pos as reovim_ops_pos_ptr;
 
 pub(crate) fn reovim_ops_changed_lines_col(lnum: i32, col: i32, lnume: i32) {
-    let curbuf_ptr = super::curbuf_live().as_ptr();
-    // SAFETY: `curbuf` is a live buffer on the main editor thread.
-    unsafe {
-        changed_lines(curbuf_ptr, lnum, col, lnume, 0, true);
-    }
+    crate::storage::change::views::lines_changed(super::curbuf_live(), lnum, col, lnume, 0, true);
 }
 
 pub(crate) use utf_ptr2len as reovim_ops_char_len;

@@ -473,8 +473,7 @@ pub(crate) fn curbuf<'a>() -> LiveBuffer<'a> {
 }
 #[inline]
 fn live_win_mut(w: LiveWindow<'_>) -> LiveWindowMut<'_> {
-    // SAFETY: `w` is a live window; the editor thread has no Rust reference to its fields.
-    unsafe { w.raw().as_live_mut() }
+    w.to_mut()
 }
 #[inline]
 fn win_buffer(w: LiveWindow<'_>) -> LiveBuffer<'_> {
@@ -616,10 +615,10 @@ pub(crate) fn with_line_walker<R>(
 
 #[inline]
 pub(crate) fn replace_curbuf_line(line: i32, newline: XmallocLineBuf) {
-    // SAFETY: Transfers ownership of `xmalloc`-allocated NUL-terminated `newline` to `ml_replace`.
-    unsafe {
-        crate::storage::memline::native::ml_replace(line, newline.into_xmalloc_cstr(), false);
-    }
+    crate::storage::memline::replace_current_line(
+        line,
+        crate::storage::memline::line_text(newline.as_slice()),
+    );
 }
 
 #[inline]

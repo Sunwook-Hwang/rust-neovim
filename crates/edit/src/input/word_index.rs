@@ -379,8 +379,7 @@ fn snapshot_ascii_lines(
     line_count: i32,
 ) -> Option<Vec<u8>> {
     use crate::storage::memline;
-    // SAFETY: `buf` is a live main-thread `BufferRef`, and nothing else borrows it meanwhile.
-    let mut buf = unsafe { buf.as_live_mut() };
+    let mut buf = buf.live_mut()?;
     memline::lines_mut(&mut buf).file.as_ref()?;
     memline::ml_flush_live(&mut buf, false);
     let mut packed = Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
@@ -541,119 +540,116 @@ fn build_index(
 ) -> Option<BufferWordIndex> {
     use crate::storage::memline;
     let arabic = reovim_base::live_state::arabic_shaping();
-    // SAFETY: `buf` and `curbuf` are live main-thread `BufferRef`s and `ml`/`chartab()` are initialized.
-    unsafe {
-        let mut buf = buf.as_live_mut();
-        memline::lines_mut(&mut buf).file.as_ref()?;
-        let line_count = memline::lines_mut(&mut buf).count();
-        memline::ml_flush_live(&mut buf, false);
+    let mut buf = buf.live_mut()?;
+    memline::lines_mut(&mut buf).file.as_ref()?;
+    let line_count = memline::lines_mut(&mut buf).count();
+    memline::ml_flush_live(&mut buf, false);
 
-        let mut builder = IndexBuilder::new(line_count);
+    let mut builder = IndexBuilder::new(line_count);
 
-        let mut has_non_ascii = false;
-        let mut has_cross_class_boundary = false;
-        let property = crate::utf8proc::unicode_property_bits;
-        let mut cur_lnum = 1i32;
-        while cur_lnum <= line_count {
-            let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
-            let lines = memline::lines_mut(&mut buf);
-            let low = lines.low;
-            let high = lines.high.min(line_count);
-            let block = lines.data_block(id)?;
+    let mut has_non_ascii = false;
+    let mut has_cross_class_boundary = false;
+    let property = crate::utf8proc::unicode_property_bits;
+    let mut cur_lnum = 1i32;
+    while cur_lnum <= line_count {
+        let id = memline::ml_find_live(&mut buf, cur_lnum, 0x13)?;
+        let lines = memline::lines_mut(&mut buf);
+        let low = lines.low;
+        let high = lines.high.min(line_count);
+        let block = lines.data_block(id)?;
 
-            for lnum in cur_lnum..=high {
-                let text = block.line_bytes((lnum - low) as usize);
-                let line_len = text.len().saturating_sub(1);
-                let line = &text[..line_len];
-                if line.is_empty() {
-                    continue;
-                }
+        for lnum in cur_lnum..=high {
+            let text = block.line_bytes((lnum - low) as usize);
+            let line_len = text.len().saturating_sub(1);
+            let line = &text[..line_len];
+            if line.is_empty() {
+                continue;
+            }
 
-                if line.is_ascii() {
-                    let mut i = 0usize;
-                    while i < line_len {
-                        if !is_ascii_word(line[i], &chartab) {
-                            i += 1;
-                            continue;
-                        }
-                        let w_start = i;
-                        i += 1;
-                        while i < line_len && is_ascii_word(line[i], &chartab) {
-                            i += 1;
-                        }
-                        builder.record(&line[w_start..i], lnum, w_start as i32);
-                    }
-                    continue;
-                }
-
-                has_non_ascii = true;
-                // Non-ASCII line: tokenize by grapheme clusters (`utfc_ptr2len`) and
-                // Vim's `utf_class` word-class boundaries (splitting Latin/ASCII class 2
-                // from Hangul/CJK/Hiragana/Katakana/emoji classes > 2, matching upstream).
-                let word_class_at = |pos: usize| -> Option<i32> {
-                    let b = line[pos];
-                    if b < 0x80 {
-                        if is_ascii_word(b, &chartab) {
-                            Some(2)
-                        } else {
-                            None
-                        }
-                    } else if crate::value::expression::text::starts_with_word_char(
-                        &line[pos..],
-                        Some(curbuf),
-                    ) {
-                        let blen = utf8_char_len(&line[pos..]);
-                        let cp = core::str::from_utf8(&line[pos..pos + blen])
-                            .ok()
-                            .and_then(|s| s.chars().next())
-                            .map_or(i32::from(b), |c| c as i32);
-                        Some(reovim_base::unicode::utf_class_with(cp, &chartab, property))
-                    } else {
-                        None
-                    }
-                };
-
+            if line.is_ascii() {
                 let mut i = 0usize;
                 while i < line_len {
-                    let clen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
-                        .clamp(1, line_len - i);
-                    let Some(cls) = word_class_at(i) else {
-                        i += clen;
+                    if !is_ascii_word(line[i], &chartab) {
+                        i += 1;
                         continue;
-                    };
+                    }
                     let w_start = i;
-                    i += clen;
-                    while i < line_len {
-                        let nclen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
-                            .clamp(1, line_len - i);
-                        match word_class_at(i) {
-                            Some(ncls) if ncls == cls => {
-                                i += nclen;
-                            }
-                            Some(_) => {
-                                has_cross_class_boundary = true;
-                                break;
-                            }
-                            None => {
-                                break;
-                            }
-                        }
+                    i += 1;
+                    while i < line_len && is_ascii_word(line[i], &chartab) {
+                        i += 1;
                     }
                     builder.record(&line[w_start..i], lnum, w_start as i32);
                 }
+                continue;
             }
-            cur_lnum = high + 1;
-        }
 
-        Some(builder.finish(
-            fnum,
-            changedtick,
-            chartab,
-            line_count,
-            has_non_ascii,
-            has_cross_class_boundary,
-        ))
+            has_non_ascii = true;
+            // Non-ASCII line: tokenize by grapheme clusters (`utfc_ptr2len`) and
+            // Vim's `utf_class` word-class boundaries (splitting Latin/ASCII class 2
+            // from Hangul/CJK/Hiragana/Katakana/emoji classes > 2, matching upstream).
+            let word_class_at = |pos: usize| -> Option<i32> {
+                let b = line[pos];
+                if b < 0x80 {
+                    if is_ascii_word(b, &chartab) {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                } else if crate::value::expression::text::starts_with_word_char(
+                    &line[pos..],
+                    Some(curbuf),
+                ) {
+                    let blen = utf8_char_len(&line[pos..]);
+                    let cp = core::str::from_utf8(&line[pos..pos + blen])
+                        .ok()
+                        .and_then(|s| s.chars().next())
+                        .map_or(i32::from(b), |c| c as i32);
+                    Some(reovim_base::unicode::utf_class_with(cp, &chartab, property))
+                } else {
+                    None
+                }
+            };
+
+            let mut i = 0usize;
+            while i < line_len {
+                let clen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
+                    .clamp(1, line_len - i);
+                let Some(cls) = word_class_at(i) else {
+                    i += clen;
+                    continue;
+                };
+                let w_start = i;
+                i += clen;
+                while i < line_len {
+                    let nclen = reovim_base::diff_text::cluster_slice(&line[i..], arabic)
+                        .clamp(1, line_len - i);
+                    match word_class_at(i) {
+                        Some(ncls) if ncls == cls => {
+                            i += nclen;
+                        }
+                        Some(_) => {
+                            has_cross_class_boundary = true;
+                            break;
+                        }
+                        None => {
+                            break;
+                        }
+                    }
+                }
+                builder.record(&line[w_start..i], lnum, w_start as i32);
+            }
+        }
+        cur_lnum = high + 1;
     }
+
+    Some(builder.finish(
+        fnum,
+        changedtick,
+        chartab,
+        line_count,
+        has_non_ascii,
+        has_cross_class_boundary,
+    ))
 }
 
 #[inline]

@@ -140,8 +140,7 @@ pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     let Some(buf_ref) = reovim_state::typed_refs::BufferRef::from_raw(b) else {
         return 0;
     };
-    // SAFETY: Caller supplies a live `buf_T*` on the editor main thread.
-    unsafe { buf_ref.as_live() }.changedtick()
+    buf_ref.live().map_or(0, |buffer| buffer.changedtick())
 }
 pub(super) extern "C" fn native_edit_format() -> bool {
     has_format_option(FO_Q_COMS)
@@ -178,8 +177,9 @@ pub(super) extern "C" fn native_edit_modifiable() -> bool {
     false
 }
 pub(super) extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
-    unsafe { u_savecommon(curbuf(), top, bottom, bottom, false) }
+    reovim_base::live_state::current_buffer_mut().map_or(0, |mut buffer| {
+        crate::storage::undo::save::save_common(&mut buffer, top, bottom, bottom, false)
+    })
 }
 
 /// Formats the indent progress text into a NUL-terminated stack buffer and returns byte length.
@@ -207,8 +207,7 @@ pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
     crate::message::msg_progress_buf(&mut buffer, c"indent", status, 0, true, false);
 }
 pub(super) extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
-    unsafe { changed_lines(curbuf(), first, 0, last, 0, true) }
+    crate::storage::change::views::lines_changed(crate::cursor::curbuf(), first, 0, last, 0, true);
 }
 pub(super) extern "C" fn native_edit_redraw_inverted() {
     schedule_curbuf_redraw(CurbufRedrawKind::Inverted);

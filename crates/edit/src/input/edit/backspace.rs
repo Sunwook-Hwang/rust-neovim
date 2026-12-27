@@ -146,9 +146,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             }
             let mut minimum = 0;
             if mode == 4
-                && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast())
-                    .read(reovim_state::typed_refs::buf::AUTOINDENT)
-                    != 0
+                && (crate::cursor::curbuf().read(reovim_state::typed_refs::buf::AUTOINDENT) != 0
                     || crate::input::edit::controller::indent_on())
                 && !super::with_edit_state(|s| s.revins.on)
             {
@@ -171,9 +169,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                                     || reovim_base::editor_globals::arrow_used())))))
             {
                 *inserted_space = 0;
-                let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    reovim_base::live_state::current_window_ptr(),
-                );
+                let win_ref = crate::cursor::curwin();
                 const WIN_TAB_CHAR: reovim_state::typed_refs::FieldOffset<
                     reovim_state::typed_refs::WindowTag,
                     u32,
@@ -341,10 +337,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             && reovim_base::editor_globals::dollar_vcol() == -1
         {
             reovim_base::editor_globals::set_dollar_vcol(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    reovim_base::live_state::current_window_ptr(),
-                )
-                .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
+                crate::cursor::curwin().read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
             );
         }
         if did {
