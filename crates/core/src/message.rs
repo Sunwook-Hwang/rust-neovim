@@ -1,4 +1,5 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
+pub mod capture;
 mod kind;
 pub mod retired;
 use crate::script::api_object::ApiString;
@@ -1561,7 +1562,7 @@ fn redirecting() -> bool {
         || host::has_verbose_file()
         || reovim_base::editor_globals::redir_reg() != 0
         || (reovim_base::editor_globals::redir_vname() != 0)
-        || host::has_capture()
+        || capture::is_active()
 }
 #[inline]
 fn advance_redirection_column(b: u8) {
@@ -1600,10 +1601,7 @@ fn redirect_bytes(bytes: &[u8]) {
             while host::redirection_column().load(core::sync::atomic::Ordering::Relaxed)
                 < reovim_base::editor_globals::msg_col()
             {
-                let capture = host::read_global(host::capture());
-                if !capture.is_null() {
-                    crate::garray::reovim_ga_concat_len(capture, c" ".as_ptr().cast(), 1);
-                }
+                capture::write(b" ");
                 if reovim_base::editor_globals::redir_reg() != 0 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                         reovim_base::editor_globals::redir_reg(),
@@ -1629,10 +1627,8 @@ fn redirect_bytes(bytes: &[u8]) {
                 host::redirection_column().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
         }
-        let capture = host::read_global(host::capture());
-        if !capture.is_null() {
-            crate::garray::reovim_ga_concat_len(capture, bytes.as_ptr(), bytes.len());
-        }
+        let capturing = capture::is_active();
+        capture::write(bytes);
         if reovim_base::editor_globals::redir_reg() != 0 {
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                 reovim_base::editor_globals::redir_reg(),
@@ -1651,7 +1647,7 @@ fn redirect_bytes(bytes: &[u8]) {
         for &b in bytes {
             if reovim_base::editor_globals::redir_reg() == 0
                 && reovim_base::editor_globals::redir_vname() == 0
-                && capture.is_null()
+                && !capturing
                 && !redir.is_null()
             {
                 retired::fputc((b as i8) as i32, redir);
@@ -5378,11 +5374,6 @@ pub mod host {
     #[inline]
     pub(super) fn has_redirect_file() -> bool {
         !read_global(redirect_file()).is_null()
-    }
-
-    #[inline]
-    pub(super) fn has_capture() -> bool {
-        !read_global(capture()).is_null()
     }
 
     #[inline]

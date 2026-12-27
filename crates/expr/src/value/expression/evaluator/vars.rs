@@ -534,6 +534,11 @@ fn list_scope_vars(scope: VarScope, first: &mut i32) {
     }
 }
 
+/// The text of a `v:` variable, `""` for none.
+pub fn vim_var_text(index: i32) -> std::ffi::CString {
+    with_vim_value(index, |value| safe_tv::get_string(value).to_owned()).unwrap_or_default()
+}
+
 /// `get_vim_var_str()`: the text of a `v:` variable, up to the next text made from a number.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn get_vim_var_str(index: i32) -> *mut u8 {

@@ -23,23 +23,3 @@ pub(super) fn set_name_index(value: i32) {
 }
 
 pub(crate) use super::reovim_remaining_function_name as get_function_name;
-
-/// `"expand({expr} [, {nosuf} [, {list}]])"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
-    // SAFETY: Caller supplies valid 3-slot `args` and writable `ret` Value on the editor thread.
-    let (args, ret) = unsafe { (&mut *args.cast::<[Value; 3]>(), &mut *ret) };
-    super::reovim_remaining_expand(args, ret);
-}
-
-/// `"tagfiles()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
-    // SAFETY: Builtin caller supplies a valid writable `ret` Value on the editor thread.
-    let ret = unsafe { &mut *ret };
-    super::reovim_remaining_tagfiles(ret);
-}

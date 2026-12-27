@@ -12,7 +12,7 @@ use crate::{
         ApiPair as Pair, ApiString as String,
     },
     event_args::ApiValue,
-    garray::{self, GArray},
+    message::capture::Capture,
     runtime::reovim_do_source_str as source_text,
     script::api_object::{boolean, dictionary, integer, string},
     value::{
@@ -95,17 +95,15 @@ fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
 }
 
 /// Unwind-safe RAII guard for `exec_impl` message capture, redirect state, script context,
-/// try-state restoration, and captured `GArray` ownership.
+/// try-state restoration, and the captured messages.
 struct ExecCaptureGuard<'a> {
-    output: bool,
-    capture: *mut GArray,
+    capture: Option<Capture>,
     silent: i32,
     redirect: bool,
     column: i32,
     context: crate::value::abi_types::ScriptContext,
     state: &'a helpers::TryState,
     err: &'a mut Error,
-    local: *mut GArray,
     result: &'a mut ApiOwned<String>,
     completed: bool,
 }
@@ -114,7 +112,6 @@ impl<'a> ExecCaptureGuard<'a> {
     fn enter(
         id: u64,
         output: bool,
-        local: *mut GArray,
         state: &'a helpers::TryState,
         err: &'a mut Error,
         result: &'a mut ApiOwned<String>,
@@ -122,28 +119,14 @@ impl<'a> ExecCaptureGuard<'a> {
         let silent = reovim_base::editor_globals::msg_silent();
         let column = reovim_base::editor_globals::msg_col();
         let context = helpers::sctx(id);
-        // SAFETY: Main-thread execution; `capture_ga` is a live global and
-        // `local` points to the caller's pinned stack `GArray` for the guard's lifetime.
-        let (capture, redirect) = unsafe {
-            let capture = *crate::startup::globals_retired::capture_ga
-                .get()
-                .cast_const()
-                .cast::<*mut GArray>();
-            let redirect = reovim_base::editor_globals::redir_off();
-            if output {
-                *crate::startup::globals_retired::capture_ga
-                    .get()
-                    .cast::<*mut GArray>() = local;
-                reovim_base::editor_globals::set_redir_off(false);
-            }
-            (capture, redirect)
-        };
+        let redirect = reovim_base::editor_globals::redir_off();
+        let capture = output.then(Capture::start);
         if output {
+            reovim_base::editor_globals::set_redir_off(false);
             reovim_base::editor_globals::add_msg_silent(1);
             reovim_base::editor_globals::set_msg_col(0);
         }
         Self {
-            output,
             capture,
             silent,
             redirect,
@@ -151,7 +134,6 @@ impl<'a> ExecCaptureGuard<'a> {
             context,
             state,
             err,
-            local,
             result,
             completed: false,
         }
@@ -160,32 +142,21 @@ impl<'a> ExecCaptureGuard<'a> {
 
 impl Drop for ExecCaptureGuard<'_> {
     fn drop(&mut self) {
-        if self.output {
+        let text = self.capture.take().map(|capture| {
             reovim_base::editor_globals::set_msg_silent(self.silent);
             reovim_base::editor_globals::set_msg_col(self.column);
-        }
-        // SAFETY: Restores main-thread globals saved by `ExecCaptureGuard::enter` and either
-        // transfers trimmed captured output to `*self.result` or frees `self.local`.
-        unsafe {
-            if self.output {
-                *crate::startup::globals_retired::capture_ga
-                    .get()
-                    .cast::<*mut GArray>() = self.capture;
-                reovim_base::editor_globals::set_redir_off(self.redirect);
-            }
-            reovim_base::editor_globals::CURRENT_SCRIPT.set(self.context);
-            end(self.state, self.err);
-            if self.completed && self.err.kind == -1 && self.output && (*self.local).len > 1 {
-                let slice =
-                    core::slice::from_raw_parts_mut((*self.local).data, (*self.local).len as usize);
-                let size = trim_leading_newline_cstr(slice);
-                *self.result = ApiOwned::from_raw(String {
-                    data: (*self.local).data,
-                    size,
-                });
-            } else if self.output {
-                garray::reovim_ga_clear(self.local);
-            }
+            reovim_base::editor_globals::set_redir_off(self.redirect);
+            capture.finish()
+        });
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(self.context);
+        end(self.state, self.err);
+        if let Some(text) = text.filter(|text| text.len() > 1)
+            && self.completed
+            && self.err.kind == -1
+        {
+            // Redirected messages mostly begin with a line break.
+            let text = text.strip_prefix(b"\n").unwrap_or(&text);
+            *self.result = ApiOwned::<String>::copy_of(text);
         }
     }
 }
@@ -200,18 +171,11 @@ pub(crate) fn run_for_output(command: &CStr, e: &mut Error) -> ApiOwned<String> 
     exec_impl(id, src, &ExecOptions { output: true }, e)
 }
 pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<String> {
-    let mut local = GArray {
-        len: 0,
-        maxlen: 0,
-        itemsize: 1,
-        growsize: 80,
-        data: ptr::null_mut(),
-    };
     let mut state = helpers::TryState::default();
     begin(&mut state);
     let mut result = ApiOwned::default();
     {
-        let mut guard = ExecCaptureGuard::enter(id, o.output, &mut local, &state, e, &mut result);
+        let mut guard = ExecCaptureGuard::enter(id, o.output, &state, e, &mut result);
         // SAFETY: `src.data` is a NUL-terminated caller string on the main thread.
         unsafe { source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast()) };
         guard.completed = true;
@@ -751,17 +715,6 @@ api_entry!("nvim_call_function",nvim_call_function,safe,(name:String,args:Array,
 api_entry!("nvim_call_dict_function",nvim_call_dict_function,safe,(input:Object,name:String,args:Array,a:Option<&mut Arena>,e:&mut Error)->Object,call_dict(input,name,&args,a,e));
 api_entry_export!("nvim_parse_expression",nvim_parse_expression,safe,(expr:String,flags:String,highlight:bool,a:Option<&mut Arena>,e:&mut Error)->Dict,parse(&expr,&flags,highlight,a,e));
 
-fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
-    if buf.first() == Some(&b'\n') {
-        let new_len = buf.len() - 1;
-        buf.copy_within(1.., 0);
-        buf[new_len] = 0;
-        new_len
-    } else {
-        buf.len()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -807,19 +760,6 @@ mod tests {
             panic!("simulated vimscript call panic");
         });
         assert_eq!(CALL_DEPTH.with(core::cell::Cell::get), 0);
-    }
-
-    #[test]
-    fn trim_leading_newline_cstr_shifts_and_nul_terminates() {
-        let mut with_nl = *b"\nhello";
-        let len = super::trim_leading_newline_cstr(&mut with_nl);
-        assert_eq!(len, 5);
-        assert_eq!(&with_nl, b"hello\0");
-
-        let mut without_nl = *b"world";
-        let len2 = super::trim_leading_newline_cstr(&mut without_nl);
-        assert_eq!(len2, 5);
-        assert_eq!(&without_nl, b"world");
     }
 
     #[test]

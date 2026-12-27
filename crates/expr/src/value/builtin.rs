@@ -295,7 +295,7 @@ pub fn reovim_builtin_eventhandler(ret: &mut Value) {
     safe_tv::set_number(ret, reovim_base::editor_globals::vgetc_busy() as i64);
 }
 
-pub(crate) fn reovim_builtin_foreground(_args: *mut Value, _ret: *mut Value) {}
+pub fn reovim_builtin_foreground(_ret: &mut Value) {}
 
 pub fn reovim_builtin_getfontname(ret: &mut Value) {
     ValueMut::from_value(ret).set_empty_string();

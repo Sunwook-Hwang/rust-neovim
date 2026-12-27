@@ -66,7 +66,3 @@ pub(super) fn reovim_builtin_find_buffer<'a>(
 
 /// Seeds the `rand()` state.
 pub(crate) use super::reovim_builtin_init_srand as reovim_expression_seed;
-
-funcs_retired::builtin_wrappers!(@safe;
-    f_foreground => reovim_builtin_foreground,
-);

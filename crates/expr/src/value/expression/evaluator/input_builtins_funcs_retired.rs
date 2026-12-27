@@ -42,12 +42,3 @@ pub(crate) const TASAVE_SIZE: i32 = 192;
 
 /// `ui_has(kUIMessages)`.
 pub use crate::upcalls_l6_ui::ui_has_messages as reovim_evaluator_input_messages;
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_input => super::reovim_f_input,
-    f_inputdialog => super::reovim_f_inputdialog,
-    f_inputsecret => super::reovim_f_inputsecret,
-);
-funcs_retired::builtin_wrappers!(@safe;
-    f_inputsave => super::reovim_f_inputsave,
-);

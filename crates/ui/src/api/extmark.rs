@@ -929,8 +929,7 @@ fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> ApiOwned<String> {
         return ApiOwned::default();
     };
     let text = b.with_extmarks(|marks| marktree::inspection::inspect_tree(&marks.tree, keys, dot));
-    // SAFETY: without an arena the text is a copy on the editor heap that only this owner has.
-    unsafe { ApiOwned::from_raw(helpers::arena_bytes(None, &text)) }
+    ApiOwned::<String>::copy_of(&text)
 }
 
 fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {

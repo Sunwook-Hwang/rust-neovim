@@ -86,7 +86,7 @@ pub(crate) fn reovim_rpc_api(
     }
 }
 
-pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
+pub fn reovim_rpc_api_info(result: &mut Value) {
     // SAFETY: the metadata is built once and lives as long as the editor.
     let metadata = unsafe { funcs_retired::native::reovim_api_api_metadata_native() };
     object_to_vim(metadata, result);
@@ -297,8 +297,9 @@ pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
         }
     }
 }
-pub(crate) fn reovim_rpc_windowsversion(result: &mut Value, version: &core::ffi::CStr) {
-    ValueMut::from_value(result).set_bytes(version.to_bytes());
+/// `windowsversion()`: no system but Windows has one.
+pub fn reovim_rpc_windowsversion(result: &mut Value) {
+    ValueMut::from_value(result).set_empty_string();
 }
 
 #[path = "rpc_builtins_funcs_retired.rs"]

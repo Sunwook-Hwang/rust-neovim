@@ -50,7 +50,8 @@ fn with_locale_conversion<R>(
     }
 }
 
-pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
+pub fn reovim_f_strftime(args: &mut [Value], ret: &mut Value) {
+    let tm: &mut Tm = &mut [0; _];
     let mut buffer = [0u8; 65];
     let format_cstr = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
     let seconds = match args.get(1) {
@@ -104,8 +105,8 @@ pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm
     }
 }
 
-pub(crate) fn reovim_f_strptime(args: &mut [Value], ret: &mut Value, tm: &mut Tm) {
-    tm.fill(0);
+pub fn reovim_f_strptime(args: &mut [Value], ret: &mut Value) {
+    let tm: &mut Tm = &mut [0; _];
     let mut fmtbuf = [0u8; 65];
     let mut textbuf = [0u8; 65];
     let fmt_cstr = safe_tv::get_string_buf(&args[0], &mut fmtbuf).unwrap_or(c"");

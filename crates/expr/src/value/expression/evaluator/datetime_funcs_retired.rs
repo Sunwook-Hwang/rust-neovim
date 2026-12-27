@@ -1,7 +1,6 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_datetime_host`, its static callbacks,
 //! and the `strftime()`/`strptime()` table wrappers.
 #![allow(non_upper_case_globals, dead_code)]
-use super::funcs_retired::Data;
 pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -28,35 +27,3 @@ pub use crate::ffi::libc_ext::{
     mktime as reovim_datetime_epoch, strftime as reovim_datetime_format,
 };
 pub use crate::os_time::entry_os_strptime as reovim_datetime_parse;
-
-/// `"strftime({format}[, {time}])"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: Builtin caller supplies an `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(args),
-            &mut *ret,
-        )
-    };
-    super::reovim_f_strftime(args, ret, &mut tm);
-}
-
-/// `"strptime({format}, {timestring})"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut tm: Tm = [0; TM_SIZE / 8];
-    // SAFETY: Builtin caller supplies an `UNKNOWN`-terminated `args` array (up to 20) and writable `ret`.
-    let (args, ret) = unsafe {
-        (
-            crate::value::expression::safe_tv::argvars_slice_mut(args),
-            &mut *ret,
-        )
-    };
-    super::reovim_f_strptime(args, ret, &mut tm);
-}

@@ -15,6 +15,7 @@ use crate::{
         ApiString as String,
     },
     garray::GArray,
+    message::capture::Capture,
     regex::{Match, Program},
     script::{
         self, LuaCallback, ScriptEngine,
@@ -1418,22 +1419,12 @@ fn execute(
             if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
                 arguments::reovim_cmd_getargcmd(&mut ExCommand::new(&mut ea));
             }
-            let (mut capture, old_silent, old_redir, old_capture, old_col) = (
-                GArray {
-                    len: 0,
-                    maxlen: 0,
-                    itemsize: 1,
-                    growsize: 80,
-                    data: ptr::null_mut(),
-                },
+            let (capture, old_silent, old_redir, old_col) = (
+                opts.output.then(Capture::start),
                 reovim_base::editor_globals::msg_silent(),
                 reovim_base::editor_globals::redir_off(),
-                *crate::message::host::capture(),
                 reovim_base::editor_globals::msg_col(),
             );
-            if opts.output {
-                *crate::message::host::capture().cast_mut() = &mut capture;
-            }
             let mut saved = helpers::TryState::default();
             helpers::try_enter(&mut saved);
             if opts.output {
@@ -1444,20 +1435,18 @@ fn execute(
             let context = helpers::sctx(id);
             dispatch::reovim_execute_cmd(&mut ExCommand::new(&mut ea), info.modifiers, false);
             reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
+            let output = capture.map(Capture::finish);
             if opts.output {
-                *crate::message::host::capture().cast_mut() = old_capture;
                 reovim_base::editor_globals::set_msg_silent(old_silent);
                 reovim_base::editor_globals::set_redir_off(old_redir);
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
             helpers::try_leave(&saved, e);
-            if e.kind == -1 && opts.output && capture.len > 1 && !capture.data.is_null() {
-                let cap_bytes = slice::from_raw_parts(capture.data, capture.len as usize);
-                let trimmed = cap_bytes.strip_prefix(b"\n").unwrap_or(cap_bytes);
+            if e.kind == -1
+                && let Some(output) = output.filter(|output| output.len() > 1)
+            {
+                let trimmed = output.strip_prefix(b"\n").unwrap_or(&output);
                 ret = helpers::arena_bytes(a, trimmed);
-            }
-            if opts.output {
-                crate::garray::reovim_ga_clear(&mut capture);
             }
         }
         allocation::reovim_xfree(line.cast());

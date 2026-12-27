@@ -91,7 +91,6 @@ pub static Rows: AtomicI32 = AtomicI32::new(24);
 #[unsafe(no_mangle)]
 pub static State: AtomicI32 = AtomicI32::new(1);
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 /// Size of `NativeModifiers` in reovim-command, and where the crates that can not name it read it.

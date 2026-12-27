@@ -11,7 +11,3 @@ pub(super) fn context_invalid_index() {
         c"E475: Invalid value for argument index: out of bounds",
     );
 }
-
-funcs_retired::builtin_wrappers!(@safe;
-    f_ctxpop => super::reovim_f_ctxpop,
-);

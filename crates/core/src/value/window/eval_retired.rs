@@ -593,7 +593,7 @@ pub use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_check_arg_idx as check_arg_idx,
 };
 pub(crate) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_e_execute_common as execute_common,
+    reovim_upcall_l4e_e_execute as execute,
     reovim_upcall_l4e_get_local_additions as get_local_additions,
 };
 pub use crate::upcalls_l5_input::{

@@ -392,22 +392,6 @@ pub(crate) fn emit_string_error(fmt: &CStr, arg: &CStr) {
     crate::message::emsg_cstr(formatted);
 }
 
-/// Converts a C `argvars` array terminated by `UNKNOWN` (up to `MAX_FUNC_ARGS = 20`) into `&mut [Value]`.
-///
-/// # Safety
-/// `argvars` must point to an `UNKNOWN`-terminated array of live `Value`s.
-#[inline]
-pub(crate) unsafe fn argvars_slice_mut<'a>(argvars: *mut Value) -> &'a mut [Value] {
-    // SAFETY: Caller guarantees `argvars` is `UNKNOWN`-terminated within 20 slots.
-    unsafe {
-        let mut len = 0usize;
-        while len < 20 && (*argvars.add(len)).kind != UNKNOWN {
-            len += 1;
-        }
-        core::slice::from_raw_parts_mut(argvars, len)
-    }
-}
-
 /// Returns `true` iff `dict_val` is a non-null `DICT` containing `key_val` (converted as string).
 #[inline]
 pub(crate) fn dict_has_key(dict_val: &Value, key_val: &Value) -> bool {

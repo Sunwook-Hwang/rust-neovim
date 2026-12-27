@@ -19,21 +19,18 @@ pub fn fnameescape_bytes(path: &[u8], arabic: bool) -> Vec<u8> {
     out
 }
 
-pub(crate) unsafe fn reovim_f_input(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe { crate::completion::reovim_get_user_input(args, ret, false, inputsecret_get()) }
+pub fn reovim_f_input(args: &mut [Value], ret: &mut Value) {
+    *ret = crate::completion::reovim_get_user_input(args, false, inputsecret_get());
 }
 
-pub(crate) unsafe fn reovim_f_inputdialog(args: *mut Value, ret: *mut Value) {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe { crate::completion::reovim_get_user_input(args, ret, true, inputsecret_get()) }
+pub fn reovim_f_inputdialog(args: &mut [Value], ret: &mut Value) {
+    *ret = crate::completion::reovim_get_user_input(args, true, inputsecret_get());
 }
 
-pub(crate) unsafe fn reovim_f_inputsecret(args: *mut Value, ret: *mut Value) {
+pub fn reovim_f_inputsecret(args: &mut [Value], ret: &mut Value) {
     reovim_base::editor_globals::set_cmdline_star(reovim_base::editor_globals::cmdline_star() + 1);
     inputsecret_set(true);
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe { reovim_f_input(args, ret) };
+    reovim_f_input(args, ret);
     reovim_base::editor_globals::set_cmdline_star(reovim_base::editor_globals::cmdline_star() - 1);
     inputsecret_set(false);
 }
@@ -79,7 +76,7 @@ pub fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, i64::from(selected));
 }
 
-pub(crate) fn reovim_f_inputsave(_args: *mut Value, _ret: *mut Value) {
+pub fn reovim_f_inputsave(_ret: &mut Value) {
     let saved = save_typeahead();
     USER_INPUT_STACK.with(|stack| stack.borrow_mut().push(saved));
 }

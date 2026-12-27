@@ -108,7 +108,7 @@ pub(crate) fn reovim_remaining_function_name(
     context.write_name([definition.name.to_bytes(), arguments])
 }
 
-pub(crate) fn reovim_remaining_tagfiles(result: &mut Value) {
+pub fn reovim_remaining_tagfiles(result: &mut Value) {
     let mut ret_val = ValueMut::from_value(result);
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
@@ -207,7 +207,7 @@ use crate::upcalls_features::{
     reovim_upcall_feat_cmp_expand_matches as expand_matches,
     reovim_upcall_feat_cmp_expand_text as expand_text,
 };
-pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value) {
+pub fn reovim_remaining_expand(args: &mut [Value], result: &mut Value) {
     const WILD_LIST_NOTFOUND: i32 = 1;
     const WILD_USE_NL: i32 = 4;
     const WILD_KEEP_ALL: i32 = 32;
@@ -219,8 +219,8 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
     let _csl_guard = CompleteSlashGuard::enter();
     ValueMut::from_value(result).set_empty_string();
     let mut want_list = false;
-    if !TypvalRef::from_ref(&args[1]).is_unknown() && !TypvalRef::from_ref(&args[2]).is_unknown() {
-        let (n, err) = safe_tv::get_number_checked(&args[2]);
+    if let Some(list) = args.get(2) {
+        let (n, err) = safe_tv::get_number_checked(list);
         if err {
             error = true;
         } else if n != 0 {
@@ -233,8 +233,8 @@ pub(crate) fn reovim_remaining_expand(args: &mut [Value; 3], result: &mut Value)
     if matches!(text.to_bytes().first(), Some(b'%' | b'#' | b'<')) {
         expand_var_expr(text, result, want_list);
     } else {
-        if !TypvalRef::from_ref(&args[1]).is_unknown() {
-            let (n, err) = safe_tv::get_number_checked(&args[1]);
+        if let Some(all) = args.get(1) {
+            let (n, err) = safe_tv::get_number_checked(all);
             if err {
                 error = true;
             }

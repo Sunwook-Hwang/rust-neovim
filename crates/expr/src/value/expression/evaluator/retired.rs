@@ -8,7 +8,6 @@
 pub mod hosts;
 use crate::value::abi_types::Exarg;
 use crate::value::expr_types::EvalArg;
-use crate::value::expression::safe_tv::argvars_slice_mut;
 use crate::value::{List, Value};
 use core::ffi::c_void;
 

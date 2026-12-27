@@ -99,6 +99,11 @@ impl Default for OwnedObject {
         Self(ApiObject::default())
     }
 }
+impl ApiOwned<ApiString> {
+    pub fn copy_of(text: &[u8]) -> Self {
+        Self(super::api_build::arena_bytes(None, text))
+    }
+}
 impl Default for ApiOwned<ApiString> {
     fn default() -> Self {
         Self(super::api_object::empty_string())

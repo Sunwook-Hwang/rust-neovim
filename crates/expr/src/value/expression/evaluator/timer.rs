@@ -306,7 +306,7 @@ pub fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
     }
 }
 
-pub(crate) fn reovim_f_timer_stopall(_args: *mut Value, _ret: *mut Value) {
+pub fn reovim_f_timer_stopall(_ret: &mut Value) {
     reovim_timer_stop_all();
 }
 

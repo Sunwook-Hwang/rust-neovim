@@ -67,28 +67,3 @@ pub(super) fn server_log_error(text: &CStr) {
         format_args!("vim._core.serverlist failed: {}", text.to_string_lossy()),
     );
 }
-
-/// `"api_info()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: Data) {
-    // SAFETY: Builtin caller supplies a valid writable `ret` Value on the editor thread.
-    let ret = unsafe { &mut *ret };
-    super::reovim_rpc_api_info(ret);
-}
-
-/// `"windowsversion()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Data) {
-    // SAFETY: Builtin caller supplies writable `ret` Value and `windowsVersion` is a static C string.
-    let (ret, version) = unsafe {
-        (
-            &mut *ret,
-            CStr::from_ptr((&raw const windowsVersion).cast()),
-        )
-    };
-    super::reovim_rpc_windowsversion(ret, version);
-}

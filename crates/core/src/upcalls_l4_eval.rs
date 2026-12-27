@@ -167,7 +167,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
     pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
-    pub fn reovim_upcall_l4e_e_execute_common(a: *mut Tv, b: *mut Tv, c: N);
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub fn reovim_upcall_l4e_cmd_skip_vimgrep_pat(
         a: *mut u8,
@@ -203,6 +202,8 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// `execute()` with these arguments.
+    pub safe fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv);
     /// `a` with `b` in place of its `%s`, in the buffer for error texts.
     pub safe fn reovim_upcall_l4e_ex_errmsg(a: &CStr, b: Option<&CStr>) -> *mut u8;
     pub fn reovim_upcall_l4e_do_ecmd(
@@ -544,6 +545,8 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_excmd_get_cmdidx(_: &[u8], _: usize) -> N {
         0
     }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_execute(_: &mut [Tv], _: &mut Tv) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_do_cmdline_cmd(_: &core::ffi::CStr) -> N {
         0

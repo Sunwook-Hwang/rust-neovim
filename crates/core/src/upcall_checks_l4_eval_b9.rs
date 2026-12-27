@@ -169,5 +169,5 @@ r!(reovim_upcall_l4e_x_refuses_function, (&Dict, &core::ffi::CStr) -> B);
 c!(reovim_upcall_l4e_e_get_buf_arg, (*mut Tv) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf, (*mut Tv, N) -> V);
 c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);
-c!(reovim_upcall_l4e_e_execute_common, (*mut Tv, *mut Tv, N));
+r!(reovim_upcall_l4e_e_execute, (&mut [Tv], &mut Tv));
 r!(reovim_upcall_l4e_e_eexe_mod_op, (&mut Tv, &Tv, &core::ffi::CStr) -> N);

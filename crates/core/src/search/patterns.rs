@@ -4009,8 +4009,9 @@ pub unsafe fn reovim_findmatchlimit(
         None => ptr::null_mut(),
     }
 }
-fn set_char_search_from_args(eval_args: crate::value::EvalArgs<'_>) {
-    let Some(dict) = eval_args.dict(0) else {
+/// `setcharsearch()`.
+pub fn f_setcharsearch(args: crate::value::EvalArgs<'_>, _ret: &mut crate::value::ValueMut<'_>) {
+    let Some(dict) = args.dict(0) else {
         return;
     };
     let mut number_buffer = [0u8; 65];
@@ -4033,13 +4034,6 @@ fn set_char_search_from_args(eval_args: crate::value::EvalArgs<'_>) {
             }
         }
     }
-}
-/// # Safety
-/// Caller passes a valid `typval_T` argument array on the main thread.
-pub unsafe fn reovim_f_setcharsearch(args: *mut crate::value::Value) {
-    // SAFETY: Caller passes a valid `typval_T` argument array on the main thread.
-    let eval_args = unsafe { crate::value::EvalArgs::from_raw(args) };
-    set_char_search_from_args(eval_args);
 }
 
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;

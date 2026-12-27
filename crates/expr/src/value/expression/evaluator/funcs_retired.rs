@@ -27,7 +27,7 @@ pub static reovim_funcs_native_constants: [i64; 17] = [
     search_builtins::search_builtins_funcs_retired::K_OPT_VAL_TYPE_STRING as i64,
     job_environment::job_environment_funcs_retired::VV_SEND_SERVER as i64,
     size_of::<reovim_base::expand::Expand>() as i64,
-    capture::capture_funcs_retired::LIST_FLAGS as i64,
+    capture::LIST_FLAGS as i64,
     channel_builtins::channel_builtins_funcs_retired::PROC_STATUS as i64,
     channel_builtins::channel_builtins_funcs_retired::PROC_STOPPED_TIME as i64,
     crate::value::builtin::builtin_funcs_retired::SIGINT as i64,
@@ -98,7 +98,6 @@ pub mod native {
     pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
     pub(crate) use crate::startup::globals_retired::IObuff;
     pub(crate) use crate::startup::globals_retired::NameBuff;
-    pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::on_print;
@@ -281,50 +280,6 @@ pub mod native {
 }
 use native::*;
 
-/// Defines the `eval/funcs.c` table wrappers `f_X(argvars, rettv, fptr)` that forward to
-/// `target(host, argvars, rettv)` (or, after `@last`, `target(argvars, rettv, host)`).
-macro_rules! builtin_wrappers {
-    (@safe; $($c:ident => $target:path),* $(,)?) => {$(
-        /// The retired `eval/funcs.c` table wrapper; delegates to a safe Rust entrypoint.
-        #[unsafe(no_mangle)]
-        pub extern "C-unwind" fn $c(
-            args: *mut $crate::value::Value,
-            ret: *mut $crate::value::Value,
-            _: $crate::value::expression::evaluator::funcs_retired::Data,
-        ) {
-            $target(args, ret)
-        }
-    )*};
-    (@nohost; $($c:ident => $target:path),* $(,)?) => {$(
-        /// # Safety
-        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $c(
-            args: *mut $crate::value::Value,
-            ret: *mut $crate::value::Value,
-            _: $crate::value::expression::evaluator::funcs_retired::Data,
-        ) {
-            // SAFETY: Builtin dispatcher guarantees `args` is `UNKNOWN`-terminated and `ret` is writable.
-            unsafe { $target(args, ret) }
-        }
-    )*};
-}
-
-pub(crate) use builtin_wrappers;
-
 // Exported entry points (funcs.c's non-static functions).
 
 pub use super::reovim_get_expr_name as get_expr_name;
-
-/// `"setcharsearch()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Data) {
-    // SAFETY: Caller supplies valid Vimscript `args` on the main thread.
-    unsafe { crate::search::patterns::reovim_f_setcharsearch(args) }
-}
-
-builtin_wrappers!(@safe;
-    f_timer_stopall => timer::reovim_f_timer_stopall,
-);

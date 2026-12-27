@@ -140,42 +140,6 @@ pub fn reovim_upcall_l4e_x_get_function_name(xp: &reovim_base::expand::Expand, i
 }
 e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
 
-/// C-name exports for the builtin-function table entries defined here: the generated table in
-/// reovim-state names them as `extern` functions.
-macro_rules! table_callback {
-    ($n:ident, $target:path) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C" fn $n(
-            args: *mut Tv,
-            ret: *mut Tv,
-            data: crate::value::abi_types::EvalFuncData,
-        ) {
-            // SAFETY: Same contract as the table slot; the arguments pass through unchanged.
-            unsafe { $target(args, ret, data) }
-        }
-    };
-}
-
-table_callback!(
-    f_api_info,
-    ee::rpc_builtins::rpc_builtins_funcs_retired::f_api_info
-);
-table_callback!(
-    f_expand,
-    ee::remaining_builtins::remaining_builtins_funcs_retired::f_expand
-);
-table_callback!(f_setcharsearch, ee::funcs_retired::f_setcharsearch);
-table_callback!(f_strftime, ee::datetime::datetime_funcs_retired::f_strftime);
-table_callback!(f_strptime, ee::datetime::datetime_funcs_retired::f_strptime);
-table_callback!(
-    f_tagfiles,
-    ee::remaining_builtins::remaining_builtins_funcs_retired::f_tagfiles
-);
-table_callback!(
-    f_windowsversion,
-    ee::rpc_builtins::rpc_builtins_funcs_retired::f_windowsversion
-);
-
 /// `vim_is_fname_char()` for the spell checker.
 #[unsafe(export_name = "reovim_upcall_l3_text_fname")]
 pub extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
@@ -399,7 +363,10 @@ mod c6b {
     e!(reovim_upcall_l4e_e_get_buf_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&*a, b).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
     e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
-    e!(reovim_upcall_l4e_e_execute_common, (a: *mut Tv, b: *mut Tv, c: N), ee::capture::capture_funcs_retired::execute_common(a, b, c));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv) {
+        ee::capture::reovim_f_execute(args, ret);
+    }
 }
 
 // L3 regex shims into the expression text/evaluator code.

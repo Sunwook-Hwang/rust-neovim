@@ -21,6 +21,12 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_cmp_script_get(
         command: &mut crate::value::ex_command::ExCommand<'_>,
     ) -> Option<Vec<u8>>;
+    /// `input()` and `inputdialog()` with these arguments.
+    pub safe fn reovim_upcall_feat_cmp_get_user_input(
+        args: &mut [crate::value::Value],
+        dialog: bool,
+        secret: bool,
+    ) -> crate::value::Value;
     pub safe fn reovim_upcall_feat_cmp_find_ucmd(
         name: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch>;
@@ -235,12 +241,6 @@ unsafe extern "C-unwind" {
         do_concat: bool,
     ) -> *mut u8;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_get_user_input(
-        argvars: *const crate::value::Value,
-        rettv: *mut crate::value::Value,
-        inputdialog: bool,
-        secret: bool,
-    );
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdpreview_get_bufnr() -> i32;
     #[cfg(not(test))]
@@ -472,6 +472,13 @@ mod test_stubs {
     ) -> Option<Vec<u8>> {
         None
     }
+    pub fn reovim_upcall_feat_cmp_get_user_input(
+        _: &mut [crate::value::Value],
+        _: bool,
+        _: bool,
+    ) -> crate::value::Value {
+        crate::value::Value::unknown()
+    }
     pub fn reovim_upcall_feat_cmp_find_ucmd(
         _: &[u8],
     ) -> Option<reovim_base::expand::UserCommandMatch> {
@@ -576,7 +583,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
-        reovim_upcall_feat_cmp_get_user_input(*const crate::value::Value, *mut crate::value::Value, bool, bool);
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;

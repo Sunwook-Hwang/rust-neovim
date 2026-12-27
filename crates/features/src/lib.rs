@@ -313,7 +313,14 @@ pub mod upcall_exports {
         co::reovim_script_get(command)
     }
     cmp_e_safe!(reovim_upcall_feat_cmp_getcmdline, (firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8, cog::c_getcmdline(firstc, count, indent, do_concat));
-    cmp_e_safe!(reovim_upcall_feat_cmp_get_user_input, (argvars: *const Value, rettv: *mut Value, inputdialog: bool, secret: bool), cog::c_get_user_input(argvars, rettv, inputdialog, secret));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_cmp_get_user_input(
+        args: &mut [Value],
+        dialog: bool,
+        secret: bool,
+    ) -> Value {
+        cog::c_get_user_input(args, dialog, secret)
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_bufnr, () -> i32, cog::c_cmdpreview_get_bufnr());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_ns, () -> i32, cog::c_cmdpreview_get_ns());
     cmp_e_safe!(reovim_upcall_feat_cmp_ui_ext_cmdline_block_append, (indent: usize, line: *const u8), cog::c_ui_ext_cmdline_block_append(indent, line));

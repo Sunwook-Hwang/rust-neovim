@@ -49,7 +49,7 @@ pub fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
     drop(arena);
 }
 
-pub(crate) fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
+pub fn reovim_f_ctxpop(_ret: &mut Value) {
     if !crate::value::context::ctx_pop(kCtxAll) {
         safe_tv::emit_error(c"Context stack is empty");
     }

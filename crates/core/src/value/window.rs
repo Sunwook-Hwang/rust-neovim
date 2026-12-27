@@ -1113,18 +1113,15 @@ fn encode_splitmove_flags(vertical: bool, rightbelow: Option<bool>) -> i32 {
     flags
 }
 
-pub fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
-    ret.set_empty_string();
-    let id = args.number_or_zero(0) as i32;
+pub fn f_win_execute(args: &mut [Value], ret: &mut Value) {
+    ValueMut::from_value(ret).set_empty_string();
+    let id = EvalArgs::new(args).number_or_zero(0) as i32;
     let Some((wp, tp)) = win_id_to_live(id) else {
         return;
     };
     let mut local = ExecuteContext::default();
     if win_execute_before(&mut local, wp, Some(tp)) {
-        // SAFETY: `args` and `ret` are valid builtin slots on the editor main thread.
-        unsafe {
-            eval_retired::execute_common(args.as_ptr(), ret.as_ptr(), 1);
-        }
+        eval_retired::execute(&mut args[1..], ret);
     }
     win_execute_after(&mut local);
 }

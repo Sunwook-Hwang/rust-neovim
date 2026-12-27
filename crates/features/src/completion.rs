@@ -4973,73 +4973,131 @@ pub(crate) fn ex_prompt_line(
         .map(|text| reovim_base::line_source::SourceLine::copy_of(text.bytes()))
 }
 
-safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result:*mut crate::value::Value,dialog:bool,secret:bool) -> (), {
-
-    use crate::value::{Value,Payload,Callback};
-    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-    if reovim_base::live_state::command_preview() { return; }
-    let prompt;
-    let mut initial=c"".as_ptr().cast::<u8>();
-    let mut cancel=ptr::null();
-    let mut cancel_value=Value::new(TypedPayload::Unknown);
-    let mut completion=ptr::null();
-    let mut callback=Callback::None;
-    let mut prompt_buffer=[0u8;65];let mut initial_buffer=[0u8;65];
-    let mut cancel_buffer=[0u8;65];let mut completion_buffer=[0u8;65];
-    let arg0 = TypvalRef::from_ref(&*arguments);
-    let arg1 = TypvalRef::from_ref(&*arguments.add(1));
-    if arg0.kind() == TypvalKind::Dict {
-        if !arg1.is_unknown() { crate::options::retired::error_message(crate::options::retired::translate(crate::options::host::cmdline_input_options_error()));return; }
-        let dictionary = arg0.as_dict_ptr().unwrap_or(ptr::null_mut());
-        let Some(dict_ref) = DictRef::from_ptr(dictionary) else { return; };
-        let Some(text) = dict_ref.find("prompt").map_or(Some(c"".as_ptr().cast()), |value| value.to_cstr_ptr(&mut prompt_buffer)) else { return; };
-        prompt=text;
-        let Some(text) = dict_ref.find("default").map_or(Some(c"".as_ptr().cast()), |value| value.to_cstr_ptr(&mut initial_buffer)) else { return; };
-        initial=text;
-        if let Some(cancel_tv) = dict_ref.find("cancelreturn") {
-            cancel = cancel_tv.as_raw();
+/// `input()` and `inputdialog()`: asks for a line and returns it, as a String with no text when there is
+/// none. The prompt runs script code, which can change the options, so their texts are copies.
+pub(crate) fn reovim_get_user_input(
+    arguments: &mut [crate::value::Value],
+    dialog: bool,
+    secret: bool,
+) -> crate::value::Value {
+    use crate::value::{Callback, DICT, Value};
+    let mut answer = Value::new(TypedPayload::Text(ptr::null_mut()));
+    if reovim_base::live_state::command_preview() {
+        return answer;
+    }
+    let mut number = [0u8; 65];
+    let initial;
+    let mut completion = None;
+    let mut cancel = None;
+    let mut callback = Callback::None;
+    let has_options = arguments[0].kind == DICT;
+    let prompt = if has_options {
+        if arguments.len() > 1 {
+            crate::message::emsg_cstr(c"E5050: {opts} must be the only argument");
+            return answer;
         }
-        let Some(text) = dict_ref.find("completion").map_or(Some(ptr::null()), |value| value.to_cstr_ptr(&mut completion_buffer)) else { return; };
-        completion=text;
-        let Some(highlight)=(*dictionary).callback(b"highlight") else { return; };
-        callback=highlight;
+        let options = arguments[0].as_dict();
+        // `Err` after an error message, `Ok(None)` without such an option.
+        let mut option = |name: &[u8]| match options.and_then(|options| options.find_item(name)) {
+            Some(item) => item
+                .value
+                .text(&mut number)
+                .map(|text| Some(text.to_owned()))
+                .ok_or(()),
+            None => Ok(None),
+        };
+        let Ok(prompt) = option(b"prompt") else {
+            return answer;
+        };
+        let Ok(default) = option(b"default") else {
+            return answer;
+        };
+        initial = default.unwrap_or_default();
+        let Ok(kind) = option(b"completion") else {
+            return answer;
+        };
+        completion = kind;
+        if let Some(options) = arguments[0].as_dict_mut() {
+            let Some(highlight) = options.callback(b"highlight") else {
+                return answer;
+            };
+            callback = highlight;
+        }
+        prompt.unwrap_or_default()
     } else {
-        let Some(p) = arg0.to_cstr_ptr(&mut prompt_buffer) else { return; };
-        prompt = p;
-        if !arg1.is_unknown() {
-            let Some(init) = arg1.to_cstr_ptr(&mut initial_buffer) else { return; };
-            initial = init;
-            let arg2 = TypvalRef::from_ref(&*arguments.add(2));
-            if !arg2.is_unknown() {
-                let Some(third) = arg2.to_cstr_ptr(&mut cancel_buffer) else { return; };
-                if dialog { cancel_value.set_payload(TypedPayload::Text(third.cast_mut()));cancel=&cancel_value; }
-                else { completion=third; }
-            }
+        let mut texts = [None, None, None];
+        for (argument, text) in arguments.iter().zip(&mut texts) {
+            let Some(argument) = argument.text(&mut number) else {
+                return answer;
+            };
+            *text = Some(argument.to_owned());
         }
+        let [prompt, default, third] = texts;
+        initial = default.unwrap_or_default();
+        if dialog {
+            cancel = third;
+        } else {
+            completion = third;
+        }
+        prompt.unwrap_or_default()
+    };
+    let mut kind = expand::NOTHING;
+    let mut function = None;
+    if let Some(completion) = &completion {
+        let text = completion.to_bytes();
+        let Some(parsed) = attributes::parse_completion(text, text.len()) else {
+            return answer;
+        };
+        kind = parsed.kind;
+        function = parsed.argument;
     }
-    let mut kind=expand::NOTHING;let mut argument=None;
-    if !completion.is_null() {
-        let text=bytes(completion);
-        let Some(parsed)=attributes::parse_completion(text,text.len()) else { return; };
-        kind=parsed.kind;argument=parsed.argument;
-    }
-    let mut tail=prompt;
-    if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && let Some(index)=bytes(prompt).iter().rposition(|&character|character==10) {
-            tail=prompt.add(index+1);
-            crate::value::window::eval_retired::msg_start();crate::message::reovim_msg_clr_eos();
-            crate::message::msg_puts_hl_bytes(&bytes(prompt)[..=index],crate::options::retired::get_echo_hl_id(),false);
-            reovim_base::editor_globals::set_msg_didout(false);crate::message::reovim_msg_starthere();
+    let mut last_line = prompt.as_c_str();
+    if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)
+        && let Some(end) = prompt.to_bytes().iter().rposition(|&byte| byte == b'\n')
+    {
+        // Only the last line is part of the command line: the ones before it are a message.
+        last_line = &prompt.as_c_str()[end + 1..];
+        crate::value::window::eval_retired::msg_start();
+        crate::message::reovim_msg_clr_eos();
+        crate::message::msg_puts_hl_bytes(
+            &prompt.to_bytes()[..=end],
+            crate::options::retired::get_echo_hl_id(),
+            false,
+        );
+        reovim_base::editor_globals::set_msg_didout(false);
+        crate::message::reovim_msg_starthere();
     }
     reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-    let initial = CStr::from_ptr(initial.cast()).to_bytes();
-    reovim_base::key_input::with(|keys| keys.stuff_special(initial));
-    let busy = reovim_base::editor_globals::ex_normal_busy();reovim_base::editor_globals::set_ex_normal_busy(0);
-    (*result).set_owned_string(reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },Some(CStr::from_ptr(tail.cast())),crate::options::retired::get_echo_hl_id(),kind,argument.as_deref(),callback,expand::PromptKeys::default()));
+    reovim_base::key_input::with(|keys| keys.stuff_special(initial.to_bytes()));
+    let busy = reovim_base::editor_globals::ex_normal_busy();
+    reovim_base::editor_globals::set_ex_normal_busy(0);
+    let line = reovim_getcmdline_prompt(
+        if secret { 0 } else { i32::from(b'@') },
+        Some(last_line),
+        crate::options::retired::get_echo_hl_id(),
+        kind,
+        function.as_deref(),
+        callback,
+        expand::PromptKeys::default(),
+    );
     reovim_base::editor_globals::set_ex_normal_busy(busy);
-    if (*result).text_ptr().is_null() && !cancel.is_null() { (*cancel).clone_into(&mut *result); }
+    if !line.is_null() {
+        answer.set_payload(TypedPayload::Text(line));
+    } else if let Some(text) = &cancel {
+        answer.set_payload(TypedPayload::Text(
+            crate::allocation::HeapText::from(text.as_c_str()).into_raw(),
+        ));
+    } else if has_options
+        && let Some(item) = arguments[0]
+            .as_dict()
+            .and_then(|options| options.find_item(b"cancelreturn"))
+    {
+        item.value.clone_into(&mut answer);
+    }
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);
-});
+    answer
+}
 
 // Script-name lookup remains migrated support rather than a new logic body.
 fn reovim_get_scriptnames_arg(_xp: &Expand, index: i32) -> *mut u8 {

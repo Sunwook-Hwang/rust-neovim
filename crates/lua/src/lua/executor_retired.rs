@@ -169,16 +169,11 @@ pub(super) fn path_from_home(path: &[u8]) -> Vec<u8> {
 
 /// Asks for a command of `debug.debug()`; `None` when the user gave up.
 pub(super) fn ask_debug_command() -> Option<std::ffi::CString> {
-    let args = [
-        Value::with_lock(
-            TypedPayload::Text(c"lua_debug> ".as_ptr().cast_mut().cast()),
-            2,
-        ),
-        Value::new(TypedPayload::Unknown),
-    ];
-    let mut input = Value::new(TypedPayload::Unknown);
-    // SAFETY: Both arguments live until the call returns, which only reads them.
-    unsafe { get_user_input(args.as_ptr(), &mut input, false, false) };
+    let mut args = [Value::with_lock(
+        TypedPayload::Text(c"lua_debug> ".as_ptr().cast_mut().cast()),
+        2,
+    )];
+    let mut input = get_user_input(&mut args, false, false);
     let command = input.as_text().map(core::ffi::CStr::to_owned);
     if ui_has(UI_CMDLINE) {
         let mut line = [0; IOSIZE];
