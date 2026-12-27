@@ -174,10 +174,11 @@ mod upcall_exports {
     }
 
     // --- F4: event/{channel,rpc_channel} ---
-    use crate::allocation::Arena;
+    use crate::allocation::{Arena, HeapText};
     use crate::event::channel as ch;
     use crate::event::rpc_channel as rpc;
     use crate::script::api_object::{ApiArray as Array, ApiDict, ApiError as Error};
+    use crate::script::api_own::ApiOwned;
     use crate::value::{Dict, abi_types::CallbackReader as Reader};
 
     macro_rules! safe_export {
@@ -240,6 +241,12 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
     safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: *mut Error) -> ApiObject);
     safe_export!(reovim_upcall_ev_rpc_write_raw, rpc::write_raw, (id: u64, buffer: *mut crate::event::wstream::Buffer) -> bool);
-    safe_export!(reovim_upcall_ev_rpc_set_client_info, rpc::set_info, (id: u64, info: ApiDict));
-    safe_export!(reovim_upcall_ev_rpc_get_client_info, rpc::get_info, (chan: *mut c_void, key: *const u8) -> *const u8);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_set_client_info(id: u64, info: ApiOwned<ApiDict>) {
+        rpc::set_info(id, info);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_get_client_info(id: u64, key: &[u8]) -> Option<HeapText> {
+        rpc::client_text(id, key)
+    }
 }

@@ -8,7 +8,6 @@
     clippy::missing_safety_doc
 )]
 
-pub(super) use crate::script::api_own::free_value;
 pub(super) use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach as reovim_api_direct_nvim__chan_set_detach,
     reovim_upcall_l6a_reovim_api_direct_nvim_command as reovim_api_direct_nvim_command,

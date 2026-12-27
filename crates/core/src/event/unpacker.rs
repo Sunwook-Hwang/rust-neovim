@@ -6,10 +6,7 @@ use super::unpacker_retired::{
     parser_init as mpack_parser_init, ui_client_get_redraw_handler,
 };
 use crate::mpack::{Token, TokenData, UnpackerReader as Reader, Value, read_slice, rtoken_slice};
-use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_dispatch_native as find_api_handler,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error as reovim_api_indirect_reovim_unpacker_error,
-};
+use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_dispatch_native as find_api_handler;
 use crate::{
     allocation::Arena,
     script::api_object::{
@@ -731,10 +728,10 @@ fn header(u: &mut Unpacker) -> bool {
                 false
             }
             Err(_) => {
-                reovim_api_indirect_reovim_unpacker_error(
+                crate::script::api_own::set_error(
                     &mut u.unpack_error,
                     K_ERROR_TYPE_VALIDATION,
-                    c"failed to decode msgpack".as_ptr().cast(),
+                    b"failed to decode msgpack",
                 );
                 u.state = -1;
                 false
@@ -911,10 +908,10 @@ pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
                     return false;
                 }
                 if status != 0 {
-                    reovim_api_indirect_reovim_unpacker_error(
-                        ptr::addr_of_mut!((*p).unpack_error),
+                    crate::script::api_own::set_error(
+                        &mut (*p).unpack_error,
                         K_ERROR_TYPE_VALIDATION,
-                        c"failed to parse msgpack".as_ptr().cast(),
+                        b"failed to parse msgpack",
                     );
                     (*p).state = -1;
                     return false;

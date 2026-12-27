@@ -2,6 +2,11 @@
 use self::rpc_builtins_funcs_retired::*;
 use super::builtin_table::ApiCall;
 use super::*;
+use crate::script::api_own::{OwnedError, OwnedObject};
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim,
+    reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as object_to_vim_take,
+};
 use crate::value::execution_stack;
 use crate::{
     allocation::{self, Arena},
@@ -69,45 +74,22 @@ pub(crate) fn reovim_rpc_api(
     let mut storage = [empty_api_object(); 20];
     let mut arena = ApiArena::new();
     let array = convert_arguments(args, &mut arena, &mut storage, false);
-    let mut error = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    let mut object = call(INTERNAL_ID, &array, arena.arena_mut(), &mut error);
-    // SAFETY: the text of an error is null or NUL-terminated, and `return_allocated` says that the
-    // caller owns `object`.
-    unsafe {
-        if error.kind != -1 {
-            let msg = if error.message.is_null() {
-                c""
-            } else {
-                core::ffi::CStr::from_ptr(error.message.cast())
-            };
-            rpc_builtins_funcs_retired::rpc_api_error(msg);
-        } else {
-            funcs_retired::native::reovim_api_object_to_vim_take_luaref_native(
-                &mut object,
-                result,
-                true,
-                &mut error,
-            );
-        }
-        if return_allocated {
-            funcs_retired::native::reovim_api_api_free_object_native(object);
-        }
-        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
+    let mut error = OwnedError::default();
+    let mut object = call(INTERNAL_ID, &array, arena.arena_mut(), error.slot());
+    match error.message() {
+        Some(message) => rpc_builtins_funcs_retired::rpc_api_error(message),
+        None => object_to_vim_take(&mut object, result),
+    }
+    if return_allocated {
+        // SAFETY: the handler says that its result is on the editor heap and the caller's.
+        drop(unsafe { OwnedObject::from_raw(object) });
     }
 }
 
 pub(crate) fn reovim_rpc_api_info(result: &mut Value) {
-    // SAFETY: `result` is a valid writable `Value` on the editor thread.
-    unsafe {
-        funcs_retired::native::reovim_api_object_to_vim_native(
-            funcs_retired::native::reovim_api_api_metadata_native(),
-            result,
-            ptr::null_mut(),
-        );
-    }
+    // SAFETY: the metadata is built once and lives as long as the editor.
+    let metadata = unsafe { funcs_retired::native::reovim_api_api_metadata_native() };
+    object_to_vim(metadata, result);
 }
 
 pub fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
@@ -210,20 +192,15 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             userfunc::reovim_user_restore_funccal();
         }
         if error.kind != -1 {
-            let channel_ptr = funcs_retired::native::reovim_channel_find_native(channel);
-            let name = if channel_ptr.is_null() {
-                ptr::null()
-            } else {
-                funcs_retired::native::get_client_info(channel_ptr, c"name".as_ptr().cast())
-            };
+            let name = funcs_retired::native::get_client_info(channel, b"name");
             rpc_builtins_funcs_retired::reovim_rpc_error(
                 method,
                 channel,
-                (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+                name.as_deref(),
                 crate::message::FormatArg::from_ptr(error.message),
             );
         } else {
-            funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);
+            object_to_vim(object, result);
         }
         drop(memory);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);

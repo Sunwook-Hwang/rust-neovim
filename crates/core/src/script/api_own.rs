@@ -77,6 +77,10 @@ impl<T: Copy + Into<ApiObject>> ApiOwned<T> {
     }
 }
 impl OwnedObject {
+    /// A copy of `value` with its own references.
+    pub fn copy_of(value: &ApiObject) -> Self {
+        Self(copy_value(value, None))
+    }
     /// The API form of `value`, copied to the editor heap.
     pub fn of(value: &mut Value) -> Self {
         Self(
@@ -100,12 +104,27 @@ impl Default for ApiOwned<ApiString> {
         Self(super::api_object::empty_string())
     }
 }
+impl Default for ApiOwned<ApiArray> {
+    fn default() -> Self {
+        Self(super::api_build::empty_array())
+    }
+}
+impl ApiOwned<ApiArray> {
+    /// A copy of `items` with their own references.
+    pub fn copy_of(items: &ApiArray) -> Self {
+        Self(copy_items(items, None))
+    }
+}
 impl Default for ApiOwned<ApiDict> {
     fn default() -> Self {
         Self(super::api_object::empty_dict())
     }
 }
 impl ApiOwned<ApiDict> {
+    /// A copy of `pairs` with their own references.
+    pub fn copy_of(pairs: &ApiDict) -> Self {
+        Self(copy_pairs(pairs, None))
+    }
     /// A dict with the one pair `key`: `value`.
     pub fn pair(key: &[u8], value: impl Into<OwnedObject>) -> Self {
         let pair = ApiPair {
@@ -130,14 +149,6 @@ impl<T: Copy + Into<ApiObject>> Drop for ApiOwned<T> {
     }
 }
 
-/// Frees an API string, array, dict or object with everything in it.
-///
-/// # Safety
-/// `value` and everything in it is on the editor heap, and nobody else frees it.
-pub unsafe fn free_value(value: impl Into<ApiObject>) {
-    // SAFETY: the caller hands over the only owner of `value`.
-    drop(unsafe { OwnedObject::from_raw(value.into()) });
-}
 /// Gives back the Lua and script references in `o` and nothing else.
 pub fn release_references(o: &ApiObject) {
     each_owned(o, &mut |owned| release_reference(&owned));

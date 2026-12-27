@@ -13,10 +13,11 @@ use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
 use crate::script::api_object::HlAttrs;
+use crate::script::api_own::ApiOwned;
 use crate::value::Value;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
@@ -40,6 +41,21 @@ unsafe extern "Rust" {
         arena: Option<&mut Arena>,
         reuse: bool,
     ) -> Object;
+    /// Converts `object`; its references are copied.
+    pub safe fn reovim_upcall_l6a_reovim_api_object_to_vim_native(
+        object: Object,
+        value: &mut Value,
+    );
+    /// Converts `object`; its references move into `value`.
+    pub safe fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
+        object: &mut Object,
+        value: &mut Value,
+    );
+    /// Runs `command` and gives its output.
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
+        command: &CStr,
+        error: &mut Error,
+    ) -> ApiOwned<String>;
     pub safe fn reovim_upcall_l6a_reovim_api_parse_virt_text(
         chunks: Array,
         err: &mut Error,
@@ -58,14 +74,6 @@ unsafe extern "C-unwind" {
         count: i32,
         args: T,
         result: T,
-    );
-    pub fn reovim_upcall_l6a_entry_object_to_vim(o: Object, tv: T, err: E);
-    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_native(o: Object, tv: T, err: E);
-    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
-        o: *mut Object,
-        tv: T,
-        take: bool,
-        err: E,
     );
     pub safe fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
     pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
@@ -109,15 +117,6 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(state: V);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(state: V, error: E);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(
-        error: E,
-        kind: i32,
-        text: *const u8,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
-        command: String,
-        error: E,
-    ) -> String;
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
         keys: *const u8,
         flags: *const u8,
@@ -177,18 +176,8 @@ unsafe extern "C-unwind" {
         default_true: bool,
         error: E,
     ) -> bool;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
-        error: E,
-        kind: i32,
-        text: *const u8,
-    );
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(
-        error: E,
-        kind: i32,
-        text: *const u8,
-    );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
         error: E,
     ) -> i32;
@@ -246,6 +235,24 @@ mod rust_test_stubs {
     }
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_native(_: Object, _: &mut Value) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
+        _: &mut Object,
+        _: &mut Value,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
+        _: &CStr,
+        _: &mut Error,
+    ) -> ApiOwned<String> {
+        ApiOwned::default()
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_parse_virt_text(_: Array, _: &mut Error) -> Vec<VirtChunk> {
         Vec::new()
     }
@@ -271,7 +278,6 @@ mod link_test_stubs {
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
         reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
-        reovim_upcall_l6a_entry_object_to_vim(Object, T, E);
         reovim_upcall_l6a_hl_cterm_dict_to_keydict(V, Dict, E) -> bool;
         reovim_upcall_l6a_hl_dict_to_keydict(V, Dict, E) -> bool;
         reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
@@ -287,8 +293,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(V, E);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(E, i32, *const u8);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(String, E) -> String;
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
@@ -297,13 +301,9 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(*const u8, V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(Object, bool, E) -> bool;
-        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(E, i32, *const u8);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(E, i32, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, E) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(E, bool);
-        reovim_upcall_l6a_reovim_api_object_to_vim_native(Object, T, E);
-        reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(*mut Object, T, bool, E);
                 reovim_upcall_l6a_reovim_api_win_config_winborder(*mut u8, E) -> bool;
     }
 }

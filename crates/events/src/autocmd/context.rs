@@ -478,11 +478,7 @@ unsafe fn deferred(ev: *mut Deferred) {
                     core::slice::from_raw_parts((*data).data.dict.items, (*data).data.dict.size);
                 for &item in items {
                     let mut tv = Value::new(TypedPayload::Unknown);
-                    super::retired::object_to_vim(item.value, &mut tv, &mut error);
-                    if error.kind != 0 {
-                        super::retired::api_clear_error(&mut error);
-                        continue;
-                    }
+                    super::retired::object_to_vim(item.value, &mut tv);
                     let key = match item.key.data.is_null() {
                         true => &[],
                         false => core::slice::from_raw_parts(item.key.data.cast(), item.key.size),
@@ -509,7 +505,7 @@ unsafe fn deferred(ev: *mut Deferred) {
         reovim_base::array_host::free((*ev).filename.cast());
         reovim_base::array_host::free((*ev).io.cast());
         if !(*ev).data.is_null() {
-            super::retired::api_free_object(*(*ev).data);
+            drop(crate::script::api_own::OwnedObject::from_raw(*(*ev).data));
             reovim_base::array_host::free((*ev).data.cast());
         }
         reovim_base::array_host::free(ev.cast());

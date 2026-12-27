@@ -190,6 +190,15 @@ impl Drop for ExecCaptureGuard<'_> {
     }
 }
 
+/// Runs `command` as an internal call and gives its output.
+pub(crate) fn run_for_output(command: &CStr, e: &mut Error) -> ApiOwned<String> {
+    let src = String {
+        data: command.as_ptr().cast_mut().cast(),
+        size: command.count_bytes(),
+    };
+    let id = helpers::helpers_hf::internal_vim();
+    exec_impl(id, src, &ExecOptions { output: true }, e)
+}
 pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> ApiOwned<String> {
     let mut local = GArray {
         len: 0,

@@ -607,27 +607,27 @@ check_upcall!(
 check_upcall!(
     reovim_upcall_l8_shada_encode_buflist,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_BUFLIST,
-    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+    fn() -> Vec<u8>
 );
 check_upcall!(
     reovim_upcall_l8_shada_encode_gvars,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_GVARS,
-    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+    fn() -> Vec<u8>
 );
 check_upcall!(
     reovim_upcall_l8_shada_encode_jumps,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_JUMPS,
-    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+    fn() -> Vec<u8>
 );
 check_upcall!(
     reovim_upcall_l8_shada_encode_regs,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_REGS,
-    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+    fn() -> Vec<u8>
 );
 check_upcall!(
     reovim_upcall_l8_shada_read_string,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_READ_STRING,
-    unsafe extern "C-unwind" fn(crate::script::api_object::ApiString, i32)
+    fn(&[u8], i32)
 );
 
 // L6 `reovim-ui` (`tui` + `ui_client`) link-time upcalls.

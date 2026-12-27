@@ -64,7 +64,7 @@ pub(super) use crate::upcalls_l4_eval::{
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
-pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_object_to_vim as object_to_vim;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::check_lnums_nested;
@@ -88,8 +88,6 @@ pub(super) use crate::value::window::retired::win_remove;
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_tail as path_tail;
-pub(super) use crate::script::api_own::clear_error as api_clear_error;
-pub(super) use crate::script::api_own::free_value as api_free_object;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;

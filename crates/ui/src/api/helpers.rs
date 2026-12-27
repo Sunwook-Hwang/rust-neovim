@@ -115,11 +115,11 @@ pub(crate) use crate::script::api_build::{
 pub(crate) use crate::script::api_object::{
     boolean, borrowed, dictionary, empty_dict, empty_string, integer, string,
 };
+pub use crate::script::api_own::clear_error;
 pub(crate) use crate::script::api_own::{
     ApiOwned, OwnedError, OwnedObject, copy_items, copy_pairs, copy_value, set_error,
     take_error_message,
 };
-pub use crate::script::api_own::{clear_error, free_value};
 pub(crate) use crate::script::api_value::{
     ApiObjectKind, array_items, dict_pairs, string_bytes, string_contents, text_bytes,
     text_or_null, truncate_at_nul,
@@ -1133,18 +1133,14 @@ pub use entry_find_buffer_by_handle as reovim_api_find_buffer_by_handle;
 /// # Safety
 /// Host/current handle/error pointers follow the original Native API.
 pub use entry_find_window_by_handle as reovim_api_find_window_by_handle;
-pub use free_value as reovim_api_api_free_string;
 
 pub use lines as reovim_api_string_to_array_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub use free_value as reovim_api_api_free_object_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-pub use free_value as reovim_api_api_free_dict_native;
-
 pub use clear_error as reovim_api_api_clear_error_native;
 
 /// # Safety
@@ -1163,7 +1159,6 @@ static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ap
 use crate::ffi::libc_ext::vsnprintf;
 
 pub use copy_object as entry_copy_object;
-pub use free_value as entry_api_free_array;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
 pub use luarefs_object as entry_api_luarefs_free_object;
 /// # Safety
@@ -1205,9 +1200,6 @@ pub unsafe extern "C-unwind" fn entry_api_set_error(
 }
 
 pub use clear_error as api_clear_error;
-pub use free_value as api_free_dict;
-pub use free_value as api_free_object;
-pub use reovim_api_api_free_string as api_free_string;
 
 #[cfg(test)]
 mod tests {

@@ -47,14 +47,13 @@ check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
     (ScriptEngine, i32, i32, T, T)
 );
-check_upcall_l6a!(reovim_upcall_l6a_entry_object_to_vim, (Object, T, E));
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_native,
-    (Object, T, E)
+    rust(Object, &mut Value) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native,
-    (*mut Object, T, bool, E)
+    rust(&mut Object, &mut Value) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_vim_to_object_native,
@@ -112,11 +111,7 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave,
     (V, E)
 );
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error,
-    (E, i32, *const u8)
-);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, (String, E) -> String);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, rust(&core::ffi::CStr, &mut Error) -> crate::script::api_own::ApiOwned<String>);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed,
     (*const u8, *const u8)
@@ -165,20 +160,12 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (Object, bool, E) -> bool);
 check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error,
-    (E, i32, *const u8)
-);
-check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
     ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
     ()
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error,
-    (E, i32, *const u8)
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer, (E) -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window, (i32) -> V);

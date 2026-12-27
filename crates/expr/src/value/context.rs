@@ -1,24 +1,20 @@
 //! Editor context stack and function snapshots share Native value ownership.
 use super::*;
-use crate::allocation::{self, Arena};
-use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::allocation::{Arena, HeapText};
+use crate::decoration::{ApiArray, ApiDict, ApiError};
 use crate::options::{OptionData, OptionString, OptionValue};
-use crate::value::expression::evaluator::{encode, parser, userfunc};
-use reovim_features::safe_facade::{TypvalMut, TypvalRef};
-#[repr(C)]
-#[derive(Clone, Copy)]
+use crate::value::expression::evaluator::encode;
+
+/// Editor state as a value: four parts in the bytes of a ShaDa file, and the functions as the
+/// commands that define them. A part that was not saved is empty, and restoring it does nothing.
+#[derive(Default)]
 pub struct Context {
-    pub(crate) regs: ApiString,
-    pub(crate) jumps: ApiString,
-    pub(crate) bufs: ApiString,
-    pub(crate) gvars: ApiString,
-    pub(crate) funcs: ApiArray,
-}
-#[repr(C)]
-pub struct ContextVec {
-    size: usize,
-    capacity: usize,
-    items: *mut Context,
+    regs: Vec<u8>,
+    jumps: Vec<u8>,
+    bufs: Vec<u8>,
+    gvars: Vec<u8>,
+    /// Texts when the editor saved them. `ctxset()` may bring anything; `ctxget()` shows it again.
+    funcs: Vec<OwnedObject>,
 }
 #[allow(non_upper_case_globals)]
 pub static kCtxAll: i32 = 63;
@@ -30,7 +26,6 @@ thread_local! {
 const OPT_SHADA: i32 = crate::options::ids::K_OPT_SHADA;
 const OPT_GLOBAL: i32 = 1;
 const SHADA_READ_FLAGS: i32 = 5;
-const NO_ERROR: i32 = -1;
 const EXCEPTION_ERROR: i32 = 0;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
@@ -45,19 +40,14 @@ use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_regs as shada_encode_reg
 
 use crate::script::{
     api_build::{Slots, lines_of, pair},
-    api_own::{clear_error, copy_items, copy_value, free_value},
-    api_value::string_bytes,
+    api_own::{OwnedError, OwnedObject, copy_value, set_error},
+    api_value::{ApiValue, array_items, dict_pairs, string_bytes, text_bytes},
 };
 use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error as ctx_error,
     reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute as ctx_execute,
-    reovim_upcall_l6a_reovim_api_object_to_vim_native as ctx_object_to_vim,
+    reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim,
 };
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as ctx_read_shada;
-
-fn ctx_command(cmd: &core::ffi::CStr) -> i32 {
-    do_cmdline_cmd(cmd)
-}
 
 fn ctx_get_shada() -> OptionValue {
     get_option_value(OPT_SHADA, OPT_GLOBAL)
@@ -69,364 +59,200 @@ fn ctx_set_shada(value: OptionValue) {
     }
 }
 
-const fn empty_string() -> ApiString {
-    ApiString {
-        data: ptr::null_mut(),
-        size: 0,
-    }
-}
-const fn empty_array() -> ApiArray {
-    ApiArray {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-const fn empty_context() -> Context {
-    Context {
-        regs: empty_string(),
-        jumps: empty_string(),
-        bufs: empty_string(),
-        gvars: empty_string(),
-        funcs: empty_array(),
-    }
-}
-
 fn is_saveable_func_name(name: &[u8], script_only: bool) -> bool {
     let lambda = name.starts_with(b"<lambda>");
     let script = name.first() == Some(&128);
     !lambda && (!script_only || script)
 }
 
-fn free_context_fields(ctx: &mut Context) {
-    // SAFETY: Each `Context` field owns its encoded API string or function array.
-    unsafe {
-        free_value(ctx.regs);
-        free_value(ctx.jumps);
-        free_value(ctx.bufs);
-        free_value(ctx.gvars);
-        free_value(ctx.funcs);
-    }
-}
-
-/// # Safety
-/// `ctx` must point to a valid, exclusively accessible `Context` with owned API payloads.
-pub unsafe extern "C" fn free(ctx: *mut Context) {
-    // SAFETY: When non-null, caller guarantees `ctx` is a valid mutable `Context` pointer.
-    if let Some(ctx_ref) = unsafe { ctx.as_mut() } {
-        free_context_fields(ctx_ref);
-    }
-}
-
-fn save_functions(ctx: &mut Context, script_only: bool) {
-    ctx.funcs = empty_array();
-    let mut error = ApiError {
-        kind: NO_ERROR,
-        message: ptr::null_mut(),
-    };
-    let mut cmd = Vec::new();
-    // SAFETY: the command is terminated, and the array has room for the text that is added.
-    unsafe {
-        for function in crate::value::function::all() {
-            let key_bytes = function.name.to_bytes();
-            if !is_saveable_func_name(key_bytes, script_only) {
-                continue;
-            }
-            cmd.clear();
-            cmd.extend_from_slice(b"func! ");
-            cmd.extend_from_slice(key_bytes);
-            cmd.push(0);
-            let text = ctx_execute(
-                ApiString {
-                    data: cmd.as_mut_ptr(),
-                    size: key_bytes.len() + 6,
-                },
-                &mut error,
-            );
-            if error.kind == NO_ERROR {
-                let array = &mut ctx.funcs;
-                if array.size == array.capacity {
-                    let capacity = if array.capacity == 0 {
-                        8
-                    } else {
-                        array.capacity * 2
-                    };
-                    array.items = allocation::reovim_xrealloc(
-                        array.items.cast(),
-                        capacity * core::mem::size_of::<ApiObject>(),
-                    )
-                    .cast();
-                    array.capacity = capacity;
-                }
-                let out_slots = core::slice::from_raw_parts_mut(array.items, array.capacity);
-                out_slots[array.size] = ApiObject {
-                    kind: 4,
-                    data: ApiData { string: text },
-                };
-                array.size += 1;
-            }
-            clear_error(&mut error);
+fn save_functions(script_only: bool) -> Vec<OwnedObject> {
+    let mut commands = Vec::new();
+    for function in crate::value::function::all() {
+        let name = function.name.to_bytes();
+        if !is_saveable_func_name(name, script_only) {
+            continue;
+        }
+        let mut error = OwnedError::default();
+        let text = ctx_execute(&HeapText::concat(&[b"func! ", name]), error.slot());
+        if !error.has_error() {
+            commands.push(text.into());
         }
     }
+    commands
 }
 
-fn restore_functions(ctx: &Context) {
-    if ctx.funcs.items.is_null() || ctx.funcs.size == 0 {
-        return;
-    }
-    // SAFETY: `ctx.funcs.items` holds `ctx.funcs.size` initialized NUL-terminated `ApiObject` strings.
-    unsafe {
-        let items = core::slice::from_raw_parts(ctx.funcs.items, ctx.funcs.size);
-        for item in items {
-            ctx_command(core::ffi::CStr::from_ptr(item.data.string.data.cast()));
-        }
-    }
-}
-
-fn array_string(array: ApiArray, error: &mut ApiError) -> ApiString {
-    let mut output = empty_string();
+/// The bytes that the list `lines` stands for, as `writefile()` would write them.
+fn joined_lines(lines: ApiArray, error: &mut ApiError) -> Vec<u8> {
     let mut value = Value::unknown();
-    // SAFETY: `array` is a valid `ApiArray` and `error` is a valid mutable `ApiError`.
-    unsafe {
-        ctx_object_to_vim(
-            ApiObject {
-                kind: 5,
-                data: ApiData { array },
-            },
-            &mut value,
-            error,
-        );
-    }
-    if let Some(bytes) = value.as_list().and_then(encode::lines_to_bytes) {
-        if !bytes.is_empty() {
-            output.size = bytes.len();
-            output.data = crate::value::duplicate_bytes(&bytes);
-        }
-    } else {
-        // SAFETY: `error` is writable.
-        unsafe {
-            ctx_error(
-                error,
-                EXCEPTION_ERROR,
-                c"E474: Failed to convert list to msgpack string buffer"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-    }
-    TypvalMut::from_mut(&mut value).clear();
-    output
-}
-
-/// Drains and frees every entry on the thread-local context stack.
-pub extern "C" fn ctx_free_all() {
-    let drained: Vec<Context> = CTX_STACK.with_borrow_mut(core::mem::take);
-    for mut ctx in drained {
-        free_context_fields(&mut ctx);
-    }
-}
-
-pub extern "C" fn ctx_size() -> usize {
-    CTX_STACK.with_borrow(Vec::len)
-}
-
-pub extern "C" fn ctx_get(index: usize) -> *mut Context {
-    CTX_STACK.with_borrow_mut(|stack| {
-        if index < stack.len() {
-            let pos = stack.len() - index - 1;
-            &raw mut stack[pos]
-        } else {
-            ptr::null_mut()
-        }
+    object_to_vim(lines.into(), &mut value);
+    let bytes = value.as_list().and_then(encode::lines_to_bytes);
+    bytes.unwrap_or_else(|| {
+        let message = b"E474: Failed to convert list to msgpack string buffer";
+        set_error(error, EXCEPTION_ERROR, message);
+        Vec::new()
     })
 }
 
-/// # Safety
-/// Direct C entry point for `ctx_free`.
-pub use free as ctx_free;
+impl Context {
+    /// The parts of the editor's state that `flags` names.
+    pub fn save(flags: i32) -> Self {
+        let part = |flag: i32, encode: fn() -> Vec<u8>| match flags & flag {
+            0 => Vec::new(),
+            _ => encode(),
+        };
+        Self {
+            regs: part(1, shada_encode_regs),
+            jumps: part(2, shada_encode_jumps),
+            bufs: part(4, shada_encode_buflist),
+            gvars: part(8, shada_encode_gvars),
+            funcs: match (flags & 32, flags & 16) {
+                (0, 0) => Vec::new(),
+                (all, _) => save_functions(all == 0),
+            },
+        }
+    }
 
-fn save_context_fields(target: &mut Context, flags: i32) {
-    if flags & 1 != 0 {
-        target.regs = shada_encode_regs();
+    /// Brings back the parts that `flags` names.
+    pub fn restore(&self, flags: i32) {
+        let saved = ctx_get_shada();
+        ctx_set_shada(OptionValue {
+            kind: 2,
+            data: OptionData {
+                string: OptionString {
+                    data: c"!,'100,%".as_ptr().cast_mut().cast(),
+                    size: 8,
+                },
+            },
+        });
+        for (flag, part) in [
+            (1, &self.regs),
+            (2, &self.jumps),
+            (4, &self.bufs),
+            (8, &self.gvars),
+        ] {
+            if flags & flag != 0 {
+                ctx_read_shada(part, SHADA_READ_FLAGS);
+            }
+        }
+        if flags & 32 != 0 {
+            for function in &self.funcs {
+                if let Some(ApiValue::String(command)) = ApiValue::decode(function.get()) {
+                    do_cmdline_cmd(&HeapText::copy_of(text_bytes(command)));
+                }
+            }
+        }
+        ctx_set_shada(saved);
+        // SAFETY: `saved` was returned by `ctx_get_shada()` and is owned here.
+        unsafe {
+            optval_free(saved);
+        }
     }
-    if flags & 2 != 0 {
-        target.jumps = shada_encode_jumps();
+
+    /// What the user sees: the texts as lists of lines, and the commands of the functions.
+    pub fn to_dict(&self, mut arena: Option<&mut Arena>) -> ApiDict {
+        let mut dict = Slots::pairs(arena.as_deref_mut(), 5);
+        for (key, text) in [
+            (c"regs", &self.regs),
+            (c"jumps", &self.jumps),
+            (c"bufs", &self.bufs),
+            (c"gvars", &self.gvars),
+        ] {
+            let lines = lines_of(text, false, arena.as_deref_mut());
+            dict.push(pair(key, lines.into()));
+        }
+        let mut funcs = Slots::objects(arena.as_deref_mut(), self.funcs.len());
+        for function in &self.funcs {
+            funcs.push(copy_value(function.get(), arena.as_deref_mut()));
+        }
+        dict.push(pair(c"funcs", funcs.into_array().into()));
+        dict.into_dict()
     }
-    if flags & 4 != 0 {
-        target.bufs = shada_encode_buflist();
+
+    /// The context that [`Context::to_dict`] shows as `dict`. Other keys, and values that are no
+    /// list, are ignored; the first list that is not one of lines ends it with an error.
+    pub fn from_dict(dict: &ApiDict, error: &mut ApiError) -> Self {
+        let mut context = Self::default();
+        for item in dict_pairs(dict) {
+            let Some(ApiValue::Array(lines)) = ApiValue::decode(&item.value) else {
+                continue;
+            };
+            match text_bytes(&item.key) {
+                b"regs" => context.regs = joined_lines(*lines, error),
+                b"jumps" => context.jumps = joined_lines(*lines, error),
+                b"bufs" => context.bufs = joined_lines(*lines, error),
+                b"gvars" => context.gvars = joined_lines(*lines, error),
+                b"funcs" => {
+                    let functions = array_items(lines).iter();
+                    context.funcs = functions.map(OwnedObject::copy_of).collect();
+                }
+                _ => {}
+            }
+            if error.kind != -1 {
+                break;
+            }
+        }
+        context
     }
-    if flags & 8 != 0 {
-        target.gvars = shada_encode_gvars();
-    }
-    if flags & 32 != 0 {
-        save_functions(target, false);
-    } else if flags & 16 != 0 {
-        save_functions(target, true);
-    }
+}
+
+/// Drops every entry of the context stack.
+pub extern "C" fn ctx_free_all() {
+    drop(CTX_STACK.take());
+}
+
+pub(crate) fn ctx_size() -> usize {
+    CTX_STACK.with_borrow(Vec::len)
+}
+
+/// The place of the entry `index`, counted from the top, in a stack of `size` entries.
+fn position(size: usize, index: usize) -> Option<usize> {
+    size.checked_sub(1)?.checked_sub(index)
+}
+
+/// What the user sees of the entry `index`, counted from the top; `None` if there is none.
+pub(crate) fn ctx_show(index: usize, arena: &mut Arena) -> Option<ApiDict> {
+    CTX_STACK.with_borrow(|stack| {
+        let place = position(stack.len(), index)?;
+        Some(stack[place].to_dict(Some(arena)))
+    })
+}
+
+/// Puts `context` in the place of the entry `index`, counted from the top.
+pub(crate) fn ctx_replace(index: usize, context: Context) {
+    let old = CTX_STACK.with_borrow_mut(|stack| {
+        let place = position(stack.len(), index)?;
+        Some(core::mem::replace(&mut stack[place], context))
+    });
+    drop(old);
 }
 
 /// Saves editor state selected by `flags` onto the thread-local context stack.
 pub(crate) fn ctx_push(flags: i32) {
-    let mut local = empty_context();
-    save_context_fields(&mut local, flags);
-    CTX_STACK.with_borrow_mut(|stack| stack.push(local));
-}
-
-fn restore_context_fields(target: &Context, flags: i32) {
-    let saved = ctx_get_shada();
-    ctx_set_shada(OptionValue {
-        kind: 2,
-        data: OptionData {
-            string: OptionString {
-                data: c"!,'100,%".as_ptr().cast_mut().cast(),
-                size: 8,
-            },
-        },
-    });
-    // SAFETY: ShaDa reader upcalls run on the editor main thread over valid `ApiString` payloads.
-    unsafe {
-        if flags & 1 != 0 {
-            ctx_read_shada(target.regs, SHADA_READ_FLAGS);
-        }
-        if flags & 2 != 0 {
-            ctx_read_shada(target.jumps, SHADA_READ_FLAGS);
-        }
-        if flags & 4 != 0 {
-            ctx_read_shada(target.bufs, SHADA_READ_FLAGS);
-        }
-        if flags & 8 != 0 {
-            ctx_read_shada(target.gvars, SHADA_READ_FLAGS);
-        }
-    }
-    if flags & 32 != 0 {
-        restore_functions(target);
-    }
-    ctx_set_shada(saved);
-    // SAFETY: `saved` was returned by `ctx_get_shada()` and is owned here.
-    unsafe {
-        optval_free(saved);
-    }
+    let context = Context::save(flags);
+    CTX_STACK.with_borrow_mut(|stack| stack.push(context));
 }
 
 /// Pops and restores the top entry from the thread-local context stack; returns `false` if empty.
 pub(crate) fn ctx_pop(flags: i32) -> bool {
-    let Some(mut popped) = CTX_STACK.with_borrow_mut(Vec::pop) else {
-        return false;
-    };
-    restore_context_fields(&popped, flags);
-    free_context_fields(&mut popped);
-    true
+    let popped = CTX_STACK.with_borrow_mut(Vec::pop);
+    if let Some(context) = &popped {
+        context.restore(flags);
+    }
+    popped.is_some()
 }
-
-/// # Safety
-/// Direct C entry point for `ctx_save`.
-pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
-    // SAFETY: When non-null, caller guarantees `ctx` points to a valid writable `Context`.
-    if let Some(target) = unsafe { ctx.as_mut() } {
-        save_context_fields(target, flags);
-    } else {
-        ctx_push(flags);
-    }
-}
-
-/// # Safety
-/// Direct C entry point for `ctx_restore`.
-pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
-    // SAFETY: When non-null, caller guarantees `ctx` points to a valid `Context`.
-    if let Some(target) = unsafe { ctx.as_ref() } {
-        restore_context_fields(target, flags);
-        true
-    } else {
-        ctx_pop(flags)
-    }
-}
-
-/// What the user sees of `ctx`: its texts as lists of lines, and the commands of its functions.
-pub fn ctx_to_dict(ctx: &Context, mut arena: Option<&mut Arena>) -> ApiDict {
-    let mut dict = Slots::pairs(arena.as_deref_mut(), 5);
-    for (key, text) in [
-        (c"regs", &ctx.regs),
-        (c"jumps", &ctx.jumps),
-        (c"bufs", &ctx.bufs),
-        (c"gvars", &ctx.gvars),
-    ] {
-        let lines = lines_of(string_bytes(text), false, arena.as_deref_mut());
-        dict.push(pair(key, lines.into()));
-    }
-    dict.push(pair(c"funcs", copy_items(&ctx.funcs, arena).into()));
-    dict.into_dict()
-}
-
-/// # Safety
-/// Direct C entry point for `ctx_from_dict`.
-pub unsafe extern "C" fn ctx_from_dict(
-    dict: ApiDict,
-    ctx: *mut Context,
-    error: *mut ApiError,
-) -> i32 {
-    if dict.items.is_null() || dict.size == 0 {
-        return 0;
-    }
-    // SAFETY: Caller guarantees `dict.items` holds `dict.size` initialized `ApiPair`s and `ctx`/`error` are valid.
-    unsafe {
-        let mut flags = 0;
-        let items = core::slice::from_raw_parts(dict.items, dict.size);
-        let ctx_ref = &mut *ctx;
-        let err_ref = &mut *error;
-        for &item in items {
-            if err_ref.kind != NO_ERROR {
-                break;
-            }
-            if item.value.kind != 5 || item.key.data.is_null() {
-                continue;
-            }
-            let key = core::ffi::CStr::from_ptr(item.key.data.cast()).to_bytes();
-            match key {
-                b"regs" => {
-                    flags |= 1;
-                    ctx_ref.regs = array_string(item.value.data.array, err_ref);
-                }
-                b"jumps" => {
-                    flags |= 2;
-                    ctx_ref.jumps = array_string(item.value.data.array, err_ref);
-                }
-                b"bufs" => {
-                    flags |= 4;
-                    ctx_ref.bufs = array_string(item.value.data.array, err_ref);
-                }
-                b"gvars" => {
-                    flags |= 8;
-                    ctx_ref.gvars = array_string(item.value.data.array, err_ref);
-                }
-                b"funcs" => {
-                    flags |= 32;
-                    ctx_ref.funcs = copy_value(&item.value, None).data.array;
-                }
-                _ => {}
-            }
-        }
-        flags
-    }
-}
-crate::foundations::layout!(
-    reovim_context_layout,
-    Context {
-        regs,
-        jumps,
-        bufs,
-        gvars,
-        funcs
-    },
-    ContextVec {
-        size,
-        capacity,
-        items
-    }
-);
 
 #[cfg(test)]
 mod tests {
-    use super::is_saveable_func_name;
+    use super::{is_saveable_func_name, position};
+
+    #[test]
+    fn entries_are_counted_from_the_top() {
+        assert_eq!(position(3, 0), Some(2));
+        assert_eq!(position(3, 2), Some(0));
+        assert_eq!(position(3, 3), None);
+        assert_eq!(position(0, 0), None);
+        assert_eq!(position(1, usize::MAX), None);
+    }
 
     #[test]
     fn is_saveable_func_name_filters_lambdas_and_script_locals() {

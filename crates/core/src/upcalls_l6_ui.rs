@@ -366,12 +366,7 @@ mod link_test_stubs {
         reovim_upcall_l2_get_shada_parameter(N) -> N;
         reovim_upcall_l2_shada_write_file(*const core::ffi::c_char, B) -> N;
         reovim_upcall_l8_shada_check_marks_read();
-        reovim_upcall_l8_shada_encode_buflist() -> S;
-        reovim_upcall_l8_shada_encode_gvars() -> S;
-        reovim_upcall_l8_shada_encode_jumps() -> S;
-        reovim_upcall_l8_shada_encode_regs() -> S;
         reovim_upcall_l8_shada_read_everything(*const u8, B, B) -> N;
-        reovim_upcall_l8_shada_read_string(S, N);
         reovim_upcall_l3_match_clear_matches(V);
         reovim_upcall_l3_reset_expand_highlight();
         reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);

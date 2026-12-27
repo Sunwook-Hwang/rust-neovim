@@ -1,5 +1,6 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
+use crate::script::api_own::ApiOwned;
 use crate::value::TypedPayload;
 use crate::{decoration::ApiDict, value::Value};
 use core::{
@@ -8,7 +9,6 @@ use core::{
 };
 use reovim_base::yank_register::{RegisterLine, YankRegister};
 use reovim_edit::input::history::{HistoryLine, HistoryWalk, UnknownFields};
-use reovim_ui::api::helpers::{api_free_dict, api_free_string};
 use std::{collections::HashMap, rc::Rc};
 
 #[repr(C)]
@@ -242,8 +242,8 @@ impl Drop for Entry {
         unsafe {
             match &mut self.data {
                 EntryData::Empty | EntryData::Unknown { .. } | EntryData::History(_) => {}
-                EntryData::Header(d) => api_free_dict(*d),
-                EntryData::Search(s) => api_free_string(s.pattern),
+                EntryData::Header(d) => drop(ApiOwned::from_raw(*d)),
+                EntryData::Search(s) => drop(ApiOwned::from_raw(s.pattern)),
                 EntryData::Substitution(p) => xfree(p.cast()),
                 EntryData::Register(_) => {}
                 EntryData::Variable(v) => {

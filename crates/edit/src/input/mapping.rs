@@ -448,7 +448,6 @@ fn same_start(left: &[u8], right: &[u8]) -> bool {
 pub(crate) mod host {
     use super::*;
 
-    pub(crate) use crate::script::api_own::free_value;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx as set_script;
     pub(crate) use crate::value::expression::evaluator::debugger::retired::reovim_debugger_native_source_line;
 

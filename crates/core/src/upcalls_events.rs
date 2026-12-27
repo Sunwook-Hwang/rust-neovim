@@ -198,13 +198,21 @@ unsafe extern "C-unwind" {
         id: u64,
         buffer: *mut crate::event::wstream::Buffer,
     ) -> bool;
-    pub fn reovim_upcall_ev_rpc_set_client_info(id: u64, info: ApiDict);
-    pub fn reovim_upcall_ev_rpc_get_client_info(chan: *mut c_void, key: *const u8) -> *const u8;
 }
 
 // The argument is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// The channel takes over `info`.
+    pub safe fn reovim_upcall_ev_rpc_set_client_info(
+        id: u64,
+        info: crate::script::api_own::ApiOwned<ApiDict>,
+    );
+    /// The text that the client of the channel gave for `key`.
+    pub safe fn reovim_upcall_ev_rpc_get_client_info(
+        id: u64,
+        key: &[u8],
+    ) -> Option<crate::allocation::HeapText>;
     /// `:augroup name`
     pub safe fn reovim_upcall_ev_ac_do_augroup(name: &core::ffi::CStr, delete: bool);
     /// `:autocmd`
@@ -265,6 +273,21 @@ mod test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_autocmd_fire_group(_: AutoEvent<'_>, _: i32, _: Option<&ApiObject>) -> bool {
         false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_set_client_info(
+        _: u64,
+        _: crate::script::api_own::ApiOwned<ApiDict>,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_get_client_info(
+        _: u64,
+        _: &[u8],
+    ) -> Option<crate::allocation::HeapText> {
+        None
     }
 
     #[unsafe(no_mangle)]
@@ -369,8 +392,6 @@ mod test_stubs {
         reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
         reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject;
         reovim_upcall_ev_rpc_write_raw(u64, *mut crate::event::wstream::Buffer) -> bool;
-        reovim_upcall_ev_rpc_set_client_info(u64, ApiDict);
-        reovim_upcall_ev_rpc_get_client_info(*mut c_void, *const u8) -> *const u8;
     }
 
     #[unsafe(no_mangle)]

@@ -7,22 +7,22 @@ use super::{
 };
 use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
-use crate::script::api_own::{clear_error, free_value};
+use crate::script::api_own::{ApiOwned, OwnedError, OwnedObject, clear_error, set_error};
+use crate::script::api_value::{ApiValue, array_items, dict_pairs, text_bytes, text_or_null};
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data,
-    reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error,
 };
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server,
     reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,
 };
 use crate::{
-    allocation::{Arena, reovim_xfree, reovim_xmalloc},
+    allocation::{Arena, HeapText, reovim_xfree, reovim_xmalloc},
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiString as String, empty_dict, integer, string as obj_string,
+        ApiString as String, integer, string as obj_string,
     },
 };
 use core::{
@@ -37,8 +37,6 @@ const EMPTY: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
 };
-const API_INTEGER: i32 = 2;
-const API_STRING: i32 = 4;
 const API_ARRAY: i32 = 5;
 const RPC_REQUEST: i32 = 0;
 const RPC_NOTIFICATION: i32 = 2;
@@ -77,10 +75,17 @@ pub struct State {
     pub ui: Cell<*mut c_void>,
     pub next_request: Cell<u32>,
     pub frames: Cell<Vec<Rc<Frame>>>,
-    pub info: Cell<Dict>,
+    pub info: Cell<ApiOwned<Dict>>,
     pub client: Cell<i32>,
 }
 impl State {
+    /// Shows `read` the client info. It is taken out meanwhile: `read` must not ask for it again.
+    pub fn with_info<R>(&self, read: impl FnOnce(&Dict) -> R) -> R {
+        let info = self.info.take();
+        let result = read(info.get());
+        self.info.set(info);
+        result
+    }
     #[inline]
     pub(super) fn empty() -> Self {
         Self {
@@ -89,7 +94,7 @@ impl State {
             ui: Cell::new(ptr::null_mut()),
             next_request: Cell::new(0),
             frames: Cell::new(Vec::new()),
-            info: Cell::new(empty_dict()),
+            info: Cell::default(),
             client: Cell::new(0),
         }
     }
@@ -291,34 +296,33 @@ pub(crate) fn classify_dispatch(
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum RpcErrorValue {
-    String(String),
-    KindAndString { kind: i64, text: String },
-    Other,
-}
-
-#[inline]
-pub(crate) fn resolve_rpc_error(value: RpcErrorValue) -> (i32, *const u8) {
-    match value {
-        RpcErrorValue::String(s) => (0, s.data),
-        RpcErrorValue::KindAndString { kind, text } if matches!(kind, 0 | 1) => {
-            (kind as i32, text.data)
+/// The kind and the text of an error response: a text, or a list of the kind and the text.
+fn response_error(value: &Object) -> (i32, &[u8]) {
+    match ApiValue::decode(value) {
+        Some(ApiValue::String(text)) => return (0, text_bytes(text)),
+        Some(ApiValue::Array(items)) => {
+            if let [kind, text] = array_items(items)
+                && let Some(ApiValue::Integer(kind @ (0 | 1))) = ApiValue::decode(kind)
+                && let Some(ApiValue::String(text)) = ApiValue::decode(text)
+            {
+                return (kind as i32, text_bytes(text));
+            }
         }
-        RpcErrorValue::KindAndString { .. } | RpcErrorValue::Other => {
-            (0, c"unknown error".as_ptr().cast())
-        }
+        _ => {}
     }
+    (0, b"unknown error")
 }
 
-#[inline]
-pub(crate) fn match_info_pair_key(pair: &crate::script::api_object::ApiPair, key: &[u8]) -> bool {
-    key == cstr_bytes(pair.key.data) && pair.value.kind == API_STRING
+/// The text that the client gave for `key`.
+fn info_text<'a>(info: &'a Dict, key: &[u8]) -> Option<&'a [u8]> {
+    dict_pairs(info)
+        .iter()
+        .find_map(|pair| match ApiValue::decode(&pair.value) {
+            Some(ApiValue::String(text)) if text_bytes(&pair.key) == key => text_or_null(text),
+            _ => None,
+        })
 }
 
-fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
-    opt_cstr(p).map_or(&[], CStr::to_bytes)
-}
 fn string(p: Option<&CStr>) -> String {
     match p {
         None => String {
@@ -386,7 +390,7 @@ pub(crate) fn start(ch: Channel) {
                 ui: Cell::new(ch_ref.rpc.ui.get()),
                 next_request: Cell::new(1),
                 frames: Cell::new(Vec::new()),
-                info: Cell::new(empty_dict()),
+                info: Cell::default(),
                 client: Cell::new(ch_ref.rpc.client.get()),
             };
             let out = if ch_ref.kind != StreamKind::Internal as i32 {
@@ -421,14 +425,7 @@ pub(crate) fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool 
 fn invalid(err: &mut Error, channel_id: u64) {
     let mut msg = Message::new();
     let _ = write!(msg, "Invalid channel: {channel_id}");
-    // SAFETY: `err` is a valid `ApiError` reference and `msg.bytes` is NUL-terminated.
-    unsafe {
-        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
-            (&raw mut *err).cast(),
-            0,
-            msg.bytes.as_ptr(),
-        );
-    }
+    set_error(err, 0, msg.as_cstr().to_bytes());
 }
 pub(crate) fn send_call(
     channel_id: u64,
@@ -473,31 +470,8 @@ pub(crate) fn send_call(
         let errored = frame.errored.get();
         let result = frame.result.get();
         if errored {
-            let payload = match result.kind {
-                API_STRING => RpcErrorValue::String(result.data.string),
-                API_ARRAY => {
-                    let a = result.data.array;
-                    let items = if a.items.is_null() || a.size == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(a.items, a.size)
-                    };
-                    if let [first, second] = items
-                        && first.kind == API_INTEGER
-                        && second.kind == API_STRING
-                    {
-                        RpcErrorValue::KindAndString {
-                            kind: first.data.integer,
-                            text: second.data.string,
-                        }
-                    } else {
-                        RpcErrorValue::Other
-                    }
-                }
-                _ => RpcErrorValue::Other,
-            };
-            let (kind, message) = resolve_rpc_error(payload);
-            reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(err.cast(), kind, message);
+            let (kind, message) = response_error(&result);
+            set_error(&mut *err, kind, message);
             drop(frame.memory.take());
         }
         channel::decref(ch);
@@ -667,7 +641,7 @@ unsafe fn request_event(mut e: Request) {
                 serialize_response(ch, handler, e.kind, e.request, &mut err, &mut result);
             }
             if handler.allocated {
-                free_value(result);
+                drop(OwnedObject::from_raw(result));
             }
         }
         drop(e.arena);
@@ -744,15 +718,10 @@ fn send_error(
     request: u32,
     message: Option<&CStr>,
 ) {
-    let mut err = error();
-    let msg_ptr = message.map_or(ptr::null(), |s| s.as_ptr().cast());
+    let mut err = OwnedError::default();
+    set_error(err.slot(), 0, message.map_or(&[], CStr::to_bytes));
     let mut result = EMPTY;
-    // SAFETY: `err` is a local `ApiError` and `msg_ptr` is null or NUL-terminated.
-    unsafe {
-        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error((&raw mut err).cast(), 0, msg_ptr);
-        serialize_response(ch, handler, kind, request, &mut err, &mut result);
-        clear_error(&mut err);
-    }
+    serialize_response(ch, handler, kind, request, err.slot(), &mut result);
 }
 fn broadcast(name: Option<&CStr>, args: Array) {
     let rpc_channels = channel::snapshot_rpc();
@@ -802,13 +771,12 @@ pub(crate) fn free(ch: Channel) {
         let (unpacker, info) = live.with(|c| {
             let unpacker = c.rpc.unpacker.replace(ptr::null_mut());
             let _ = c.rpc.frames.take();
-            let info = c.rpc.info.replace(empty_dict());
-            (unpacker, info)
+            (unpacker, c.rpc.info.take())
         });
         if !unpacker.is_null() {
             drop(Box::from_raw(unpacker));
         }
-        free_value(info);
+        drop(info);
     }
 }
 fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
@@ -973,39 +941,23 @@ fn serialize_response(
     }
     buffer_finish(&mut buffer);
 }
-pub(crate) fn get_info(ch: Channel, key: *const u8) -> *const u8 {
-    let key_bytes = cstr_bytes(key);
-    // SAFETY: `ch` is a live `Channel`; `info.items` holds `info.size` valid `ApiPair` entries.
-    unsafe {
-        let Some(live) = LiveChannel::from_raw(ch) else {
-            return ptr::null();
-        };
-        let (is_rpc, info) = live.with(|c| (c.is_rpc, c.rpc.info.get()));
-        if !is_rpc || info.items.is_null() || info.size == 0 {
-            return ptr::null();
-        }
-        core::slice::from_raw_parts(info.items, info.size)
-            .iter()
-            .find(|pair| match_info_pair_key(pair, key_bytes))
-            .map_or(ptr::null(), |pair| pair.value.data.string.data)
-    }
+/// The text that the client on `channel_id` gave for `key` in `nvim_set_client_info()`.
+pub(crate) fn client_text(channel_id: u64, key: &[u8]) -> Option<HeapText> {
+    // SAFETY: `find` gives null or a live channel.
+    let live = unsafe { LiveChannel::from_raw(channel::find(channel_id)) }?;
+    live.with(|c| {
+        let text = |info: &Dict| info_text(info, key).map(HeapText::copy_of);
+        c.is_rpc.then(|| c.rpc.with_info(text))?
+    })
 }
-pub(crate) fn set_info(channel_id: u64, info: Dict) {
+pub(crate) fn set_info(channel_id: u64, info: ApiOwned<Dict>) {
     let ch = find(channel_id);
-    // SAFETY: Main thread; transfers ownership of `info` into the live RPC `Channel` state.
-    let live = unsafe {
-        let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let old_info = live.with(|c| c.rpc.info.replace(info));
-        free_value(old_info);
-        live
-    };
-    let p = get_info(ch, c"type".as_ptr().cast());
-    let client = if p.is_null() {
-        0
-    } else {
-        client_type_from_bytes(cstr_bytes(p))
-    };
-    live.with(|c| c.rpc.client.set(client));
+    let kind = info_text(info.get(), b"type").map_or(0, client_type_from_bytes);
+    // SAFETY: `find` gives null or a live channel.
+    let live = unsafe { LiveChannel::from_raw(ch) }.unwrap_or_else(|| std::process::abort());
+    let old = live.with(|c| c.rpc.info.replace(info));
+    drop(old);
+    live.with(|c| c.rpc.client.set(kind));
     channel::info_changed(ch, false);
 }
 
@@ -1157,52 +1109,29 @@ mod tests {
     }
 
     #[test]
-    fn resolve_rpc_error_and_info_pair_matching() {
-        let msg = c"boom";
-        let api_str = String {
-            data: msg.as_ptr().cast_mut().cast(),
-            size: 4,
-        };
-        assert_eq!(
-            resolve_rpc_error(RpcErrorValue::String(api_str)),
-            (0, api_str.data.cast_const())
-        );
-        assert_eq!(
-            resolve_rpc_error(RpcErrorValue::KindAndString {
-                kind: 1,
-                text: api_str,
-            }),
-            (1, api_str.data.cast_const())
-        );
-        let (_, fallback) = resolve_rpc_error(RpcErrorValue::KindAndString {
-            kind: 2,
-            text: api_str,
-        });
-        assert_eq!(cstr_bytes(fallback), b"unknown error");
-        let (_, other) = resolve_rpc_error(RpcErrorValue::Other);
-        assert_eq!(cstr_bytes(other), b"unknown error");
+    fn an_error_response_is_a_text_or_a_kind_and_a_text() {
+        let info = ApiOwned::<Dict>::pair(b"type", text(b"boom"));
+        assert_eq!(info_text(info.get(), b"type"), Some(&b"boom"[..]));
+        assert_eq!(info_text(info.get(), b"name"), None);
+        let number = ApiOwned::<Dict>::pair(b"type", OwnedObject::copy_of(&integer(1)));
+        assert_eq!(info_text(number.get(), b"type"), None);
 
-        let key = c"type";
-        let pair = crate::script::api_object::ApiPair {
-            key: String {
-                data: key.as_ptr().cast_mut().cast(),
-                size: 4,
-            },
-            value: Object {
-                kind: 4,
-                data: ApiData { string: api_str },
-            },
+        let message = text(b"boom");
+        assert_eq!(response_error(message.get()), (0, &b"boom"[..]));
+        let list = |kind| {
+            let items = [integer(kind), *message.get()];
+            OwnedObject::copy_of(&crate::script::api_build::arena_array_of(None, &items).into())
         };
-        assert!(match_info_pair_key(&pair, b"type"));
-        assert!(!match_info_pair_key(&pair, b"name"));
+        assert_eq!(response_error(list(1).get()), (1, &b"boom"[..]));
+        assert_eq!(response_error(list(2).get()), (0, &b"unknown error"[..]));
+        assert_eq!(response_error(&integer(3)), (0, &b"unknown error"[..]));
+    }
 
-        let int_pair = crate::script::api_object::ApiPair {
-            key: pair.key,
-            value: Object {
-                kind: 2,
-                data: ApiData { integer: 1 },
-            },
+    fn text(bytes: &[u8]) -> OwnedObject {
+        let borrowed = String {
+            data: bytes.as_ptr().cast_mut(),
+            size: bytes.len(),
         };
-        assert!(!match_info_pair_key(&int_pair, b"type"));
+        OwnedObject::copy_of(&obj_string(borrowed))
     }
 }

@@ -535,11 +535,9 @@ pub(crate) fn reovim_check_marks_read() {
         buf.write(marks_read, true);
     }
 }
-pub(crate) fn reovim_shada_read_string(data: ApiString, flags: i32) {
-    if data.size != 0 && !data.data.is_null() {
-        // SAFETY: `data` is a valid non-empty `ApiString` on the main thread.
-        let bytes = unsafe { core::slice::from_raw_parts(data.data, data.size) };
-        let mut file = ShadaFile::open_buffer(bytes);
+pub(crate) fn reovim_shada_read_string(data: &[u8], flags: i32) {
+    if !data.is_empty() {
+        let mut file = ShadaFile::open_buffer(data);
         restore::reovim_shada_read(file.as_mut(), flags);
     }
 }

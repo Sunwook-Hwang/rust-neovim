@@ -34,35 +34,27 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
 }
 
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_buflist")]
-pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_buflist()
--> crate::script::api_object::ApiString {
+pub fn reovim_upcall_l8_shada_encode_buflist() -> Vec<u8> {
     crate::shada::pack::reovim_shada_encode_buflist()
 }
 
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_gvars")]
-pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_gvars()
--> crate::script::api_object::ApiString {
+pub fn reovim_upcall_l8_shada_encode_gvars() -> Vec<u8> {
     crate::shada::pack::reovim_shada_encode_gvars()
 }
 
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_jumps")]
-pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_jumps()
--> crate::script::api_object::ApiString {
+pub fn reovim_upcall_l8_shada_encode_jumps() -> Vec<u8> {
     crate::shada::pack::reovim_shada_encode_jumps()
 }
 
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_regs")]
-pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_regs() -> crate::script::api_object::ApiString
-{
+pub fn reovim_upcall_l8_shada_encode_regs() -> Vec<u8> {
     crate::shada::pack::reovim_shada_encode_regs()
 }
 
-/// # Safety
 /// Reads ShaDa entries from `data`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_read_string")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_string(
-    data: crate::script::api_object::ApiString,
-    flags: i32,
-) {
+pub fn reovim_upcall_l8_shada_read_string(data: &[u8], flags: i32) {
     crate::shada::reovim_shada_read_string(data, flags)
 }

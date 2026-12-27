@@ -333,28 +333,16 @@ fn get_context(opts: &ContextOptions, arena: Option<&mut Arena>, err: &mut Error
     let Some(flags) = context_flags(&types, err) else {
         return helpers::empty_dict();
     };
-    // SAFETY: a zeroed `Context` is an empty one.
-    unsafe {
-        let mut ctx: Context = mem::zeroed();
-        context::ctx_save(&mut ctx, flags);
-        let out = context::ctx_to_dict(&ctx, arena);
-        context::ctx_free(&mut ctx);
-        out
-    }
+    Context::save(flags).to_dict(arena)
 }
 fn load_context(d: Dict, err: &mut Error) -> Object {
-    // SAFETY: Context restore and `emsg` globals run on the main thread.
-    unsafe {
-        let mut ctx: Context = mem::zeroed();
-        let saved = reovim_base::editor_globals::take_did_emsg();
-        context::ctx_from_dict(d, &mut ctx, err);
-        if err.kind == -1 {
-            context::ctx_restore(&mut ctx, crate::value::context::kCtxAll);
-        }
-        context::ctx_free(&mut ctx);
-        reovim_base::editor_globals::set_did_emsg(saved);
-        helpers::nil()
+    let saved = reovim_base::editor_globals::take_did_emsg();
+    let loaded = Context::from_dict(&d, err);
+    if err.kind == -1 {
+        loaded.restore(crate::value::context::kCtxAll);
     }
+    reovim_base::editor_globals::set_did_emsg(saved);
+    helpers::nil()
 }
 fn get_mode(mut arena: Option<&mut Arena>) -> Dict {
     let (text, len) = state::current_mode_bytes();
@@ -407,9 +395,7 @@ fn client_info(
         capacity: items.len(),
         items: items.as_mut_ptr(),
     };
-    let owned = helpers::copy_pairs(&info, None);
-    // SAFETY: the channel takes over `owned`, a heap dictionary with no other owner.
-    unsafe { rpc_channel::reovim_rpc_channel_rpc_set_client_info(id, owned) };
+    rpc_channel::reovim_rpc_channel_rpc_set_client_info(id, ApiOwned::<Dict>::copy_of(&info));
 }
 pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
     // SAFETY: Channel table lookup and detach flag write run on the main thread.

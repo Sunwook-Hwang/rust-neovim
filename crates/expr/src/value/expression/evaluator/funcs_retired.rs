@@ -92,7 +92,6 @@ pub mod native {
     pub(crate) use crate::paths::retired::entry_vim_full_name as vim_FullName;
     pub(crate) use crate::profile_retired::{profile_end, profile_start};
     pub(crate) use crate::script::api_own::clear_error as reovim_api_api_clear_error_native;
-    pub(crate) use crate::script::api_own::free_value as reovim_api_api_free_object_native;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
@@ -125,8 +124,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed as reovim_api_indirect_reovim_evaluator_input_feed;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable as reovim_api_indirect_reovim_job_set_variable;
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
-    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
@@ -143,7 +140,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_get_cmd_modes as get_menu_cmd_modes;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
     use crate::value::abi_types::OperatorArguments;
-    pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
     pub(crate) use crate::value::control::reovim_value_get_string as tv_get_string;
     pub(crate) use crate::value::control::reovim_value_string_checked as tv_get_string_chk;
@@ -157,7 +153,6 @@ pub mod native {
     pub(crate) use crate::value::expression::evaluator::vars::get_vim_var_str;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
-    use context_builtins::Context;
 
     pub(crate) use crate::event::channel::{
         reovim_channel_create_event_native, reovim_channel_decref_native,
@@ -178,9 +173,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
-    pub(crate) use crate::value::context::{
-        ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
-    };
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn searchit(

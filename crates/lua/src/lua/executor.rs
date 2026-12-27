@@ -1914,10 +1914,9 @@ extern "C-unwind" fn thread_runtime(lua: LuaStack) -> i32 {
     }
     let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, &pattern, all);
     reovim_lua_push_array(lua, result, 1);
-    // SAFETY: Both arrays were made for this call, on the heap.
-    unsafe {
-        crate::script::api_own::free_value(result);
-        crate::script::api_own::free_value(pattern);
+    for array in [result, pattern] {
+        // SAFETY: Both arrays were made for this call, on the heap.
+        drop(unsafe { crate::script::api_own::ApiOwned::from_raw(array) });
     }
     1
 }

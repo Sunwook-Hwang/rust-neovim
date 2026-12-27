@@ -465,35 +465,32 @@ fn pack_entry_into_vec(out: &mut Vec<u8>, e: &mut Entry) {
     out.extend_from_slice(bytes);
 }
 
-fn encode_entries_to_api_string(entries: &mut [Entry]) -> ApiString {
+fn encode_entries(entries: &mut [Entry]) -> Vec<u8> {
     let mut out = Vec::new();
     for item in entries {
         if !item.is_empty() {
             pack_entry_into_vec(&mut out, item);
         }
     }
-    ApiString {
-        data: super::parse::dupz_bytes(&out),
-        size: out.len(),
-    }
+    out
 }
 
-pub(crate) fn reovim_shada_encode_regs() -> ApiString {
+pub(crate) fn reovim_shada_encode_regs() -> Vec<u8> {
     let mut regs: [Entry; 37] = core::array::from_fn(|_| Entry::empty());
     reovim_shada_initialize_registers(&mut regs, -1);
-    encode_entries_to_api_string(&mut regs)
+    encode_entries(&mut regs)
 }
 
-pub(crate) fn reovim_shada_encode_jumps() -> ApiString {
+pub(crate) fn reovim_shada_encode_jumps() -> Vec<u8> {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
     let mut set = std::collections::HashSet::new();
     reovim_shada_find_removable_bufs(&mut set, &mut part);
     let mut jumps: [Entry; 100] = core::array::from_fn(|_| Entry::empty());
     let count = reovim_shada_init_jumps(&mut jumps, &set);
-    encode_entries_to_api_string(&mut jumps[..count])
+    encode_entries(&mut jumps[..count])
 }
 
-pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
+pub(crate) fn reovim_shada_encode_buflist() -> Vec<u8> {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
     let mut set = std::collections::HashSet::new();
     reovim_shada_find_removable_bufs(&mut set, &mut part);
@@ -504,10 +501,10 @@ pub(crate) fn reovim_shada_encode_buflist() -> ApiString {
         extra: ptr::null_mut(),
         data: EntryData::Buffers(items),
     };
-    encode_entries_to_api_string(core::slice::from_mut(&mut entry))
+    encode_entries(core::slice::from_mut(&mut entry))
 }
 
-pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
+pub(crate) fn reovim_shada_encode_gvars() -> Vec<u8> {
     let timestamp = now_timestamp();
     let mut out = Vec::new();
     for_each_shada_var(7, |name, value| {
@@ -525,10 +522,7 @@ pub(crate) fn reovim_shada_encode_gvars() -> ApiString {
         }
         true
     });
-    ApiString {
-        data: super::parse::dupz_bytes(&out),
-        size: out.len(),
-    }
+    out
 }
 
 #[cfg(test)]

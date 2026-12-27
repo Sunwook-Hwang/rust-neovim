@@ -8,7 +8,7 @@ use crate::script::{
     api_build::{Slots, arena_bytes},
     api_node::{Node, NodeStack},
     api_object,
-    api_own::{free_value, set_error},
+    api_own::{OwnedObject, set_error},
     api_value::{ApiObjectKind, ApiValue, ContentMut, content_mut, string_bytes, truncate_at_nul},
 };
 use crate::value::decode;
@@ -816,7 +816,7 @@ fn fill(
         loop {
             // SAFETY: without an arena each container is a block of the heap, with strings of the heap,
             // and the containers around it do not have it yet.
-            unsafe { free_value(node.finish()) };
+            drop(unsafe { OwnedObject::from_raw(node.finish()) });
             let Some(around) = pop_node(&mut outer) else {
                 break;
             };

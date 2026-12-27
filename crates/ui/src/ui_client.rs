@@ -3,6 +3,7 @@
 pub(crate) mod retired;
 use crate::event::unpacker::GridEvent;
 use crate::event::{channel, rpc_channel, socket, stream_host};
+use crate::script::api_own::ApiOwned;
 use crate::{
     api::helpers::{array_items, dict_pairs, string_bytes},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
@@ -22,8 +23,8 @@ struct UiClientState {
     tui_height: i32,
     tui_term: CString,
     tui_rgb: bool,
-    restart_args: ApiArray,
-    restart_pending: bool,
+    /// The arguments of the last "restart" event, until the old server is gone.
+    pending_restart: Option<ApiOwned<ApiArray>>,
 }
 
 impl UiClientState {
@@ -33,12 +34,7 @@ impl UiClientState {
             tui_height: 0,
             tui_term: CString::default(),
             tui_rgb: false,
-            restart_args: ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-            restart_pending: false,
+            pending_restart: None,
         }
     }
 
@@ -60,31 +56,6 @@ impl UiClientState {
             self.tui_height,
             self.tui_term.clone(),
             self.tui_rgb,
-        )
-    }
-
-    fn schedule_restart(&mut self, new_args: ApiArray) -> ApiArray {
-        self.restart_pending = true;
-        core::mem::replace(&mut self.restart_args, new_args)
-    }
-
-    fn take_pending_restart(&mut self) -> Option<ApiArray> {
-        if self.restart_pending {
-            self.restart_pending = false;
-            Some(self.restart_args)
-        } else {
-            None
-        }
-    }
-
-    fn clear_restart_args(&mut self) -> ApiArray {
-        core::mem::replace(
-            &mut self.restart_args,
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
         )
     }
 }
@@ -451,12 +422,12 @@ fn connect_event(mut address: Vec<u8>) {
     }
 }
 fn restart() {
-    let Some(args) = with_client_state(UiClientState::take_pending_restart) else {
+    let Some(args) = with_client_state(|state| state.pending_restart.take()) else {
         return;
     };
     // SAFETY: `args` is a valid copied `ApiArray` owned by `UiClientState`, and channel services are live.
     unsafe {
-        if let Some(&ApiString { data: address, .. }) = leading_text(&args) {
+        if let Some(&ApiString { data: address, .. }) = leading_text(args.get()) {
             let tcp =
                 !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
                     .is_null();
@@ -481,9 +452,6 @@ fn restart() {
         } else {
             retired::reovim_ui_client_log(0, Some("restart"), None, 0);
         }
-        // Reload after callbacks, matching Native cleanup of its current restart array.
-        let to_free = with_client_state(UiClientState::clear_restart_args);
-        crate::api::incoming::reovim_api_direct_api_free_array(to_free);
     }
 }
 fn send_rpc_event(name: &'static CStr, args: &mut [ApiObject]) {
@@ -588,7 +556,11 @@ pub unsafe extern "C" fn reovim_ui_client_event_connect(args: ApiArray) {
     retired::reovim_ui_client_enqueue_connect(string_bytes(text));
     reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);
 }
-ffi_entry!(reovim_ui_client_event_restart,(args:ApiArray)->(),{let copied=crate::api::incoming::reovim_api_direct_copy_array(args,None);let prev=with_client_state(|s|s.schedule_restart(copied));crate::api::incoming::reovim_api_direct_api_free_array(prev);});
+pub extern "C" fn reovim_ui_client_event_restart(args: ApiArray) {
+    let restart = Some(ApiOwned::<ApiArray>::copy_of(&args));
+    let old = with_client_state(|state| core::mem::replace(&mut state.pending_restart, restart));
+    drop(old);
+}
 pub fn reovim_ui_client_attach_to_restarted_server() {
     restart();
 }
@@ -607,10 +579,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ui_client_state_lifecycle_and_restart_handoff() {
+    fn ui_client_state_lifecycle() {
         let mut s = UiClientState::new();
-        assert!(s.take_pending_restart().is_none());
-
         s.set_started(120, 40, c"xterm-256color".to_owned(), true);
         assert_eq!(s.attach_params().0, 120);
         assert_eq!(s.attach_params().1, 40);
@@ -618,18 +588,6 @@ mod tests {
 
         s.set_size(100, 30);
         assert_eq!((s.tui_width, s.tui_height), (100, 30));
-
-        let a1 = ApiArray {
-            size: 1,
-            capacity: 1,
-            items: core::ptr::dangling_mut(),
-        };
-        let prev0 = s.schedule_restart(a1);
-        assert_eq!(prev0.size, 0);
-        assert_eq!(s.take_pending_restart().map(|a| a.size), Some(1));
-        assert!(s.take_pending_restart().is_none());
-        assert_eq!(s.clear_restart_args().size, 1);
-        assert_eq!(s.clear_restart_args().size, 0);
     }
 
     #[test]

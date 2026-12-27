@@ -321,7 +321,7 @@ pub fn get_text(
                         data: ApiData { integer: 0 },
                     };
                 }
-                crate::script::api_own::free_value(object);
+                drop(crate::script::api_own::OwnedObject::from_raw(object));
                 reovim_base::editor_globals::add_emsg_off(-(1));
                 if result.is_null() || reovim_base::editor_globals::did_emsg() != 0 {
                     retired::update_text_state(|s| s.error = true);

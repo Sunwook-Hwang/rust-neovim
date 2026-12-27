@@ -1334,7 +1334,7 @@ unsafe fn info_event(ch: Channel, event: i32) {
         let mut arena = Arena::new();
         let info = info((*ch.cast::<ChannelRepr>()).id, Some(&mut arena));
         let mut tv = value();
-        reovim_api_object_to_vim_native(dictionary(info), &mut tv, ptr::null_mut());
+        reovim_api_object_to_vim_native(dictionary(info), &mut tv);
         assert_eq!(tv.kind, 5);
         if let Some(info) = tv.as_dict_mut() {
             v_event.add_dict(b"info", info);
@@ -1397,7 +1397,7 @@ pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
                     arg_strs.push(CStr::from_ptr((*cur).cast()));
                     cur = cur.add(1);
                 }
-                let mut argv = Slots::objects(arena, arg_strs.len());
+                let mut argv = Slots::objects(arena.as_deref_mut(), arg_strs.len());
                 for arg in arg_strs {
                     argv.push(string(Some(arg)));
                 }
@@ -1413,7 +1413,9 @@ pub(crate) fn info(id: u64, mut arena: Option<&mut Arena>) -> ApiDict {
         let is_rpc = ch_ref.is_rpc;
         let term = if is_rpc { ptr::null_mut() } else { ch_ref.term };
         if is_rpc {
-            add(&mut d, c"client", dictionary(ch_ref.rpc.info.get()));
+            let copy = |info: &_| crate::script::api_own::copy_pairs(info, arena.as_deref_mut());
+            let client = ch_ref.rpc.with_info(copy);
+            add(&mut d, c"client", dictionary(client));
         } else if !term.is_null() {
             // terminal_buf is a pure handle getter; both aliases describe one snapshot.
             let buffer = retired::terminal_buf(term);

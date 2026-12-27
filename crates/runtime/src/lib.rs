@@ -49,22 +49,16 @@ pub mod upcall_targets_l8 {
         bool,
         bool,
     ) -> i32 = l8::reovim_upcall_l8_shada_read_everything;
-    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_BUFLIST:
-        unsafe extern "C-unwind" fn() -> reovim_state::script::api_object::ApiString =
+    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_BUFLIST: fn() -> Vec<u8> =
         l8::reovim_upcall_l8_shada_encode_buflist;
-    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_GVARS:
-        unsafe extern "C-unwind" fn() -> reovim_state::script::api_object::ApiString =
+    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_GVARS: fn() -> Vec<u8> =
         l8::reovim_upcall_l8_shada_encode_gvars;
-    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_JUMPS:
-        unsafe extern "C-unwind" fn() -> reovim_state::script::api_object::ApiString =
+    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_JUMPS: fn() -> Vec<u8> =
         l8::reovim_upcall_l8_shada_encode_jumps;
-    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_REGS:
-        unsafe extern "C-unwind" fn() -> reovim_state::script::api_object::ApiString =
+    pub const REOVIM_UPCALL_L8_SHADA_ENCODE_REGS: fn() -> Vec<u8> =
         l8::reovim_upcall_l8_shada_encode_regs;
-    pub const REOVIM_UPCALL_L8_SHADA_READ_STRING: unsafe extern "C-unwind" fn(
-        reovim_state::script::api_object::ApiString,
-        i32,
-    ) = l8::reovim_upcall_l8_shada_read_string;
+    pub const REOVIM_UPCALL_L8_SHADA_READ_STRING: fn(&[u8], i32) =
+        l8::reovim_upcall_l8_shada_read_string;
 }
 
 pub(crate) use reovim_features::ex_eval;

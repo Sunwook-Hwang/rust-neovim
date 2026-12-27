@@ -1,14 +1,16 @@
 //! Context builtin type selection and transactional context replacement.
 use self::context_builtins_funcs_retired::kCtxAll;
 use super::*;
-use crate::allocation::{self, Arena};
-use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-pub use crate::value::context::Context;
+use crate::allocation::Arena;
+use crate::script::api_own::OwnedError;
+use crate::script::api_value::ApiValue;
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim,
+    reovim_upcall_l6a_reovim_api_vim_to_object_native as vim_to_object,
+};
+use crate::value::context::{Context, ctx_replace, ctx_show, ctx_size};
 use crate::value::expression::safe_tv;
 use reovim_features::safe_facade::{TypvalKind, TypvalRef};
-
-const DICTIONARY_KIND: i32 = 6;
-const NO_ERROR: i32 = -1;
 
 /// Pure Safe Rust mapping from `ctxpush()` type name to Neovim context flag bit.
 #[inline]
@@ -38,30 +40,13 @@ pub fn reovim_f_ctxget(args: &mut [Value], ret: &mut Value) {
         },
         None => 0,
     };
-    let ctx = funcs_retired::native::ctx_get(index);
-    if ctx.is_null() {
-        context_builtins_funcs_retired::context_invalid_index();
-        return;
-    }
     let mut arena = Arena::new();
-    let mut error = ApiError {
-        kind: NO_ERROR,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `arena`, `ret`, and `error` are live on the main thread.
-    unsafe {
-        let dict = funcs_retired::native::ctx_to_dict(&*ctx, Some(&mut arena));
-        funcs_retired::native::reovim_api_object_to_vim_native(
-            ApiObject {
-                kind: DICTIONARY_KIND,
-                data: ApiData { dict },
-            },
-            ret,
-            &mut error,
-        );
-        drop(arena);
-        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
+    match ctx_show(index, &mut arena) {
+        Some(dict) => object_to_vim(dict.into(), ret),
+        None => context_builtins_funcs_retired::context_invalid_index(),
     }
+    // `dict` points into it.
+    drop(arena);
 }
 
 pub(crate) fn reovim_f_ctxpop(_args: *mut Value, _ret: *mut Value) {
@@ -116,61 +101,31 @@ pub fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
         },
         None => 0,
     };
-    let ctx = funcs_retired::native::ctx_get(index);
-    if ctx.is_null() {
+    if index >= ctx_size() {
         context_builtins_funcs_retired::context_invalid_index();
         return;
     }
+    let saved = reovim_base::editor_globals::did_emsg();
+    reovim_base::editor_globals::set_did_emsg(0);
     let mut arena = Arena::new();
-    let empty_str = ApiString {
-        data: ptr::null_mut(),
-        size: 0,
+    let mut error = OwnedError::default();
+    let object = vim_to_object(&mut args[0], Some(&mut arena), true);
+    let context = match ApiValue::decode(&object) {
+        Some(ApiValue::Dict(dict)) => Context::from_dict(dict, error.slot()),
+        _ => Context::default(),
     };
-    let mut temporary = Context {
-        regs: empty_str,
-        jumps: empty_str,
-        bufs: empty_str,
-        gvars: empty_str,
-        funcs: ApiArray {
-            items: ptr::null_mut(),
-            size: 0,
-            capacity: 0,
-        },
-    };
-    let mut error = ApiError {
-        kind: NO_ERROR,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `args[0]` is a `DICT`.
-    unsafe {
-        let saved = reovim_base::editor_globals::did_emsg();
-        reovim_base::editor_globals::set_did_emsg(0);
-        let dict = funcs_retired::native::reovim_api_vim_to_object_native(
-            &mut args[0],
-            Some(&mut arena),
-            true,
-        )
-        .data
-        .dict;
-        funcs_retired::native::ctx_from_dict(dict, &mut temporary, &mut error);
-        if error.kind != NO_ERROR {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"%s".as_ptr().cast(),
-                error.message,
-            );
-            funcs_retired::native::ctx_free(&mut temporary);
-        } else {
-            funcs_retired::native::ctx_free(ctx);
-            ptr::copy_nonoverlapping(&temporary, ctx, 1);
-        }
-        drop(arena);
-        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
-        reovim_base::editor_globals::set_did_emsg(saved);
+    // `object` points into it.
+    drop(arena);
+    match error.message() {
+        Some(message) => safe_tv::emit_string_error(c"%s", message),
+        // Looked up again: nothing of the entry was held while the value was converted.
+        None => ctx_replace(index, context),
     }
+    reovim_base::editor_globals::set_did_emsg(saved);
 }
 
 pub fn reovim_f_ctxsize(ret: &mut Value) {
-    safe_tv::set_number(ret, funcs_retired::native::ctx_size() as i64);
+    safe_tv::set_number(ret, ctx_size() as i64);
 }
 
 #[path = "context_builtins_funcs_retired.rs"]

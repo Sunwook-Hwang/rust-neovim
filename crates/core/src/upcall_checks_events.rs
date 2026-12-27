@@ -144,8 +144,10 @@ check_upcall_ev!(reovim_upcall_ev_ch_connect_raw, (bool, *const u8, bool, *const
 check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
 check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, *mut Error) -> ApiObject);
 check_upcall_ev!(reovim_upcall_ev_rpc_write_raw, (u64, *mut reovim_state::event::wstream::Buffer) -> bool);
-check_upcall_ev!(reovim_upcall_ev_rpc_set_client_info, (u64, ApiDict));
-check_upcall_ev!(reovim_upcall_ev_rpc_get_client_info, (*mut c_void, *const u8) -> *const u8);
+const _: fn(u64, reovim_state::script::api_own::ApiOwned<ApiDict>) =
+    reovim_state::upcalls_events::reovim_upcall_ev_rpc_set_client_info;
+const _: fn(u64, &[u8]) -> Option<reovim_state::allocation::HeapText> =
+    reovim_state::upcalls_events::reovim_upcall_ev_rpc_get_client_info;
 
 const _: fn(&core::ffi::CStr, bool) = reovim_state::upcalls_events::reovim_upcall_ev_ac_do_augroup;
 const _: fn(&mut reovim_state::value::ex_command::ExCommand<'_>) =
