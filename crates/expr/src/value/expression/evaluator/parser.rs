@@ -2,7 +2,7 @@
 use super::lvalue::{LValue, Target};
 use super::option_value::OptionRef;
 use super::scope::{ScopeDict, scope_of};
-use super::userfunc::{OwnedXString, empty_value};
+use super::userfunc::{FuncCallError, OwnedXString, empty_value};
 use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
@@ -82,7 +82,7 @@ impl OwnedValue {
     }
 
     #[inline]
-    fn as_mut_ptr(&mut self) -> *mut Value {
+    fn as_mut_value(&mut self) -> &mut Value {
         &mut self.0
     }
 
@@ -289,14 +289,6 @@ macro_rules! parser {
         pub(super) unsafe fn $name($e: &EvaluatorFrame, $($arg: $ty),*) -> $ret $body
     };
 }
-#[inline]
-fn is_lua_partial_ref(
-    tv: reovim_features::safe_facade::TypvalRef<'_>,
-    lua_partial: *const Partial,
-) -> bool {
-    tv.as_partial_ptr()
-        .is_some_and(|p| core::ptr::eq(p.cast::<Partial>(), lua_partial))
-}
 /// Pure Safe Rust scanner skipping unary `!`, `-`, `+` prefix operators and trailing
 /// horizontal ASCII whitespace (`' '` / `'\t'`) in an expression slice.
 #[inline]
@@ -380,17 +372,10 @@ fn register_contents(name: u8) -> *mut u8 {
 }
 /// The `v:lua` value, whose only use is a call of `v:lua.name()`.
 fn lua_callable() -> Value {
-    let mut value = empty_value();
-    // SAFETY: the partial behind `v:lua` lives as long as the editor.
-    unsafe {
-        if let Some(partial) = OwnedPartial::share_raw(super::vars::lua_partial()) {
-            value = partial.into();
-        }
-    }
-    value
+    super::vars::lua_partial().map_or_else(empty_value, Value::from)
 }
 pub(super) fn is_lua_callable(value: &Value) -> bool {
-    is_lua_partial_ref(TypvalRef::from_ref(value), super::vars::lua_partial())
+    value.as_partial().is_some_and(super::vars::is_lua_partial)
 }
 /// A variable, or a call of a function by name.
 fn eval_name(
@@ -455,34 +440,21 @@ fn eval_func(
     if !evaluate {
         note_local_use(text, len);
     }
-    let mut length = len as i32;
-    let mut partial = ptr::null_mut();
-    let mut found_var = false;
-    // SAFETY: `text` holds at least `len` bytes; the name found is `length` bytes long and is
-    // copied before anything can free the variable that holds it.
-    let name = OwnedXString::from_raw(unsafe {
-        let found = deref_func_name(
-            e,
-            text.as_ptr().cast(),
-            &mut length,
-            &mut partial,
-            !evaluate,
-            &mut found_var,
-        );
-        crate::value::duplicate_bytes(core::slice::from_raw_parts(found, length as usize))
-    });
-    let line = eval_host::cursor_line();
+    let bytes = &text.to_bytes()[..len];
+    let called = deref_func_name(bytes, !evaluate);
+    // A copy: the arguments can free the variable that holds the name.
+    let name = called
+        .name
+        .unwrap_or_else(|| CString::new(bytes).unwrap_or_default());
     let mut call = FuncExec {
-        firstline: line,
-        lastline: line,
         evaluate,
-        partial,
-        basetv: base.map_or(ptr::null_mut(), ptr::from_mut),
-        found_var,
-        ..FuncExec::evaluated()
+        partial: called.partial,
+        base: base.map(|base| *base),
+        found_var: called.found,
+        ..FuncExec::at_line(eval_host::cursor_line())
     };
-    let name = name.as_cstr().unwrap_or(c"");
-    let called = get_func_tv(e, (name, length), ret, cursor, context, &mut call);
+    let name = name.to_bytes();
+    let called = get_func_tv(e, (name, name.len()), ret, cursor, context, &mut call);
     if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
         // What follows is parsed as another call. The value owns its name, so there is none.
         ret.set_payload(TypedPayload::Func(ptr::null_mut()));
@@ -510,7 +482,7 @@ fn eval_lambda(
         false
     } else if cursor.peek() == b'(' {
         let site = CallSite {
-            selfdict: ptr::null_mut(),
+            selfdict: None,
             base: Some(&mut base),
             lua_name: None,
         };
@@ -1101,7 +1073,7 @@ pub(super) fn handle_subscript(
         match action {
             SubscriptAction::Call => {
                 let site = CallSite {
-                    selfdict: dict.dict_ptr().unwrap_or(ptr::null_mut()),
+                    selfdict: dict.as_ref().share_dict(),
                     base: None,
                     lua_name,
                 };
@@ -1198,49 +1170,25 @@ pub unsafe extern "C-unwind" fn classify_variable(source: *const u8) -> i32 {
     classify_variable_bytes(bytes)
 }
 pub use classify_variable as reovim_var_flavour;
-/// Calls a Vimscript function into an owned `Value`, returning `None` on failure.
-#[inline]
-fn call_vim_func_owned(name: *const u8, argc: i32, args: *mut Value) -> Option<OwnedValue> {
+/// `call_func_retstr()`: the text that the function `name` gives for all of `args` but the last, which
+/// has no value.
+pub(crate) fn call_for_text(name: &CStr, args: &mut [Value]) -> Option<CString> {
     let mut ret = OwnedValue::empty();
-    let frame = fresh_frame();
-    // SAFETY: `name` is a NUL-terminated function name and `args` holds `argc` live `Value`s.
-    if unsafe { call_vim_function(&frame, name, argc, args, ret.as_mut_ptr()) } == 0 {
-        None
-    } else {
-        Some(ret)
+    if !call_vim_function(name, args, ret.as_mut_value()) {
+        return None;
     }
-}
-
-/// # Safety
-/// `name` is a NUL-terminated function name and `args` holds `argc` live `Value`s.
-pub unsafe extern "C-unwind" fn reovim_call_func_retstr(
-    name: *const u8,
-    argc: i32,
-    args: *mut Value,
-) -> *mut c_void {
-    let Some(ret) = call_vim_func_owned(name, argc, args) else {
-        return ptr::null_mut();
-    };
     let mut buf = [0u8; 65];
-    let s = safe_tv::get_string_buf(ret.as_value(), &mut buf).unwrap_or(c"");
-    crate::value::duplicate_bytes(s.to_bytes()).cast()
+    let text = safe_tv::get_string_buf(ret.as_value(), &mut buf);
+    Some(text.unwrap_or_default().to_owned())
 }
 
-/// # Safety
-/// `name` is a NUL-terminated function name and `args` holds `argc` live `Value`s.
-pub unsafe extern "C-unwind" fn reovim_call_func_retlist(
-    name: *const u8,
-    argc: i32,
-    args: *mut Value,
-) -> *mut c_void {
-    let Some(ret) = call_vim_func_owned(name, argc, args) else {
-        return ptr::null_mut();
-    };
-    let taken = ret.take();
-    TypvalRef::from_ref(&taken)
-        .as_list_ptr()
-        .unwrap_or(ptr::null_mut())
-        .cast()
+/// `call_func_retlist()`: the list that it gives; `None` for another value.
+pub(crate) fn call_for_list(name: &CStr, args: &mut [Value]) -> Option<OwnedList> {
+    let mut ret = OwnedValue::empty();
+    if !call_vim_function(name, args, ret.as_mut_value()) {
+        return None;
+    }
+    ret.as_value().share_list()
 }
 /// Pure Safe Rust byte-index to character-index conversion on a line slice (`buf_byteidx_to_charidx`).
 pub fn byteidx_to_charidx_bytes(
@@ -1846,16 +1794,6 @@ fn format_sid_prefix_bytes(name: &[u8], script_id: i32) -> ([u8; 32], usize, Opt
     (buf, used, None)
 }
 
-/// Pure Safe Rust formatter assembling `<sid_prefix><suffix>\0` into `dst`.
-#[inline]
-fn write_sid_translated_name(sid_prefix: &[u8], suffix: &[u8], dst: &mut [u8]) {
-    let total = sid_prefix.len() + suffix.len();
-    debug_assert_eq!(dst.len(), total + 1);
-    dst[..sid_prefix.len()].copy_from_slice(sid_prefix);
-    dst[sid_prefix.len()..total].copy_from_slice(suffix);
-    dst[total] = 0;
-}
-
 /// Pure Safe Rust arity computation `(required, optional, has_varargs)` from `Function` counts.
 #[inline]
 const fn compute_func_arity(args_len: i32, defaults_len: i32, varargs: i32) -> (i32, i32, bool) {
@@ -1863,32 +1801,42 @@ const fn compute_func_arity(args_len: i32, defaults_len: i32, varargs: i32) -> (
     (min, args_len - min, varargs != 0)
 }
 
-parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8, {
-    // SAFETY: `name` is NUL-terminated; `buffer` has capacity >= 41 bytes; `owned` and `error` are writable.
-    unsafe {
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let prefix = eval_fname_script_bytes(name_bytes);
+/// `fname_trans_sid()`: the place for a function name with the number of its script.
+pub(super) enum TranslatedName {
+    Short([u8; 40]),
+    Long(Vec<u8>),
+}
+
+impl TranslatedName {
+    pub(super) const NONE: Self = Self::Short([0; 40]);
+
+    /// `name` with the number of the script in place of `s:` or `<SID>`, which is `name` itself when
+    /// neither is in front. The error is `SidOutsideScript` when there is no script.
+    #[inline]
+    pub(super) fn translate<'a>(&'a mut self, name: &'a [u8]) -> (&'a [u8], FuncCallError) {
+        let prefix = eval_fname_script_bytes(name) as usize;
         if prefix == 0 {
-            return name.cast_mut();
+            return (name, FuncCallError::Ok);
         }
-        let suffix = &name_bytes[prefix as usize..];
-        let (sid_buf, used, err) = format_sid_prefix_bytes(name_bytes, reovim_base::editor_globals::CURRENT_SCRIPT.id());
-        if let Some(code) = err {
-            *error = code;
-        }
+        let suffix = &name[prefix..];
+        let script = reovim_base::editor_globals::CURRENT_SCRIPT.id();
+        let (sid, used, error) = format_sid_prefix_bytes(name, script);
+        let error = error.and_then(FuncCallError::from_code);
         let len = used + suffix.len();
-        let out = if len < 40 {
-            buffer
+        *self = if len < 40 {
+            Self::NONE
         } else {
-            let alloc = crate::allocation::xmalloc(len + 1).cast::<u8>();
-            *owned = alloc;
-            alloc
+            Self::Long(vec![0; len])
         };
-        let dst = core::slice::from_raw_parts_mut(out, len + 1);
-        write_sid_translated_name(&sid_buf[..used], suffix, dst);
-        out
+        let text = match self {
+            Self::Short(text) => &mut text[..len],
+            Self::Long(text) => &mut text[..],
+        };
+        text[..used].copy_from_slice(&sid[..used]);
+        text[used..].copy_from_slice(suffix);
+        (text, error.unwrap_or(FuncCallError::Ok))
     }
-});
+}
 parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32, {
     // SAFETY: `name` is a NUL-terminated function name; output pointers are writable.
     unsafe {
@@ -1909,54 +1857,42 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
         1
     }
 });
-parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8, {
-    // SAFETY: `name` is valid for `*length` bytes; optional `partial`/`found` are writable.
-    unsafe {
-        if !partial.is_null() {
-            *partial = ptr::null_mut();
-        }
-        let bytes = core::slice::from_raw_parts(name, *length as usize);
-        let Some(item) = find_variable(bytes, !no_autoload) else {
-            return name.cast_mut();
+/// What a name in front of a `(` leads to.
+#[derive(Default)]
+pub(super) struct CalledName {
+    /// The function that the variable of this name has. `None`: the name is that of a function.
+    pub name: Option<CString>,
+    pub partial: Option<OwnedPartial>,
+    /// There is a variable of this name.
+    pub found: bool,
+}
+
+/// `deref_func_name()`: looks for a variable `name` that has a Funcref.
+pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
+    let Some(item) = find_variable(name, !no_autoload) else {
+        return CalledName::default();
+    };
+    item.with(|item| {
+        let value = &item.value;
+        let (name, partial) = match value.kind {
+            FUNC => (Some(value.as_text().unwrap_or_default()), None),
+            PARTIAL => (
+                Some(value.as_partial().map_or(c"", Partial::name)),
+                value.share_partial(),
+            ),
+            _ => (None, None),
         };
-        if !found.is_null() {
-            *found = true;
+        CalledName {
+            name: name.map(CStr::to_owned),
+            partial,
+            found: true,
         }
-        let tv = item.with(|item| ptr::from_ref(&item.value));
-        match (*tv).kind {
-            FUNC => {
-                let name = (*tv).text_ptr();
-                if name.is_null() {
-                    *length = 0;
-                    crate::value::host::empty().cast_mut()
-                } else {
-                    *length = garray::string_len(name) as i32;
-                    name
-                }
-            }
-            PARTIAL => {
-                let Some(p) = TypvalRef::from_ref(&*tv)
-                    .as_partial_ptr()
-                    .map(<*mut c_void>::cast::<Partial>)
-                else {
-                    *length = 0;
-                    return crate::value::host::empty().cast_mut();
-                };
-                if !partial.is_null() {
-                    *partial = p;
-                }
-                let name = (*p).name();
-                *length = name.count_bytes() as i32;
-                name.as_ptr().cast::<u8>().cast_mut()
-            }
-            _ => name.cast_mut(),
-        }
-    }
-});
+    })
+}
 /// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
 /// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.
-fn collect_list_call_args(args: &Value, limit: i32, argv: &mut [Value; 21]) -> (i32, bool) {
-    let mut argc = 0i32;
+fn collect_list_call_args(args: &Value, limit: usize, argv: &mut [Value; 21]) -> (usize, bool) {
+    let mut argc = 0;
     let mut valid = true;
     for item in safe_tv::list_values(args) {
         if argc == limit {
@@ -1964,45 +1900,41 @@ fn collect_list_call_args(args: &Value, limit: i32, argv: &mut [Value; 21]) -> (
             valid = false;
             break;
         }
-        safe_tv::copy_temporary(item, &mut argv[argc as usize]);
+        safe_tv::copy_temporary(item, &mut argv[argc]);
         argc += 1;
     }
     (argc, valid)
 }
 
-/// Pure Safe Rust cleanup for `0..argc` initialized slots in a call `argv` buffer.
+/// Clears the arguments of a call, the last one first.
 #[inline]
-fn clear_call_argv(argv: &mut [Value; 21], mut argc: i32) {
-    while argc > 0 {
-        argc -= 1;
-        safe_tv::clear_val(&mut argv[argc as usize]);
-    }
+fn clear_call_args(args: &mut [Value]) {
+    args.iter_mut().rev().for_each(safe_tv::clear_val);
 }
 
-parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32, {
-    // SAFETY: `name` is NUL-terminated, `args` is a `LIST` `Value`, `ret` is writable, and `partial`/`dict` are NULL or live.
-    // Only `0..argc` are caller-owned; slots at `argc..` may be used as scratch space by builtins (e.g. `f_termopen`).
-    unsafe {
-        let _ = e;
-        let mut argv = [empty_value(); 21];
-        let mut result = 0;
-        let limit = 20 - partial.as_ref().map_or(0, |bound| bound.args.len() as i32);
-        let (argc, valid) = collect_list_call_args(&*args, limit, &mut argv);
-        if valid {
-            let line = eval_host::cursor_line();
-            let mut call = FuncExec {
-                firstline: line,
-                lastline: line,
-                partial,
-                selfdict: dict,
-                ..FuncExec::evaluated()
-            };
-            result = eval_host::call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
-        }
-        clear_call_argv(&mut argv, argc);
-        result
-    }
-});
+/// `func_call()`: calls the function `name` with the values of the list that `args` is.
+pub(super) fn func_call(
+    name: &CStr,
+    args: &Value,
+    partial: Option<OwnedPartial>,
+    selfdict: Option<OwnedDict>,
+    ret: &mut Value,
+) -> bool {
+    let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
+    let bound = partial.as_ref().map_or(0, |partial| partial.args.len());
+    let limit = MAX_FUNC_ARGS.saturating_sub(bound);
+    let (argc, valid) = collect_list_call_args(args, limit, &mut argv);
+    let called = valid && {
+        let mut call = FuncExec {
+            partial,
+            selfdict,
+            ..FuncExec::at_line(eval_host::cursor_line())
+        };
+        userfunc::call_func(name.to_bytes(), &mut argv, argc, ret, &mut call)
+    };
+    clear_call_args(&mut argv[..argc]);
+    called
+}
 /// The most arguments a call can have.
 const MAX_FUNC_ARGS: usize = 20;
 
@@ -2037,63 +1969,37 @@ pub(super) fn get_func_arguments(
     }
     (argc, parsed && closed)
 }
-/// Lists `args` for `test_garbagecollect_now()`, which must keep them; returns how many.
-fn expose_arguments(args: &mut [Value]) -> i32 {
-    // SAFETY: the array is a main-thread static of `*mut Value`; the caller takes the entries out
-    // again before `args` goes away.
-    unsafe {
-        if !super::userfunc::retired::reovim_user_testing() {
-            return 0;
-        }
-        let array = super::userfunc::retired::function_arguments();
-        if (*array).itemsize == 0 {
-            garray::reovim_ga_init(array, size_of::<*mut Value>() as i32, 50);
-        }
-        for arg in args.iter_mut() {
-            garray::grow(array, 1);
-            let slots = (*array).data.cast::<*mut Value>();
-            slots.add((*array).len as usize).write(arg);
-            (*array).len += 1;
-        }
-    }
-    args.len() as i32
-}
-/// Calls `name` with the arguments at the cursor. `length` is that of the name, `-1` for all of it.
+/// Calls the function whose name is the first `length` bytes of `text`, with the arguments at the
+/// cursor. An error in the arguments shows all of `text`, as in C.
 pub(super) fn get_func_tv(
     e: &EvaluatorFrame,
-    (name, length): (&CStr, i32),
+    (text, length): (&[u8], usize),
     ret: &mut Value,
     cursor: &mut Cursor<'_>,
     context: Option<&mut EvalArg>,
     call: &mut FuncExec,
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
-    // SAFETY: the partial of a call is live or NULL.
-    let bound = unsafe { call.partial.as_ref() }.map_or(0, |p| p.args.len());
+    let bound = call
+        .partial
+        .as_ref()
+        .map_or(0, |partial| partial.args.len());
     let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
     let slots = &mut argv[..MAX_FUNC_ARGS.saturating_sub(bound)];
     let (argc, parsed) = get_func_arguments(e, cursor, context, slots);
     let mut called = false;
     if parsed {
-        let exposed = expose_arguments(&mut argv[..argc]);
-        // SAFETY: `name` is NUL-terminated. Only `0..argc` are ours; builtins such as
-        // `f_termopen` use the slots behind them as scratch space.
-        unsafe {
-            let name = name.as_ptr().cast();
-            called =
-                eval_host::call_func(name, length, ret, argc as i32, argv.as_mut_ptr(), call) != 0;
-            (*super::userfunc::retired::function_arguments()).len -= exposed;
-        }
+        let _exposed = userfunc::ExposedArguments::new(&argv[..argc]);
+        called = userfunc::call_func(&text[..length], &mut argv, argc, ret, call);
     } else if !safe_tv::is_aborting() && evaluate {
         let message = if argc == MAX_FUNC_ARGS {
             c"E740: Too many arguments for function %s"
         } else {
             c"E116: Invalid arguments for function %s"
         };
-        // SAFETY: both are NUL-terminated.
-        unsafe { eval_host::function_error(message.as_ptr().cast(), name.as_ptr().cast()) };
+        userfunc::emit_funcname_error(message, &CString::new(text).unwrap_or_default());
     }
-    clear_call_argv(&mut argv, argc as i32);
+    clear_call_args(&mut argv[..argc]);
     cursor.skip_white();
     called
 }
@@ -2181,7 +2087,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
                     == reovim_features::safe_facade::TypvalKind::List
                 {
                     crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
-                        tv.as_mut_ptr().cast(),
+                        ptr::from_mut(tv.as_mut_value()).cast(),
                         output,
                     );
                 } else {
@@ -2252,8 +2158,6 @@ parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: 
 pub extern "C-unwind" fn reovim_var_redir_stop() {
     redirection::stop();
 }
-parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
-parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
 parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
 parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
 parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
@@ -2359,7 +2263,7 @@ fn eval_method_call(
             *ret = lua_callable();
         }
         let site = CallSite {
-            selfdict: ptr::null_mut(),
+            selfdict: None,
             base: Some(base),
             lua_name: Some(lua_name),
         };
@@ -2778,9 +2682,11 @@ mod fold_option_index_tests {
         super::write_prefixed_varname(b'g', b"xy", &mut prefixed);
         assert_eq!(&prefixed, b"g:xy\0");
 
-        let mut sid_out = [0u8; 10];
-        super::write_sid_translated_name(b"\x80\xfdR42_", b"Foo", &mut sid_out);
-        assert_eq!(&sid_out, b"\x80\xfdR42_Foo\0");
+        let mut place = super::TranslatedName::NONE;
+        let (name, error) = place.translate(b"Foo");
+        assert_eq!((name, error), (b"Foo".as_slice(), super::FuncCallError::Ok));
+        let long = [b"s:".as_slice(), &[b'x'; 60]].concat();
+        assert!(place.translate(&long).0.ends_with(&[b'x'; 60]));
 
         assert_eq!(super::compute_func_arity(5, 2, 0), (3, 2, false));
         assert_eq!(super::compute_func_arity(3, 0, 1), (3, 0, true));

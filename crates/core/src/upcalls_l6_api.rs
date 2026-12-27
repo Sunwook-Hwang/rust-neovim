@@ -26,6 +26,13 @@ type T = *mut Value;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Calls the function `id` of `engine` with `args`.
+    pub safe fn reovim_upcall_l6a_call_script_ref(
+        engine: ScriptEngine,
+        id: i32,
+        args: &mut [crate::value::Value],
+        result: &mut crate::value::Value,
+    );
     pub safe fn reovim_upcall_l6a_reovim_api_dispatch_native(
         name: &[u8],
         err: &mut Error,
@@ -68,13 +75,6 @@ unsafe extern "Rust" {
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l6a_call_script_ref(
-        engine: ScriptEngine,
-        id: i32,
-        count: i32,
-        args: T,
-        result: T,
-    );
     pub safe fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
     pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
     pub fn reovim_upcall_l6a_reovim_api_describe_ns_native(
@@ -271,12 +271,21 @@ mod rust_test_stubs {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l6a_call_script_ref(
+        _: ScriptEngine,
+        _: i32,
+        _: &mut [crate::value::Value],
+        _: &mut crate::value::Value,
+    ) {
+    }
+
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_l6a_dump_dispatch_stats();
     }
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
         reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
         reovim_upcall_l6a_hl_cterm_dict_to_keydict(V, Dict, E) -> bool;
         reovim_upcall_l6a_hl_dict_to_keydict(V, Dict, E) -> bool;

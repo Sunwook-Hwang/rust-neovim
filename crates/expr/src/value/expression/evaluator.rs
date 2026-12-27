@@ -789,8 +789,7 @@ fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
 /// Calls the function when `text` is just `name()`; `None` when it has to be parsed.
 fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<bool> {
     let bytes = text.to_bytes();
-    let start = text.as_ptr().cast::<u8>();
-    let status = match classify_simple_func_call(bytes)? {
+    match classify_simple_func_call(bytes)? {
         SimpleFuncCallKind::Lua {
             name_start,
             name_len,
@@ -798,24 +797,26 @@ fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<
             if parser::skip_luafunc_name_bytes(&bytes[name_start..]) != name_len {
                 return None;
             }
-            // SAFETY: the name lies inside `text`.
-            unsafe { eval_host::simple_lua(start.add(name_start), name_len, ret) }
+            let name = &bytes[name_start..name_start + name_len];
+            *ret = Value::new(TypedPayload::Number(0));
+            crate::upcalls::reovim_lua_typval_call(name, &mut [], ret);
+            Some(true)
         }
         SimpleFuncCallKind::Regular {
             scan_start,
             parens_off,
         } => {
+            let start = text.as_ptr().cast::<u8>();
             // SAFETY: both offsets lie inside the NUL-terminated `text`.
-            unsafe {
-                let name_end = to_name_end(&e.expression, start.add(scan_start), true);
-                if name_end != start.add(parens_off) {
-                    return None;
-                }
-                eval_host::simple_func(start, parens_off, ret)
+            let is_name = unsafe {
+                to_name_end(&e.expression, start.add(scan_start), true) == start.add(parens_off)
+            };
+            if !is_name {
+                return None;
             }
+            userfunc::call_simple_func(&bytes[..parens_off], ret)
         }
-    };
-    (status != 2).then_some(status != 0)
+    }
 }
 /// `cond ? a : b` or `value ?? default`, and everything that binds tighter.
 fn eval1(
@@ -1771,13 +1772,10 @@ fn eval_expr_callable(expr: &Value, args: &mut [Value], argc: usize, ret: &mut V
         return false;
     };
     let mut call = FuncExec {
-        partial: expr.partial_ptr(),
+        partial: expr.share_partial(),
         ..FuncExec::evaluated()
     };
-    let (name, args) = (name.as_ptr().cast(), args.as_mut_ptr());
-    // SAFETY: `expr` holds the name and the partial during the call, and there are `argc` arguments
-    // and one more slot.
-    unsafe { eval_host::call_func(name, -1, ret, argc as i32, args, &mut call) != 0 }
+    userfunc::call_func(name.to_bytes(), args, argc, ret, &mut call)
 }
 /// Evaluates the text of `expr`, which is no function, as an expression.
 pub(crate) fn eval_text_of(expr: &Value, ret: &mut Value) -> bool {
@@ -2537,80 +2535,68 @@ pub fn callback_call(callback: &Callback, args: &mut [Value], ret: &mut Value) -
         Callback::Func(_) | Callback::Partial(_) => {}
     }
     let mut held = super::callback_duplicate(callback);
-    let mut length = -1;
     let (name, partial) = match &held {
         Callback::Func(function) => {
             let name = function.as_cstr();
             match name.to_bytes().strip_prefix(b"v:lua.") {
                 Some(lua) => {
-                    length = parser::check_luafunc_name_bytes(lua, false);
-                    (&name.to_bytes_with_nul()[6..], vars::lua_partial())
+                    let length = parser::check_luafunc_name_bytes(lua, false);
+                    (&lua[..length as usize], vars::lua_partial())
                 }
-                None => (name.to_bytes_with_nul(), ptr::null_mut()),
+                None => (name.to_bytes(), None),
             }
         }
-        Callback::Partial(partial) => (partial.name().to_bytes_with_nul(), partial.as_ptr()),
+        Callback::Partial(partial) => (
+            partial.name().to_bytes(),
+            Some(OwnedPartial::clone(partial)),
+        ),
         _ => return false,
     };
-    let called = length != 0 && {
-        let line = eval_host::cursor_line();
+    // A Lua name with something behind it is no name.
+    let is_lua = partial.as_deref().is_some_and(vars::is_lua_partial);
+    let called = !(is_lua && name.is_empty()) && {
         let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
             partial,
-            ..FuncExec::evaluated()
+            ..FuncExec::at_line(eval_host::cursor_line())
         };
         retired::add_callback_depth(1);
-        // SAFETY: `held` keeps the name and the partial, and `args` has one place more than `count`.
-        let result = unsafe {
-            let args = args.as_mut_ptr();
-            eval_host::call_func(name.as_ptr(), length, ret, count as i32, args, &mut call)
-        };
+        let result = userfunc::call_func(name, args, count, ret, &mut call);
         retired::add_callback_depth(-1);
-        result != 0
+        result
     };
     super::callback_release(&mut held);
     called
 }
-evaluation!(call_vim_function, reovim_call_vim_function, (e, name: *const u8, argc: i32, argv: *mut Value, ret: *mut Value) -> i32, {
-    // SAFETY: invalid Lua names follow C's cleanup path; dispatch initializes result before any evaluation.
-    unsafe {
-        let mut name = name;
-        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let len;
-        let mut partial = ptr::null_mut();
-        if bytes.starts_with(b"v:lua.") {
-            name = name.add(6);
-            len = parser::check_luafunc_name_bytes(&bytes[6..], false);
-            if len == 0 {
-                TypvalMut::from_mut(&mut *ret).clear();
-                return 0;
+/// `call_vim_function()`: calls the function `name` with all of `args` but the last, which has no value.
+/// `ret` has no value after a failure.
+pub fn call_vim_function(name: &CStr, args: &mut [Value], ret: &mut Value) -> bool {
+    let (name, partial) = match name.to_bytes().strip_prefix(b"v:lua.") {
+        Some(lua) => {
+            let length = parser::check_luafunc_name_bytes(lua, false);
+            if length == 0 {
+                TypvalMut::from_mut(ret).clear();
+                return false;
             }
-            partial = vars::lua_partial();
-        } else {
-            len = bytes.len() as i32;
+            (&lua[..length as usize], vars::lua_partial())
         }
-        (*ret).kind = UNKNOWN;
-        let line = eval_host::cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            partial,
-            ..FuncExec::evaluated()
-        };
-        let result = eval_host::call_func(name, len, ret, argc, argv, &mut call);
-        if result == 0 {
-            TypvalMut::from_mut(&mut *ret).clear();
-        }
-        result
+        None => (name.to_bytes(), None),
+    };
+    let mut call = FuncExec {
+        partial,
+        ..FuncExec::at_line(eval_host::cursor_line())
+    };
+    let called = userfunc::call_func(name, args, args.len() - 1, ret, &mut call);
+    if !called {
+        TypvalMut::from_mut(ret).clear();
     }
-});
+    called
+}
 /// How the source reached the Funcref that `call_func_rettv` calls.
 struct CallSite<'a, 'v> {
     /// The Dict the Funcref was taken from; becomes `self`.
-    selfdict: *mut Dict,
+    selfdict: Option<OwnedDict>,
     /// The receiver of a `->` method call.
-    base: Option<&'v mut Value>,
+    base: Option<&'v Value>,
     /// Where the name after `v:lua.` starts.
     lua_name: Option<Cursor<'a>>,
 }
@@ -2626,39 +2612,41 @@ fn call_func_rettv<'a>(
     let evaluate = is_evaluating(context.as_deref());
     // Keep the callable alive until the arguments are evaluated and the call is done.
     let mut function = empty_value();
-    let mut partial = ptr::null_mut();
-    let mut name = (c"", -1);
+    let mut partial = None;
+    let mut name = (b"".as_slice(), 0);
     if evaluate {
         function = core::mem::replace(ret, empty_value());
         if let Some(held) = function.as_partial() {
-            partial = function.partial_ptr();
-            name.0 = if parser::is_lua_callable(&function) {
+            partial = function.share_partial();
+            name = if parser::is_lua_callable(&function) {
                 let start = site.lua_name.unwrap_or(*cursor);
-                name.1 = cursor.since(start).len() as i32;
-                start.rest()
+                let text = start.rest().to_bytes();
+                match cursor.since(start).len() {
+                    // As in C, where no length means all of the text.
+                    0 => (text, text.len()),
+                    length => (text, length),
+                }
             } else {
-                held.name()
+                let name = held.name().to_bytes();
+                (name, name.len())
             };
         } else if let Some(text) = TypvalRef::from_ref(&function)
             .as_func_name()
             .filter(|text| !text.is_empty())
         {
-            name.0 = text;
+            name = (text.to_bytes(), text.count_bytes());
         } else {
             safe_tv::emit_error(c"E1192: Empty function name");
             safe_tv::clear_val(&mut function);
             return false;
         }
     }
-    let line = eval_host::cursor_line();
     let mut call = FuncExec {
-        firstline: line,
-        lastline: line,
         evaluate,
         partial,
         selfdict: site.selfdict,
-        basetv: site.base.map_or(ptr::null_mut(), ptr::from_mut),
-        ..FuncExec::evaluated()
+        base: site.base.copied(),
+        ..FuncExec::at_line(eval_host::cursor_line())
     };
     let called = parser::get_func_tv(e, name, ret, cursor, context, &mut call);
     if evaluate {
@@ -3043,75 +3031,49 @@ pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
     if !check_list_arg(args, 1) || TypvalRef::from_ref(&args[1]).as_list_ptr().is_none() {
         return;
     }
-    let frame = EvaluatorFrame::new();
     let mut buf = [0u8; 65];
-    let mut owned = false;
-    let mut partial = ptr::null_mut();
-    // SAFETY: `args[0]` union/C lookup and translated name ownership are released before return.
-    unsafe {
-        let mut name = match args[0].kind {
-            FUNC => args[0].text_ptr(),
-            PARTIAL => {
-                partial = args[0].partial_ptr();
-                args[0].as_partial().map_or(ptr::null_mut(), |partial| {
-                    partial.name().as_ptr().cast::<u8>().cast_mut()
-                })
-            }
-            _ => {
-                if crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_table(
-                    &args[0],
-                ) {
-                    owned = true;
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_register_table(&args[0])
-                } else {
-                    safe_tv::get_string_buf(&args[0], &mut buf)
-                        .unwrap_or(c"")
-                        .as_ptr()
-                        .cast::<u8>()
-                        .cast_mut()
-                }
-            }
-        };
-        if name.is_null() || *name == 0 {
-            return;
-        }
-        let mut free = ptr::null_mut();
-        if args[0].kind == STRING {
-            let mut p = name;
-            free = userfunc::reovim_user_trans_function_name(
-                &mut p,
-                false,
-                3,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                None,
-            );
-            if free.is_null() {
-                eval_host::function_error(eval_host::unknown_func(), name);
+    let registered = lua_table_function(&args[0]);
+    let partial = args[0].share_partial();
+    let name = match args[0].kind {
+        FUNC => args[0].as_text(),
+        PARTIAL => args[0].as_partial().map(Partial::name),
+        _ if registered.is_some() => registered.as_deref(),
+        _ => safe_tv::get_string_buf(&args[0], &mut buf),
+    };
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return;
+    };
+    let translated = (args[0].kind == STRING).then(|| userfunc::leading_function_name(name, 3).0);
+    let name = match &translated {
+        Some(translated) => match translated.as_cstr() {
+            Some(translated) => translated,
+            None => {
+                userfunc::emit_funcname_error(c"E117: Unknown function: %s", name);
                 return;
             }
-            name = free;
-        }
-        let mut call_dict = ptr::null_mut();
-        let valid = if let Some(d_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) {
-            if safe_tv::check_dict_arg(args, 2) {
-                call_dict = TypvalRef::from_ref(d_arg)
-                    .as_dict_ptr()
-                    .unwrap_or(ptr::null_mut());
-                true
-            } else {
-                false
-            }
-        } else {
-            true
-        };
-        if valid {
-            parser::func_call(&frame, name, &args[1], partial, call_dict, ret);
-        }
-        if owned {
-            userfunc::func_unref(CStr::from_ptr(name.cast()));
-        }
-        crate::allocation::xfree(free.cast());
+        },
+        None => name,
+    };
+    let has_dict = args.get(2).is_some_and(|arg| arg.kind != UNKNOWN);
+    if !has_dict || safe_tv::check_dict_arg(args, 2) {
+        let selfdict = args.get(2).filter(|_| has_dict).and_then(Value::share_dict);
+        parser::func_call(name, &args[1], partial, selfdict, ret);
+    }
+    if let Some(registered) = &registered {
+        userfunc::func_unref(registered);
+    }
+}
+
+/// A new function that calls `value`, when that is a Lua table that can be called. The caller has its
+/// reference.
+fn lua_table_function(value: &Value) -> Option<CString> {
+    if !vars::retired::reovim_evaluator_lua_table(value) {
+        return None;
+    }
+    // SAFETY: the name is null or that of the function that was just listed.
+    unsafe {
+        let name = vars::retired::reovim_evaluator_lua_register_table(value);
+        (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned())
     }
 }
 
@@ -4026,7 +3988,9 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     CStr::from_ptr(translated.as_ptr().cast()).to_bytes(),
                 )
             } else {
-                !eval_host::translated_exists(translated.as_ptr())
+                !translated
+                    .as_cstr()
+                    .is_some_and(|name| userfunc::translated_function_exists(name.to_bytes()))
             }
         {
             (crate::value::typval_retired::reovim_value_string_error)(
@@ -4054,7 +4018,10 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     None
                 }
                 Err(CommonFuncArgError::TooManyArgs) => {
-                    eval_host::function_error(eval_host::too_many_args(), name);
+                    userfunc::emit_funcname_error(
+                        c"E118: Too many arguments for function: %s",
+                        CStr::from_ptr(name.cast()),
+                    );
                     None
                 }
             };
@@ -4573,10 +4540,6 @@ pub mod eval_host {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }
     pub(crate) use crate::environment::reovim_vim_getenv as getenv;
-    pub use userfunc::reovim_user_call_func as call_func;
-    pub(crate) use userfunc::{
-        reovim_user_call_simple_func as simple_func, reovim_user_call_simple_luafunc as simple_lua,
-    };
     pub(crate) fn cursor_line() -> i32 {
         crate::value::window::host::curwin_live()
             .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
@@ -4593,8 +4556,6 @@ pub mod eval_host {
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
     pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
-    pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
-    pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
 }
 
 pub mod direct {

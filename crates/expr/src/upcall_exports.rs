@@ -57,7 +57,34 @@ pub fn reovim_upcall_l4e_x_tv_dict2list(args: &[Tv], result: &mut Tv, what: N) {
 pub fn reovim_upcall_l4e_x_clear_function(function: &Function) {
     eu::clear_function(function);
 }
-e!("Rust" reovim_upcall_l4e_x_user_call_func, (key: U, len: N, result: *mut Tv, argc: N, argv: *mut Tv, exec: *mut FuncExec) -> N, eu::reovim_user_call_func(key, len, result, argc, argv, exec));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_user_call_func(
+    name: &[u8],
+    args: &mut [Tv],
+    count: usize,
+    result: &mut Tv,
+    execution: &mut FuncExec,
+) -> B {
+    eu::call_func(name, args, count, result, execution)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_call_func_retlist(
+    name: &core::ffi::CStr,
+    args: &mut [Tv],
+) -> Option<crate::value::owned::OwnedList> {
+    ee::parser::call_for_list(name, args)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_call_func_retstr(
+    name: &core::ffi::CStr,
+    args: &mut [Tv],
+) -> Option<std::ffi::CString> {
+    ee::parser::call_for_text(name, args)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]) {
+    eu::add_defer(name, args);
+}
 e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8> {
@@ -291,8 +318,6 @@ mod c6b {
         ee::set_vim_var(index, value);
     }
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
-    e!(reovim_upcall_l4e_e_call_func_retlist, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retlist(a.cast(), b, c.cast()).cast());
-    e!(reovim_upcall_l4e_e_call_func_retstr, (a: CV, b: N, c: V) -> V, ep2::reovim_call_func_retstr(a.cast(), b, c.cast()).cast());
     e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     e!(reovim_upcall_l4e_e_eval_has_provider, (a: U, b: B) -> B, ee::provider::direct::eval_has_provider(a, b));
@@ -339,7 +364,6 @@ mod c6b {
         (),
         ee::userfunc::invoke_all_defer_native()
     );
-    e!(reovim_upcall_l4e_e_user_add_defer, (a: *mut u8, b: N, c: *mut Tv), ee::userfunc::reovim_user_add_defer(a, b, c));
     e!(safe reovim_upcall_l4e_e_user_can_add_defer, () -> B, ee::userfunc::reovim_user_can_add_defer());
     e!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (a: *mut u8) -> *mut u8, ee::userfunc::reovim_user_get_scriptlocal_funcname(a));
     #[unsafe(no_mangle)]
@@ -440,17 +464,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
         if let Some(name) = name {
             let mut call = FuncExec {
                 last_argument: Some(fill_groups),
-                partial: expr.partial_ptr(),
+                partial: expr.share_partial(),
                 ..FuncExec::evaluated()
             };
-            crate::value::expression::evaluator::eval_host::call_func(
-                name.as_ptr().cast(),
-                -1,
-                &mut ret,
-                1,
-                args.as_mut_ptr(),
-                &mut call,
-            );
+            let name = name.to_bytes();
+            eu::call_func(name, &mut args, 1, &mut ret, &mut call);
         }
         drop(_guard);
         drop(matched);

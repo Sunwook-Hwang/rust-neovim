@@ -776,11 +776,8 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     }
     if defer {
-        let mut value = Value::new(TypedPayload::Text(crate::paths::full_name_save(name, false)));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete".as_ptr().cast_mut().cast(),
-            1,
-            &mut value,
-        );
+        let value = Value::new(TypedPayload::Text(crate::paths::full_name_save(name, false)));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &[value]);
     }
     let success = match kind {
         BLOB => {
@@ -861,7 +858,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
         created = crate::paths::full_name_save(directory, false);
     }
     if !created.is_null() {
-        let mut values = [
+        let values = [
             Value::new(TypedPayload::Text(created)),
             Value::new(TypedPayload::Text(crate::allocation::reovim_xstrdup(
                         if recursive {
@@ -871,10 +868,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
                         },
                     ))),
         ];
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete".as_ptr().cast_mut().cast(),
-            2,
-            values.as_mut_ptr(),
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &values);
     }
 });
 

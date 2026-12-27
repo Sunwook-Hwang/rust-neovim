@@ -381,17 +381,15 @@ pub(crate) fn call_script_ref(
     engine: crate::script::ScriptEngine,
     id: i32,
     args: &mut [Value],
-    result: Option<&mut Value>,
+    result: &mut Value,
 ) {
     let call = crate::script::catch_panic(|| {
         if crate::command::ex_cmds_retired::retired_check_secure() {
             return;
         }
         let args: Vec<_> = args.iter_mut().map(script_arg).collect();
-        if let Some(value) = crate::script::call_reported(engine, id, &args)
-            && let Some(slot) = result
-        {
-            script_result(&value, slot);
+        if let Some(value) = crate::script::call_reported(engine, id, &args) {
+            script_result(&value, result);
         }
     });
     if let Err(error) = call {

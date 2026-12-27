@@ -5,7 +5,6 @@ use crate::value::function::PartialFunction;
 use crate::value::*;
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
-use core::ptr;
 use std::ffi::CString;
 
 /// How an expression is read. A command is complete when its expression is: nothing asks for more
@@ -30,18 +29,22 @@ impl EvalArg {
     }
 }
 
-#[repr(C)]
+/// How a function is called, besides its name and its arguments. What a call needs stays while the
+/// function runs, which can delete the variable that this was read from.
+#[derive(Clone)]
 pub struct FuncExec {
     /// Fills the last argument, for a user function that has a place for it. Any other user function is
     /// called without that argument.
     pub last_argument: Option<fn(&mut Value)>,
     pub firstline: i32,
     pub lastline: i32,
-    pub doesrange: *mut bool,
+    /// The call sets this: whether the function takes a range of lines itself.
+    pub takes_range: bool,
     pub evaluate: bool,
-    pub partial: *mut Partial,
-    pub selfdict: *mut Dict,
-    pub basetv: *mut Value,
+    pub partial: Option<owned::OwnedPartial>,
+    pub selfdict: Option<owned::OwnedDict>,
+    /// The receiver of a `->` method call. The caller has it still and clears it.
+    pub base: Option<Value>,
     pub found_var: bool,
 }
 
@@ -51,12 +54,21 @@ impl FuncExec {
             last_argument: None,
             firstline: 0,
             lastline: 0,
-            doesrange: ptr::null_mut(),
+            takes_range: false,
             evaluate: true,
-            partial: ptr::null_mut(),
-            selfdict: ptr::null_mut(),
-            basetv: ptr::null_mut(),
+            partial: None,
+            selfdict: None,
+            base: None,
             found_var: false,
+        }
+    }
+
+    /// A call from the line of the cursor.
+    pub fn at_line(line: i32) -> Self {
+        Self {
+            firstline: line,
+            lastline: line,
+            ..Self::evaluated()
         }
     }
 }
@@ -220,7 +232,7 @@ pub struct Deferred {
     pub name: CString,
     /// The first `count` are set; a builtin function writes an end mark behind them.
     pub args: [Value; 21],
-    pub count: i32,
+    pub count: usize,
 }
 
 pub const FC_NATIVE_REF: i32 = 0x2000;

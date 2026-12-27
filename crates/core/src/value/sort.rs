@@ -255,27 +255,22 @@ impl Callee<'_> {
         let mut argv = [Value::unknown(); 3];
         fill(&mut argv);
         let mut value = Value::unknown();
-        let mut execution = expr_types::FuncExec::evaluated();
-        if let Some(partial) = self.partial {
-            execution.partial = partial.partial_ptr();
-        }
-        if let Some(selfdict) = self.selfdict {
-            execution.selfdict = selfdict.dict_ptr();
-        }
-        // SAFETY: the function, its dictionary and the arguments are kept until the call is over.
-        let status = unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_x_user_call_func(
-                name.as_ptr().cast(),
-                -1,
-                &mut value,
-                2,
-                argv.as_mut_ptr(),
-                &mut execution,
-            )
+        let mut execution = expr_types::FuncExec {
+            partial: self.partial.and_then(Value::share_partial),
+            selfdict: self.selfdict.and_then(Value::share_dict),
+            ..expr_types::FuncExec::evaluated()
         };
+        let name = name.to_bytes();
+        let called = crate::upcalls_l4_eval::reovim_upcall_l4e_x_user_call_func(
+            name,
+            &mut argv,
+            2,
+            &mut value,
+            &mut execution,
+        );
         argv[0].clear();
         argv[1].clear();
-        let mut error = status == 0;
+        let mut error = !called;
         let number = if error {
             0
         } else {

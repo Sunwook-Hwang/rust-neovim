@@ -29,7 +29,13 @@ c!(reovim_upcall_l4e_x_isfilec_or_wc, (N) -> B);
 r!(reovim_upcall_l4e_x_tv_dict2list, (&[Tv], &mut Tv, N));
 r!(reovim_upcall_l4e_x_clear_function, (&Function));
 c!(reovim_upcall_l4e_x_get_copy_id, () -> N);
-c!("Rust" reovim_upcall_l4e_x_user_call_func, (U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N);
+r!(reovim_upcall_l4e_x_user_call_func, (&[u8], &mut [Tv], usize, &mut Tv, &mut FuncExec) -> B);
+r!(reovim_upcall_l4e_e_call_func_retstr, (&core::ffi::CStr, &mut [Tv]) -> Option<std::ffi::CString>);
+r!(reovim_upcall_l4e_e_call_func_retlist, (&core::ffi::CStr, &mut [Tv]) -> Option<crate::value::owned::OwnedList>);
+r!(
+    reovim_upcall_l4e_e_user_add_defer,
+    (&core::ffi::CStr, &[Tv])
+);
 c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
 const _: () = {
     use reovim_features::{
@@ -138,8 +144,6 @@ c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
-c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
-c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);
 c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
 c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
 c!(reovim_upcall_l4e_e_eval_has_provider, (U, B) -> B);
@@ -159,7 +163,6 @@ c!(reovim_upcall_l4e_e_gc_item, (*mut Tv, N, V, V) -> B);
 c!(reovim_upcall_l4e_e_set_reg_var, (N));
 c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
 c!(reovim_upcall_l4e_e_invoke_all_defer, ());
-c!(reovim_upcall_l4e_e_user_add_defer, (*mut u8, N, *mut Tv));
 c!(reovim_upcall_l4e_e_user_can_add_defer, () -> B);
 c!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (*mut u8) -> *mut u8);
 r!(reovim_upcall_l4e_e_func_ref, (&core::ffi::CStr));

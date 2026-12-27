@@ -338,28 +338,19 @@ fn call(
     }
     let mut out = OwnedValue::new(true);
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
-    let mut execution = evaluator::FuncExec::evaluated();
-    let line = cursor_line();
-    execution.firstline = line;
-    execution.lastline = line;
-    let selfdict = selfdict.filter(|value| value.as_dict().is_some());
+    let mut execution = evaluator::FuncExec {
+        selfdict: selfdict.and_then(|value| value.share_dict()),
+        ..evaluator::FuncExec::at_line(cursor_line())
+    };
     let mut s = helpers::TryState::default();
     begin(&mut s);
-    // SAFETY: `name` is an API string, and an unknown value follows the `count` arguments; the
-    // arguments, `out` and the value that holds the dictionary stay borrowed until the call returns.
-    unsafe {
-        if let Some(value) = selfdict {
-            execution.selfdict = value.dict_ptr();
-        }
-        evaluator::userfunc::reovim_user_call_func(
-            name.data,
-            name.size as i32,
-            &mut out.value,
-            values.count as i32,
-            values.values.as_mut_ptr(),
-            &mut execution,
-        );
-    }
+    evaluator::userfunc::call_func(
+        helpers::string_bytes(name),
+        &mut values.values,
+        values.count,
+        &mut out.value,
+        &mut execution,
+    );
     end(&s, e);
     if e.kind == -1 {
         converter::vim_to_object(&mut out.value, a, false)

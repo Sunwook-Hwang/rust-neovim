@@ -471,8 +471,13 @@ pub fn event_dict() -> crate::value::owned::OwnedDict {
     .expect("v:event always is a dictionary")
 }
 /// The partial that `v:lua` holds, which stands for "a Lua function".
-pub(super) fn lua_partial() -> *mut Partial {
-    with_vim_value(VV_LUA_INDEX, Value::partial_ptr).unwrap_or(ptr::null_mut())
+pub(super) fn lua_partial() -> Option<OwnedPartial> {
+    with_vim_value(VV_LUA_INDEX, Value::share_partial).flatten()
+}
+/// Whether `partial` is the one that `v:lua` holds.
+#[inline]
+pub(super) fn is_lua_partial(partial: &Partial) -> bool {
+    with_vim_value(VV_LUA_INDEX, |value| ptr::eq(value.partial_ptr(), partial)).unwrap_or(false)
 }
 /// Stores a copy of `input` in the `v:` variable at `index`.
 pub fn set_vim_value(index: i32, input: &Value) {

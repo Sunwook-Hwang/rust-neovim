@@ -2125,11 +2125,14 @@ safe_export!(set_context_for_wildcard_arg, (xp:&Expand,argument:&CStr,shell:bool
     xp.complete(context, argument, pattern);
 });
 
-pub type UserExpand = unsafe extern "C-unwind" fn(*const c_void, i32, *mut c_void) -> *mut c_void;
-safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *mut c_void, {
-    let Some(name) = xp.argument().filter(|name| !name.is_empty()) else { return ptr::null_mut(); };
+/// Calls the function of a user completion through `call`; `None` when there is nothing to complete.
+fn call_user_expand_func<R>(
+    call: impl FnOnce(&CStr, &mut [crate::value::Value]) -> Option<R>,
+    xp: &Expand,
+) -> Option<R> {
+    let name = xp.argument().filter(|name| !name.is_empty())?;
     // Shared, not borrowed: the function may ask for the completion again with getcmdcompltype().
-    let (Some(line), Some(pattern)) = (xp.text(), xp.pattern()) else { return ptr::null_mut(); };
+    let (line, pattern) = (xp.text()?, xp.pattern()?);
     let length = xp.pattern_length.get();
     let mut pattern_buf = Vec::with_capacity(length + 1);
     pattern_buf.extend_from_slice(&pattern.to_bytes()[..length.min(pattern.count_bytes())]);
@@ -2140,11 +2143,9 @@ safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *
         crate::value::Value::new(TypedPayload::Number(xp.column.get() as i64)),
         crate::value::Value::new(TypedPayload::Unknown),
     ];
-    let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
-    let result = callback(name.as_ptr().cast(), 3, arguments.as_mut_ptr().cast());
-    drop(script);
-    result
-});
+    let _script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
+    call(&name, &mut arguments)
+}
 /// Splits user-defined completion output on `\n`, ignoring a single trailing `\n` and empty input.
 pub(crate) fn split_user_defined_lines(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
     let trimmed = if raw.is_empty() {
@@ -2164,16 +2165,11 @@ fn expand_user_defined(
     is_match: &mut NameMatches<'_>,
 ) -> Option<FoundNames> {
     let fuzzy = reovim_cmdline_fuzzy_complete(pattern.as_ptr().cast());
-    let returned = reovim_call_user_expand_func(
+    let text = call_user_expand_func(
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr,
         xp,
-    );
-    if returned.is_null() {
-        return None;
-    }
+    )?;
     let has_pattern = xp.pattern_head()[0] != 0;
-    // SAFETY: the function gives a C string that belongs to this call.
-    let text = unsafe { CStr::from_ptr(returned.cast()) };
     let mut found = FoundNames::default();
     let mut ranks = Vec::new();
     let mut line = Vec::new();
@@ -2196,8 +2192,6 @@ fn expand_user_defined(
         }
         found.push(name);
     }
-    // SAFETY: it is allocated, and nothing uses it after this.
-    unsafe { crate::allocation::xfree(returned.cast()) };
     if fuzzy {
         arrange_by_score(&mut found, &ranks, false);
     }
@@ -2213,10 +2207,13 @@ fn user_list_names(list: &crate::value::List) -> FoundNames {
     }
     found
 }
-safe_export!(expand_user_list, (xp:&Expand) -> Option<FoundNames>, {
-    let list = reovim_call_user_expand_func(crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist,xp).cast::<crate::value::List>();
-    crate::value::owned::OwnedList::from_raw(list).map(|list| user_list_names(&list))
-});
+fn expand_user_list(xp: &Expand) -> Option<FoundNames> {
+    call_user_expand_func(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist,
+        xp,
+    )
+    .map(|list| user_list_names(&list))
+}
 safe_export!(expand_user_lua, (xp:&Expand) -> Option<FoundNames>, {
     let mut value = crate::value::Value::new(TypedPayload::Unknown);
     crate::upcalls::reovim_lua_user_expand(xp,&mut value);

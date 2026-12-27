@@ -52,7 +52,11 @@ upcall_export!(
     rust(b: LiveBuffer<'_>, n: usize, start: i32, arena: Option<&mut Arena>) -> Array,
     super::buffer::collect(b, n, start, arena)
 );
-upcall_export!(reovim_upcall_l6a_call_script_ref, (engine: ScriptEngine, id: i32, count: i32, args: *mut Value, result: *mut Value), super::converter::call_script_ref(engine, id, if count > 0 && !args.is_null() { core::slice::from_raw_parts_mut(args, count as usize) } else { &mut [] }, result.as_mut()));
+upcall_export!(
+    reovim_upcall_l6a_call_script_ref,
+    rust(engine: ScriptEngine, id: i32, args: &mut [Value], result: &mut Value) -> (),
+    super::converter::call_script_ref(engine, id, args, result)
+);
 upcall_export!(
     reovim_upcall_l6a_reovim_api_object_to_vim_native,
     rust(object: Object, value: &mut Value) -> (),

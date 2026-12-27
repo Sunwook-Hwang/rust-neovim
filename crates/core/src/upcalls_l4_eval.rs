@@ -142,8 +142,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
-    pub fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
-    pub fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;
     pub fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
     pub fn reovim_upcall_l4e_e_eval_has_provider(a: U, b: B) -> B;
@@ -158,7 +156,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_set_reg_var(a: N);
     pub safe fn reovim_upcall_l4e_e_dump_userfunc_stats();
     pub safe fn reovim_upcall_l4e_e_invoke_all_defer();
-    pub fn reovim_upcall_l4e_e_user_add_defer(a: *mut u8, b: N, c: *mut Tv);
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
     pub fn reovim_upcall_l4e_e_user_get_scriptlocal_funcname(a: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
@@ -278,14 +275,26 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv);
     /// Gives back what a function has besides its record: the scope around it and script references.
     pub safe fn reovim_upcall_l4e_x_clear_function(function: &Function);
-    pub fn reovim_upcall_l4e_x_user_call_func(
-        key: U,
-        len: N,
-        result: *mut Tv,
-        argc: N,
-        argv: *mut Tv,
-        exec: *mut FuncExec,
-    ) -> N;
+    /// `call_func()` with the first `count` of `args`, which has one place more.
+    pub safe fn reovim_upcall_l4e_x_user_call_func(
+        name: &[u8],
+        args: &mut [Tv],
+        count: usize,
+        result: &mut Tv,
+        execution: &mut FuncExec,
+    ) -> B;
+    /// The text that the function `name` gives for all of `args` but the last, which has no value.
+    pub safe fn reovim_upcall_l4e_e_call_func_retstr(
+        name: &core::ffi::CStr,
+        args: &mut [Tv],
+    ) -> Option<std::ffi::CString>;
+    /// The list that it gives.
+    pub safe fn reovim_upcall_l4e_e_call_func_retlist(
+        name: &core::ffi::CStr,
+        args: &mut [Tv],
+    ) -> Option<crate::value::owned::OwnedList>;
+    /// Calls the function `name` with `args`, which it has from now on, when the running one ends.
+    pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]);
     pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     /// Reads the command line of `command`; `parsed` is the parse information of the command crate.
@@ -621,6 +630,36 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_v_set_tv(_: N, _: &Tv) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_user_call_func(
+        _: &[u8],
+        _: &mut [Tv],
+        _: usize,
+        _: &mut Tv,
+        _: &mut FuncExec,
+    ) -> B {
+        false
+    }
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_call_func_retstr(
+        _: &core::ffi::CStr,
+        _: &mut [Tv],
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_call_func_retlist(
+        _: &core::ffi::CStr,
+        _: &mut [Tv],
+    ) -> Option<crate::value::owned::OwnedList> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_user_add_defer(_: &core::ffi::CStr, _: &[Tv]) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_do_unlet(_: &core::ffi::CStr, _: B) -> B {
         false
@@ -638,8 +677,6 @@ mod link_test_stubs {
         false
     }
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l4e_e_call_func_retlist(CV, N, V) -> V;
-        reovim_upcall_l4e_e_call_func_retstr(CV, N, V) -> V;
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
@@ -671,7 +708,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_get_copy_id() -> N;
-        reovim_upcall_l4e_x_user_call_func(U, N, *mut Tv, N, *mut Tv, *mut FuncExec) -> N;
         reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_alist_unlink(V);

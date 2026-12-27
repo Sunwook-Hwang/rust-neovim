@@ -1624,7 +1624,7 @@ pub(crate) extern "C-unwind" fn nlua_call(lua: LuaStack) -> i32 {
                 && call_function(name, &mut args[..=count as usize], &mut result)
                     == FuncCallError::Ok;
             if !known {
-                userfunc::call_evaluated(name_slice, &mut args, count, &mut result);
+                userfunc::call_evaluated(name_slice, &mut args, count as usize, &mut result);
             }
         });
         if !error.has_error() {

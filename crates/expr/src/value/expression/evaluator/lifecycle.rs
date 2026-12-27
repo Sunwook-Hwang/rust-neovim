@@ -30,7 +30,7 @@ pub(crate) fn set_argv_var(argv: &[*mut u8]) {
 }
 
 pub(crate) fn is_luafunc(partial: *mut Partial) -> bool {
-    partial == super::vars::lua_partial()
+    super::vars::lua_partial().is_some_and(|lua| ptr::eq(lua.as_ptr(), partial))
 }
 
 /// Pure Safe Rust formatter for `eval_fmt_source_name_line`: writes `"?"` when `source` is

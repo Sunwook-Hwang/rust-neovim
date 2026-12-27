@@ -904,54 +904,12 @@ fn regex_find(pat: &CStr, prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
         .map(|(start, _)| start as i64)
 }
 
-/// RAII guard pushing active call arguments onto `funcargs` under `v:testing` and popping on drop.
-struct TestingFuncArgsGuard(usize);
-
-impl TestingFuncArgsGuard {
-    #[inline]
-    fn push(args: &mut [Value], count: usize) -> Option<Self> {
-        // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of calls in
-        // progress through `funcargs`.
-        super::super::retired::reovim_user_testing().then(|| Self::record(&mut args[..count]))
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn record(args: &mut [Value]) -> Self {
-        use super::super::retired::function_arguments;
-        let count = args.len();
-        // SAFETY: Editor thread; `args` outlives this guard and entries are popped on drop.
-        unsafe {
-            let fa = function_arguments();
-            if (*fa).itemsize == 0 {
-                (*fa).itemsize = size_of::<*mut Value>() as i32;
-                (*fa).growsize = 50;
-            }
-            for arg in args {
-                garray::grow(fa, 1);
-                *(*fa).data.cast::<*mut Value>().add((*fa).len as usize) = arg;
-                (*fa).len += 1;
-            }
-        }
-        Self(count)
-    }
-}
-
-impl Drop for TestingFuncArgsGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` entries were pushed to `function_arguments()` by `TestingFuncArgsGuard::record`.
-        unsafe {
-            (*super::super::retired::function_arguments()).len -= self.0 as i32;
-        }
-    }
-}
-
 /// `get_func_tv` of a builtin after its arguments are evaluated: all of `args` but the last, which
 /// `run` needs. Clears them.
 #[inline(never)]
 fn call_builtin(body: Body, args: &mut [Value], out: &mut Value) -> bool {
     let count = args.len() - 1;
-    let _testing_guard = TestingFuncArgsGuard::push(args, count);
+    let _exposed = ExposedArguments::new(&args[..count]);
     // call_func's builtin branch: the result defaults to 0, then the builtin.
     TypvalMut::from_mut(out).set_number(0);
     let _script = reovim_base::own_work::Script::runs();
@@ -964,16 +922,10 @@ fn call_builtin(body: Body, args: &mut [Value], out: &mut Value) -> bool {
 #[inline(never)]
 fn call_user(name: &[u8], args: &mut [Value], out: &mut Value) -> bool {
     let count = args.len() - 1;
-    let _testing_guard = TestingFuncArgsGuard::push(args, count);
-    let line = super::eval_host::cursor_line();
-    let mut exec = FuncExec {
-        firstline: line,
-        lastline: line,
-        ..FuncExec::evaluated()
-    };
-    let argc = count as i32;
-    // SAFETY: `name` is NUL-terminated and `args` holds `argc` initialized `Value`s and one more.
-    let ok = unsafe { call_func(name.as_ptr(), -1, out, argc, args.as_mut_ptr(), &mut exec) == 1 };
+    let _exposed = ExposedArguments::new(&args[..count]);
+    let mut execution = FuncExec::at_line(super::eval_host::cursor_line());
+    let name = name.strip_suffix(b"\0").unwrap_or(name);
+    let ok = call_func(name, args, count, out, &mut execution);
     finish_call(ok, &mut args[..count], out)
 }
 

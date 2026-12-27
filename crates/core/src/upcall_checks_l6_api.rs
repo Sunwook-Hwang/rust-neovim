@@ -45,7 +45,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_call_script_ref,
-    (ScriptEngine, i32, i32, T, T)
+    rust(ScriptEngine, i32, &mut [crate::value::Value], &mut crate::value::Value) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_object_to_vim_native,

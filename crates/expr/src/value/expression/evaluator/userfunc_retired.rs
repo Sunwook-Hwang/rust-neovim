@@ -54,8 +54,6 @@ thread_local! {
             next: 0,
         })
     };
-    static FUNCARGS: core::cell::UnsafeCell<GArray> =
-        const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
     static CURRENT_FUNCCAL: core::cell::Cell<*mut Call> =
         const { core::cell::Cell::new(ptr::null_mut()) };
     static FUNCCAL_STACK: core::cell::Cell<*mut SavedCall> =
@@ -109,11 +107,6 @@ pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_aborted_in_try as aborted_in_try;
 
 pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;
-
-/// `funcargs` (formerly reached through the removed `parser::UserHost`).
-pub(crate) fn function_arguments() -> *mut GArray {
-    FUNCARGS.with(core::cell::UnsafeCell::get)
-}
 
 pub mod def_host_fns {
     use super::*;
@@ -186,10 +179,6 @@ pub mod user_host {
     #[inline(always)]
     pub(in super::super) fn set_made_copy_val(v: i32) {
         REOVIM_FUNCCAL_MADE_COPY.with(|c| c.set(v));
-    }
-    #[inline(always)]
-    pub fn funcargs() -> *mut GArray {
-        FUNCARGS.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub fn gc() -> *const gc::GcHost {

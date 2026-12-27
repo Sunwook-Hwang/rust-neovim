@@ -345,7 +345,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     super::timer::for_each_timer_callback(|cb| {
         let _ = callback(cb, id, None, None);
     });
-    abort = abort || userfunc::reovim_user_set_ref_in_func_args(id);
+    abort = abort || userfunc::set_ref_in_func_args(id);
     abort = abort || reovim_gc_vimvars(id);
     if !abort {
         abort = crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);

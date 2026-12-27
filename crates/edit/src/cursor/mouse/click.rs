@@ -17,47 +17,40 @@ fn equal(a: Position, b: Position) -> bool {
 }
 /// Calls the `function` of a click item with its number `id`.
 fn click(function: &CStr, id: i32, button: i32) {
-    // SAFETY: the arguments and their strings outlive the call, which copies what it keeps.
-    unsafe {
-        let masks = reovim_base::editor_globals::mod_mask();
-        let mut modifiers = [
-            if masks & 2 != 0 { b's' } else { b' ' },
-            if masks & 4 != 0 { b'c' } else { b' ' },
-            if masks & 8 != 0 { b'a' } else { b' ' },
-            if masks & 16 != 0 { b'm' } else { b' ' },
-            0,
-        ];
-        let b = match button {
-            0 => c"l",
-            2 => c"r",
-            1 => c"m",
-            0x300 => c"x1",
-            0x400 => c"x2",
-            _ => c"?",
-        };
-        let number = |n| Value::with_lock(TypedPayload::Number(n), 2);
-        let string = |p| Value::with_lock(TypedPayload::Text(p), 2);
-        let mut args = [
-            number(i64::from(id)),
-            number(match masks & 0x60 {
-                0x60 => 4,
-                0x40 => 3,
-                0x20 => 2,
-                _ => 1,
-            }),
-            string(b.as_ptr().cast_mut().cast()),
-            string(modifiers.as_mut_ptr()),
-        ];
-        let mut ret = Value::new(TypedPayload::Unknown);
-        crate::value::expression::evaluator::reovim_call_vim_function(
-            function.as_ptr().cast_mut().cast(),
-            4,
-            args.as_mut_ptr(),
-            &mut ret,
-        );
-        ret.clear();
-        with_mouse_state(|s| s.got_click = false);
-    }
+    let masks = reovim_base::editor_globals::mod_mask();
+    let mut modifiers = [
+        if masks & 2 != 0 { b's' } else { b' ' },
+        if masks & 4 != 0 { b'c' } else { b' ' },
+        if masks & 8 != 0 { b'a' } else { b' ' },
+        if masks & 16 != 0 { b'm' } else { b' ' },
+        0,
+    ];
+    let b = match button {
+        0 => c"l",
+        2 => c"r",
+        1 => c"m",
+        0x300 => c"x1",
+        0x400 => c"x2",
+        _ => c"?",
+    };
+    let number = |n| Value::with_lock(TypedPayload::Number(n), 2);
+    let string = |p| Value::with_lock(TypedPayload::Text(p), 2);
+    let mut args = [
+        number(i64::from(id)),
+        number(match masks & 0x60 {
+            0x60 => 4,
+            0x40 => 3,
+            0x20 => 2,
+            _ => 1,
+        }),
+        string(b.as_ptr().cast_mut().cast()),
+        string(modifiers.as_mut_ptr()),
+        Value::new(TypedPayload::Unknown),
+    ];
+    let mut ret = Value::new(TypedPayload::Unknown);
+    crate::value::expression::evaluator::call_vim_function(&function, &mut args, &mut ret);
+    ret.clear();
+    with_mouse_state(|s| s.got_click = false);
 }
 /// Show the popup menu at the mouse position, optionally moving the cursor first.
 pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {

@@ -175,11 +175,7 @@ fn provider_call(
         Value::unknown(),
     ];
     let line = crate::value::expression::evaluator::eval_host::cursor_line();
-    let mut execution = FuncExec {
-        firstline: line,
-        lastline: line,
-        ..FuncExec::evaluated()
-    };
+    let mut execution = FuncExec::at_line(line);
     let mut entry = empty_saved_call();
     let autocmd_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
     let autocmd_buf = reovim_base::editor_globals::autocmd_bufnr();
@@ -202,14 +198,8 @@ fn provider_call(
             reovim_base::editor_globals::provider_call_nesting() + 1,
         );
         let held = arg_ptr.as_mut().map(crate::value::owned::OwnedList::share);
-        userfunc::reovim_user_call_func(
-            buffer.as_ptr(),
-            len,
-            &mut ret,
-            2,
-            args.as_mut_ptr(),
-            &mut execution,
-        );
+        let name = &buffer[..len as usize];
+        userfunc::call_func(name, &mut args, 2, &mut ret, &mut execution);
         drop(held);
         userfunc::reovim_user_restore_funccal();
         CALLER_SCOPE.set(saved);

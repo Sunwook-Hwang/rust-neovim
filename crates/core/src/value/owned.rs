@@ -110,6 +110,29 @@ impl OwnedList {
     }
 }
 
+impl Value {
+    /// A reference of its own to the partial that this is.
+    #[inline]
+    pub fn share_partial(&self) -> Option<OwnedPartial> {
+        // SAFETY: the partial of a value is null or live.
+        unsafe { Owned::share_raw(self.partial_ptr()) }
+    }
+
+    /// A reference of its own to the dictionary that this is.
+    #[inline]
+    pub fn share_dict(&self) -> Option<OwnedDict> {
+        let mut same = *self;
+        same.as_dict_mut().map(Owned::share)
+    }
+
+    /// A reference of its own to the list that this is.
+    #[inline]
+    pub fn share_list(&self) -> Option<OwnedList> {
+        let mut same = *self;
+        same.as_list_mut().map(Owned::share)
+    }
+}
+
 impl<T: Container> From<Owned<T>> for Value {
     /// The value has the reference from then on and gives it back when it is cleared.
     #[inline]
