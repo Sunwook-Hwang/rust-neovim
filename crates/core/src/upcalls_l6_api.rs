@@ -154,7 +154,7 @@ unsafe extern "C-unwind" {
         history: bool,
         clear: *mut bool,
     );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
         arena: Option<&mut Arena>,
         size: usize,
     ) -> Dict;

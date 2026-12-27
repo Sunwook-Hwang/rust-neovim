@@ -2,14 +2,55 @@
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::message::FormatArg;
-#[repr(C)]
+use std::ffi::CString;
+
 pub struct AddressName {
     pub kind: i32,
-    pub name: *const u8,
-    pub short_name: *const u8,
+    pub name: &'static CStr,
+    pub short_name: &'static CStr,
 }
-/// Entries in the Native `addr_type_complete` table.
-pub(in crate::completion) const ADDRESS_COUNT: usize = 8;
+
+/// The names of the kind of address that a user command has; those that count lines have none.
+pub(super) fn address_name(address: i32) -> Option<&'static AddressName> {
+    retired::addr_type_complete.iter().find(|candidate| {
+        candidate.kind != retired::ATTRIBUTE_CONTEXTS[1] && candidate.kind == address
+    })
+}
+
+/// The attributes of `:command` before the name. What an attribute sets before a later one is
+/// refused is dropped with them.
+pub(super) struct Attributes {
+    pub flags: u32,
+    pub default: i32,
+    pub buffer: bool,
+    pub completion: i32,
+    pub completion_argument: Option<CString>,
+    pub address: i32,
+}
+
+/// What a `-complete=` value means.
+pub struct Completion {
+    pub kind: i32,
+    /// The `EX_*` flags that it adds to the command.
+    pub flags: u32,
+    /// The function of `custom` and `customlist`.
+    pub argument: Option<CString>,
+}
+
+pub(super) fn is_blank(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t')
+}
+
+/// `text` from its first byte that is no space or tab.
+pub(super) fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text.iter().take_while(|&&byte| is_blank(byte)).count();
+    &text[blanks..]
+}
+
+/// The length of the word that `text` starts with.
+pub(super) fn word_length(text: &[u8]) -> usize {
+    text.iter().take_while(|&&byte| !is_blank(byte)).count()
+}
 
 /// Splits a `-complete=` argument at the first comma into `(name, extra)`.
 pub(crate) fn split_compl_arg(value: &[u8]) -> (&[u8], Option<&[u8]>) {
@@ -52,210 +93,138 @@ pub(crate) fn parse_nargs_flags(value: &[u8], masks: &[u32; 13]) -> Option<u32> 
     }
 }
 
-fn fail(error: i32, text: FormatArg<'_>) -> i32 {
+fn fail<T>(error: i32, text: FormatArg<'_>) -> Option<T> {
     retired::reovim_usercmd_native_attribute_error(error, text);
-    0
+    None
 }
-pub(crate) extern "C" fn reovim_parse_addr_type_arg(
-    value: *mut u8,
-    length: i32,
-    address: *mut i32,
-) -> i32 {
-    // SAFETY: Caller passes a valid writable NUL-terminated string with at least `length` bytes
-    // (when `length > 0`) and a writable `address` output pointer.
-    unsafe {
-        let slice = if length > 0 {
-            core::slice::from_raw_parts(value, length as usize)
-        } else {
-            &[]
-        };
-        for index in 0..ADDRESS_COUNT {
-            let entry = &retired::addr_type_complete.0[index];
-            if bytes(entry.name) == slice {
-                *address = entry.kind;
-                return 1;
-            }
-        }
-        let mut end = value;
-        while *end != 0 && !matches!(*end, b' ' | b'\t') {
-            end = end.add(1);
-        }
-        *end = 0;
-        fail(0, FormatArg::from_ptr(value))
+
+/// The kind of address that `value` names, `None` after an error message.
+pub fn parse_addr_type(value: &[u8]) -> Option<i32> {
+    if let Some(entry) = retired::addr_type_complete
+        .iter()
+        .find(|entry| entry.name.to_bytes() == value)
+    {
+        return Some(entry.kind);
     }
+    fail(0, FormatArg::Bytes(&value[..word_length(value)]))
 }
-pub(crate) extern "C" fn reovim_parse_compl_arg(
-    value: *const u8,
-    length: i32,
-    completion: *mut i32,
-    flags: *mut u32,
-    argument: *mut *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes readable `value` of at least `length` bytes (when `length > 0`) and
-    // valid output pointers `completion`, `flags`, and `argument`.
-    unsafe {
-        let slice = if length > 0 {
-            core::slice::from_raw_parts(value, length as usize)
-        } else {
-            &[]
-        };
-        let (head, extra) = split_compl_arg(slice);
-        let mut found = false;
-        for index in 0..retired::COMPLETION_COUNT {
-            let candidate = retired::command_complete.0[index];
-            if candidate.is_null() {
-                continue;
-            }
-            if !head.is_empty() && *candidate != head[0] {
-                continue;
-            }
-            if bytes(candidate) == head {
-                *completion = index as i32;
-                if *completion == retired::ATTRIBUTE_CONTEXTS[3] {
-                    *flags |= retired::ATTRIBUTE_MASKS[11];
-                } else if retired::ATTRIBUTE_CONTEXTS[4..].contains(&*completion) {
-                    *flags |= retired::ATTRIBUTE_MASKS[12];
-                }
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            return fail(1, FormatArg::from_ptr(value));
-        }
-        let custom =
-            *completion == retired::EXPAND_USER_DEFINED || *completion == retired::EXPAND_USER_LIST;
-        if !custom && extra.is_some() {
-            return fail(2, FormatArg::Null);
-        }
-        if custom && extra.is_none() {
-            return fail(3, FormatArg::Null);
-        }
-        if let Some(extra_bytes) = extra {
-            *argument = reovim_base::allocation::reovim_xmemdupz(
-                extra_bytes.as_ptr().cast(),
-                extra_bytes.len(),
-            )
-            .cast();
-        }
-        1
+
+/// Parses the `-complete=` value in the first `length` bytes of `text`, `None` after an error
+/// message, which shows all of `text`.
+pub fn parse_completion(text: &[u8], length: usize) -> Option<Completion> {
+    let (head, extra) = split_compl_arg(&text[..length]);
+    let kind = super::user::completion_kind(head);
+    let Some(kind) = kind else {
+        return fail(1, FormatArg::Bytes(text));
+    };
+    let custom = kind == retired::EXPAND_USER_DEFINED || kind == retired::EXPAND_USER_LIST;
+    if !custom && extra.is_some() {
+        return fail(2, FormatArg::Null);
     }
+    if custom && extra.is_none() {
+        return fail(3, FormatArg::Null);
+    }
+    let flags = if kind == retired::ATTRIBUTE_CONTEXTS[3] {
+        retired::ATTRIBUTE_MASKS[11]
+    } else if retired::ATTRIBUTE_CONTEXTS[4..].contains(&kind) {
+        retired::ATTRIBUTE_MASKS[12]
+    } else {
+        0
+    };
+    Some(Completion {
+        kind,
+        flags,
+        argument: extra.map(super::registry::c_string),
+    })
 }
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reovim_uc_scan_attr(
-    attr: *mut u8,
-    length: usize,
-    flags: &mut u32,
-    default: &mut i32,
-    local: &mut i32,
-    completion: &mut i32,
-    argument: &mut *mut u8,
-    address: &mut i32,
-) -> i32 {
-    // SAFETY: Caller passes writable `attr` covering `length + 1` bytes and valid output pointers.
-    unsafe {
+
+impl Attributes {
+    /// Takes the attribute in the first `length` bytes of `text`, the line after its `-`. `None`
+    /// after an error message.
+    pub(super) fn scan(&mut self, text: &[u8], length: usize) -> Option<()> {
         if length == 0 {
             return fail(4, FormatArg::Null);
         }
-        let attr_slice = core::slice::from_raw_parts(attr, length);
-        if let Some(index) = classify_simple_attr(attr_slice) {
+        let attr = &text[..length];
+        if let Some(index) = classify_simple_attr(attr) {
             match index {
-                0 => *flags |= retired::ATTRIBUTE_MASKS[0],
-                1 => *local |= retired::UC_BUFFER,
-                2 => *flags |= retired::ATTRIBUTE_MASKS[1],
-                3 => *flags |= retired::ATTRIBUTE_MASKS[2],
-                _ => *flags |= retired::ATTRIBUTE_MASKS[3],
+                0 => self.flags |= retired::ATTRIBUTE_MASKS[0],
+                1 => self.buffer = true,
+                2 => self.flags |= retired::ATTRIBUTE_MASKS[1],
+                3 => self.flags |= retired::ATTRIBUTE_MASKS[2],
+                _ => self.flags |= retired::ATTRIBUTE_MASKS[3],
             }
-            return 1;
+            return Some(());
         }
-        let (name_slice, val_opt) = split_attr_kv(attr_slice);
-        let (value, value_length) = match val_opt {
-            Some(v) => (attr.add(name_slice.len() + 1), v.len()),
-            None => (ptr::null_mut(), 0),
-        };
-        if ascii_prefix_eq_ignore_case(name_slice, b"nargs") {
-            let Some(val) = val_opt else {
+        let (name, value) = split_attr_kv(attr);
+        if ascii_prefix_eq_ignore_case(name, b"nargs") {
+            let Some(mask) =
+                value.and_then(|value| parse_nargs_flags(value, &retired::ATTRIBUTE_MASKS))
+            else {
                 return fail(5, FormatArg::Null);
             };
-            let Some(mask) = parse_nargs_flags(val, &retired::ATTRIBUTE_MASKS) else {
-                return fail(5, FormatArg::Null);
-            };
-            *flags |= mask;
-        } else if ascii_prefix_eq_ignore_case(name_slice, b"range") {
-            *flags |= retired::ATTRIBUTE_MASKS[7];
-            if val_opt == Some(b"%".as_slice()) {
-                *flags |= retired::ATTRIBUTE_MASKS[8];
-            } else if !value.is_null() {
-                if *default >= 0 {
-                    return fail(6, FormatArg::Null);
-                }
-                let mut end = value;
-                let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
-                    core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
-                    true,
-                    0,
-                );
-                end = end.add(consumed);
-                *default = val;
-                *flags |= retired::ATTRIBUTE_MASKS[9];
-                if end != value.add(value_length) || value_length == 0 {
+            self.flags |= mask;
+        } else if ascii_prefix_eq_ignore_case(name, b"range") {
+            self.flags |= retired::ATTRIBUTE_MASKS[7];
+            if value == Some(b"%") {
+                self.flags |= retired::ATTRIBUTE_MASKS[8];
+            } else if let Some(value) = value {
+                self.count(value)?;
+                self.flags |= retired::ATTRIBUTE_MASKS[9];
+                if value.is_empty() {
                     return fail(7, FormatArg::Null);
                 }
             }
-            if *address == retired::ATTRIBUTE_CONTEXTS[0] {
-                *address = retired::ATTRIBUTE_CONTEXTS[1];
+            if self.address == retired::ATTRIBUTE_CONTEXTS[0] {
+                self.address = retired::ATTRIBUTE_CONTEXTS[1];
             }
-        } else if ascii_prefix_eq_ignore_case(name_slice, b"count") {
-            *flags |= retired::ATTRIBUTE_MASKS[10]
+        } else if ascii_prefix_eq_ignore_case(name, b"count") {
+            self.flags |= retired::ATTRIBUTE_MASKS[10]
                 | retired::ATTRIBUTE_MASKS[9]
                 | retired::ATTRIBUTE_MASKS[7];
-            if *address == retired::ATTRIBUTE_CONTEXTS[0] {
-                *address = retired::ATTRIBUTE_CONTEXTS[2];
+            if self.address == retired::ATTRIBUTE_CONTEXTS[0] {
+                self.address = retired::ATTRIBUTE_CONTEXTS[2];
             }
-            if !value.is_null() {
-                if *default >= 0 {
-                    return fail(6, FormatArg::Null);
-                }
-                let mut end = value;
-                let (val, consumed) = reovim_base::text::getdigits_i32_bytes(
-                    core::ffi::CStr::from_ptr(end.cast()).to_bytes(),
-                    true,
-                    0,
-                );
-                end = end.add(consumed);
-                *default = val;
-                if end != value.add(value_length) {
-                    return fail(7, FormatArg::Null);
-                }
+            if let Some(value) = value {
+                self.count(value)?;
             }
-            *default = (*default).max(0);
-        } else if ascii_prefix_eq_ignore_case(name_slice, b"complete") {
-            if value.is_null() {
-                return fail(8, FormatArg::from_ptr(c"-complete".as_ptr().cast()));
+            self.default = self.default.max(0);
+        } else if ascii_prefix_eq_ignore_case(name, b"complete") {
+            let Some(value) = value else {
+                return fail(8, FormatArg::Str(c"-complete"));
+            };
+            let parsed = parse_completion(&text[name.len() + 1..], value.len())?;
+            self.completion = parsed.kind;
+            self.flags |= parsed.flags;
+            if parsed.argument.is_some() {
+                self.completion_argument = parsed.argument;
             }
-            if reovim_parse_compl_arg(value, value_length as i32, completion, flags, argument) == 0
-            {
-                return 0;
-            }
-        } else if ascii_prefix_eq_ignore_case(name_slice, b"addr") {
-            *flags |= retired::ATTRIBUTE_MASKS[7];
-            if value.is_null() {
-                return fail(8, FormatArg::from_ptr(c"-addr".as_ptr().cast()));
-            }
-            if reovim_parse_addr_type_arg(value, value_length as i32, address) == 0 {
-                return 0;
-            }
-            if *address != retired::ATTRIBUTE_CONTEXTS[1] {
-                *flags |= retired::ATTRIBUTE_MASKS[9];
+        } else if ascii_prefix_eq_ignore_case(name, b"addr") {
+            self.flags |= retired::ATTRIBUTE_MASKS[7];
+            let Some(value) = value else {
+                return fail(8, FormatArg::Str(c"-addr"));
+            };
+            self.address = parse_addr_type(value)?;
+            if self.address != retired::ATTRIBUTE_CONTEXTS[1] {
+                self.flags |= retired::ATTRIBUTE_MASKS[9];
             }
         } else {
-            let saved = *attr.add(length);
-            *attr.add(length) = 0;
-            retired::reovim_usercmd_native_attribute_error(9, FormatArg::from_ptr(attr));
-            *attr.add(length) = saved;
-            return 0;
+            return fail(9, FormatArg::Bytes(attr));
         }
-        1
+        Some(())
+    }
+
+    /// The default count in `value`, all of which has to be a number.
+    fn count(&mut self, value: &[u8]) -> Option<()> {
+        if self.default >= 0 {
+            return fail(6, FormatArg::Null);
+        }
+        let (count, consumed) = reovim_base::text::getdigits_i32_bytes(value, true, 0);
+        self.default = count;
+        if consumed != value.len() {
+            return fail(7, FormatArg::Null);
+        }
+        Some(())
     }
 }
 

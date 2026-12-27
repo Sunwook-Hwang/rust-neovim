@@ -39,7 +39,6 @@ rf!(
         B
     )
 );
-cf!(reovim_upcall_l4e_uc_clear, (V));
 macro_rules! crt {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
         const _: unsafe extern "C-unwind" fn($($t),*) $(-> $r)? = crate::upcalls_l4_eval::$n;

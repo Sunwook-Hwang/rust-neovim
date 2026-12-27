@@ -24,7 +24,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
-    pub fn reovim_upcall_l4e_uc_clear(a: V);
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
     pub fn reovim_upcall_l4e_cause_errthrow(a: U, b: B, c: B, d: B, e: *mut B) -> B;
     pub fn reovim_upcall_l4e_enter_cleanup(a: V);
@@ -291,6 +290,8 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>>;
     /// The command that the first `length` bytes of `name` abbreviate.
     pub safe fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N;
+    /// Deletes the user commands of `buffer`, which goes away.
+    pub safe fn reovim_upcall_l4e_uc_clear(buffer: reovim_base::buffer_store::BufferNumber);
     pub safe fn reovim_upcall_l4e_run_lines(
         line: Option<&core::ffi::CStr>,
         source: Option<&dyn LineSource>,
@@ -552,6 +553,8 @@ mod link_test_stubs {
         0
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_uc_clear(_: reovim_base::buffer_store::BufferNumber) {}
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_run_lines(
         _: Option<&core::ffi::CStr>,
         _: Option<&dyn LineSource>,
@@ -701,7 +704,6 @@ mod link_test_stubs_split {
         reovim_upcall_l3_regex_is_file(N) -> B;
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
-        reovim_upcall_l4e_uc_clear(V);
     }
     crate::upcall_link_test_stubs! {
         safe:

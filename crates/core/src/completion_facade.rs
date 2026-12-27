@@ -104,17 +104,6 @@ pub mod user {
     }
 }
 
-pub mod attributes {
-    pub use crate::upcalls_features::{
-        reovim_upcall_feat_cmp_parse_addr_type_arg as reovim_parse_addr_type_arg,
-        reovim_upcall_feat_cmp_parse_compl_arg as reovim_parse_compl_arg,
-    };
-}
-
-pub mod metadata {
-    pub use crate::upcalls_features::reovim_upcall_feat_cmp_commands_array as reovim_commands_array;
-}
-
 pub mod ex_getln_retired {
     pub use crate::upcalls_features::{
         reovim_upcall_feat_cmp_allbuf_locked as c_allbuf_locked,
@@ -135,37 +124,6 @@ pub mod ex_getln_retired {
     };
 }
 
-pub mod registry {
-    use crate::value::abi_types::ScriptContext;
-
-    #[repr(C)]
-    pub struct Command {
-        pub name: *mut u8,
-        pub flags: u32,
-        pub replacement: *mut u8,
-        pub default: i64,
-        pub completion: i32,
-        pub address: i32,
-        pub context: ScriptContext,
-        pub completion_argument: *mut u8,
-        pub completion_reference: i32,
-        pub preview_reference: i32,
-        pub lua_reference: i32,
-        pub native_reference: i32,
-    }
-
-    pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
-        // SAFETY: Caller passes valid `ucmd_T*`.
-        unsafe { crate::upcalls_features::reovim_upcall_feat_cmp_free_ucmd(command.cast()) }
-    }
-
-    pub use crate::upcalls_features::{
-        reovim_upcall_feat_cmp_expand_user_command_name as reovim_expand_user_command_name,
-        reovim_upcall_feat_cmp_get_user_command_name as reovim_get_user_command_name,
-        reovim_upcall_feat_cmp_uc_add_command as reovim_uc_add_command,
-    };
-}
-
 pub mod user_context {
     pub use crate::upcalls_features::reovim_upcall_feat_cmp_find_ucmd as reovim_find_ucmd;
 
@@ -177,7 +135,6 @@ pub mod user_context {
         pub const CMD_USER: i32 = -1;
         pub const CMD_USER_BUF: i32 = -2;
         pub const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
-        pub const BUF_UCMDS: usize = 7680;
         pub const MODIFIER_FLAGS: [i32; 14] = [
             64, 128, 32, 256, 1024, 512, 4096, 2048, 8192, 8, 16, 1, 2, 4,
         ];
@@ -190,12 +147,8 @@ pub mod user_context {
         pub use super::super::user::reovim_uc_split_args_iter as uc_split_args_iter;
         pub use crate::upcalls_features::{
             reovim_upcall_feat_cmp_add_win_cmd_modifiers as add_win_cmd_modifiers,
-            reovim_upcall_feat_cmp_cmdcomplete_str_to_type as cmdcomplete_str_to_type,
-            reovim_upcall_feat_cmp_cmdcomplete_type_to_str as cmdcomplete_type_to_str,
             reovim_upcall_feat_cmp_find_ucmd as find_ucmd,
-            reovim_upcall_feat_cmp_parse_compl_arg as parse_compl_arg,
             reovim_upcall_feat_cmp_uc_mods as uc_mods,
-            reovim_upcall_feat_cmp_ucmds_ptr as ucmds_ptr,
         };
     }
 }

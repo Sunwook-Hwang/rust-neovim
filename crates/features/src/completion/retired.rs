@@ -347,8 +347,8 @@ mod context_tests {
         assert_eq!((got.line, got.col, got.extra), (42, 5, 1));
         super::set_completion_search_origin(saved_pos);
 
-        assert!(crate::completion::user::reovim_get_command_complete(-1).is_null());
-        assert!(crate::completion::user::reovim_get_command_complete(999).is_null());
+        assert!(crate::completion::user::completion_name(-1).is_none());
+        assert!(crate::completion::user::completion_name(999).is_none());
         assert!(crate::completion::user::reovim_get_user_cmd_complete(999).is_null());
         assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(-1).is_null());
         assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(999).is_null());

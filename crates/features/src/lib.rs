@@ -237,7 +237,10 @@ pub mod upcall_exports {
     ) {
         co::globpath(path, file, found, options, directories);
     }
-    cmp_e_safe!(reovim_upcall_l4e_uc_clear, (a: *mut c_void), couc::uc_clear(a.cast()));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_uc_clear(buffer: reovim_base::buffer_store::BufferNumber) {
+        crate::completion::registry::Table::Buffer(buffer).clear();
+    }
 
     // Facade shims:
     cmp_e_safe!(reovim_upcall_feat_cmp_escape_text, (text: *const u8, chars: *const u8) -> *mut u8, co::escape_text(text, chars));
@@ -347,8 +350,6 @@ pub mod upcall_exports {
         cor::expand_generic(pattern, xp, matches, getter, escaped)
     }
     cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
-    cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
-    cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
     #[unsafe(export_name = "reovim_upcall_feat_cmp_enter_command_line")]
     pub fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,
@@ -400,18 +401,10 @@ pub mod upcall_exports {
     ) -> Option<reovim_base::expand::UserCommandMatch> {
         crate::completion::user_context::find_user_command(name).map(|(found, _)| found)
     }
-    cmp_e_safe!(reovim_upcall_feat_cmp_parse_compl_arg, (value: *const u8, vallen: i32, complp: *mut i32, argt: *mut u32, compl_arg: *mut *mut u8) -> i32, couc::parse_compl_arg(value, vallen, complp, argt, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 
     // Table entry shims for options_table.rs:
     cmp_e!(reovim_upcall_feat_cmp_did_set_cedit, (args: &mut crate::options::OptionSet<'_>) -> *const u8, cog::did_set_cedit(args));
-    cmp_e_safe!(reovim_upcall_feat_cmp_expand_user_command_name, (index: i32) -> *mut u8, crate::completion::registry::reovim_expand_user_command_name(index));
-    cmp_e_safe!(reovim_upcall_feat_cmp_get_user_command_name, (index: i32, kind: i32) -> *mut u8, crate::completion::registry::reovim_get_user_command_name(index, kind));
-    cmp_e_safe!(reovim_upcall_feat_cmp_free_ucmd, (command: *mut c_void), crate::completion::registry::reovim_free_ucmd(command.cast()));
-    cmp_e_safe!(reovim_upcall_feat_cmp_uc_add_command, (name: *const u8, name_length: usize, replacement: *const u8, flags: u32, default: i64, local_flags: i32, completion: i32, completion_argument: *mut u8, completion_reference: i32, preview_reference: i32, address: i32, lua_reference: i32, native_reference: i32, force: bool) -> i32, crate::completion::registry::reovim_uc_add_command(name, name_length, replacement, flags, default, local_flags, completion, completion_argument, completion_reference, preview_reference, address, lua_reference, native_reference, force));
-    cmp_e_safe!(reovim_upcall_feat_cmp_parse_addr_type_arg, (value: *mut u8, length: i32, address: *mut i32) -> i32, crate::completion::attributes::reovim_parse_addr_type_arg(value, length, address));
-    cmp_e_safe!(reovim_upcall_feat_cmp_commands_array, (buffer: *mut c_void, arena: Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, crate::completion::metadata::reovim_commands_array(buffer, arena));
-    cmp_e_safe!(reovim_upcall_feat_cmp_ucmds_ptr, () -> *mut crate::garray::GArray, couc::ucmds_ptr());
 }
 
 #[unsafe(export_name = "reovim_upcall_l2_fold_method_expr")]

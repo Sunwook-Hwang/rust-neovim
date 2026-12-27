@@ -43,11 +43,20 @@ pub fn getcmdcomplpat(ret: &mut Value) {
     }
 }
 
+/// Gives the kind of a completion as `-complete=` takes it; a null string when it has no name.
+fn set_completion_type(ret: &mut Value, shown: Option<(&Expand, i32)>) {
+    let kind = shown.and_then(|(xp, context)| {
+        cmdcomplete_type_to_str(context, xp.argument().as_deref().unwrap_or(c""))
+    });
+    match kind {
+        Some(kind) => ret.set_bytes(&kind),
+        None => ret.set_owned_string(ptr::null_mut()),
+    }
+}
+
 /// `getcmdcompltype()`
 pub fn getcmdcompltype(ret: &mut Value) {
-    ret.set_owned_string(shown_completion().map_or(ptr::null_mut(), |(xp, context)| {
-        cmdcomplete_type_to_str(context, xp.argument.get())
-    }));
+    set_completion_type(ret, shown_completion());
 }
 
 /// `getcmdline()`
@@ -147,7 +156,7 @@ fn set_context(xp: &Expand, text: &CStr, kind: &CStr) -> bool {
     xp.reset();
     xp.begin(text.to_bytes(), text.count_bytes());
     xp.set_start(0);
-    let context = cmdcomplete_str_to_type(kind.as_ptr().cast());
+    let context = cmdcomplete_str_to_type(kind);
     xp.context.set(context);
     let function = match context {
         expand::USER_DEFINED => Some(&b"custom,"[..]),
@@ -162,8 +171,7 @@ fn set_context(xp: &Expand, text: &CStr, kind: &CStr) -> bool {
         return false;
     }
     if let Some(prefix) = function {
-        let name = cstr_tail(kind, prefix.len());
-        xp.argument.set(name.as_ptr().cast_mut().cast());
+        xp.set_argument(Some(cstr_tail(kind, prefix.len())));
     }
     match context {
         expand::MENUS => {
@@ -241,7 +249,7 @@ pub fn getcompletiontype(args: &[Value], ret: &mut Value) {
     let xp = &Expand::empty();
     let text = args[0].as_text().unwrap_or_default();
     set_text_context(xp, text, text.count_bytes());
-    ret.set_owned_string(cmdcomplete_type_to_str(xp.context.get(), xp.argument.get()));
+    set_completion_type(ret, Some((xp, xp.context.get())));
 }
 
 /// `cmdcomplete_info()`

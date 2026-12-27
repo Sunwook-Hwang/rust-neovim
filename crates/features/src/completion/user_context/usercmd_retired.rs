@@ -6,17 +6,14 @@
 //! entry points (Phase 7A, `tests/phase7a_completion_version_marktree_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use crate::completion::attributes::AddressName;
-pub(crate) use crate::completion::attributes::reovim_parse_compl_arg as parse_compl_arg;
 use crate::completion::definition::reovim_ex_command;
 pub use crate::completion::execution::do_ucmd;
 pub(in crate::completion) use crate::completion::listing::reovim_uc_list as reovim_usercmd_native_list;
-pub(crate) use crate::completion::metadata::reovim_commands_array as commands_array;
 use crate::completion::modifiers::{
     CommandModifiers, reovim_add_win_cmd_modifiers, reovim_uc_mods,
 };
-pub(crate) use crate::completion::registry::reovim_uc_clear as uc_clear;
 use crate::completion::registry::{
-    Command, reovim_ex_comclear, reovim_ex_delcommand, reovim_get_user_cmd_addr_type,
+    reovim_ex_comclear, reovim_ex_delcommand, reovim_get_user_cmd_addr_type,
     reovim_get_user_commands,
 };
 pub(crate) use crate::completion::user::{
@@ -33,7 +30,6 @@ pub use crate::completion::user::{
 pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
-pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
 pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
 use crate::startup::globals_retired;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
@@ -220,95 +216,67 @@ const fn s(text: &CStr) -> *const u8 {
 
 // File-scope data of the retired file.
 
-// `garray_T ucmds = { 0, 0, sizeof(ucmd_T), 4, NULL };`
-thread_local! {
-    static UCMDS: UnsafeCell<GArray> = const {
-        UnsafeCell::new(GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: size_of::<Command>() as i32,
-            growsize: 4,
-            data: ptr::null_mut(),
-        })
-    };
-}
-
-/// Returns the pointer to the editor-thread global user-command `GArray`.
-#[inline]
-pub fn ucmds_ptr() -> *mut GArray {
-    UCMDS.with(|cell| cell.get())
-}
-
-/// `static const char *command_complete[]`, indexed by `EXPAND_*` (64 entries; NULL where
-/// the C designated initializer left a gap, including `EXPAND_LOCALES` without libintl).
-#[repr(transparent)]
-pub struct Names(pub(in crate::completion) [*const u8; COMPLETION_COUNT]);
-// SAFETY: the array and the literals it points to are never written.
-unsafe impl Sync for Names {}
-pub(in crate::completion) const COMPLETION_COUNT: usize = 64;
-pub(in crate::completion) static command_complete: Names = {
-    let mut t = [ptr::null::<u8>(); COMPLETION_COUNT];
-    t[47] = s(c"arglist");
-    t[14] = s(c"augroup");
-    t[9] = s(c"buffer");
-    t[62] = s(c"checkhealth");
-    t[28] = s(c"color");
-    t[1] = s(c"command");
-    t[29] = s(c"compiler");
-    t[30] = s(c"custom");
-    t[31] = s(c"customlist");
-    t[32] = s(c"<Lua function>");
-    t[48] = s(c"diff_buffer");
-    t[3] = s(c"dir");
-    t[26] = s(c"environment");
-    t[10] = s(c"event");
-    t[20] = s(c"expression");
-    t[2] = s(c"file");
-    t[37] = s(c"file_in_path");
-    t[36] = s(c"filetype");
-    t[59] = s(c"filetypecmd");
-    t[18] = s(c"function");
-    t[8] = s(c"help");
-    t[13] = s(c"highlight");
-    t[40] = s(c"history");
-    t[55] = s(c"keymap");
-    t[63] = s(c"lua");
-    t[46] = s(c"mapclear");
-    t[16] = s(c"mapping");
-    t[11] = s(c"menu");
-    t[45] = s(c"messages");
-    t[38] = s(c"syntax");
-    t[42] = s(c"syntime");
-    t[4] = s(c"option");
-    t[44] = s(c"packadd");
-    t[61] = s(c"retab");
-    t[51] = s(c"runtime");
-    t[33] = s(c"shellcmd");
-    t[57] = s(c"shellcmdline");
-    t[34] = s(c"sign");
-    t[6] = s(c"tag");
-    t[17] = s(c"tag_listfiles");
-    t[41] = s(c"user");
-    t[15] = s(c"var");
-    t[49] = s(c"breakpoint");
-    t[50] = s(c"scriptnames");
-    t[56] = s(c"dir_in_path");
-    Names(t)
+/// `static const char *command_complete[]`, indexed by `EXPAND_*` (64 entries; `None` where the C
+/// designated initializer left a gap, including `EXPAND_LOCALES` without libintl).
+pub(in crate::completion) static command_complete: [Option<&CStr>; 64] = {
+    let mut t = [None; 64];
+    t[47] = Some(c"arglist");
+    t[14] = Some(c"augroup");
+    t[9] = Some(c"buffer");
+    t[62] = Some(c"checkhealth");
+    t[28] = Some(c"color");
+    t[1] = Some(c"command");
+    t[29] = Some(c"compiler");
+    t[30] = Some(c"custom");
+    t[31] = Some(c"customlist");
+    t[32] = Some(c"<Lua function>");
+    t[48] = Some(c"diff_buffer");
+    t[3] = Some(c"dir");
+    t[26] = Some(c"environment");
+    t[10] = Some(c"event");
+    t[20] = Some(c"expression");
+    t[2] = Some(c"file");
+    t[37] = Some(c"file_in_path");
+    t[36] = Some(c"filetype");
+    t[59] = Some(c"filetypecmd");
+    t[18] = Some(c"function");
+    t[8] = Some(c"help");
+    t[13] = Some(c"highlight");
+    t[40] = Some(c"history");
+    t[55] = Some(c"keymap");
+    t[63] = Some(c"lua");
+    t[46] = Some(c"mapclear");
+    t[16] = Some(c"mapping");
+    t[11] = Some(c"menu");
+    t[45] = Some(c"messages");
+    t[38] = Some(c"syntax");
+    t[42] = Some(c"syntime");
+    t[4] = Some(c"option");
+    t[44] = Some(c"packadd");
+    t[61] = Some(c"retab");
+    t[51] = Some(c"runtime");
+    t[33] = Some(c"shellcmd");
+    t[57] = Some(c"shellcmdline");
+    t[34] = Some(c"sign");
+    t[6] = Some(c"tag");
+    t[17] = Some(c"tag_listfiles");
+    t[41] = Some(c"user");
+    t[15] = Some(c"var");
+    t[49] = Some(c"breakpoint");
+    t[50] = Some(c"scriptnames");
+    t[56] = Some(c"dir_in_path");
+    t
 };
 
 /// `static struct { cmd_addr_T expand; char *name; char *shortname; } addr_type_complete[]`.
-#[repr(transparent)]
-pub struct Addresses(pub(in crate::completion) [AddressName; 9]);
-// SAFETY: the array and the literals it points to are never written.
-unsafe impl Sync for Addresses {}
-const fn address(kind: i32, name: &CStr, short_name: &CStr) -> AddressName {
+const fn address(kind: i32, name: &'static CStr, short_name: &'static CStr) -> AddressName {
     AddressName {
         kind,
-        name: s(name),
-        short_name: s(short_name),
+        name,
+        short_name,
     }
 }
-pub(in crate::completion) static addr_type_complete: Addresses = Addresses([
+pub(in crate::completion) static addr_type_complete: [AddressName; 8] = [
     address(ADDR_ARGUMENTS, c"arguments", c"arg"),
     address(ADDR_LINES, c"lines", c"line"),
     address(ADDR_LOADED_BUFFERS, c"loaded_buffers", c"load"),
@@ -317,12 +285,7 @@ pub(in crate::completion) static addr_type_complete: Addresses = Addresses([
     address(ADDR_WINDOWS, c"windows", c"win"),
     address(ADDR_QUICKFIX, c"quickfix", c"qf"),
     address(ADDR_OTHER, c"other", c"?"),
-    AddressName {
-        kind: ADDR_NONE,
-        name: ptr::null(),
-        short_name: ptr::null(),
-    },
-]);
+];
 
 // `static` C callbacks of the retired file, ported one to one. Callbacks that only
 // forwarded to one function of the same ABI (`reovim_attribute_compare` ->
@@ -399,9 +362,6 @@ pub(in crate::completion) fn reovim_usercmd_native_listing_none() {
     crate::message::msg_cstr(c"No user-defined commands found", 0);
 }
 
-// The `ucmd_T` the registry stores must keep the C size.
-const _: () = assert!(size_of::<Command>() == 88);
-
 // C entry points of the retired file. Each forwards to its Rust implementation.
 
 fn load<T: Copy>(base: *const c_void, offset: usize) -> T {
@@ -446,7 +406,7 @@ pub fn get_user_cmd_complete(_xp: &reovim_base::expand::Expand, idx: i32) -> *mu
 
 /// `:command`
 pub fn ex_command(command: &crate::value::abi_types::Exarg) {
-    reovim_ex_command(command.arg, command.forceit != 0)
+    reovim_ex_command(command.argument(), command.forceit != 0)
 }
 
 /// `:comclear`
@@ -456,7 +416,7 @@ pub fn ex_comclear() {
 
 /// `:delcommand`
 pub fn ex_delcommand(command: &crate::value::abi_types::Exarg) {
-    reovim_ex_delcommand(command.arg)
+    reovim_ex_delcommand(command.argument())
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`

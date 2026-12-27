@@ -1705,7 +1705,7 @@ fn set_line_context(xp: &Expand, line: &CommandLine, use_line: bool) {
 fn set_input_context(xp: &Expand, line: &CommandLine) {
     xp.context.set(line.input_context.get());
     xp.set_start(0);
-    xp.argument.set(line.input_argument_ptr().cast_mut());
+    xp.set_argument(line.input_argument.borrow().as_deref());
 }
 safe_export!(reovim_set_expand_context, (xp:&Expand) -> (), {
     let line = command_line::current();
@@ -2135,8 +2135,7 @@ safe_export!(set_context_for_wildcard_arg, (xp:&Expand,argument:&CStr,shell:bool
 
 pub type UserExpand = unsafe extern "C-unwind" fn(*const c_void, i32, *mut c_void) -> *mut c_void;
 safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *mut c_void, {
-    let name = xp.argument.get();
-    if name.is_null() || *name == 0 { return ptr::null_mut(); }
+    let Some(name) = xp.argument().filter(|name| !name.is_empty()) else { return ptr::null_mut(); };
     // Shared, not borrowed: the function may ask for the completion again with getcmdcompltype().
     let (Some(line), Some(pattern)) = (xp.text(), xp.pattern()) else { return ptr::null_mut(); };
     let length = xp.pattern_length.get();
@@ -2150,7 +2149,7 @@ safe_export!(reovim_call_user_expand_func, (callback:UserExpand,xp:&Expand) -> *
         crate::value::Value::new(TypedPayload::Unknown),
     ];
     let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(xp.script_context.get());
-    let result = callback(name.cast(), 3, arguments.as_mut_ptr().cast());
+    let result = callback(name.as_ptr().cast(), 3, arguments.as_mut_ptr().cast());
     drop(script);
     result
 });
@@ -2961,15 +2960,15 @@ safe_export!(command_name, (command:&CStr,xp:&Expand) -> Option<CommandName>, {
             index = substitute;
             end = 1;
         } else if upper && let Some((found, uc)) = crate::completion::user_context::find_user_command(&name[..end]) {
-            xp.lua_ref.set(uc.completion_reference);
-            xp.argument.set(uc.completion_argument);
+            xp.lua_ref.set(uc.definition.completion_callback.as_ref().map_or(crate::script::LUA_NOREF, crate::script::LuaCallback::reference));
+            xp.set_argument(uc.definition.completion_argument.as_deref());
             let mut defined = uc.context;
             defined.line += crate::completion::user_context::usercmd_retired::reovim_usercmd_native_registry_sourcing();
             xp.script_context.set(defined);
             if let Some(length) = found.name_length {
                 index = if found.buffer_local { crate::completion::user_context::usercmd_retired::CMD_USER_BUF } else { crate::completion::user_context::usercmd_retired::CMD_USER };
                 end = length;
-                user = Some((found.flags, uc.completion));
+                user = Some((found.flags, uc.definition.completion));
             }
         }
     }
@@ -5018,10 +5017,11 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
             }
         }
     }
-    let mut kind=expand::NOTHING;let mut argument=ptr::null_mut();
+    let mut kind=expand::NOTHING;let mut argument=None;
     if !completion.is_null() {
-        let mut flags=0;
-        if crate::completion::user_context::usercmd_retired::parse_compl_arg(completion,bytes(completion).len() as i32,&mut kind,&mut flags,&mut argument)==0 { return; }
+        let text=bytes(completion);
+        let Some(parsed)=attributes::parse_completion(text,text.len()) else { return; };
+        kind=parsed.kind;argument=parsed.argument;
     }
     let mut tail=prompt;
     if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && let Some(index)=bytes(prompt).iter().rposition(|&character|character==10) {
@@ -5034,10 +5034,9 @@ safe_export!(reovim_get_user_input, (arguments:*const crate::value::Value,result
     let initial = CStr::from_ptr(initial.cast()).to_bytes();
     reovim_base::key_input::with(|keys| keys.stuff_special(initial));
     let busy = reovim_base::editor_globals::ex_normal_busy();reovim_base::editor_globals::set_ex_normal_busy(0);
-    (*result).set_owned_string(reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },Some(CStr::from_ptr(tail.cast())),crate::options::retired::get_echo_hl_id(),kind,(!argument.is_null()).then(|| CStr::from_ptr(argument.cast())),callback,expand::PromptKeys::default()));
+    (*result).set_owned_string(reovim_getcmdline_prompt(if secret { 0 } else { b'@' as i32 },Some(CStr::from_ptr(tail.cast())),crate::options::retired::get_echo_hl_id(),kind,argument.as_deref(),callback,expand::PromptKeys::default()));
     reovim_base::editor_globals::set_ex_normal_busy(busy);
     if (*result).text_ptr().is_null() && !cancel.is_null() { (*cancel).clone_into(&mut *result); }
-    crate::allocation::xfree(argument.cast());
     reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);
 });

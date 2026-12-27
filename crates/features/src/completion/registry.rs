@@ -1,39 +1,180 @@
-//! User-command registration and ownership, on Native ordered arrays.
+//! The user commands: one table for all buffers and one for each buffer that has its own.
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::{garray::GArray, startup::globals_retired, value::abi_types::ScriptContext};
-#[repr(C)]
-pub struct Command {
-    pub name: *mut u8,
+use crate::message::FormatArg;
+use crate::script::{LuaCallback, api_value::truncate_at_nul};
+use crate::value::abi_types::ScriptContext;
+use reovim_base::buffer_store::BufferNumber;
+use std::{
+    cell::RefCell, cmp::Ordering, collections::HashMap, ffi::CString, mem::ManuallyDrop, rc::Rc,
+};
+
+/// A callback of the native script engine that the editor keeps, released when dropped.
+pub struct NativeCallback(i32);
+
+impl NativeCallback {
+    /// The owner of `reference`, which nobody else releases.
+    pub const fn owned(reference: i32) -> Self {
+        Self(reference)
+    }
+
+    pub const fn reference(&self) -> i32 {
+        self.0
+    }
+}
+
+impl Drop for NativeCallback {
+    fn drop(&mut self) {
+        crate::script::free_ref(crate::script::ScriptEngine::Native, self.0);
+    }
+}
+
+/// What a user command runs instead of its replacement text, which only describes it then.
+pub enum Callback {
+    Lua(LuaCallback),
+    Native(NativeCallback),
+}
+
+/// What `:command` and `nvim_create_user_command()` say about a command besides its name and text.
+pub struct Definition {
     pub flags: u32,
-    pub replacement: *mut u8,
     pub default: i64,
     pub completion: i32,
     pub address: i32,
-    pub context: ScriptContext,
-    pub completion_argument: *mut u8,
-    pub completion_reference: i32,
-    pub preview_reference: i32,
-    pub lua_reference: i32,
-    // Uses the tail padding of ucmd_T. Zero means no native callback.
-    pub native_reference: i32,
+    pub completion_argument: Option<CString>,
+    pub completion_callback: Option<LuaCallback>,
+    pub preview: Option<LuaCallback>,
+    pub callback: Option<Callback>,
 }
-fn compare_bounded_c_name(name: &[u8], candidate: &[u8]) -> core::cmp::Ordering {
-    let nul_pos = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    let name_c = &name[..nul_pos];
-    match name_c.cmp(candidate) {
-        core::cmp::Ordering::Equal => name.len().cmp(&candidate.len()),
+
+/// A user command. The tables share it with whoever runs, lists or completes it: a command that
+/// deletes or defines itself again while it runs only leaves the table.
+pub struct Command {
+    pub name: CString,
+    pub replacement: CString,
+    pub context: ScriptContext,
+    pub definition: Definition,
+}
+
+type Commands = Vec<Rc<Command>>;
+
+#[derive(Default)]
+struct Tables {
+    global: Commands,
+    buffers: HashMap<BufferNumber, Commands>,
+}
+
+thread_local! {
+    // Never dropped: the script engines are gone when the thread ends.
+    static TABLES: ManuallyDrop<RefCell<Tables>> = ManuallyDrop::new(RefCell::default());
+}
+
+/// Names one table. Its commands are sorted by name. Nothing is borrowed between two calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Table {
+    Global,
+    Buffer(BufferNumber),
+}
+
+impl Table {
+    /// The commands of the buffer that a command line works on: not the command-line window.
+    pub(super) fn local() -> Self {
+        Self::Buffer(BufferNumber::of_opt(
+            super::boundary::command_context_window().and_then(|window| window.buffer()),
+        ))
+    }
+
+    /// The commands of the current buffer.
+    pub fn current() -> Self {
+        Self::Buffer(BufferNumber::of_opt(curbuf_live()))
+    }
+
+    /// The table that the number of a user command means, `None` for a builtin one.
+    pub(super) fn of_command(kind: i32) -> Option<Self> {
+        match kind {
+            retired::CMD_USER => Some(Self::Global),
+            retired::CMD_USER_BUF => Some(Self::local()),
+            _ => None,
+        }
+    }
+
+    /// `f` must not reach the tables to change them.
+    pub(super) fn read<R>(self, f: impl FnOnce(&[Rc<Command>]) -> R) -> R {
+        TABLES.with(|tables| {
+            let tables = tables.borrow();
+            f(match self {
+                Self::Global => &tables.global,
+                Self::Buffer(number) => tables.buffers.get(&number).map_or(&[], Vec::as_slice),
+            })
+        })
+    }
+
+    fn change<R>(self, f: impl FnOnce(&mut Commands) -> R) -> R {
+        TABLES.with(|tables| {
+            let mut tables = tables.borrow_mut();
+            f(match self {
+                Self::Global => &mut tables.global,
+                Self::Buffer(number) => tables.buffers.entry(number).or_default(),
+            })
+        })
+    }
+
+    pub fn count(self) -> usize {
+        self.read(<[_]>::len)
+    }
+
+    pub fn get(self, index: usize) -> Option<Rc<Command>> {
+        self.read(|commands| commands.get(index).cloned())
+    }
+
+    /// Deletes the command `name`, the first one when the API made several (a name with a NUL inside
+    /// is kept up to it); false when there is none.
+    pub fn remove(self, name: &[u8]) -> bool {
+        let place = self.read(|commands| {
+            let first = commands.partition_point(|command| command.name.to_bytes() < name);
+            let found = commands.get(first)?.name.to_bytes() == name;
+            found.then_some(first)
+        });
+        // The callbacks are released when the table is not borrowed any more.
+        let removed = place.map(|index| self.change(|commands| commands.remove(index)));
+        removed.is_some()
+    }
+
+    /// Deletes all commands.
+    pub fn clear(self) {
+        let removed = TABLES.with(|tables| {
+            let mut tables = tables.borrow_mut();
+            match self {
+                Self::Global => core::mem::take(&mut tables.global),
+                Self::Buffer(number) => tables.buffers.remove(&number).unwrap_or_default(),
+            }
+        });
+        // The callbacks are released when the table is not borrowed any more.
+        drop(removed);
+    }
+}
+
+/// Compares like `strncmp()` over the length of `name` and then by length: a name from the API that
+/// has a NUL inside is longer than the text that is kept of it.
+fn compare_bounded_c_name(name: &[u8], candidate: &[u8]) -> Ordering {
+    match truncate_at_nul(name).cmp(candidate) {
+        Ordering::Equal => name.len().cmp(&candidate.len()),
         ord => ord,
     }
 }
 
-fn find_insertion_index<'a, F>(len: usize, name: &[u8], mut candidate_at: F) -> usize
-where
-    F: FnMut(usize) -> &'a [u8],
-{
-    // Caller has already established that the first entry is smaller.
-    let mut left = 1;
-    let mut right = len;
+/// `text` as a C string that ends at its first NUL.
+pub(super) fn c_string(text: &[u8]) -> CString {
+    CString::new(truncate_at_nul(text)).unwrap_or_default()
+}
+
+/// The place of the command `name`: `Ok` when it is there, `Err` where it goes.
+fn find_place<'a>(
+    len: usize,
+    name: &[u8],
+    candidate_at: impl Fn(usize) -> &'a [u8],
+) -> Result<usize, usize> {
+    let (mut left, mut right) = (0, len);
     while left < right {
         let middle = left + (right - left) / 2;
         if compare_bounded_c_name(name, candidate_at(middle)).is_gt() {
@@ -42,325 +183,152 @@ where
             right = middle;
         }
     }
-    left
+    if left < len && compare_bounded_c_name(name, candidate_at(left)).is_eq() {
+        Ok(left)
+    } else {
+        Err(left)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct DelCommandArg<'a> {
     buffer_only: bool,
     name: &'a [u8],
-    name_offset: usize,
 }
 
 fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
     if let Some(rest) = arg.strip_prefix(b"-buffer")
         && matches!(rest.first(), Some(b' ' | b'\t'))
     {
-        let spaces = rest
-            .iter()
-            .take_while(|&&b| matches!(b, b' ' | b'\t'))
-            .count();
-        let offset = 7 + spaces;
         DelCommandArg {
             buffer_only: true,
-            name: &arg[offset..],
-            name_offset: offset,
+            name: super::attributes::skip_blanks(rest),
         }
     } else {
         DelCommandArg {
             buffer_only: false,
             name: arg,
-            name_offset: 0,
         }
     }
 }
-pub(super) fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
-    // SAFETY: `array` is null or a valid `garray_T*` of initialized `Command` entries on the editor thread.
-    unsafe {
-        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize)
+
+/// `:comclear`
+pub(crate) fn reovim_ex_comclear() {
+    Table::Global.clear();
+    Table::current().clear();
+}
+
+/// A name as the name providers of the completion hand it out: it stays until the command is
+/// deleted, and they copy it at once.
+pub(super) fn lent(name: &CStr) -> *mut u8 {
+    name.as_ptr().cast_mut().cast()
+}
+
+/// The names of the commands of the buffer and then the global ones. A global one that the buffer
+/// has too is empty; null after the last.
+pub(crate) fn reovim_get_user_commands(index: i32) -> *mut u8 {
+    let Ok(index) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    Table::local().read(|local| {
+        if let Some(command) = local.get(index) {
+            return lent(&command.name);
         }
-    }
-}
-pub(super) fn cmd_name_bytes(command: &Command) -> &[u8] {
-    // SAFETY: Every registered `Command` owns a valid NUL-terminated `name` C string.
-    unsafe { bytes(command.name) }
-}
-#[inline]
-pub(crate) fn local_commands() -> *mut GArray {
-    super::boundary::command_context_window()
-        .and_then(|window| window.buffer())
-        .map_or(ptr::null_mut(), |buffer| {
-            buffer
-                .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-                .cast()
+        Table::Global.read(|global| {
+            let Some(command) = global.get(index - local.len()) else {
+                return ptr::null_mut();
+            };
+            let hidden = local
+                .binary_search_by(|entry| entry.name.cmp(&command.name))
+                .is_ok();
+            lent(if hidden { c"" } else { &command.name })
         })
-}
-fn current() -> Option<*mut GArray> {
-    curbuf_live().map(|buffer| {
-        buffer
-            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-            .cast()
     })
 }
-fn release_reference(reference: &mut i32) {
-    if *reference != retired::LUA_NOREF {
-        retired::api_free_luaref(*reference);
-
-        *reference = retired::LUA_NOREF;
-    }
-}
-fn release_native_reference(reference: &mut i32) {
-    let id = core::mem::take(reference);
-    if id != 0 {
-        crate::script::free_ref(crate::script::ScriptEngine::Native, id);
-    }
-}
-
-pub(crate) extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
-    // SAFETY: Command owns Native strings and script references on the editor thread.
-    unsafe {
-        reovim_base::allocation::ops::free((*command).name.cast());
-        reovim_base::allocation::ops::free((*command).replacement.cast());
-        reovim_base::allocation::ops::free((*command).completion_argument.cast());
-        release_reference(&mut (*command).completion_reference);
-        release_reference(&mut (*command).lua_reference);
-        release_native_reference(&mut (*command).native_reference);
-        release_reference(&mut (*command).preview_reference);
-    }
-}
-pub(crate) extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
-    // SAFETY: Array owns initialized command entries and Native allocator storage.
-    unsafe {
-        if !(*array).data.is_null() {
-            let mut index = 0;
-            while index < (*array).len {
-                reovim_free_ucmd((*array).data.cast::<Command>().add(index as usize));
-                index += 1;
-            }
-        }
-        crate::garray::clear(array);
-    }
-}
-pub extern "C-unwind" fn reovim_ex_comclear() {
-    reovim_uc_clear(retired::ucmds_ptr());
-    if let Some(array) = current() {
-        reovim_uc_clear(array);
-    }
-}
-pub extern "C" fn reovim_get_user_commands(index: i32) -> *mut u8 {
-    let Ok(idx) = usize::try_from(index) else {
-        return ptr::null_mut();
-    };
-    let local = commands_slice(local_commands());
-    if let Some(command) = local.get(idx) {
-        return command.name;
-    }
-    let global = commands_slice(retired::ucmds_ptr());
-    if let Some(command) = global.get(idx - local.len()) {
-        if !local.is_empty() {
-            let target = cmd_name_bytes(command);
-            if local
-                .binary_search_by(|entry| cmd_name_bytes(entry).cmp(target))
-                .is_ok()
-            {
-                return c"".as_ptr().cast_mut().cast();
-            }
-        }
-        return command.name;
-    }
-    ptr::null_mut()
-}
-pub extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
+pub fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
     reovim_get_user_commands(index - retired::CMD_SIZE)
 }
-pub extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
-    let Ok(idx) = usize::try_from(index) else {
-        return ptr::null_mut();
-    };
-    let array = if kind == retired::CMD_USER {
-        retired::ucmds_ptr()
-    } else if kind == retired::CMD_USER_BUF {
-        local_commands()
-    } else {
-        return ptr::null_mut();
-    };
-    commands_slice(array)
-        .get(idx)
-        .map_or(ptr::null_mut(), |command| command.name)
+/// The user command that a command number and its index mean.
+pub fn user_command(index: i32, kind: i32) -> Option<Rc<Command>> {
+    Table::of_command(kind)?.get(usize::try_from(index).ok()?)
 }
-pub extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
+pub(crate) fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
     usize::try_from(index)
         .ok()
-        .and_then(|idx| retired::addr_type_complete.0.get(idx))
-        .map_or(ptr::null_mut(), |item| item.name.cast_mut())
+        .and_then(|index| retired::addr_type_complete.get(index))
+        .map_or(ptr::null_mut(), |item| lent(item.name))
 }
-pub(crate) extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
-    // SAFETY: Caller guarantees `argument` is NUL-terminated and command arrays are valid.
-    unsafe {
-        let parsed = parse_delcommand_arg(bytes(argument));
-        let arg = argument.add(parsed.name_offset);
-        let global = retired::ucmds_ptr();
-        let mut array = current().unwrap_or(global);
-        let mut command = ptr::null_mut();
-        let mut ordering = core::cmp::Ordering::Less;
-        let mut index;
-        loop {
-            let commands = commands_slice(array);
-            index = 0;
-            while index < commands.len() as i32 {
-                ordering = parsed.name.cmp(cmd_name_bytes(&commands[index as usize]));
-                if !ordering.is_gt() {
-                    break;
-                }
-                index += 1;
-            }
-            if ordering.is_eq() {
-                command = (*array).data.cast::<Command>().add(index as usize);
-            }
-            if array == global || ordering.is_eq() || parsed.buffer_only {
-                break;
-            }
-            array = global;
-        }
-        if !ordering.is_eq() {
-            retired::reovim_usercmd_native_registry_error(
-                if parsed.buffer_only { 2 } else { 1 },
-                crate::message::FormatArg::from_ptr(arg),
-            );
-            return;
-        }
-        reovim_free_ucmd(command);
-        (*array).len -= 1;
-        if index < (*array).len {
-            ptr::copy(command.add(1), command, ((*array).len - index) as usize);
-        }
-    }
-}
-#[allow(clippy::too_many_arguments)]
-pub(crate) extern "C-unwind" fn reovim_uc_add_command(
-    name: *const u8,
-    name_length: usize,
-    replacement: *const u8,
-    flags: u32,
-    default: i64,
-    local_flags: i32,
-    completion: i32,
-    completion_argument: *mut u8,
-    completion_reference: i32,
-    preview_reference: i32,
-    address: i32,
-    lua_reference: i32,
-    mut native_reference: i32,
-    force: bool,
-) -> i32 {
-    // SAFETY: Caller guarantees `name` has `name_length` readable bytes, `replacement` is
-    // NUL-terminated, and command arrays and script contexts are valid.
-    unsafe {
-        let name_slice = core::slice::from_raw_parts(name, name_length);
-        let context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
-        let mut converted = ptr::null_mut();
-        retired::replace_termcodes(
-            replacement,
-            bytes(replacement).len(),
-            &mut converted,
-            0,
-            0,
-            ptr::null_mut(),
-            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
+
+/// `:delcommand`
+pub(crate) fn reovim_ex_delcommand(argument: &CStr) {
+    let parsed = parse_delcommand_arg(argument.to_bytes());
+    if !Table::current().remove(parsed.name)
+        && (parsed.buffer_only || !Table::Global.remove(parsed.name))
+    {
+        retired::reovim_usercmd_native_registry_error(
+            if parsed.buffer_only { 2 } else { 1 },
+            FormatArg::Bytes(parsed.name),
         );
-        if converted.is_null() {
-            converted = crate::allocation::reovim_xstrdup(replacement);
-        }
-        let array = if local_flags & retired::UC_BUFFER != 0 {
-            let array = current().expect("curbuf initialized");
-            if (*array).itemsize == 0 {
-                crate::garray::reovim_ga_init(array, core::mem::size_of::<Command>() as i32, 4);
-            }
-            array
-        } else {
-            retired::ucmds_ptr()
-        };
-        let mut command = ptr::null_mut();
-        let mut comparison = core::cmp::Ordering::Greater;
-        let mut index = 0;
-        let commands = commands_slice(array);
-        if !commands.is_empty() {
-            comparison = compare_bounded_c_name(name_slice, cmd_name_bytes(&commands[0]));
-            if comparison.is_gt() {
-                index = find_insertion_index(commands.len(), name_slice, |i| {
-                    cmd_name_bytes(&commands[i])
-                }) as i32;
-                if let Some(found) = commands.get(index as usize) {
-                    comparison = compare_bounded_c_name(name_slice, cmd_name_bytes(found));
-                } else {
-                    comparison = core::cmp::Ordering::Greater;
-                }
-            }
-            if comparison.is_eq() {
-                command = (*array).data.cast::<Command>().add(index as usize);
-            }
-        }
-        if comparison.is_eq() {
-            if !force
-                && ((*command).context.id != context.id
-                    || (*command).context.sequence == context.sequence)
-            {
-                retired::reovim_usercmd_native_registry_error(
-                    0,
-                    crate::message::FormatArg::from_ptr(name),
-                );
-                reovim_base::allocation::ops::free(converted.cast());
-                reovim_base::allocation::ops::free(completion_argument.cast());
-                let mut lua = lua_reference;
-                let mut complete = completion_reference;
-                let mut preview = preview_reference;
-                release_reference(&mut lua);
-                release_native_reference(&mut native_reference);
-                release_reference(&mut complete);
-                release_reference(&mut preview);
-                return 0;
-            }
-            reovim_base::allocation::ops::free((*command).replacement.cast());
-            (*command).replacement = ptr::null_mut();
-            reovim_base::allocation::ops::free((*command).completion_argument.cast());
-            (*command).completion_argument = ptr::null_mut();
-            release_reference(&mut (*command).lua_reference);
-            release_native_reference(&mut (*command).native_reference);
-            release_reference(&mut (*command).completion_reference);
-            release_reference(&mut (*command).preview_reference);
-        }
-        if !comparison.is_eq() {
-            crate::garray::grow(array, 1);
-            let stored = crate::allocation::reovim_xstrnsave(name, name_length);
-            command = (*array).data.cast::<Command>().add(index as usize);
-            ptr::copy(command, command.add(1), ((*array).len - index) as usize);
-            (*array).len += 1;
-            (*command).name = stored;
-        }
-        (*command).replacement = converted;
-        (*command).flags = flags;
-        (*command).default = default;
-        (*command).completion = completion;
-        (*command).context = context;
-        (*command).context.line += retired::reovim_usercmd_native_registry_sourcing();
-        crate::upcalls::reovim_lua_set_sctx(&mut (*command).context);
-        (*command).completion_argument = completion_argument;
-        (*command).completion_reference = completion_reference;
-        (*command).preview_reference = preview_reference;
-        (*command).address = address;
-        (*command).lua_reference = lua_reference;
-        (*command).native_reference = native_reference;
-        1
     }
+}
+
+/// Defines the command `name` in `table`. `shown` is what the error message says when it exists
+/// already and may not be replaced; then the result is false.
+pub fn add_command(
+    table: Table,
+    name: &[u8],
+    shown: &[u8],
+    replacement: &[u8],
+    definition: Definition,
+    force: bool,
+) -> bool {
+    let mut context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+    let replacement = c_string(&reovim_base::keycodes::replace_termcodes(
+        replacement,
+        0,
+        0,
+        None,
+        reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+    ));
+    let (place, may_replace) = table.read(|commands| {
+        let place = find_place(commands.len(), name, |index| {
+            commands[index].name.to_bytes()
+        });
+        let may_replace = place.is_err()
+            || force
+            || place.is_ok_and(|index| {
+                let old = commands[index].context;
+                old.id == context.id && old.sequence != context.sequence
+            });
+        (place, may_replace)
+    });
+    if !may_replace {
+        retired::reovim_usercmd_native_registry_error(0, FormatArg::Bytes(shown));
+        return false;
+    }
+    context.line += retired::reovim_usercmd_native_registry_sourcing();
+    crate::upcalls::reovim_lua_set_sctx(&mut context);
+    let command = Rc::new(Command {
+        name: c_string(name),
+        replacement,
+        context,
+        definition,
+    });
+    let replaced = table.change(|commands| match place {
+        Ok(index) => Some(core::mem::replace(&mut commands[index], command)),
+        Err(index) => {
+            commands.insert(index, command);
+            None
+        }
+    });
+    // Its callbacks are released when the table is not borrowed any more.
+    drop(replaced);
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::cmp::Ordering;
 
     #[test]
     fn compare_bounded_c_name_handles_prefixes_exact_and_embedded_nul() {
@@ -373,15 +341,17 @@ mod tests {
     }
 
     #[test]
-    fn find_insertion_index_locates_sorted_slot_and_duplicates() {
+    fn find_place_locates_sorted_slot_and_duplicates() {
         let names: &[&[u8]] = &[b"Alpha", b"Beta", b"Delta", b"Gamma"];
-        assert_eq!(find_insertion_index(names.len(), b"Beta", |i| names[i]), 1);
-        assert_eq!(
-            find_insertion_index(names.len(), b"Charlie", |i| names[i]),
-            2
-        );
-        assert_eq!(find_insertion_index(names.len(), b"Zeta", |i| names[i]), 4);
-        assert_eq!(find_insertion_index(names.len(), b"Bet", |i| names[i]), 1);
+        let place = |name: &[u8]| find_place(names.len(), name, |index| names[index]);
+        assert_eq!(place(b"Beta"), Ok(1));
+        assert_eq!(place(b"Alpha"), Ok(0));
+        assert_eq!(place(b"Charlie"), Err(2));
+        assert_eq!(place(b"Zeta"), Err(4));
+        assert_eq!(place(b"Bet"), Err(1));
+        // The kept name ends at the NUL, the length does not.
+        assert_eq!(place(b"Beta\0x"), Err(2));
+        assert_eq!(find_place(0, b"Beta", |index| names[index]), Err(0));
     }
 
     #[test]
@@ -391,7 +361,6 @@ mod tests {
             DelCommandArg {
                 buffer_only: true,
                 name: b"MyCmd",
-                name_offset: 10,
             }
         );
         assert_eq!(
@@ -399,7 +368,6 @@ mod tests {
             DelCommandArg {
                 buffer_only: true,
                 name: b"Foo",
-                name_offset: 8,
             }
         );
         assert_eq!(
@@ -407,7 +375,6 @@ mod tests {
             DelCommandArg {
                 buffer_only: false,
                 name: b"-bufferExtra",
-                name_offset: 0,
             }
         );
         assert_eq!(
@@ -415,68 +382,46 @@ mod tests {
             DelCommandArg {
                 buffer_only: false,
                 name: b"PlainCmd",
-                name_offset: 0,
             }
         );
     }
 
-    #[test]
-    fn commands_slice_and_cmd_name_bytes_handle_empty_and_populated_arrays() {
-        let empty = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: core::mem::size_of::<Command>() as i32,
-            growsize: 4,
-            data: ptr::null_mut(),
-        };
-        assert!(commands_slice(&empty).is_empty());
+    fn command(name: &CStr) -> Rc<Command> {
+        Rc::new(Command {
+            name: name.into(),
+            replacement: CString::default(),
+            context: ScriptContext {
+                id: 0,
+                sequence: 0,
+                line: 0,
+                channel: 0,
+            },
+            definition: Definition {
+                flags: 0,
+                default: 0,
+                completion: 0,
+                address: 0,
+                completion_argument: None,
+                completion_callback: None,
+                preview: None,
+                callback: None,
+            },
+        })
+    }
 
-        let dummy_ctx = ScriptContext {
-            id: 0,
-            sequence: 0,
-            line: 0,
-            channel: 0,
-        };
-        let mut cmds = [
-            Command {
-                name: c"Alpha".as_ptr().cast_mut().cast(),
-                flags: 0,
-                replacement: ptr::null_mut(),
-                default: 0,
-                completion: 0,
-                address: 0,
-                context: dummy_ctx,
-                completion_argument: ptr::null_mut(),
-                completion_reference: 0,
-                preview_reference: 0,
-                lua_reference: 0,
-                native_reference: 0,
-            },
-            Command {
-                name: c"Beta".as_ptr().cast_mut().cast(),
-                flags: 0,
-                replacement: ptr::null_mut(),
-                default: 0,
-                completion: 0,
-                address: 0,
-                context: dummy_ctx,
-                completion_argument: ptr::null_mut(),
-                completion_reference: 0,
-                preview_reference: 0,
-                lua_reference: 0,
-                native_reference: 0,
-            },
-        ];
-        let populated = GArray {
-            len: 2,
-            maxlen: 2,
-            itemsize: core::mem::size_of::<Command>() as i32,
-            growsize: 4,
-            data: cmds.as_mut_ptr().cast(),
-        };
-        let slice = commands_slice(&populated);
-        assert_eq!(slice.len(), 2);
-        assert_eq!(cmd_name_bytes(&slice[0]), b"Alpha");
-        assert_eq!(cmd_name_bytes(&slice[1]), b"Beta");
+    #[test]
+    fn a_command_that_is_held_outlives_its_table() {
+        let table = Table::Buffer(BufferNumber::from(7));
+        assert_eq!(table.count(), 0);
+        assert!(!table.remove(b"Alpha"));
+        table.change(|commands| commands.extend([command(c"Alpha"), command(c"Beta")]));
+        assert_eq!(Table::Global.count(), 0);
+        let held = table.get(1).expect("two commands");
+        assert!(table.remove(b"Beta"));
+        assert!(!table.remove(b"Beta"));
+        assert_eq!(table.count(), 1);
+        table.clear();
+        assert!(table.get(0).is_none());
+        assert_eq!(held.name.as_c_str(), c"Beta");
     }
 }

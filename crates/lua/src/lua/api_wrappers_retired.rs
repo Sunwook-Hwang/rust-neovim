@@ -760,176 +760,179 @@ fn set_empty_dict_metatable(lua: LuaStack) {
 }
 
 fn push_commands_dict(lua: LuaStack, buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
-    let buffer = buffer.map_or(core::ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `buffer` is null (global commands) or a validated `LiveBuffer` pointer.
-    // Pushes one Lua table onto `lua` using 15 stack-pinned field keys and `lua_rawset`.
-    unsafe {
-        lua.check_stack(32);
-        let base = lua.get_top();
-        let count = reovim_features::completion::metadata::commands_count(buffer);
-        lua.create_table(0, count as i32);
-        let outer_idx = base + 1;
-        if count == 0 {
-            set_empty_dict_metatable(lua);
-            return;
+    use reovim_features::completion::{
+        metadata::{Range, for_each_command},
+        registry::{Callback, Table},
+    };
+    let table = buffer.map_or(Table::Global, |buffer| {
+        Table::Buffer(reovim_base::buffer_store::BufferNumber::of(buffer))
+    });
+    lua.check_stack(32);
+    let base = lua.get_top();
+    let count = table.count();
+    lua.create_table(0, count as i32);
+    let outer_idx = base + 1;
+    if count == 0 {
+        set_empty_dict_metatable(lua);
+        return;
+    }
+    const KEYS: [&[u8]; 15] = [
+        b"name",
+        b"definition",
+        b"script_id",
+        b"bang",
+        b"bar",
+        b"register",
+        b"keepscript",
+        b"preview",
+        b"callback",
+        b"nargs",
+        b"complete",
+        b"complete_arg",
+        b"count",
+        b"range",
+        b"addr",
+    ];
+    let k_base = base + 2;
+    for k in KEYS {
+        lua.push_bytes(k);
+    }
+    let empty_idx = k_base + 15;
+    lua.push_bytes(b"");
+    let zero_idx = empty_idx + 1;
+    lua.push_bytes(b"0");
+    let pct_idx = zero_idx + 1;
+    lua.push_bytes(b"%");
+    let dot_idx = pct_idx + 1;
+    lua.push_bytes(b".");
+
+    let mut num_buf = [0u8; 24];
+    for_each_command(table, |v| {
+        let definition = &v.command.definition;
+        let name_bytes = v.command.name.to_bytes();
+        if name_bytes.is_empty() {
+            lua.push_value(empty_idx);
+        } else {
+            lua.push_bytes(name_bytes);
         }
-        const KEYS: [&[u8]; 15] = [
-            b"name",
-            b"definition",
-            b"script_id",
-            b"bang",
-            b"bar",
-            b"register",
-            b"keepscript",
-            b"preview",
-            b"callback",
-            b"nargs",
-            b"complete",
-            b"complete_arg",
-            b"count",
-            b"range",
-            b"addr",
-        ];
-        let k_base = base + 2;
-        for k in KEYS {
-            lua.push_bytes(k);
+        let name_slot = lua.get_top();
+        lua.create_table(0, 15);
+
+        // name
+        lua.push_value(k_base);
+        lua.push_value(name_slot);
+        lua.raw_set(-3);
+
+        // definition
+        lua.push_value(k_base + 1);
+        if v.command.replacement.is_empty() {
+            lua.push_value(empty_idx);
+        } else {
+            lua.push_cstr(&v.command.replacement);
         }
-        let empty_idx = k_base + 15;
-        lua.push_bytes(b"");
-        let zero_idx = empty_idx + 1;
-        lua.push_bytes(b"0");
-        let pct_idx = zero_idx + 1;
-        lua.push_bytes(b"%");
-        let dot_idx = pct_idx + 1;
-        lua.push_bytes(b".");
+        lua.raw_set(-3);
 
-        let mut num_buf = [0u8; 24];
-        reovim_features::completion::metadata::for_each_command(buffer, |v| {
-            let name_bytes = if v.name.is_null() {
-                &[][..]
-            } else {
-                core::ffi::CStr::from_ptr(v.name.cast()).to_bytes()
-            };
-            if name_bytes.is_empty() {
-                lua.push_value(empty_idx);
-            } else {
-                lua.push_bytes(name_bytes);
-            }
-            let name_slot = lua.get_top();
-            lua.create_table(0, 15);
+        // script_id
+        lua.push_value(k_base + 2);
+        lua.push_number(f64::from(v.command.context.id));
+        lua.raw_set(-3);
 
-            // name
-            lua.push_value(k_base);
-            lua.push_value(name_slot);
+        // bang, bar, register, keepscript
+        for (slot, val) in [(3, v.bang), (4, v.bar), (5, v.register), (6, v.keepscript)] {
+            lua.push_value(k_base + slot);
+            lua.push_bool(val);
             lua.raw_set(-3);
+        }
 
-            // definition
-            lua.push_value(k_base + 1);
-            if v.definition.is_null() || *v.definition == 0 {
-                lua.push_value(empty_idx);
-            } else {
-                lua.push_cstr(core::ffi::CStr::from_ptr(v.definition.cast()));
-            }
+        // preview
+        if let Some(preview) = &definition.preview {
+            lua.push_value(k_base + 7);
+            lua.push_ref(preview.reference());
             lua.raw_set(-3);
+        }
 
-            // script_id
-            lua.push_value(k_base + 2);
-            lua.push_number(v.script_id as f64);
-            lua.raw_set(-3);
-
-            // bang, bar, register, keepscript
-            for (slot, val) in [(3, v.bang), (4, v.bar), (5, v.register), (6, v.keepscript)] {
-                lua.push_value(k_base + slot);
-                lua.push_bool(val);
-                lua.raw_set(-3);
-            }
-
-            // preview
-            if v.preview_ref != -2 {
-                lua.push_value(k_base + 7);
-                lua.push_ref(v.preview_ref);
-                lua.raw_set(-3);
-            }
-
-            // callback
-            if v.native_ref != 0 {
+        // callback
+        match &definition.callback {
+            Some(Callback::Native(callback)) => {
                 let engine = crate::script::ScriptEngine::Native;
-                let copied = crate::script::copy_ref(engine, v.native_ref);
+                let copied = crate::script::copy_ref(engine, callback.reference());
                 let mut obj = crate::script::api_object::script_ref_object(engine, copied);
                 lua.push_value(k_base + 8);
                 push_object(lua, &mut obj, 3);
                 lua.raw_set(-3);
                 api_luarefs_free_object(obj);
-            } else if v.lua_ref != -2 {
+            }
+            Some(Callback::Lua(callback)) => {
                 lua.push_value(k_base + 8);
-                lua.push_ref(v.lua_ref);
+                lua.push_ref(callback.reference());
                 lua.raw_set(-3);
             }
+            None => {}
+        }
 
-            // nargs
-            lua.push_value(k_base + 9);
-            if v.nargs == 0 {
-                lua.push_value(empty_idx);
-            } else if v.nargs == b'0' {
+        // nargs
+        lua.push_value(k_base + 9);
+        match v.nargs {
+            None => lua.push_value(empty_idx),
+            Some(b'0') => lua.push_value(zero_idx),
+            Some(nargs) => lua.push_bytes(&[nargs]),
+        }
+        lua.raw_set(-3);
+
+        // complete
+        if let Some(callback) = &definition.completion_callback {
+            lua.push_value(k_base + 10);
+            lua.push_ref(callback.reference());
+            lua.raw_set(-3);
+        } else if let Some(name) = v.complete_name {
+            lua.push_value(k_base + 10);
+            lua.push_cstr(name);
+            lua.raw_set(-3);
+        }
+
+        // complete_arg
+        if let Some(argument) = &definition.completion_argument {
+            lua.push_value(k_base + 11);
+            lua.push_cstr(argument);
+            lua.raw_set(-3);
+        }
+
+        // count
+        if let Some(c) = v.count {
+            lua.push_value(k_base + 12);
+            if c == 0 {
                 lua.push_value(zero_idx);
             } else {
-                lua.push_bytes(&[v.nargs]);
+                lua.push_bytes(format_u64_stack(c as u64, &mut num_buf));
             }
             lua.raw_set(-3);
+        }
 
-            // complete
-            if v.completion_ref != -2 {
-                lua.push_value(k_base + 10);
-                lua.push_ref(v.completion_ref);
-                lua.raw_set(-3);
-            } else if !v.complete_name.is_null() {
-                lua.push_value(k_base + 10);
-                lua.push_cstr(core::ffi::CStr::from_ptr(v.complete_name.cast()));
-                lua.raw_set(-3);
-            }
-
-            // complete_arg
-            if !v.complete_arg.is_null() {
-                lua.push_value(k_base + 11);
-                lua.push_cstr(core::ffi::CStr::from_ptr(v.complete_arg.cast()));
-                lua.raw_set(-3);
-            }
-
-            // count
-            if let Some(c) = v.count {
-                lua.push_value(k_base + 12);
-                if c < 0 {
-                    lua.push_value(zero_idx);
-                } else {
-                    lua.push_bytes(format_u64_stack(c as u64, &mut num_buf));
+        // range
+        if v.range != Range::None {
+            lua.push_value(k_base + 13);
+            match v.range {
+                Range::WholeBuffer => lua.push_value(pct_idx),
+                Range::Count(count) => {
+                    lua.push_bytes(format_u64_stack(count as u64, &mut num_buf));
                 }
-                lua.raw_set(-3);
+                _ => lua.push_value(dot_idx),
             }
+            lua.raw_set(-3);
+        }
 
-            // range
-            if v.range_kind != 0 {
-                lua.push_value(k_base + 13);
-                match v.range_kind {
-                    1 => lua.push_value(pct_idx),
-                    2 => lua.push_value(dot_idx),
-                    _ => lua.push_bytes(format_u64_stack(v.range_num as u64, &mut num_buf)),
-                }
-                lua.raw_set(-3);
-            }
+        // addr
+        if let Some(address) = v.address {
+            lua.push_value(k_base + 14);
+            lua.push_cstr(address);
+            lua.raw_set(-3);
+        }
 
-            // addr
-            if !v.addr.is_null() {
-                lua.push_value(k_base + 14);
-                lua.push_cstr(core::ffi::CStr::from_ptr(v.addr.cast()));
-                lua.raw_set(-3);
-            }
+        // outer[name] = inner
+        lua.raw_set(outer_idx);
+    });
 
-            // outer[name] = inner
-            lua.raw_set(outer_idx);
-        });
-
-        lua.set_top(outer_idx);
-    }
+    lua.set_top(outer_idx);
 }
 
 #[inline(always)]

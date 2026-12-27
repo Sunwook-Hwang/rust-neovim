@@ -33,67 +33,44 @@ pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
 pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
     choice(&[c"0", c"1", c"*", c"?", c"+"], index)
 }
-pub extern "C" fn reovim_get_command_complete(index: i32) -> *mut u8 {
-    if index < 0 || index as usize >= retired::COMPLETION_COUNT {
-        ptr::null_mut()
-    } else {
-        retired::command_complete.0[index as usize].cast_mut()
-    }
+/// The name of a kind of completion, `None` for one that `-complete=` does not know.
+pub(in crate::completion) fn completion_name(kind: i32) -> Option<&'static CStr> {
+    *retired::command_complete.get(usize::try_from(kind).ok()?)?
 }
-pub extern "C" fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
-    if index >= retired::COMPLETION_COUNT as i32 {
+/// The kind of completion that `name` names.
+pub(super) fn completion_kind(name: &[u8]) -> Option<i32> {
+    retired::command_complete
+        .iter()
+        .position(|candidate| candidate.is_some_and(|candidate| candidate.to_bytes() == name))
+        .map(|kind| kind as i32)
+}
+pub(crate) fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
+    if index >= retired::command_complete.len() as i32 {
         return ptr::null_mut();
     }
-    let name = reovim_get_command_complete(index);
-    if name.is_null() || index == retired::EXPAND_USER_LUA {
-        c"".as_ptr().cast_mut().cast()
-    } else {
-        name
-    }
+    let name = completion_name(index).filter(|_| index != retired::EXPAND_USER_LUA);
+    super::registry::lent(name.unwrap_or(c""))
 }
-pub(crate) extern "C" fn reovim_cmdcomplete_type_to_str(
-    index: i32,
-    argument: *const u8,
-) -> *mut u8 {
-    // SAFETY: Native allocator and table are valid; custom completions have a valid function name.
-    unsafe {
-        let name = reovim_get_command_complete(index);
-        if name.is_null() || index == retired::EXPAND_USER_LUA {
-            return ptr::null_mut();
-        }
-        let name = bytes(name);
-        let custom = index == retired::EXPAND_USER_DEFINED || index == retired::EXPAND_USER_LIST;
-        let extra = if custom { bytes(argument) } else { &[] };
-        let length = name.len() + if custom { extra.len() + 1 } else { 0 };
-        let output = crate::options::retired::xmalloc(length + 1);
-        ptr::copy_nonoverlapping(name.as_ptr(), output, name.len());
-        if custom {
-            *output.add(name.len()) = b',';
-            ptr::copy_nonoverlapping(extra.as_ptr(), output.add(name.len() + 1), extra.len());
-        }
-        *output.add(length) = 0;
-        output
+/// The value of `-complete=` for `kind` with the function `argument`; `None` for a kind without a
+/// name and for a Lua function.
+pub(crate) fn reovim_cmdcomplete_type_to_str(kind: i32, argument: &CStr) -> Option<Vec<u8>> {
+    let name = completion_name(kind).filter(|_| kind != retired::EXPAND_USER_LUA)?;
+    let mut text = name.to_bytes().to_vec();
+    if kind == retired::EXPAND_USER_DEFINED || kind == retired::EXPAND_USER_LIST {
+        text.push(b',');
+        text.extend_from_slice(argument.to_bytes());
     }
+    Some(text)
 }
-pub(crate) extern "C" fn reovim_cmdcomplete_str_to_type(text: *const u8) -> i32 {
-    // SAFETY: Input and borrowed completion table contain readable Native NUL strings.
-    unsafe {
-        let text = bytes(text);
-        if text.starts_with(b"custom,") {
-            return retired::EXPAND_USER_DEFINED;
-        }
-        if text.starts_with(b"customlist,") {
-            return retired::EXPAND_USER_LIST;
-        }
-        let first = text.first().copied().unwrap_or(0);
-        for index in 0..retired::COMPLETION_COUNT {
-            let candidate = retired::command_complete.0[index];
-            if !candidate.is_null() && *candidate == first && text == bytes(candidate) {
-                return index as i32;
-            }
-        }
-        retired::EXPAND_NOTHING
+pub(crate) fn reovim_cmdcomplete_str_to_type(text: &CStr) -> i32 {
+    let text = text.to_bytes();
+    if text.starts_with(b"custom,") {
+        return retired::EXPAND_USER_DEFINED;
     }
+    if text.starts_with(b"customlist,") {
+        return retired::EXPAND_USER_LIST;
+    }
+    completion_kind(text).unwrap_or(retired::EXPAND_NOTHING)
 }
 
 #[cfg(test)]

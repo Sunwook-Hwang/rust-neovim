@@ -10,10 +10,6 @@ use crate::event_args::{ApiValue, Arg, take_lua_ref};
 use crate::value::ex_command::ExCommand;
 use crate::{
     allocation::{self, Arena},
-    completion::{
-        attributes, metadata,
-        registry::{self, Command},
-    },
     decoration::{
         ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
@@ -21,7 +17,7 @@ use crate::{
     garray::GArray,
     regex::{Match, Program},
     script::{
-        self, ScriptEngine,
+        self, LuaCallback, ScriptEngine,
         api_object::{SCRIPT_REF, script_ref_parts},
     },
     upcalls as executor,
@@ -30,9 +26,15 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
+use reovim_base::buffer_store::BufferNumber;
+use reovim_features::completion::{
+    attributes, metadata,
+    registry::{Callback, Command, Definition, NativeCallback, Table, add_command, user_command},
+};
 use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
 pub use reovim_state::script::keyset::KeyDict_get_commands as GetOptions;
 pub use reovim_state::script::keyset::KeyDict_user_command as UserOptions;
+use std::rc::Rc;
 const ADDR: usize = 0;
 const COMPLETE: usize = 3;
 const COUNT: usize = 4;
@@ -60,29 +62,21 @@ fn builtin_commands() -> &'static [lookup::Definition] {
     lookup::commands()
 }
 
-fn lookup_user_command(cmdidx: i32, useridx: i32) -> Option<(String, i64)> {
-    let idx = usize::try_from(useridx).ok()?;
-    let array = if cmdidx == usercmd_retired::CMD_USER {
-        usercmd_retired::ucmds_ptr()
-    } else if cmdidx == usercmd_retired::CMD_USER_BUF {
-        crate::value::window::host::curbuf_live()
-            .expect("live curbuf")
-            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-            .cast::<GArray>()
-    } else {
-        return None;
+/// The user command that was parsed, among the commands of the current buffer or the global ones.
+fn lookup_user_command(cmdidx: i32, useridx: i32) -> Option<Rc<Command>> {
+    let table = match cmdidx {
+        usercmd_retired::CMD_USER => Table::Global,
+        usercmd_retired::CMD_USER_BUF => Table::current(),
+        _ => return None,
     };
-    // SAFETY: `array` is either the main-thread global `ucmds` or the live current buffer's
-    // `b_ucmds` `GArray` of `Command` entries; the slice does not outlive this block.
-    unsafe {
-        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
-            return None;
-        }
-        let commands =
-            slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
-        let cmd = commands.get(idx)?;
-        Some((helpers::borrowed(cmd.name), cmd.default))
-    }
+    table.get(usize::try_from(useridx).ok()?)
+}
+
+/// The commands of `buffer`, or the global ones.
+fn command_table(buffer: Option<reovim_state::typed_refs::LiveBuffer<'_>>) -> Table {
+    buffer.map_or(Table::Global, |buffer| {
+        Table::Buffer(BufferNumber::of(buffer))
+    })
 }
 
 fn format_cmd_error(prefix: &[u8], name: &[u8], suffix: &[u8]) -> Vec<u8> {
@@ -139,37 +133,6 @@ fn is_ascii_blank(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
 
-/// Removes the user command matching `target` from global `ucmds` (when `buf` is `None`)
-/// or `buf`'s buffer-local user commands, returning `true` on match.
-fn delete_user_command(
-    buf: Option<reovim_state::typed_refs::LiveBuffer<'_>>,
-    target: &[u8],
-) -> bool {
-    let array = match buf {
-        None => usercmd_retired::ucmds_ptr(),
-        Some(buf) => buf
-            .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
-            .cast::<GArray>(),
-    };
-    // SAFETY: `array` points to the main-thread global `ucmds` or a live buffer's `b_ucmds`
-    // `GArray` of `Command` entries.
-    unsafe {
-        if array.is_null() || (*array).len <= 0 || (*array).data.is_null() {
-            return false;
-        }
-        let old_len = (*array).len as usize;
-        let cmds = slice::from_raw_parts_mut((*array).data.cast::<Command>(), old_len);
-        let i = cmds.partition_point(|cmd| CStr::from_ptr(cmd.name.cast()).to_bytes() < target);
-        if i < cmds.len() && CStr::from_ptr(cmds[i].name.cast()).to_bytes() == target {
-            registry::reovim_free_ucmd(&raw mut cmds[i]);
-            cmds[i..].rotate_left(1);
-            (*array).len = (old_len - 1) as i32;
-            return true;
-        }
-        false
-    }
-}
-
 fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
     let buf = if id == -1 {
         None
@@ -183,7 +146,7 @@ fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
         Some(buf)
     };
     let target = helpers::truncate_at_nul(name);
-    if delete_user_command(buf, target) {
+    if command_table(buf).remove(target) {
         return;
     }
     fail(
@@ -199,12 +162,12 @@ fn get_buffer(id: i32, o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> 
     if e.kind != -1 {
         return helpers::empty_dict();
     }
-    let buf_ptr = if id == -1 {
+    let buffer = if id == -1 {
         if o.builtin {
             fail(e, 1, b"builtin=true not implemented");
             return helpers::empty_dict();
         }
-        ptr::null_mut()
+        None
     } else {
         let Some(b) = helpers::find_buffer_live(id, e) else {
             return helpers::empty_dict();
@@ -212,11 +175,9 @@ fn get_buffer(id: i32, o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> 
         if o.builtin {
             return helpers::empty_dict();
         }
-        b.as_ptr()
+        Some(b)
     };
-    // SAFETY: `a` is None (editor heap) or an exclusively borrowed live `Arena`, and `buf_ptr`
-    // is null (global) or a live buffer pointer.
-    unsafe { metadata::reovim_commands_array(buf_ptr, a) }
+    metadata::commands_array(command_table(buffer), a)
 }
 fn get_global(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     get_buffer(-1, o, a, e)
@@ -405,159 +366,142 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
         fail(e, 1, b"Cannot use both 'range' and 'count'");
         return;
     }
-    // SAFETY: Caller supplies valid API `cmd`/`o` objects and main-thread editor state is live.
-    unsafe {
-        let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
-        let [nargs_scalar, range_scalar, count_scalar] =
-            [&o.nargs, &o.range, &o.count].map(Arg::from);
-        let attrs = match resolve_user_command_attrs(o, nargs_scalar, range_scalar, count_scalar) {
-            Ok(attrs) => attrs,
-            Err(err) => {
-                match err {
-                    UserCmdAttrError::RangeAndCountConflict => {
-                        fail(e, 1, b"Cannot use both 'range' and 'count'");
-                    }
-                    UserCmdAttrError::InvalidNargs { text, num } => {
-                        helpers::invalid_cstr(e, c"nargs", text.as_deref(), num, true);
-                    }
-                    UserCmdAttrError::CompleteWithoutNargs => {
-                        fail(e, 1, b"'complete' used without 'nargs'");
-                    }
-                    UserCmdAttrError::InvalidRange => {
-                        helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
-                    }
-                    UserCmdAttrError::InvalidCount => {
-                        helpers::invalid_cstr(e, c"count", Some(b""), 0, true);
-                    }
+    let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+    let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
+    let [nargs_scalar, range_scalar, count_scalar] = [&o.nargs, &o.range, &o.count].map(Arg::from);
+    let attrs = match resolve_user_command_attrs(o, nargs_scalar, range_scalar, count_scalar) {
+        Ok(attrs) => attrs,
+        Err(err) => {
+            match err {
+                UserCmdAttrError::RangeAndCountConflict => {
+                    fail(e, 1, b"Cannot use both 'range' and 'count'");
                 }
-                return;
-            }
-        };
-        let (mut argt, default, mut address, mut context) = (
-            attrs.argt,
-            attrs.default,
-            attrs.address,
-            usercmd_retired::EXPAND_NOTHING,
-        );
-        let (
-            mut completion_argument,
-            mut reference,
-            mut completion_reference,
-            mut preview_reference,
-        ) = (
-            ptr::null_mut(),
-            usercmd_retired::LUA_NOREF,
-            usercmd_retired::LUA_NOREF,
-            usercmd_retired::LUA_NOREF,
-        );
-        let mut native_reference = 0;
-        'validate: {
-            if has(o, ADDR) {
-                let Some(s) = helpers::expect_string(&o.addr, c"addr", e) else {
-                    break 'validate;
-                };
-                if attributes::reovim_parse_addr_type_arg(s.data, s.size as i32, &mut address) == 0
-                {
-                    helpers::invalid_cstr(e, c"addr", Some(helpers::text_bytes(s)), 0, true);
-                    break 'validate;
+                UserCmdAttrError::InvalidNargs { text, num } => {
+                    helpers::invalid_cstr(e, c"nargs", text.as_deref(), num, true);
                 }
-                argt |= masks[7];
-                if address != contexts[1] {
-                    argt |= masks[9];
+                UserCmdAttrError::CompleteWithoutNargs => {
+                    fail(e, 1, b"'complete' used without 'nargs'");
                 }
-            }
-            let force = if has(o, FORCE) { o.force } else { true };
-            if e.kind != -1 {
-                break 'validate;
-            }
-            if let Some(callback) = take_lua_ref(&mut o.complete) {
-                context = usercmd_retired::EXPAND_USER_LUA;
-                completion_reference = callback;
-            } else if let Some(ApiValue::String(s)) = ApiValue::decode(&o.complete) {
-                if attributes::reovim_parse_compl_arg(
-                    s.data,
-                    s.size as i32,
-                    &mut context,
-                    &mut argt,
-                    &mut completion_argument,
-                ) == 0
-                {
-                    helpers::invalid_cstr(e, c"complete", Some(helpers::text_bytes(s)), 0, true);
-                    break 'validate;
+                UserCmdAttrError::InvalidRange => {
+                    helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
                 }
-            } else if has(o, COMPLETE) {
-                helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
-                break 'validate;
-            }
-            if has(o, PREVIEW) {
-                let Some(callback) = take_lua_ref(&mut o.preview) else {
-                    helpers::expect_cstr_kind(
-                        e,
-                        c"preview",
-                        helpers::ApiObjectKind::LuaRef,
-                        o.preview.kind,
-                    );
-                    break 'validate;
-                };
-                preview_reference = callback;
-                argt |= 0x0800_0000u32;
-            }
-            let description = match ApiValue::decode(&o.desc) {
-                Some(ApiValue::String(s)) => s.data,
-                _ => c"".as_ptr().cast_mut().cast(),
-            };
-            let replacement = match ApiValue::decode(&cmd) {
-                Some(ApiValue::LuaRef(callback)) => {
-                    reference = executor::reovim_lua_copy_ref(callback);
-                    description
+                UserCmdAttrError::InvalidCount => {
+                    helpers::invalid_cstr(e, c"count", Some(b""), 0, true);
                 }
-                Some(ApiValue::ScriptRef(Some((ScriptEngine::Native, callback)))) => {
-                    native_reference = script::copy_ref(ScriptEngine::Native, callback);
-                    if native_reference <= 0 {
-                        fail(e, 1, b"Invalid Native command callback");
-                        break 'validate;
-                    }
-                    description
-                }
-                Some(ApiValue::String(s)) => s.data,
-                _ => {
-                    helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
-                    break 'validate;
-                }
-            };
-            let saved = helpers::sctx(id);
-            let status = registry::reovim_uc_add_command(
-                name.as_ptr(),
-                name.len(),
-                replacement,
-                argt,
-                default,
-                local,
-                context,
-                completion_argument,
-                completion_reference,
-                preview_reference,
-                address,
-                reference,
-                native_reference,
-                force,
-            );
-            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
-            if status != 1 {
-                fail(e, 0, b"Failed to create user command");
             }
             return;
         }
-        if native_reference != 0 {
-            script::free_ref(ScriptEngine::Native, native_reference);
-        }
-        for ref_ in [reference, completion_reference, preview_reference] {
-            if ref_ != usercmd_retired::LUA_NOREF {
-                executor::reovim_lua_free_ref(ref_);
+    };
+    let (mut argt, default, mut address, mut context) = (
+        attrs.argt,
+        attrs.default,
+        attrs.address,
+        usercmd_retired::EXPAND_NOTHING,
+    );
+    let mut completion_argument = None;
+    let mut completion_callback = None;
+    let mut preview = None;
+    'validate: {
+        if has(o, ADDR) {
+            let Some(s) = helpers::expect_string(&o.addr, c"addr", e) else {
+                break 'validate;
+            };
+            let text = helpers::text_bytes(s);
+            let Some(kind) = attributes::parse_addr_type(text) else {
+                helpers::invalid_cstr(e, c"addr", Some(text), 0, true);
+                break 'validate;
+            };
+            address = kind;
+            argt |= masks[7];
+            if address != contexts[1] {
+                argt |= masks[9];
             }
         }
-        allocation::reovim_xfree(completion_argument.cast());
+        let force = if has(o, FORCE) { o.force } else { true };
+        if e.kind != -1 {
+            break 'validate;
+        }
+        if let Some(callback) = take_lua_ref(&mut o.complete) {
+            context = usercmd_retired::EXPAND_USER_LUA;
+            completion_callback = LuaCallback::owned(callback);
+        } else if let Some(ApiValue::String(s)) = ApiValue::decode(&o.complete) {
+            let text = helpers::text_bytes(s);
+            let Some(parsed) = attributes::parse_completion(text, text.len()) else {
+                helpers::invalid_cstr(e, c"complete", Some(text), 0, true);
+                break 'validate;
+            };
+            context = parsed.kind;
+            argt |= parsed.flags;
+            completion_argument = parsed.argument;
+        } else if has(o, COMPLETE) {
+            helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
+            break 'validate;
+        }
+        if has(o, PREVIEW) {
+            let Some(callback) = take_lua_ref(&mut o.preview) else {
+                helpers::expect_cstr_kind(
+                    e,
+                    c"preview",
+                    helpers::ApiObjectKind::LuaRef,
+                    o.preview.kind,
+                );
+                break 'validate;
+            };
+            preview = LuaCallback::owned(callback);
+            argt |= 0x0800_0000u32;
+        }
+        let description = match ApiValue::decode(&o.desc) {
+            Some(ApiValue::String(s)) => helpers::text_bytes(s),
+            _ => &[],
+        };
+        let (replacement, callback) = match ApiValue::decode(&cmd) {
+            Some(ApiValue::LuaRef(callback)) => {
+                let callback = LuaCallback::copy_of(callback);
+                (description, Some(Callback::Lua(callback)))
+            }
+            Some(ApiValue::ScriptRef(Some((ScriptEngine::Native, callback)))) => {
+                let reference = script::copy_ref(ScriptEngine::Native, callback);
+                if reference <= 0 {
+                    fail(e, 1, b"Invalid Native command callback");
+                    break 'validate;
+                }
+                let callback = NativeCallback::owned(reference);
+                (description, Some(Callback::Native(callback)))
+            }
+            Some(ApiValue::String(s)) => (helpers::text_bytes(s), None),
+            _ => {
+                helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
+                break 'validate;
+            }
+        };
+        let table = if local & usercmd_retired::UC_BUFFER != 0 {
+            Table::current()
+        } else {
+            Table::Global
+        };
+        let definition = Definition {
+            flags: argt,
+            default,
+            completion: context,
+            address,
+            completion_argument,
+            completion_callback,
+            preview,
+            callback,
+        };
+        let saved = helpers::sctx(id);
+        let added = add_command(
+            table,
+            name,
+            name,
+            helpers::truncate_at_nul(replacement),
+            definition,
+            force,
+        );
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
+        if !added {
+            fail(e, 0, b"Failed to create user command");
+        }
     }
 }
 
@@ -756,8 +700,8 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
         let command = lookup_user_command(ea.cmdidx, ea.useridx);
         out.cmd = if ea.cmdidx == usercmd_retired::CMD_SIZE {
             cstr_api_string(c"")
-        } else if let Some((cmd_name, _)) = command {
-            cmd_name
+        } else if let Some(command) = &command {
+            bytes_to_api_string(command.name.to_bytes())
         } else {
             let name = usize::try_from(ea.cmdidx)
                 .ok()
@@ -781,7 +725,7 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
             out.present |= CMD_BITS[1];
         }
         if ea.argt & masks[10] != 0 {
-            let cmd_default = command.map_or(0, |(_, default)| default);
+            let cmd_default = command.map_or(0, |command| command.definition.default);
             let count = if ea.addr_count > 0 {
                 ea.line2 as i64
             } else {
@@ -1202,10 +1146,9 @@ fn execute(
                 break 'command;
             }
             if !range_only {
-                let full = if ea.cmdidx == usercmd_retired::CMD_USER
-                    || ea.cmdidx == usercmd_retired::CMD_USER_BUF
-                {
-                    registry::reovim_get_user_command_name(ea.useridx, ea.cmdidx)
+                let user = user_command(ea.useridx, ea.cmdidx);
+                let full = if let Some(command) = &user {
+                    command.name.as_ptr().cast::<u8>()
                 } else {
                     usize::try_from(ea.cmdidx)
                         .ok()

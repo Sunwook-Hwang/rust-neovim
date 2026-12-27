@@ -23,16 +23,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_allbuf_locked
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_cmdcomplete_str_to_type,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdcomplete_str_to_type,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdcomplete_str_to_type
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_cmdcomplete_type_to_str,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdcomplete_type_to_str,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdcomplete_type_to_str
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_cmdline_at_end,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_at_end,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_at_end
@@ -93,11 +83,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdpreview_get_ns
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_commands_array,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_commands_array,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_commands_array
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_compute_cmdrow,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_compute_cmdrow,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_compute_cmdrow
@@ -138,19 +123,9 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_text
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_expand_user_command_name,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_user_command_name,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_user_command_name
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_find_ucmd,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_find_ucmd,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_find_ucmd
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_free_ucmd,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_free_ucmd,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_free_ucmd
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_get_cmdline_firstc,
@@ -176,11 +151,6 @@ check_upcall_same!(
     reovim_upcall_feat_cmp_get_text_locked_msg,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_text_locked_msg,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_text_locked_msg
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_get_user_command_name,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_user_command_name,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_user_command_name
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_get_user_input,
@@ -211,16 +181,6 @@ check_upcall_same!(
     reovim_upcall_feat_cmp_gotocmdline,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_gotocmdline,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_gotocmdline
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_parse_addr_type_arg,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_parse_addr_type_arg,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_parse_addr_type_arg
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_parse_compl_arg,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_parse_compl_arg,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_parse_compl_arg
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_putcmdline,
@@ -268,19 +228,9 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_tilde_replace
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_uc_add_command,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_add_command,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_add_command
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_uc_mods,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_mods,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_mods
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_ucmds_ptr,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ucmds_ptr,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ucmds_ptr
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_ui_ext_cmdline_block_append,

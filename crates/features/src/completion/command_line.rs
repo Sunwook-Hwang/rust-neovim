@@ -230,11 +230,6 @@ impl CommandLine {
         address_of(&self.prompt)
     }
 
-    /// The argument of the completion that `input()` asked for; null when there is none.
-    pub(super) fn input_argument_ptr(&self) -> *const u8 {
-        address_of(&self.input_argument)
-    }
-
     /// The size of the text's buffer.
     pub(super) fn capacity(&self) -> i32 {
         self.text

@@ -4,7 +4,6 @@ use core::{
     cell::{Cell, RefCell},
     ffi::{CStr, c_int},
     ops::Deref,
-    ptr,
 };
 use std::{ffi::CString, rc::Rc};
 
@@ -116,7 +115,8 @@ pub struct Expand {
     pub context: Cell<i32>,
     pub pattern_length: Cell<usize>,
     pub prefix: Cell<i32>,
-    pub argument: Cell<*mut u8>,
+    /// The function of `custom` and `customlist`.
+    argument: RefCell<Option<Rc<CStr>>>,
     pub lua_ref: Cell<c_int>,
     /// Where a script-local completion function was defined.
     pub script_context: Cell<OptionContext>,
@@ -147,7 +147,7 @@ impl Expand {
             context: Cell::new(NOTHING),
             pattern_length: Cell::new(0),
             prefix: Cell::new(0),
-            argument: Cell::new(ptr::null_mut()),
+            argument: RefCell::new(None),
             lua_ref: Cell::new(0),
             script_context: Cell::new(OptionContext {
                 id: 0,
@@ -220,6 +220,16 @@ impl Expand {
         self.matches.swap(&matches);
         self.search_direction.swap(&search_direction);
         self.pre_incsearch_position.swap(&pre_incsearch_position);
+    }
+
+    /// The function that finds the names of a `custom` or `customlist` completion. It stays as it is
+    /// when the function deletes the command that it completes.
+    pub fn argument(&self) -> Option<Rc<CStr>> {
+        self.argument.borrow().clone()
+    }
+
+    pub fn set_argument(&self, argument: Option<&CStr>) {
+        self.argument.replace(argument.map(Rc::from));
     }
 
     /// How many names were found; -1 before a search.

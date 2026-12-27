@@ -1,14 +1,14 @@
 //! Built-in and user-command lookup retains Native table ordering and abbreviations.
 use super::arguments::reovim_cmd_one_letter;
-use crate::completion::{
-    registry::{reovim_expand_user_command_name, reovim_get_user_command_name},
-    user_context::reovim_find_ucmd,
-};
+use crate::completion::user_context::reovim_find_ucmd;
 pub use crate::ex_cmds_table::Definition;
 use crate::ex_cmds_table::Handler;
 use core::ffi::CStr;
 use reovim_base::{ex_scan::skip_ex_range, expand::UserCommandMatch};
-use reovim_features::ex_command::ExCommand;
+use reovim_features::{
+    completion::registry::{reovim_expand_user_command_name, user_command},
+    ex_command::ExCommand,
+};
 pub struct Modifier {
     pub name: &'static CStr,
     pub minimum: i32,
@@ -306,9 +306,8 @@ pub(crate) fn full_command_name(text: &[u8]) -> Option<Vec<u8>> {
             .get(index)
             .map(|command| command.name.to_bytes().to_vec());
     };
-    let name = reovim_get_user_command_name(user.index, found.index);
-    // SAFETY: The name of the user command that was just found.
-    (!name.is_null()).then(|| unsafe { CStr::from_ptr(name.cast()) }.to_bytes().to_vec())
+    let command = user_command(user.index, found.index)?;
+    Some(command.name.to_bytes().to_vec())
 }
 /// Returns the command name for built-in or user command `index` during completion.
 pub fn reovim_cmd_get_name(_context: &reovim_base::expand::Expand, index: i32) -> *mut u8 {

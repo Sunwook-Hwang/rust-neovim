@@ -1,10 +1,10 @@
 //! User-command execution and substitution, preserving reentrant command lifetimes.
 use super::expansion::{ExpansionState, expand_token};
 use super::modifiers::CommandModifiers;
-use super::registry::Command;
+use super::registry::{Callback, Command};
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::{startup::globals_retired, value::abi_types::Exarg};
+use crate::{script::LuaCallback, startup::globals_retired, value::abi_types::Exarg};
 
 /// The command to execute for one call: `replacement` with its `<...>` tokens expanded and
 /// `K_SPECIAL` decoded.
@@ -51,7 +51,7 @@ fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
             arguments: command.words().map(Iterator::collect),
             line1: i64::from(command.line1),
             line2: i64::from(command.line2),
-            default: cmd.default,
+            default: cmd.definition.default,
             address_count: command.addr_count,
             register: command.regname,
             force: command.forceit != 0,
@@ -66,72 +66,60 @@ fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
     }
 }
 
+/// Runs a user command. It can be deleted or defined again meanwhile: what runs is the command that
+/// was found, which this holds.
 pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
-    // SAFETY: `useridx` is the index of a command in the table that `cmdidx` names.
-    unsafe {
-        let array = if record.cmdidx == retired::CMD_USER {
-            retired::ucmds_ptr()
-        } else {
-            super::registry::local_commands()
-        };
-        let cmd = (*array)
-            .data
-            .cast::<Command>()
-            .offset(record.useridx as isize);
-        if preview {
-            assert!((*cmd).preview_reference > 0);
-            return crate::upcalls::reovim_lua_do_ucmd(
-                &crate::script::LuaCommand {
-                    reference: (*cmd).preview_reference,
-                    name: core::ffi::CStr::from_ptr((*cmd).name.cast()),
-                    flags: (*cmd).flags,
-                    default: (*cmd).default,
-                },
-                record,
-                true,
-            );
-        }
-        if (*cmd).native_reference != 0 {
-            let id = (*cmd).native_reference;
+    // The arguments of the command line can hold an expression that deleted it.
+    let Some(cmd) = super::registry::user_command(record.useridx, record.cmdidx) else {
+        return 0;
+    };
+    let definition = &cmd.definition;
+    let lua = |callback: &LuaCallback, record: &mut ExCommand<'_>| {
+        crate::upcalls::reovim_lua_do_ucmd(
+            &crate::script::LuaCommand {
+                reference: callback.reference(),
+                name: &cmd.name,
+                flags: definition.flags,
+                default: definition.default,
+            },
+            record,
+            preview,
+        )
+    };
+    if preview {
+        let callback = definition.preview.as_ref();
+        return lua(callback.expect("a command with a preview"), record);
+    }
+    match &definition.callback {
+        Some(Callback::Native(callback)) => {
             let _ = crate::script::native::call(
-                crate::script::native::NativeRef(id),
+                crate::script::native::NativeRef(callback.reference()),
                 &crate::script::native::NativeEvent::Call(&[]),
             );
             return 0;
         }
-        if (*cmd).lua_reference > 0 {
-            crate::upcalls::reovim_lua_do_ucmd(
-                &crate::script::LuaCommand {
-                    reference: (*cmd).lua_reference,
-                    name: core::ffi::CStr::from_ptr((*cmd).name.cast()),
-                    flags: (*cmd).flags,
-                    default: (*cmd).default,
-                },
-                record,
-                false,
-            );
+        Some(Callback::Lua(callback)) => {
+            lua(callback, record);
             return 0;
         }
-        let mut command = expand_replacement(bytes((*cmd).replacement), &state(record, &*cmd));
-        command.push(0);
-        let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
-        let script = restore.then(|| {
-            reovim_base::editor_globals::CURRENT_SCRIPT.enter(
-                crate::value::abi_types::ScriptContext {
-                    id: (*cmd).context.id,
-                    ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
-                },
-            )
-        });
-        crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
-            CStr::from_bytes_until_nul(&command).ok(),
-            record.source.get(),
-            retired::DOCMD_FLAGS,
-        );
-        // execute can redefine commands and invalidate cmd; do not dereference it again.
-        drop(script);
-        0
+        None => {}
     }
+    let mut command = expand_replacement(cmd.replacement.to_bytes(), &state(record, &cmd));
+    command.push(0);
+    let keep_script = definition.flags & retired::ATTRIBUTE_MASKS[2] != 0;
+    let script = (!keep_script).then(|| {
+        reovim_base::editor_globals::CURRENT_SCRIPT.enter(crate::value::abi_types::ScriptContext {
+            id: cmd.context.id,
+            ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
+        })
+    });
+    crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+        CStr::from_bytes_until_nul(&command).ok(),
+        record.source.get(),
+        retired::DOCMD_FLAGS,
+    );
+    drop(script);
+    0
 }
 
 #[cfg(test)]

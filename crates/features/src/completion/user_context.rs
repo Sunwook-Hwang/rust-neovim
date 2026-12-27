@@ -1,7 +1,8 @@
 //! User-command lookup and completion context, borrowing Native parser storage.
-use super::registry::{Command, cmd_name_bytes, commands_slice, local_commands};
+use super::registry::{Command, Table};
 use super::*;
 use reovim_base::expand::UserCommandMatch;
+use std::rc::Rc;
 pub mod usercmd_retired;
 
 fn is_plain_cmd_name(cmd: &[u8]) -> bool {
@@ -122,21 +123,21 @@ fn parse_user_cmd_context(input: &[u8]) -> UserCmdContextOutcome {
 /// the buffer come first, but one of them does not hide a global command with the same prefix.
 fn find_command<'a>(
     name: &[u8],
-    local: &'a [Command],
-    global: &'a [Command],
-) -> Option<(UserCommandMatch, &'a Command)> {
+    local: &'a [Rc<Command>],
+    global: &'a [Rc<Command>],
+) -> Option<(UserCommandMatch, &'a Rc<Command>)> {
     let plain = is_plain_cmd_name(name);
     let mut best = None;
     let mut found = false;
     let mut ambiguous = false;
     'arrays: for (buffer_local, commands) in [(true, local), (false, global)] {
         let start = if plain && commands.len() >= 16 {
-            commands.partition_point(|entry| cmp_prefix_bytes(cmd_name_bytes(entry), name).is_lt())
+            commands.partition_point(|entry| cmp_prefix_bytes(entry.name.to_bytes(), name).is_lt())
         } else {
             0
         };
         for (index, command) in commands.iter().enumerate().skip(start) {
-            let Some(candidate) = match_user_cmd_name(name, cmd_name_bytes(command), plain) else {
+            let Some(candidate) = match_user_cmd_name(name, command.name.to_bytes(), plain) else {
                 continue;
             };
             if found && !candidate.exact {
@@ -150,8 +151,8 @@ fn find_command<'a>(
             let found = UserCommandMatch {
                 buffer_local,
                 index: index as i32,
-                flags: command.flags,
-                address: command.address,
+                flags: command.definition.flags,
+                address: command.definition.address,
                 name_length: Some(candidate.match_len),
                 exact: candidate.exact,
             };
@@ -170,9 +171,13 @@ fn find_command<'a>(
 }
 
 /// [`find_command`] among the commands of the current buffer and the global ones.
-pub(crate) fn find_user_command<'a>(name: &[u8]) -> Option<(UserCommandMatch, &'a Command)> {
-    let global = commands_slice(usercmd_retired::ucmds_ptr());
-    find_command(name, commands_slice(local_commands()), global)
+pub(crate) fn find_user_command(name: &[u8]) -> Option<(UserCommandMatch, Rc<Command>)> {
+    Table::local().read(|local| {
+        Table::Global.read(|global| {
+            let (found, command) = find_command(name, local, global)?;
+            Some((found, command.clone()))
+        })
+    })
 }
 /// Offset in `argument` where the command that `:command` defines starts, once its attributes and
 /// name are complete.

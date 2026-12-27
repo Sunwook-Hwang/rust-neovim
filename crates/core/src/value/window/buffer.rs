@@ -1212,7 +1212,7 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         if flags & 2 != 0 {
             super::host::init_changedtick(b.as_ptr());
         }
-        super::host::clear_user_commands(b.field_ptr(buf::USER_COMMANDS).cast());
+        super::host::clear_user_commands(BufferNumber::of(b.as_ref()));
         super::host::free_extmarks(b.as_ptr());
         super::host::clear_buffer_mappings(b.as_ref(), false);
         super::host::clear_buffer_mappings(b.as_ref(), true);
