@@ -63,7 +63,8 @@ rrt!(
     (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
-const _: fn(&core::ffi::CStr, N, &mut dyn FnMut(&[&core::ffi::CStr], B)) -> N =
+type EachRuntimeFile<'a> = &'a mut (dyn FnMut(&[&core::ffi::CStr], B) + 'a);
+const _: fn(&core::ffi::CStr, N, EachRuntimeFile<'_>) -> N =
     reovim_text::upcalls::reovim_upcall_l4e_do_in_runtimepath;
 crt!(reovim_upcall_l4e_runtime_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());
