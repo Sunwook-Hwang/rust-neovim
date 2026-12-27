@@ -315,30 +315,20 @@ pub fn reovim_upcall_l6u_menu_set_context(
     crate::menu::completion::set_context_in_menu_cmd(xp, command, argument, force);
 }
 
-/// # Safety
-/// Parses menu command mode prefix flags.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_get_cmd_modes")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_cmd_modes(
-    cmd: *const u8,
-    forceit: bool,
-    noremap: *mut i32,
-    unmenu: *mut bool,
-) -> i32 {
-    // SAFETY: caller guarantees `cmd`, `noremap`, and `unmenu` are valid pointers.
-    unsafe { crate::menu::retired::get_menu_cmd_modes(cmd, forceit, noremap, unmenu) }
+/// The modes of the menu command `command`, by its prefix.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_menu_get_cmd_modes(command: &core::ffi::CStr, force: bool) -> i32 {
+    crate::menu::parse_menu_cmd_modes_bytes(command.to_bytes(), force).0
 }
 
-/// # Safety
-/// Populates `list` with menu entries matching `path_name` and `modes`.
-#[unsafe(export_name = "reovim_upcall_l6u_menu_get")]
-pub unsafe fn reovim_upcall_l6u_menu_get(
-    path_name: *mut u8,
+/// Appends the menu entries that `path` and `modes` name to `list`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_menu_get(
+    path: &core::ffi::CStr,
     modes: i32,
-    list: *mut crate::value::List,
+    list: &mut crate::value::List,
 ) -> bool {
-    // SAFETY: caller guarantees `path_name` is a valid NUL-terminated string and `list` is a live mutable `List`.
-    let (path, list_ref) = unsafe { (core::ffi::CStr::from_ptr(path_name.cast()), &mut *list) };
-    crate::menu::retired::menu_get(path, modes, list_ref)
+    crate::menu::metadata::menu_get(path, modes, list)
 }
 
 /// `reovim-command` declares these services as safe. A definition that is an `unsafe fn`, or that

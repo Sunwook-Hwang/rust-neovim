@@ -1301,23 +1301,17 @@ pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
         dictionary.add_bool(b"scrollbar", s.scrollbar.get() != 0);
     });
 }
-fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
-    let selected = pum_state(|s| s.selected.get());
-    let Some(entry) = usize::try_from(selected).ok().and_then(|selected| {
-        menu.children()
-            .filter(|entry| entry.modes & entry.enabled & mode != 0)
-            .nth(selected)
-            .map(|entry| ptr::from_ref(entry).cast_mut())
-    }) else {
+fn execute_menu(menu: &crate::menu::ownership::Menu, mode: i32) {
+    let Ok(selected) = usize::try_from(pum_state(|s| s.selected.get())) else {
         return;
     };
-    // SAFETY: `entry` is a live node of `menu`'s tree; the command is empty.
-    unsafe {
-        crate::menu::execution::reovim_execute_menu(
-            Some(&crate::value::abi_types::Exarg::new()),
-            entry,
-            -1,
-        );
+    let entries = menu.children.menus();
+    let mut entries = entries
+        .iter()
+        .filter(|entry| entry.modes.get() & entry.enabled.get() & mode != 0);
+    if let Some(entry) = entries.nth(selected) {
+        let command = crate::value::abi_types::Exarg::new();
+        crate::menu::execution::execute_menu(Some(&command), entry, -1);
     }
 }
 fn show_external<'a>(
@@ -1725,7 +1719,7 @@ fn mouse_event_option(enabled: bool) {
         },
     );
 }
-pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
+pub(crate) fn reovim_pum_show_popupmenu(menu: &crate::menu::ownership::Menu) {
     // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
     unsafe {
         undisplay(true);
@@ -1738,14 +1732,13 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                 reovim_base::editor_globals::finish_op(),
             );
             let mut names = Vec::new();
-            for entry in menu.children() {
-                let displayed = entry.displayed_cstr();
-                if displayed.is_some_and(|d| crate::text::menu_is_separator_bytes(d.to_bytes())) {
+            let entries = menu.children.menus();
+            for entry in &entries {
+                let displayed = entry.displayed().to_bytes();
+                if crate::text::menu_is_separator_bytes(displayed) {
                     names.push(&b""[..]);
-                } else if entry.modes & entry.enabled & mode != 0
-                    && let Some(text) = displayed
-                {
-                    names.push(text.to_bytes());
+                } else if entry.modes.get() & entry.enabled.get() & mode != 0 {
+                    names.push(displayed);
                 }
             }
             state.size.set(names.len() as i32);
@@ -1821,38 +1814,32 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
     }
 }
 pub fn reovim_pum_make_popup(path: &CStr, mouse: i32) {
-    // SAFETY: Main-thread popup menu positioning and lookup follow Neovim window invariants.
-    unsafe {
-        if mouse == 0 {
-            let win_ref = crate::value::window::host::curwin_live().expect("live curwin");
-            let view = win_ref.read(win::GRIDVIEW);
-            reovim_base::editor_globals::set_mouse_row(view.row + win_ref.read(win::WROW));
-            reovim_base::editor_globals::set_mouse_col(
-                view.col
-                    + if win_ref.read(win::RIGHTLEFT) != 0 {
-                        win_ref.read(win::VIEW_WIDTH) - win_ref.read(win::WCOL) - 1
-                    } else {
-                        win_ref.read(win::WCOL)
-                    },
+    if mouse == 0 {
+        let win_ref = crate::value::window::host::curwin_live().expect("live curwin");
+        let view = win_ref.read(win::GRIDVIEW);
+        reovim_base::editor_globals::set_mouse_row(view.row + win_ref.read(win::WROW));
+        reovim_base::editor_globals::set_mouse_col(
+            view.col
+                + if win_ref.read(win::RIGHTLEFT) != 0 {
+                    win_ref.read(win::VIEW_WIDTH) - win_ref.read(win::WCOL) - 1
+                } else {
+                    win_ref.read(win::WCOL)
+                },
+        );
+        if crate::ui::reovim_ui_has(6) {
+            reovim_base::editor_globals::set_mouse_grid(view.target.map_or(1, |g| g.handle.get()));
+        } else if !is_default_grid(view.target) {
+            reovim_base::editor_globals::set_mouse_grid(0);
+            reovim_base::editor_globals::set_mouse_row(
+                reovim_base::editor_globals::mouse_row() + win_ref.read(win::ROW),
             );
-            if crate::ui::reovim_ui_has(6) {
-                reovim_base::editor_globals::set_mouse_grid(
-                    view.target.map_or(1, |g| g.handle.get()),
-                );
-            } else if !is_default_grid(view.target) {
-                reovim_base::editor_globals::set_mouse_grid(0);
-                reovim_base::editor_globals::set_mouse_row(
-                    reovim_base::editor_globals::mouse_row() + win_ref.read(win::ROW),
-                );
-                reovim_base::editor_globals::set_mouse_col(
-                    reovim_base::editor_globals::mouse_col() + win_ref.read(win::COL),
-                );
-            }
+            reovim_base::editor_globals::set_mouse_col(
+                reovim_base::editor_globals::mouse_col() + win_ref.read(win::COL),
+            );
         }
-        let menu = crate::menu::tree::reovim_menu_find(path);
-        if let Some(menu_ref) = menu.as_mut() {
-            reovim_pum_show_popupmenu(menu_ref);
-        }
+    }
+    if let Some(menu) = crate::menu::tree::submenu_by_name(path) {
+        reovim_pum_show_popupmenu(&menu);
     }
 }
 fn enter_window(window: WindowRef, undo: bool) {

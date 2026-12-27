@@ -165,25 +165,14 @@ pub fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
     {
         let mut mode_buffer = [0u8; 65];
         let text = safe_tv::get_string_buf(arg1, &mut mode_buffer).unwrap_or(c"");
-        // SAFETY: `text` is a valid NUL-terminated `CStr` on the editor main thread.
-        modes = unsafe {
-            funcs_retired::native::get_menu_cmd_modes(
-                text.as_ptr().cast(),
-                false,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        };
+        modes = funcs_retired::native::get_menu_cmd_modes(text, false);
     }
     let mut path_buffer = [0u8; 65];
     let path = args
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut path_buffer))
         .unwrap_or(c"");
-    // SAFETY: `path` is a valid NUL-terminated `CStr` and `list` is a live `List`.
-    unsafe {
-        funcs_retired::native::menu_get(path.as_ptr().cast_mut().cast(), modes, list.as_ptr());
-    }
+    funcs_retired::native::menu_get(path, modes, &mut list);
 }
 
 pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {

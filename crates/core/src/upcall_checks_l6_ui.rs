@@ -171,5 +171,5 @@ r!(
         B
     )
 );
-c!(reovim_upcall_l6u_menu_get_cmd_modes, (*const u8, B, *mut N, *mut B) -> N);
-c!("Rust" reovim_upcall_l6u_menu_get, (*mut u8, N, *mut crate::value::List) -> B);
+r!(reovim_upcall_l6u_menu_get_cmd_modes, (&core::ffi::CStr, B) -> N);
+r!(reovim_upcall_l6u_menu_get, (&core::ffi::CStr, N, &mut crate::value::List) -> B);

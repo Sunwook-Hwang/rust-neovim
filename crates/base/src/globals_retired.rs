@@ -138,7 +138,6 @@ pub static no_mapping: AtomicI32 = AtomicI32::new(0);
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static os_buf: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static search_match_endcol: AtomicI32 = AtomicI32::new(0);
@@ -148,7 +147,6 @@ pub static search_match_lines: AtomicI32 = AtomicI32::new(0);
 /// `editor_globals::starting()`.
 #[unsafe(no_mangle)]
 pub static starting: AtomicI32 = AtomicI32::new(2);
-pub static sys_menu: Align8<8> = Align8([0; 8]);
 /// A C `bool` that test scripts set through LuaJIT's FFI: typed-ahead input counts as absent.
 #[unsafe(no_mangle)]
 pub static test_disable_char_avail: AtomicBool = AtomicBool::new(false);

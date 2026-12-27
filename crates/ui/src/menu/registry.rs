@@ -1,8 +1,19 @@
-//! Menu registration owns Native tree links and alias-aware mapping slots.
-use super::retired;
-use super::{ownership::*, tree::*};
-use crate::allocation::{reovim_xcalloc, reovim_xmemdupz};
-use core::{mem::size_of, ptr};
+//! `:menu` and its relatives change the menu tree.
+use super::ownership::{
+    Level, Mapping, Menu, MenuPart, build_popup_mode_name, character_len, menu_path_parts,
+    parse_menu_text_bytes, translated_name, with_root_menus,
+};
+use super::retired::{self, MenuTreeError};
+use super::tree::{enable_menus, refused_while_locked, remove_menus};
+use std::{borrow::Cow, rc::Rc};
+
+/// What a `:menu` command gives to the entry it defines.
+struct NewEntry<'a> {
+    modes: i32,
+    keys: &'a [u8],
+    noremap: i32,
+    silent: bool,
+}
 
 /// Pure Safe Rust builder for `:amenu` mode-specific prefix/suffix wrapping (`\x03...\x1c\x07` for
 /// visual/select/op-pending/cmdline modes and `\x1c\x0f...` for insert mode).
@@ -137,298 +148,203 @@ fn parse_menu_enable_flag(bytes: &[u8]) -> (i32, usize) {
         (-1, 0)
     }
 }
-fn add_menu_path(
-    path: &[u8],
-    argument: &Menu,
-    priorities: &[i32; 11],
-    mapping: Option<&[u8]>,
-) -> i32 {
-    let mut modes = argument.modes;
-    let parts = menu_path_parts(path);
-    // SAFETY: Manipulates the main-thread `root_menu` linked list of owned `Menu` nodes.
-    unsafe {
-        let mut menu = ptr::null_mut::<Menu>();
-        let mut parent = ptr::null_mut::<Menu>();
-        let mut displayed = ptr::null_mut::<u8>();
-        let mut priority = 0;
-        let mut old_modes = 0;
-        let root = crate::startup::globals_retired::root_menu
-            .get()
-            .cast::<*mut Menu>();
-        let mut link = root;
-        let mut failed = false;
-        for (index, part) in parts.iter().enumerate() {
-            let last = index + 1 == parts.len();
-            let translation = reovim_menutrans_lookup(part);
-            let (name, english) = if translation.is_null() {
-                (part.as_slice(), None)
-            } else {
-                (crate::options::bytes(translation), Some(part.as_slice()))
-            };
-            displayed = reovim_menu_text(name, None, None);
-            if *displayed == 0 {
-                retired::reovim_menu_native_registry_error(0, ptr::null());
-                failed = true;
-                break;
-            }
-            let shown = crate::options::bytes(displayed);
-            let wanted = [name, shown].map(MenuPart::new);
-            let wanted = &wanted[usize::from(shown == name)..];
-            let mut lower = link;
-            menu = *link;
-            while !menu.is_null() {
-                if wanted.iter().any(|part| (*menu).matches(part)) {
-                    if last && !(*menu).children.is_null() {
-                        if !*(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
-                            retired::reovim_menu_native_registry_error(1, ptr::null());
-                        }
-                        failed = true;
-                        break;
-                    }
-                    if !last && (*menu).children.is_null() {
-                        if !*(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
-                            retired::reovim_menu_native_registry_error(2, ptr::null());
-                        }
-                        failed = true;
-                        break;
-                    }
-                    break;
-                }
-                link = ptr::addr_of_mut!((*menu).next);
-                if (!parent.is_null() || super::reovim_menu_is_menubar((*menu).name))
-                    && (*menu).priority <= priorities[priority]
-                {
-                    lower = link;
-                }
-                menu = (*menu).next;
-            }
-            if failed {
-                break;
-            }
-            if menu.is_null() {
-                if last && parent.is_null() {
-                    retired::reovim_menu_native_registry_error(3, ptr::null());
-                    failed = true;
-                    break;
-                }
-                if super::reovim_menu_is_separator(displayed) && !last {
-                    retired::reovim_menu_native_registry_error(4, ptr::null());
-                    failed = true;
-                    break;
-                }
-                menu = reovim_xcalloc(1, size_of::<Menu>()).cast();
-                (*menu).modes = modes;
-                (*menu).enabled = 127;
-                (*menu).name = reovim_xmemdupz(name.as_ptr().cast(), name.len()).cast();
-                (*menu).displayed = reovim_menu_text(
-                    name,
-                    Some(&mut (*menu).mnemonic),
-                    Some(&mut (*menu).accelerator),
-                );
-                if let Some(english) = english {
-                    (*menu).english =
-                        reovim_xmemdupz(english.as_ptr().cast(), english.len()).cast();
-                    (*menu).english_displayed = reovim_menu_text(english, None, None);
-                }
-                (*menu).set_keys();
-                (*menu).priority = priorities[priority];
-                (*menu).parent = parent;
-                (*menu).next = *lower;
-                *lower = menu;
-                old_modes = 0;
-            } else {
-                old_modes = (*menu).modes;
-                (*menu).modes |= modes;
-                (*menu).enabled |= modes;
-            }
-            link = ptr::addr_of_mut!((*menu).children);
-            parent = menu;
-            reovim_base::allocation::ops::free(displayed.cast());
-            displayed = ptr::null_mut();
-            if priority + 1 < priorities.len() && priorities[priority + 1] != -1 {
-                priority += 1;
+/// Defines the entry that `parts` lead to and the submenus on the way to it. After an error, which is reported, no
+/// submenu stays that was made for it.
+fn add_menu(parts: &[Vec<u8>], entry: &NewEntry<'_>, priorities: &[i32; 11]) {
+    let mut way: Vec<Rc<Menu>> = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
+        let last = index + 1 == parts.len();
+        let priority = priorities[index.min(9)];
+        let step = match way.last() {
+            None => with_root_menus(|roots| step_into(roots, true, part, last, entry, priority)),
+            Some(menu) => step_into(&menu.children, false, part, last, entry, priority),
+        };
+        match step {
+            Ok(menu) => way.push(menu),
+            Err(error) => {
+                error.report();
+                remove_empty_way(way);
+                return;
             }
         }
-        if failed {
-            reovim_base::allocation::ops::free(displayed.cast());
-            while !parent.is_null() && (*parent).children.is_null() {
-                link = if (*parent).parent.is_null() {
-                    root
-                } else {
-                    ptr::addr_of_mut!((*(*parent).parent).children)
-                };
-                while !(*link).is_null() && *link != parent {
-                    link = ptr::addr_of_mut!((**link).next);
-                }
-                if (*link).is_null() {
-                    break;
-                }
-                parent = (*parent).parent;
-                reovim_free_menu(&mut *link);
-            }
-            return 0;
-        }
-        let all = modes & 17 == 17;
-        if *(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
-            modes &= !old_modes;
-        }
-        if !menu.is_null() && modes != 0 {
-            // The command owns a stable RHS while slot strings are replaced.
-            // Reuse its length for shared duplication and every amenu prefix.
-            let shared = match mapping {
-                None => ptr::null_mut(),
-                Some(bytes) => reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast::<u8>(),
-            };
-            let mapping_bytes = mapping.unwrap_or(&[]);
-            for bit in 0..8 {
-                if modes & (1 << bit) != 0 {
-                    reovim_free_menu_string(&mut *menu, bit);
-                    if let Some(wrapped) = build_amenu_mode_mapping(bit, all, mapping_bytes) {
-                        (*menu).strings[bit] =
-                            reovim_xmemdupz(wrapped.as_ptr().cast(), wrapped.len()).cast();
-                    } else {
-                        (*menu).strings[bit] = shared;
-                    }
-                    (*menu).noremap[bit] = argument.noremap[0];
-                    (*menu).silent[bit] = argument.silent[0];
-                }
-            }
-        }
-        1
     }
+    let Some(menu) = way.last() else {
+        return;
+    };
+    let all = entry.modes & 17 == 17;
+    let shared: Rc<[u8]> = Rc::from(entry.keys);
+    for bit in 0..8 {
+        if entry.modes & (1 << bit) != 0 {
+            let wrapped = build_amenu_mode_mapping(bit, all, entry.keys);
+            menu.set_mapping(
+                bit,
+                Some(Mapping {
+                    keys: wrapped.map_or_else(|| Rc::clone(&shared), Rc::from),
+                    noremap: entry.noremap,
+                    silent: entry.silent,
+                }),
+            );
+        }
+    }
+}
+/// The menu that `part` names in `level`, with the modes of `entry` added, or a new one there.
+fn step_into(
+    level: &Level,
+    top: bool,
+    part: &[u8],
+    last: bool,
+    entry: &NewEntry<'_>,
+    priority: i32,
+) -> Result<Rc<Menu>, MenuTreeError<'static>> {
+    let translation = translated_name(part);
+    let name = translation.as_deref().unwrap_or(part);
+    let displayed = parse_menu_text_bytes(name).0;
+    if displayed.is_empty() {
+        return Err(MenuTreeError::EmptyName);
+    }
+    let wanted = [name, &displayed].map(MenuPart::new);
+    let wanted = &wanted[usize::from(displayed == name)..];
+    // Menus that are not in the menu bar (PopUp and ToolBar) do not count for the place of a new one.
+    let counts = |menu: &Menu| !top || super::menu_is_menubar_bytes(menu.name_bytes());
+    match level.find_or_place(wanted, priority, counts) {
+        Ok(menu) => {
+            if last && menu.has_children() {
+                return Err(MenuTreeError::IsSubmenu);
+            }
+            if !last && !menu.has_children() {
+                return Err(MenuTreeError::NotSubmenu);
+            }
+            menu.modes.set(menu.modes.get() | entry.modes);
+            menu.enabled.set(menu.enabled.get() | entry.modes);
+            Ok(menu)
+        }
+        Err(_) if last && top => Err(MenuTreeError::ItemInMenuBar),
+        Err(_) if !last && super::menu_is_separator_bytes(&displayed) => {
+            Err(MenuTreeError::SeparatorInPath)
+        }
+        Err(place) => {
+            let english = translation.is_some().then_some(part);
+            let menu = Rc::new(Menu::new(name, english, entry.modes, priority));
+            level.insert(place, Rc::clone(&menu));
+            Ok(menu)
+        }
+    }
+}
+/// Takes the submenus at the end of `way` that have no entry out of the tree.
+fn remove_empty_way(mut way: Vec<Rc<Menu>>) {
+    while let Some(menu) = way.pop().filter(|menu| !menu.has_children()) {
+        let removed = match way.last() {
+            None => with_root_menus(|roots| roots.remove(&menu)),
+            Some(parent) => parent.children.remove(&menu),
+        };
+        if !removed {
+            break;
+        }
+    }
+}
+/// `path` and, for the PopUp menu, its form for each of the `modes`.
+fn popup_paths(path: &[u8], modes: i32) -> impl Iterator<Item = Vec<Vec<u8>>> + '_ {
+    let bits = if path.starts_with(b"PopUp") {
+        0..7
+    } else {
+        0..0
+    };
+    bits.filter(move |bit| modes & (1 << bit) != 0)
+        .map(move |bit: usize| {
+            let mode = super::MENU_MODE_NAMES[bit].to_bytes();
+            menu_path_parts(&build_popup_mode_name(path, mode))
+        })
+}
+/// `text` up to its NUL.
+fn until_nul(text: &[u8]) -> &[u8] {
+    text.split(|&byte| byte == 0).next().unwrap_or_default()
 }
 /// `:menu`, `:unmenu` and their forms for modes.
 pub fn ex_menu(command: &crate::value::abi_types::Exarg) {
-    let (address_count, line2) = (command.addr_count, command.line2);
-    // The parsing cuts the text into parts.
+    // The parsing cuts the text into parts, each ends in a NUL.
     let mut text = command.argument().to_bytes_with_nul().to_vec();
-    let mut arg = text.as_mut_ptr();
-    // SAFETY: `arg` moves along `text`, which ends in a NUL; the menu tree is live on the main thread.
-    unsafe {
-        let mut remap = 0;
-        let mut unmenu = false;
-        let modes = super::reovim_get_menu_cmd_modes(
-            command.command_text().as_ptr().cast(),
-            command.forceit != 0,
-            &mut remap,
-            &mut unmenu,
-        );
-        let mut silent = false;
-        let flags_consumed =
-            parse_menu_flags_prefix(crate::options::bytes(arg), &mut remap, &mut silent);
-        arg = arg.add(flags_consumed);
-        if crate::options::bytes(arg).starts_with(b"icon=") {
-            arg = arg.add(5);
-            let icon_buf_len = crate::options::bytes(arg).len() + 1;
-            let icon_buf = core::slice::from_raw_parts_mut(arg, icon_buf_len);
-            let next_off = unescape_menu_icon_in_place(icon_buf, |tail| {
-                retired::utfc_ptr2len(tail.as_ptr()) as usize
-            });
-            arg = arg.add(next_off);
-        }
-        let (priorities, prio_consumed) =
-            parse_menu_priorities(crate::options::bytes(arg), address_count, line2);
-        arg = arg.add(prio_consumed);
-        let (enable, enable_consumed) = parse_menu_enable_flag(crate::options::bytes(arg));
-        arg = arg.add(enable_consumed);
-        if *arg == 0 {
-            super::display::reovim_show_menus(c"", modes);
-            return;
-        }
-        let mut path = arg;
-        if *path == b'.' {
-            retired::reovim_menu_native_registry_error(5, path);
-            return;
-        }
-        let mut mapping = super::reovim_menu_translate_tab_and_shift(arg);
-        if *mapping == 0 && !unmenu && enable == -1 {
-            super::display::reovim_show_menus(core::ffi::CStr::from_ptr(path.cast()), modes);
-            return;
-        }
-        if *mapping != 0 && (unmenu || enable != -1) {
-            retired::reovim_menu_native_registry_error(6, mapping);
-            return;
-        }
-        let root = crate::startup::globals_retired::root_menu
-            .get()
-            .cast::<*mut Menu>();
-        if enable != -1 {
-            if crate::options::bytes(path) == b"*" {
-                path = c"".as_ptr().cast_mut().cast();
-            }
-            let path = crate::options::bytes(path);
-            if path.starts_with(b"PopUp") {
-                for bit in 0..7usize {
-                    if modes & (1 << bit) != 0 {
-                        let popup = build_popup_mode_name(path, retired::MENU_MODE_NAMES[bit]);
-                        menu_enable_recurse(
-                            (*root).as_mut(),
-                            &menu_path_parts(&popup),
-                            127,
-                            enable != 0,
-                        );
-                    }
-                }
-            }
-            menu_enable_recurse((*root).as_mut(), &menu_path_parts(path), modes, enable != 0);
-        } else if unmenu {
-            if reovim_is_menus_locked() != 0 {
-                return;
-            }
-            if crate::options::bytes(path) == b"*" {
-                path = c"".as_ptr().cast_mut().cast();
-            }
-            let path = crate::options::bytes(path);
-            if path.starts_with(b"PopUp") {
-                for bit in 0..7usize {
-                    if modes & (1 << bit) != 0 {
-                        let popup = build_popup_mode_name(path, retired::MENU_MODE_NAMES[bit]);
-                        reovim_remove_menu(root, &menu_path_parts(&popup), 127, true);
-                    }
-                }
-            }
-            reovim_remove_menu(root, &menu_path_parts(path), modes, false);
-        } else {
-            if reovim_is_menus_locked() != 0 {
-                return;
-            }
-            let mut buffer = ptr::null_mut();
-            if crate::text::case_compare::strcasecmp(mapping, c"<nop>".as_ptr().cast()) == 0 {
-                mapping = c"".as_ptr().cast_mut().cast();
-            } else if modes & 128 == 0 {
-                mapping = crate::keycodes::reovim_replace_termcodes(
-                    mapping,
-                    crate::options::bytes(mapping).len(),
-                    &mut buffer,
-                    0,
-                    2,
-                    ptr::null_mut(),
-                    reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
-                );
-            }
-            let mut argument = Menu {
-                modes,
-                ..Menu::default()
-            };
-            argument.noremap[0] = remap;
-            argument.silent[0] = silent;
-            let path_bytes = crate::options::bytes(path);
-            let mapping_bytes = (!mapping.is_null()).then(|| crate::options::bytes(mapping));
-            add_menu_path(path_bytes, &argument, &priorities, mapping_bytes);
-            if path_bytes.starts_with(b"PopUp") {
-                for bit in 0..7usize {
-                    if modes & (1 << bit) != 0 {
-                        let popup =
-                            build_popup_mode_name(path_bytes, retired::MENU_MODE_NAMES[bit]);
-                        argument.modes = modes;
-                        add_menu_path(&popup, &argument, &priorities, mapping_bytes);
-                    }
-                }
-            }
-            reovim_base::allocation::ops::free(buffer.cast());
-        }
-        retired::ui_call_update_menu();
+    let (modes, mut remap, unmenu) =
+        super::parse_menu_cmd_modes_bytes(command.command_text().to_bytes(), command.forceit != 0);
+    let mut silent = false;
+    let mut at = parse_menu_flags_prefix(until_nul(&text), &mut remap, &mut silent);
+    if text[at..].starts_with(b"icon=") {
+        at += 5;
+        let arabic = crate::value::mbyte::arabic_shaping();
+        at += unescape_menu_icon_in_place(&mut text[at..], |tail| character_len(tail, arabic));
     }
+    let (priorities, consumed) =
+        parse_menu_priorities(until_nul(&text[at..]), command.addr_count, command.line2);
+    at += consumed;
+    let (enable, consumed) = parse_menu_enable_flag(until_nul(&text[at..]));
+    at += consumed;
+    if text[at] == 0 {
+        super::display::show_menus(b"", modes);
+        return;
+    }
+    if text[at] == b'.' {
+        MenuTreeError::InvalidPath(&text[at..]).report();
+        return;
+    }
+    let mapping_at = at + super::menu_translate_tab_and_shift_bytes(&mut text[at..]);
+    let path = until_nul(&text[at..]);
+    let keys = until_nul(&text[mapping_at..]);
+    if keys.is_empty() && !unmenu && enable == -1 {
+        super::display::show_menus(path, modes);
+        return;
+    }
+    if !keys.is_empty() && (unmenu || enable != -1) {
+        MenuTreeError::Trailing(keys).report();
+        return;
+    }
+    // For these two "*" means all menus.
+    let every = if path == b"*" { &[][..] } else { path };
+    let report = |result: Result<(), MenuTreeError<'_>>| {
+        if let Err(error) = result {
+            error.report();
+        }
+    };
+    if enable != -1 {
+        for popup in popup_paths(every, modes) {
+            report(with_root_menus(|roots| {
+                enable_menus(roots, &popup, 127, enable != 0)
+            }));
+        }
+        let parts = menu_path_parts(every);
+        report(with_root_menus(|roots| {
+            enable_menus(roots, &parts, modes, enable != 0)
+        }));
+    } else if refused_while_locked() {
+        return;
+    } else if unmenu {
+        for popup in popup_paths(every, modes) {
+            // A mode without this entry is no error.
+            let _ = with_root_menus(|roots| remove_menus(roots, &popup, 127));
+        }
+        let parts = menu_path_parts(every);
+        report(with_root_menus(|roots| remove_menus(roots, &parts, modes)));
+    } else {
+        let keys = if keys.eq_ignore_ascii_case(b"<nop>") {
+            Cow::Borrowed(&b""[..])
+        } else if modes & 128 != 0 {
+            Cow::Borrowed(keys)
+        } else {
+            let options = reovim_base::option_values::CPOPTIONS.read();
+            let keys = crate::keycodes::replace_termcodes(keys, 0, 2, None, options.to_bytes());
+            Cow::Owned(keys)
+        };
+        let entry = NewEntry {
+            modes,
+            keys: &keys,
+            noremap: remap,
+            silent,
+        };
+        add_menu(&menu_path_parts(path), &entry, &priorities);
+        // With all modes, to make ":amenu" work.
+        for popup in popup_paths(path, modes) {
+            add_menu(&popup, &entry, &priorities);
+        }
+    }
+    retired::ui_call_update_menu();
 }
 
 #[cfg(test)]

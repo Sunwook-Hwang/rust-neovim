@@ -383,16 +383,9 @@ pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
 fn insert_normal_keys(keys: &[u8], remap: i32, silent: bool) {
     crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(keys, remap, 0, true, silent);
 }
-/// # Safety
-/// Command is terminated and Native typeahead owns its inserted copy.
-pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
-    cmd: *mut u8,
-    remap: i32,
-    silent: bool,
-) {
-    // SAFETY: `cmd` is a NUL-terminated key sequence on the editor main thread.
-    let bytes = unsafe { CStr::from_ptr(cmd.cast()).to_bytes() };
-    insert_normal_keys(bytes, remap, silent);
+/// Types `keys`, as `:normal` does (`exec_normal_cmd()`).
+pub fn reovim_execute_normal_command(keys: &[u8], remap: i32, silent: bool) {
+    insert_normal_keys(keys, remap, silent);
     reovim_execute_normal(false, false);
 }
 pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {

@@ -1420,9 +1420,7 @@ pub use crate::command::lookup::{
     reovim_cmd_get_argt as excmd_get_argt, reovim_cmd_get_cmdidx as excmd_get_cmdidx,
     reovim_cmd_get_name as get_command_name,
 };
-pub use crate::command::normal::{
-    reovim_execute_normal_command as exec_normal_cmd, reovim_handle_did_throw as handle_did_throw,
-};
+pub use crate::command::normal::reovim_handle_did_throw as handle_did_throw;
 pub use crate::command::redirection::{
     reovim_cmd_mkdir as vim_mkdir_emsg, reovim_cmd_open_output as open_exfile,
 };

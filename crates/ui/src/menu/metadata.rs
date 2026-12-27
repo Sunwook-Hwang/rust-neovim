@@ -1,7 +1,6 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
-use super::ownership::{Menu, Siblings, named};
-use super::retired;
-use super::tree::reovim_find_menu;
+use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
+use super::tree::find_menu;
 use crate::value::{self, Dict, List, Value};
 use core::ffi::CStr;
 
@@ -12,16 +11,13 @@ fn first_mode(modes: i32) -> usize {
     (modes as u32 & 255).trailing_zeros() as usize
 }
 
-pub(crate) fn reovim_menu_get_recursive(
-    menu: Option<&Menu>,
-    modes: i32,
-) -> Option<&'static mut Dict> {
-    let menu = menu?;
-    if menu.modes & modes == 0 {
+/// The description of `menu` and its submenus. `None` when it has none of the `modes`.
+fn describe(menu: &Menu, modes: i32) -> Option<&'static mut Dict> {
+    if menu.modes.get() & modes == 0 {
         return None;
     }
     let dict = Dict::alloc_new(0);
-    let displayed = menu.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+    let displayed = menu.displayed().to_bytes();
     put_bytes(dict, b"name", displayed);
     dict.add_number(b"priority", i64::from(menu.priority));
     dict.add_number(b"hidden", i64::from(super::menu_is_hidden_bytes(displayed)));
@@ -33,33 +29,40 @@ pub(crate) fn reovim_menu_get_recursive(
     if let Some(accel) = menu.accelerator_bytes() {
         put_bytes(dict, b"actext", accel);
     }
-    if menu.modes & 128 != 0 && !menu.strings[7].is_null() {
-        put_bytes(dict, b"tooltip", menu.string_bytes(7));
+    if menu.modes.get() & 128 != 0
+        && let Some(tip) = menu.mapping(7)
+    {
+        put_bytes(dict, b"tooltip", &tip.keys);
     }
     if !menu.has_children() {
         let commands = Dict::alloc_new(0);
         for bit in 0..8 {
-            if menu.modes & modes & (1 << bit) != 0 {
+            if menu.modes.get() & modes & (1 << bit) != 0 {
                 let implementation = Dict::alloc_new(0);
+                let mapping = menu.mapping(bit);
+                let mapping = mapping.as_ref();
+                let noremap = mapping.map_or(0, |mapping| mapping.noremap);
+                let silent = mapping.is_some_and(|mapping| mapping.silent);
                 let rhs = crate::message::with_str2special(
-                    menu.string_bytes(bit),
+                    mapping.map_or(&[][..], |mapping| &mapping.keys),
                     false,
                     false,
                     value::duplicate_bytes,
                 );
                 implementation.add_allocated_string(b"rhs", rhs);
-                implementation.add_number(b"silent", i64::from(menu.silent[bit]));
-                implementation.add_number(b"enabled", i64::from(menu.enabled & (1 << bit) != 0));
-                implementation.add_number(b"noremap", i64::from(menu.noremap[bit] == -1));
-                implementation.add_number(b"sid", i64::from(menu.noremap[bit] == -2));
-                commands.add_dict(&retired::MENU_MODE_NAMES[bit][..1], implementation);
+                implementation.add_number(b"silent", i64::from(silent));
+                implementation
+                    .add_number(b"enabled", i64::from(menu.enabled.get() & (1 << bit) != 0));
+                implementation.add_number(b"noremap", i64::from(noremap == -1));
+                implementation.add_number(b"sid", i64::from(noremap == -2));
+                commands.add_dict(&super::MENU_MODE_NAMES[bit].to_bytes()[..1], implementation);
             }
         }
         dict.add_dict(b"mappings", commands);
     } else {
         let children = List::alloc_new(-3);
-        for child in menu.children() {
-            if let Some(item) = reovim_menu_get_recursive(Some(child), modes)
+        for child in menu.children.menus() {
+            if let Some(item) = describe(&child, modes)
                 && !item.is_empty()
             {
                 children.append_dict(item);
@@ -70,52 +73,34 @@ pub(crate) fn reovim_menu_get_recursive(
     Some(dict)
 }
 
-pub(crate) fn reovim_menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
+pub(crate) fn menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
     let mut append = |menu: &Menu| {
-        if let Some(item) = reovim_menu_get_recursive(Some(menu), modes)
+        if let Some(item) = describe(menu, modes)
             && !item.is_empty()
         {
             list.append_dict(item);
         }
     };
     if path.to_bytes().is_empty() {
-        super::ownership::with_root_menus(|menus| menus.for_each(&mut append));
+        for menu in with_root_menus(Level::menus) {
+            append(&menu);
+        }
         return true;
     }
-    super::ownership::with_root_menus(|mut menus| {
-        reovim_find_menu(menus.next(), path, modes).map(append)
-    })
-    .is_some()
+    let menu = find_menu(path.to_bytes(), modes);
+    menu.as_deref().map(append).is_some()
 }
 
-pub(crate) fn reovim_menuitem_getinfo(
-    name: &CStr,
-    menu: Option<&Menu>,
-    modes: i32,
-    dict: &mut Dict,
-) {
-    if name.to_bytes().is_empty() {
-        let list = List::alloc_new(-3);
-        dict.add_list(b"submenus", list);
-        for top in Siblings::from_first(menu) {
-            let displayed = top.displayed_cstr().map_or(&[][..], CStr::to_bytes);
-            if !super::menu_is_hidden_bytes(displayed) {
-                list.append_bytes(displayed);
-            }
-        }
-        return;
-    }
-    let Some(menu) = menu else {
-        return;
-    };
+/// Puts what `menu_info()` tells of `menu` into `dict`.
+fn put_info(menu: &Menu, modes: i32, dict: &mut Dict) {
     put_bytes(dict, b"name", menu.name_bytes());
-    let displayed = menu.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+    let displayed = menu.displayed().to_bytes();
     put_bytes(dict, b"display", displayed);
     if let Some(accel) = menu.accelerator_bytes() {
         put_bytes(dict, b"accel", accel);
     }
     dict.add_number(b"priority", i64::from(menu.priority));
-    put_bytes(dict, b"modes", super::menu_mode_bytes(menu.modes));
+    put_bytes(dict, b"modes", super::menu_mode_bytes(menu.modes.get()));
     let mut buffer = [0u8; 7];
     let shortcut = if menu.mnemonic == 0 {
         &[][..]
@@ -127,73 +112,89 @@ pub(crate) fn reovim_menuitem_getinfo(
     if !menu.has_children() {
         let bit = first_mode(modes);
         if bit < 8 {
-            if !menu.strings[bit].is_null() {
-                let raw_str = menu.string_bytes(bit);
-                let rhs = if raw_str.is_empty() {
+            let mapping = menu.mapping(bit);
+            let mapping = mapping.as_ref();
+            if let Some(mapping) = mapping {
+                let rhs = if mapping.keys.is_empty() {
                     value::duplicate_bytes(b"<Nop>")
                 } else {
-                    crate::message::with_str2special(raw_str, false, false, value::duplicate_bytes)
+                    crate::message::with_str2special(
+                        &mapping.keys,
+                        false,
+                        false,
+                        value::duplicate_bytes,
+                    )
                 };
                 dict.add_allocated_string(b"rhs", rhs);
             }
-            dict.add_bool(b"noremenu", menu.noremap[bit] == -1);
-            dict.add_bool(b"script", menu.noremap[bit] == -2);
-            dict.add_bool(b"silent", menu.silent[bit]);
-            dict.add_bool(b"enabled", menu.enabled & (1 << bit) != 0);
+            let noremap = mapping.map_or(0, |mapping| mapping.noremap);
+            dict.add_bool(b"noremenu", noremap == -1);
+            dict.add_bool(b"script", noremap == -2);
+            dict.add_bool(b"silent", mapping.is_some_and(|mapping| mapping.silent));
+            dict.add_bool(b"enabled", menu.enabled.get() & (1 << bit) != 0);
         }
     } else {
         let list = List::alloc_new(-3);
         dict.add_list(b"submenus", list);
-        for child in menu.children() {
-            let child_displayed = child.displayed_cstr().map_or(&[][..], CStr::to_bytes);
-            list.append_bytes(child_displayed);
+        for child in menu.children.menus() {
+            list.append_bytes(child.displayed().to_bytes());
         }
     }
 }
 
 pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
-    // SAFETY: `arguments` is a valid `Value` slice and `result` is a writable return `Value` on the main thread.
-    let (mut dict, name, which) = unsafe {
-        let Some(dict) = result.alloc_dict() else {
-            return;
-        };
-        let Some(first) = arguments.first() else {
-            return;
-        };
-        let name = retired::tv_get_string_chk(first);
-        if name.is_null() {
-            return;
-        }
-        let which = match arguments.get(1) {
-            Some(arg) if arg.kind != 0 => retired::tv_get_string_chk(arg),
-            _ => c"".as_ptr().cast(),
-        };
-        if which.is_null() {
-            return;
-        }
-        (
-            dict,
-            CStr::from_ptr(name.cast()),
-            CStr::from_ptr(which.cast()).to_bytes(),
-        )
+    let Some(mut dict) = result.alloc_dict() else {
+        return;
     };
+    let Some(first) = arguments.first() else {
+        return;
+    };
+    let mut buffers = [[0; 65]; 2];
+    let [name_buffer, which_buffer] = &mut buffers;
+    let Some(mut name) = first.text(name_buffer) else {
+        return;
+    };
+    let mut which = c"";
+    if let Some(second) = arguments
+        .get(1)
+        .filter(|value| value.kind != value::UNKNOWN)
+    {
+        let Some(text) = second.text(which_buffer) else {
+            return;
+        };
+        which = text;
+        // C writes both numbers into one buffer.
+        let in_buffer = |value: &Value| matches!(value.kind, value::NUMBER | value::FLOAT);
+        if in_buffer(first) && in_buffer(second) {
+            name = which;
+        }
+    }
+    let which = which.to_bytes();
     let (modes, _, _) = super::parse_menu_cmd_modes_bytes(which, which.first() == Some(&b'!'));
-    let parts = super::ownership::menu_path_parts(name.to_bytes());
-    super::ownership::with_root_menus(|mut roots| {
-        let mut menu = roots.next();
-        for (index, part) in parts.iter().enumerate() {
-            menu = Siblings::from_first(menu).find(named(part));
-            match menu {
-                Some(found) if index + 1 < parts.len() => menu = found.first_child(),
-                _ => break,
-            }
-        }
-        if let Some(menu) = menu
-            && menu.modes & modes != 0
-        {
-            reovim_menuitem_getinfo(name, Some(menu), modes, &mut dict);
-        }
+    let parts = menu_path_parts(name.to_bytes());
+    let mut menu = with_root_menus(|roots| match parts.first() {
+        None => roots.first(),
+        Some(part) => roots.find(part),
     });
+    for part in parts.iter().skip(1) {
+        menu = menu.and_then(|menu| menu.children.find(part));
+    }
+    let Some(menu) = menu.filter(|menu| menu.modes.get() & modes != 0) else {
+        return;
+    };
+    let dict: &mut Dict = &mut dict;
+    if !name.to_bytes().is_empty() {
+        put_info(&menu, modes, dict);
+        return;
+    }
+    let list = List::alloc_new(-3);
+    dict.add_list(b"submenus", list);
+    for top in with_root_menus(Level::menus) {
+        let displayed = top.displayed().to_bytes();
+        if !super::menu_is_hidden_bytes(displayed) {
+            list.append_bytes(displayed);
+        }
+    }
 }
 
 #[cfg(test)]

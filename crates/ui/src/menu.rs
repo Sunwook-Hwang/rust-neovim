@@ -1,5 +1,8 @@
 //! Menu names and command modes retain Native byte-string contracts.
-use crate::options::bytes;
+use core::ffi::CStr;
+
+/// The names of the modes, by slot.
+pub(crate) const MENU_MODE_NAMES: [&CStr; 8] = [c"n", c"v", c"s", c"o", c"i", c"c", c"tl", c"t"];
 
 const NORMAL: i32 = 1;
 const VISUAL: i32 = 2;
@@ -128,57 +131,7 @@ pub(crate) fn menu_translate_tab_and_shift_bytes(buf: &mut [u8]) -> usize {
     arg
 }
 
-macro_rules! predicate {
-    ($symbol:ident, $prefix:literal) => {
-        /// # Safety
-        /// Name must be a Native NUL-terminated menu name.
-        pub unsafe extern "C" fn $symbol(name: *const u8) -> bool {
-            // SAFETY: Caller passes a valid NUL-terminated menu name.
-            unsafe { bytes(name) }.starts_with($prefix)
-        }
-    };
-}
-predicate!(reovim_menu_is_popup, b"PopUp");
-predicate!(reovim_menu_is_toolbar, b"ToolBar");
-/// # Safety
-/// Name must be a Native NUL-terminated menu name.
-pub unsafe extern "C" fn reovim_menu_is_menubar(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated menu name.
-    menu_is_menubar_bytes(unsafe { bytes(name) })
-}
-/// # Safety
-/// Name must be a Native NUL-terminated menu name.
-pub unsafe extern "C" fn reovim_menu_is_separator(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated menu name.
-    menu_is_separator_bytes(unsafe { bytes(name) })
-}
-/// # Safety
-/// Name must be a Native NUL-terminated menu name.
-pub unsafe extern "C" fn reovim_menu_is_hidden(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated menu name.
-    menu_is_hidden_bytes(unsafe { bytes(name) })
-}
-/// # Safety
-/// Cmd is the Native command spelling; optional output pointers are writable.
-pub unsafe extern "C" fn reovim_get_menu_cmd_modes(
-    cmd: *const u8,
-    force: bool,
-    noremap: *mut i32,
-    unmenu: *mut bool,
-) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated command string and optional writable out pointers.
-    let (modes, nr, um) = parse_menu_cmd_modes_bytes(unsafe { bytes(cmd) }, force);
-    if !noremap.is_null() {
-        // SAFETY: Caller guarantees `noremap` is writable when non-null.
-        unsafe { *noremap = nr };
-    }
-    if !unmenu.is_null() {
-        // SAFETY: Caller guarantees `unmenu` is writable when non-null.
-        unsafe { *unmenu = um };
-    }
-    modes
-}
-const MODE_TEXTS: [&core::ffi::CStr; 13] = [
+const MODE_TEXTS: [&CStr; 13] = [
     c"a", c" ", c"!", c"v", c"x", c"s", c"o", c"i", c"tl", c"c", c"n", c"t", c"",
 ];
 const MODE_INDEX: [u8; 256] = {
@@ -213,22 +166,6 @@ const MODE_INDEX: [u8; 256] = {
 };
 pub(crate) fn menu_mode_bytes(modes: i32) -> &'static [u8] {
     MODE_TEXTS[MODE_INDEX[modes as u8 as usize] as usize].to_bytes()
-}
-pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
-    MODE_TEXTS[MODE_INDEX[modes as u8 as usize] as usize]
-        .as_ptr()
-        .cast()
-}
-/// # Safety
-/// Argument must be a Native mutable NUL-terminated menu argument.
-pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid mutable NUL-terminated buffer.
-    let total_len = unsafe { bytes(start) }.len() + 1;
-    // SAFETY: `start` is valid for `total_len` writable bytes (including NUL).
-    let buf = unsafe { core::slice::from_raw_parts_mut(start, total_len) };
-    let next_offset = menu_translate_tab_and_shift_bytes(buf);
-    // SAFETY: `next_offset <= total_len`, so `start.add(next_offset)` is in-bounds.
-    unsafe { start.add(next_offset) }
 }
 
 pub mod ownership;

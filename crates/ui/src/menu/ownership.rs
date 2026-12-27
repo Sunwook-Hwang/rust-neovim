@@ -1,47 +1,42 @@
-//! Menu string allocation, translations and alias-aware destruction.
+//! The menu tree: every menu is counted, a level holds its menus in display order.
+//!
+//! No level is borrowed while a menu is shown, an error is given or the entry runs: each of these can
+//! run user code that changes the tree. A caller takes the menu itself (`Rc<Menu>`) out of the level,
+//! so that one that is removed in the middle stays readable to who still uses it.
 use super::translation;
-use core::{ffi::CStr, ptr};
-#[repr(C)]
-pub struct Menu {
-    pub modes: i32,
-    pub enabled: i32,
-    pub name: *mut u8,
-    pub displayed: *mut u8,
-    pub english: *mut u8,
-    pub english_displayed: *mut u8,
-    pub mnemonic: i32,
-    pub accelerator: *mut u8,
-    pub priority: i32,
-    pub strings: [*mut u8; 8],
-    pub noremap: [i32; 8],
-    pub silent: [bool; 8],
-    pub children: *mut Menu,
-    pub parent: *mut Menu,
-    pub next: *mut Menu,
-    /// [`MenuPart::key`] of the name, the displayed text and their English forms.
-    pub keys: [u32; 4],
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    mem::ManuallyDrop,
+};
+use std::{ffi::CString, rc::Rc};
+
+/// The menus next to each other below one menu, or at the top.
+pub(crate) struct Level(RefCell<Vec<Rc<Menu>>>);
+
+/// The keys a menu types in one mode.
+#[derive(Clone)]
+pub(crate) struct Mapping {
+    pub(crate) keys: Rc<[u8]>,
+    pub(crate) noremap: i32,
+    pub(crate) silent: bool,
 }
-impl Default for Menu {
-    fn default() -> Self {
-        Self {
-            modes: 0,
-            enabled: 0,
-            name: ptr::null_mut(),
-            displayed: ptr::null_mut(),
-            english: ptr::null_mut(),
-            english_displayed: ptr::null_mut(),
-            mnemonic: 0,
-            accelerator: ptr::null_mut(),
-            priority: 0,
-            strings: [ptr::null_mut(); 8],
-            noremap: [0; 8],
-            silent: [false; 8],
-            children: ptr::null_mut(),
-            parent: ptr::null_mut(),
-            next: ptr::null_mut(),
-            keys: [0; 4],
-        }
-    }
+
+pub struct Menu {
+    pub(crate) modes: Cell<i32>,
+    pub(crate) enabled: Cell<i32>,
+    name: Box<[u8]>,
+    displayed: Box<CStr>,
+    /// The name and the displayed text before the translation, when there was one.
+    english: Option<(Box<[u8]>, Box<CStr>)>,
+    pub(crate) mnemonic: i32,
+    accelerator: Option<Box<[u8]>>,
+    pub(crate) priority: i32,
+    /// By mode; a mode that was never defined, or a submenu, has none.
+    mappings: [RefCell<Option<Mapping>>; 8],
+    pub(crate) children: Level,
+    /// [`MenuPart::key`] of the name, the displayed text and their English forms.
+    keys: [u32; 4],
 }
 /// A component of a menu path to look for among sibling menus.
 pub(crate) struct MenuPart<'a> {
@@ -60,131 +55,142 @@ impl<'a> MenuPart<'a> {
         Self { text, key }
     }
 }
-/// Whether a menu is the one that `part` of a menu path names, for a search in a sibling list.
-pub(crate) fn named(part: &[u8]) -> impl Fn(&&Menu) -> bool + '_ {
-    let part = MenuPart::new(part);
-    move |menu| menu.matches(&part)
+std::thread_local! {
+    /// The top of the tree. Not taken down when the editor ends.
+    static ROOT_MENUS: ManuallyDrop<Level> = const { ManuallyDrop::new(Level::new()) };
 }
-/// The menus of one sibling list, following `next` from its first node.
-pub(crate) struct Siblings<'a> {
-    next: *mut Menu,
-    _tree: core::marker::PhantomData<&'a Menu>,
+/// Runs `f` on the level of the top menus.
+pub(crate) fn with_root_menus<R>(f: impl FnOnce(&Level) -> R) -> R {
+    ROOT_MENUS.with(|root| f(root))
 }
-impl<'a> Iterator for Siblings<'a> {
-    type Item = &'a Menu;
-    fn next(&mut self) -> Option<&'a Menu> {
-        // SAFETY: Tree links are null or point at live nodes of the same tree, which the borrow
-        // this iterator came from keeps alive and unchanged.
-        let menu = unsafe { self.next.as_ref() }?;
-        self.next = menu.next;
-        Some(menu)
+impl Level {
+    const fn new() -> Self {
+        Self(RefCell::new(Vec::new()))
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+    pub(crate) fn first(&self) -> Option<Rc<Menu>> {
+        self.0.borrow().first().cloned()
+    }
+    /// The menus that are here now, in display order.
+    pub(crate) fn menus(&self) -> Vec<Rc<Menu>> {
+        self.0.borrow().clone()
+    }
+    /// The first menu that `part` of a menu path names.
+    pub(crate) fn find(&self, part: &[u8]) -> Option<Rc<Menu>> {
+        let part = MenuPart::new(part);
+        let menus = self.0.borrow();
+        menus.iter().find(|menu| menu.matches(&part)).cloned()
+    }
+    /// The first menu that one of `names` names, or the place for a new one of `priority`: behind the
+    /// last menu that is not of a higher priority. `counts` tells which menus take part in that.
+    pub(crate) fn find_or_place(
+        &self,
+        names: &[MenuPart<'_>],
+        priority: i32,
+        counts: impl Fn(&Menu) -> bool,
+    ) -> Result<Rc<Menu>, usize> {
+        let mut place = 0;
+        for (index, menu) in self.0.borrow().iter().enumerate() {
+            if names.iter().any(|name| menu.matches(name)) {
+                return Ok(Rc::clone(menu));
+            }
+            if menu.priority <= priority && counts(menu) {
+                place = index + 1;
+            }
+        }
+        Err(place)
+    }
+    pub(crate) fn insert(&self, place: usize, menu: Rc<Menu>) {
+        self.0.borrow_mut().insert(place, menu);
+    }
+    /// Takes `menu` out. False when it is not here.
+    pub(crate) fn remove(&self, menu: &Rc<Menu>) -> bool {
+        let mut menus = self.0.borrow_mut();
+        let place = menus.iter().position(|other| Rc::ptr_eq(other, menu));
+        place.map(|place| menus.remove(place)).is_some()
+    }
+    /// Drops the menus for which `keep` is false. `keep` must not touch this level.
+    pub(crate) fn retain(&self, mut keep: impl FnMut(&Menu) -> bool) {
+        self.0.borrow_mut().retain(|menu| keep(menu));
     }
 }
-/// The menus of one sibling list, mutably. Their links are not changed through it.
-pub(crate) struct SiblingsMut<'a> {
-    next: *mut Menu,
-    _tree: core::marker::PhantomData<&'a mut Menu>,
+/// `text` up to its NUL.
+fn c_text(mut text: Vec<u8>) -> Box<CStr> {
+    text.truncate(
+        text.iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(text.len()),
+    );
+    CString::new(text).unwrap_or_default().into_boxed_c_str()
 }
-impl<'a> Iterator for SiblingsMut<'a> {
-    type Item = &'a mut Menu;
-    fn next(&mut self) -> Option<&'a mut Menu> {
-        // SAFETY: Tree links are null or point at distinct live nodes, each yielded once, which
-        // the exclusive borrow this iterator came from keeps alive and unlinked.
-        let menu = unsafe { self.next.as_mut() }?;
-        self.next = menu.next;
-        Some(menu)
-    }
-}
-impl<'a> SiblingsMut<'a> {
-    /// `first` and the menus after it in its sibling list.
-    pub(crate) fn from_first(first: Option<&'a mut Menu>) -> Self {
+impl Menu {
+    /// A menu for the menu text `name`, enabled in all modes, without mappings and submenus. `english`
+    /// is the text that `name` is the translation of.
+    pub(crate) fn new(name: &[u8], english: Option<&[u8]>, modes: i32, priority: i32) -> Self {
+        let (displayed, mnemonic, accelerator) = parse_menu_text_bytes(name);
+        let displayed = c_text(displayed);
+        let english = english.map(|english| {
+            let displayed = c_text(parse_menu_text_bytes(english).0);
+            (Box::from(english), displayed)
+        });
+        let key = |text: &[u8]| MenuPart::new(text).key;
+        let mut keys = [key(name), key(displayed.to_bytes()), 0, 0];
+        if let Some((name, displayed)) = &english {
+            (keys[2], keys[3]) = (key(name), key(displayed.to_bytes()));
+        }
         Self {
-            next: first.map_or(ptr::null_mut(), ptr::from_mut),
-            _tree: core::marker::PhantomData,
+            modes: Cell::new(modes),
+            enabled: Cell::new(127),
+            name: Box::from(name),
+            displayed,
+            english,
+            mnemonic: mnemonic.unwrap_or(0),
+            accelerator: accelerator.map(Box::from),
+            priority,
+            mappings: [const { RefCell::new(None) }; 8],
+            children: Level::new(),
+            keys,
         }
     }
-}
-impl Menu {
-    /// The submenus and items of this menu, mutably.
-    pub(crate) fn children_mut(&mut self) -> SiblingsMut<'_> {
-        SiblingsMut {
-            next: self.children,
-            _tree: core::marker::PhantomData,
-        }
-    }
-    /// The submenus and items of this menu, in display order.
-    pub(crate) fn children(&self) -> Siblings<'_> {
-        Siblings {
-            next: self.children,
-            _tree: core::marker::PhantomData,
-        }
-    }
-    /// The menu path component (`name` is always set on a tree node).
+    /// The menu text, a component of the menu path.
     pub(crate) fn name_bytes(&self) -> &[u8] {
-        // SAFETY: Tree nodes own a NUL-terminated `name` for their whole life.
-        unsafe { CStr::from_ptr(self.name.cast()) }.to_bytes()
+        &self.name
     }
-    /// The displayed text, when the node has one.
-    pub(crate) fn displayed_cstr(&self) -> Option<&CStr> {
-        // SAFETY: A non-null `displayed` is a NUL-terminated string owned by the node.
-        (!self.displayed.is_null()).then(|| unsafe { CStr::from_ptr(self.displayed.cast()) })
+    pub(crate) fn displayed(&self) -> &CStr {
+        &self.displayed
     }
-    /// The accelerator text, when the node has one.
+    /// The displayed text before the translation, when the name was translated.
+    pub(crate) fn english_displayed(&self) -> Option<&CStr> {
+        self.english.as_ref().map(|(_, displayed)| &**displayed)
+    }
     pub(crate) fn accelerator_bytes(&self) -> Option<&[u8]> {
-        // SAFETY: A non-null `accelerator` is a NUL-terminated string owned by the node.
-        (!self.accelerator.is_null())
-            .then(|| unsafe { CStr::from_ptr(self.accelerator.cast()) }.to_bytes())
+        self.accelerator.as_deref()
     }
-    /// The command string for mode slot `index`, or empty when unset/out of range.
-    pub(crate) fn string_bytes(&self, index: usize) -> &[u8] {
-        let Some(&ptr) = self.strings.get(index) else {
-            return &[];
-        };
-        if ptr.is_null() {
-            return &[];
-        }
-        // SAFETY: Each non-null `strings[index]` is a NUL-terminated string owned by the node.
-        unsafe { CStr::from_ptr(ptr.cast()) }.to_bytes()
+    /// What the menu types in the mode of slot `index`.
+    pub(crate) fn mapping(&self, index: usize) -> Option<Mapping> {
+        self.mappings.get(index)?.borrow().clone()
     }
-}
-impl Menu {
-    /// The first submenu or item of this menu.
-    pub(crate) fn first_child(&self) -> Option<&Menu> {
-        self.children().next()
+    pub(crate) fn set_mapping(&self, index: usize, mapping: Option<Mapping>) {
+        self.mappings[index].replace(mapping);
     }
     pub(crate) fn has_children(&self) -> bool {
-        !self.children.is_null()
+        !self.children.is_empty()
     }
     /// Whether one menu path component names this menu (translated, displayed or English
     /// spelling, ignoring any `<Tab>` accelerator text).
     pub(crate) fn matches(&self, part: &MenuPart<'_>) -> bool {
         self.keys.contains(&part.key) && self.has_name(part.text)
     }
-    /// Notes the keys of the names, which stay the same for the life of the menu.
-    pub(crate) fn set_keys(&mut self) {
-        let key = |text: &[u8]| MenuPart::new(text).key;
-        let displayed = self.displayed_cstr().map_or(&[][..], CStr::to_bytes);
-        let mut keys = [key(self.name_bytes()), key(displayed), 0, 0];
-        if let Some((english, displayed)) = self.english_bytes() {
-            (keys[2], keys[3]) = (key(english), key(displayed));
-        }
-        self.keys = keys;
-    }
-    pub(crate) fn english_bytes(&self) -> Option<(&[u8], &[u8])> {
-        (!self.english.is_null()).then(|| {
-            // SAFETY: A non-null `english` and its `english_displayed` are NUL-terminated
-            // strings owned by the node.
-            unsafe {
-                (
-                    CStr::from_ptr(self.english.cast()).to_bytes(),
-                    CStr::from_ptr(self.english_displayed.cast()).to_bytes(),
-                )
-            }
-        })
-    }
     fn has_name(&self, part: &[u8]) -> bool {
-        let displayed = self.displayed_cstr().map_or(&[][..], CStr::to_bytes);
-        super::menu_name_equal_bytes(part, self.name_bytes(), displayed, self.english_bytes())
+        let english = self.english.as_ref();
+        super::menu_name_equal_bytes(
+            part,
+            &self.name,
+            self.displayed.to_bytes(),
+            english.map(|(name, displayed)| (&**name, displayed.to_bytes())),
+        )
     }
 }
 /// Splits a menu path at its unescaped dots and drops the backslash and CTRL-V escapes, as
@@ -208,6 +214,16 @@ pub(crate) fn menu_unescape_name(text: &[u8]) -> Vec<u8> {
     name.extend_from_slice(&text[end..]);
     name
 }
+/// The length of the character cluster at the start of `text`, which is not empty.
+pub(super) fn character_len(text: &[u8], arabic: bool) -> usize {
+    match text {
+        [a, b, ..] if *a < 0x80 && *b < 0x80 => 1,
+        _ => crate::grapheme::cluster_len_slice::<false>(text, arabic, |a, b, state| {
+            crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
+        })
+        .clamp(1, text.len()),
+    }
+}
 /// The first part of `text` up to an unescaped dot, without its `escapes` bytes, and the index
 /// of that dot (or `text.len()`). An escape keeps the whole character cluster after it.
 fn unescape_part(text: &[u8], escapes: &[u8], arabic: bool) -> (Vec<u8>, usize) {
@@ -223,40 +239,11 @@ fn unescape_part(text: &[u8], escapes: &[u8], arabic: bool) -> (Vec<u8>, usize) 
             }
         }
         let rest = &text[at..];
-        let len = match rest {
-            [a, b, ..] if *a < 0x80 && *b < 0x80 => 1,
-            _ => crate::grapheme::cluster_len_slice::<false>(rest, arabic, |a, b, state| {
-                crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
-            })
-            .clamp(1, rest.len()),
-        };
+        let len = character_len(rest, arabic);
         part.extend_from_slice(&rest[..len]);
         at += len;
     }
     (part, at)
-}
-impl<'a> Siblings<'a> {
-    /// `first` and the menus after it in its sibling list.
-    pub(crate) fn from_first(first: Option<&'a Menu>) -> Self {
-        Self {
-            next: first.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut()),
-            _tree: core::marker::PhantomData,
-        }
-    }
-}
-/// Runs `f` on the top-level menus. `f` must not change the menu tree.
-pub(crate) fn with_root_menus<R>(f: impl FnOnce(Siblings<'_>) -> R) -> R {
-    // SAFETY: `root_menu` is the main-thread head link of the menu tree.
-    let head = unsafe {
-        *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>()
-    };
-    f(Siblings {
-        next: head,
-        _tree: core::marker::PhantomData,
-    })
 }
 /// Pure Safe Rust parser for menu item text (`menu_text`):
 /// splits on the first `\t` into `(displayed_without_ampersands, mnemonic, accelerator)`.
@@ -301,68 +288,14 @@ pub(crate) fn build_popup_mode_name(name: &[u8], mode: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn reovim_menu_text(
-    input: &[u8],
-    mnemonic: Option<&mut i32>,
-    accelerator: Option<&mut *mut u8>,
-) -> *mut u8 {
-    let (displayed, parsed_mnemonic, parsed_accel) = parse_menu_text_bytes(input);
-    if let (Some(accel), Some(slot)) = (parsed_accel, accelerator) {
-        *slot = crate::value::duplicate_bytes(accel);
-    }
-    if let (Some(m), Some(slot)) = (parsed_mnemonic, mnemonic) {
-        *slot = m;
-    }
-    crate::value::duplicate_bytes(&displayed)
-}
-
-pub(crate) fn reovim_menutrans_lookup(name: &[u8]) -> *mut u8 {
-    if let Some(to) = translation::lookup_translation_from(name) {
-        return to.cast_mut();
-    }
-    let (displayed, _, _) = parse_menu_text_bytes(name);
-    translation::lookup_translation_without_ampersand(&displayed)
-        .map_or(ptr::null_mut(), |p| p.cast_mut())
-}
-
-pub(crate) fn reovim_free_menu_string(menu: &mut Menu, index: usize) {
-    let target = menu.strings[index];
-    let count = menu.strings.iter().filter(|&&p| p == target).count();
-    if count == 1 {
-        // SAFETY: `target` is owned uniquely by `menu.strings[index]` and allocated with `xmalloc`/`xstrdup`.
-        unsafe { reovim_base::allocation::ops::free(target.cast()) };
-    }
-    menu.strings[index] = ptr::null_mut();
-}
-
-pub(crate) fn reovim_free_menu(link: &mut *mut Menu) {
-    let menu_ptr = *link;
-    if menu_ptr.is_null() {
-        return;
-    }
-    // SAFETY: `link` points to a live owned `Menu` node allocated via `xcalloc`.
-    unsafe {
-        let menu = &mut *menu_ptr;
-        *link = menu.next;
-        for text in [
-            menu.name,
-            menu.displayed,
-            menu.english,
-            menu.english_displayed,
-            menu.accelerator,
-        ] {
-            reovim_base::allocation::ops::free(text.cast());
-        }
-        for i in 0..8 {
-            reovim_free_menu_string(menu, i);
-        }
-        reovim_base::allocation::ops::free(menu_ptr.cast());
-    }
+/// The translation of the menu text `name`, looked up as it is and without its ampersands.
+pub(crate) fn translated_name(name: &[u8]) -> Option<Vec<u8>> {
+    translation::lookup_translation(name, || parse_menu_text_bytes(name).0)
 }
 
 #[cfg(test)]
 mod ownership_safe_tests {
-    use super::{build_popup_mode_name, parse_menu_text_bytes};
+    use super::{Level, Menu, MenuPart, build_popup_mode_name, parse_menu_text_bytes};
     use crate::menu::tree::{MenuLockGuard, is_menus_locked};
 
     #[test]
@@ -385,6 +318,46 @@ mod ownership_safe_tests {
             parse_menu_text_bytes(b"End&"),
             (b"End&".to_vec(), None, None)
         );
+    }
+
+    #[test]
+    fn a_new_menu_stands_behind_those_of_its_priority_and_survives_its_removal() {
+        let level = Level::new();
+        for (name, priority) in [("First", 10), ("Last", 90), ("Mid", 50), ("Second", 10)] {
+            let part = [MenuPart::new(name.as_bytes())];
+            let place = level.find_or_place(&part, priority, |_| true).err();
+            let menu = Menu::new(name.as_bytes(), None, 1, priority);
+            level.insert(place.expect("a new name"), menu.into());
+        }
+        let names = |level: &Level| -> Vec<Vec<u8>> {
+            let menus = level.menus();
+            menus
+                .iter()
+                .map(|menu| menu.name_bytes().to_vec())
+                .collect()
+        };
+        assert_eq!(names(&level), [&b"First"[..], b"Second", b"Mid", b"Last"]);
+
+        let mid = level
+            .find(b"Mid\tCtrl+M")
+            .expect("found without its accelerator");
+        assert!(level.remove(&mid));
+        assert!(!level.remove(&mid));
+        assert_eq!(mid.displayed(), c"Mid");
+        level.retain(|menu| menu.priority > 10);
+        assert_eq!(names(&level), [b"Last"]);
+    }
+
+    #[test]
+    fn a_translated_menu_answers_to_both_names() {
+        let menu = Menu::new(b"&Datei\tD", Some(b"&File"), 1, 500);
+        assert_eq!(menu.mnemonic, i32::from(b'D'));
+        assert_eq!(menu.accelerator_bytes(), Some(&b"D"[..]));
+        assert_eq!(menu.english_displayed(), Some(c"File"));
+        for name in [&b"&Datei"[..], b"Datei", b"&File", b"File"] {
+            assert!(menu.matches(&MenuPart::new(name)));
+        }
+        assert!(!menu.matches(&MenuPart::new(b"Dat")));
     }
 
     #[test]

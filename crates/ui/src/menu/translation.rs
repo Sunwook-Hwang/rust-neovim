@@ -3,14 +3,12 @@ use super::{
     ownership::{menu_unescape_name, parse_menu_text_bytes},
     retired,
 };
-use crate::options::bytes;
-use core::{cell::RefCell, ptr};
+use core::cell::RefCell;
 
 struct MenuTranslation {
     from: Vec<u8>,
     without_ampersand: Vec<u8>,
-    /// NUL-terminated translated string with a stable heap address for FFI callers.
-    to: Box<[u8]>,
+    to: Vec<u8>,
 }
 
 /// Owned menu translation table replacing the raw `menutrans_ga` `GArray` and manual
@@ -30,27 +28,26 @@ impl MenuTranslationTable {
         self.entries.clear();
     }
 
-    fn push(&mut self, from: Vec<u8>, without_ampersand: Vec<u8>, mut to: Vec<u8>) {
-        to.push(0);
+    fn push(&mut self, from: Vec<u8>, without_ampersand: Vec<u8>, to: Vec<u8>) {
         self.entries.push(MenuTranslation {
             from,
             without_ampersand,
-            to: to.into_boxed_slice(),
+            to,
         });
     }
 
-    fn lookup_from(&self, name: &[u8]) -> Option<*const u8> {
+    fn lookup_from(&self, name: &[u8]) -> Option<&[u8]> {
         self.entries
             .iter()
             .find(|entry| entry.from.eq_ignore_ascii_case(name))
-            .map(|entry| entry.to.as_ptr())
+            .map(|entry| entry.to.as_slice())
     }
 
-    fn lookup_without_ampersand(&self, displayed: &[u8]) -> Option<*const u8> {
+    fn lookup_without_ampersand(&self, displayed: &[u8]) -> Option<&[u8]> {
         self.entries
             .iter()
             .find(|entry| entry.without_ampersand.eq_ignore_ascii_case(displayed))
-            .map(|entry| entry.to.as_ptr())
+            .map(|entry| entry.to.as_slice())
     }
 }
 
@@ -59,12 +56,17 @@ std::thread_local! {
         const { RefCell::new(MenuTranslationTable::new()) };
 }
 
-pub(super) fn lookup_translation_from(name: &[u8]) -> Option<*const u8> {
-    MENU_TRANSLATIONS.with_borrow(|table| table.lookup_from(name))
-}
-
-pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*const u8> {
-    MENU_TRANSLATIONS.with_borrow(|table| table.lookup_without_ampersand(displayed))
+/// The translation of `name`, or else of `displayed`, its text without ampersands.
+pub(super) fn lookup_translation(
+    name: &[u8],
+    displayed: impl FnOnce() -> Vec<u8>,
+) -> Option<Vec<u8>> {
+    MENU_TRANSLATIONS.with_borrow(|table| {
+        let to = table
+            .lookup_from(name)
+            .or_else(|| table.lookup_without_ampersand(&displayed()));
+        to.map(<[u8]>::to_vec)
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -155,8 +157,7 @@ mod tests {
         assert!(table.lookup_without_ampersand(b"edit").is_some());
         assert!(table.lookup_without_ampersand(b"other").is_none());
 
-        // Returned pointer stays NUL-terminated.
-        assert_eq!(table.entries[0].to.as_ref(), b"&Fichier\0");
+        assert_eq!(table.lookup_from(b"&File"), Some(&b"&Fichier"[..]));
 
         table.clear();
         assert!(table.lookup_from(b"&File").is_none());

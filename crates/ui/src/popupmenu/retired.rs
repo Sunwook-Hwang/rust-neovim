@@ -1,6 +1,5 @@
 //! Retired `popupmenu.c` (REOVIM_RUST_CORE): its C entry points live here.
 #![allow(non_upper_case_globals)]
-use crate::menu::ownership::Menu;
 use core::ffi::c_void;
 
 // C entry points of the retired `popupmenu.c`, calling the Rust controllers directly.
@@ -89,17 +88,6 @@ entry!(
         // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
         let dict = unsafe { dict.as_mut() };
         super::reovim_pum_set_event_info(dict)
-    }
-);
-entry!(
-    "pum_show_popupmenu",
-    pum_show_popupmenu,
-    (menu: *mut Menu),
-    {
-        // SAFETY: C caller guarantees `menu` points to a valid `Menu` tree.
-        if let Some(menu) = unsafe { menu.as_mut() } {
-            super::reovim_pum_show_popupmenu(menu)
-        }
     }
 );
 entry!(

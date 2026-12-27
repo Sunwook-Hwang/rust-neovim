@@ -31,10 +31,14 @@ pub unsafe extern "C" fn ui_has_messages() -> bool {
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
-    pub fn reovim_upcall_l6u_menu_get(
-        path_name: *mut u8,
+    /// The modes of the menu command `command`, by its prefix.
+    pub safe fn reovim_upcall_l6u_menu_get_cmd_modes(command: &core::ffi::CStr, force: bool)
+    -> i32;
+    /// Appends the menu entries that `path` and `modes` name to `list`.
+    pub safe fn reovim_upcall_l6u_menu_get(
+        path: &core::ffi::CStr,
         modes: i32,
-        list: *mut crate::value::List,
+        list: &mut crate::value::List,
     ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
     /// Sends the cells `start..end` of a row of `grid`, and that `end..clear` is empty, to the UIs.
@@ -177,12 +181,6 @@ unsafe extern "C-unwind" {
         visual_select: bool,
         finish_op: bool,
     );
-    pub fn reovim_upcall_l6u_menu_get_cmd_modes(
-        cmd: *const u8,
-        forceit: bool,
-        noremap: *mut i32,
-        unmenu: *mut bool,
-    ) -> i32;
 }
 
 #[cfg(test)]
@@ -350,8 +348,8 @@ mod link_test_stubs {
         reovim_upcall_l6u_syn_maybe_enable();
         reovim_upcall_l6u_syn_stack_free_all(V);
         reovim_upcall_l6u_sign_free_all();
-        reovim_upcall_l6u_menu_get_cmd_modes(U, B, *mut N, *mut B) -> N;
-        reovim_upcall_l6u_menu_get(*mut u8, N, *mut crate::value::List) -> B;
+        reovim_upcall_l6u_menu_get_cmd_modes(&core::ffi::CStr, B) -> N;
+        reovim_upcall_l6u_menu_get(&core::ffi::CStr, N, &mut crate::value::List) -> B;
         reovim_upcall_l2_buf_has_signs(V) -> B;
         reovim_upcall_l2_get_buffer_signs(V) -> V;
         reovim_upcall_l2_get_shada_parameter(N) -> N;

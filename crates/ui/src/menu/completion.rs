@@ -1,43 +1,28 @@
 //! Menu completion preserves the two independent Native iteration cursors.
-use super::ownership::{Menu, Siblings, menu_path_parts, named, with_root_menus};
+use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
 use core::{cell::RefCell, ffi::CStr, ptr};
 use reovim_base::expand::{self, Expand};
+use std::rc::Rc;
 
+/// What the last menu command on the command line completes to.
 struct MenuExpandState {
-    menu: *mut Menu,
+    /// The menus of the level that is completed.
+    menus: Vec<Rc<Menu>>,
     modes: i32,
     emenu: bool,
 }
 
-impl MenuExpandState {
-    const fn new() -> Self {
-        Self {
-            menu: ptr::null_mut(),
+std::thread_local! {
+    static MENU_EXPAND_STATE: RefCell<MenuExpandState> = const {
+        RefCell::new(MenuExpandState {
+            menus: Vec::new(),
             modes: 0,
             emenu: false,
-        }
-    }
-}
-
-struct MenuCompletionCursors {
-    name: CompletionCursor,
-    names: CompletionCursor,
-}
-
-impl MenuCompletionCursors {
-    const fn new() -> Self {
-        Self {
-            name: CompletionCursor::new(),
-            names: CompletionCursor::new(),
-        }
-    }
-}
-
-std::thread_local! {
-    static MENU_EXPAND_STATE: RefCell<MenuExpandState> =
-        const { RefCell::new(MenuExpandState::new()) };
-    static MENU_COMPLETION_CURSORS: RefCell<MenuCompletionCursors> =
-        const { RefCell::new(MenuCompletionCursors::new()) };
+        })
+    };
+    /// For the names of submenus and for those of all entries.
+    static MENU_COMPLETION_CURSORS: [RefCell<CompletionCursor>; 2] =
+        const { [const { RefCell::new(CompletionCursor::new()) }; 2] };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,17 +78,18 @@ fn parse_menu_cmd_context(command: &[u8], arg: &[u8]) -> MenuCmdContext {
         at_end,
     }
 }
-#[repr(C)]
-pub struct CompletionCursor {
-    pub menu: *mut Menu,
-    pub advance: bool,
-    pub buffer: [u8; 257],
+struct CompletionCursor {
+    /// The place of the next menu in the completed level.
+    place: usize,
+    /// The menu gave its displayed text; the English one comes next, if it has one.
+    advance: bool,
+    buffer: [u8; 257],
 }
 
 impl CompletionCursor {
     const fn new() -> Self {
         Self {
-            menu: ptr::null_mut(),
+            place: 0,
             advance: false,
             buffer: [0; 257],
         }
@@ -125,21 +111,25 @@ fn format_submenu_label(out: &mut [u8], text: &[u8]) -> usize {
     }
     end
 }
-/// The first entry of the submenu the dotted `path` before the completed name leads to, or
-/// `None` when a part is missing, is not a submenu or does not exist in `modes`.
-fn completion_level(path: &[u8], modes: i32) -> Option<*mut Menu> {
+/// The entries of the submenu the dotted `path` before the completed name leads to, or `None` when a
+/// part is missing, is not a submenu or does not exist in `modes`.
+fn completion_level(path: &[u8], modes: i32) -> Option<Vec<Rc<Menu>>> {
     let parts = menu_path_parts(path);
-    with_root_menus(|mut roots| {
-        let mut menu = roots.next();
-        for (index, part) in parts.iter().enumerate() {
-            let found = Siblings::from_first(menu).find(named(part))?;
-            if (index + 1 < parts.len() && !found.has_children()) || found.modes & modes == 0 {
-                return None;
-            }
-            menu = found.first_child();
+    let mut level: Option<Rc<Menu>> = None;
+    for (index, part) in parts.iter().enumerate() {
+        let found = match &level {
+            None => with_root_menus(|roots| roots.find(part)),
+            Some(menu) => menu.children.find(part),
+        }?;
+        if (index + 1 < parts.len() && !found.has_children()) || found.modes.get() & modes == 0 {
+            return None;
         }
-        Some(menu.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut()))
-    })
+        level = Some(found);
+    }
+    Some(level.map_or_else(
+        || with_root_menus(Level::menus),
+        |menu| menu.children.menus(),
+    ))
 }
 /// Sets what the argument of the menu command `command` completes to.
 pub(crate) fn set_context_in_menu_cmd(xp: &Expand, command: &CStr, argument: &CStr, force: bool) {
@@ -162,7 +152,7 @@ pub(crate) fn set_context_in_menu_cmd(xp: &Expand, command: &CStr, argument: &CS
     } else {
         &[][..]
     };
-    let Some(menu) = completion_level(path, modes) else {
+    let Some(menus) = completion_level(path, modes) else {
         return;
     };
     let context = if parsed.names_only {
@@ -171,73 +161,64 @@ pub(crate) fn set_context_in_menu_cmd(xp: &Expand, command: &CStr, argument: &CS
         expand::MENUS
     };
     xp.complete(context, argument, parsed.after_dot);
-    MENU_EXPAND_STATE.with_borrow_mut(|st| st.menu = menu);
+    MENU_EXPAND_STATE.with_borrow_mut(|st| st.menus = menus);
 }
-/// Cursor is the corresponding independent Native static; returned pointers are
-/// borrowed. The extra byte holds the terminator after a truncated name and
+/// The name of entry `index` for the completion, null behind the last one. It stays readable until the
+/// next call or the next command that is completed. The extra byte of the buffer holds the terminator after a truncated name and
 /// its magic separator; the original 256-byte copy limit remains unchanged.
 pub(crate) fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u8 {
-    MENU_COMPLETION_CURSORS.with_borrow_mut(|cursors| {
-        let cursor = if names_only {
-            &mut cursors.name
-        } else {
-            &mut cursors.names
-        };
-        let (expand_menu, expand_modes, expand_emenu) =
-            MENU_EXPAND_STATE.with_borrow(|st| (st.menu, st.modes, st.emenu));
+    MENU_COMPLETION_CURSORS.with(|cursors| {
+        let cursor = &mut *cursors[usize::from(names_only)].borrow_mut();
         if index == 0 {
-            cursor.menu = expand_menu;
+            cursor.place = 0;
             cursor.advance = false;
         }
-        let start = cursor.menu;
-        // SAFETY: Caller invokes on the editor thread where the menu tree is live.
-        let first = unsafe { start.as_ref() };
-        let Some(menu) = Siblings::from_first(first).find(|menu| {
-            let displayed = menu
-                .displayed_cstr()
-                .map_or(&[][..], core::ffi::CStr::to_bytes);
-            if names_only {
-                !super::menu_is_hidden_bytes(displayed)
-                    && !super::menu_is_separator_bytes(displayed)
-                    && menu.has_children()
-            } else {
-                !super::menu_is_hidden_bytes(displayed)
-                    && !(expand_emenu && super::menu_is_separator_bytes(displayed))
-                    && !displayed.ends_with(b".")
-            }
-        }) else {
-            cursor.menu = ptr::null_mut();
-            return ptr::null_mut();
-        };
-        cursor.menu = ptr::from_ref(menu).cast_mut();
-        let mut text = c"".as_ptr().cast_mut().cast::<u8>();
-        if menu.modes & expand_modes != 0 {
-            let use_english = cursor.advance;
-            text = if use_english {
-                menu.english_displayed
-            } else {
-                if menu.english_displayed.is_null() {
-                    cursor.advance = true;
-                }
-                menu.displayed
-            };
-            if !names_only && menu.has_children() {
-                let src = if use_english {
-                    menu.english_bytes().map_or(&[][..], |(_, d)| d)
-                } else {
-                    menu.displayed_cstr()
-                        .map_or(&[][..], core::ffi::CStr::to_bytes)
-                };
-                format_submenu_label(&mut cursor.buffer, src);
-                text = cursor.buffer.as_mut_ptr();
-            }
-        }
-        if cursor.advance {
-            cursor.menu = menu.next;
-        }
-        cursor.advance = !cursor.advance;
-        text
+        MENU_EXPAND_STATE.with_borrow(|state| next_completion(state, cursor, names_only))
     })
+}
+fn next_completion(
+    state: &MenuExpandState,
+    cursor: &mut CompletionCursor,
+    names_only: bool,
+) -> *mut u8 {
+    let left = state.menus.get(cursor.place..).unwrap_or_default();
+    let shown = left.iter().position(|menu| {
+        let displayed = menu.displayed().to_bytes();
+        if names_only {
+            !super::menu_is_hidden_bytes(displayed)
+                && !super::menu_is_separator_bytes(displayed)
+                && menu.has_children()
+        } else {
+            !super::menu_is_hidden_bytes(displayed)
+                && !(state.emenu && super::menu_is_separator_bytes(displayed))
+                && !displayed.ends_with(b".")
+        }
+    });
+    let Some(skipped) = shown else {
+        cursor.place = state.menus.len();
+        return ptr::null_mut();
+    };
+    cursor.place += skipped;
+    let menu = &left[skipped];
+    let mut text = c"";
+    if menu.modes.get() & state.modes != 0 {
+        if cursor.advance {
+            text = menu.english_displayed().unwrap_or_default();
+        } else {
+            text = menu.displayed();
+            cursor.advance = menu.english_displayed().is_none();
+        }
+    }
+    let marked = !names_only && menu.modes.get() & state.modes != 0 && menu.has_children();
+    if cursor.advance {
+        cursor.place += 1;
+    }
+    cursor.advance = !cursor.advance;
+    if marked {
+        format_submenu_label(&mut cursor.buffer, text.to_bytes());
+        return cursor.buffer.as_mut_ptr();
+    }
+    text.as_ptr().cast_mut().cast()
 }
 
 #[cfg(test)]
