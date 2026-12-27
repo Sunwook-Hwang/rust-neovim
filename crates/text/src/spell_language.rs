@@ -124,43 +124,14 @@ impl LoadState<'_> {
 
     /// Loads the first file in `'runtimepath'` that matches `pattern`, or `all` of them.
     fn find(&mut self, pattern: &CStr, all: bool) -> bool {
-        let cookie = ptr::from_mut(self).cast();
-        // SAFETY: `load_found_files` gets `cookie` back during this call only.
-        unsafe {
-            do_in_runtimepath(
-                pattern.as_ptr().cast(),
-                i32::from(all),
-                load_found_files,
-                cookie,
-            ) != 0
-        }
+        do_in_runtimepath(pattern, i32::from(all), &mut |paths, all| {
+            for path in paths {
+                if self.load_file(path) && !all {
+                    break;
+                }
+            }
+        }) != 0
     }
-}
-
-unsafe extern "C" fn load_found_files(
-    count: i32,
-    paths: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    let Ok(count @ 1..) = usize::try_from(count) else {
-        return false;
-    };
-    // SAFETY: `do_in_runtimepath` passes `count` paths and the `LoadState` of `LoadState::find`.
-    let (paths, state) = unsafe {
-        (
-            core::slice::from_raw_parts(paths, count),
-            &mut *cookie.cast::<LoadState<'_>>(),
-        )
-    };
-    for path in paths {
-        // SAFETY: each path is a NUL-terminated string.
-        let path = unsafe { CStr::from_ptr(path.cast()) };
-        if state.load_file(path) && !all {
-            break;
-        }
-    }
-    true
 }
 
 /// Runs the SpellFileMissing autocommands for `name`; false when there are none.

@@ -166,6 +166,20 @@ fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     let name_bytes = (!live_buf.read(field).is_null()).then(|| live_buf.read_cstr_bytes(field));
     home_replace_alloc((help != 0).then_some(live_buf), name_bytes)
 }
+/// `buflist_nr2name()` with the help flag: the name of buffer `number` with "~" for the home
+/// directory, empty for a buffer without a name.
+pub fn buffer_name_with_home(number: i32, full: bool) -> Option<std::ffi::CString> {
+    use reovim_base::typed_refs::buf;
+    let buffer = find_buffer(number)?;
+    let field = if full { buf::FULL_NAME } else { buf::FNAME };
+    if buffer.read(field).is_null() {
+        return Some(std::ffi::CString::default());
+    }
+    with_cstr_bytes(buffer.read_cstr_bytes(field), |name| {
+        with_home_replaced_cstr(Some(buffer), name, core::ffi::CStr::to_owned)
+    })
+    .flatten()
+}
 export!(safe reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
 fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {

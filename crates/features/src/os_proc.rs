@@ -186,32 +186,17 @@ fn children(_: i32) -> Result<Vec<i32>, ChildrenError> {
     Ok(Vec::new())
 }
 
-pub(crate) fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
-    if pid < 0 || out.is_null() || count.is_null() {
-        return ChildrenError::Failed.status_code();
+/// The status of the query and the child processes of `pid`.
+pub(crate) fn os_proc_children(pid: i32) -> (i32, Vec<i32>) {
+    if pid < 0 {
+        return (ChildrenError::Failed.status_code(), Vec::new());
     }
     #[cfg(windows)]
     use win::children;
-    let (pids, status) = match children(pid) {
-        Ok(pids) => (pids, 0),
-        Err(err) => (Vec::new(), err.status_code()),
-    };
-    let byte_len = pids.len().checked_mul(size_of::<i32>());
-    // SAFETY: Caller passes valid non-null writable `out` and `count` pointers; `xmalloc`
-    // allocation transfers ownership to the C/Neovim caller when status == 0.
-    unsafe {
-        *out = ptr::null_mut();
-        *count = 0;
-        if let Some(bytes) = byte_len.filter(|&b| b > 0) {
-            let buf = crate::allocation::xmalloc(bytes).cast::<i32>();
-            if !buf.is_null() {
-                ptr::copy_nonoverlapping(pids.as_ptr(), buf, pids.len());
-                *out = buf;
-                *count = pids.len();
-            }
-        }
+    match children(pid) {
+        Ok(pids) => (0, pids),
+        Err(err) => (err.status_code(), Vec::new()),
     }
-    status
 }
 
 /// Checks whether process `pid` is currently running via `uv_kill(pid, 0)`.

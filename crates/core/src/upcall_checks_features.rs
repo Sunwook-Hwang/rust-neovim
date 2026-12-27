@@ -142,7 +142,10 @@ check_upcall_feat_root!(
     reovim_upcall_feat_pty_proc_init,
     (*mut c_void, *mut c_void, *mut c_void)
 );
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_children, (i32, *mut *mut i32, *mut usize) -> i32);
+const _: () = {
+    let _: fn(i32) -> (i32, Vec<i32>) = decls::reovim_upcall_feat_os_proc_children;
+    let _: fn(i32) -> (i32, Vec<i32>) = reovim_features::reovim_upcall_feat_os_proc_children;
+};
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_running, (i32) -> bool);
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (i32, i32) -> bool);
 #[cfg(windows)]

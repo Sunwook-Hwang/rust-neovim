@@ -75,6 +75,13 @@ unsafe extern "Rust" {
         wordlen: i32,
     );
     pub safe fn reovim_upcall_l3_out_do_search(pattern: &CStr) -> bool;
+    /// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one
+    /// place, and whether all of them are wanted.
+    pub safe fn reovim_upcall_l4e_do_in_runtimepath(
+        name: &core::ffi::CStr,
+        flags: i32,
+        visit: &mut dyn FnMut(&[&core::ffi::CStr], bool),
+    ) -> i32;
     /// Makes `text` line `lnum` of the current buffer.
     pub safe fn reovim_upcall_l3_out_replace_line(lnum: i32, text: &[u8]) -> bool;
     pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
@@ -115,12 +122,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     #[cfg(not(unix))]
     pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
-    pub fn reovim_upcall_l4e_do_in_runtimepath(
-        name: *const u8,
-        flags: i32,
-        cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        cookie: *mut c_void,
-    ) -> i32;
     pub safe fn reovim_upcall_l6s_redraw_later(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         kind: i32,

@@ -224,15 +224,7 @@ pub(super) fn ex_loadview(character: u8) {
     let Some(name) = get_view_file(character) else {
         return;
     };
-    // SAFETY: `name` is a valid NUL-terminated `CString` and `do_source` runs on the main thread.
-    let ok = unsafe {
-        super::retired::do_source(
-            name.as_ptr().cast_mut().cast(),
-            false,
-            super::retired::DOSO_NONE,
-            ptr::null_mut(),
-        )
-    };
+    let ok = super::retired::do_source(&name, false, super::retired::DOSO_NONE);
     if ok == 0 {
         let _ = crate::message::semsg_fmt(
             c"E484: Can't open file %s",

@@ -13,8 +13,6 @@ use core::ffi::{CStr, c_void};
 use reovim_base::found_names::FoundNames;
 use reovim_base::line_source::BodyState;
 
-type RtpCb = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
-
 macro_rules! e {
     // No argument can break the body, which is safe code.
     (safe $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
@@ -57,7 +55,14 @@ pub fn reovim_upcall_l4e_set_ctx_runtime_cmd(xp: &reovim_base::expand::Expand, a
     rtr::set_context_in_runtime_cmd(xp, argument);
 }
 e!(reovim_upcall_l4e_runtimepath_default, (a: bool) -> *mut u8, rt::defaults::reovim_runtimepath_default(a));
-e!(reovim_upcall_l4e_do_in_runtimepath, (a: *mut u8, b: i32, c: RtpCb, d: *mut c_void) -> i32, rt::reovim_do_in_runtimepath(a, b, c, d));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_in_runtimepath(
+    name: &CStr,
+    flags: i32,
+    visit: &mut dyn FnMut(&[&CStr], bool),
+) -> i32 {
+    rt::do_in_runtimepath(Some(name), flags, visit)
+}
 e!(
     safe reovim_upcall_l4e_runtime_init,
     (),
@@ -81,13 +86,19 @@ pub fn reovim_upcall_rt_do_finish(
 ) {
     rt::commands::reovim_do_finish(command, reanimate);
 }
-e!(reovim_upcall_rt_do_source, (fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32, rt::commands::reovim_do_source(fname, check_other, is_vimrc, ret_sid));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_do_source(name: &CStr, check_other: bool, is_vimrc: i32) -> i32 {
+    rt::commands::reovim_do_source(name, check_other, is_vimrc)
+}
 e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString> {
     rt::reovim_estack_sfile(which)
 }
-e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_get_lib_dir() -> Option<reovim_base::allocation::HeapText> {
+    rt::defaults::reovim_get_lib_dir()
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_script_autoload(name: &[u8], reload: bool) -> bool {
     rt::autoload::reovim_script_autoload(name, reload)

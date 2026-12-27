@@ -630,6 +630,11 @@ fn select_visual_mark_position(
     p
 }
 
+/// The global mark `name`, and the file it was read with when that has no buffer yet.
+pub fn global_mark(name: u8) -> (Mark, Option<std::ffi::CString>) {
+    let found = global_mark_read(global_mark_index(name).unwrap_or(0));
+    (found.mark, cstr_from_raw(found.name).map(CStr::to_owned))
+}
 pub fn reovim_mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
     let index = u8::try_from(name)
         .ok()

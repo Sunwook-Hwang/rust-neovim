@@ -114,7 +114,7 @@ unsafe extern "C-unwind" {
     );
     pub fn reovim_upcall_ev_ac_autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32;
     pub safe fn reovim_upcall_ev_ac_autocmd_delete_id(id: i64) -> bool;
-    pub fn reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(suspend: bool);
+    pub safe fn reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(suspend: bool);
     pub safe fn reovim_upcall_ev_ac_do_autocmd_uienter(chanid: u64, attached: bool);
     pub safe fn reovim_upcall_ev_ac_do_autocmd_focusgained(gained: bool);
     pub fn reovim_upcall_ev_ac_do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;

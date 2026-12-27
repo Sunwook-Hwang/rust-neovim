@@ -45,19 +45,8 @@ fn format_source_buffer_name(buf: &mut [u8], lua: bool, buf_id: i32) {
     write_truncated_cstr(buf, &[prefix, id_text.as_bytes()]);
 }
 
-pub(crate) fn reovim_do_source(name: *mut u8, check_other: bool, vimrc: i32, sid: *mut i32) -> i32 {
-    // SAFETY: Caller supplies valid `name` and optional `sid` on the main thread.
-    unsafe {
-        super::engine::reovim_do_source_ext(
-            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            check_other,
-            vimrc,
-            sid.as_mut(),
-            None,
-            false,
-            None,
-        )
-    }
+pub(crate) fn reovim_do_source(name: &CStr, check_other: bool, vimrc: i32) -> i32 {
+    super::engine::reovim_do_source_ext(Some(name), check_other, vimrc, None, None, false, None)
 }
 
 pub(crate) fn reovim_cmd_source_buffer(e: &Exarg, lua: bool) {

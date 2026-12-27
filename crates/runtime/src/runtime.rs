@@ -28,7 +28,7 @@ use crate::value::{
 };
 pub use cache::reovim_runtime_search_path_validate;
 use core::ffi::CStr;
-pub(crate) use source::reovim_do_in_runtimepath;
+pub(crate) use source::do_in_runtimepath;
 use std::ffi::CString;
 /// `&IObuff`
 const IOBUFF: *mut u8 = crate::startup::globals_retired::IObuff.get().cast();

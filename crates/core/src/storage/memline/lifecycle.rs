@@ -327,7 +327,7 @@ fn add_blocks(buf_mut: &mut LiveBufferMut<'_>) -> Result<(), FirstBlock> {
     add_first_blocks(file)
 }
 
-pub(super) fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
+pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     let l = lines_mut(buf_mut);
     l.stack = None;
     l.top = 0;

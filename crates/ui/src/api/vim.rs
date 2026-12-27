@@ -466,28 +466,12 @@ fn color_map(arena: Option<&mut Arena>) -> Dict {
 fn lua_exec(code: String, args: Array, arena: Option<&mut Arena>, err: &mut Error) -> Object {
     Call::new(array_items(&args), Keep::First).chunk_in(string_bytes(&code), arena, err)
 }
-/// Lists the child pids of `pid` with the OS query's status code (0 on success).
-fn os_children(pid: i32) -> (i32, Vec<i32>) {
-    let mut processes = ptr::null_mut();
-    let mut n = 0;
-    // SAFETY: Both out-params are writable locals; on return `processes` is null or an owned
-    // `xmalloc` buffer of `n` pids, copied out and then freed exactly once.
-    unsafe {
-        let rv = os_proc_children(pid, &mut processes, &mut n);
-        if processes.is_null() {
-            return (rv, Vec::new());
-        }
-        let children = core::slice::from_raw_parts(processes, n).to_vec();
-        allocation::reovim_xfree(processes.cast());
-        (rv, children)
-    }
-}
 fn proc_children(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Array {
     if pid <= 0 || pid > i32::MAX as i64 {
         invalid_integer(err, c"pid", pid);
         return helpers::empty_array();
     }
-    let (rv, children) = os_children(pid as i32);
+    let (rv, children) = os_proc_children(pid as i32);
     if rv != 2 {
         let items: Vec<Object> = children.iter().map(|&c| integer(c as i64)).collect();
         return helpers::arena_array_of(arena, &items);
@@ -736,11 +720,9 @@ pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
 }
 fn input(id: u64, keys: String) -> i64 {
     crate::key_trace::on_enqueue();
-    // SAFETY: Main-thread editor runtime is live; `id` and `keys` are valid API values.
-    unsafe {
-        crate::api::ui::may_trigger_vim_suspend_resume(false);
-        os::reovim_input_enqueue(id, keys) as i64
-    }
+    crate::api::ui::may_trigger_vim_suspend_resume(false);
+    // SAFETY: `keys` is the string of the caller, which lives until this returns.
+    unsafe { os::reovim_input_enqueue(id, keys) as i64 }
 }
 fn parse_mouse_modifiers(mod_bytes: &[u8]) -> Result<u8, u8> {
     let mut modmask = 0;
@@ -767,8 +749,7 @@ fn input_mouse(
     col: i64,
     err: &mut Error,
 ) {
-    // SAFETY: Main-thread editor runtime is live.
-    unsafe { crate::api::ui::may_trigger_vim_suspend_resume(false) };
+    crate::api::ui::may_trigger_vim_suspend_resume(false);
     let code = parse_mouse_code(
         helpers::text_bytes(&button),
         helpers::text_bytes(&action),
@@ -798,26 +779,18 @@ fn replace_termcodes(
     if text.size == 0 {
         return ApiOwned::default();
     }
-    // SAFETY: `text.data` is valid for `text.size` bytes; termcode replacement runs on main thread.
-    unsafe {
-        let flags = if from_part {
-            vim_hf::term_flags()[0]
-        } else {
-            0
-        } | if do_lt { vim_hf::term_flags()[1] } else { 0 }
-            | if !special { vim_hf::term_flags()[2] } else { 0 };
-        let mut result = ptr::null_mut();
-        keycodes::reovim_replace_termcodes(
-            text.data,
-            text.size,
-            &mut result,
-            0,
-            flags,
-            ptr::null_mut(),
-            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
-        );
-        ApiOwned::from_raw(borrowed(result))
-    }
+    let [from_part_flag, do_lt_flag, no_special_flag] = vim_hf::term_flags();
+    let flags = if from_part { from_part_flag } else { 0 }
+        | if do_lt { do_lt_flag } else { 0 }
+        | if special { 0 } else { no_special_flag };
+    let replaced = keycodes::replace_termcodes(
+        string_bytes(&text),
+        0,
+        flags,
+        None,
+        reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+    );
+    ApiOwned::<String>::copy_of(crate::script::api_value::truncate_at_nul(&replaced))
 }
 fn get_keymap(mode: String, arena: Option<&mut Arena>) -> Array {
     super::buffer::keymap_array(helpers::string_bytes(&mode), None, arena)
@@ -906,94 +879,41 @@ fn del_current_line(arena: Option<&mut Arena>, err: &mut Error) {
     let (b, l) = current_line();
     super::buffer::legacy_del(b, l, arena, err);
 }
-struct RuntimeCollector<'a> {
-    items: Vec<Object>,
-    arena: Option<&'a mut Arena>,
-}
-
-unsafe extern "C" fn find_runtime_callback(
-    n: i32,
-    names: *mut *mut u8,
-    all: bool,
-    data: *mut c_void,
-) -> bool {
-    // SAFETY: `data` points to the live `RuntimeCollector` on `runtime_file`'s stack and
-    // `names` has `n` NUL-terminated path strings for the duration of the callback.
-    unsafe {
-        let collector = &mut *data.cast::<RuntimeCollector<'_>>();
-        let name_ptrs = if n <= 0 || names.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(names, n as usize)
-        };
-        for &raw_name in name_ptrs {
-            let name = borrowed(raw_name);
-            collector.items.push(string(helpers::arena_string(
-                collector.arena.as_deref_mut(),
-                name,
-            )));
-            if !all {
-                return true;
-            }
-        }
-        n > 0
-    }
-}
-fn runtime_file(name: String, all: bool, arena: Option<&mut Arena>, err: &mut Error) -> Array {
-    let mut collector = RuntimeCollector {
-        items: Vec::with_capacity(16),
-        arena,
-    };
+fn runtime_file(name: String, all: bool, mut arena: Option<&mut Arena>, err: &mut Error) -> Array {
+    let mut items = Vec::with_capacity(16);
     let flags = vim_hf::runtime_flags()[0] | if all { vim_hf::runtime_flags()[1] } else { 0 };
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `name` is empty or NUL-terminated and `collector` is live for the duration of the call.
-    unsafe {
-        crate::runtime::reovim_do_in_runtimepath(
-            if name.size == 0 {
-                c"".as_ptr().cast_mut().cast()
-            } else {
-                name.data
-            },
-            flags,
-            find_runtime_callback,
-            ptr::addr_of_mut!(collector).cast(),
+    crate::runtime::reovim_do_in_runtimepath(&helpers::c_text(&name), flags, &mut |names, all| {
+        let wanted = if all { names.len() } else { 1 };
+        items.extend(
+            names
+                .iter()
+                .take(wanted)
+                .map(|name| string(helpers::arena_bytes(arena.as_deref_mut(), name.to_bytes()))),
         );
-    }
+    });
     helpers::try_leave(&saved, err);
-    helpers::arena_array_of(collector.arena, &collector.items)
+    helpers::arena_array_of(arena, &items)
 }
 fn runtime_paths(arena: Option<&mut Arena>, err: &mut Error) -> Array {
     runtime_file(helpers::empty_string(), true, arena, err)
 }
-/// # Safety
-/// Streams runtimepath entries directly to `callback` without Arena/Array allocation.
-pub unsafe fn for_each_runtime_path(
-    callback: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-    ctx: *mut c_void,
-    err: *mut Error,
-) {
+/// Gives the entries of 'runtimepath' to `visit`, without a copy in an arena.
+pub fn for_each_runtime_path(visit: &mut dyn FnMut(&[&CStr]), err: &mut Error) {
     let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: Caller passes a valid callback and context pointer for `do_in_runtimepath`.
-    unsafe {
-        crate::runtime::reovim_do_in_runtimepath(
-            c"".as_ptr().cast_mut().cast(),
-            flags,
-            callback,
-            ctx,
-        );
-    }
-    // SAFETY: Caller passes a valid writable `Error` pointer.
-    helpers::try_leave(&saved, unsafe { &mut *err });
+    crate::runtime::reovim_do_in_runtimepath(c"", flags, &mut |names, _| visit(names));
+    helpers::try_leave(&saved, err);
 }
 fn runtime_inspect(arena: Option<&mut Arena>) -> Array {
     crate::runtime::named::reovim_runtime_inspect(arena)
 }
 fn lib_dir() -> ApiOwned<String> {
-    // SAFETY: `reovim_get_lib_dir` returns a valid NUL-terminated path string.
-    unsafe { ApiOwned::from_raw(borrowed(crate::runtime::reovim_get_lib_dir())) }
+    crate::runtime::reovim_get_lib_dir().map_or_else(ApiOwned::default, |dir| {
+        ApiOwned::<String>::copy_of(dir.to_bytes())
+    })
 }
 fn runtime_named(
     patterns: Array,
@@ -1012,15 +932,7 @@ fn runtime_named(
             let Some(ApiValue::String(path)) = ApiValue::decode(item) else {
                 continue;
             };
-            // SAFETY: `path` is a NUL-terminated file name and sourcing runs on the main thread.
-            unsafe {
-                crate::runtime::retired::c_do_source(
-                    path.data,
-                    false,
-                    SOURCE_NONE,
-                    ptr::null_mut(),
-                );
-            }
+            crate::runtime::retired::c_do_source(&helpers::c_text(path), false, SOURCE_NONE);
         }
     }
     out
@@ -1041,10 +953,10 @@ fn current_dir(dir_bytes: &[u8], scratch: &mut [u8], err: &mut Error) {
     }
     let mut saved = helpers::TryState::default();
     helpers::try_enter(&mut saved);
-    // SAFETY: `scratch` is NUL-terminated by `copy_cstr_into_bounded`.
-    unsafe {
-        crate::command::directories::reovim_cmd_change_directory(scratch.as_mut_ptr(), CD_GLOBAL);
-    }
+    crate::command::directories::change_directory_to(
+        crate::script::api_value::truncate_at_nul(scratch),
+        CD_GLOBAL,
+    );
     helpers::try_leave(&saved, err);
 }
 
@@ -1142,43 +1054,31 @@ fn get_mark(name_bytes: Option<&[u8]>, mut arena: Option<&mut Arena>, err: &mut 
     let Some(&[mark_byte]) = name_bytes else {
         return helpers::empty_array();
     };
-    // SAFETY: `valid_mark_bytes` confirmed `mark_byte` is a single valid mark byte; mark/buffer globals are live on main thread.
-    unsafe {
-        let m = value::marks::reovim_mark_get_global(false, i32::from(mark_byte));
-        let pos = (*m).mark.position;
-        let mut allocated = (*m).mark.number != 0;
-        let mut number = (*m).mark.number;
-        let mut filename = if allocated {
-            window::reovim_buflist_nr2name(number, 1, 1)
-        } else {
-            (*m).name
-        };
-        let (row, col) = if filename.is_null() || pos.line <= 0 {
-            if allocated {
-                allocation::reovim_xfree(filename.cast());
-                allocated = false;
-            }
-            filename = c"".as_ptr().cast_mut().cast();
-            number = 0;
-            (0, 0)
-        } else {
-            (pos.line as i64, pos.col as i64)
-        };
-        let items = [
-            integer(row),
-            integer(col),
-            integer(number as i64),
-            string(helpers::arena_string(
-                arena.as_deref_mut(),
-                borrowed(filename),
-            )),
-        ];
-        let out = helpers::arena_array_of(arena, &items);
-        if allocated {
-            allocation::reovim_xfree(filename.cast());
-        }
-        out
-    }
+    let (mark, own_name) = value::marks::global_mark(mark_byte);
+    let filename = if mark.number != 0 {
+        window::buffer_name_with_home(mark.number, true)
+    } else {
+        own_name
+    };
+    let (row, col, number, filename) = match filename {
+        Some(name) if mark.position.line > 0 => (
+            mark.position.line as i64,
+            mark.position.col as i64,
+            mark.number as i64,
+            name,
+        ),
+        _ => (0, 0, 0, std::ffi::CString::default()),
+    };
+    let items = [
+        integer(row),
+        integer(col),
+        integer(number),
+        string(helpers::arena_bytes(
+            arena.as_deref_mut(),
+            filename.to_bytes(),
+        )),
+    ];
+    helpers::arena_array_of(arena, &items)
 }
 pub(crate) fn paste(
     id: u64,
@@ -1637,7 +1537,6 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         flush_ui = true;
     }
     let cwin_live = win.or_else(crate::value::window::host::curwin_live);
-    let cwin = cwin_live.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     if opts.cursor
         && cwin_live.is_some_and(|w| {
             let target = w.read(win::GRIDVIEW).target;
@@ -1655,7 +1554,10 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         screen::reovim_update_screen();
     }
     if opts.cursor {
-        screen::reovim_setcursor_mayforce(cwin, true);
+        // The redraw can run user code that closes the window.
+        if let Some(shown) = cwin_live.and_then(|w| w.raw().live()) {
+            screen::setcursor_mayforce_live(shown, true);
+        }
         flush_ui = true;
     }
     if flush_ui {
@@ -1670,77 +1572,74 @@ fn complete_set(
     arena: Option<&mut Arena>,
     err: &mut Error,
 ) -> Dict {
-    // SAFETY: Popupmenu info and arena dict allocation run on the main thread.
-    unsafe {
-        let mut pairs = Vec::with_capacity(2);
-        if crate::input::complete::tail::reovim_get_cot_flags() & COMPLETE_POPUP_FLAG == 0 {
-            helpers::set_error(err, 0, b"completeopt option does not include popup");
-            return helpers::arena_dict_of(arena, 2, &pairs);
-        }
-        if opts.present & vim_hf::complete_info_bit() != 0 {
-            let info = (!opts.info.data.is_null())
-                .then(|| core::ffi::CStr::from_ptr(opts.info.data.cast()));
-            let win = crate::popupmenu::reovim_pum_set_info(index as i32, info);
-            if let Some(wref) = LiveWindow::from_raw(win) {
+    let mut pairs = Vec::with_capacity(2);
+    if crate::input::complete::tail::reovim_get_cot_flags() & COMPLETE_POPUP_FLAG == 0 {
+        helpers::set_error(err, 0, b"completeopt option does not include popup");
+        return helpers::arena_dict_of(arena, 2, &pairs);
+    }
+    if opts.present & vim_hf::complete_info_bit() != 0 {
+        let info = (!opts.info.data.is_null()).then(|| helpers::c_text(&opts.info));
+        let win = crate::popupmenu::reovim_pum_set_info(index as i32, info.as_deref());
+        if let Some(wref) = LiveWindow::find(win) {
+            pairs.push(helpers::pair(
+                c"winid",
+                Object {
+                    kind: 9,
+                    data: ApiData {
+                        integer: wref.handle() as i64,
+                    },
+                },
+            ));
+            if let Some(bref) = wref.read_linked::<BufferTag>(win::BUFFER) {
                 pairs.push(helpers::pair(
-                    c"winid",
+                    c"bufnr",
                     Object {
-                        kind: 9,
+                        kind: 8,
                         data: ApiData {
-                            integer: wref.handle() as i64,
+                            integer: bref.number() as i64,
                         },
                     },
                 ));
-                if let Some(bref) = wref.read_linked::<BufferTag>(win::BUFFER) {
-                    pairs.push(helpers::pair(
-                        c"bufnr",
-                        Object {
-                            kind: 8,
-                            data: ApiData {
-                                integer: bref.number() as i64,
-                            },
-                        },
-                    ));
-                }
             }
         }
-        helpers::arena_dict_of(arena, 2, &pairs)
     }
+    helpers::arena_dict_of(arena, 2, &pairs)
 }
 
 pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32 {
-    // SAFETY: Buffer allocation, memline open, option setup, and autocmds run on the main thread.
-    unsafe {
-        let mut result = 0;
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        'create: {
-            crate::value::window::eval_retired::reovim_window_block(true);
-            let made = window::buflist_new(
-                None,
-                None,
-                0,
-                vim_hf::new_buffer_flags()[0]
-                    | vim_hf::new_buffer_flags()[1]
-                    | if listed {
-                        vim_hf::new_buffer_flags()[2]
-                    } else {
-                        0
-                    },
-            );
-            let Some(mut bref) = made else {
-                crate::value::window::eval_retired::reovim_window_block(false);
-                break 'create;
-            };
-            let buf = bref.as_ptr();
-            if crate::storage::memline::lifecycle::reovim_storage_open(buf) == 0 {
-                crate::value::window::eval_retired::reovim_window_block(false);
-                break 'create;
-            }
-            let tick = bref.as_ref().changedtick();
-            bref.write(buf::LAST_TICK, tick);
-            bref.write(buf::LAST_INSERT_TICK, tick);
-            bref.write(buf::LAST_POPUP_TICK, tick);
+    let mut result = 0;
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    'create: {
+        crate::value::window::eval_retired::reovim_window_block(true);
+        let made = window::buflist_new(
+            None,
+            None,
+            0,
+            vim_hf::new_buffer_flags()[0]
+                | vim_hf::new_buffer_flags()[1]
+                | if listed {
+                    vim_hf::new_buffer_flags()[2]
+                } else {
+                    0
+                },
+        );
+        let Some(mut bref) = made else {
+            crate::value::window::eval_retired::reovim_window_block(false);
+            break 'create;
+        };
+        let buf = bref.as_ptr();
+        if !crate::storage::memline::lifecycle::open(&mut bref) {
+            crate::value::window::eval_retired::reovim_window_block(false);
+            break 'create;
+        }
+        let tick = bref.as_ref().changedtick();
+        bref.write(buf::LAST_TICK, tick);
+        bref.write(buf::LAST_INSERT_TICK, tick);
+        bref.write(buf::LAST_POPUP_TICK, tick);
+        // SAFETY: `buf` is the new buffer, which nothing can have freed yet, and the texts of the
+        // options are constants.
+        unsafe {
             crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS);
             if scratch {
                 for (index, text) in [
@@ -1765,39 +1664,41 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
                         buf,
                     );
                 }
-                debug_assert!(
-                    crate::storage::memline::buffer_file(&bref.as_ref())
-                        .is_some_and(|file| !file.is_open())
-                );
-                bref.write(buf::SWAPFILE, 0);
-                bref.write(buf::MODELINE, 0);
             }
-            crate::value::window::eval_retired::reovim_window_block(false);
-            let id = BufferNumber::of(bref.as_ref());
-            if crate::autocmd::fire(crate::autocmd::AutoEvent::new(
-                vim_hf::new_buffer_events()[0],
+        }
+        if scratch {
+            debug_assert!(
+                crate::storage::memline::buffer_file(&bref.as_ref())
+                    .is_some_and(|file| !file.is_open())
+            );
+            bref.write(buf::SWAPFILE, 0);
+            bref.write(buf::MODELINE, 0);
+        }
+        crate::value::window::eval_retired::reovim_window_block(false);
+        let id = BufferNumber::of(bref.as_ref());
+        if crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+            vim_hf::new_buffer_events()[0],
+            id,
+        )) && !id.is_live()
+        {
+            break 'create;
+        }
+        if listed
+            && crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+                vim_hf::new_buffer_events()[1],
                 id,
-            )) && !id.is_live()
-            {
-                break 'create;
-            }
-            if listed
-                && crate::autocmd::fire(crate::autocmd::AutoEvent::new(
-                    vim_hf::new_buffer_events()[1],
-                    id,
-                ))
-                && !id.is_live()
-            {
-                break 'create;
-            }
-            result = bref.read(buf::NUMBER);
+            ))
+            && !id.is_live()
+        {
+            break 'create;
         }
-        helpers::try_leave(&saved, err);
-        if result == 0 && err.kind == -1 {
-            helpers::set_error(err, 0, b"Failed to create buffer");
-        }
-        result
+        result = bref.read(buf::NUMBER);
     }
+    helpers::try_leave(&saved, err);
+    if result == 0 && err.kind == -1 {
+        helpers::set_error(err, 0, b"Failed to create buffer");
+    }
+    result
 }
 fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
     let Some(bref) = super::buffer::ensure_loaded(id, err) else {
@@ -2259,17 +2160,12 @@ fn with_paste_stream_state<R>(f: impl FnOnce(&mut PasteStreamState) -> R) -> R {
 fn process_info(pid: i32, arena: Option<&mut Arena>) -> Dict {
     #[cfg(windows)]
     {
-        // SAFETY: Caller supplies valid `arena` on the main thread.
-        unsafe { os_proc_info(pid, arena) }
+        os_proc_info(pid, arena)
     }
     #[cfg(not(windows))]
     {
         let _ = (pid, arena);
-        Dict {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        }
+        helpers::empty_dict()
     }
 }
 // C `DLOG` compiles to nothing outside Debug builds (no NVIM_LOG_DEBUG).

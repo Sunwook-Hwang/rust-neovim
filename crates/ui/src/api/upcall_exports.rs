@@ -96,9 +96,9 @@ upcall_export!(
 upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());
-upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
+upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, safe, (id: i32, e: &mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());
-upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(id, e));
+upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, safe, (id: i32, e: &mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, safe, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach, (id: u64, detach: bool, error: *mut Error), super::incoming::reovim_api_direct_nvim__chan_set_detach(id, detach, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_command, (command: String, error: *mut Error), super::incoming::reovim_api_direct_nvim_command(command, error));

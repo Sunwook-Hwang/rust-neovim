@@ -1,10 +1,9 @@
 //! Select and source runtime and package files, preserving runtimepath and packpath order.
 use super::search::{Visit, reovim_do_in_cached_path, search_path};
 use crate::value::abi_types::Exarg;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::expand::Expand;
 
-pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 pub(super) const ALL: i32 = 1;
 pub(super) const START: i32 = 8;
 pub(super) const OPT: i32 = 16;
@@ -213,7 +212,8 @@ pub(super) fn reovim_do_in_path_and_pp(
     done
 }
 
-pub(super) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut Visit<'_>) -> i32 {
+/// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one place.
+pub(crate) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut Visit<'_>) -> i32 {
     let mut done = 0;
     if flags & NO_RTP == 0 {
         done = reovim_do_in_cached_path(non_empty_cstr(name), flags, visit);
@@ -230,21 +230,6 @@ fn do_in_runtimepath_raw(name: *mut u8, flags: i32, visit: &mut Visit<'_>) -> i3
     // SAFETY: `name` is null or a valid NUL-terminated C string on the main thread.
     let name_opt = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
     do_in_runtimepath(name_opt, flags, visit)
-}
-
-pub(crate) fn reovim_do_in_runtimepath(
-    name: *mut u8,
-    flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    do_in_runtimepath_raw(name, flags, &mut |files, all| {
-        let ptrs: Vec<*mut u8> = files.iter().map(|s| s.as_ptr().cast_mut().cast()).collect();
-        // SAFETY: `callback` takes `cookie` and an array of NUL-terminated paths it only reads.
-        unsafe {
-            callback(ptrs.len() as i32, ptrs.as_ptr().cast_mut(), all, cookie);
-        }
-    })
 }
 
 pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {

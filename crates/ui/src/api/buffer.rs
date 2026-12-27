@@ -399,8 +399,8 @@ pub fn lines_range(
         return None;
     }
     let mut oob = false;
-    let start = helpers::normalize(b.raw(), start, true, &mut oob);
-    let end = helpers::normalize(b.raw(), end, true, &mut oob);
+    let start = helpers::normalize(b, start, true, &mut oob);
+    let end = helpers::normalize(b, end, true, &mut oob);
     if strict && oob {
         invalid(e, b"Index out of bounds");
         return None;
@@ -446,8 +446,8 @@ fn get_text<T: LineTable>(
         return helpers::empty_array();
     }
     let mut oob = false;
-    let sr = helpers::normalize(b.raw(), sr, false, &mut oob);
-    let er = helpers::normalize(b.raw(), er, false, &mut oob);
+    let sr = helpers::normalize(b, sr, false, &mut oob);
+    let er = helpers::normalize(b, er, false, &mut oob);
     if oob {
         invalid(e, b"Index out of bounds");
         return helpers::empty_array();
@@ -721,8 +721,8 @@ pub(crate) fn set_lines(
         return;
     };
     let mut oob = false;
-    let start = helpers::normalize(b.raw(), start, true, &mut oob);
-    let end = helpers::normalize(b.raw(), end, true, &mut oob);
+    let start = helpers::normalize(b, start, true, &mut oob);
+    let end = helpers::normalize(b, end, true, &mut oob);
     if strict && oob {
         invalid(e, b"Index out of bounds");
         return;
@@ -833,12 +833,12 @@ fn set_text(
         return;
     };
     let mut oob = false;
-    let sr = helpers::normalize(b.raw(), sr, false, &mut oob);
+    let sr = helpers::normalize(b, sr, false, &mut oob);
     if oob {
         range(e, c"start_row");
         return;
     }
-    let er = helpers::normalize(b.raw(), er, false, &mut oob);
+    let er = helpers::normalize(b, er, false, &mut oob);
     if oob {
         range(e, c"end_row");
         return;
@@ -1219,7 +1219,7 @@ fn del_mark(id: i32, name: String, name_bytes: Option<&[u8]>, e: &mut Error) -> 
         return false;
     };
     if m.position.line != 0 && m.number == b.number() {
-        helpers::mark(Some(b.raw()), name, 0, 0, e)
+        helpers::mark(Some(b), name, 0, 0, e)
     } else {
         false
     }
@@ -1238,7 +1238,7 @@ fn set_mark(
     if mark_name(name_bytes, e).is_none() {
         return false;
     }
-    helpers::mark(Some(b.raw()), name, line, col, e)
+    helpers::mark(Some(b), name, line, col, e)
 }
 fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {

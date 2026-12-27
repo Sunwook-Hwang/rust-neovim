@@ -1719,14 +1719,11 @@ fn focus(id: u64, gained: bool, e: &mut ApiError) {
     if lookup(id, Some(e)).is_none() {
         return;
     }
-    // SAFETY: FocusGained/FocusLost autocmds run on the main thread.
-    unsafe {
-        if gained {
-            reovim_base::editor_globals::set_current_ui(id);
-            may_trigger_vim_suspend_resume(false);
-        }
-        do_autocmd_focusgained(gained);
+    if gained {
+        reovim_base::editor_globals::set_current_ui(id);
+        may_trigger_vim_suspend_resume(false);
     }
+    do_autocmd_focusgained(gained);
 }
 
 fn detach(id: u64, e: &mut ApiError) {

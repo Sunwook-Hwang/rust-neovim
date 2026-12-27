@@ -7,7 +7,6 @@ type N = i32;
 type V = *mut c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
-type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
 macro_rules! cf {
     ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
@@ -64,7 +63,8 @@ rrt!(
     (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
 crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
-crt!(reovim_upcall_l4e_do_in_runtimepath, (*mut u8, N, RtpCb, V) -> N);
+const _: fn(&core::ffi::CStr, N, &mut dyn FnMut(&[&core::ffi::CStr], B)) -> N =
+    reovim_text::upcalls::reovim_upcall_l4e_do_in_runtimepath;
 crt!(reovim_upcall_l4e_runtime_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());
 

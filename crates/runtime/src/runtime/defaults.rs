@@ -1,7 +1,7 @@
 //! Construct the ordered default runtimepath from the editor installation and XDG directories.
 use super::search::path_limit;
 use crate::{
-    allocation::{xfree, xmemdupz, xstrdup},
+    allocation::{HeapText, xfree, xmemdupz, xstrdup},
     environment::{
         reovim_get_appname, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
         reovim_vim_getenv,
@@ -10,21 +10,16 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 
-pub fn reovim_get_lib_dir() -> *mut u8 {
+/// The directory of the libraries that nvim ships; none when its name is too long.
+pub fn reovim_get_lib_dir() -> Option<HeapText> {
     let default_dir = reovim_base::editor_globals::DEFAULT_LIB_DIR;
-    // SAFETY: `default_dir` is a NUL-terminated constant; the exe prefix is
-    // written into a local buffer of `path_limit()` bytes.
-    unsafe {
-        if !default_dir.is_empty() && os_isdir(default_dir) {
-            return xstrdup(default_dir.as_ptr().cast());
-        }
-        let mut path = vec![0; path_limit()];
-        reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());
-        if !crate::paths::native::append(&mut path, b"lib/nvim") {
-            return ptr::null_mut();
-        }
-        xstrdup(path.as_ptr())
+    if !default_dir.is_empty() && os_isdir(default_dir) {
+        return Some(HeapText::from(default_dir));
     }
+    let mut path = vec![0; path_limit()];
+    // SAFETY: the exe prefix is written into a buffer of `path_limit()` bytes.
+    unsafe { reovim_vim_get_prefix_from_exepath(path.as_mut_ptr()) };
+    crate::paths::native::append(&mut path, b"lib/nvim").then(|| HeapText::copy_until_nul(&path))
 }
 
 fn comma_escaped(out: &mut Vec<u8>, path: &[u8]) {
@@ -98,7 +93,7 @@ pub(crate) fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
             home(1),
             home(0),
             reovim_vim_getenv(c"VIMRUNTIME".as_ptr().cast()),
-            reovim_get_lib_dir(),
+            HeapText::raw_or_null(reovim_get_lib_dir()),
             reovim_stdpaths_get_xdg_var(6),
             reovim_stdpaths_get_xdg_var(5),
         ];

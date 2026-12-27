@@ -129,8 +129,7 @@ pub(crate) fn reovim_ex_stop(e: &mut ExCommand<'_>) {
     if e.forceit == 0 {
         reovim_cmd_autowrite_all();
     }
-    // SAFETY: The autocommands run on the editor main thread, between two commands.
-    unsafe { may_trigger_vim_suspend_resume(true) };
+    may_trigger_vim_suspend_resume(true);
     ui_call_suspend();
     ui_flush();
 }

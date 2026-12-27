@@ -547,9 +547,8 @@ fn normalize_col_range(line_len: i64, mut start: i64, mut end: i64) -> Option<(u
 pub extern "C" fn lines(s: String, crlf: bool, arena: Option<&mut Arena>) -> Array {
     lines_of(string_bytes(&s), crlf, arena)
 }
-pub(crate) fn normalize(buf: BufferRef, index: i64, end: bool, oob: &mut bool) -> i64 {
-    // SAFETY: `buf` is a live `buf_T` pointer.
-    let count = unsafe { buf.line_count() } as i64;
+pub(crate) fn normalize(buf: LiveBuffer<'_>, index: i64, end: bool, oob: &mut bool) -> i64 {
+    let count = i64::from(buf.line_count());
     let (lnum, is_oob) = normalize_line_index(count, index, end);
     if is_oob {
         *oob = true;
@@ -799,6 +798,11 @@ pub fn with_errors_caught<R>(error: &mut Error, call: impl FnOnce() -> R) -> R {
     call()
 }
 
+/// The text of `s` as C reads it: up to its first NUL.
+pub(crate) fn c_text(s: &String) -> std::ffi::CString {
+    std::ffi::CString::new(text_bytes(s)).unwrap_or_default()
+}
+
 pub(crate) fn try_enter(s: &mut TryState) {
     // SAFETY: Exception/message editor globals are live on the main thread; `s` outlives the try block.
     unsafe {
@@ -896,16 +900,11 @@ fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
     }
     p
 }
-fn find_live<'a, Tag>(id: i32, kind: HandleKind, err: &mut Error) -> Option<LiveRef<'a, Tag>> {
-    let p = handle(id, kind, err);
-    // SAFETY: `handle` returns null or a live native struct pointer matching `kind` on the main thread.
-    unsafe { LiveRef::from_raw(p) }
-}
 pub(crate) fn find_buffer_live<'a>(id: i32, err: &mut Error) -> Option<LiveBuffer<'a>> {
-    find_live(id, HandleKind::Buffer, err)
+    LiveBuffer::find(handle(id, HandleKind::Buffer, err))
 }
 pub(crate) fn find_window_live<'a>(id: i32, err: &mut Error) -> Option<LiveWindow<'a>> {
-    find_live(id, HandleKind::Window, err)
+    LiveWindow::find(handle(id, HandleKind::Window, err))
 }
 pub(crate) fn find_tab_live(id: i32, err: &mut Error) -> Option<TabpageId> {
     if id == 0 {
@@ -1011,7 +1010,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
     }
 }
 pub(crate) fn mark(
-    buf: Option<BufferRef>,
+    buf: Option<LiveBuffer<'_>>,
     name: String,
     line: i64,
     col: i64,
@@ -1020,37 +1019,30 @@ pub(crate) fn mark(
     let Some(&mark_char) = string_bytes(&name).first() else {
         return false;
     };
-    // SAFETY: `buf` or `curbuf` is a live `buf_T`.
-    let (deleting, ok) = unsafe {
-        let Some(live_buf) = (match buf {
-            Some(b) => LiveBuffer::from_raw(b.as_ptr()),
-            None => crate::value::window::host::curbuf_live(),
-        }) else {
-            return false;
-        };
-        let buf_lines = live_buf.line_count() as i64;
-        let (deleting, line, col) =
-            match validate_mark_coords(line, col, helpers_hf::max_column(), buf_lines) {
-                Ok(coords) => coords,
-                Err(field) => {
-                    set_out_of_range(err, field);
-                    return false;
-                }
-            };
-        let position = crate::value::mbyte::Position {
-            line,
-            col,
-            extra: 0,
-        };
-        let ok = crate::value::marks::set_mark_pos(
-            mark_char as i32,
-            position,
-            false,
-            live_buf.number(),
-            None,
-        );
-        (deleting, ok)
+    let Some(live_buf) = buf.or_else(crate::value::window::host::curbuf_live) else {
+        return false;
     };
+    let buf_lines = live_buf.line_count() as i64;
+    let (deleting, line, col) =
+        match validate_mark_coords(line, col, helpers_hf::max_column(), buf_lines) {
+            Ok(coords) => coords,
+            Err(field) => {
+                set_out_of_range(err, field);
+                return false;
+            }
+        };
+    let position = crate::value::mbyte::Position {
+        line,
+        col,
+        extra: 0,
+    };
+    let ok = crate::value::marks::set_mark_pos(
+        i32::from(mark_char),
+        position,
+        false,
+        live_buf.number(),
+        None,
+    );
     if !ok {
         let out = format_mark_error(deleting, mark_char);
         set_error(err, 0, &out);
@@ -1159,21 +1151,17 @@ use crate::ffi::libc_ext::vsnprintf;
 pub use copy_object as entry_copy_object;
 pub use luarefs_dict as entry_api_luarefs_free_dict;
 pub use luarefs_object as entry_api_luarefs_free_object;
-/// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.
 #[unsafe(export_name = "find_buffer_by_handle")]
-pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    handle(id, HandleKind::Buffer, unsafe { &mut *e })
+pub extern "C" fn entry_find_buffer_by_handle(id: i32, e: &mut Error) -> *mut c_void {
+    handle(id, HandleKind::Buffer, e)
 }
-/// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
 #[unsafe(export_name = "find_window_by_handle")]
-pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
-    // SAFETY: Caller supplies a valid writable `Error` pointer.
-    handle(id, HandleKind::Window, unsafe { &mut *e })
+pub extern "C" fn entry_find_window_by_handle(id: i32, e: &mut Error) -> *mut c_void {
+    handle(id, HandleKind::Window, e)
 }
 /// # Safety
 /// Retains Neovim's `cstr_as_string` C entry point contract.

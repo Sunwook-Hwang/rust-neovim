@@ -74,9 +74,9 @@ check_upcall_l6a!(
 check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);
-check_upcall_l6a!(reovim_upcall_l6a_entry_find_buffer_by_handle, (i32, E) -> V);
+check_upcall_l6a!(reovim_upcall_l6a_entry_find_buffer_by_handle, (i32, &mut Error) -> V);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_api_metadata_native, () -> Object);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (i32, E) -> V);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (i32, &mut Error) -> V);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, (u64) -> ScriptContext);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach,

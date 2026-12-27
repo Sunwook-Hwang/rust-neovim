@@ -682,10 +682,10 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
     let mut end = count;
     let mut oob = false;
     if o.has(win_text_height::BIT_START_ROW) {
-        start = helpers::normalize(b.raw(), o.start_row, false, &mut oob) as i32;
+        start = helpers::normalize(b, o.start_row, false, &mut oob) as i32;
     }
     if o.has(win_text_height::BIT_END_ROW) {
-        end = helpers::normalize(b.raw(), o.end_row, false, &mut oob) as i32;
+        end = helpers::normalize(b, o.end_row, false, &mut oob) as i32;
     }
     let max_col = crate::api::helpers::helpers_hf::max_column();
     let validated = match validate_height_options(o, start, end, oob, max_col) {

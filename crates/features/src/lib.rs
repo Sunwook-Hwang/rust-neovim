@@ -706,12 +706,8 @@ pub extern "C-unwind" fn reovim_upcall_feat_os_get_total_mem_kib() -> u64 {
     crate::os_libcall::entry_os_get_total_mem_kib()
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_children")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_children(
-    pid: i32,
-    out: *mut *mut i32,
-    count: *mut usize,
-) -> i32 {
-    crate::os_proc::os_proc_children(pid, out, count)
+pub fn reovim_upcall_feat_os_proc_children(pid: i32) -> (i32, Vec<i32>) {
+    crate::os_proc::os_proc_children(pid)
 }
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_running")]
 pub extern "C-unwind" fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool {
@@ -723,7 +719,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32
 }
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_feat_os_proc_info")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_os_proc_info(
+pub extern "C-unwind" fn reovim_upcall_feat_os_proc_info(
     pid: i32,
     arena: Option<&mut reovim_state::allocation::Arena>,
 ) -> reovim_state::script::api_object::ApiDict {

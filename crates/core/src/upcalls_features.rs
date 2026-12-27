@@ -14,6 +14,9 @@ use core::ffi::c_void;
 #[cfg(not(test))]
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_feat_prof_time_msg(message: &core::ffi::CStr, start: Option<u64>);
+    /// The status and the child processes of `pid`: 0, 1 when there is no such process, 2 when the
+    /// system cannot tell.
+    pub safe fn reovim_upcall_feat_os_proc_children(pid: i32) -> (i32, Vec<i32>);
     /// Hands command-line completion the names that live in the crates above it.
     pub safe fn reovim_upcall_core_install_completion_names();
     /// Hands the Ex command dispatch the commands of the crates above it.
@@ -339,15 +342,10 @@ unsafe extern "C-unwind" {
         loop_: *mut core::ffi::c_void,
         data: *mut core::ffi::c_void,
     );
-    pub fn reovim_upcall_feat_os_proc_children(
-        pid: i32,
-        out: *mut *mut i32,
-        count: *mut usize,
-    ) -> i32;
     pub safe fn reovim_upcall_feat_os_proc_running(pid: i32) -> bool;
     pub safe fn reovim_upcall_feat_os_proc_tree_kill(pid: i32, sig: i32) -> bool;
     #[cfg(windows)]
-    pub fn reovim_upcall_feat_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict;
+    pub safe fn reovim_upcall_feat_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict;
     pub fn reovim_upcall_feat_os_libcall(
         libname: *const u8,
         funcname: *const u8,
@@ -377,6 +375,9 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_os_proc_children(_: i32) -> (i32, Vec<i32>) {
+        (0, Vec::new())
+    }
     pub fn reovim_upcall_feat_cmp_expand_generic(
         _: &core::ffi::CStr,
         _: &reovim_base::expand::Expand,

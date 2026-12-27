@@ -201,52 +201,29 @@ fn nlua_api_finish(
     ret_count
 }
 
-struct LuaRtpCtx {
-    lua: LuaStack,
-    idx: i32,
-}
-
-unsafe extern "C" fn push_rtp_lua_cb(
-    n: i32,
-    names: *mut *mut u8,
-    _all: bool,
-    data: *mut c_void,
-) -> bool {
-    // SAFETY: `data` points to stack-owned `LuaRtpCtx` with a Lua table on top of `lua`,
-    // and `names` points to `n` valid NUL-terminated C strings.
-    unsafe {
-        let ctx = &mut *data.cast::<LuaRtpCtx>();
-        for i in 0..n {
-            let s = *names.add(i as usize);
-            ctx.lua.push_cstr(core::ffi::CStr::from_ptr(s.cast()));
-            ctx.lua.raw_seti(-2, ctx.idx);
-            ctx.idx += 1;
-        }
-        false
-    }
-}
-
 extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lua: LuaStack) -> i32 {
-    // SAFETY: Direct Lua C API wrapper for `nvim_list_runtime_paths()` (zero Arena/ApiArray).
-    unsafe {
-        let mut err = NO_ERROR;
-        if !nlua_api_prologue(lua, 0, c"nvim_list_runtime_paths", 1, &mut err) {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        lua.create_table(16, 0);
-        let mut ctx = LuaRtpCtx { lua, idx: 1 };
-        let _active = ActiveLstateGuard::enter(lua);
-        reovim_ui::api::vim::for_each_runtime_path(
-            push_rtp_lua_cb,
-            (&raw mut ctx).cast(),
-            &mut err,
-        );
-        drop(_active);
-        if err.kind != -1 {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        1
+    let mut err = NO_ERROR;
+    if !nlua_api_prologue(lua, 0, c"nvim_list_runtime_paths", 1, &mut err) {
+        return nlua_api_error_cold(lua, &mut err, None);
     }
+    lua.create_table(16, 0);
+    let mut index = 1;
+    let _active = ActiveLstateGuard::enter(lua);
+    reovim_ui::api::vim::for_each_runtime_path(
+        &mut |names| {
+            for name in names {
+                lua.push_cstr(name);
+                lua.raw_seti(-2, index);
+                index += 1;
+            }
+        },
+        &mut err,
+    );
+    drop(_active);
+    if err.kind != -1 {
+        return nlua_api_error_cold(lua, &mut err, None);
+    }
+    1
 }
 
 fn try_parse_augroup_opts(

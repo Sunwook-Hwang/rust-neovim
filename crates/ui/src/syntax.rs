@@ -3364,27 +3364,11 @@ use crate::highlight_group::init_highlight as reovim_syntax_init_highlight;
 use crate::highlight_group::list_header;
 use crate::screen::reovim_redraw_curbuf_later as reovim_syntax_redraw_buffer;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as reovim_syntax_redraw;
-unsafe extern "C" fn reovim_syntax_source_cb(
-    num_fnames: i32,
-    fnames: *mut *mut u8,
-    all: bool,
-    _cookie: *mut c_void,
-) -> bool {
-    // SAFETY: `reovim_syntax_source_cb` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        if num_fnames <= 0 {
-            return false;
-        }
-        let count = if all { num_fnames } else { 1 };
-        for i in 0..count {
-            let _ = reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(
-                *fnames.add(i as usize),
-                false,
-                0,
-                ptr::null_mut(),
-            );
-        }
-        true
+/// Sources the first of these files, or `all` of them.
+fn source_found(names: &[&core::ffi::CStr], all: bool) {
+    let wanted = if all { names.len() } else { 1 };
+    for name in names.iter().take(wanted) {
+        let _ = reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(name, false, 0);
     }
 }
 use crate::highlight_group::check_group;
@@ -5158,24 +5142,10 @@ fn syn_cmd_include(command: &mut ExCommand<'_>) {
     syn_hf::set_current_syn_inc_tag(next_tag);
     let previous_group = with_window_block(|block| core::mem::replace(&mut block.topgroup, group));
     let file = command.arg_cstr();
-    let name = file.as_ptr().cast_mut().cast();
-    // SAFETY: `name` is NUL-terminated, and the callback ignores its cookie.
-    let status = unsafe {
-        if source {
-            reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(
-                name,
-                false,
-                0,
-                ptr::null_mut(),
-            )
-        } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
-                name,
-                1,
-                reovim_syntax_source_cb,
-                ptr::null_mut(),
-            )
-        }
+    let status = if source {
+        reovim_state::upcalls_runtime::reovim_upcall_rt_do_source(file, false, 0)
+    } else {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(file, 1, &mut source_found)
     };
     if status == 0 {
         syn_hf::error(syn_hf::SynError::CantOpenFile, file);

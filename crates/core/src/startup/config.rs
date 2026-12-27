@@ -10,20 +10,11 @@ use crate::{
     upcalls_runtime::reovim_upcall_rt_do_source as do_source,
 };
 use core::ffi::CStr;
-use core::ptr;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
 fn source(path: &CStr, vimrc: bool) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated C string on the main thread.
-    unsafe {
-        do_source(
-            path.as_ptr().cast_mut().cast(),
-            vimrc,
-            i32::from(vimrc),
-            ptr::null_mut(),
-        ) != 0
-    }
+    do_source(path, vimrc, i32::from(vimrc)) != 0
 }
 
 fn config_name(dir: &[u8], app: &[u8], separator: u8, file: &CStr, system: bool) -> Vec<u8> {

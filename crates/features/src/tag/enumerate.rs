@@ -11,30 +11,18 @@ use reovim_base::text::strlcpy_bytes;
 use reovim_state::typed_refs::buf;
 use std::ffi::CString;
 const RUNTIME_FLAGS: i32 = 1;
-unsafe extern "C" fn found_cb(
-    count: i32,
-    names: *mut *mut u8,
-    all: bool,
-    _cookie: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes `count` valid NUL-terminated strings in `names`.
-    unsafe {
-        for i in 0..count {
-            let src = CStr::from_ptr((*names.add(i as usize)).cast()).to_bytes();
-            let mut copy = Vec::with_capacity(src.len() + 1);
-            copy.extend_from_slice(src);
-            if crate::paths::native::backslash_filenames() {
-                super::files::adjust_slashes(&mut copy);
-            }
-            copy.push(0);
-            crate::paths::identity::simplify(&mut copy, HOST_PATH_FLAGS);
-            copy.truncate(CStr::from_bytes_until_nul(&copy).map_or(0, CStr::count_bytes) + 1);
-            super::retired::push_tag_fname(copy);
-            if !all {
-                break;
-            }
+/// Remembers the first of these tags files, or `all` of them.
+fn remember_files(names: &[&CStr], all: bool) {
+    let wanted = if all { names.len() } else { 1 };
+    for name in names.iter().take(wanted) {
+        let mut copy = name.to_bytes().to_vec();
+        if crate::paths::native::backslash_filenames() {
+            super::files::adjust_slashes(&mut copy);
         }
-        count > 0
+        copy.push(0);
+        crate::paths::identity::simplify(&mut copy, HOST_PATH_FLAGS);
+        copy.truncate(CStr::from_bytes_until_nul(&copy).map_or(0, CStr::count_bytes) + 1);
+        super::retired::push_tag_fname(copy);
     }
 }
 /// Goes through the tags files: those of 'tags', or for a help buffer those in the runtime path.
@@ -146,13 +134,9 @@ impl TagFiles {
 /// Looks for the tags files of the help in the runtime path.
 fn find_help_tags() {
     super::retired::clear_tag_fnames();
-    // SAFETY: the pattern is a constant, and `found_cb` gets the names it takes and no cookie.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
-            c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
-            RUNTIME_FLAGS,
-            found_cb,
-            ptr::null_mut(),
-        );
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
+        c"doc/tags doc/tags-??",
+        RUNTIME_FLAGS,
+        &mut remember_files,
+    );
 }

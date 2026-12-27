@@ -84,9 +84,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
     pub fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
-    pub fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: E) -> V;
+    pub safe fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
-    pub fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: E) -> V;
+    pub safe fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
     pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
         id: u64,

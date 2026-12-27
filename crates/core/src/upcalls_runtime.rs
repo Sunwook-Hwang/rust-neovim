@@ -9,6 +9,14 @@ pub type SearchCallback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_v
 
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// `do_source()`: 1, or 0 when the file cannot be read.
+    pub safe fn reovim_upcall_rt_do_source(
+        name: &core::ffi::CStr,
+        check_other: bool,
+        is_vimrc: i32,
+    ) -> i32;
+    /// The directory of the libraries that nvim ships.
+    pub safe fn reovim_upcall_rt_get_lib_dir() -> Option<reovim_base::allocation::HeapText>;
     /// Calls `visit` with every directory `name` in the entries of 'runtimepath'.
     pub safe fn reovim_upcall_rt_visit_directories(
         name: &core::ffi::CStr,
@@ -30,14 +38,7 @@ unsafe extern "Rust" {
 
 #[cfg(not(test))]
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_rt_do_source(
-        fname: *mut u8,
-        check_other: bool,
-        is_vimrc: i32,
-        ret_sid: *mut i32,
-    ) -> i32;
     pub fn reovim_upcall_rt_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32;
-    pub fn reovim_upcall_rt_get_lib_dir() -> *mut u8;
     pub fn reovim_upcall_rt_source_runtime(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
     pub fn reovim_upcall_rt_autoload_name(name: *const u8, len: usize) -> *mut u8;
@@ -79,6 +80,16 @@ pub use test_stubs::*;
 #[allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 mod test_stubs {
     use super::*;
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_do_source(_: &core::ffi::CStr, _: bool, _: i32) -> i32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_get_lib_dir() -> Option<reovim_base::allocation::HeapText> {
+        None
+    }
 
     pub fn reovim_upcall_rt_visit_directories(
         _: &core::ffi::CStr,
@@ -123,9 +134,7 @@ mod test_stubs {
     }
 
     stub_zero! {
-        reovim_upcall_rt_do_source(*mut u8, bool, i32, *mut i32) -> i32;
         reovim_upcall_rt_do_source_str(*const u8, *mut u8) -> i32;
-        reovim_upcall_rt_get_lib_dir() -> *mut u8;
         reovim_upcall_rt_source_runtime(*mut u8, i32) -> i32;
         reovim_upcall_rt_source_runtime_vim_lua(*mut u8, i32) -> i32;
         reovim_upcall_rt_autoload_name(*const u8, usize) -> *mut u8;

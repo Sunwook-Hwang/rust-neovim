@@ -13,7 +13,6 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
-type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_alist_unlink(a: V);
@@ -37,7 +36,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_time_init(a: U, b: U);
     pub fn reovim_upcall_l4e_time_start(a: U);
     pub fn reovim_upcall_l4e_runtimepath_default(a: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_do_in_runtimepath(a: *mut u8, b: N, c: RtpCb, d: V) -> N;
     pub safe fn reovim_upcall_l4e_runtime_init();
     pub safe fn reovim_upcall_l4e_load_plugins();
     pub safe fn reovim_upcall_l4e_list_version();
@@ -196,6 +194,13 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one
+    /// place, and whether all of them are wanted. They may be sourced there: it runs user code.
+    pub safe fn reovim_upcall_l4e_do_in_runtimepath(
+        name: &CStr,
+        flags: N,
+        visit: &mut dyn FnMut(&[&CStr], bool),
+    ) -> N;
     /// `execute()` with these arguments.
     pub safe fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv);
     /// `a` with `b` in place of its `%s`, in the buffer for error texts.
@@ -761,7 +766,6 @@ mod link_test_stubs_split {
         reovim_upcall_l3_regex_is_ident(N) -> B;
         reovim_upcall_l3_regex_is_file(N) -> B;
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
-        reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
     }
     crate::upcall_link_test_stubs! {
         safe:
