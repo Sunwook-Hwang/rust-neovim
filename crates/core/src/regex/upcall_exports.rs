@@ -35,7 +35,13 @@ macro_rules! upcall_export {
 upcall_export!(
     reovim_upcall_l3_tabstop_set,
     (var: *mut u8, array: *mut *mut i32) -> bool,
-    super::reovim_tabstop_set(var, array)
+    {
+        let parsed = super::parse_tabstops(core::ffi::CStr::from_ptr(var.cast()));
+        if let Some(values) = &parsed {
+            *array = values.as_deref().map_or(core::ptr::null_mut(), super::counted_tabstops);
+        }
+        parsed.is_some()
+    }
 );
 
 // --- search::patterns ---

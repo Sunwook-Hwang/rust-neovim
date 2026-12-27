@@ -3337,10 +3337,11 @@ unsafe fn list_functions_matching_pat(command: &Exarg) -> *mut u8 {
     // SAFETY: `command.arg` is a valid NUL-terminated string starting with `/`.
     unsafe {
         let start = command.arg.add(1);
-        let mut cursor = crate::regex::boundaries::reovim_regex_skip(start, i32::from(b'/'), 1);
+        let text = CStr::from_ptr(start.cast()).to_bytes();
+        let len = crate::regex::split_pattern(text, b'/', true).end;
+        let mut cursor = start.add(len);
         if command.skip == 0 {
-            let len = cursor.offset_from(start) as usize;
-            let pattern = &CStr::from_ptr(start.cast()).to_bytes()[..len];
+            let pattern = &text[..len];
             let regexp = super::lvalue::with_terminated(pattern, |pattern| {
                 crate::regex::Match::compile(pattern, 1)
             });

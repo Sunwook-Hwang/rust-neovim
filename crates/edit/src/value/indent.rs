@@ -559,12 +559,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
         let live_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live();
         let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
         let display_width = crate::value::mbyte::display_width_key();
-        let vts: *mut i32 = load(b, retired::B_P_VTS_ARRAY);
-        let vartabstop: Box<[i32]> = if vts.is_null() || *vts < 1 {
-            Box::default()
-        } else {
-            core::slice::from_raw_parts(vts.add(1), *vts as usize).into()
-        };
+        let vartabstop: Box<[i32]> = live_buf.tabstops().into();
         let key = BreakindentKey {
             buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .read(reovim_state::typed_refs::buf::NUMBER),
@@ -605,7 +600,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
                     cache.indent = if key.no_tabstop {
                         indent_size_no_ts(line_cstr.to_bytes())
                     } else {
-                        reovim_indent_size_ts(line, key.tabstop, vts)
+                        indent_size_ts_bytes(line_cstr.to_bytes(), key.tabstop, &key.vartabstop)
                     };
                 }
                 cache.update(key, line_bytes, flp.to_bytes());
@@ -1399,7 +1394,6 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         let mut start_col = 0;
         let mut start_vcol = 0i64;
         let mut new_line = ptr::without_provenance_mut::<u8>(1);
-        let mut new_vts = ptr::null_mut();
         let mut first = 0;
         let mut last = 0;
         let mut indent_only = false;
@@ -1413,19 +1407,10 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
             tabstops = &tabstops[advance..];
         }
         let after_indentonly = tabstops.to_bytes();
-        if !retired::entry_tabstop_set(tabstops.as_ptr().cast_mut().cast(), &mut new_vts) {
+        let Some(given_vts) = crate::regex::parse_tabstops(tabstops) else {
             return;
-        }
-        let ts_len = parse_retab_ts_len(after_indentonly);
-        let mut ts_string: Option<Vec<u8>> = if new_vts.is_null() {
-            new_vts = load(
-                reovim_base::live_state::current_buffer_ptr(),
-                retired::B_P_VTS_ARRAY,
-            );
-            None
-        } else {
-            Some(build_nul_prefix(after_indentonly, ts_len))
         };
+        let ts_len = parse_retab_ts_len(after_indentonly);
         let mut line = ex.line1;
         while !reovim_base::editor_globals::got_int() && line <= ex.line2 {
             let mut p =
@@ -1456,15 +1441,12 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
                             .read(reovim_state::typed_refs::buf::EXPANDTAB)
                             != 0;
                         if !et {
-                            retired::entry_tabstop_fromto(
+                            let buffer = crate::cursor::curbuf();
+                            (tabs, spaces) = crate::regex::tabs_and_spaces(
                                 start_vcol as i32,
                                 vcol as i32,
-                                crate::cursor::curbuf()
-                                    .read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
-                                    as i32,
-                                new_vts,
-                                &mut tabs,
-                                &mut spaces,
+                                buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32,
+                                given_vts.as_deref().unwrap_or(buffer.tabstops()),
                             );
                         }
                         if et || got_tab || spaces + tabs < virtual_len {
@@ -1538,18 +1520,16 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         if reovim_base::editor_globals::got_int() {
             retired::native_edit_interrupted();
         }
-        let old_vts: *mut i32 = load(
-            reovim_base::live_state::current_buffer_ptr(),
-            retired::B_P_VTS_ARRAY,
-        );
-        let old_count = retired::entry_tabstop_count(old_vts);
-        let new_count = retired::entry_tabstop_count(new_vts);
-        if !(old_count == 0
-            && new_count == 1
-            && crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
-                == i64::from(retired::entry_tabstop_first(new_vts))
-            || old_count > 0 && retired::tabstop_eq(old_vts, new_vts))
-        {
+        let old_vts = crate::cursor::curbuf().tabstops();
+        let new_vts = given_vts.as_deref().unwrap_or(old_vts);
+        if !match (old_vts, new_vts) {
+            ([], [only]) => {
+                crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
+                    == i64::from(*only)
+            }
+            ([], _) => false,
+            _ => old_vts == new_vts,
+        } {
             retired::native_edit_redraw_invalid();
         }
         if first != 0 {
@@ -1558,23 +1538,21 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         crate::cursor::curwin()
             .to_mut()
             .write(reovim_state::typed_refs::win::LIST, list);
-        if let Some(ref mut ts_buf) = ts_string {
-            let old_vts: *mut i32 = load(
-                reovim_base::live_state::current_buffer_ptr(),
-                retired::B_P_VTS_ARRAY,
-            );
-            if retired::entry_tabstop_count(old_vts) > 0 || new_count > 1 {
+        if let Some(new_vts) = &given_vts {
+            let old_vts = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOPS);
+            if !crate::cursor::curbuf().tabstops().is_empty() || new_vts.len() > 1 {
+                let mut ts_buf = build_nul_prefix(after_indentonly, ts_len);
                 retired::native_edit_vartabs(ts_buf.as_mut_ptr());
-                crate::cursor::curbuf()
-                    .to_mut()
-                    .write(reovim_state::typed_refs::buf::TABSTOPS, new_vts);
+                crate::cursor::curbuf().to_mut().write(
+                    reovim_state::typed_refs::buf::TABSTOPS,
+                    crate::regex::counted_tabstops(new_vts),
+                );
                 crate::allocation::xfree(old_vts.cast());
             } else {
                 crate::cursor::curbuf().to_mut().write(
                     reovim_state::typed_refs::buf::TABSTOP_VALUE,
-                    i64::from(retired::entry_tabstop_first(new_vts)),
+                    i64::from(new_vts[0]),
                 );
-                crate::allocation::xfree(new_vts.cast());
             }
         }
         let curwin = crate::cursor::curwin();

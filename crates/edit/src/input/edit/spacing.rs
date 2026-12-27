@@ -4,25 +4,10 @@ use core::ptr;
 use reovim_state::typed_refs::BufferRef;
 /// `offsetof(buf_T,b_p_sw)`.
 pub(crate) const SHIFT: usize = 10624;
-/// `offsetof(buf_T,b_p_vsts_array)`.
-pub(crate) const VARIABLE_SOFT: usize = 10760;
 /// `offsetof(buf_T,b_p_sts)`.
 pub(crate) const SOFT: usize = 10648;
 /// `offsetof(buf_T,b_p_et)`.
 pub(crate) const EXPAND: usize = 10388;
-pub(super) fn variable(offset: usize) -> *mut i32 {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live and `offset` is a `buf_T` `i32*` field.
-    unsafe { *buffer().add(offset).cast::<*mut i32>() }
-}
-pub(super) fn count(offset: usize) -> i32 {
-    let p = variable(offset);
-    if p.is_null() {
-        0
-    } else {
-        // SAFETY: Non-null `buf_T` variable-tabstop array stores its element count at index 0.
-        unsafe { *p }
-    }
-}
 pub(super) fn shift() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` is a live initialized `buf_T`.
     let curbuf = crate::cursor::curbuf();
@@ -53,15 +38,15 @@ pub fn reovim_ins_tab() -> bool {
         if *buffer().add(EXPAND).cast::<i32>() == 0
             && !(reovim_base::option_values::SMARTTAB.get()
                 && in_indent
-                && (count(crate::value::indent::retired::B_P_VTS_ARRAY) > 1
-                    || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 1
-                        && crate::regex::reovim_tabstop_first(variable(
-                            crate::value::indent::retired::B_P_VTS_ARRAY,
-                        )) != shift())
-                    || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 0
-                        && curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
-                            != i64::from(shift()))))
-            && count(VARIABLE_SOFT) == 0
+                && match curbuf.tabstops() {
+                    [] => {
+                        curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
+                            != i64::from(shift())
+                    }
+                    [first] => *first != shift(),
+                    _ => true,
+                })
+            && curbuf.soft_tabstops().is_empty()
             && soft() == 0
         {
             return true;
@@ -77,19 +62,19 @@ pub fn reovim_ins_tab() -> bool {
         let mut padding = if reovim_base::option_values::SMARTTAB.get() && in_indent {
             let width = shift();
             width - super::ui::reovim_get_nolist_virtcol() % width
-        } else if count(VARIABLE_SOFT) > 0
+        } else if !curbuf.soft_tabstops().is_empty()
             || curbuf.read(reovim_state::typed_refs::buf::SOFT_TABSTOP) != 0
         {
-            crate::render::reovim_tabstop_padding(
+            crate::render::tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
                 i64::from(soft()),
-                variable(VARIABLE_SOFT),
+                curbuf.soft_tabstops(),
             )
         } else {
-            crate::render::reovim_tabstop_padding(
+            crate::render::tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
                 curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                variable(crate::value::indent::retired::B_P_VTS_ARRAY),
+                curbuf.tabstops(),
             )
         };
         crate::storage::change::insert_char(32);
@@ -108,7 +93,7 @@ pub fn reovim_ins_tab() -> bool {
             }
         }
         if *buffer().add(EXPAND).cast::<i32>() == 0
-            && (count(VARIABLE_SOFT) > 0
+            && (!curbuf.soft_tabstops().is_empty()
                 || soft() > 0
                 || (reovim_base::option_values::SMARTTAB.get() && in_indent))
         {

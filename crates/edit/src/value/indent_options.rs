@@ -48,18 +48,9 @@ impl Drop for CursorRestoreGuard {
 
 /// Effective shiftwidth at a column: 'shiftwidth', or the tabstop there when it is zero.
 pub(crate) fn get_sw_value_col(b: LiveBuffer<'_>, col: i32, left: bool) -> i32 {
-    // SAFETY: `b` is a live `BufferRef` with initialized `'shiftwidth'`, `'tabstop'`, and
-    // `'vartabstop'` option fields for the duration of this call.
-    unsafe {
-        resolve_effective_shiftwidth(b.read(buf::SHIFTWIDTH), || {
-            retired::native_option_tabstop_at(
-                col,
-                b.read(buf::TABSTOP_VALUE),
-                b.read(buf::TABSTOPS).cast_const(),
-                left,
-            )
-        })
-    }
+    resolve_effective_shiftwidth(b.read(buf::SHIFTWIDTH), || {
+        crate::regex::tabstop_at(col, b.read(buf::TABSTOP_VALUE), b.tabstops(), left)
+    })
 }
 
 pub(crate) fn get_sw_value(b: LiveBuffer<'_>) -> i32 {

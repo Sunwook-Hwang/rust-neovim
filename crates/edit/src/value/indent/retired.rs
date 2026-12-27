@@ -246,7 +246,6 @@ pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_u
 pub(super) use options::emsg_text_too_long as native_text_too_long;
 
 // reovim_indent_option_host callbacks
-pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
 pub(crate) extern "C-unwind" fn native_option_too_long() {
     emsg_cstr(reovim_base::errors::E_RESULTING_TEXT_TOO_LONG);
 }
@@ -274,20 +273,6 @@ macro_rules! entry {
 type Buffer = *mut c_void;
 type Window = *mut c_void;
 type Getter = unsafe extern "C" fn() -> i32;
-entry!("tabstop_set",entry_tabstop_set,(var:*mut u8,array:*mut *mut i32)->bool,
-    crate::regex::reovim_tabstop_set(var,array));
-entry!("tabstop_padding",entry_tabstop_padding,(col:i32,ts:i64,vts:*const i32)->i32,
-    crate::render::reovim_tabstop_padding(col,ts,vts));
-entry!("tabstop_at",entry_tabstop_at,(col:i32,ts:i64,vts:*const i32,left:bool)->i32,
-    crate::regex::reovim_tabstop_at(col,ts,vts,left));
-entry!("tabstop_start",entry_tabstop_start,(col:i32,ts:i32,vts:*mut i32)->i32,
-    crate::regex::reovim_tabstop_start(col,ts,vts));
-entry!("tabstop_fromto",entry_tabstop_fromto,(start:i32,end:i32,ts:i32,vts:*const i32,ntabs:*mut i32,nspcs:*mut i32)->(),
-    crate::regex::reovim_tabstop_fromto(start,end,ts,vts,ntabs,nspcs));
-entry!("tabstop_copy",entry_tabstop_copy,(old:*const i32)->*mut i32,crate::regex::reovim_tabstop_copy(old));
-entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_count(ts));
-entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts));
-pub(super) use crate::regex::reovim_tabstop_eq as tabstop_eq;
 entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,
     options::get_sw_value(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b).as_live()));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,

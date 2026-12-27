@@ -298,7 +298,6 @@ use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
-pub(crate) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
 pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline as update_topline;

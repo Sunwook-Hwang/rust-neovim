@@ -1554,10 +1554,7 @@ pub(crate) fn line_do_arabic_shape(cells: &mut [u32]) {
     while i < cells.len() {
         let (next, next1) = schar_get_first_two_codepoints(cells.get(i + 1).copied().unwrap_or(0));
         if c0 & 0xff00 == 0x0600 {
-            let mut new1 = c1;
-            // SAFETY: Arabic shaping tables are initialized on the main editor thread.
-            let new0 =
-                unsafe { crate::regex::reovim_arabic_shape(c0, &mut new1, next, next1, previous) };
+            let (new0, new1) = crate::regex::arabic_shape(c0, c1, next, next1, previous);
             if new0 != c0 || new1 != c1 {
                 let mut old = [0u8; 32];
                 let old_len = schar_write_into(cells[i], &mut old);

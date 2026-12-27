@@ -196,12 +196,8 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                 };
                 let mut text = pattern;
                 if matches!(*pattern, b'/' | b'?') {
-                    text = crate::regex::boundaries::reovim_regex_skip(
-                        pattern.add(1),
-                        i32::from(*pattern),
-                        0,
-                    )
-                    .add(1);
+                    let body = core::ffi::CStr::from_ptr(pattern.add(1).cast()).to_bytes();
+                    text = pattern.add(2 + crate::regex::split_pattern(body, *pattern, false).end);
                 }
                 if text > end.wrapping_sub(1) {
                     let old_wrap = reovim_base::option_values::WRAPSCAN.get();

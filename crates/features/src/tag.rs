@@ -195,13 +195,9 @@ fn compare_ascii_nocase(left: &[u8], right: &[u8], count: usize) -> i32 {
 
 /// Where the regular expression at `start`, which ends at `delimiter`, ends in `text`.
 fn regexp_end(text: &CStr, start: usize, delimiter: u8) -> usize {
-    let rest = text.to_bytes_with_nul()[start..].as_ptr();
-    // SAFETY: `rest` ends with a NUL; without a copy or a new start the pattern is only read, and
-    // the result is a place in it.
-    let end = unsafe {
-        crate::regex::boundaries::reovim_regex_skip(rest.cast_mut(), i32::from(delimiter), 0)
-    };
-    start + (end.addr() - rest.addr())
+    // As in C, a delimiter that is no `char` value stops at the end only.
+    let delimiter = if delimiter.is_ascii() { delimiter } else { 0 };
+    start + crate::regex::split_pattern(&text.to_bytes()[start..], delimiter, false).end
 }
 
 /// The place of the `;"` that ends the command at `start`, when fields can follow it.

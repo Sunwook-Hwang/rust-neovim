@@ -292,14 +292,11 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             );
             validate_column(crate::cursor::curwin());
             let column = super::ui::reovim_get_nolist_virtcol();
-            let tab = crate::regex::reovim_tabstop_at(
+            let buffer = crate::cursor::curbuf();
+            let tab = crate::regex::tabstop_at(
                 column,
-                *super::buffer()
-                    .add(crate::value::indent::retired::B_P_TS)
-                    .cast::<i64>(),
-                *super::buffer()
-                    .add(crate::value::indent::retired::B_P_VTS_ARRAY)
-                    .cast::<*mut i32>(),
+                buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+                buffer.tabstops(),
                 false,
             );
             if crate::cursor::win_read(crate::cursor::curwin(), reovim_state::typed_refs::win::WCOL)

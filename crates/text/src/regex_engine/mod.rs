@@ -34,7 +34,7 @@ use core::{
 use reovim_base::{
     allocation::{self, exit_out_of_memory, int_length},
     garray, grapheme,
-    libc_ext::{malloc, strchr, strnlen},
+    libc_ext::{strchr, strnlen},
     text::stored_text,
     text_scan::LiteralScan,
     text_unicode,
@@ -2494,51 +2494,6 @@ pub(crate) fn skip_anyof_slice(bytes: &[u8], cpo_lit: bool, arabic: bool) -> usi
     }
     i
 }
-kernel!(skip_regexp_err,(start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
-    let p = skip_regexp_ex(
-        start,
-        delimiter,
-        magic,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        ptr::null_mut());
-    if i32::from(*p as i8) != delimiter {
-        crate::spell_affix::semsg_fmt(
-            b"E654: Missing delimiter after search pattern: %s",
-            &[crate::spell_affix::FormatArg::Bytes(
-                core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
-            )],
-        );
-        ptr::null_mut()
-    } else {
-        p
-    }
-});
-kernel!(skip_regexp_ex,(start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u8,dropped:*mut i32,magic_value:*mut i32)->*mut u8, {
-    let text = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-    let mut start = start;
-    // A delimiter that is no `char` value stops at the end only, as 0 does.
-    let span = split_pattern(text, i8::try_from(delimiter).map_or(0, |d| d as u8), magic != 0);
-    let removed = span.end - span.pattern.len();
-    if !magic_value.is_null() {
-        *magic_value = span.magic;
-    }
-    if newp.is_null() || removed == 0 {
-        return start.add(span.end);
-    }
-    let shortened = [&span.pattern[..], &text[span.end..], b"\0"].concat();
-    if (*newp).is_null() {
-        *newp = duplicate(&shortened[..shortened.len() - 1]);
-        start = *newp;
-    } else {
-        ptr::copy_nonoverlapping(shortened.as_ptr(), start, shortened.len());
-    }
-    if !dropped.is_null() {
-        *dropped += removed as i32;
-    }
-    start.add(span.pattern.len())
-});
-
 /// A pattern at the start of a longer text.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PatternSpan<'a> {
@@ -3942,31 +3897,21 @@ fn arabic_ok(c: i32) -> bool {
 fn arabic_valid(c: i32) -> bool {
     arabic_ok(c) && c != 0x621
 }
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn shape(
-    c: i32,
-    compose: *mut i32,
-    prev: i32,
-    prev_compose: i32,
-    next: i32,
-) -> i32 {
+/// The form of the Arabic character `c` between `prev` and `next`, and what is still combined with
+/// it: a lam takes the alef in `compose` into its own form.
+pub fn arabic_shape(c: i32, compose: i32, prev: i32, prev_compose: i32, next: i32) -> (i32, i32) {
     if !arabic_ok(c) {
-        return c;
+        return (c, compose);
     }
-    // SAFETY: `compose` is a valid out-pointer from the caller; `regex_arabic_shaping` reads global option.
-    let (enabled, compose_val) = unsafe { (regex_arabic_shaping(), *compose) };
-    let current_lam = enabled && c == 0x644 && lam_isolated(compose_val) != 0;
+    let enabled = regex_arabic_shaping();
+    let current_lam = enabled && c == 0x644 && lam_isolated(compose) != 0;
     let prev_lam = enabled && prev == 0x644 && lam_isolated(prev_compose) != 0;
     let shaped = if current_lam {
-        let result = if arabic_valid(prev) && join(prev, 0x644) && !prev_lam {
-            lam_final(compose_val)
+        if arabic_valid(prev) && join(prev, 0x644) && !prev_lam {
+            lam_final(compose)
         } else {
-            lam_isolated(compose_val)
-        };
-        // SAFETY: `compose` is a valid writable pointer from the caller.
-        unsafe { *compose = 0 };
-        result
+            lam_isolated(compose)
+        }
     } else if let Some(p) = achar(c) {
         let backward = !prev_lam && join(prev, c);
         let forward = join(c, next);
@@ -3984,42 +3929,34 @@ pub unsafe extern "C" fn shape(
     } else {
         0
     };
-    if shaped == 0 { c } else { shaped }
+    let shaped = if shaped == 0 { c } else { shaped };
+    (shaped, if current_lam { 0 } else { compose })
 }
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
-    // SAFETY: Caller passes valid option string and output array pointer on the main thread.
-    unsafe {
-        let spec = core::ffi::CStr::from_ptr(var.cast()).to_bytes();
-        match parse_tabstop_spec_bytes(spec) {
-            Ok(None) => {
-                *array = ptr::null_mut();
-                true
-            }
-            Ok(Some(values)) => {
-                let count = values.len();
-                let buf = malloc((count + 1) * size_of::<i32>()).cast::<i32>();
-                *buf = count as i32;
-                ptr::copy_nonoverlapping(values.as_ptr(), buf.add(1), count);
-                *array = buf;
-                true
-            }
-            Err(TabstopParseError::MustBePositive) => {
-                crate::upcalls::reovim_upcall_l5e_i_native_message(
-                    c"E487: Argument must be positive".as_ptr().cast(),
-                );
-                false
-            }
-            Err(TabstopParseError::InvalidAt(offset)) => {
-                crate::spell_affix::semsg_fmt(
-                    b"E475: Invalid argument: %s",
-                    &[crate::spell_affix::FormatArg::Bytes(&spec[offset..])],
-                );
-                false
-            }
+/// The column widths in a value of 'vartabstop' or 'varsofttabstop'; `Some(None)` for a value that
+/// sets none. `None` when the value is wrong, which was reported.
+pub fn parse_tabstops(spec: &CStr) -> Option<Option<Vec<i32>>> {
+    let spec = spec.to_bytes();
+    match parse_tabstop_spec_bytes(spec) {
+        Ok(values) => return Some(values),
+        Err(TabstopParseError::MustBePositive) => {
+            emsg_cstr(c"E487: Argument must be positive");
         }
+        Err(TabstopParseError::InvalidAt(offset)) => crate::spell_affix::semsg_fmt(
+            b"E475: Invalid argument: %s",
+            &[crate::spell_affix::FormatArg::Bytes(&spec[offset..])],
+        ),
     }
+    None
+}
+/// The counted array that the options of a buffer hold for these column widths.
+pub fn counted_tabstops(values: &[i32]) -> *mut i32 {
+    let array = alloc((values.len() + 1) * size_of::<i32>()).cast::<i32>();
+    // SAFETY: the allocation has room for the count and the values after it.
+    unsafe {
+        array.write(int_length(values.len()));
+        ptr::copy_nonoverlapping(values.as_ptr(), array.add(1), values.len());
+    }
+    array
 }
 /// Pure Safe Rust base-10 `strtol` parser returning `(value, bytes_consumed)`.
 pub fn parse_c_strtol10_bytes(bytes: &[u8]) -> (i64, usize) {
@@ -4106,7 +4043,8 @@ pub fn parse_tabstop_spec_bytes(spec: &[u8]) -> Result<Option<Vec<i32>>, Tabstop
     Ok(Some(values))
 }
 
-fn tabstop_at_slice(col: i32, ts: i64, vts: &[i32], left: bool) -> i32 {
+/// The width of the tab at screen column `col`; for `left` of the one before it.
+pub fn tabstop_at(col: i32, ts: i64, vts: &[i32], left: bool) -> i32 {
     let Some(&last) = vts.last() else {
         return ts as i32;
     };
@@ -4123,7 +4061,8 @@ fn tabstop_at_slice(col: i32, ts: i64, vts: &[i32], left: bool) -> i32 {
     }
     last
 }
-fn tabstop_start_slice(col: i32, ts: i32, vts: &[i32]) -> i32 {
+/// The screen column where the tab at `col` starts.
+pub fn tabstop_start(col: i32, ts: i32, vts: &[i32]) -> i32 {
     let Some(&last) = vts.last() else {
         return col - col % ts;
     };
@@ -4181,31 +4120,6 @@ fn tabstop_fromto_slice(start: i32, end: i32, ts: i32, vts: &[i32]) -> (i32, i32
     tabs += left / last;
     (tabs, left % last)
 }
-#[inline]
-fn vts_slice<'a>(vts: *const i32) -> &'a [i32] {
-    if vts.is_null() {
-        return &[];
-    }
-    // SAFETY: `vts` is non-null; `vts[0]` stores the element count followed by `count` entries.
-    unsafe {
-        let count = *vts;
-        if count <= 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(vts.add(1), count as usize)
-        }
-    }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
-    tabstop_at_slice(col, ts, vts_slice(vts), left)
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
-    tabstop_start_slice(col, ts, vts_slice(vts))
-}
 /// The TABs and spaces that go from screen column `start` to `end`. `vts` holds the column widths
 /// of 'vartabstop'; without them each column has `ts` cells, or 'tabstop' cells when that is 0.
 pub fn tabs_and_spaces(start: i32, end: i32, ts: i32, vts: &[i32]) -> (i32, i32) {
@@ -4217,60 +4131,6 @@ pub fn tabs_and_spaces(start: i32, end: i32, ts: i32, vts: &[i32]) -> (i32, i32)
     debug_assert!(ts != 0);
     tabstop_fromto_slice(start, end, ts, vts)
 }
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_fromto(
-    start: i32,
-    end: i32,
-    ts: i32,
-    vts: *const i32,
-    tabs: *mut i32,
-    spaces: *mut i32,
-) {
-    // SAFETY: Caller passes valid out pointers for tabs and spaces and valid `vts`.
-    unsafe {
-        let (ntabs, nspaces) = tabs_and_spaces(start, end, ts, vts_slice(vts));
-        *tabs = ntabs;
-        *spaces = nspaces;
-    }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_eq(a: *const i32, b: *const i32) -> bool {
-    if a.is_null() != b.is_null() {
-        return false;
-    }
-    if a == b {
-        return true;
-    }
-    vts_slice(a) == vts_slice(b)
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_copy(a: *const i32) -> *mut i32 {
-    if a.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: `a` is a non-null tabstop array with `(*a + 1)` elements.
-    unsafe {
-        let count = (*a + 1) as usize;
-        let p = malloc(count * size_of::<i32>()).cast::<i32>();
-        ptr::copy_nonoverlapping(a, p, count);
-        p
-    }
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-pub unsafe extern "C" fn tabstop_count(a: *mut i32) -> i32 {
-    // SAFETY: caller guarantees `a` is null or points to a valid tabstop array.
-    unsafe { if a.is_null() { 0 } else { *a } }
-}
-/// Pure Safe Rust lookup for the first tabstop entry (defaults to `8` when empty).
-#[inline]
-const fn tabstop_first_slice(vts: &[i32]) -> i32 {
-    if vts.is_empty() { 8 } else { vts[0] }
-}
-
 #[cfg(test)]
 mod indent_host_tests {
     use super::*;
@@ -4279,11 +4139,9 @@ mod indent_host_tests {
     fn tabstop_spec_parser_and_slice_helpers() {
         let parsed = parse_tabstop_spec_bytes(b"4,8,12").unwrap().unwrap();
         assert_eq!(parsed, vec![4, 8, 12]);
-        assert_eq!(tabstop_first_slice(&parsed), 4);
-        assert_eq!(tabstop_first_slice(&[]), 8);
-        assert_eq!(tabstop_at_slice(0, 8, &parsed, false), 4);
-        assert_eq!(tabstop_at_slice(5, 8, &parsed, false), 8);
-        assert_eq!(tabstop_start_slice(6, 8, &parsed), 4);
+        assert_eq!(tabstop_at(0, 8, &parsed, false), 4);
+        assert_eq!(tabstop_at(5, 8, &parsed, false), 8);
+        assert_eq!(tabstop_start(6, 8, &parsed), 4);
         assert_eq!(tabstop_fromto_slice(0, 12, 8, &parsed), (2, 0));
 
         type ExpectedTabstop<'a> = Result<Option<&'a [i32]>, TabstopParseError>;
@@ -4395,22 +4253,6 @@ mod indent_host_tests {
         );
     }
 }
-
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_skip_regexp_ex(
-    startp: *mut u8,
-    dirc: i32,
-    magic: i32,
-    newp: *mut *mut u8,
-    dropped: *mut i32,
-    magic_val: *mut i32,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid host and regexp pointers.
-    unsafe { skip_regexp_ex(startp, dirc, magic, newp, dropped, magic_val) }
-}
-pub use self::shape as reovim_arabic_shape;
 
 static ARABIC_TABLE: [AChar; 54] = [
     AChar {
@@ -4792,20 +4634,6 @@ static ARABIC_TABLE: [AChar; 54] = [
         final_form: 0xfbfd,
     },
 ];
-
-pub use self::tabstop_at as reovim_tabstop_at;
-pub use self::tabstop_copy as reovim_tabstop_copy;
-pub use self::tabstop_count as reovim_tabstop_count;
-pub use self::tabstop_eq as reovim_tabstop_eq;
-pub use self::tabstop_fromto as reovim_tabstop_fromto;
-pub use self::tabstop_set as reovim_tabstop_set;
-pub use self::tabstop_start as reovim_tabstop_start;
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_first(ts: *mut i32) -> i32 {
-    tabstop_first_slice(vts_slice(ts))
-}
 
 #[cfg(test)]
 mod layout_tests {
@@ -6209,18 +6037,6 @@ pub(crate) fn escape_backslash_bytes(src: &[u8], arabic: bool) -> Vec<u8> {
     out
 }
 
-/// # Safety
-/// Retains Neovim's C `skip_regexp` entry point contract.
-pub unsafe extern "C" fn entry_skip_regexp(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
-    // SAFETY: caller supplies a NUL-terminated `startp` string.
-    unsafe { boundaries::reovim_regex_skip(startp, delim, magic) }
-}
-/// # Safety
-/// Retains Neovim's C `skip_regexp_err` entry point contract.
-pub unsafe extern "C" fn entry_skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8 {
-    // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
-    unsafe { skip_regexp_err(startp, delim, magic) }
-}
 pub extern "C" fn entry_free_regexp_stuff() {
     boundaries::reovim_regex_free_scratch();
 }

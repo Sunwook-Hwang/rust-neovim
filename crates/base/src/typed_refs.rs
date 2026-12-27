@@ -836,12 +836,21 @@ impl BufferTypeKind {
 impl<'a> LiveBuffer<'a> {
     /// The column widths of 'vartabstop'; empty when the option is not set.
     pub fn tabstops(self) -> &'a [i32] {
-        let counted = self.read(buf::TABSTOPS);
+        self.column_widths(buf::TABSTOPS)
+    }
+
+    /// The column widths of 'varsofttabstop'; empty when the option is not set.
+    pub fn soft_tabstops(self) -> &'a [i32] {
+        self.column_widths(buf::SOFT_TABSTOPS)
+    }
+
+    fn column_widths(self, option: FieldOffset<BufferTag, *mut i32>) -> &'a [i32] {
+        let counted = self.read(option);
         if counted.is_null() {
             return &[];
         }
-        // SAFETY: 'vartabstop' of a live buffer is a counted array when it is set, and it is replaced
-        // only when the option is set.
+        // SAFETY: both options of a live buffer are a counted array when they are set, and it is
+        // replaced only when the option is set.
         unsafe {
             let len = (*counted).max(0) as usize;
             core::slice::from_raw_parts(counted.add(1), len)

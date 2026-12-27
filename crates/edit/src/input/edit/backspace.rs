@@ -161,7 +161,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             if mode == 1
                 && ((reovim_base::option_values::SMARTTAB.get() && in_indent)
                     || ((spacing::soft() != 0
-                        || spacing::count(crate::input::edit::spacing::VARIABLE_SOFT) != 0)
+                        || !crate::cursor::curbuf().soft_tabstops().is_empty())
                         && cursor().col > 0
                         && (*super::lifecycle::cursor_text().sub(1) == 9
                             || (*super::lifecycle::cursor_text().sub(1) == 32
@@ -197,10 +197,10 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 if reovim_base::option_values::SMARTTAB.get() && in_indent {
                     wanted -= wanted % spacing::shift();
                 } else {
-                    wanted = crate::regex::reovim_tabstop_start(
+                    wanted = crate::regex::tabstop_start(
                         wanted,
                         spacing::soft(),
-                        spacing::variable(crate::input::edit::spacing::VARIABLE_SOFT),
+                        crate::cursor::curbuf().soft_tabstops(),
                     );
                 }
                 loop {

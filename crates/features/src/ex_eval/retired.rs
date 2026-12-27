@@ -27,7 +27,6 @@ pub use super::{
     reovim_should_abort as c_should_abort, reovim_update_force_abort as c_update_force_abort,
 };
 use crate::garray::GArray;
-pub use crate::regex::entry_skip_regexp_err as skip_regexp_err;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as handle_did_throw;
 use core::{ffi::c_void, mem::size_of};
 /// The evaluator and `:for` hosts live in L4 `reovim-expr`; the L4 shims below supply them.
@@ -161,12 +160,16 @@ pub(super) fn reovim_ex_command_endfunction() {
 /// Where the pattern of a `:catch` argument ends: at the delimiter that starts `argument`, or at the
 /// end of the text. `None` when that is an error, which was reported.
 pub(super) fn pattern_end(argument: &core::ffi::CStr) -> Option<usize> {
-    let start = argument.as_ptr().cast_mut().cast::<u8>();
-    let delimiter = i32::from(argument.to_bytes().first()?.cast_signed());
-    // SAFETY: The argument has a first byte, so the text after it is NUL-terminated too; the
-    // result is null or points into that text.
-    let end = unsafe { skip_regexp_err(start.add(1), delimiter, 1) };
-    (!end.is_null()).then(|| end.addr() - start.addr())
+    let (&delimiter, pattern) = argument.to_bytes().split_first()?;
+    let end = crate::regex::split_pattern(pattern, delimiter, true).end;
+    if pattern.get(end) != Some(&delimiter) {
+        emit_semsg(
+            c"E654: Missing delimiter after search pattern: %s",
+            &[crate::message::FormatArg::Bytes(pattern)],
+        );
+        return None;
+    }
+    Some(1 + end)
 }
 
 /// The compiled pattern of a `:catch`.
