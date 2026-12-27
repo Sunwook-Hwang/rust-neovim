@@ -170,29 +170,40 @@ fn placed_sign_marks(buffer: BufferRef, ns: i64) -> Vec<crate::marktree::Key> {
 pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr>) {
     let ns = group_get_ns(group);
     show_message(SignMessage::Title);
-    let buffers = crate::value::window::host::buffers_live_iter()
-        .filter(|buf| requested.is_none_or(|requested| buf.raw() == requested));
-    for buf in buffers {
+    // Whatever is shown can wait at the more prompt, where autocommands run: buffers and signs can
+    // be gone afterwards. So what a buffer has is taken before anything of it is shown.
+    let handles: Vec<i32> = crate::value::window::host::buffers_live_iter()
+        .filter(|buf| requested.is_none_or(|requested| buf.raw() == requested))
+        .map(|buf| buf.number())
+        .collect();
+    for handle in handles {
         if reovim_base::editor_globals::got_int() {
             break;
         }
-        let buf_ref = buf.raw();
-        if buf_has_signs(buf_ref) {
-            show_message(SignMessage::Newline);
-            let fname = reovim_state::typed_refs::buf::FNAME;
-            let name = (!buf.read(fname).is_null()).then(|| buf.read_cstr_bytes(fname));
-            show_message(SignMessage::BufferHeader(name));
-        }
-        if ns < 0 {
+        let mut buffers = crate::value::window::host::buffers_live_iter();
+        let Some(buf) = buffers.find(|buf| buf.number() == handle) else {
             continue;
+        };
+        let buf_ref = buf.raw();
+        let placed = |mark| (mark, placed_sign(mark));
+        let signs: Vec<_> = match ns {
+            ..0 => Vec::new(),
+            _ => placed_sign_marks(buf_ref, ns)
+                .into_iter()
+                .map(placed)
+                .collect(),
+        };
+        if buf_has_signs(buf_ref) {
+            let fname = reovim_state::typed_refs::buf::FNAME;
+            let name = (!buf.read(fname).is_null()).then(|| buf.read_cstr_bytes(fname).to_owned());
+            show_message(SignMessage::Newline);
+            show_message(SignMessage::BufferHeader(name.as_deref()));
         }
-        let signs = placed_sign_marks(buf_ref, ns);
         if signs.is_empty() {
             continue;
         }
         show_message(SignMessage::Newline);
-        for (i, mark) in signs.iter().enumerate() {
-            let sign = &placed_sign(*mark);
+        for (i, (mark, sign)) in signs.iter().enumerate() {
             let group = (mark.namespace != 0).then(|| {
                 crate::api::extmark::namespace_name(mark.namespace as i32).unwrap_or_default()
             });

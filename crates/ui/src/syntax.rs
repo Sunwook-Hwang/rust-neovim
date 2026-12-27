@@ -4385,7 +4385,9 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
             }
         }
     }
-    let pat_len = with_patterns(key, |pats| pats.len() as i32);
+    // The more prompt runs autocommands, which can clear the patterns.
+    let pattern = |index: i32| with_patterns(key, |pats| pats.get(index as usize).cloned());
+    let of_kind = |index: i32, kind| pattern(index).filter(|pat| pat.kind == kind);
     let mut index = 0;
     for &position in items.patterns.get(&id).map_or(&[][..], Vec::as_slice) {
         if reovim_base::editor_globals::got_int() {
@@ -4396,7 +4398,9 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
             continue;
         }
         index = position;
-        let pat = with_patterns(key, |pats| pats[index as usize].clone());
+        let Some(pat) = pattern(index) else {
+            break;
+        };
         list_header(did_header, 0, id, true);
         did_header = true;
         syn_hf::set_last_matchgroup(0);
@@ -4404,18 +4408,15 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
             put_pattern(c"match", 32, &pat, hl_id);
             syn_hf::putchar(32);
         } else if pat.kind == 2 {
-            while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 2) {
-                let p = with_patterns(key, |pats| pats[index as usize].clone());
+            while let Some(p) = of_kind(index, 2) {
                 put_pattern(c"start", 61, &p, hl_id);
                 index += 1;
             }
-            if index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 4) {
-                let p = with_patterns(key, |pats| pats[index as usize].clone());
+            if let Some(p) = of_kind(index, 4) {
                 put_pattern(c"skip", 61, &p, hl_id);
                 index += 1;
             }
-            while index < pat_len && with_patterns(key, |pats| pats[index as usize].kind == 3) {
-                let p = with_patterns(key, |pats| pats[index as usize].clone());
+            while let Some(p) = of_kind(index, 3) {
                 put_pattern(c"end", 61, &p, hl_id);
                 index += 1;
             }
@@ -4471,9 +4472,9 @@ fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
             );
             syn_hf::putchar(32);
             if pat.sync_idx >= 0 {
-                let target_id =
-                    with_patterns(key, |pats| i32::from(pats[pat.sync_idx as usize].syn.id));
-                syn_hf::msg_outtrans(group_name(target_id - 1), 0, false);
+                if let Some(target) = pattern(pat.sync_idx) {
+                    syn_hf::msg_outtrans(group_name(i32::from(target.syn.id) - 1), 0, false);
+                }
             } else {
                 syn_hf::puts(c"NONE");
             }

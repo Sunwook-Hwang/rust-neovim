@@ -251,25 +251,23 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 false,
             );
             os_breakcheck();
-            for win_ref in tab.windows() {
+            // The more prompt runs autocommands, which can close windows. So what a window has is
+            // taken before anything of it is shown.
+            let handles: Vec<i32> = tab.windows().map(|win| win.handle()).collect();
+            for handle in handles {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
+                let Some(win_ref) = tab.windows().find(|win| win.handle() == handle) else {
+                    continue;
+                };
                 let w = win_ref.as_ptr();
                 if !win_ref.is_focusable() || win_ref.is_hidden() {
                     continue;
                 }
-                msg_putchar(10);
-                msg_putchar(i32::from(tab_window_marker(
-                    w == super::ranges::cur_window(),
-                    w == last,
-                )));
-                msg_putchar(32);
+                let marker = tab_window_marker(w == super::ranges::cur_window(), w == last);
                 let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
-                msg_putchar(i32::from(tab_buffer_marker(
-                    super::ex_cmds_retired::bufIsChanged(b),
-                )));
-                msg_putchar(32);
+                let changed = tab_buffer_marker(super::ex_cmds_retired::bufIsChanged(b));
                 let shown = reovim_base::typed_refs::LiveBuffer::from_raw(b);
                 if let Some(special) = crate::value::window::buf_spname(shown) {
                     crate::text::reovim_text_strlcpy(
@@ -288,14 +286,16 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                         true,
                     );
                 }
-                crate::message::msg_outtrans_bytes(
-                    core::ffi::CStr::from_ptr(
-                        crate::command::ex_docmd_retired::filename_native::io().cast(),
-                    )
-                    .to_bytes(),
-                    0,
-                    false,
-                );
+                let name = core::ffi::CStr::from_ptr(
+                    crate::command::ex_docmd_retired::filename_native::io().cast(),
+                )
+                .to_owned();
+                msg_putchar(10);
+                msg_putchar(i32::from(marker));
+                msg_putchar(32);
+                msg_putchar(i32::from(changed));
+                msg_putchar(32);
+                crate::message::msg_outtrans_bytes(name.to_bytes(), 0, false);
                 os_breakcheck();
             }
         }

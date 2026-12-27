@@ -47,32 +47,57 @@ fn padding(buffer: &mut [u8], length: &mut usize, target: i64) {
         }
     }
 }
-pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
+pub(crate) fn reovim_uc_list(prefix: *mut u8, name_length: usize) {
     // SAFETY: Prefix, ordered arrays and message storage/services obey the original uc_list contract.
     unsafe {
         let buffer = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut found = false;
         retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        let global = retired::ucmds_ptr();
-        let mut array = super::registry::local_commands();
-        loop {
+        // The commands of the buffer, then the global ones. The more prompt runs autocommands, which can
+        // remove commands and buffers: the array is looked up for each command, of which the values
+        // are taken before anything is shown.
+        'arrays: for local in [true, false] {
+            let array = || match local {
+                true => super::registry::local_commands(),
+                false => retired::ucmds_ptr(),
+            };
             let mut i = 0;
-            while i < (*array).len {
-                let cmd = (*array).data.cast::<Command>().offset(i as isize);
-                let flags = (*cmd).flags;
-                if strncmp(name.cast(), (*cmd).name.cast(), name_length) != 0
+            while i < (*array()).len {
+                let cmd = (*array()).data.cast::<Command>().offset(i as isize);
+                if strncmp(prefix.cast(), (*cmd).name.cast(), name_length) != 0
                     || crate::message::filtered_cstr(core::ffi::CStr::from_ptr((*cmd).name.cast()))
                 {
                     i += 1;
                     continue;
                 }
+                let Command {
+                    flags,
+                    address,
+                    default,
+                    completion,
+                    native_reference,
+                    lua_reference,
+                    context,
+                    ..
+                } = *cmd;
+                let name = bytes((*cmd).name).to_vec();
+                let replacement = bytes((*cmd).replacement).to_vec();
+                let reference = if native_reference != 0 {
+                    let label = crate::script::ScriptEngine::Native.label(native_reference);
+                    Some(label.to_string().into_bytes())
+                } else if lua_reference != retired::LUA_NOREF {
+                    let reference = crate::upcalls::reovim_lua_funcref_text(lua_reference);
+                    Some(reference.to_bytes().to_vec())
+                } else {
+                    None
+                };
                 if !found {
                     retired::reovim_usercmd_native_listing_title();
                 }
                 found = true;
                 retired::msg_putchar(b'\n' as i32);
                 if reovim_base::editor_globals::got_int() {
-                    break;
+                    break 'arrays;
                 }
                 let mut spaces = 4;
                 for (mask, byte) in [
@@ -84,7 +109,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                         spaces -= 1;
                     }
                 }
-                if array != global {
+                if local {
                     retired::msg_putchar(b'b' as i32);
                     spaces -= 1;
                 }
@@ -95,8 +120,8 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 if spaces != 0 {
                     crate::message::msg_puts_bytes(&b"    "[4 - spaces..]);
                 }
-                crate::message::msg_outtrans_bytes(bytes((*cmd).name), retired::HLF_D, false);
-                let mut length = bytes((*cmd).name).len() + 4;
+                crate::message::msg_outtrans_bytes(&name, retired::HLF_D, false);
+                let mut length = name.len() + 4;
                 if length < 21 {
                     crate::message::msg_puts_bytes(&b"                 "[length - 4..]);
                     length = 21;
@@ -130,12 +155,12 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 padding(io_buf, &mut length, 5 - over);
                 if flags & (retired::ATTRIBUTE_MASKS[7] | retired::ATTRIBUTE_MASKS[10]) != 0 {
                     if flags & retired::ATTRIBUTE_MASKS[10] != 0 {
-                        length += write_number(&mut io_buf[length..], (*cmd).default, true);
+                        length += write_number(&mut io_buf[length..], default, true);
                     } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
                         io_buf[length] = b'%';
                         length += 1;
-                    } else if (*cmd).default >= 0 {
-                        length += write_number(&mut io_buf[length..], (*cmd).default, false);
+                    } else if default >= 0 {
+                        length += write_number(&mut io_buf[length..], default, false);
                     } else {
                         io_buf[length] = b'.';
                         length += 1;
@@ -144,41 +169,30 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 padding(io_buf, &mut length, 8 - over);
                 for j in 0..super::attributes::ADDRESS_COUNT {
                     let candidate = &retired::addr_type_complete.0[j];
-                    if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
-                        && candidate.kind == (*cmd).address
+                    if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1] && candidate.kind == address
                     {
                         length += write_text(&mut io_buf[length..], bytes(candidate.short_name));
                         break;
                     }
                 }
                 padding(io_buf, &mut length, 13 - over);
-                let completion = reovim_get_command_complete((*cmd).completion);
+                let completion = reovim_get_command_complete(completion);
                 if !completion.is_null() {
                     length += write_text(&mut io_buf[length..], bytes(completion));
                 }
                 padding(io_buf, &mut length, 25 - over);
                 io_buf[length] = 0;
                 crate::message::msg_outtrans_bytes(&io_buf[..length], 0, false);
-                let native_reference = (*cmd).native_reference;
-                let lua_reference = (*cmd).lua_reference;
-                if native_reference != 0 {
-                    let label = crate::script::ScriptEngine::Native
-                        .label(native_reference)
-                        .to_string();
-                    crate::message::msg_puts_hl_bytes(label.as_bytes(), retired::HLF_8, false);
-                } else if lua_reference != retired::LUA_NOREF {
-                    let reference = crate::upcalls::reovim_lua_funcref_text(lua_reference);
-                    crate::message::msg_puts_hl_bytes(reference.to_bytes(), retired::HLF_8, false);
-                }
-                if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
-                    && *(*cmd).replacement != 0
-                {
-                    crate::message::msg_puts_bytes(
-                        b"\n                                               ",
-                    );
+                if let Some(reference) = reference {
+                    crate::message::msg_puts_hl_bytes(&reference, retired::HLF_8, false);
+                    if !replacement.is_empty() {
+                        crate::message::msg_puts_bytes(
+                            b"\n                                               ",
+                        );
+                    }
                 }
                 crate::message::msg_outtrans_special_bytes(
-                    bytes((*cmd).replacement),
+                    &replacement,
                     false,
                     if name_length == 0 {
                         reovim_base::live_state::screen_columns() - 47
@@ -187,18 +201,14 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     },
                 );
                 if reovim_base::option_values::VERBOSE.get() > 0 {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg((*cmd).context);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(context);
                 }
                 retired::line_breakcheck();
                 if reovim_base::editor_globals::got_int() {
-                    break;
+                    break 'arrays;
                 }
                 i += 1;
             }
-            if array == global || i < (*array).len {
-                break;
-            }
-            array = global;
         }
         if !found {
             retired::reovim_usercmd_native_listing_none();

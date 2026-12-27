@@ -10,6 +10,7 @@ use core::ptr;
 use reovim_base::arglist::{Args, Argument};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use std::ffi::CString;
 
 const CMD_ARGS: i32 = 7;
 const CMD_ARGDO: i32 = 10;
@@ -175,8 +176,10 @@ fn display_current_args() {
         return;
     };
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_gotocmdline(true);
-    let arguments = args.arguments();
-    let names: Vec<&CStr> = arguments.iter().map(Argument::shown_name).collect();
+    // The more prompt runs autocommands, which can change the list.
+    let shown = |argument: &Argument| argument.shown_name().to_owned();
+    let names: Vec<CString> = args.arguments().iter().map(shown).collect();
+    let names: Vec<&CStr> = names.iter().map(CString::as_c_str).collect();
     crate::upcalls_l4_eval::reovim_upcall_l4e_list_in_columns(&names, cur_arg_idx());
 }
 
