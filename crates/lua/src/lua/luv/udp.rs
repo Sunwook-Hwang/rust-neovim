@@ -253,7 +253,7 @@ fn luv_udp_connect(s: LuvStack) -> i32 {
     let top = s.get_top();
     let udp = handle::check(s, 1);
     let address = destination(s, 2, 3, top);
-    let connect = |udp| uv::uv_udp_connect(udp, address.as_ref());
+    let connect = |udp| uv::udp_connect(udp, address.as_ref());
     s.push_result(udp.native().if_open(connect))
 }
 
@@ -364,6 +364,30 @@ fn destination(
     }
 }
 
+/// What libuv does with a datagram on a socket after close(), when that is not to send it.
+enum Unsent {
+    Refused(i32),
+    /// The request ends with this status when the socket is closed.
+    Ends(i32),
+}
+
+fn unsent_after_close(udp: &handle::Live<uv::Udp>, addressed: bool) -> Option<Unsent> {
+    if udp.native().open().is_some() {
+        return None;
+    }
+    if uv::closing_udp_is_connected(udp.native()) {
+        // It has a peer, but no descriptor any more.
+        return Some(match addressed {
+            true => Unsent::Refused(-libc::EISCONN),
+            false => Unsent::Ends(-libc::EBADF),
+        });
+    }
+    // The first one is sent at once, and the others would be when the loop runs.
+    let waits = |udp| uv::uv_udp_get_send_queue_count(udp) != 0;
+    let waiting = waits(udp.native()) || waits(udp.target()) || udp.unsent().0 != 0;
+    (addressed && waiting).then_some(Unsent::Ends(-libc::ECANCELED))
+}
+
 fn luv_udp_send(s: LuvStack) -> i32 {
     let udp = handle::check(s, 1);
     let address = destination(s, 3, 4, s.get_top());
@@ -381,7 +405,7 @@ fn luv_udp_send(s: LuvStack) -> i32 {
     buffers.retain(s, &r);
     // SAFETY: the request is new and roots itself and the strings until `complete`. libuv copies
     // the descriptors and the address.
-    let status = udp.native().submit(|udp| unsafe {
+    let send = |udp: uv::Open<'_, _>| unsafe {
         uv::uv_udp_send(
             r.native(),
             udp,
@@ -390,7 +414,12 @@ fn luv_udp_send(s: LuvStack) -> i32 {
             address.as_ref(),
             stream::complete,
         )
-    });
+    };
+    let status = match unsent_after_close(&udp, address.is_some()) {
+        None => udp.submit(send),
+        Some(Unsent::Refused(status)) => status,
+        Some(Unsent::Ends(status)) => udp.end_unsent(&r, status, buffers.size()),
+    };
     if status < 0 {
         return req::finish_submit(s, &r, status);
     }
@@ -404,9 +433,15 @@ fn luv_udp_try_send(s: LuvStack) -> i32 {
     let buffers = stream::buffers(s, 2, false);
     let address = destination(s, 3, 4, top);
     // SAFETY: the strings that `buffers` describes are on the stack for this call.
-    let status = udp.native().submit(|udp| unsafe {
+    let send = |udp: uv::Open<'_, _>| unsafe {
         uv::uv_udp_try_send(udp, buffers.as_ptr(), buffers.count(), address.as_ref())
-    });
+    };
+    let status = match unsent_after_close(&udp, address.is_some()) {
+        None => udp.submit(send),
+        Some(Unsent::Refused(status)) => status,
+        Some(Unsent::Ends(status)) if status == -libc::ECANCELED => -libc::EAGAIN,
+        Some(Unsent::Ends(status)) => status,
+    };
     s.push_result(status)
 }
 
@@ -471,16 +506,16 @@ fn luv_udp_try_send2(s: LuvStack) -> i32 {
         .collect();
     // SAFETY: each array has `count` items; `messages` and the table at `roots` keep what they
     // point to for this call.
-    let status = udp.native().submit(|udp| unsafe {
+    let status = unsafe {
         uv::uv_udp_try_send2(
-            udp,
+            udp.target(),
             count as u32,
             buffers.as_mut_ptr(),
             counts.as_mut_ptr(),
             addresses.as_mut_ptr(),
             flags,
         )
-    });
+    };
     s.push_result(status)
 }
 
@@ -496,11 +531,17 @@ fn luv_udp_recv_stop(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_get_send_queue_size(s: LuvStack) -> i32 {
-    handle::integer(s, uv::uv_udp_get_send_queue_size, |n| n as isize)
+    let udp = handle::check(s, 1);
+    let size = uv::uv_udp_get_send_queue_size(udp.target()) + udp.unsent().1;
+    s.push_integer(size as isize);
+    1
 }
 
 fn luv_udp_get_send_queue_count(s: LuvStack) -> i32 {
-    handle::integer(s, uv::uv_udp_get_send_queue_count, |n| n as isize)
+    let udp = handle::check(s, 1);
+    let count = uv::uv_udp_get_send_queue_count(udp.target()) + udp.unsent().0;
+    s.push_integer(count as isize);
+    1
 }
 
 #[cfg(test)]

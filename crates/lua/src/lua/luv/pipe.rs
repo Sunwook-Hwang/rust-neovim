@@ -32,7 +32,7 @@ fn connect(s: LuvStack) -> i32 {
     let name = s.check_cstr(2).into();
     let continuation = req::continuation(s, 3);
     let r = req::alloc(s, ReqKind::Connect, continuation);
-    let status = pipe.native().submit(|pipe| {
+    let status = pipe.submit(|pipe| {
         // SAFETY: the request is new, and rooted until `complete`.
         unsafe { native::uv_pipe_connect(r.native(), pipe, name, stream::complete) };
         0
@@ -71,7 +71,7 @@ fn connect2(s: LuvStack) -> i32 {
     let r = req::alloc(s, ReqKind::Connect, continuation);
     // SAFETY: the request is new, and rooted until `complete`. `name` is a string of this length,
     // on the stack.
-    let status = pipe.native().submit(|pipe| unsafe {
+    let status = pipe.submit(|pipe| unsafe {
         native::uv_pipe_connect2(
             r.native(),
             pipe,

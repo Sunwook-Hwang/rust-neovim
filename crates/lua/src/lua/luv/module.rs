@@ -9,7 +9,7 @@ use crate::runtime_rs::uv::luv_loop;
 use core::ptr;
 
 extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
-    if !super::thread::is_notification(handle.as_ptr()) {
+    if !super::thread::is_notification(handle.as_ptr()) && !handle::is_stand_in(handle) {
         handle::close_native(handle, handle::close_cb);
     }
 }

@@ -112,7 +112,7 @@ pub(super) fn push_sockaddr(s: LuvStack, storage: &libc::sockaddr_storage) -> i3
 /// Query a socket address (`getsockname` / `getpeername`) on a validated TCP or UDP handle.
 pub(super) fn query_sockname<K: handle::Checked>(s: LuvStack, op: uv::AddressOf<K>) -> i32 {
     let handle = handle::check::<K>(s, 1);
-    match uv::address_of(handle.native(), op) {
+    match uv::address_of(handle.target(), op) {
         Ok(address) => push_sockaddr(s, &address),
         Err(status) => s.push_error(status),
     }
@@ -210,8 +210,15 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     let cb_ref = req::continuation(s, 4);
     let r = req::alloc(s, ReqKind::Connect, cb_ref);
     // SAFETY: the request is new, and rooted until `complete`. libuv copies the address.
-    let connect = |tcp| unsafe { uv::uv_tcp_connect(r.native(), tcp, &address, stream::complete) };
-    let status = tcp.native().submit(connect);
+    let connect = |tcp: uv::Open<'_, _>| unsafe {
+        uv::uv_tcp_connect(r.native(), tcp, &address, stream::complete)
+    };
+    let closing = tcp.native().open().is_none();
+    let status = if closing && stream::is_connecting(handle::check(s, 1).native()) {
+        -libc::EALREADY
+    } else {
+        tcp.submit(connect)
+    };
     req::finish_submit(s, &r, status)
 }
 

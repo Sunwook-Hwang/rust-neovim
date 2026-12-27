@@ -19,9 +19,11 @@ use core::{
 };
 
 use super::REGISTRY;
+use super::posix as libc;
+use super::req;
 use super::thread_arg::ThreadArg;
 use crate::event::loop_state::TurnsAreSeen;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 /// Typed per-handle auxiliary state.
 pub(super) enum HandleExtra {
@@ -44,9 +46,35 @@ pub(super) struct HandleData {
     /// The count of libuv, given back when the handle is freed.
     // Not a Mutex: that allocates on macOS, for every handle.
     held: RwLock<Option<Arc<HandleData>>>,
+    own: Allocated,
+    /// The handle that has the requests made after close(). `None` in the cell: the close callback
+    /// ran, and none is made any more.
+    stand_in: OnceLock<Option<Allocated>>,
+    /// The datagrams that libuv takes after close() and never sends.
+    unsent: RwLock<Vec<Unsent>>,
+}
+
+struct Unsent {
+    /// The root of the request.
+    req: LuaRef,
+    status: i32,
+    size: usize,
+}
+
+/// The storage of an initialized handle, of the type of the `Live` that made it.
+struct Allocated {
     /// The start of `_storage`.
     raw: AtomicPtr<core::ffi::c_void>,
     _storage: OwnedUvStorage,
+}
+
+impl From<OwnedUvStorage> for Allocated {
+    fn from(mut storage: OwnedUvStorage) -> Self {
+        Self {
+            raw: AtomicPtr::new(storage.as_non_null().as_ptr()),
+            _storage: storage,
+        }
+    }
 }
 
 /// A handle of type `K` whose storage lives as long as this value.
@@ -62,16 +90,106 @@ impl<K> Deref for Live<K> {
 
 impl<K> Live<K> {
     pub(super) fn native(&self) -> Native<'_, K> {
-        let raw = NonNull::new(self.0.raw.load(Relaxed)).expect("a handle has storage");
-        // SAFETY: only `setup` and `narrow` make a `Live<K>`, for an initialized `K` handle; the
-        // borrowed `Arc` owns its storage.
+        self.in_storage(&self.own)
+    }
+
+    fn in_storage<'a>(&'a self, handle: &'a Allocated) -> Native<'a, K> {
+        let raw = NonNull::new(handle.raw.load(Relaxed)).expect("a handle has storage");
+        // SAFETY: only `setup` and `narrow` make a `Live<K>`, for an initialized `K` handle, and
+        // `submit` initializes its stand-in as one; the borrowed `Arc` owns the storage of both.
         unsafe { Native::from_raw(raw) }
+    }
+
+    fn stand_in(&self) -> Option<Native<'_, K>> {
+        let stand_in = self.stand_in.get()?.as_ref()?;
+        Some(self.in_storage(stand_in))
+    }
+
+    /// The handle that has the requests: this one, unless it got some after close().
+    pub(super) fn target(&self) -> Native<'_, K> {
+        self.stand_in().unwrap_or_else(|| self.native())
     }
 
     /// The same handle under another type, which the caller has compared with libuv's.
     fn narrow<T>(self) -> Live<T> {
         Live(self.0, PhantomData)
     }
+}
+
+/// A type of handle on which a request can be made after close().
+pub(super) trait Submits: Checked {
+    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32;
+}
+
+impl Submits for uv::Pipe {
+    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+        uv::uv_pipe_init(loop_, handle, 0)
+    }
+}
+
+impl Submits for uv::Tcp {
+    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+        uv::uv_tcp_init(loop_, handle)
+    }
+}
+
+impl Submits for uv::Udp {
+    fn init(loop_: Loop, handle: Fresh<'_, Self>) -> i32 {
+        uv::uv_udp_init_ex(loop_, handle, 0)
+    }
+}
+
+impl<K: Submits> Live<K> {
+    /// The status of `op`, which submits a request.
+    ///
+    /// libuv opens a closing handle again for that, runs the request until the handle is closed,
+    /// and then frees a handle that the loop still uses. So a second handle runs it. It is closed
+    /// when this one is, before the close callback.
+    pub(super) fn submit(&self, op: impl FnOnce(Open<'_, K>) -> i32) -> i32 {
+        if let Some(handle) = self.native().open() {
+            return op(handle);
+        }
+        self.stand_in.get_or_init(|| self.new_stand_in());
+        self.stand_in()
+            .and_then(Native::open)
+            .map_or(-libc::ECANCELED, op)
+    }
+
+    /// Takes the request of a datagram that ends with `status` when this handle is closed.
+    pub(super) fn end_unsent(&self, data: &req::ReqData, status: i32, size: usize) -> i32 {
+        if matches!(self.stand_in.get(), Some(None)) {
+            return -libc::ECANCELED;
+        }
+        let req = data.req_ref;
+        let mut unsent = self.unsent.write().unwrap_or_else(PoisonError::into_inner);
+        unsent.push(Unsent { req, status, size });
+        0
+    }
+
+    /// The number of datagrams that wait, and of their bytes.
+    pub(super) fn unsent(&self) -> (usize, usize) {
+        let unsent = self.unsent.read().unwrap_or_else(PoisonError::into_inner);
+        (
+            unsent.len(),
+            unsent.iter().map(|datagram| datagram.size).sum(),
+        )
+    }
+
+    fn new_stand_in(&self) -> Option<Allocated> {
+        let size = crate::ffi::libuv::uv_handle_size(K::KIND as i32);
+        let mut storage = OwnedUvStorage::new_zeroed(size);
+        if K::init(self.ctx().loop_?, Fresh::new(&mut storage)) < 0 {
+            return None;
+        }
+        let made = Allocated::from(storage);
+        uv::uv_handle_set_data(self.in_storage(&made).any(), self.address());
+        Some(made)
+    }
+}
+
+/// Whether `handle` only has the requests of a closing handle, whose close callback closes it.
+pub(super) fn is_stand_in(handle: Native<'_>) -> bool {
+    HandleData::of(handle).is_some_and(|data| data.native().as_ptr() != handle.as_ptr())
 }
 
 impl HandleKind {
@@ -122,12 +240,7 @@ fn alloc<K: Kind>(s: LuvStack) -> OwnedUvStorage {
 
 /// Register the initialized handle in `storage`, whose userdata is on the top of the stack.
 #[inline(never)]
-fn setup<K: Kind>(
-    s: LuvStack,
-    ctx: Ctx,
-    mut storage: OwnedUvStorage,
-    extra: HandleExtra,
-) -> Live<K> {
+fn setup<K: Kind>(s: LuvStack, ctx: Ctx, storage: OwnedUvStorage, extra: HandleExtra) -> Live<K> {
     s.get_registry_field(K::KIND.metatable());
     s.set_metatable(-2);
     s.push_value(-1);
@@ -139,8 +252,9 @@ fn setup<K: Kind>(
         extra,
         rooted_userdata: reference,
         held: RwLock::default(),
-        raw: AtomicPtr::new(storage.as_non_null().as_ptr()),
-        _storage: storage,
+        own: storage.into(),
+        stand_in: OnceLock::new(),
+        unsent: RwLock::default(),
     });
     *data.held.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&data));
     let live = Live::<K>(data, PhantomData);
@@ -215,7 +329,7 @@ impl HandleData {
             // Early __gc leaves the userdata rooted, so methods can still close it.
             // Clear the slot as its native allocation is actually being freed.
             s.raw_geti(REGISTRY, self.rooted_userdata);
-            let raw = self.raw.load(Relaxed);
+            let raw = self.own.raw.load(Relaxed);
             if s.type_at(-1) == 7 && s.inner().read_copy_userdata::<RawHandle>(-1) == Some(raw) {
                 clear_slot(s, -1);
             }
@@ -322,6 +436,9 @@ pub(super) extern "C-unwind" fn close_cb(handle: Native<'_>) {
     let Some(data) = HandleData::of(handle) else {
         return;
     };
+    if !data.requests_ended(handle, close_cb) {
+        return;
+    }
     if let HandleExtra::SeesTurns(turns) = &data.extra {
         turns.write().unwrap_or_else(PoisonError::into_inner).take();
     }
@@ -334,8 +451,34 @@ pub(super) extern "C-unwind" fn close_cb(handle: Native<'_>) {
 }
 
 extern "C-unwind" fn free_cb(handle: Native<'_>) {
-    if let Some(data) = HandleData::of(handle) {
+    if let Some(data) = HandleData::of(handle)
+        && data.requests_ended(handle, free_cb)
+    {
         data.free();
+    }
+}
+
+impl Live {
+    /// Ends the requests that the closed `handle` leaves. False when a stand-in has some: `on_close`
+    /// runs again for that one.
+    fn requests_ended(&self, handle: Native<'_>, on_close: uv::OnClose) -> bool {
+        if !is_stand_in(handle)
+            && let Some(stand_in) = self.stand_in.get_or_init(|| None)
+        {
+            return !close_native(self.in_storage(stand_in), on_close);
+        }
+        let unsent = {
+            let mut unsent = self.unsent.write().unwrap_or_else(PoisonError::into_inner);
+            core::mem::take(&mut *unsent)
+        };
+        let s = self.stack();
+        for datagram in unsent {
+            s.raw_geti(REGISTRY, datagram.req);
+            let end = |r: uv::Req<'_>| super::stream::complete(r, datagram.status);
+            req::with_request(s, s.get_top(), end);
+            s.pop(1);
+        }
+        true
     }
 }
 
@@ -659,6 +802,15 @@ pub(super) fn integer<K: Checked, R>(
     to_isize: fn(R) -> isize,
 ) -> i32 {
     s.push_integer(to_isize(call(s, op)));
+    1
+}
+
+/// Push what waits to be sent, as `op` counts it.
+pub(super) fn queue_length<K: Checked>(
+    s: LuvStack,
+    op: extern "C-unwind" fn(Native<'_, K>) -> usize,
+) -> i32 {
+    s.push_integer(op(check::<K>(s, 1).target()) as isize);
     1
 }
 

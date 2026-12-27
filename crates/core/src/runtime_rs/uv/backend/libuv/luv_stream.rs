@@ -21,6 +21,14 @@ impl Buffer {
             len,
         }
     }
+
+    pub const fn size(&self) -> usize {
+        #[cfg(windows)]
+        let size = self.len as usize;
+        #[cfg(not(windows))]
+        let size = self.len;
+        size
+    }
 }
 
 #[cfg(test)]

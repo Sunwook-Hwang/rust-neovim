@@ -163,6 +163,10 @@ impl Buffers {
     pub(super) fn count(&self) -> u32 {
         self.descriptors.len() as u32
     }
+
+    pub(super) fn size(&self) -> usize {
+        self.descriptors.iter().map(Buffer::size).sum()
+    }
 }
 
 /// `for_request`: they are written by a request, not at once.
@@ -251,6 +255,22 @@ impl Buffers {
     }
 }
 
+fn try_write_now(stream: Native<'_, Stream>, bufs: &Buffers) -> i32 {
+    // SAFETY: the strings that `bufs` describes are on the stack for this call.
+    unsafe { uv::uv_try_write(stream, bufs.as_ptr(), bufs.count()) }
+}
+
+/// Whether `stream` is not connected yet, or still has data to write. libuv looks at that before
+/// it refuses to write no buffers.
+pub(super) fn is_connecting(stream: Native<'_, Stream>) -> bool {
+    let nothing = Buffers {
+        descriptors: Vec::new(),
+        values: 0,
+        table: false,
+    };
+    try_write_now(stream, &nothing) == -libc::EAGAIN
+}
+
 fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
     let cb_index = if transfer { 4 } else { 3 };
     let cb_supplied = !immediate && s.type_at(cb_index) > 0;
@@ -260,12 +280,11 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         s.check_callable(cb_index);
     }
     let bufs = buffers(s, 2, !immediate);
-    let (h, first, count) = (stream.native(), bufs.as_ptr(), bufs.count());
+    let (h, first, count) = (stream.target(), bufs.as_ptr(), bufs.count());
     if immediate {
         let status = match &send {
+            None => try_write_now(h, &bufs),
             // SAFETY: the strings that `bufs` describes are on the stack for this call.
-            None => unsafe { uv::uv_try_write(h, first, count) },
-            // SAFETY: as above.
             Some(send) => unsafe { uv::uv_try_write2(h, first, count, send.native()) },
         };
         return s.push_result(status);
@@ -325,7 +344,7 @@ fn set_blocking(s: LuvStack) -> i32 {
 }
 
 pub(super) fn queue_size(s: LuvStack) -> i32 {
-    handle::integer(s, uv::uv_stream_get_write_queue_size, |n| n as isize)
+    handle::queue_length(s, uv::uv_stream_get_write_queue_size)
 }
 
 pub(super) const METHODS: &[SafeMethod] = &[

@@ -68,17 +68,22 @@ impl<'h, K> Native<'h, K> {
     pub(super) fn if_open(self, op: impl FnOnce(Open<'h, K>) -> i32) -> i32 {
         self.open().map_or(0, op)
     }
-
-    /// The status of `op`, which submits a request. A closing handle cancels its requests.
-    pub(super) fn submit(self, op: impl FnOnce(Open<'h, K>) -> i32) -> i32 {
-        self.open().map_or(-libc::ECANCELED, op)
-    }
 }
 
 /// A handle that is not closing. Pass it to libuv at once: only [`Native::open`] makes one, and
 /// no Lua code runs between that and the call.
 #[repr(transparent)]
 pub(super) struct Open<'h, K = Handle>(Native<'h, K>);
+
+pub(super) fn udp_connect(udp: Open<'_, Udp>, address: Option<&libc::sockaddr_storage>) -> i32 {
+    uv_udp_connect(udp.0, address)
+}
+
+/// Whether the closing `udp` had a peer. It has no descriptor any more, so libuv cannot end the
+/// connection, and only tells whether there is one.
+pub(super) fn closing_udp_is_connected(udp: Native<'_, Udp>) -> bool {
+    uv_is_closing(udp.any()) != 0 && uv_udp_connect(udp, None) != -libc::ENOTCONN
+}
 
 /// Zeroed storage of the size of a `K` handle, that no libuv call has seen.
 #[repr(transparent)]
@@ -395,10 +400,7 @@ unsafe extern "C-unwind" {
         address: &libc::sockaddr_storage,
         flags: u32,
     ) -> i32;
-    pub(super) safe fn uv_udp_connect(
-        udp: Open<'_, Udp>,
-        address: Option<&libc::sockaddr_storage>,
-    ) -> i32;
+    safe fn uv_udp_connect(udp: Native<'_, Udp>, address: Option<&libc::sockaddr_storage>) -> i32;
     pub(super) fn uv_udp_getsockname(
         h: Native<'_, Udp>,
         out: &mut libc::sockaddr_storage,
@@ -455,7 +457,7 @@ unsafe extern "C-unwind" {
         address: Option<&libc::sockaddr_storage>,
     ) -> i32;
     pub(super) fn uv_udp_try_send2(
-        udp: Open<'_, Udp>,
+        udp: Native<'_, Udp>,
         count: u32,
         buffers: *mut *const Buffer,
         buffer_counts: *mut u32,

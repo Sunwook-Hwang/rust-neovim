@@ -202,7 +202,7 @@ pub(super) fn finish_submit(s: LuvStack, req: &ReqData, status: i32) -> i32 {
 }
 
 /// Call `f` with the live request at `index`.
-fn with_request<R>(s: LuvStack, index: i32, f: impl FnOnce(Req<'_>) -> R) -> R {
+pub(super) fn with_request<R>(s: LuvStack, index: i32, f: impl FnOnce(Req<'_>) -> R) -> R {
     let mut wrapped = None;
     if s.type_at(index) == USERDATA && s.inner().get_metatable(index) {
         s.get_registry_field(UV_FS_SCANDIR);
