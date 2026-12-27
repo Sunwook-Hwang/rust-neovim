@@ -1138,9 +1138,6 @@ pub use lines as reovim_api_string_to_array_native;
 
 /// # Safety
 /// Arguments obey the original Native API layout and ownership.
-
-/// # Safety
-/// Arguments obey the original Native API layout and ownership.
 pub use clear_error as reovim_api_api_clear_error_native;
 
 /// # Safety
