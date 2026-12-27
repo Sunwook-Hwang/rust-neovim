@@ -7,7 +7,7 @@ pub use super::process::{
     reovim_pty_proc_close_master as pty_proc_close_master,
     reovim_pty_proc_flush_master as pty_proc_flush_master,
     reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_spawn as pty_proc_spawn,
-    reovim_pty_proc_teardown as pty_proc_teardown, reovim_pty_proc_tty_name as pty_proc_tty_name,
+    reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
 
 // 64-bit Windows (`_WIN64`) layout for `PtyProc` and `uv_connect_t` (libuv 1.x):

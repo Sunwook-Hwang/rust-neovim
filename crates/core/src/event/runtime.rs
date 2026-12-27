@@ -1,20 +1,7 @@
 //! Editor event loop and watcher metadata.
 pub type Host = u8;
 
-pub const LOOP_EVENTS: usize = 1072;
-pub const LOOP_FAST_EVENTS: usize = 1088;
-pub const CHILDREN_WATCHER: usize = 1120;
-pub(crate) const CHILDREN_KILL_TIMER: usize = 1272;
-pub(crate) const POLL_TIMER: usize = 1424;
-pub(crate) const EXIT_DELAY_TIMER: usize = 1576;
-pub(crate) const ASYNC_HANDLE: usize = 1728;
-pub(crate) const MUTEX: usize = 1856;
-pub(crate) const RECURSIVE: usize = 1920;
-pub(crate) const CLOSING: usize = 1924;
-pub(crate) const RUN_ONCE: i32 = 1;
-pub(crate) const RUN_NOWAIT: i32 = 2;
 pub const RUN_DEFAULT: i32 = 0;
-pub(crate) const BUSY: i32 = -16;
 
 pub mod runtime_hf {}
 

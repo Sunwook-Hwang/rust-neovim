@@ -140,8 +140,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_op_pending() -> B;
     pub fn reovim_upcall_l5i_st_virtual_active(a: V) -> B;
     pub fn reovim_upcall_l5i_st_get_mode(a: *mut u8);
-    pub fn reovim_upcall_l5i_tui_input_timeout(a: V);
-    pub fn reovim_upcall_l5i_tui_bg_query_timeout(a: V);
     pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
 }
 

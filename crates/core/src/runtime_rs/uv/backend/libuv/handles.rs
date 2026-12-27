@@ -3,6 +3,7 @@
 pub(in crate::runtime_rs::uv) mod signal;
 pub(in crate::runtime_rs::uv) mod stream;
 pub(in crate::runtime_rs::uv) mod timer;
+pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{ffi, raw_main_loop};
 use crate::runtime_rs::uv::{
@@ -33,6 +34,7 @@ pub fn status(code: i32) -> UvResult<()> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(in crate::runtime_rs::uv) enum HandleKind {
+    Async = 1,
     Tcp = 12,
     Timer = 13,
     Signal = 16,
@@ -86,6 +88,7 @@ impl<T> CallbackSlot<T> {
 enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
+    Wakeup(Box<dyn FnMut()>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,8 @@ struct Entry {
     event: CallbackSlot<EventCallback>,
     /// Runs once when libuv has let go of the handle.
     closed: Option<Box<dyn FnOnce()>>,
+    /// What other threads wake this handle with.
+    waker: Option<wakeup::Waker>,
 }
 
 struct MainRegistry {
@@ -206,6 +211,7 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     state: HandleState::Active,
                     event: CallbackSlot::new(),
                     closed: None,
+                    waker: None,
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))
@@ -264,6 +270,9 @@ fn close_handle_then(id: HandleId, kind: HandleKind, closed: Box<dyn FnOnce()>) 
 fn begin_close(entry: &mut Entry) {
     if entry.state == HandleState::Active {
         entry.state = HandleState::Closing;
+        if let Some(waker) = entry.waker.take() {
+            waker.disarm();
+        }
         // SAFETY: only active registry entries submit uv_close. The close callback owns reclamation.
         unsafe { ffi::uv_close(entry.raw.ptr(), Some(handle_closed)) };
     }

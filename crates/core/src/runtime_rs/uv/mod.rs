@@ -20,9 +20,10 @@ pub mod timer;
 pub mod work;
 
 pub use backend::libuv::dispatch::{discard_scheduled, schedule};
+pub use backend::libuv::handles::wakeup::{Waker, wakeup};
 pub use backend::libuv::handles::{attach_if_main, close_if_main};
 pub use backend::libuv::legacy;
-pub(crate) use backend::libuv::process::teardown as teardown_processes;
+pub use backend::libuv::main_loop;
 pub use backend::libuv::raw_main_loop;
 pub use backend::libuv::{
     luv_fs, luv_handle, luv_loop, luv_pipe_tty, luv_process, luv_req, luv_stream, luv_watch,

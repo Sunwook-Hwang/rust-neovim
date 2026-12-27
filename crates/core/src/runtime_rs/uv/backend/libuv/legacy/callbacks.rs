@@ -23,26 +23,8 @@ macro_rules! trampoline {
     };
 }
 
-pub extern "C" fn loop_poll_timeout(handle: *mut c_void) {
-    run_trampoline(|| crate::event::loop_state::handle_loop_poll_timeout(handle));
-}
-
-pub extern "C" fn loop_poll_timer_closed(handle: *mut c_void) {
-    run_trampoline(|| crate::event::loop_state::handle_loop_poll_timer_closed(handle));
-}
-
-pub extern "C" fn loop_wakeup(_handle: *mut c_void) {
-    run_trampoline(crate::event::loop_state::handle_loop_wakeup);
-}
-trampoline!(loop_close_walk(handle: *mut c_void, data: *mut c_void) => crate::event::loop_state::handle_loop_close_walk);
 trampoline!(process_closed(handle: *mut c_void) => crate::event::libuv_proc::handle_process_closed);
 trampoline!(process_exited(handle: *mut c_void, status: i64, signal: i32) => crate::event::libuv_proc::handle_process_exited);
-pub extern "C" fn process_exit_delay(_handle: *mut c_void) {
-    run_trampoline(crate::event::proc::handle_process_exit_delay);
-}
-pub extern "C" fn process_kill_timer(_handle: *mut c_void) {
-    run_trampoline(crate::event::proc::handle_process_kill_timer);
-}
 trampoline!(read_buffer(handle: *mut c_void, suggested: usize, buf: *mut c_void) => crate::event::rstream::handle_read_buffer);
 trampoline!(read_complete(handle: *mut c_void, count: isize, buf: *const c_void) => crate::event::rstream::handle_read_complete);
 trampoline!(read_file_idle(handle: *mut c_void) => crate::event::rstream::handle_read_file_idle);
@@ -52,10 +34,6 @@ trampoline!(socket_connection(handle: *mut c_void, status: i32) => crate::event:
 trampoline!(socket_closed(handle: *mut c_void) => crate::event::socket::handle_socket_closed);
 trampoline!(socket_connect_complete(req: *mut c_void, status: i32) => crate::event::socket::handle_socket_connect_complete);
 trampoline!(socket_retry_closed(handle: *mut c_void) => crate::event::socket::handle_socket_retry_closed);
-trampoline!(tui_input_timeout(timer: *mut c_void) => crate::upcalls_l5_input::reovim_upcall_l5i_tui_input_timeout);
-trampoline!(tui_bg_query_timeout(timer: *mut c_void) => crate::upcalls_l5_input::reovim_upcall_l5i_tui_bg_query_timeout);
-#[cfg(unix)]
-trampoline!(pty_child_signal(handle: *mut c_void, _signal: i32) => crate::upcalls_features::reovim_upcall_feat_handle_pty_child_signal);
 #[cfg(windows)]
 trampoline!(win_pty_connect_complete(req: *mut c_void, status: i32) => crate::upcalls_features::reovim_upcall_feat_handle_win_pty_connect_complete);
 

@@ -334,7 +334,6 @@ pub(crate) fn pty_proc_resize_internal(p: Handle, w: u16, h: u16) {
 pub(crate) fn reovim_pty_proc_resume(_p: Handle) {}
 pub extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
 pub(crate) fn reovim_pty_proc_close_master(_p: Handle) {}
-pub extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
 pub unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
     unsafe {
         let l = &reovim_win_pty;

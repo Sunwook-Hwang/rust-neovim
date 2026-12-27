@@ -23,7 +23,6 @@ pub use crate::upcalls_features::{
     reovim_upcall_feat_pty_proc_resize as pty_proc_resize,
     reovim_upcall_feat_pty_proc_resume as pty_proc_resume,
     reovim_upcall_feat_pty_proc_spawn as pty_proc_spawn,
-    reovim_upcall_feat_pty_proc_teardown as pty_proc_teardown,
     reovim_upcall_feat_pty_proc_tty_name as pty_proc_tty_name,
 };
 
@@ -172,7 +171,7 @@ pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
 }
 
 // `NVIM_LOG_DEBUG` is off in this build, so `DLOG`/`ILOG` callbacks are no-ops.
-pub(crate) fn reovim_event_loop_report_hang(lp: crate::event::loop_state::LiveEventLoop<'_>) {
+pub(crate) fn reovim_event_loop_report_hang() {
     crate::logging::log_line(
         LOGLVL_ERR,
         c"reovim_event_loop_report_hang",
@@ -180,7 +179,7 @@ pub(crate) fn reovim_event_loop_report_hang(lp: crate::event::loop_state::LiveEv
         true,
         format_args!("uv_loop_close() hang?"),
     );
-    log_uv_handles(lp);
+    log_uv_handles();
 }
 
 pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {

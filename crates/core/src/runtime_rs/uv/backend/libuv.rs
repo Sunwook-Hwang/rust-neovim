@@ -333,6 +333,7 @@ pub mod luv_process;
 pub mod luv_req;
 pub mod luv_stream;
 pub mod luv_watch;
+pub mod main_loop;
 pub(in crate::runtime_rs::uv) mod os;
 pub(in crate::runtime_rs::uv) mod process;
 

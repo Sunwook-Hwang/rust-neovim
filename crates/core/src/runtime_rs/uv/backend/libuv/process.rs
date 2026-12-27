@@ -25,5 +25,3 @@ pub struct Options<Exit = unsafe extern "C" fn(*mut c_void, i64, i32)> {
     pub uid: crate::filesystem::operations::Owner,
     pub gid: crate::filesystem::operations::Owner,
 }
-
-pub(crate) fn teardown(_main_loop: *mut c_void) {}

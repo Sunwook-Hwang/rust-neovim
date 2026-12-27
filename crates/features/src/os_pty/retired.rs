@@ -8,8 +8,7 @@ use super::{Config as PtyConfig, spawn::Config as SpawnConfig};
 pub(crate) use super::{
     reovim_pty_proc_close as pty_proc_close, reovim_pty_proc_close_master as pty_proc_close_master,
     reovim_pty_proc_flush_master as pty_proc_flush_master,
-    reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_teardown as pty_proc_teardown,
-    reovim_pty_proc_tty_name as pty_proc_tty_name,
+    reovim_pty_proc_resume as pty_proc_resume, reovim_pty_proc_tty_name as pty_proc_tty_name,
 };
 
 pub static reovim_unix_pty: PtyConfig = PtyConfig {

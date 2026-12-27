@@ -1,7 +1,7 @@
 //! Interpret terminal replies and notify the editor through the UI channel.
 use super::super::{Key, termkey::csi::CsiParam};
 use super::*;
-use crate::runtime_rs::uv::legacy;
+use crate::runtime_rs::uv::timer::{timer_due_in, timer_start};
 use crate::upcalls_l6_grid::{
     reovim_upcall_l6g_tui_enable_extended_underline as tui_enable_extended_underline,
     reovim_upcall_l6g_tui_handle_term_mode as tui_handle_term_mode,
@@ -93,8 +93,8 @@ pub(super) fn reovim_tinput_modereport(input: InputRef, key: &Key) {
     }
 }
 
-pub(crate) fn handle_tui_bg_query_timeout(input: InputRef) {
-    // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
+fn handle_tui_bg_query_timeout(input: InputRef) {
+    // SAFETY: `input` is a validated live `TermInput` handle of the TUI.
     unsafe { tui_query_bg_color(input.read(TUI)) }
 }
 
@@ -118,12 +118,10 @@ pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
             }
         }
         (b'n', [id, theme]) if argument(id) == Some(997) && argument(theme).is_some() => {
-            let timer = input.sub_ptr(BG_TIMER);
-            // SAFETY: `InputRef` carries a live `TermInput` with an initialized `bg_timer`.
-            unsafe {
-                if legacy::timer_due_in(timer) == 0 {
-                    legacy::start_timer(timer, legacy::tui_bg_query_timeout, 100, 0);
-                }
+            if let Some(timer) = input.read(BG_TIMER)
+                && timer_due_in(timer) == 0
+            {
+                let _ = timer_start(timer, 100, 0, move || handle_tui_bg_query_timeout(input));
             }
         }
         _ => {}

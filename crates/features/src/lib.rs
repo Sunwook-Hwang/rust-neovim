@@ -720,12 +720,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_close_master(
 ) {
     pty_impl::pty_proc_close_master(ptyproc)
 }
-#[unsafe(export_name = "reovim_upcall_feat_pty_proc_teardown")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_teardown(
-    loop_: *mut core::ffi::c_void,
-) {
-    pty_impl::pty_proc_teardown(loop_);
-}
 #[cfg(unix)]
 #[unsafe(export_name = "reovim_upcall_feat_pty_proc_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_init(
@@ -734,13 +728,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_pty_proc_init(
     data: *mut core::ffi::c_void,
 ) {
     crate::os_pty::reovim_pty_proc_init(out, loop_, data);
-}
-#[unsafe(export_name = "reovim_upcall_feat_handle_pty_child_signal")]
-pub unsafe extern "C-unwind" fn reovim_upcall_feat_handle_pty_child_signal(
-    handle: *mut core::ffi::c_void,
-    signal: i32,
-) {
-    crate::os_pty::handle_pty_child_signal(handle, signal);
 }
 #[cfg(windows)]
 #[unsafe(export_name = "reovim_upcall_feat_handle_win_pty_connect_complete")]

@@ -79,24 +79,6 @@ e!(
     crate::input::history::reovim_get_history_arg(xp, index)
 );
 e!(
-    reovim_upcall_l5i_tui_input_timeout,
-    (a: V),
-    crate::input::tui::stream::controller::handle_tui_input_timeout(
-        crate::input::tui::stream::InputRef::from_raw(
-            crate::input::tui::stream::controller::timer_input_data(a),
-        )
-    )
-);
-e!(
-    reovim_upcall_l5i_tui_bg_query_timeout,
-    (a: V),
-    crate::input::tui::stream::replies::handle_tui_bg_query_timeout(
-        crate::input::tui::stream::InputRef::from_raw(
-            crate::input::tui::stream::controller::timer_input_data(a),
-        )
-    )
-);
-e!(
     reovim_upcall_l5e_m_get_global_marks,
     (a: V),
     m::reovim_get_global_marks(a.cast())

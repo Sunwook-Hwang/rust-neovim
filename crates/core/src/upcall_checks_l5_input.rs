@@ -185,8 +185,6 @@ mod b6 {
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
     c!(reovim_upcall_l5i_st_virtual_active, (V) -> B);
     c!(reovim_upcall_l5i_st_get_mode, (*mut u8));
-    c!(reovim_upcall_l5i_tui_input_timeout, (V));
-    c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);
     c!(reovim_upcall_l5i_h_add, rust (N, &core::ffi::CStr, usize, B, u8) -> ());

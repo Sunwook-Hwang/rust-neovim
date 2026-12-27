@@ -2,9 +2,8 @@
 use crate::event::{
     libuv_proc::init_proc_object,
     loop_state::{read, write},
-    proc_host, runtime,
+    proc_host,
 };
-use crate::runtime_rs::uv::legacy;
 use core::ffi::{c_ulong, c_void};
 
 #[repr(C)]
@@ -108,12 +107,6 @@ pub(crate) fn reovim_pty_proc_close(p: *mut c_void) {
         }
     }
 }
-pub(crate) fn reovim_pty_proc_teardown(loop_: *mut c_void) {
-    // SAFETY: `loop_` is a live `Loop*` with initialized `children_watcher`.
-    unsafe {
-        legacy::stop_signal(loop_.byte_add(runtime::CHILDREN_WATCHER));
-    }
-}
 
 #[allow(unused_imports)]
 use reovim_base::os_pty_fallback as fallback;
@@ -130,8 +123,6 @@ pub unsafe fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
 #[cfg(unix)]
 pub(crate) use retired::{
     pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resume, pty_proc_spawn,
-    pty_proc_teardown, pty_proc_tty_name,
+    pty_proc_tty_name,
 };
 mod spawn;
-
-pub(crate) use spawn::handle_pty_child_signal;

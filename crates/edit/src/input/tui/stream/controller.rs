@@ -2,7 +2,7 @@
 use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
 use super::*;
 use crate::event::{loop_state, rstream as rs, rstream_host, runtime};
-use crate::runtime_rs::uv::legacy;
+use crate::runtime_rs::uv::timer::{timer_close, timer_new, timer_start, timer_stop};
 use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
@@ -32,10 +32,9 @@ pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
         let canon = tk.get_canonflags();
         tk.set_canonflags(canon | CANON_DELBS);
         write(input, h.tk, Box::into_raw(tk));
-        for offset in [h.timer, h.bg_timer] {
-            let timer = input.byte_add(offset);
-            legacy::init_timer(legacy::raw_loop(loop_), timer);
-            legacy::set_handle_data(timer, input);
+        let input = InputRef::from_raw(input);
+        for field in [TIMER, BG_TIMER] {
+            input.write(field, timer_new().ok());
         }
     }
 }
@@ -43,8 +42,13 @@ pub unsafe fn tinput_init(input: Input, loop_: Input, keys: &KeyStrings<'_>) {
 pub unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
         let h = tinput_layout();
-        legacy::close_handle(input.byte_add(h.timer), None);
-        legacy::close_handle(input.byte_add(h.bg_timer), None);
+        let timers = InputRef::from_raw(input);
+        for field in [TIMER, BG_TIMER] {
+            if let Some(timer) = timers.read(field) {
+                timer_close(timer);
+                timers.write(field, None);
+            }
+        }
         rs::reovim_event_rstream_rstream_may_close(input.byte_add(h.stream));
         let tk: *mut TermKey = read(input, h.tk);
         if !tk.is_null() {
@@ -69,17 +73,19 @@ pub unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
         let h = tinput_layout();
         rs::reovim_event_rstream_rstream_stop(input.byte_add(h.stream));
-        legacy::stop_timer(input.byte_add(h.timer));
-        legacy::stop_timer(input.byte_add(h.bg_timer));
+        let input = InputRef::from_raw(input);
+        for timer in [input.read(TIMER), input.read(BG_TIMER)]
+            .into_iter()
+            .flatten()
+        {
+            let _ = timer_stop(timer);
+        }
     }
 }
 
 fn arm_timeout(input: InputRef, ms: u64) {
-    let timer = input.sub_ptr(TIMER);
-    // SAFETY: `InputRef` carries a live `TermInput` with an initialized libuv `timer`.
-    unsafe {
-        legacy::stop_timer(timer);
-        legacy::start_timer(timer, legacy::tui_input_timeout, ms, 0);
+    if let Some(timer) = input.read(TIMER) {
+        let _ = timer_start(timer, ms, 0, move || handle_tui_input_timeout(input));
     }
 }
 
@@ -152,12 +158,9 @@ pub(super) fn getkeys(input: InputRef, mut force: bool) {
     }
 }
 
-pub(crate) use legacy::handle_data as timer_input_data;
-
-#[inline]
-pub(crate) fn handle_tui_input_timeout(input: InputRef) {
+fn handle_tui_input_timeout(input: InputRef) {
     let stream = input.sub_ptr(STREAM);
-    // SAFETY: `input` is a validated live `TermInput` handle from the TUI FFI boundary.
+    // SAFETY: `input` is a validated live `TermInput` handle of the TUI.
     unsafe {
         let size = rs::reovim_event_rstream_rstream_available(stream);
         if size != 0 {

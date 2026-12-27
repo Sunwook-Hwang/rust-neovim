@@ -61,6 +61,14 @@ pub fn timer_stop(id: TimerId) -> UvResult<()> {
     update_callback(id.0, KIND, |entry| &mut entry.event, None)
 }
 
+/// The milliseconds until the timer runs: 0 for a timer that does not run or is due.
+pub fn timer_due_in(id: TimerId) -> u64 {
+    handle_ptr(id.0, KIND).map_or(0, |timer| {
+        // SAFETY: the registry keeps the timer live.
+        unsafe { ffi::uv_timer_get_due_in(timer) }
+    })
+}
+
 pub fn timer_close(id: TimerId) {
     close_handle(id.0, KIND);
 }

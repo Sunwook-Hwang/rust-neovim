@@ -302,12 +302,6 @@ check_upcall_same!(
     reovim_state::upcalls_features::reovim_upcall_feat_fold_update,
     reovim_features::reovim_upcall_feat_fold_update
 );
-#[cfg(unix)]
-check_upcall_same!(
-    reovim_upcall_feat_handle_pty_child_signal,
-    reovim_state::upcalls_features::reovim_upcall_feat_handle_pty_child_signal,
-    reovim_features::reovim_upcall_feat_handle_pty_child_signal
-);
 #[cfg(windows)]
 check_upcall_same!(
     reovim_upcall_feat_handle_win_pty_connect_complete,
@@ -418,11 +412,6 @@ check_upcall_same!(
     reovim_upcall_feat_pty_proc_spawn,
     reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_spawn,
     reovim_features::reovim_upcall_feat_pty_proc_spawn
-);
-check_upcall_same!(
-    reovim_upcall_feat_pty_proc_teardown,
-    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_teardown,
-    reovim_features::reovim_upcall_feat_pty_proc_teardown
 );
 check_upcall_same!(
     reovim_upcall_feat_pty_proc_tty_name,

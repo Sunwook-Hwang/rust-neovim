@@ -17,25 +17,19 @@ pub use process::{process_slot, spawn, stdio};
 // Loop and wakeup.
 
 pub use ffi::{
-    uv_accept as accept_stream, uv_async_init as init_wakeup, uv_async_send as wake_loop,
-    uv_backend_fd as kernel_queue, uv_backend_timeout as due_in, uv_close as close_handle,
-    uv_freeaddrinfo as free_addresses, uv_handle_get_data as handle_data,
-    uv_handle_get_type as handle_kind, uv_handle_set_data as set_handle_data,
-    uv_idle_init as init_idle, uv_idle_start as start_idle, uv_idle_stop as stop_idle,
-    uv_is_closing as handle_is_closing, uv_listen as listen_stream, uv_loop_close as close_loop,
-    uv_loop_init as init_loop, uv_now as loop_time, uv_pipe_bind2 as bind_pipe,
+    uv_accept as accept_stream, uv_close as close_handle, uv_freeaddrinfo as free_addresses,
+    uv_handle_get_data as handle_data, uv_handle_get_type as handle_kind,
+    uv_handle_set_data as set_handle_data, uv_idle_init as init_idle, uv_idle_start as start_idle,
+    uv_idle_stop as stop_idle, uv_is_closing as handle_is_closing, uv_listen as listen_stream,
+    uv_loop_close as close_loop, uv_loop_init as init_loop, uv_pipe_bind2 as bind_pipe,
     uv_pipe_connect as connect_pipe, uv_pipe_init as init_pipe, uv_pipe_open as open_pipe,
     uv_print_all_handles as print_all_handles, uv_read_start as start_read,
     uv_read_stop as stop_read, uv_recv_buffer_size as receive_buffer_size,
     uv_req_get_data as request_data, uv_req_set_data as set_request_data, uv_run as run_loop,
-    uv_signal_init as init_signal, uv_signal_start as start_signal, uv_signal_stop as stop_signal,
-    uv_spawn as spawn_process, uv_stop as stop_loop,
-    uv_stream_get_write_queue_size as pending_write_bytes, uv_tcp_bind as bind_tcp,
-    uv_tcp_connect as connect_tcp, uv_tcp_init as init_tcp, uv_tcp_nodelay as set_tcp_nodelay,
-    uv_timer_get_due_in as timer_due_in, uv_timer_init as init_timer,
-    uv_timer_start as start_timer, uv_timer_stop as stop_timer, uv_tty_get_winsize as tty_size,
-    uv_tty_init as init_tty, uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
-    uv_update_time as update_time, uv_walk as walk_handles,
+    uv_spawn as spawn_process, uv_stream_get_write_queue_size as pending_write_bytes,
+    uv_tcp_bind as bind_tcp, uv_tcp_connect as connect_tcp, uv_tcp_init as init_tcp,
+    uv_tcp_nodelay as set_tcp_nodelay, uv_tty_get_winsize as tty_size, uv_tty_init as init_tty,
+    uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
 };
 
 #[cfg(windows)]
@@ -73,11 +67,6 @@ pub fn raw_loop(owner: *mut c_void) -> *mut c_void {
     owner
 }
 
-pub unsafe fn set_loop_owner(loop_: *mut c_void, owner: *mut c_void) {
-    // SAFETY: The caller provides a live `uv_loop_t`; `uv_loop_t.data` is its first field.
-    unsafe { loop_.cast::<*mut c_void>().write(owner) };
-}
-
 pub unsafe fn handle_loop(handle: *mut c_void) -> *mut c_void {
     // SAFETY: The caller provides an initialized `uv_handle_t` whose `loop` pointer follows `data`.
     unsafe { handle.byte_add(8).cast::<*mut c_void>().read() }
@@ -86,11 +75,6 @@ pub unsafe fn handle_loop(handle: *mut c_void) -> *mut c_void {
 pub unsafe fn handle_loop_owner(handle: *mut c_void) -> *mut c_void {
     // SAFETY: An initialized handle's loop is live, and data stores its editor Loop owner.
     unsafe { handle_loop(handle).cast::<*mut c_void>().read() }
-}
-
-pub unsafe fn signal_number(handle: *mut c_void) -> i32 {
-    // SAFETY: The caller provides the backend's inline uv_signal_t.
-    unsafe { handle.byte_add(104).cast::<i32>().read() }
 }
 
 pub unsafe fn connect_stream(request: *mut c_void) -> *mut c_void {

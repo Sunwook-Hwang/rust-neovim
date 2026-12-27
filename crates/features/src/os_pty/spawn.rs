@@ -14,7 +14,7 @@ use crate::{
     event::{
         libuv_proc_host,
         loop_state::{read, write},
-        proc_host, runtime, stream_host,
+        proc_host, stream_host,
     },
     filesystem::descriptors::os_set_cloexec,
 };
@@ -459,12 +459,7 @@ pub(crate) fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             return -1;
         };
         let _ph = proc_host::native_host();
-        let loop_ = proc.loop_ptr();
-        legacy::start_signal(
-            loop_.byte_add(runtime::CHILDREN_WATCHER),
-            legacy::pty_child_signal,
-            h.reset_signals[0],
-        );
+        crate::event::loop_state::watch_children(h.reset_signals[0], |_| handle_pty_child_signal());
         proc.init_winsize();
         legacy::disable_stdio_inheritance();
         #[cfg(target_os = "macos")]
@@ -769,7 +764,7 @@ mod macos_fast_spawn {
 #[cfg(target_os = "macos")]
 use macos_fast_spawn::try_posix_spawn_pty;
 
-pub(crate) fn handle_pty_child_signal(_handle: *mut c_void, _signal: i32) {
+fn handle_pty_child_signal() {
     let h = &reovim_unix_pty_spawn;
     // SAFETY: The list of the children holds live `PtyProc` pointers; `waitpid` and process callbacks obey the event-loop contract.
     unsafe {

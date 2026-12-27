@@ -1,5 +1,6 @@
 //! Layout of the input stream state inside the TUI, read by offset from `reovim-edit`.
 use crate::event::rstream_host;
+use crate::runtime_rs::uv::timer::TimerId;
 use core::{
     ffi::{CStr, c_void},
     mem::offset_of,
@@ -17,8 +18,8 @@ pub(super) struct TermInput {
     pub(super) ttimeout: bool,
     pub(super) ttimeoutlen: i64,
     pub(super) tk: *mut c_void,
-    pub(super) bg_query_timer: [u64; 40],
-    pub(super) timer_handle: [u64; 40],
+    pub(super) bg_query_timer: Option<TimerId>,
+    pub(super) timer_handle: Option<TimerId>,
     pub(super) loop_: *mut c_void,
     pub(super) read_stream: [u64; 128],
     pub(super) key_buffer: [u8; KEY_BUFFER_SIZE],
@@ -36,8 +37,8 @@ impl TermInput {
             ttimeout: false,
             ttimeoutlen: 0,
             tk: ptr::null_mut(),
-            bg_query_timer: [0; 40],
-            timer_handle: [0; 40],
+            bg_query_timer: None,
+            timer_handle: None,
             loop_: ptr::null_mut(),
             read_stream: [0; 128],
             key_buffer: [0; KEY_BUFFER_SIZE],

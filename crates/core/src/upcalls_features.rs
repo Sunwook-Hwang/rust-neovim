@@ -332,9 +332,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_feat_pty_proc_flush_master(ptyproc: *mut core::ffi::c_void);
     pub fn reovim_upcall_feat_pty_proc_close(ptyproc: *mut core::ffi::c_void);
     pub fn reovim_upcall_feat_pty_proc_close_master(ptyproc: *mut core::ffi::c_void);
-    pub fn reovim_upcall_feat_pty_proc_teardown(loop_: *mut core::ffi::c_void);
-    #[cfg(unix)]
-    pub fn reovim_upcall_feat_handle_pty_child_signal(handle: *mut core::ffi::c_void, signal: i32);
     #[cfg(windows)]
     pub fn reovim_upcall_feat_handle_win_pty_connect_complete(
         req: *mut core::ffi::c_void,
@@ -639,7 +636,6 @@ mod link_test_stubs_split {
         reovim_upcall_feat_pty_proc_close(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_close_master(*mut core::ffi::c_void);
         reovim_upcall_feat_pty_proc_flush_master(*mut core::ffi::c_void);
-        reovim_upcall_feat_pty_proc_teardown(*mut core::ffi::c_void);
     }
     crate::upcall_link_test_stubs! {
         safe:

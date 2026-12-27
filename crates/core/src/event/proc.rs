@@ -1,7 +1,7 @@
 //! Process lifetime, wait/kill policy and exit event sequencing.
 use super::{
     libuv_proc_host,
-    loop_state::{self, LiveEventLoop, main_loop},
+    loop_state::{self, MainLoop, main_loop},
     multiqueue::{Queue, put_or_run},
     proc_host, rstream, rstream_host, stream,
 };
@@ -22,13 +22,6 @@ pub struct ProcTag;
 
 /// Zero-overhead typed non-null handle to a live `Proc`.
 pub type ProcRef = TypedRef<ProcTag>;
-
-/// Marker tag for Neovim `Loop` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoopTag;
-
-/// Zero-overhead typed non-null handle to a live `Loop`.
-pub type LoopRef = TypedRef<LoopTag>;
 
 /// Native process backend variant (`proc_host::KIND`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,13 +227,13 @@ fn hrtime_if_positive(remaining: i64) -> u64 {
     }
 }
 
-fn process(loop_: LiveEventLoop<'_>, queue: Option<Queue>, ms: i64) {
+fn process(loop_: MainLoop, queue: Option<Queue>, ms: i64) {
     if loop_state::run_waiting(queue) {
         return;
     }
     loop_state::poll_live(loop_, ms);
 }
-fn until(loop_: LiveEventLoop<'_>, queue: Option<Queue>, ms: i64, mut done: impl FnMut() -> bool) {
+fn until(loop_: MainLoop, queue: Option<Queue>, ms: i64, mut done: impl FnMut() -> bool) {
     let mut remaining = ms;
     let mut before = hrtime_if_positive(remaining);
     while !done() {
@@ -442,7 +435,11 @@ fn spawn_live(lp: LiveProc<'static>, input: bool, out: bool, err: bool) -> i32 {
     CHILDREN.with_borrow_mut(|children| children.push(lp));
     0
 }
-fn teardown_live(ev_loop: LiveEventLoop<'_>) {
+/// Ends the child processes of an editor that exits, and waits until each is reaped.
+pub fn teardown() {
+    let Some(ev_loop) = main_loop() else {
+        return;
+    };
     proc_host::proc_hf::tearing_down().store(true, Ordering::Relaxed);
     // Without events of its own a child may close, and leave the list, right here.
     for lp in CHILDREN.with_borrow(Vec::clone) {
@@ -461,8 +458,7 @@ fn teardown_live(ev_loop: LiveEventLoop<'_>) {
             loop_state::poll_live(ev_loop, -1);
         }
     }
-    // SAFETY: Called once during main-thread shutdown with live `ev_loop`.
-    unsafe { super::libuv_proc::retired::pty_proc_teardown(ev_loop.as_ptr()) };
+    loop_state::unwatch_children();
 }
 fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: Option<Queue>) -> i32 {
     let Some(ev_loop) = main_loop() else {
@@ -642,15 +638,6 @@ macro_rules! export {
             }
         });
     };
-    (loop_void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
-        export!(@emit $c_name, $entry, (loop_: *mut c_void) -> (), {
-            // SAFETY: Caller passes a live `Loop` during main-thread shutdown.
-            if let Some(ev_loop) = unsafe { LiveEventLoop::from_raw(loop_) } {
-                $kernel(ev_loop);
-            }
-        });
-        pub use $entry as $helper;
-    };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[unsafe(export_name = $c_name)]
         pub extern "C" fn $entry($($arg: $ty),*) -> $ret {
@@ -665,7 +652,6 @@ macro_rules! export {
     };
 }
 export!(proc_ret "proc_spawn", entry_proc_spawn, reovim_event_proc_proc_spawn, spawn_live, (input: bool, out: bool, err: bool) -> i32, -1);
-export!(loop_void "proc_teardown", entry_proc_teardown, reovim_event_proc_proc_teardown, teardown_live);
 export!(proc_void "proc_close_streams", entry_proc_close_streams, close_streams_live);
 export!(proc_ret "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait_live, (ms: i32, events: Option<Queue>) -> i32, -1);
 export!(proc_void "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop_live);
