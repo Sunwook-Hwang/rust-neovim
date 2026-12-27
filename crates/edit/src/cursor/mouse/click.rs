@@ -678,8 +678,8 @@ pub unsafe fn reovim_do_mouse(
                             &reovim_base::window_cursor::cursor(),
                         );
                         if reovim_base::option_values::SELECTION.first_byte() == b'e' && *p != 0 {
-                            (reovim_base::window_cursor::cursor()).col +=
-                                crate::grapheme::reovim_utfc_ptr2len(p);
+                            let length = crate::grapheme::reovim_utfc_ptr2len(p);
+                            reovim_base::window_cursor::update_cursor(|pos| pos.col += length);
                         }
                         reovim_base::window_cursor::update_cursor(super::word_end);
                     }
