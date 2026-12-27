@@ -3,6 +3,7 @@ use core::{
     cell::Cell,
     ffi::{CStr, c_void},
     ptr,
+    sync::atomic::{AtomicPtr, Ordering},
 };
 // C string primitives preserve terminated/bounded reads, including page boundaries.
 use crate::ffi::libc_ext::{strcmp, strncmp, strncpy, strnlen};
@@ -12,59 +13,47 @@ pub struct Block {
     pub previous: *mut Block,
 }
 
-/// Fixed-capacity reuse stack for 4 KiB arena blocks (matches Neovim's `REUSE_MAX = 4`).
+/// The free 4 KiB arena blocks kept for the next arena (Neovim's `REUSE_MAX = 4`). A block belongs to
+/// whoever takes it out of its slot in one exchange, so no lock is needed around the pool.
 pub(crate) struct ReusePool {
-    slots: [*mut Block; 4],
-    count: usize,
+    slots: [AtomicPtr<Block>; 4],
 }
-
-// SAFETY: `ReusePool` exclusively owns the freed arena blocks stored in `slots[..count]`
-// and is only ever accessed under a `Mutex`.
-unsafe impl Send for ReusePool {}
 
 impl ReusePool {
     pub(crate) const fn new() -> Self {
         Self {
-            slots: [ptr::null_mut(); 4],
-            count: 0,
+            slots: [const { AtomicPtr::new(ptr::null_mut()) }; 4],
         }
     }
 
-    /// Pops one reusable block from the stack, if any.
-    pub(crate) fn pop(&mut self) -> Option<*mut Block> {
-        if self.count == 0 {
-            return None;
-        }
-        self.count -= 1;
-        let block = self.slots[self.count];
-        self.slots[self.count] = ptr::null_mut();
-        Some(block)
+    /// Takes one block out of the pool, if there is any.
+    pub(crate) fn pop(&self) -> Option<*mut Block> {
+        self.slots.iter().find_map(|slot| {
+            if slot.load(Ordering::Relaxed).is_null() {
+                return None;
+            }
+            let block = slot.swap(ptr::null_mut(), Ordering::Acquire);
+            (!block.is_null()).then_some(block)
+        })
     }
 
-    /// Pushes `block` onto the reuse stack if capacity (`< 4`) remains; returns `true` if kept.
-    pub(crate) fn push(&mut self, block: *mut Block) -> bool {
-        if self.count >= self.slots.len() {
-            return false;
-        }
-        self.slots[self.count] = block;
-        self.count += 1;
-        true
+    /// Keeps `block` if a slot is free; `false` leaves it to the caller.
+    pub(crate) fn push(&self, block: *mut Block) -> bool {
+        self.slots.iter().any(|slot| {
+            slot.compare_exchange(ptr::null_mut(), block, Ordering::Release, Ordering::Relaxed)
+                .is_ok()
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn count(&self) -> usize {
-        self.count
+        let kept = |slot: &&AtomicPtr<Block>| !slot.load(Ordering::Relaxed).is_null();
+        self.slots.iter().filter(kept).count()
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.count == 0 && self.slots.iter().all(|p| p.is_null())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear(&mut self) {
-        self.slots = [ptr::null_mut(); 4];
-        self.count = 0;
+    pub(crate) fn clear(&self) {
+        while self.pop().is_some() {}
     }
 }
 #[repr(C)]
@@ -214,13 +203,12 @@ pub mod ops {
         ptr,
         sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
     };
-    use std::sync::Mutex;
 
     pub(super) struct TestAllocState {
         pub(super) trying: AtomicBool,
         pub(super) reported: AtomicBool,
         pub(super) silent: AtomicI32,
-        pub(super) reuse: Mutex<ReusePool>,
+        pub(super) reuse: ReusePool,
         pub(super) allocated: AtomicUsize,
     }
 
@@ -230,7 +218,7 @@ pub mod ops {
                 trying: AtomicBool::new(false),
                 reported: AtomicBool::new(false),
                 silent: AtomicI32::new(0),
-                reuse: Mutex::new(ReusePool::new()),
+                reuse: ReusePool::new(),
                 allocated: AtomicUsize::new(0),
             }
         }
@@ -370,20 +358,12 @@ pub mod ops {
 
     #[inline(always)]
     pub(crate) fn pop_reuse_block() -> Option<*mut Block> {
-        state()
-            .reuse
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop()
+        state().reuse.pop()
     }
 
     #[inline(always)]
     pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
-        state()
-            .reuse
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(block)
+        state().reuse.push(block)
     }
 
     #[inline(always)]
@@ -519,7 +499,7 @@ fn plan_slow_arena_alloc(
 
 /// Frees all cached reusable arena blocks.
 pub fn reovim_arena_free_reuse_blks() {
-    // SAFETY: lock is released before calling `ops::free` on each popped reuse block.
+    // SAFETY: a popped reuse block belongs to this function alone.
     unsafe {
         while let Some(block) = ops::pop_reuse_block() {
             ops::free(block.cast());
@@ -1127,19 +1107,17 @@ mod tests {
             ops::MOCK_STATE.trying.store(true, Ordering::SeqCst);
             ops::MOCK_STATE.reported.store(false, Ordering::SeqCst);
             ops::MOCK_STATE.silent.store(0, Ordering::SeqCst);
-            {
-                let mut pool = ops::MOCK_STATE.reuse.lock().unwrap();
-                pool.clear();
-                assert!(pool.push(b1));
-                assert!(pool.push(b2));
-            }
+            let pool = &ops::MOCK_STATE.reuse;
+            pool.clear();
+            assert!(pool.push(b1));
+            assert!(pool.push(b2));
             ops::MOCK_STATE.allocated.store(2, Ordering::SeqCst);
             let _mock = ops::MockGuard::enter();
 
             reovim_try_to_free_memory();
             assert!(OOM_EVENTS.lock().unwrap().is_empty());
             assert!(ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(ops::MOCK_STATE.reuse.lock().unwrap().count(), 2);
+            assert_eq!(ops::MOCK_STATE.reuse.count(), 2);
 
             ops::MOCK_STATE.trying.store(false, Ordering::SeqCst);
             reovim_try_to_free_memory();
@@ -1148,8 +1126,7 @@ mod tests {
                 vec!["scrollback", "memfiles", "free", "free"]
             );
             assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(ops::MOCK_STATE.reuse.lock().unwrap().count(), 0);
-            assert!(ops::MOCK_STATE.reuse.lock().unwrap().is_empty());
+            assert_eq!(ops::MOCK_STATE.reuse.count(), 0);
             drop(_mock);
 
             let empty = crate::allocation::xmemdupz(b"".as_ptr().cast(), 0);

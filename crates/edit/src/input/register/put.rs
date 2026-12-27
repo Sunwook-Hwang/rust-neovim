@@ -6,7 +6,7 @@ use crate::{
     value::{
         indent, indent_options,
         mbyte::{Position, utf_head_off_slice},
-        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol},
+        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol, xmalloc_cstr},
     },
 };
 use core::ptr;
@@ -19,7 +19,7 @@ use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, buf, win,
 };
-use std::ffi::CString;
+use std::{borrow::Cow, ffi::CString};
 
 const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
     FieldOffset::new(super::retired::BUF_VISUAL_START);
@@ -165,11 +165,20 @@ fn cluster_len(bytes: &[u8]) -> usize {
 }
 
 #[inline]
-fn replace(n: i32, line: XmallocLineBuf) {
-    let raw = line.into_xmalloc_cstr();
-    // SAFETY: `raw` is a fresh xmalloc-owned NUL-terminated line transferred to `ml_replace`.
+fn replace(n: i32, line: NewLine) {
+    // SAFETY: `line` owns a fresh NUL-terminated line of `xmalloc`, transferred to `ml_replace`.
     unsafe {
-        memline::reovim_ml_replace_current(n, raw, false);
+        memline::reovim_ml_replace_current(n, line.0, false);
+    }
+}
+
+/// The text of a line in the allocation that the buffer takes over in [`replace`].
+struct NewLine(*mut u8);
+
+impl NewLine {
+    /// `parts` one after the other, each copied once.
+    fn of(parts: &[&[u8]]) -> Self {
+        Self(xmalloc_cstr(parts))
     }
 }
 
@@ -492,22 +501,20 @@ fn build_block_put_line(old: &[u8], spec: BlockPutSpec<'_>) -> (XmallocLineBuf, 
     (out, inserted)
 }
 
-/// Pure Safe Rust builder for a single-line charwise put (`motion == 0, size == 1`).
-fn build_charwise_single_put_line(
-    old: &[u8],
-    col: usize,
-    yank: &[u8],
-    count: i32,
-) -> XmallocLineBuf {
-    let split = col.min(old.len());
-    let repeat_count = count.max(0) as usize;
-    let mut out = XmallocLineBuf::with_capacity(old.len() + repeat_count * yank.len());
-    out.push_slice(&old[..split]);
-    for _ in 0..repeat_count {
-        out.push_slice(yank);
+/// The parts of the line that a charwise put of `text` at byte `col` of `old` makes.
+fn charwise_single_parts<'a>(old: &'a [u8], col: usize, text: &'a [u8]) -> [&'a [u8]; 3] {
+    let (before, after) = old.split_at(col.min(old.len()));
+    [before, text, after]
+}
+
+/// How far byte `at` of the line of `parts` is from the start of its character. The end of a put is
+/// asked for, mostly an ASCII character: the line has to be in one piece only for another.
+fn head_offset_in(parts: &[&[u8]; 3], at: usize) -> usize {
+    let [before, text, _] = parts;
+    if text.last().is_some_and(u8::is_ascii) && at + 1 == before.len() + text.len() {
+        return 0;
     }
-    out.push_slice(&old[split..]);
-    out
+    utf_head_off_slice(&parts.concat(), at)
 }
 
 /// Pure Safe Rust builder for the appended tail line of a multi-line charwise put; like the
@@ -520,14 +527,6 @@ fn build_charwise_tail_line(last_yank: &[u8], suffix: &[u8]) -> CString {
         out.truncate(nul);
     }
     CString::new(out).expect("tail line was cut at its first NUL")
-}
-
-/// Pure Safe Rust builder for the replaced head line of a multi-line charwise put.
-fn build_charwise_head_line(old_prefix: &[u8], first_yank: &[u8]) -> XmallocLineBuf {
-    let mut out = XmallocLineBuf::with_capacity(old_prefix.len() + first_yank.len());
-    out.push_slice(old_prefix);
-    out.push_slice(first_yank);
-    out
 }
 
 /// The lines to put: those of a register, or texts of a caller that has no register.
@@ -807,7 +806,7 @@ fn put_blockwise(
         };
         text_col = plan_text_col;
         total = inserted;
-        replace(cur_line, built);
+        replace(cur_line, NewLine::of(&[built.as_slice()]));
         splice_columns(cur_line - 1, text_col, deleted, total as i32 + appended);
         update_cursor(|c| {
             c.line += 1;
@@ -879,7 +878,10 @@ fn put_charwise_single(
         too_long();
     } else {
         total = count as usize * yank_length as usize;
-        let yank_slice = entries.bytes(0);
+        let text = match count {
+            1 => Cow::Borrowed(entries.bytes(0)),
+            _ => Cow::Owned(entries.bytes(0).repeat(count.max(0) as usize)),
+        };
         loop {
             let old_length = line_len(number);
             if number > starting {
@@ -901,12 +903,13 @@ fn put_charwise_single(
                 }
                 break;
             }
-            let built = crate::cursor::with_buf_line(curbuf_ref(), number, |old_slice| {
-                build_charwise_single_put_line(old_slice, col.max(0) as usize, yank_slice, count)
+            let line = crate::cursor::with_buf_line(curbuf_ref(), number, |old| {
+                let at = col.max(0) as usize;
+                let parts = charwise_single_parts(old, at, &text);
+                head_offset = head_offset_in(&parts, at + total - 1) as i32;
+                NewLine::of(&parts)
             });
-            head_offset =
-                utf_head_off_slice(built.as_slice(), col.max(0) as usize + total - 1) as i32;
-            replace(number, built);
+            replace(number, line);
             if number == cursor().line {
                 crate::cursor::win_flags_and_not(win, VIEWPORT_CLEAR_MASK);
                 update_cursor(|c| c.col += total as i32 - 1);
@@ -978,7 +981,7 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
                     let split_col = (col.max(0) as usize).min(old_bytes.len());
                     (
                         build_charwise_tail_line(last_bytes, &old_bytes[split_col..]),
-                        build_charwise_head_line(&old_bytes[..split_col], first_yank),
+                        NewLine::of(&[&old_bytes[..split_col], first_yank]),
                     )
                 });
             memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
@@ -1237,7 +1240,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                         (
                             split_idx,
                             build_charwise_tail_line(&[], &cur_slice[split_idx..]),
-                            XmallocLineBuf::from_slice(&cur_slice[..split_idx]),
+                            NewLine::of(&[&cur_slice[..split_idx]]),
                         )
                     });
                 split = split_idx as i32;
@@ -1318,7 +1321,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             let mut col = cursor().col;
             let yank_length = entries.bytes(0).len() as i32;
             if motion == 0 {
-                if direction == 1 && character() != 0 {
+                if direction == 1 {
                     let pos = cursor();
                     let bytes =
                         crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
@@ -1326,7 +1329,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                             cluster_len(&line_bytes[c..]) as i32
                         });
                     col += bytes;
-                    if yank_length != 0 {
+                    if yank_length != 0 && bytes != 0 {
                         update_cursor(|c| c.col += bytes);
                         let mut e = op_end();
                         e.col += bytes;
@@ -1521,8 +1524,15 @@ mod tests {
         assert_eq!(ins_short, 7);
         assert_eq!(blk_short.as_slice(), b"ab XY  XY");
 
-        let single = build_charwise_single_put_line(b"abef", 2, b"cd", 2);
-        assert_eq!(single.as_slice(), b"abcdcdef");
+        let single = charwise_single_parts(b"abef", 2, b"cdcd");
+        assert_eq!(single.concat(), b"abcdcdef");
+        assert_eq!(head_offset_in(&single, 5), 0);
+        let wide = charwise_single_parts("a한".as_bytes(), 1, "x한".as_bytes());
+        assert_eq!(head_offset_in(&wide, 4), 2);
+        let past_end = charwise_single_parts("한".as_bytes(), 9, b"xy");
+        assert_eq!(past_end.concat(), "한xy".as_bytes());
+        assert_eq!(head_offset_in(&past_end, 10), 0);
+        assert_eq!(head_offset_in(&past_end, 2), 2);
 
         assert_eq!(
             build_charwise_tail_line(b"tail", b"rest").as_bytes(),
@@ -1531,10 +1541,6 @@ mod tests {
         assert_eq!(
             build_charwise_tail_line(b"ta\0il", b"rest").as_bytes(),
             b"ta"
-        );
-        assert_eq!(
-            build_charwise_head_line(b"pre", b"first").as_slice(),
-            b"prefirst"
         );
 
         let entries = [&b"abc"[..], b"defgh", b"ij"].map(RegisterLine::new);

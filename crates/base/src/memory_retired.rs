@@ -16,13 +16,10 @@ use crate::allocation::{
     reovim_xmemcpyz, reovim_xmemdup, reovim_xmemdupz, reovim_xmemrchr, reovim_xrealloc,
     reovim_xstpcpy, reovim_xstrdup, reovim_xstrdupnul, reovim_xstrndup,
 };
+use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 use core::ffi::c_void;
 #[cfg(not(test))]
 use core::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(test))]
-use std::sync::Mutex;
-
-use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
 pub type MemMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
@@ -41,7 +38,7 @@ pub static mem_realloc: SyncCell<MemRealloc> = SyncCell::new(realloc);
 #[cfg(not(test))]
 static ALLOCATION_TRYING: AtomicBool = AtomicBool::new(false);
 #[cfg(not(test))]
-static ARENA_REUSE_POOL: Mutex<ReusePool> = Mutex::new(ReusePool::new());
+static ARENA_REUSE_POOL: ReusePool = ReusePool::new();
 
 #[cfg(not(test))]
 #[inline(always)]
@@ -58,19 +55,13 @@ pub(crate) fn leave_free() {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn pop_reuse_block() -> Option<*mut Block> {
-    ARENA_REUSE_POOL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .pop()
+    ARENA_REUSE_POOL.pop()
 }
 
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
-    ARENA_REUSE_POOL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(block)
+    ARENA_REUSE_POOL.push(block)
 }
 
 /// Formats the NUL-terminated E342 OOM message into `report`, returning the total byte count

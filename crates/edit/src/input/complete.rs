@@ -3427,10 +3427,9 @@ fn preinsert_longest() -> bool {
 }
 
 fn preinsert_effect() -> bool {
-    if !reovim_ins_compl_has_preinsert() && !preinsert_longest() {
-        return false;
-    }
+    // The column first: outside of a completion no text is inserted, and :put asks each time.
     cursor_pos(curwin()).col < compl_state(|s| s.insertion_end.get())
+        && (reovim_ins_compl_has_preinsert() || preinsert_longest())
 }
 
 pub fn reovim_ins_compl_addleader(character: i32) {

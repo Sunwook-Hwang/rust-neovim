@@ -649,6 +649,10 @@ impl<'a, Tag> LiveRef<'a, Tag> {
     /// Safely reads a NUL-terminated `*mut u8` string field as a borrowed byte slice (`&[]` if null).
     #[inline(always)]
     pub fn read_cstr_bytes(self, offset: FieldOffset<Tag, *mut u8>) -> &'a [u8] {
+        // Most string options are empty: no length to look for then.
+        if self.first_byte(offset) == 0 {
+            return &[];
+        }
         self.read_cstr(offset)
             .map_or(&[], core::ffi::CStr::to_bytes)
     }
