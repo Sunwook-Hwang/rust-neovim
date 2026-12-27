@@ -10,8 +10,10 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 
-/// Blocks in the first chunk; every later chunk has twice as many as the one before it.
-const FIRST_CHUNK: usize = 4;
+/// Blocks in the first chunk; every later chunk has twice as many as the one before it. An editor
+/// with one window keeps one block: a larger chunk stands in a page of the allocator that then keeps
+/// what the start of the editor left dirty there (240 KiB with four blocks).
+const FIRST_CHUNK: usize = 1;
 const CHUNKS: usize = 24;
 
 /// The words of a chunk. They are pointers because some fields are, the others are plain bytes.
@@ -100,7 +102,7 @@ mod tests {
     fn a_slot_keeps_its_place_and_gets_it_back_blank() {
         let blocks = Blocks::<2>::new();
         let place = blocks.blank(5);
-        let word = &blocks.chunks[1].get().expect("the second chunk")[3];
+        let word = &blocks.chunks[2].get().expect("the third chunk")[5];
         word.set(place);
         assert_eq!(blocks.blank(5), place);
         assert!(word.get().is_null());
