@@ -1255,11 +1255,6 @@ fn normal_search(
     i
 }
 
-/// Search for "pat" in direction "dir" ('/' or '?', 0 for repeat).
-/// Uses only cap->count1 and cap->oap from "cap".
-///
-/// @return  0 for failure, 1 for found, 2 for found and line offset added.
-
 /// Character search commands.
 /// cap->arg is BACKWARD for 'F' and 'T', FORWARD for 'f' and 't', true for
 /// ',' and false for ';'.
