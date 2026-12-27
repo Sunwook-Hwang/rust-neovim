@@ -409,7 +409,9 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
             };
             let text = helpers::text_bytes(s);
             let Some(kind) = attributes::parse_addr_type(text) else {
-                helpers::invalid_cstr(e, c"addr", Some(text), 0, true);
+                // The parser of C cuts the value at its first blank before this message names it.
+                let end = memchr::memchr2(b' ', b'\t', text).unwrap_or(text.len());
+                helpers::invalid_cstr(e, c"addr", Some(&text[..end]), 0, true);
                 break 'validate;
             };
             address = kind;
