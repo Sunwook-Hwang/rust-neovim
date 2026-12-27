@@ -9,7 +9,8 @@ use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::win;
 
-const OFF_WIN_CONCEALCHAR: usize = 272;
+const OFF_WIN_CONCEALCHAR: usize = reovim_base::typed_refs::win::LIST_CHAR_STATE.offset()
+    + core::mem::offset_of!(reovim_base::options_consts::ListChars, conceal);
 
 const ATTRIBUTES: [i32; 15] = [
     0x8000, 0x02, 0x10000, 0x200, 0x20000, 0x01, 0x04, 0x400, 0x80, 0x40, 0x08, 0x10, 0x28, 0x18,

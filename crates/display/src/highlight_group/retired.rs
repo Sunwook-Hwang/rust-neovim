@@ -56,9 +56,9 @@ const EXPAND_HIGHLIGHT: i32 = 13;
 const HLATTRS_DICT_SIZE: usize = 24;
 
 const WIN_NS_HL_ACTIVE: usize = 32;
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LNUM: usize = 0;
-const ESTACK_NAME: usize = 8;
+const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
+const ESTACK_LNUM: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
+const ESTACK_NAME: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, name);
 
 // Thread-local highlight-group state previously held in `static mut` globals.
 

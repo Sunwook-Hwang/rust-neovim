@@ -53,14 +53,19 @@ pub(crate) const IOSIZE: usize = 1025;
 pub(crate) const LUA_ERRMEM: i32 = 4;
 pub(crate) const LUVF_CALLBACK_NOEXIT: i32 = 1;
 pub(crate) const CMD_equal: i32 = 552;
-/// `offsetof(scriptitem_T, sn_lua)`.
-pub(crate) const SCRIPT_LUA: usize = 16;
 pub(crate) const UPD_NOT_VALID: i32 = 40;
 /// `EX_NOSPC`, `EX_NEEDARG`, `EX_EXTRA`.
 pub(crate) const ARGUMENT_FLAGS: [u32; 3] = [16, 128, 4];
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab / cmod_verbose)`.
-pub(crate) const CMDMOD_OFFSETS: [usize; 4] =
-    [0, 4, 8, reovim_base::globals_retired::CMDMOD_VERBOSE];
+pub(crate) const CMDMOD_OFFSETS: [usize; 4] = {
+    use reovim_base::globals_retired as globals;
+    [
+        globals::CMDMOD_FLAGS,
+        globals::CMDMOD_SPLIT,
+        globals::CMDMOD_TAB,
+        globals::CMDMOD_VERBOSE,
+    ]
+};
 /// `WSP_ABOVE, WSP_BELOW, WSP_TOP, WSP_BOT, WSP_VERT, WSP_HOR`.
 pub(crate) const SPLIT_FLAGS: [i32; 6] = [128, 64, 8, 16, 2, 4];
 /// `CMOD_SILENT, CMOD_ERRSILENT, CMOD_UNSILENT, CMOD_SANDBOX, CMOD_NOAUTOCMD, CMOD_BROWSE,
@@ -148,7 +153,7 @@ pub(super) fn script_of_lua(path: &[u8]) -> i32 {
             reovim_base::allocation::ops::free(full.cast());
         } else {
             let script = new_script_item(full, &mut id);
-            script.byte_add(SCRIPT_LUA).cast::<bool>().write(true);
+            (*script.cast::<crate::value::abi_types::ScriptItem>()).lua = true;
         }
         id
     }

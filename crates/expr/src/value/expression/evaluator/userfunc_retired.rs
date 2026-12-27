@@ -69,23 +69,28 @@ pub(crate) fn reovim_user_testing() -> bool {
 }
 
 #[inline]
-fn estack_top() -> *mut u8 {
+fn estack_top() -> *mut crate::value::expr_types::StackEntry {
     // SAFETY: `exestack` holds at least one active frame during user-function execution.
     unsafe {
         (*exestack.get())
             .data
-            .cast::<u8>()
-            .add((((*exestack.get()).len - 1) as usize) * 32)
+            .cast::<crate::value::expr_types::StackEntry>()
+            .add((*exestack.get()).len as usize - 1)
     }
 }
 
 pub(super) fn reovim_userfunc_source_line() -> *mut i32 {
-    estack_top().cast::<i32>()
+    estack_top()
+        .wrapping_byte_add(core::mem::offset_of!(
+            crate::value::expr_types::StackEntry,
+            line
+        ))
+        .cast()
 }
 
 pub(super) fn reovim_userfunc_source_name() -> *const u8 {
-    // SAFETY: Top `estack` entry stores name pointer at byte offset 8.
-    unsafe { *estack_top().add(8).cast::<*const u8>() }
+    // SAFETY: `estack_top` gives a live entry.
+    unsafe { (*estack_top()).name }
 }
 
 pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_userfunc_breakpoint;

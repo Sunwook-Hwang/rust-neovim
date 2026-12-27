@@ -33,10 +33,12 @@ pub(super) const SYNTAX_SLOW: usize = 593;
 pub(super) const NO_PLAIN_SPELL: u32 = 2;
 pub(super) const WHITESPACE_ATTRIBUTE: i32 = 59;
 pub(super) const UHEX_FLAG: u32 = 4;
-const LIST_CONCEAL: usize = 272;
+const LIST_CONCEAL: usize = reovim_base::typed_refs::win::LIST_CHAR_STATE.offset()
+    + core::mem::offset_of!(reovim_base::options_consts::ListChars, conceal);
 const SYNTAX_CONCEAL_FLAG: i32 = 131072;
 pub(super) const WINDOW_WRAP_FLAGS: usize = 1200;
-pub(super) const LIST_EXT: usize = 204;
+pub(super) const LIST_EXT: usize = reovim_base::typed_refs::win::LIST_CHAR_STATE.offset()
+    + core::mem::offset_of!(reovim_base::options_consts::ListChars, extends);
 pub(super) const INSECURE_WRAP: u32 = 262144;
 pub(super) const CURSORCOLUMN_ATTRIBUTE: i32 = 55;
 pub(super) const CURSOR_VALID: i32 = 7;

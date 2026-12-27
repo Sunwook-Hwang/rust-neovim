@@ -129,10 +129,11 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             d.add_number(b"version", 1);
             d.add_bool(b"autoload", false);
             if id > 0 {
-                let vars = load::<*mut c_void>(scripts::script(n), retired::SCRIPTITEM_SN_VARS_OFF);
                 let id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-                let vars = &*field::<Dict>(vars, retired::SCRIPTVAR_SV_DICT_OFF);
-                if let Some(copied) = value::copy::Copying::new(None, true, id).dict(vars) {
+                let vars = scripts::with_script(n, |script| script.variables);
+                if let Some(vars) = vars.and_then(|vars| vars.as_ref())
+                    && let Some(copied) = value::copy::Copying::new(None, true, id).dict(vars)
+                {
                     d.insert(b"variables", copied.into());
                 }
                 d.add_list(b"functions", reovim_get_script_local_funcs(n));

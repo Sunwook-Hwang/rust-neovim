@@ -9,7 +9,7 @@ use reovim_base::{
     window_cursor::{set_cursor_col, update_cursor},
 };
 /// `offsetof(win_T,w_p_lcs_chars.tab1)`.
-pub(crate) const TAB_CHARACTER: usize = 220;
+pub(crate) const TAB_CHARACTER: usize = reovim_base::typed_refs::win::LIST_TAB1.offset();
 /// `offsetof(buf_T,b_p_ai)`.
 pub(crate) const AUTOINDENT: usize = 10108;
 fn white(c: i32) -> bool {

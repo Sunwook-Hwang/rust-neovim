@@ -42,9 +42,9 @@ impl ListStack {
 pub type GcHost = u8;
 
 /// `offsetof(Channel, on_data)`, `on_stderr`
-const CHANNEL_READER_OFFSETS: [usize; 2] = [1856, 1920];
+const CHANNEL_READER_OFFSETS: [usize; 2] = reovim_state::event::channel_facade::READERS;
 /// `offsetof(Channel, on_exit)`
-const CHANNEL_EXIT_OFFSET: usize = 1984;
+const CHANNEL_EXIT_OFFSET: usize = reovim_state::event::channel_facade::EXIT_CALLBACK;
 
 /// Pure Safe Rust check: two GC copy IDs match iff their upper bits (ignoring bit 0) match.
 #[inline]

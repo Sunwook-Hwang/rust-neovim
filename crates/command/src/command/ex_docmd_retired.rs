@@ -1035,8 +1035,9 @@ pub(crate) mod line_native {
     pub(crate) fn stack() -> *mut GArray {
         exestack.get()
     }
-    pub(crate) const STACK_ENTRY_SIZE: usize = 32;
-    pub(crate) const STACK_LINE_OFFSET: usize = 0;
+    pub(crate) const STACK_ENTRY_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
+    pub(crate) const STACK_LINE_OFFSET: usize =
+        core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 }
 
 /// Former `SettingHost` callback and scalar fields, called or read directly at their use sites.

@@ -5,10 +5,11 @@ use super::*;
 use crate::decoration::ApiError;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalKind};
 use reovim_state::typed_refs::buf;
-const CHANNEL_ID_OFFSET: usize = 0;
-const CHANNEL_PROC_OFFSET: usize = 32;
-const CHANNEL_PID_OFFSET: usize = 56;
-const CHANNEL_TERM_OFFSET: usize = 1848;
+const CHANNEL_ID_OFFSET: usize = reovim_state::event::channel_facade::ID;
+const CHANNEL_PROC_OFFSET: usize = reovim_state::event::channel_facade::PROCESS;
+const CHANNEL_PID_OFFSET: usize =
+    reovim_state::event::channel_facade::PROCESS + reovim_state::event::proc_host::PID;
+const CHANNEL_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
 const MICROSOFT: bool = cfg!(windows);
 const EVENTS: [i32; 2] = [5, 4];
 const NAME_BUFFER: *mut u8 = NameBuff.get().cast();

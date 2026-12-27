@@ -131,6 +131,14 @@ const _: () = {
     assert!(offset_of!(ChannelRepr, exit_status) == EXIT_STATUS);
     assert!(offset_of!(ChannelRepr, busy) == BUSY);
     assert!(offset_of!(ChannelRepr, scheduled) == SCHEDULED);
+    // The crates below this one read a channel at these places.
+    use reovim_state::event::channel_facade as below;
+    assert!(below::ID == ID && below::EVENTS == EVENTS_OFFSET && below::KIND == KIND);
+    assert!(below::INTERNAL_CB == INTERNAL_CB && below::INTERNAL_CLOSED == INTERNAL_CLOSED);
+    assert!(below::PROCESS == PROCESS && below::IS_RPC == IS_RPC && below::DETACH == DETACH);
+    assert!(below::RPC_OFFSET == RPC_OFFSET && below::TERM == TERM);
+    assert!(below::READERS[0] == DATA_READER && below::READERS[1] == ERR_READER);
+    assert!(below::EXIT_CALLBACK == EXIT_CALLBACK);
     assert!(PROCESS == ERR_CLOSED);
     assert!(PROCESS == INTERNAL_CB);
     assert!(PROCESS + 4 == INTERNAL_CLOSED);

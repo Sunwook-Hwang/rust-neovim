@@ -68,8 +68,9 @@ const FO_Q_COMS: i32 = b'q' as i32;
 // `win_T`, `buf_T` and `oparg_T` field offsets of the original initializers.
 pub(crate) const W_CURSOR: usize = 136;
 pub(super) const W_P_BRIOPT: usize = 816;
-pub(crate) const B_ML_LINE_COUNT: usize = 8;
-pub(super) const B_ML_LINE_PTR: usize = 56;
+pub(crate) const B_ML_LINE_COUNT: usize = reovim_state::typed_refs::buf::LINES.offset();
+pub(super) const B_ML_LINE_PTR: usize = crate::storage::memline::LINES_OFFSET
+    + core::mem::offset_of!(crate::storage::memline::Lines, text);
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
 pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
 pub(crate) use crate::value::abi_types::B_P_AI;

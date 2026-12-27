@@ -21,10 +21,6 @@ pub struct InitSeed {
     kind: i32,
     value: i64,
 }
-#[repr(C)]
-pub struct ScriptVars {
-    pub(super) dict: Dict,
-}
 /// How far the completion of variable names is.
 #[derive(Clone, Copy, Default)]
 pub struct VarCompletion {
@@ -1614,12 +1610,10 @@ pub fn delete_menu_translations() {
 /// `new_script_vars()`: makes the `s:` scope of the script `index`, which has none yet.
 pub fn reovim_vars_new_script(index: i32) {
     assert!((1..=retired::reovim_gc_script_count()).contains(&index));
-    let script = Box::leak(Box::new(ScriptVars {
-        dict: Dict::empty(),
-    }));
-    script.dict.start_scope(1);
+    let variables = Box::leak(Box::new(Dict::empty()));
+    variables.start_scope(1);
     // SAFETY: the script exists, and its scope is never released, like the script.
-    unsafe { *retired::script_item_slot(index) = script };
+    unsafe { (*retired::script_item(index)).variables = variables };
 }
 /// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
 pub fn assert_error(text: &[u8]) {

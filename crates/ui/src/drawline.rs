@@ -226,7 +226,8 @@ const CURSORLINE_HIGHLIGHT: i32 = 56;
 pub(crate) const BREAKINDENT_SHOWBREAK: usize = 4108;
 const DELETED_HIGHLIGHT: i32 = 32;
 pub(crate) const ATTENTION_HIGHLIGHT: i32 = 4;
-pub(crate) const LIST_PRECEDES: usize = 208;
+pub(crate) const LIST_PRECEDES: usize = reovim_base::typed_refs::win::LIST_CHAR_STATE.offset()
+    + core::mem::offset_of!(reovim_base::options_consts::ListChars, precedes);
 pub(crate) const REDRAW_STATUSCOLUMN: usize = 702;
 const MAXIMUM_STATUS_WIDTH: i32 = 47;
 const VALID_WINDOW_COLUMN: i32 = 2;

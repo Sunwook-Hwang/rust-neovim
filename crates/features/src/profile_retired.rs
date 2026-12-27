@@ -31,8 +31,8 @@ pub use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::ffi::libc_ext::stderr;
 
 /// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LNUM: usize = 0;
+const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
+const ESTACK_LNUM: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 /// `VV_PROFILING` (eval_defs.h).
 const VV_PROFILING: i32 = 37;
 /// `IOSIZE` (globals.h).

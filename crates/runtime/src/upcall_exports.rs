@@ -97,7 +97,7 @@ pub fn reovim_upcall_rt_estack_push_ufunc(
 e!(reovim_upcall_rt_estack_sfile, (which: i32) -> *mut u8, rt::reovim_estack_sfile(which));
 e!(reovim_upcall_rt_get_lib_dir, () -> *mut u8, rt::defaults::reovim_get_lib_dir());
 e!(reovim_upcall_rt_get_scriptname, (ctx: ScriptContext, should_free: *mut bool) -> *mut u8, rt::scripts::reovim_get_scriptname(ctx, should_free));
-e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out));
+e!(reovim_upcall_rt_new_script_item, (name: *mut u8, sid_out: *mut i32) -> *mut c_void, rt::scripts::reovim_new_script_item(name, sid_out).cast());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_script_autoload(name: &[u8], reload: bool) -> bool {
     rt::autoload::reovim_script_autoload(name, reload)

@@ -190,7 +190,7 @@ pub(super) const W_P_FDL: usize = 872;
 pub(super) const W_P_FMR: usize = 936;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
 pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
-pub(super) const TV_NUMBER: usize = 8;
+pub(super) const TV_NUMBER: usize = core::mem::offset_of!(crate::value::Value, data);
 
 const fn s(text: &CStr) -> *const c_char {
     text.as_ptr()

@@ -14,6 +14,12 @@ pub const INTERNAL_CLOSED: usize = 36;
 pub const DETACH: usize = 1753;
 pub const RPC_OFFSET: usize = 1760;
 pub const TERM: usize = 1848;
+pub const EVENTS: usize = 16;
+pub const KIND: usize = 24;
+pub const PROCESS: usize = 32;
+pub const IS_RPC: usize = 1752;
+pub const READERS: [usize; 2] = [1856, 1920];
+pub const EXIT_CALLBACK: usize = 1984;
 pub const NO_REF: i32 = -2;
 
 pub use crate::value::abi_types::TerminalOptions;

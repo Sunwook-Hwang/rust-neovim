@@ -216,6 +216,9 @@ pub struct ActiveCommand {
     pub data: *mut ApiObject,
     pub next: *mut ActiveCommand,
 }
+const _: () = assert!(
+    core::mem::offset_of!(ActiveCommand, script) == crate::value::expr_types::ACTIVE_COMMAND_SCRIPT
+);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i8)]
 pub(crate) enum FastPatternKind {
@@ -666,7 +669,7 @@ pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `&exestack`
 pub(crate) const STACK: *const GArray = crate::value::abi_types::exestack.get().cast_const();
 /// `sizeof(estack_T)`
-pub(crate) const STACK_ITEM: usize = 32;
+pub(crate) const STACK_ITEM: usize = size_of::<crate::value::expr_types::StackEntry>();
 /// `offsetof(estack_T, es_lnum)`
 pub(crate) const STACK_LINE: usize = 0;
 /// `&active_apc_list`

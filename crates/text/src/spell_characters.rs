@@ -25,7 +25,7 @@ pub static spelltab: SyncCell<Table> = SyncCell::new(Table {
 pub static did_set_spelltab: SyncCell<bool> = SyncCell::new(false);
 
 pub const OFF_B_P_SPL: usize = 1104;
-pub const OFF_B_CHARTAB: usize = 5592;
+pub const OFF_B_CHARTAB: usize = reovim_base::typed_refs::buf::CHARTAB.offset();
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

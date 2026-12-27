@@ -3172,7 +3172,7 @@ export!(reovim_set_option_sctx, (index:i32, flags:i32, context:OptionContext) ->
     let both = flags & 3 == 0;
     if flags & 4 == 0 {
         let stack = crate::value::abi_types::exestack.get().cast_const();
-        context.line = context.line.wrapping_add((*stack).data.add(((*stack).len - 1) as usize * 32).cast::<i32>().read());
+        context.line = context.line.wrapping_add((*stack).data.cast::<crate::value::expr_types::StackEntry>().add((*stack).len as usize - 1).read().line);
     }
     crate::upcalls::reovim_lua_set_sctx(&mut context);
     let option = lifecycle::reovim_get_option(index);

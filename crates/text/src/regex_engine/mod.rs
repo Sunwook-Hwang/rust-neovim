@@ -6130,9 +6130,12 @@ const fn classify_ascii_regex_class(b0: u8, chartab_words: &[u64; 2]) -> i32 {
 }
 
 pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
-    // SAFETY: `buf` is a live buffer with chartab at offset 5592; `p` is NUL-terminated.
+    // SAFETY: `buf` is a live buffer with a chartab; `p` is NUL-terminated.
     unsafe {
-        let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
+        let chartab = buf
+            .cast::<u8>()
+            .add(reovim_base::typed_refs::buf::CHARTAB.offset())
+            .cast::<u64>();
         let b0 = *p;
         if b0 < 0x80 {
             let words = &*chartab.cast::<[u64; 2]>();
@@ -6158,13 +6161,16 @@ const fn is_byte_in_chartab(byte: u8, chartab_words: &[u64; 4]) -> bool {
 }
 
 fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
-    // SAFETY: `buf` is a live buffer with chartab at offset 5592.
+    // SAFETY: `buf` is a live buffer with a chartab.
     unsafe {
         if c < 0 {
             return false;
         }
         if c < 0x100 {
-            let words = &*buf.cast::<u8>().add(5592).cast::<[u64; 4]>();
+            let words = &*buf
+                .cast::<u8>()
+                .add(reovim_base::typed_refs::buf::CHARTAB.offset())
+                .cast::<[u64; 4]>();
             return is_byte_in_chartab(c as u8, words);
         }
         let Some(ch) = char::from_u32(c as u32) else {

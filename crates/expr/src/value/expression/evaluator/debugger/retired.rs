@@ -42,8 +42,8 @@ const MAXPATHL: usize = 4096;
 pub static reovim_debugger_native_offsets: [usize; 4] = [160, 136, 32, 0];
 const BUFFER_FULLNAME: usize = 160;
 const WINDOW_CURSOR: usize = 136;
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LINE: usize = 0;
+const ESTACK_SIZE: usize = size_of::<crate::value::expr_types::StackEntry>();
+const ESTACK_LINE: usize = core::mem::offset_of!(crate::value::expr_types::StackEntry, line);
 
 /// Typed debugger message catalog (replaces C magic integer message kinds `0..=16`).
 pub(super) enum DebugMsg<'a> {

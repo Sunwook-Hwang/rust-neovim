@@ -240,6 +240,8 @@ pub struct StackEntry {
     pub kind: i32,
     pub info: *mut c_void,
 }
+/// Where the script context is in the `info` of an autocommand's entry. The autocommands check it.
+pub const ACTIVE_COMMAND_SCRIPT: usize = 64;
 
 #[repr(C)]
 pub struct SavedCall {

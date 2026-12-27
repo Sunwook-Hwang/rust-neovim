@@ -10,8 +10,8 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 pub type TimerHost = u8;
 
 /// `offsetof(TimeWatcher, events)`, `blockable`
-const WATCHER_OFF_EVENTS: usize = 176;
-const WATCHER_OFF_BLOCKABLE: usize = 184;
+const WATCHER_OFF_EVENTS: usize = reovim_state::event::runtime::TIME_EVENTS;
+const WATCHER_OFF_BLOCKABLE: usize = reovim_state::event::runtime::TIME_BLOCKABLE;
 
 /// `#[repr(C)]` storage matching Neovim's `TimeWatcher` (192 bytes).
 #[repr(C)]

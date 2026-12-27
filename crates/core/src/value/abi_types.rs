@@ -644,10 +644,34 @@ pub struct ExCleanup {
 pub static exestack: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {
     len: 0,
     maxlen: 0,
-    itemsize: 32,
+    itemsize: size_of::<crate::value::expr_types::StackEntry>() as i32,
     growsize: 50,
     data: core::ptr::null_mut(),
 });
+
+/// What the editor knows of a script: an entry of [`script_items`].
+#[repr(C)]
+pub struct ScriptItem {
+    /// The `s:` variables. They live as long as the editor.
+    pub variables: *mut crate::value::Dict,
+    pub name: *mut u8,
+    pub lua: bool,
+    pub profiling: bool,
+    pub force: bool,
+    pub child: u64,
+    pub nesting: i32,
+    pub count: i32,
+    pub total: u64,
+    pub own: u64,
+    pub start: u64,
+    pub children: u64,
+    pub lines: crate::garray::GArray,
+    pub line_start: u64,
+    pub line_children: u64,
+    pub line_wait: u64,
+    pub line_index: i32,
+    pub line_executed: i32,
+}
 
 #[allow(non_upper_case_globals)]
 pub static script_items: SyncCell<crate::garray::GArray> = SyncCell::new(crate::garray::GArray {

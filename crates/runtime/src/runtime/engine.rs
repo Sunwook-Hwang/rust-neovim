@@ -100,45 +100,46 @@ fn verbose(kind: i32, name: Option<&CStr>) {
     }
 }
 
-fn start_profile(item: *mut c_void, sid: i32) {
-    // SAFETY: `item` points to a live script item on the main thread.
-    unsafe {
-        let mut force = false;
-        if !load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF)
-            && reovim_expr::value::expression::evaluator::debugger::reovim_debug_has_profiling(
-                true,
-                CStr::from_ptr(scripts::name(sid).cast()),
-                Some(&mut force),
-            )
-        {
-            crate::upcalls_features::reovim_upcall_feat_prof_init(item);
-            field::<bool>(item, retired::SCRIPTITEM_SN_PR_FORCE_OFF).write(force);
-        }
-        if load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF) {
-            *field::<i32>(item, retired::SCRIPTITEM_SN_PR_COUNT_OFF) += 1;
-            field::<u64>(item, retired::SCRIPTITEM_SN_PR_START_OFF)
-                .write(crate::upcalls_features::reovim_upcall_feat_prof_start());
-            field::<u64>(item, retired::SCRIPTITEM_SN_PR_CHILDREN_OFF).write(0);
-        }
-    }
-}
-fn finish_profile(sid: i32, wait: u64) {
-    let Some(hdr) = scripts::read_header(sid) else {
+fn start_profile(sid: i32) {
+    let Some((name, profiling)) = scripts::with_script(sid, |it| (it.name, it.profiling)) else {
         return;
     };
-    if hdr.prof_on {
-        let elapsed = crate::upcalls_features::reovim_upcall_feat_prof_sub_wait(
-            wait,
-            crate::upcalls_features::reovim_upcall_feat_prof_end(hdr.pr_start),
+    let mut force = false;
+    // SAFETY: a script that is read from a file has a name, which ends in a NUL.
+    let name = unsafe { CStr::from_ptr(name.cast()) };
+    let starts = !profiling
+        && reovim_expr::value::expression::evaluator::debugger::reovim_debug_has_profiling(
+            true,
+            name,
+            Some(&mut force),
         );
-        let total = crate::upcalls_features::reovim_upcall_feat_prof_add(hdr.pr_total, elapsed);
-        let own = crate::upcalls_features::reovim_upcall_feat_prof_self(
-            hdr.pr_self,
-            elapsed,
-            hdr.pr_children,
-        );
-        scripts::write_profile_timers(sid, elapsed, total, own);
-    }
+    scripts::with_script(sid, |item| {
+        if starts {
+            // SAFETY: `item` is a script of the table.
+            unsafe {
+                crate::upcalls_features::reovim_upcall_feat_prof_init(ptr::from_mut(item).cast());
+            }
+            item.force = force;
+        }
+        if item.profiling {
+            item.count += 1;
+            item.start = crate::upcalls_features::reovim_upcall_feat_prof_start();
+            item.children = 0;
+        }
+    });
+}
+fn finish_profile(sid: i32, wait: u64) {
+    use crate::upcalls_features as feat;
+    scripts::with_script(sid, |item| {
+        if item.profiling {
+            item.start = feat::reovim_upcall_feat_prof_sub_wait(
+                wait,
+                feat::reovim_upcall_feat_prof_end(item.start),
+            );
+            item.total = feat::reovim_upcall_feat_prof_add(item.total, item.start);
+            item.own = feat::reovim_upcall_feat_prof_self(item.own, item.start, item.children);
+        }
+    });
 }
 
 fn has_lua_extension_bytes(path: &[u8], ignore_case: bool) -> bool {
@@ -338,18 +339,10 @@ pub(crate) fn reovim_do_source_ext(
         let mut next_context = saved_context;
         next_context.sequence = retired::next_current_sid_seq();
         reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
-        let mut item = ptr::null_mut();
-        if sid > 0 {
-            item = scripts::script(sid);
-        } else if text.is_none() {
-            item = scripts::reovim_new_script_item(xstrdup(name.as_ptr()), &mut sid);
-            let owned_script_name = scripts::name(sid);
-            field::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF).write(
-                crate::paths::native::path_with_extension(
-                    owned_script_name,
-                    c"lua".as_ptr().cast(),
-                ),
-            );
+        if sid <= 0 && text.is_none() {
+            let item = scripts::reovim_new_script_item(xstrdup(name.as_ptr()), &mut sid);
+            (*item).lua =
+                crate::paths::native::path_with_extension((*item).name, c"lua".as_ptr().cast());
             if let Some(out) = ret_sid {
                 *out = sid;
             }
@@ -361,10 +354,10 @@ pub(crate) fn reovim_do_source_ext(
         }
         reovim_estack_push(
             1,
-            if item.is_null() {
-                name.as_mut_ptr()
-            } else {
+            if sid > 0 {
                 scripts::name(sid)
+            } else {
+                name.as_mut_ptr()
             },
             0,
         );
@@ -403,8 +396,8 @@ pub(crate) fn reovim_do_source_ext(
             saved_context,
             armed: true,
         };
-        if profiling && !item.is_null() {
-            start_profile(item, sid);
+        if profiling && sid > 0 {
+            start_profile(sid);
         }
         let injected = fname.is_none()
             && !ex_lua
@@ -419,14 +412,14 @@ pub(crate) fn reovim_do_source_ext(
                 CStr::from_ptr(name.as_ptr().cast()),
             );
             reovim_base::allocation::ops::free(code.cast());
-        } else if !item.is_null() && load::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF) {
+        } else if scripts::with_script(sid, |script| script.lua) == Some(true) {
             reovim_lua_exec_file(CStr::from_ptr(name.as_ptr().cast()));
         } else {
             firstline = source_vim(&mut cookie);
         }
         source_cleanup.armed = false;
 
-        if profiling && !item.is_null() {
+        if profiling && sid > 0 {
             // A recursive source may grow the script table.
             finish_profile(reovim_base::editor_globals::CURRENT_SCRIPT.id(), wait);
         }

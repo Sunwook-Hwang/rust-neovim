@@ -278,27 +278,7 @@ pub unsafe extern "C" fn reovim_profile_input_end(
 }
 
 use crate::garray::{self, GArray};
-#[repr(C)]
-struct Script {
-    variables: *mut c_void,
-    name: *mut u8,
-    lua: bool,
-    profiling: bool,
-    force: bool,
-    child: u64,
-    nesting: i32,
-    count: i32,
-    total: u64,
-    own: u64,
-    start: u64,
-    children: u64,
-    lines: GArray,
-    line_start: u64,
-    line_children: u64,
-    line_wait: u64,
-    line_index: i32,
-    line_executed: i32,
-}
+use crate::value::abi_types::ScriptItem as Script;
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct ScriptLine {
@@ -349,8 +329,31 @@ fn finish_script_line(
     true
 }
 
-impl Script {
+/// The clocks and counters of a script that the profiler follows.
+trait ProfiledScript {
     /// Initializes scalar profiling fields and resets `self.lines` to an empty `ScriptLine` array.
+    fn init_profiling(&mut self);
+    /// Initializes scalar profiling fields (caller initializes `self.lines`).
+    fn init_scalar_profiling(&mut self);
+    /// Ensures `self.lines` holds at least `count` zero-initialized `ScriptLine` entries.
+    fn ensure_lines(&mut self, count: i32);
+    /// Records entry into a nested call from this script.
+    fn save_nesting(&mut self, now: u64);
+    /// Records return from a nested call back into this script.
+    fn restore_nesting(&mut self, now: u64, wait_delta: u64);
+    /// Starts timing for 1-based `line` (after `self.lines` has been grown by the boundary).
+    fn begin_line_timing(&mut self, line: i32, now: u64, wait: u64);
+    fn mark_line_exec(&mut self);
+    fn compute_line_exec(&self, now: u64, wait: u64) -> Option<(u64, u64)>;
+    /// Ends profiling the active line and accumulates its execution metrics into `lines`.
+    fn end_line(&mut self, lines: &mut [ScriptLine], now: u64, wait: u64);
+    /// Ends profiling the active line using `self.lines`.
+    fn end_active_line(&mut self, now: u64, wait: u64);
+    /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
+    fn reset_counters(&mut self);
+}
+
+impl ProfiledScript for Script {
     #[inline]
     fn init_profiling(&mut self) {
         self.init_scalar_profiling();
@@ -363,7 +366,6 @@ impl Script {
         };
     }
 
-    /// Initializes scalar profiling fields (caller initializes `self.lines`).
     #[inline]
     fn init_scalar_profiling(&mut self) {
         self.count = 0;
@@ -374,7 +376,6 @@ impl Script {
         self.nesting = 0;
     }
 
-    /// Ensures `self.lines` holds at least `count` zero-initialized `ScriptLine` entries.
     fn ensure_lines(&mut self, count: i32) {
         if count <= self.lines.len {
             return;
@@ -389,7 +390,6 @@ impl Script {
         }
     }
 
-    /// Records entry into a nested call from this script.
     #[inline]
     fn save_nesting(&mut self, now: u64) {
         if self.profiling {
@@ -401,7 +401,6 @@ impl Script {
         }
     }
 
-    /// Records return from a nested call back into this script.
     #[inline]
     fn restore_nesting(&mut self, now: u64, wait_delta: u64) {
         if self.profiling {
@@ -415,7 +414,6 @@ impl Script {
         }
     }
 
-    /// Starts timing for 1-based `line` (after `self.lines` has been grown by the boundary).
     #[inline]
     fn begin_line_timing(&mut self, line: i32, now: u64, wait: u64) {
         self.line_index = line - 1;
@@ -442,7 +440,6 @@ impl Script {
         })
     }
 
-    /// Ends profiling the active line and accumulates its execution metrics into `lines`.
     fn end_line(&mut self, lines: &mut [ScriptLine], now: u64, wait: u64) {
         if !self.profiling || self.line_index < 0 {
             return;
@@ -453,7 +450,6 @@ impl Script {
         }
     }
 
-    /// Ends profiling the active line using `self.lines`.
     fn end_active_line(&mut self, now: u64, wait: u64) {
         if !self.profiling || self.line_index < 0 {
             return;
@@ -469,7 +465,6 @@ impl Script {
         }
     }
 
-    /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
     #[inline]
     fn reset_counters(&mut self) {
         self.profiling = false;

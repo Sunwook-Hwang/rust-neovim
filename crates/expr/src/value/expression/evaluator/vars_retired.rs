@@ -337,17 +337,19 @@ pub(super) const EXPR_VARIABLES: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
 pub(super) const EXPR_OPTIONS: [i32; 4] = [36, 72, 215, 288];
 
 #[inline]
-pub(super) fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
+pub(super) fn script_item(id: i32) -> *mut crate::value::abi_types::ScriptItem {
     // SAFETY: `id` is a valid 1-based script id in `script_items` on the editor main thread.
     unsafe {
-        let items = (*script_items.get()).data.cast::<*mut *mut ScriptVars>();
+        let items = (*script_items.get())
+            .data
+            .cast::<*mut crate::value::abi_types::ScriptItem>();
         *items.add((id - 1) as usize)
     }
 }
 
 pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
-    // SAFETY: `script_item_slot(id)` points to an initialized `ScriptVars` entry.
-    unsafe { ptr::addr_of_mut!((**script_item_slot(id)).dict) }
+    // SAFETY: `script_item(id)` points to a live script.
+    unsafe { (*script_item(id)).variables }
 }
 
 /// The `s:` dictionary of the running script, null outside a script.
@@ -547,7 +549,7 @@ pub fn reovim_gc_script_count() -> i32 {
 
 pub fn reovim_gc_script_dict(index: i32) -> *mut Dict {
     // SAFETY: `index` is in `1..=reovim_gc_script_count()` on the editor main thread.
-    unsafe { ptr::addr_of_mut!((**script_item_slot(index)).dict) }
+    unsafe { (*script_item(index)).variables }
 }
 
 pub fn reovim_gc_global_dict() -> *mut Dict {

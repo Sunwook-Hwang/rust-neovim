@@ -96,6 +96,9 @@ pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 /// Size of `NativeModifiers` in reovim-command, and where the crates that can not name it read it.
 pub const CMDMOD_SIZE: usize = 80;
+pub const CMDMOD_FLAGS: usize = 0;
+pub const CMDMOD_SPLIT: usize = 4;
+pub const CMDMOD_TAB: usize = 8;
 pub const CMDMOD_FILTER_MATCH: usize = 24;
 pub const CMDMOD_FILTER_FORCE: usize = 32;
 pub const CMDMOD_VERBOSE: usize = 36;

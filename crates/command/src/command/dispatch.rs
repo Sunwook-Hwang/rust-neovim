@@ -40,9 +40,13 @@ pub struct NativeModifiers {
 }
 const _: () = {
     use reovim_base::globals_retired::{
-        CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, CMDMOD_SIZE, CMDMOD_VERBOSE,
+        CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, CMDMOD_FLAGS, CMDMOD_SIZE, CMDMOD_SPLIT,
+        CMDMOD_TAB, CMDMOD_VERBOSE,
     };
     assert!(mem::size_of::<NativeModifiers>() == CMDMOD_SIZE);
+    assert!(mem::offset_of!(NativeModifiers, flags) == CMDMOD_FLAGS);
+    assert!(mem::offset_of!(NativeModifiers, split) == CMDMOD_SPLIT);
+    assert!(mem::offset_of!(NativeModifiers, tab) == CMDMOD_TAB);
     assert!(mem::offset_of!(NativeModifiers, filter_match) == CMDMOD_FILTER_MATCH);
     assert!(mem::offset_of!(NativeModifiers, filter_force) == CMDMOD_FILTER_FORCE);
     assert!(mem::offset_of!(NativeModifiers, verbose) == CMDMOD_VERBOSE);

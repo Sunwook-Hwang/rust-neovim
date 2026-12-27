@@ -15,23 +15,24 @@ const PRINT_CALLBACK: *mut Callback = on_print.get().cast();
 const STREAM_PROC: i32 = 0;
 
 /// `offsetof(Channel, id)`.
-const CHAN_ID_OFFSET: usize = 0;
+const CHAN_ID_OFFSET: usize = reovim_state::event::channel_facade::ID;
 /// `offsetof(Channel, events)`.
-const CHAN_EVENTS_OFFSET: usize = 16;
+const CHAN_EVENTS_OFFSET: usize = reovim_state::event::channel_facade::EVENTS;
 /// `offsetof(Channel, streamtype)`.
-const CHAN_STREAMTYPE_OFFSET: usize = 24;
+const CHAN_STREAMTYPE_OFFSET: usize = reovim_state::event::channel_facade::KIND;
 /// `offsetof(Channel, stream.proc)` / `offsetof(Channel, stream.pty)`.
-const CHAN_PROC_OFFSET: usize = 32;
+const CHAN_PROC_OFFSET: usize = reovim_state::event::channel_facade::PROCESS;
 /// `offsetof(Channel, stream.proc.status)`.
-const CHAN_PROC_STATUS_OFFSET: usize = 60;
+const CHAN_PROC_STATUS_OFFSET: usize =
+    reovim_state::event::channel_facade::PROCESS + reovim_state::event::proc_host::STATUS;
 /// `offsetof(Channel, is_rpc)`.
-const CHAN_IS_RPC_OFFSET: usize = 1752;
+const CHAN_IS_RPC_OFFSET: usize = reovim_state::event::channel_facade::IS_RPC;
 /// `offsetof(Channel, term)`.
-const CHAN_TERM_OFFSET: usize = 1848;
+const CHAN_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
 /// `offsetof(Proc, type)`.
-const PROC_TYPE_OFFSET: usize = 0;
+const PROC_TYPE_OFFSET: usize = reovim_state::event::proc_host::KIND;
 /// `offsetof(Proc, pid)`.
-const PROC_PID_OFFSET: usize = 24;
+const PROC_PID_OFFSET: usize = reovim_state::event::proc_host::PID;
 
 /// Typed channel stream selector for `chanclose()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

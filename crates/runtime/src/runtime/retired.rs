@@ -1,5 +1,5 @@
 //! Direct C entry points, globals (`exestack`, `script_items`), and host structs for retired `runtime.c`.
-use super::{Fields as StackFields, IOBUFF, NAMEBUFF, cache, complete, script_info, source};
+use super::{IOBUFF, NAMEBUFF, cache, complete, script_info, source};
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
@@ -27,22 +27,6 @@ pub(super) const EVENT_SOURCECMD: i32 = 103;
 pub(super) const EVENT_SOURCEPOST: i32 = 104;
 pub(super) const EVENT_SOURCEPRE: i32 = 105;
 const EXPAND_RUNTIME: i32 = 51;
-
-const AUTOPATCMD_SCRIPT_CTX_OFF: usize = 64;
-
-pub(super) const SCRIPTITEM_SIZE: usize = 128;
-pub(super) const SCRIPTITEM_SN_VARS_OFF: usize = 0;
-const SCRIPTITEM_SN_NAME_OFF: usize = 8;
-pub(super) const SCRIPTITEM_SN_LUA_OFF: usize = 16;
-pub(super) const SCRIPTITEM_SN_PROF_ON_OFF: usize = 17;
-pub(super) const SCRIPTITEM_SN_PR_FORCE_OFF: usize = 18;
-pub(super) const SCRIPTITEM_SN_PR_COUNT_OFF: usize = 36;
-pub(super) const SCRIPTITEM_SN_PR_TOTAL_OFF: usize = 40;
-pub(super) const SCRIPTITEM_SN_PR_SELF_OFF: usize = 48;
-pub(super) const SCRIPTITEM_SN_PR_START_OFF: usize = 56;
-pub(super) const SCRIPTITEM_SN_PR_CHILDREN_OFF: usize = 64;
-pub(super) const SCRIPTITEM_SN_PRL_GA_OFF: usize = 72;
-pub(super) const SCRIPTVAR_SV_DICT_OFF: usize = 24;
 
 #[cfg(unix)]
 pub(super) const OPEN_FLAGS: i32 = 0; // O_RDONLY
@@ -343,15 +327,6 @@ pub(super) fn source_time_message(name: Option<&CStr>, start: &mut u64) {
             ptr::from_mut(start).cast(),
         );
     }
-}
-
-static STACK_FIELDS: StackFields = StackFields {
-    autocmd_context: AUTOPATCMD_SCRIPT_CTX_OFF,
-    script_name: SCRIPTITEM_SN_NAME_OFF,
-};
-
-pub(super) fn stack_fields() -> &'static StackFields {
-    &STACK_FIELDS
 }
 
 #[unsafe(export_name = "did_set_runtimepackpath")]

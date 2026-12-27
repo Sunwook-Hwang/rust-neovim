@@ -668,9 +668,11 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `offsetof(estack_T, es_name)`
-pub(crate) const STACK_NAME: usize = 8;
+pub(crate) const STACK_NAME: usize =
+    core::mem::offset_of!(crate::value::expr_types::StackEntry, name);
 /// `offsetof(estack_T, es_info)`
-pub(crate) const STACK_INFO: usize = 24;
+pub(crate) const STACK_INFO: usize =
+    core::mem::offset_of!(crate::value::expr_types::StackEntry, info);
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;
 

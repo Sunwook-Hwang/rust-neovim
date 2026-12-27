@@ -39,11 +39,6 @@ use core::{
 };
 use retired::{exestack, script_items};
 pub(crate) use source::reovim_do_in_runtimepath;
-#[repr(C)]
-pub(super) struct Fields {
-    pub(super) autocmd_context: usize,
-    pub(super) script_name: usize,
-}
 /// `&IObuff`
 const IOBUFF: *mut u8 = crate::startup::globals_retired::IObuff.get().cast();
 /// `&NameBuff`
@@ -100,7 +95,7 @@ fn context(entry: StackEntry) -> ScriptContext {
         if entry.kind == 2 {
             (*entry.info.cast::<Function>()).script
         } else {
-            load(entry.info, retired::stack_fields().autocmd_context)
+            load(entry.info, crate::value::expr_types::ACTIVE_COMMAND_SCRIPT)
         }
     }
 }

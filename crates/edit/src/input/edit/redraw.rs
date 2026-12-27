@@ -8,7 +8,7 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
 /// `offsetof(buf_T,b_changed_invalid)`.
-pub(crate) const INVALID: usize = 212;
+pub(crate) const INVALID: usize = reovim_base::typed_refs::win::LIST_NBSP.offset();
 pub(crate) const TICKS: [usize; 2] = [256, 264];
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
 const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] =

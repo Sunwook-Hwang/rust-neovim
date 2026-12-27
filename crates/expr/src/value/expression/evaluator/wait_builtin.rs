@@ -9,7 +9,7 @@ pub(super) const CLOSING: *const bool = main_loop
     .wrapping_byte_add(LOOP_CLOSING)
     .cast();
 const WATCHER_SIZE: usize = 192;
-const WATCHER_EVENTS: usize = 176;
+const WATCHER_EVENTS: usize = reovim_state::event::runtime::TIME_EVENTS;
 
 /// Pure Safe Rust interval resolver for `wait({time}, {expr}[, {interval}])`.
 #[inline]

@@ -208,9 +208,9 @@ pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
     EXPAND_SHELLCMDLINE,
 ];
 /// `cmdmod_T` offsets: `cmod_flags`, `cmod_split`, `cmod_tab`, `cmod_verbose`.
-pub(in crate::completion) const CMOD_FLAGS_AT: usize = 0;
-pub(in crate::completion) const CMOD_SPLIT_AT: usize = 4;
-pub(in crate::completion) const CMOD_TAB_AT: usize = 8;
+pub(in crate::completion) const CMOD_FLAGS_AT: usize = reovim_base::globals_retired::CMDMOD_FLAGS;
+pub(in crate::completion) const CMOD_SPLIT_AT: usize = reovim_base::globals_retired::CMDMOD_SPLIT;
+pub(in crate::completion) const CMOD_TAB_AT: usize = reovim_base::globals_retired::CMDMOD_TAB;
 pub(in crate::completion) const CMOD_VERBOSE_AT: usize =
     reovim_base::globals_retired::CMDMOD_VERBOSE;
 
