@@ -175,9 +175,7 @@ fn show_current(s: &Stack) {
 /// `:chistory` and `:lhistory`.
 pub fn reovim_qf_history(e: &mut ExCommand<'_>) {
     let s = command::selected_stack(e.cmdidx, false);
-    let (count, current) = s
-        .as_ref()
-        .map_or((0, 0), |s| (s.count.get(), s.current.get()));
+    let count = s.as_ref().map_or(0, |s| s.count.get());
     if e.addr_count > 0 {
         let Some(s) = s else {
             NavigationError::NoLocationList.emit();
@@ -195,8 +193,12 @@ pub fn reovim_qf_history(e: &mut ExCommand<'_>) {
         message::msg_cstr(c"No entries", 0);
         return;
     };
-    for i in 0..count {
-        history_message(&s, i, if i == current { c"> " } else { c"  " });
+    // What runs at the more prompt can make a list, which frees the newer ones.
+    let mut i = 0;
+    while i < s.count.get() {
+        let current = i == s.current.get();
+        history_message(&s, i, if current { c"> " } else { c"  " });
+        i += 1;
     }
 }
 
