@@ -1323,11 +1323,17 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
             if motion == 0 {
                 if direction == 1 {
                     let pos = cursor();
-                    let bytes =
+                    let (ascii, mut bytes) =
                         crate::cursor::with_buf_line(curbuf_ref(), pos.line, |line_bytes| {
                             let c = (pos.col.max(0) as usize).min(line_bytes.len());
-                            cluster_len(&line_bytes[c..]) as i32
+                            let here = &line_bytes[c..];
+                            let ascii = here.first().is_none_or(u8::is_ascii);
+                            (ascii, cluster_len(here) as i32)
                         });
+                    // The bytes C0 80 are a NUL too, and the text goes in front of it.
+                    if !ascii && character() == 0 {
+                        bytes = 0;
+                    }
                     col += bytes;
                     if yank_length != 0 && bytes != 0 {
                         update_cursor(|c| c.col += bytes);
