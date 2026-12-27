@@ -424,68 +424,49 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
         }
     }
 
-    unsafe extern "C" fn fill_cb(
-        _argc: i32,
-        argv: *mut Value,
-        skip: i32,
-        function: *mut c_void,
-    ) -> i32 {
-        // SAFETY: `function` and `argv` follow VimScript `funcexe_T.fe_evaluate` contract.
-        unsafe {
-            let count = *function.cast::<u8>().add(16).cast::<i32>();
-            let varargs = *function.cast::<bool>();
-            if !varargs && count <= skip {
-                return skip;
-            }
-            let list = (*argv.offset(skip as isize)).list_ptr();
-            let found = &*ACTIVE_SINGLE_MATCH
+    /// Puts the groups of the active match in the list that the function gets.
+    fn fill_groups(argument: &mut Value) {
+        // SAFETY: the caller of the function set the match, and it is live until the function returns.
+        let found = unsafe {
+            &*ACTIVE_SINGLE_MATCH
                 .get()
-                .cast::<crate::regex::TextMatch<'_>>();
+                .cast::<crate::regex::TextMatch<'_>>()
+        };
+        if let Some(list) = argument.as_list_mut() {
             for i in 0..10 {
-                let s = found.group(i).map_or(core::ptr::null_mut(), |text| {
-                    crate::allocation::xmemdupz(text.as_ptr().cast(), text.len())
-                });
-                (*list).append_owned(Value::new(TypedPayload::Text(s)));
+                let text = found
+                    .group(i)
+                    .map_or(core::ptr::null_mut(), crate::value::duplicate_bytes);
+                list.append_owned(Value::new(TypedPayload::Text(text)));
             }
-            skip + 1
         }
     }
 
     // SAFETY: caller guarantees `expr` is a valid `*mut Value` and `found` is a live `TextMatch`.
     unsafe {
         let _guard = ActiveMatchGuard(ACTIVE_SINGLE_MATCH.replace(found));
-        let expr = expr.cast::<Value>();
+        let expr = &*expr.cast::<Value>();
         let mut matched = crate::value::owned::OwnedList::share(List::alloc_new(10));
         matched.lock = 2;
         let mut ret = Value::new(TypedPayload::Text(core::ptr::null_mut()));
-        let mut args = [Value::new(TypedPayload::Unknown); 2];
-        args[0] = matched.as_value();
-        if matches!((*expr).kind, 3 | 9) {
-            #[repr(C, align(8))]
-            struct FuncExeBuf([u8; 64]);
-            let mut call = FuncExeBuf([0u8; 64]);
-            let base = call.0.as_mut_ptr();
-            *base.cast::<unsafe extern "C" fn(i32, *mut Value, i32, *mut c_void) -> i32>() =
-                fill_cb;
-            *base.add(24).cast::<bool>() = true;
-            let v_type = *expr.cast::<i32>();
-            let vval = *expr.cast::<u8>().add(8).cast::<*mut c_void>();
-            let name = if v_type == 3 {
-                vval.cast::<u8>()
-            } else {
-                *base.add(32).cast::<*mut c_void>() = vval;
-                let partial = vval.cast::<crate::value::expr_types::Partial>();
-                partial.as_ref().map_or(core::ptr::null_mut(), |partial| {
-                    partial.name().as_ptr().cast::<u8>().cast_mut()
-                })
+        let mut args = [matched.as_value(), Value::new(TypedPayload::Unknown)];
+        let name = expr.as_partial().map_or_else(
+            || reovim_features::safe_facade::TypvalRef::from_ref(expr).as_func_name(),
+            |partial| Some(partial.name()),
+        );
+        if let Some(name) = name {
+            let mut call = FuncExec {
+                last_argument: Some(fill_groups),
+                partial: expr.partial_ptr(),
+                ..FuncExec::evaluated()
             };
             crate::value::expression::evaluator::eval_host::call_func(
-                name,
+                name.as_ptr().cast(),
                 -1,
                 &mut ret,
                 1,
                 args.as_mut_ptr(),
-                base.cast(),
+                &mut call,
             );
         }
         drop(_guard);

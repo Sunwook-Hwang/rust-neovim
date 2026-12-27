@@ -1630,8 +1630,13 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                         if fp.flags.get() & FC_DELETED != 0 {
                             error = FuncCallError::Deleted.as_code();
                         } else {
-                            if let Some(fill) = execution.argv_func {
-                                count = fill(count, args, copied, fp.as_ptr().cast());
+                            if let Some(fill) = execution.last_argument {
+                                let last = count - 1;
+                                if fp.varargs || fp.args.len() as i32 > last {
+                                    fill(&mut *args.add(last as usize));
+                                } else {
+                                    count = last;
+                                }
                             }
                             if let Some(base) = execution.basetv.as_ref() {
                                 (args, count, base_count) =
@@ -2454,7 +2459,7 @@ pub fn ex_delfunction(command: &mut ExCommand<'_>) {
 
 const fn copy_func_exec(src: &FuncExec) -> FuncExec {
     FuncExec {
-        argv_func: src.argv_func,
+        last_argument: src.last_argument,
         firstline: src.firstline,
         lastline: src.lastline,
         doesrange: src.doesrange,

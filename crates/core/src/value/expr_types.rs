@@ -32,7 +32,9 @@ impl EvalArg {
 
 #[repr(C)]
 pub struct FuncExec {
-    pub argv_func: Option<unsafe extern "C" fn(i32, *mut Value, i32, *mut c_void) -> i32>,
+    /// Fills the last argument, for a user function that has a place for it. Any other user function is
+    /// called without that argument.
+    pub last_argument: Option<fn(&mut Value)>,
     pub firstline: i32,
     pub lastline: i32,
     pub doesrange: *mut bool,
@@ -46,7 +48,7 @@ pub struct FuncExec {
 impl FuncExec {
     pub const fn evaluated() -> Self {
         Self {
-            argv_func: None,
+            last_argument: None,
             firstline: 0,
             lastline: 0,
             doesrange: ptr::null_mut(),
