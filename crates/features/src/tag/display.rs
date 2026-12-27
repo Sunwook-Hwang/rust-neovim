@@ -3,7 +3,7 @@ use super::{
     TagLine,
     matches::{TagMatch, TagMatches},
 };
-use crate::value;
+use crate::value::{self, window::host::columns_val};
 use core::{ffi::CStr, ptr};
 use reovim_base::tag_stack::TagSlot;
 use std::ffi::CString;
@@ -201,7 +201,6 @@ fn line_ends(line: &[u8], at: usize) -> bool {
 /// Shows the fields of a tag, each on its own line when it does not fit.
 fn print_fields(tag: &TagLine<'_>, start: usize) {
     let line = tag.text.to_bytes();
-    let columns = crate::value::window::host::columns_val();
     let mut p = start;
     while !line_ends(line, p) {
         while line.get(p) == Some(&b'\t') {
@@ -220,7 +219,9 @@ fn print_fields(tag: &TagLine<'_>, start: usize) {
         }
         let mut hl = 11;
         while !line_ends(line, p) {
-            if reovim_base::editor_globals::msg_col().wrapping_add(cells(tag.text, p)) >= columns {
+            if reovim_base::editor_globals::msg_col().wrapping_add(cells(tag.text, p))
+                >= columns_val()
+            {
                 crate::message::reovim_msg_putchar(10);
                 if reovim_base::editor_globals::got_int() {
                     break;
@@ -243,7 +244,6 @@ fn print_fields(tag: &TagLine<'_>, start: usize) {
 /// Shows the command of a tag, without the marks around a search pattern.
 fn print_command(tag: &TagLine<'_>) {
     let line = tag.text.to_bytes();
-    let columns = crate::value::window::host::columns_val();
     let end = tag.command_end.unwrap_or_else(|| {
         let ends = |at: &usize| line_ends(line, *at);
         (tag.command..).find(ends).unwrap_or(line.len())
@@ -265,7 +265,7 @@ fn print_command(tag: &TagLine<'_>) {
         } else {
             cells(tag.text, p)
         };
-        if reovim_base::editor_globals::msg_col().wrapping_add(width) > columns {
+        if reovim_base::editor_globals::msg_col().wrapping_add(width) > columns_val() {
             crate::message::reovim_msg_putchar(10);
         }
         if reovim_base::editor_globals::got_int() {
@@ -309,7 +309,7 @@ pub(super) fn print_matches(new_tag: bool, use_stack: bool, matches: &TagMatches
         .next()
         .and_then(|found| TagLine::parse(found.line));
     let mut taglen = (first.map_or(0, |tag| tag.name().len() as i32) + 2).max(18);
-    if taglen > crate::value::window::host::columns_val().wrapping_sub(25) {
+    if taglen > columns_val().wrapping_sub(25) {
         taglen = i32::MAX;
     }
     if reovim_base::editor_globals::msg_col() == 0 {
