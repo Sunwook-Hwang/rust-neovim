@@ -72,15 +72,16 @@ pub unsafe fn fill_buffer(buf: *mut c_void, data: *mut u8, size: usize) {
     }
 }
 
-pub unsafe fn read_file(loop_: *mut c_void, fd: i32, buf: *mut c_void, position: i64) -> isize {
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
+pub unsafe fn read_file(loop_: *mut c_void, fd: i32, space: &mut [u8], position: i64) -> isize {
+    let buf = Buffer::new(space.as_mut_ptr().cast(), space.len());
+    // SAFETY: The caller provides an initialized loop; libuv writes into `space` before it returns.
     unsafe {
         let mut req = [0u64; 55];
         ffi::uv_fs_read(
             loop_,
             req.as_mut_ptr().cast(),
             fd,
-            buf,
+            (&raw const buf).cast_mut().cast(),
             1,
             position,
             ptr::null(),

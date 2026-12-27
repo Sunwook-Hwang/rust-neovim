@@ -162,11 +162,9 @@ fn handle_tui_input_timeout(input: InputRef) {
     let stream = input.sub_ptr(STREAM);
     // SAFETY: `input` is a validated live `TermInput` handle of the TUI.
     unsafe {
-        let size = rs::reovim_event_rstream_rstream_available(stream);
-        if size != 0 {
-            let data =
-                slice::from_raw_parts(read::<*const u8>(stream, rstream_host::READ_POS), size);
-            let used = reovim_tinput_raw(input, true, data);
+        let data = rs::rstream_unread(stream);
+        if !data.is_empty() {
+            let used = reovim_tinput_raw(input, true, &data);
             rs::reovim_event_rstream_rstream_consume(stream, used);
         }
     }

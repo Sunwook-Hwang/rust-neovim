@@ -7,13 +7,58 @@ use super::{
 };
 use crate::runtime_rs::uv::legacy;
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::Cell,
     ffi::c_void,
-    mem::{self, MaybeUninit, offset_of},
-    ptr::{self, NonNull},
+    mem::{self, offset_of},
+    ptr,
 };
 pub(crate) type ReadCallback =
     unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
+
+/// What was read and not yet consumed: `bytes[read..write]`. The rest of `bytes` is free space for libuv.
+struct ReadBuffer {
+    bytes: Vec<u8>,
+    read: usize,
+    write: usize,
+}
+
+impl ReadBuffer {
+    fn new() -> Self {
+        Self {
+            bytes: vec![0; rstream_host::INITIAL_SIZE],
+            read: 0,
+            write: 0,
+        }
+    }
+
+    fn unread(&self) -> &[u8] {
+        &self.bytes[self.read..self.write]
+    }
+
+    fn space(&mut self) -> &mut [u8] {
+        &mut self.bytes[self.write..]
+    }
+
+    /// `count` bytes of the free space were filled.
+    fn filled(&mut self, count: usize) {
+        self.write += count;
+        assert!(self.write <= self.bytes.len());
+    }
+
+    fn consume(&mut self, count: usize) {
+        assert!(count <= self.write - self.read);
+        self.bytes.copy_within(self.read + count..self.write, 0);
+        self.write -= self.read + count;
+        self.read = 0;
+    }
+
+    /// A buffer that filled up grows once to `BLOCK_SIZE` (RS-114 bulk RPC reads).
+    fn grow(&mut self) {
+        if self.bytes.len() < rstream_host::BLOCK_SIZE {
+            self.bytes.resize(rstream_host::BLOCK_SIZE, 0);
+        }
+    }
+}
 
 #[repr(C)]
 pub(crate) struct NativeRStream {
@@ -22,12 +67,10 @@ pub(crate) struct NativeRStream {
     pub(crate) want_read: Cell<bool>,
     pub(crate) pending_read: Cell<bool>,
     pub(crate) paused_full: Cell<bool>,
-    pub(crate) grown: Cell<bool>,
-    _pad: [u8; 3],
-    pub(crate) buffer: Cell<*mut u8>,
-    pub(crate) read_pos: Cell<*mut u8>,
-    pub(crate) write_pos: Cell<*mut u8>,
-    uvbuf: UnsafeCell<[MaybeUninit<u8>; rstream_host::READ_CB - rstream_host::UVBUF]>,
+    _pad: [u8; 4],
+    /// From `init` until the stream is closed.
+    buffer: Cell<Option<Box<ReadBuffer>>>,
+    _pad1: [u64; 4],
     pub(crate) read_cb: Cell<Option<ReadCallback>>,
     pub(crate) num_bytes: Cell<usize>,
 }
@@ -38,11 +81,6 @@ const _: () = {
     assert!(offset_of!(NativeRStream, want_read) == rstream_host::WANT_READ);
     assert!(offset_of!(NativeRStream, pending_read) == rstream_host::PENDING_READ);
     assert!(offset_of!(NativeRStream, paused_full) == rstream_host::PAUSED_FULL);
-    assert!(offset_of!(NativeRStream, grown) == rstream_host::GROWN);
-    assert!(offset_of!(NativeRStream, buffer) == rstream_host::BUFFER);
-    assert!(offset_of!(NativeRStream, read_pos) == rstream_host::READ_POS);
-    assert!(offset_of!(NativeRStream, write_pos) == rstream_host::WRITE_POS);
-    assert!(offset_of!(NativeRStream, uvbuf) == rstream_host::UVBUF);
     assert!(offset_of!(NativeRStream, read_cb) == rstream_host::READ_CB);
     assert!(offset_of!(NativeRStream, num_bytes) == rstream_host::NUM_BYTES);
 };
@@ -56,14 +94,9 @@ impl NativeRStream {
             want_read: Cell::new(false),
             pending_read: Cell::new(false),
             paused_full: Cell::new(false),
-            grown: Cell::new(false),
-            _pad: [0; 3],
-            buffer: Cell::new(ptr::null_mut()),
-            read_pos: Cell::new(ptr::null_mut()),
-            write_pos: Cell::new(ptr::null_mut()),
-            uvbuf: UnsafeCell::new(
-                [MaybeUninit::zeroed(); rstream_host::READ_CB - rstream_host::UVBUF],
-            ),
+            _pad: [0; 4],
+            buffer: Cell::new(None),
+            _pad1: [0; 4],
             read_cb: Cell::new(None),
             num_bytes: Cell::new(0),
         }
@@ -84,111 +117,43 @@ impl<'a> LiveRStream<'a> {
         self.as_live_stream().uv_ptr()
     }
 
+    /// Lends the buffer to `f`, which runs no callback. None when the stream is closed.
     #[inline(always)]
-    fn uvbuf_ptr(self) -> *mut c_void {
-        self.raw().uvbuf.get().cast()
-    }
-
-    #[inline(always)]
-    fn capacity(self) -> usize {
-        buffer_capacity(self.raw().grown.get())
-    }
-
-    #[inline(always)]
-    fn buffer_addr(self) -> usize {
-        self.raw().buffer.get().addr()
-    }
-
-    #[inline(always)]
-    fn write_ptr(self) -> *mut u8 {
-        self.raw().write_pos.get()
-    }
-
-    #[inline(always)]
-    fn read_offset(self) -> usize {
-        self.raw()
-            .read_pos
-            .get()
-            .addr()
-            .saturating_sub(self.buffer_addr())
-    }
-
-    #[inline(always)]
-    fn write_offset(self) -> usize {
-        self.write_ptr().addr().saturating_sub(self.buffer_addr())
-    }
-
-    #[inline(always)]
-    fn set_cursors(self, read_off: usize, write_off: usize) {
-        let raw = self.raw();
-        let base = raw.buffer.get();
-        raw.read_pos.set(base.wrapping_add(read_off));
-        raw.write_pos.set(base.wrapping_add(write_off));
-    }
-
-    #[inline(always)]
-    fn advance_write(self, count: usize) {
-        let next = self.write_ptr().wrapping_add(count);
-        self.raw().write_pos.set(next);
-    }
-
-    #[inline(always)]
-    fn add_num_bytes(self, count: usize) {
-        let raw = self.raw();
-        raw.num_bytes.set(raw.num_bytes.get().wrapping_add(count));
-    }
-
-    #[inline(always)]
-    fn record_read(self, count: usize) {
-        self.add_num_bytes(count);
-        self.advance_write(count);
-        invoke(self, false);
+    fn with_buffer<R>(self, f: impl FnOnce(&mut ReadBuffer) -> R) -> Option<R> {
+        let mut buffer = self.raw().buffer.take()?;
+        let result = f(&mut buffer);
+        self.raw().buffer.set(Some(buffer));
+        Some(result)
     }
 
     #[inline(always)]
     fn space(self) -> usize {
-        self.capacity().saturating_sub(self.write_offset())
+        self.with_buffer(|buffer| buffer.space().len()).unwrap_or(0)
     }
 
     #[inline(always)]
     fn available(self) -> usize {
-        self.write_ptr()
-            .addr()
-            .saturating_sub(self.raw().read_pos.get().addr())
+        self.with_buffer(|buffer| buffer.unread().len())
+            .unwrap_or(0)
     }
 
-    fn buffer_mut(&mut self) -> Option<&mut [u8]> {
-        let ptr = NonNull::new(self.raw().buffer.get())?;
-        let cap = self.capacity();
-        // SAFETY: `BUFFER` holds an owned `cap`-byte allocation from `init_live` or `grow_if_full`.
-        Some(unsafe { core::slice::from_raw_parts_mut(ptr.as_ptr(), cap) })
+    /// Where the unread bytes stand, for the read callback: they do not move before `consume`.
+    pub(crate) fn unread_ptr(self) -> *const u8 {
+        self.with_buffer(|buffer| buffer.unread().as_ptr())
+            .unwrap_or(ptr::null())
     }
 
-    #[cfg(test)]
-    fn readable_slice(&mut self) -> &[u8] {
-        let rd = self.read_offset();
-        let wr = self.write_offset();
-        self.buffer_mut().map_or(&[], |buf| &buf[rd..wr])
+    #[inline(always)]
+    fn filled(self, count: usize) {
+        self.with_buffer(|buffer| buffer.filled(count));
     }
 
-    fn install_buffer(&mut self, buf: Box<[u8]>, read_off: usize, write_off: usize) {
-        debug_assert!(read_off <= write_off && write_off <= buf.len());
-        let ptr = Box::into_raw(buf).cast::<u8>();
-        self.raw().buffer.set(ptr);
-        self.set_cursors(read_off, write_off);
-    }
-
-    fn take_buffer_box(&mut self) -> Option<Vec<u8>> {
+    #[inline(always)]
+    fn record_read(self, count: usize) {
         let raw = self.raw();
-        let ptr = raw.buffer.get();
-        if ptr.is_null() {
-            return None;
-        }
-        let cap = self.capacity();
-        raw.buffer.set(ptr::null_mut());
-        // SAFETY: `ptr` came from `Box::into_raw` on a `cap`-byte `Box<[u8]>` in `init_live` or `grow_if_full`.
-        let boxed = unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(ptr, cap)) };
-        Some(Vec::from(boxed))
+        raw.num_bytes.set(raw.num_bytes.get().wrapping_add(count));
+        self.filled(count);
+        invoke(self, false);
     }
 }
 
@@ -197,14 +162,6 @@ enum ReadNonPositive {
     Ignore,
     EofKeepReading,
     EofStopReading,
-}
-
-fn buffer_capacity(grown: bool) -> usize {
-    if grown {
-        rstream_host::BLOCK_SIZE
-    } else {
-        rstream_host::INITIAL_SIZE
-    }
 }
 
 fn classify_read_nonpositive(count: isize, handle_kind: i32) -> ReadNonPositive {
@@ -221,16 +178,11 @@ fn should_resume_after_consume(want_read: bool, paused_full: bool, free_space: u
     want_read && paused_full && free_space > 0
 }
 
-fn init_live(mut rs: LiveRStream<'_>) {
+fn init_live(rs: LiveRStream<'_>) {
     let raw = rs.raw();
     raw.read_cb.set(None);
     raw.num_bytes.set(0);
-    raw.grown.set(false);
-    rs.install_buffer(
-        vec![0u8; rstream_host::INITIAL_SIZE].into_boxed_slice(),
-        0,
-        0,
-    );
+    raw.buffer.set(Some(Box::new(ReadBuffer::new())));
     raw.stream.close_cb.set(Some(close_native));
     raw.stream.close_cb_data.set(rs.as_ptr());
 }
@@ -289,7 +241,10 @@ pub(crate) unsafe extern "C" fn handle_read_buffer(
         let Some(rs) = LiveRStream::from_raw(legacy::handle_data(handle)) else {
             return;
         };
-        legacy::fill_buffer(buf, rs.write_ptr(), rs.space());
+        let (space, size) = rs
+            .with_buffer(|buffer| (buffer.space().as_mut_ptr(), buffer.space().len()))
+            .unwrap_or((ptr::null_mut(), 0));
+        legacy::fill_buffer(buf, space, size);
     }
 }
 fn invoke(rs: LiveRStream<'_>, eof: bool) {
@@ -307,9 +262,11 @@ fn invoke(rs: LiveRStream<'_>, eof: bool) {
         .set(raw.stream.pending_reqs.get().wrapping_add(1));
     raw.pending_read.set(true);
     let stream = rs.as_ptr();
-    // SAFETY: `pending_reqs` keeps the stream until the event ran.
-    put_or_run(raw.stream.events.get(), move || unsafe {
-        read_event(stream)
+    put_or_run(raw.stream.events.get(), move || {
+        // SAFETY: `pending_reqs` keeps the stream until the event ran.
+        if let Some(rs) = unsafe { LiveRStream::from_raw(stream) } {
+            read_event(rs);
+        }
     });
 }
 /// # Safety
@@ -347,57 +304,34 @@ pub(crate) unsafe extern "C" fn handle_read_file_idle(handle: *mut c_void) {
             return;
         };
         let raw = rs.raw();
-        let buf = rs.uvbuf_ptr();
-        legacy::fill_buffer(buf, rs.write_ptr(), rs.space());
-        let result = legacy::read_file(
-            legacy::handle_loop(handle),
-            raw.stream.fd.get(),
-            buf,
-            raw.stream.fpos.get(),
-        );
+        let loop_ = legacy::handle_loop(handle);
+        let (fd, position) = (raw.stream.fd.get(), raw.stream.fpos.get());
+        let Some(result) =
+            rs.with_buffer(|buffer| legacy::read_file(loop_, fd, buffer.space(), position))
+        else {
+            return;
+        };
         if result <= 0 {
             legacy::stop_idle(rs.uv_ptr());
             invoke(rs, true);
             return;
         }
-        rs.advance_write(result as usize);
+        rs.filled(result as usize);
         raw.stream
             .fpos
             .set(raw.stream.fpos.get().wrapping_add(result as i64));
         invoke(rs, false);
     }
 }
-/// A buffer that filled up grows once to `BLOCK_SIZE` (RS-114 bulk RPC reads), after the
-/// read callback returned, so no caller still holds a pointer into the old block.
-fn grow_if_full(mut rs: LiveRStream<'_>) {
-    let raw = rs.raw();
-    if raw.grown.get() || !raw.paused_full.get() {
-        return;
-    }
-    let rd = rs.read_offset();
-    let wr = rs.write_offset();
-    let Some(mut buf) = rs.take_buffer_box() else {
-        return;
-    };
-    buf.resize(rstream_host::BLOCK_SIZE, 0);
-    rs.install_buffer(buf.into_boxed_slice(), rd, wr);
-    raw.grown.set(true);
-}
-fn consume_live(mut rs: LiveRStream<'_>, consumed: usize) {
-    grow_if_full(rs);
-    let rd = rs.read_offset();
-    let wr = rs.write_offset();
-    assert!(rd <= wr && consumed <= wr - rd);
-    let new_rd = rd + consumed;
-    let remaining = wr - new_rd;
-    if remaining > 0 && new_rd > 0 {
-        if let Some(buf) = rs.buffer_mut() {
-            buf.copy_within(new_rd..wr, 0);
+/// The read callback has returned, so nobody holds a pointer into the buffer and it may move.
+fn consume_live(rs: LiveRStream<'_>, consumed: usize) {
+    let full = rs.raw().paused_full.get();
+    rs.with_buffer(|buffer| {
+        if full {
+            buffer.grow();
         }
-        rs.set_cursors(0, remaining);
-    } else if remaining == 0 {
-        rs.set_cursors(0, 0);
-    }
+        buffer.consume(consumed);
+    });
     let raw = rs.raw();
     if should_resume_after_consume(raw.want_read.get(), raw.paused_full.get(), rs.space()) {
         assert!(raw.read_cb.get().is_some());
@@ -406,14 +340,7 @@ fn consume_live(mut rs: LiveRStream<'_>, consumed: usize) {
     }
 }
 /// Gives what was read to the owner of the stream.
-///
-/// # Safety
-/// `stream` is a live `RStream`.
-unsafe fn read_event(stream: *mut c_void) {
-    // SAFETY: As above.
-    let Some(rs) = (unsafe { LiveRStream::from_raw(stream) }) else {
-        return;
-    };
+fn read_event(rs: LiveRStream<'_>) {
     let raw = rs.raw();
     raw.pending_read.set(false);
     if let Some(cb) = raw.read_cb.get() {
@@ -422,7 +349,7 @@ unsafe fn read_event(stream: *mut c_void) {
         let consumed = unsafe {
             cb(
                 rs.as_ptr(),
-                raw.read_pos.get().cast_const(),
+                rs.unread_ptr(),
                 n,
                 raw.stream.cb_data.get(),
                 raw.did_eof.get(),
@@ -441,12 +368,22 @@ unsafe fn read_event(stream: *mut c_void) {
 unsafe extern "C" fn close_native(s: *mut c_void, data: *mut c_void) {
     assert!(!data.is_null() && s == data);
     // SAFETY: Invoked once on stream teardown with `data == s`.
-    if let Some(mut rs) = unsafe { LiveRStream::from_raw(data) } {
-        drop(rs.take_buffer_box());
+    if let Some(rs) = unsafe { LiveRStream::from_raw(data) } {
+        drop(rs.raw().buffer.take());
     }
 }
 fn may_close_live(rs: LiveRStream<'_>) {
     stream::may_close_live(rs.as_live_stream());
+}
+/// A copy of what was read and not yet consumed.
+///
+/// # Safety
+/// `s` is null or an initialized `RStream` of the event loop thread.
+pub unsafe fn rstream_unread(s: *mut c_void) -> Vec<u8> {
+    // SAFETY: as above.
+    unsafe { LiveRStream::from_raw(s) }
+        .and_then(|rs| rs.with_buffer(|buffer| buffer.unread().to_vec()))
+        .unwrap_or_default()
 }
 macro_rules! export {
     (void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
@@ -470,16 +407,6 @@ macro_rules! export {
         });
         pub use $entry as $helper;
     };
-    (ret $c_name:literal, $entry:ident, $helper:ident, $kernel:path, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
-        export!(@emit $c_name, $entry, (s: *mut c_void $(, $arg: $ty)*) -> $ret, {
-            // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
-            match unsafe { LiveRStream::from_raw(s) } {
-                Some(rs) => $kernel(rs $(, $arg)*),
-                None => $default,
-            }
-        });
-        pub use $entry as $helper;
-    };
     (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C read stream entry point contract.
@@ -494,88 +421,57 @@ export!(void "rstream_start_inner", entry_rstream_start_inner, reovim_event_rstr
 export!(void "rstream_stop_inner", entry_rstream_stop_inner, reovim_event_rstream_rstream_stop_inner, stop_inner_live, ());
 export!(void "rstream_start", entry_rstream_start, reovim_event_rstream_rstream_start, start_live, (cb: Option<ReadCallback>, data: *mut c_void));
 export!(void "rstream_stop", entry_rstream_stop, reovim_event_rstream_rstream_stop, stop_live, ());
-export!(ret "rstream_available", entry_rstream_available, reovim_event_rstream_rstream_available, LiveRStream::available, () -> usize, 0);
 export!(void "rstream_consume", entry_rstream_consume, reovim_event_rstream_rstream_consume, consume_live, (consumed: usize));
 export!(void "rstream_may_close", entry_rstream_may_close, reovim_event_rstream_rstream_may_close, may_close_live, ());
 
 #[cfg(test)]
 mod tests {
     use super::{
-        LiveRStream, NativeRStream, ReadNonPositive, buffer_capacity, classify_read_nonpositive,
-        consume_live, init_live, rstream_host, should_resume_after_consume, stream_host,
+        LiveRStream, NativeRStream, ReadNonPositive, classify_read_nonpositive, consume_live,
+        init_live, rstream_host, should_resume_after_consume, stream_host,
     };
-
-    struct TestStream {
-        storage: NativeRStream,
-    }
-
-    impl TestStream {
-        fn new() -> Self {
-            let this = Self {
-                storage: NativeRStream::zeroed(),
-            };
-            init_live(LiveRStream::from_ref(&this.storage));
-            this
-        }
-
-        fn as_live(&self) -> LiveRStream<'_> {
-            LiveRStream::from_ref(&self.storage)
-        }
-    }
-
-    impl Drop for TestStream {
-        fn drop(&mut self) {
-            drop(self.as_live().take_buffer_box());
-        }
-    }
 
     #[test]
     fn rstream_read_buffer_starts_small_and_grows_once_to_64kib() {
-        let test = TestStream::new();
-        let mut rs = test.as_live();
+        let storage = NativeRStream::zeroed();
+        let rs = LiveRStream::from_ref(&storage);
+        assert_eq!((rs.space(), rs.available()), (0, 0), "not initialized yet");
+        init_live(rs);
         assert_eq!(
-            rs.capacity(),
+            rs.space(),
             4096,
             "startup read buffer must match nvim ARENA_BLOCK_SIZE"
         );
-        for (i, slot) in rs
-            .buffer_mut()
-            .expect("initial read buffer allocated")
-            .iter_mut()
-            .enumerate()
-        {
-            *slot = (i % 251) as u8;
-        }
-        rs.advance_write(4096);
+        rs.with_buffer(|buffer| {
+            for (i, slot) in buffer.space().iter_mut().enumerate() {
+                *slot = (i % 251) as u8;
+            }
+        });
+        rs.filled(4096);
         rs.raw().paused_full.set(true);
         consume_live(rs, 96);
         assert_eq!(
-            rs.capacity(),
-            65_536,
+            rs.space(),
+            65_536 - 4000,
             "RS-114: a full buffer grows to 64 KiB"
         );
-        assert_eq!(rs.read_offset(), 0);
-        assert_eq!(rs.write_offset(), 4000);
-        let readable = rs.readable_slice();
-        assert_eq!(readable.len(), 4000);
-        for (i, &byte) in readable.iter().enumerate() {
+        let unread = rs.with_buffer(|buffer| buffer.unread().to_vec()).unwrap();
+        assert_eq!(unread.len(), 4000);
+        for (i, &byte) in unread.iter().enumerate() {
             assert_eq!(byte, ((i + 96) % 251) as u8);
         }
-        rs.advance_write(65_536 - 4000);
+        rs.filled(65_536 - 4000);
         rs.raw().paused_full.set(true);
         consume_live(rs, 0);
         assert_eq!(
-            rs.capacity(),
-            65_536,
+            (rs.space(), rs.available()),
+            (0, 65_536),
             "growth happens once; 64 KiB stays the cap"
         );
     }
 
     #[test]
     fn rstream_state_helpers_classify_nonpositive_reads_and_resume_gate() {
-        assert_eq!(buffer_capacity(false), rstream_host::INITIAL_SIZE);
-        assert_eq!(buffer_capacity(true), rstream_host::BLOCK_SIZE);
-
         assert_eq!(
             classify_read_nonpositive(0, stream_host::TTY_TYPE),
             ReadNonPositive::Ignore

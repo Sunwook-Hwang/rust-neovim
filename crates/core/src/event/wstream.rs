@@ -124,7 +124,9 @@ fn write_live(st: LiveStream<'_>, bytes: Rc<[u8]>, allow_try_write: bool) -> i32
     // SAFETY: `uv` is the open libuv stream of `st`, and `pending_reqs` keeps `st` until the request is done.
     let error = unsafe {
         legacy::write_shared(uv, bytes, offset, move |status| {
-            write_complete(stream, size, status)
+            if let Some(st) = LiveStream::from_raw(stream) {
+                write_complete(st, size, status);
+            }
         })
     };
     if error == 0 {
@@ -132,13 +134,7 @@ fn write_live(st: LiveStream<'_>, bytes: Rc<[u8]>, allow_try_write: bool) -> i32
     }
     error
 }
-/// # Safety
-/// `stream` is the live `Stream` that queued the request.
-unsafe fn write_complete(stream: *mut c_void, size: usize, status: i32) {
-    // SAFETY: as above.
-    let Some(st) = (unsafe { LiveStream::from_raw(stream) }) else {
-        return;
-    };
+fn write_complete(st: LiveStream<'_>, size: usize, status: i32) {
     let raw = st.raw();
     raw.curmem.set(raw.curmem.get().wrapping_sub(size));
     if let Some(cb) = raw.write_cb.get() {

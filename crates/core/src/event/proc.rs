@@ -534,13 +534,7 @@ fn flush_live(lp: LiveProc<'_>, rs: rstream::LiveRStream<'_>) {
                 if let Some(cb) = rs_raw.read_cb.get()
                     && !rs_raw.did_eof.get()
                 {
-                    cb(
-                        rs.as_ptr(),
-                        rs_raw.buffer.get().cast_const(),
-                        0,
-                        st_raw.cb_data.get(),
-                        true,
-                    );
+                    cb(rs.as_ptr(), rs.unread_ptr(), 0, st_raw.cb_data.get(), true);
                 }
                 break;
             }
