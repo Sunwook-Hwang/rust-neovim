@@ -143,12 +143,7 @@ pub fn extract_modifiers_safe(mut c: i32, mods: &mut i32, simplify: bool) -> (i3
 }
 
 pub fn find_special_key_in_table(c: i32) -> i32 {
-    for (i, row) in retired::host::names_slice().iter().enumerate() {
-        if row.key == c && !row.alt {
-            return i as i32;
-        }
-    }
-    -1
+    retired::host::row_of_key(c).map_or(-1, |row| row as i32)
 }
 
 pub fn get_special_key_code_slice(name: &[u8]) -> i32 {
@@ -827,6 +822,32 @@ mod tests {
         let mut dec = [0u8; 10];
         let dlen = format_decimal(12345, &mut dec);
         assert_eq!(&dec[..dlen], b"12345");
+    }
+
+    #[test]
+    fn key_name_lookups_answer_like_a_walk_of_the_table() {
+        let names = retired::host::names_slice();
+        let codes = names.iter().map(|row| row.key);
+        for c in codes.chain([-2, -1, 0, 1, 127, 128, i32::MIN, i32::MAX]) {
+            let walked = names.iter().position(|row| row.key == c && !row.alt);
+            let walked = walked.map_or(-1, |row| row as i32);
+            assert_eq!(find_special_key_in_table(c), walked, "key {c}");
+        }
+        for name in names.iter().map(|row| row.name) {
+            for given in [
+                name.to_vec(),
+                name.to_ascii_uppercase(),
+                [name, b"x"].concat(),
+            ] {
+                let same = |row: &&[u8]| row.eq_ignore_ascii_case(&given);
+                let walked = names
+                    .iter()
+                    .map(|row| row.name)
+                    .position(|name| same(&name));
+                assert_eq!(retired::host::lookup_key_name(&given), walked, "{given:?}");
+            }
+        }
+        assert_eq!(retired::host::lookup_key_name(b""), None);
     }
 
     #[test]

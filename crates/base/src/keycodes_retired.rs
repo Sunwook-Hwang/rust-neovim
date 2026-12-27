@@ -1014,6 +1014,58 @@ static KEY_NAMES: [Name; 187] = [
         name: b"ScrollWheelRight",
     },
 ];
+/// Orders rows by the number in front of their index, the first row first among equals.
+const fn sorted_rows<const N: usize>(mut rows: [u64; N]) -> [u64; N] {
+    let mut i = 1;
+    while i < N {
+        let row = rows[i];
+        let mut at = i;
+        while at > 0 && rows[at - 1] > row {
+            rows[at] = rows[at - 1];
+            at -= 1;
+        }
+        rows[at] = row;
+        i += 1;
+    }
+    rows
+}
+
+/// The index of the first row of `rows` with the number `wanted` in front, and of those after it.
+fn rows_of(rows: &'static [u64], wanted: u64) -> impl Iterator<Item = usize> {
+    let from = rows.partition_point(|&row| row >> 16 < wanted);
+    let same = rows[from..]
+        .iter()
+        .take_while(move |&&row| row >> 16 == wanted);
+    same.map(|&row| (row & 0xffff) as usize)
+}
+
+/// Rows of `KEY_NAMES` that give a key its name, by key code.
+static ROWS_BY_KEY: [u64; KEY_NAMES.len()] = {
+    let mut rows = [u64::MAX; KEY_NAMES.len()];
+    let mut i = 0;
+    while i < rows.len() {
+        if !KEY_NAMES[i].alt {
+            rows[i] = (KEY_NAMES[i].key as u32 as u64) << 16 | i as u64;
+        }
+        i += 1;
+    }
+    sorted_rows(rows)
+};
+
+/// Rows of `KEY_NAMES` by the length and the first letter of the name.
+static ROWS_BY_NAME: [u64; KEY_NAMES.len()] = {
+    let mut rows = [0; KEY_NAMES.len()];
+    let mut i = 0;
+    while i < rows.len() {
+        rows[i] = name_group(KEY_NAMES[i].name) << 16 | i as u64;
+        i += 1;
+    }
+    sorted_rows(rows)
+};
+
+const fn name_group(name: &[u8]) -> u64 {
+    (name.len() as u64) << 8 | name[0].to_ascii_lowercase() as u64
+}
 
 static MICE: [Mouse; 18] = [
     Mouse {
@@ -1184,14 +1236,16 @@ pub(crate) mod host {
             buf.as_ptr().cast()
         })
     }
+    pub(crate) fn row_of_key(c: i32) -> Option<usize> {
+        rows_of(&ROWS_BY_KEY, u64::from(c as u32)).next()
+    }
     #[inline(always)]
     pub(crate) fn lookup_key_name(input: &[u8]) -> Option<usize> {
         if !(2..=16).contains(&input.len()) {
             return None;
         }
-        KEY_NAMES.iter().position(|entry| {
-            entry.name.len() == input.len() && input.eq_ignore_ascii_case(entry.name)
-        })
+        rows_of(&ROWS_BY_NAME, name_group(input))
+            .find(|&row| input.eq_ignore_ascii_case(KEY_NAMES[row].name))
     }
     #[inline(always)]
     pub(crate) fn print(c: i32) -> bool {
