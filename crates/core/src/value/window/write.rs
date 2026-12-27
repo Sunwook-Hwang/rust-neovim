@@ -11,7 +11,9 @@ pub fn dump_write_copy_stats() {
     }
 }
 
-/// Owned write-buffer state with RAII cleanup of conversion buffers and `iconv` handle.
+use reovim_base::conversion::{Iconv, Stop};
+
+/// What is written, and what converts it.
 struct WriteBuffer {
     fd: i32,
     buffer: Vec<u8>,
@@ -22,7 +24,7 @@ struct WriteBuffer {
     conversion_error: i32,
     error_line: i32,
     start_line: i32,
-    iconv: *mut c_void,
+    iconv: Option<Iconv>,
 }
 
 impl WriteBuffer {
@@ -37,7 +39,7 @@ impl WriteBuffer {
             conversion_error: 0,
             error_line: 0,
             start_line: 0,
-            iconv: usize::MAX as *mut c_void,
+            iconv: None,
         }
     }
 
@@ -61,17 +63,6 @@ impl WriteBuffer {
     }
 }
 
-impl Drop for WriteBuffer {
-    fn drop(&mut self) {
-        if self.iconv as usize != usize::MAX {
-            // SAFETY: `self.iconv` was opened by `reovim_my_iconv_open` and is owned by `WriteBuffer`.
-            unsafe {
-                eval_retired::reovim_write_iconv_close(self.iconv);
-            }
-            self.iconv = usize::MAX as *mut c_void;
-        }
-    }
-}
 const FIO_LATIN1: i32 = 0x01;
 const FIO_UTF8: i32 = 0x02;
 const FIO_UCS2: i32 = 0x04;
@@ -246,39 +237,21 @@ enum ConvertedSlice {
     Converted(usize),
 }
 
+/// The bytes of `text` that are converted, and the bytes of `converted` that hold the result. `None`
+/// when a character has no place in the other encoding.
 fn buf_write_convert_with_iconv(
-    state: &mut WriteBuffer,
-    src_in_converted: bool,
-    src_len: usize,
+    iconv: &Iconv,
+    text: &[u8],
+    converted: &mut [u8],
+    first: &mut bool,
 ) -> Option<(usize, usize)> {
-    let mut prefix_written = 0;
-    if state.first {
-        let (_, _, reset_written, _) = eval_retired::reovim_buffer_iconv_native(
-            state.iconv,
-            eval_retired::IconvInput::Reset,
-            &mut state.converted,
-        );
-        prefix_written = reset_written;
-        state.first = false;
-    }
-    let (result, consumed, written, incomplete) = if src_in_converted {
-        eval_retired::reovim_buffer_iconv_native(
-            state.iconv,
-            eval_retired::IconvInput::InPlace(src_len),
-            &mut state.converted[prefix_written..],
-        )
+    let start = if core::mem::take(first) {
+        iconv.finish(converted).written
     } else {
-        eval_retired::reovim_buffer_iconv_native(
-            state.iconv,
-            eval_retired::IconvInput::Slice(&state.buffer[..src_len]),
-            &mut state.converted[prefix_written..],
-        )
+        0
     };
-    if result == usize::MAX && !incomplete {
-        state.conversion_error = 1;
-        return None;
-    }
-    Some((consumed, prefix_written + written))
+    let step = iconv.step(text, &mut converted[start..]);
+    matches!(step.stop, None | Some(Stop::Incomplete)).then_some((step.read, start + step.written))
 }
 
 fn buf_write_convert_builtin(state: &mut WriteBuffer) -> (usize, ConvertedSlice) {
@@ -315,14 +288,15 @@ fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
     let old_len = state.len;
     let (consumed, output) = if state.flags & FIO_NOCONVERT == 0 {
         let (mut consumed, mut out) = buf_write_convert_builtin(state);
-        if state.iconv as usize != usize::MAX {
-            let (src_in_conv, src_len) = match out {
-                ConvertedSlice::Buffer(n) => (false, n),
-                ConvertedSlice::Converted(n) => (true, n),
-            };
-            let Some((iconv_consumed, iconv_written)) =
-                buf_write_convert_with_iconv(state, src_in_conv, src_len)
-            else {
+        // A descriptor is only opened when no flag asks for one of the conversions above.
+        if let Some(iconv) = &state.iconv {
+            let Some((iconv_consumed, iconv_written)) = buf_write_convert_with_iconv(
+                iconv,
+                &state.buffer[..old_len],
+                &mut state.converted,
+                &mut state.first,
+            ) else {
+                state.conversion_error = 1;
                 return 0;
             };
             consumed = iconv_consumed;
@@ -1462,11 +1436,8 @@ pub fn buf_write(
                 }
             }
             if converted && write_flags == 0 {
-                state.iconv = crate::value::mbyte::reovim_my_iconv_open(
-                    encoding,
-                    c"utf-8".as_ptr().cast_mut().cast(),
-                );
-                if state.iconv as usize != usize::MAX {
+                state.iconv = Iconv::open(CStr::from_ptr(encoding.cast()).to_bytes(), b"utf-8");
+                if state.iconv.is_some() {
                     state.converted = vec![0u8; size * super::WRITE_ICONV_MULTIPLIER];
                     state.first = true;
                 } else if reovim_base::option_values::CHARCONVERT.first_byte() != 0 {
@@ -1490,7 +1461,7 @@ pub fn buf_write(
             let mut not_converted = false;
             if converted
                 && write_flags == 0
-                && state.iconv as usize == usize::MAX
+                && state.iconv.is_none()
                 && destination == filename
             {
                 if !force {
@@ -1659,7 +1630,7 @@ pub fn buf_write(
                 let streamed_large_file = if !checking_conversion
                     && !undo_file
                     && write_flags == 0
-                    && state.iconv as usize == usize::MAX
+                    && state.iconv.is_none()
                     && state.fd >= 0
                     && !mac
                     && start <= end

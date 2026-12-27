@@ -82,11 +82,7 @@ pub extern "C" fn errno_ptr() -> *mut i32 {
     platform_errno_ptr()
 }
 
-/// Returns the current thread's `errno` value safely.
-pub fn current_errno() -> i32 {
-    // SAFETY: `errno_ptr()` always returns a valid pointer to the thread-local `errno`.
-    unsafe { *errno_ptr() }
-}
+pub use reovim_base::errno::current_errno;
 
 /// Reads and resets the current thread's `errno` value safely.
 pub(crate) fn take_errno() -> i32 {

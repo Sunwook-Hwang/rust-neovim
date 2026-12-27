@@ -1,25 +1,7 @@
 //! Tag search state and stream controllers retain Native FILE/conversion ownership.
 use super::{Pattern, matches::Collector};
 use core::{ffi::c_void, ptr};
-
-#[repr(C)]
-pub struct Conversion {
-    pub kind: i32,
-    pub factor: i32,
-    pub descriptor: *mut c_void,
-    pub fail: bool,
-}
-
-impl Default for Conversion {
-    fn default() -> Self {
-        Self {
-            kind: 0,
-            factor: 0,
-            descriptor: ptr::null_mut(),
-            fail: false,
-        }
-    }
-}
+use reovim_base::conversion::Conversion;
 
 #[repr(C)]
 #[derive(Default)]
@@ -350,72 +332,58 @@ pub(super) fn reovim_tag_stream_start(
     info: &mut SearchInfo,
 ) -> bool {
     let line_bytes = cstr_bytes(&s.line);
-    // SAFETY: `s.conversion` and the global `ENCODING` option are initialized on the editor main thread.
-    unsafe {
-        if is_tag_header_or_meta_line(line_bytes) {
-            return match parse_tag_header_bytes(line_bytes) {
-                TagHeader::NotHeader => true,
-                TagHeader::Sorted(v) => {
-                    s.sorted = v;
-                    false
-                }
-                TagHeader::Encoding(enc) => {
-                    let mut enc_cstr = Vec::with_capacity(enc.len() + 1);
-                    enc_cstr.extend_from_slice(enc);
-                    enc_cstr.push(0);
-                    crate::value::mbyte::reovim_convert_setup_ext(
-                        ptr::addr_of_mut!(s.conversion).cast(),
-                        enc_cstr.as_mut_ptr(),
-                        true,
-                        reovim_base::option_values::ENCODING
-                            .read()
-                            .as_ptr()
-                            .cast_mut()
-                            .cast(),
-                        true,
-                    );
-                    false
-                }
-                TagHeader::Other => false,
-            };
-        }
-        s.state = if s.linear {
-            1
-        } else {
-            match s.sorted {
-                0 | 49 => 2,
-                50 => {
-                    *sort_case = true;
-                    s.pattern.matched.ic =
-                        reovim_base::option_values::IGNORECASE.get() || s.flags & 8 == 0;
-                    2
-                }
-                _ => 1,
+    if is_tag_header_or_meta_line(line_bytes) {
+        return match parse_tag_header_bytes(line_bytes) {
+            TagHeader::NotHeader => true,
+            TagHeader::Sorted(v) => {
+                s.sorted = v;
+                false
             }
+            TagHeader::Encoding(enc) => {
+                s.conversion =
+                    Conversion::new(enc, reovim_base::option_values::ENCODING.read().to_bytes())
+                        .unwrap_or_default();
+                false
+            }
+            TagHeader::Other => false,
         };
-        if s.state == 2 && s.pattern.matched.ic && !*sort_case {
-            s.linear = true;
+    }
+    s.state = if s.linear {
+        1
+    } else {
+        match s.sorted {
+            0 | 49 => 2,
+            50 => {
+                *sort_case = true;
+                s.pattern.matched.ic =
+                    reovim_base::option_values::IGNORECASE.get() || s.flags & 8 == 0;
+                2
+            }
+            _ => 1,
+        }
+    };
+    if s.state == 2 && s.pattern.matched.ic && !*sort_case {
+        s.linear = true;
+        s.state = 1;
+    }
+    if s.state == 2 {
+        let Some(file) = s.file.as_mut() else {
+            s.state = 1;
+            return false;
+        };
+        if let Some(size) = file.size() {
+            file.seek(0);
+            info.low = 0;
+            info.low_char = 0;
+            info.high = size;
+            info.current = 0;
+            info.high_char = 255;
+        } else {
             s.state = 1;
         }
-        if s.state == 2 {
-            let Some(file) = s.file.as_mut() else {
-                s.state = 1;
-                return false;
-            };
-            if let Some(size) = file.size() {
-                file.seek(0);
-                info.low = 0;
-                info.low_char = 0;
-                info.high = size;
-                info.current = 0;
-                info.high_char = 255;
-            } else {
-                s.state = 1;
-            }
-            return false;
-        }
-        true
+        return false;
     }
+    true
 }
 pub(super) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     let Some(file) = s.file.as_mut() else {
@@ -472,25 +440,16 @@ pub(super) fn reovim_tag_next_line(s: &mut State, i: &mut SearchInfo) -> i32 {
     1
 }
 pub(super) fn reovim_tag_convert_line(s: &mut State) {
-    // SAFETY: `s.conversion` and NUL-terminated `s.line` are valid on the editor main thread.
-    unsafe {
-        let result = crate::value::mbyte::reovim_string_convert_ext(
-            ptr::addr_of_mut!(s.conversion).cast(),
-            s.line.as_mut_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        if result.is_null() {
-            return;
-        }
-        let len = crate::text::length(result) + 1;
-        let converted = core::slice::from_raw_parts(result, len);
-        if len > s.line.len() {
-            s.line.resize(len, 0);
-        }
-        s.line[..len].copy_from_slice(converted);
-        crate::regex::free(result.cast());
+    let Some(mut converted) = s.conversion.convert(cstr_bytes(&s.line)) else {
+        return;
+    };
+    // The buffer of the line only grows, and a NUL in the result ends the line.
+    converted.truncate(cstr_bytes(&converted).len());
+    converted.push(0);
+    if converted.len() > s.line.len() {
+        s.line.resize(converted.len(), 0);
     }
+    s.line[..converted.len()].copy_from_slice(&converted);
 }
 
 #[cfg(test)]

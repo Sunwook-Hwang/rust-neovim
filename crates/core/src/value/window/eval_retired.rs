@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{List, Value};
-pub use crate::ffi::libc_ext::{iconv, iconv_close, time};
+pub use crate::ffi::libc_ext::time;
 pub use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::script::api_object::ApiString;
 pub use crate::upcalls_features::{
@@ -58,8 +58,6 @@ const CD_CAUSE_AUTO: i32 = 2;
 /// `MAXLNUM` (pos_defs.h) and `READ_BUFFER` (fileio.h).
 const MAXLNUM: i32 = 0x7fff_ffff;
 const READ_BUFFER: i32 = 0x08;
-/// `ICONV_EINVAL` is `EINVAL`.
-const EINVAL: i32 = 22;
 /// `CASE_INSENSITIVE_FILENAME` is set for macOS and Windows (top-level CMakeLists.txt).
 const CASE_INSENSITIVE_FILENAME: bool = cfg!(any(target_os = "macos", windows));
 
@@ -349,55 +347,6 @@ pub(crate) fn reovim_buffer_history_view(
     );
 }
 pub use didset_window_options as reovim_buffer_didset_options;
-/// Input source for [`reovim_buffer_iconv_native`].
-pub(crate) enum IconvInput<'a> {
-    /// Reset iconv shift state (`from = NULL`).
-    Reset,
-    /// Convert from a disjoint source slice.
-    Slice(&'a [u8]),
-    /// Convert in-place from the first `len` bytes of `dst`.
-    InPlace(usize),
-}
-
-pub(crate) fn reovim_buffer_iconv_native(
-    fd: *mut c_void,
-    input: IconvInput<'_>,
-    dst: &mut [u8],
-) -> (usize, usize, usize, bool) {
-    let dst_base = dst.as_mut_ptr();
-    let dst_cap = dst.len();
-    let mut to = dst_base;
-    let mut tolen = dst_cap;
-    // SAFETY: `fd` is an open `iconv_t` descriptor and `input`/`dst` describe valid byte buffers.
-    unsafe {
-        let (result, consumed) = match input {
-            IconvInput::Reset => {
-                let res = iconv(fd, ptr::null_mut(), ptr::null_mut(), &mut to, &mut tolen);
-                (res, 0)
-            }
-            IconvInput::Slice(src) => {
-                let src_len = src.len();
-                let mut from = src.as_ptr();
-                let mut from_len = src_len;
-                let res = iconv(fd, &mut from, &mut from_len, &mut to, &mut tolen);
-                (res, src_len - from_len)
-            }
-            IconvInput::InPlace(src_len) => {
-                let clamped = src_len.min(dst_cap);
-                let mut from: *const u8 = dst_base;
-                let mut from_len = clamped;
-                let res = iconv(fd, &mut from, &mut from_len, &mut to, &mut tolen);
-                (res, clamped - from_len)
-            }
-        };
-        let written = if to.is_null() {
-            0
-        } else {
-            to.offset_from(dst_base) as usize
-        };
-        (result, consumed, written, *errno() == EINVAL)
-    }
-}
 pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
     // SAFETY: `live_buf` has a live `b_terminal` slot on the editor main thread.
     unsafe { terminal_close(live_buf.field_ptr(buf::TERMINAL).cast(), -1) }
@@ -494,7 +443,6 @@ pub(crate) fn reovim_write_busy_message(
     }
 }
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_need_conversion as reovim_write_need_conversion;
-pub(crate) use iconv_close as reovim_write_iconv_close;
 pub(crate) fn reovim_write_quoted_name(
     size: usize,
     live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -513,8 +461,6 @@ pub(crate) fn reovim_write_quoted_name(
 pub(crate) extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i64) {
     msg_add_lines(i32::from(space), lines, chars)
 }
-
-use reovim_storage::filesystem_buffered::errno_ptr as errno;
 
 // The functions eval/window.c exported, bound to this host.
 

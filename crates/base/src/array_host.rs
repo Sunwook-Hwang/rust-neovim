@@ -20,4 +20,3 @@ pub struct GArray {
 pub use crate::allocation::{
     reovim_xfree as free, reovim_xmalloc as alloc, reovim_xrealloc as realloc,
 };
-pub use crate::text::reovim_sort_strings as sort;

@@ -69,11 +69,9 @@ pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
 
 use crate::upcalls_options as up;
 
-pub use reovim_base::text::copy_option_part_cstr as copy_option_part;
 pub fn dump_set_option_copy_stats() {
     up::reovim_upcall_opt_dump_set_option_copy_stats()
 }
-pub use reovim_base::text::copy_option_part_cstr as reovim_copy_option_part;
 pub use up::reovim_upcall_opt_check_stl_option as check_stl_option;
 pub use up::reovim_upcall_opt_free_option as free_option;
 pub use up::reovim_upcall_opt_reovim_buf_copy_options as reovim_buf_copy_options;

@@ -1,11 +1,9 @@
 //! Decode one readfile input block and preserve incomplete code units across reads.
 use crate::allocation::xrealloc;
 use crate::fileio_read_block::Block;
-use crate::upcalls::{
-    reovim_upcall_l2_fileio_decode_context, reovim_upcall_l2_fileio_iconv_step,
-    reovim_upcall_l3_utf_head_off,
-};
-use core::{ffi::c_void, ptr, slice};
+use crate::upcalls::{reovim_upcall_l2_fileio_decode_context, reovim_upcall_l3_utf_head_off};
+use core::{ptr, slice};
+use reovim_base::conversion::{Iconv, Stop};
 use reovim_base::{
     grapheme::reovim_utf_byte2len,
     unicode::char2bytes_slice,
@@ -147,8 +145,9 @@ impl Decoder {
         count_line_number(self.lines_before, bytes, self.current_line_count)
     }
 
-    fn with_iconv(&self, block: &mut Block, fd: *mut c_void) -> bool {
-        // SAFETY: Caller provides a valid `Block` buffer with `cursor..cursor + capacity` writable and live `iconv` handle `fd`.
+    fn with_iconv(&self, block: &mut Block, iconv: &Iconv) -> bool {
+        // SAFETY: Caller provides a valid `Block` buffer with `cursor..cursor + capacity` writable. The text
+        // lies in front of the room for the result.
         unsafe {
             let mut input = block.cursor.cast_const();
             let mut left = block.size as usize;
@@ -156,16 +155,15 @@ impl Decoder {
             let mut output = block.cursor;
             let mut room = block.capacity as usize - left;
             loop {
-                let mut incomplete = false;
-                let result = reovim_upcall_l2_fileio_iconv_step(
-                    fd,
-                    &mut input,
-                    &mut left,
-                    &mut output,
-                    &mut room,
-                    &mut incomplete,
+                let step = iconv.step(
+                    slice::from_raw_parts(input, left),
+                    slice::from_raw_parts_mut(output, room),
                 );
-                if (result != usize::MAX || incomplete) && left <= block.carry.len() {
+                input = input.add(step.read);
+                left -= step.read;
+                output = output.add(step.written);
+                room -= step.written;
+                if matches!(step.stop, None | Some(Stop::Incomplete)) && left <= block.carry.len() {
                     break;
                 }
                 if self.retry {
@@ -342,13 +340,13 @@ impl Decoder {
 pub(crate) fn decode(
     block: &mut Block,
     flags: i32,
-    iconv: *mut c_void,
+    iconv: Option<&Iconv>,
     can_retry: bool,
     bad: i32,
     filesize: i64,
     linecnt: i32,
 ) -> bool {
-    // SAFETY: Caller provides a valid `Block`, live `iconv` descriptor (or `usize::MAX`), and valid editor state.
+    // SAFETY: Caller provides a valid `Block` and valid editor state.
     unsafe {
         let mut current_line_count = 0i32;
         let mut is_binary = false;
@@ -359,8 +357,7 @@ pub(crate) fn decode(
             retry: can_retry,
             bad,
         };
-        let converted = iconv.addr() != usize::MAX;
-        if converted && reader.with_iconv(block, iconv) {
+        if iconv.is_some_and(|iconv| reader.with_iconv(block, iconv)) {
             return true;
         }
         if flags != 0 {
@@ -371,7 +368,7 @@ pub(crate) fn decode(
             } else {
                 slice::from_raw_parts_mut(block.cursor, block.size as usize)
             };
-            reader.validate_slice(bytes, block, converted, filesize)
+            reader.validate_slice(bytes, block, iconv.is_some(), filesize)
         } else {
             false
         }

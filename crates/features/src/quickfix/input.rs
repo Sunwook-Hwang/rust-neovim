@@ -3,7 +3,6 @@ use super::retired;
 use crate::{
     safe_facade::{TypvalKind, TypvalRef},
     storage::memline,
-    tag::stream::Conversion,
     value::{Value, list_walk::ListWalk},
 };
 use core::{
@@ -11,13 +10,8 @@ use core::{
     ptr::{self, NonNull},
 };
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::conversion::Conversion;
 use reovim_base::typed_refs::LiveBuffer;
-
-const _: () = assert!(
-    core::mem::size_of::<Conversion>() == core::mem::size_of::<crate::value::mbyte::Conversion>()
-        && core::mem::align_of::<Conversion>()
-            == core::mem::align_of::<crate::value::mbyte::Conversion>()
-);
 
 const MAX_LINE: usize = 4096;
 const EINTR: i32 = 4;
@@ -162,7 +156,7 @@ impl State {
             length: 0,
             growing: Vec::new(),
             source: InputSource::None,
-            conversion: Conversion::default(),
+            conversion: Conversion::None,
         }
     }
 
@@ -259,20 +253,10 @@ impl State {
     }
 
     fn convert_growing_line(&mut self) {
-        // SAFETY: `self.conversion` is initialized and `self.growing` holds a NUL-terminated line.
-        unsafe {
-            let p = crate::value::mbyte::reovim_string_convert_ext(
-                (&raw const self.conversion).cast(),
-                self.growing.as_mut_ptr(),
-                &raw mut self.length,
-                ptr::null_mut(),
-            );
-            if !p.is_null() {
-                let converted = core::slice::from_raw_parts(p, self.length + 1);
-                self.growing.clear();
-                self.growing.extend_from_slice(converted);
-                crate::allocation::xfree(p.cast());
-            }
+        if let Some(converted) = self.conversion.convert(&self.growing[..self.length]) {
+            self.length = converted.len();
+            self.growing = converted;
+            self.growing.push(0);
         }
     }
 
@@ -321,7 +305,7 @@ impl State {
             self.length = len;
         }
         let c_len = cstr_len(&self.growing[..=self.length]);
-        if self.conversion.kind != 0 && !self.growing[..c_len].is_ascii() {
+        if !self.conversion.is_none() && !self.growing[..c_len].is_ascii() {
             self.convert_growing_line();
         }
         LineStatus::Line
@@ -358,19 +342,13 @@ impl State {
     ) -> bool {
         // SAFETY: Caller passes valid optional C strings, `Value*`, and `buf_T*` on the editor thread.
         unsafe {
-            self.conversion.kind = 0;
+            self.conversion = Conversion::None;
             if !enc.is_null() && *enc != 0 {
-                crate::value::mbyte::reovim_convert_setup_ext(
-                    (&raw mut self.conversion).cast(),
-                    enc,
-                    true,
-                    reovim_base::option_values::ENCODING
-                        .read()
-                        .as_ptr()
-                        .cast_mut()
-                        .cast(),
-                    true,
-                );
+                self.conversion = Conversion::new(
+                    core::ffi::CStr::from_ptr(enc.cast()).to_bytes(),
+                    reovim_base::option_values::ENCODING.read().to_bytes(),
+                )
+                .unwrap_or_default();
             }
             if let Some(path) = path {
                 let is_stdin = path.to_bytes() == b"-";
@@ -411,24 +389,10 @@ impl State {
         self.growing.clear();
         self.length = 0;
         let prev_source = core::mem::replace(&mut self.source, InputSource::None);
-        let need_conv_free = self.conversion.kind != 0;
-        self.conversion.kind = 0;
-        if matches!(prev_source, InputSource::File(_)) || need_conv_free {
-            // SAFETY: Closes owned `FILE*` and tears down owned `Conversion` at most once.
-            unsafe {
-                if let InputSource::File(file) = prev_source {
-                    retired::fclose(file.as_ptr());
-                }
-                if need_conv_free {
-                    crate::value::mbyte::reovim_convert_setup_ext(
-                        (&raw mut self.conversion).cast(),
-                        ptr::null_mut(),
-                        true,
-                        ptr::null_mut(),
-                        true,
-                    );
-                }
-            }
+        self.conversion = Conversion::None;
+        if let InputSource::File(file) = prev_source {
+            // SAFETY: The state owned the file, and nothing uses it after this.
+            unsafe { retired::fclose(file.as_ptr()) };
         }
     }
 }

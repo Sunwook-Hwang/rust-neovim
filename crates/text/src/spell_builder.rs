@@ -13,6 +13,7 @@ use crate::upcalls::{
     reovim_upcall_l3_smsg as smsg,
 };
 use core::ffi::CStr;
+use reovim_base::conversion::Conversion;
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::upcalls::emsg_cstr;
 
@@ -145,7 +146,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 if error {
                     break;
                 }
-                spin.conversion = None;
+                spin.conversion = Conversion::None;
                 spin.region = 1 << i;
                 let input_cstr = fnames[first_in + i];
                 let input = input_cstr.to_bytes();
@@ -171,7 +172,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                     // the trees.
                     error = true;
                 }
-                spin.conversion = None;
+                spin.conversion = Conversion::None;
             }
 
             if spin.compflags.is_some() && spin.nobreak {

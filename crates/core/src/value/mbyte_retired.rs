@@ -55,15 +55,6 @@ pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
-const ICONV_E2BIG: i32 = 7;
-const ICONV_EINVAL: i32 = 22;
-#[cfg(target_os = "macos")]
-const ICONV_EILSEQ: i32 = 92;
-#[cfg(target_os = "linux")]
-const ICONV_EILSEQ: i32 = 84;
-#[cfg(windows)]
-const ICONV_EILSEQ: i32 = 42;
-
 pub static utf8len_tab: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -101,9 +92,6 @@ pub static utf8len_tab_zero: [u8; 256] = [
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, // E?
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 0, 0, // F?
 ];
-
-static REOVIM_ICONV_STATUS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
-static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
 enum WidthError {
     Static(&'static CStr),
@@ -166,10 +154,6 @@ pub extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     towlower(c as u32) as i32
 }
 
-pub extern "C" fn reovim_mbyte_errno() -> i32 {
-    reovim_storage::filesystem_buffered::current_errno()
-}
-
 pub extern "C" fn reovim_mbyte_redraw() {
     redraw_all_later(UPD_NOT_VALID);
 }
@@ -190,15 +174,12 @@ pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
 }
 
 pub mod mbyte_hf {
-    use super::*;
     pub use super::{
-        reovim_mbyte_errno as get_errno, reovim_mbyte_redraw as redraw,
-        reovim_mbyte_wide_lower as wide_lower, reovim_mbyte_wide_upper as wide_upper,
-        reovim_mbyte_width_error as width_error, utf_char2cells as char_cells,
+        reovim_mbyte_redraw as redraw, reovim_mbyte_wide_lower as wide_lower,
+        reovim_mbyte_wide_upper as wide_upper, reovim_mbyte_width_error as width_error,
+        utf_char2cells as char_cells,
     };
-    pub use crate::ffi::libc_ext::{
-        iconv, iconv_close, iconv_open, tolower as ascii_lower, toupper as ascii_upper,
-    };
+    pub use crate::ffi::libc_ext::{tolower as ascii_lower, toupper as ascii_upper};
     pub use crate::options::reovim_check_chars_options as check_options;
     pub use crate::storage::memline::native::ml_get_buf as get_line;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
@@ -209,18 +190,6 @@ pub mod mbyte_hf {
     #[inline(always)]
     pub fn unicode_lower(a0: i32) -> i32 {
         crate::utf8proc::tolower(a0)
-    }
-    #[inline(always)]
-    pub fn iconv_status() -> i32 {
-        REOVIM_ICONV_STATUS.load(core::sync::atomic::Ordering::Relaxed)
-    }
-    #[inline(always)]
-    pub fn set_iconv_status(status: i32) {
-        REOVIM_ICONV_STATUS.store(status, core::sync::atomic::Ordering::Relaxed);
-    }
-    #[inline(always)]
-    pub fn errnos() -> *const i32 {
-        REOVIM_ICONV_ERRNOS.as_ptr()
     }
 }
 
@@ -242,8 +211,6 @@ pub extern "C" fn reovim_unicode_property(c: i32) -> u32 {
 }
 
 pub use reovim_base::cells::char_cells as utf_char2cells;
-
-pub use crate::text_unicode::reovim_text_char_adv as mb_cptr2char_adv;
 
 pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
     grapheme::utf_iscomposing_first(c)
@@ -342,11 +309,7 @@ pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
     unsafe { reovim_text_clusters(str_, 0, false, arabic_shape()) }
 }
 
-pub use super::{
-    reovim_enc_canonize as enc_canonize, reovim_enc_locale as enc_locale,
-    reovim_my_iconv_open as my_iconv_open,
-};
-pub use crate::text_unicode::reovim_text_encoding_skip as enc_skip;
+pub use super::{reovim_enc_canonize as enc_canonize, reovim_enc_locale as enc_locale};
 
 pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` and writable `rettv`.
@@ -354,24 +317,6 @@ pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, _fptr: 
         unsafe { (EvalArgs::from_raw(argvars), ValueMut::from_raw(rettv)) };
     super::f_iconv_live(eval_args, &mut ret_val);
 }
-
-pub unsafe extern "C" fn convert_setup(vcp: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
-    // SAFETY: Caller passes a writable `Conversion*` and valid encoding C strings.
-    unsafe { reovim_convert_setup_ext(vcp, from, true, to, true) }
-}
-
-pub use super::reovim_convert_setup_ext as convert_setup_ext;
-
-pub unsafe extern "C" fn string_convert(
-    vcp: *const Conversion,
-    ptr: *mut u8,
-    lenp: *mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_string_convert_ext(vcp, ptr, lenp, ptr::null_mut()) }
-}
-
-pub use super::reovim_string_convert_ext as string_convert_ext;
 
 fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
     list.iter().map(ValueRef::from_value)

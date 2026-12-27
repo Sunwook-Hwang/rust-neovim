@@ -415,16 +415,6 @@ pub fn forward_slash_bytes(path: &mut [u8]) {
         }
     }
 }
-/// # Safety
-/// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
-pub unsafe fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
-    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    wild_bytes(
-        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() },
-        flags,
-        mode,
-    )
-}
 /// The length of the text in `buf`, which ends at a NUL or with the buffer.
 pub fn text_len(buf: &[u8]) -> usize {
     core::ffi::CStr::from_bytes_until_nul(buf).map_or(buf.len(), |text| text.count_bytes())

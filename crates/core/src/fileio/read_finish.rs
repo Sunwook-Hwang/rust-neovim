@@ -89,9 +89,7 @@ impl Reader {
             if s.owned {
                 reovim_xfree(s.encoding.cast());
             }
-            if s.iconv != usize::MAX as *mut _ {
-                crate::value::mbyte::retired::mbyte_hf::iconv_close(s.iconv);
-            }
+            s.iconv = None;
             if !i.buffer() && !i.stdin() {
                 close(s.fd);
             } else {

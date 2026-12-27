@@ -1,7 +1,7 @@
 //! Copies of lists, dictionaries and what they hold.
-use super::mbyte::Conversion;
 use super::owned::{OwnedDict, OwnedList};
 use super::{Dict, List, TypedPayload, Value, duplicate_bytes};
+use reovim_base::conversion::Conversion;
 use reovim_base::editor_globals::got_int;
 
 /// How deep containers may lie in each other for a copy of all of them.
@@ -25,7 +25,7 @@ pub struct Copying<'a> {
 impl<'a> Copying<'a> {
     pub fn new(conversion: Option<&'a Conversion>, deep: bool, id: i32) -> Self {
         Self {
-            conversion: conversion.filter(|conversion| conversion.kind != 0),
+            conversion: conversion.filter(|conversion| !conversion.is_none()),
             deep,
             id,
             depth: 0,

@@ -6,15 +6,11 @@ use crate::{
     spell_file_read::decode_cluster_slice,
     spell_models::{RepEntry, SpellInfo},
     spell_wordtree as wordtree,
-    upcalls::{
-        reovim_upcall_l3_canonical_encoding as canonical_encoding,
-        reovim_upcall_l3_line_conversion as line_conversion,
-        reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
-    },
+    upcalls::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::{cell::Cell, ffi::CStr};
 use reovim_base::key_table::KeyTable;
-use reovim_base::{text_file::LineReader, utf8};
+use reovim_base::{encoding, text_file::LineReader, utf8};
 use std::{collections::HashMap, ffi::CString};
 
 const PFX_FLAGS: i32 = -256;
@@ -805,15 +801,13 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             continue;
         }
         let text = CStr::from_bytes_until_nul(&rline).unwrap_or_default();
-        let mut line = match &spin.conversion {
-            None => text.to_bytes().to_vec(),
-            Some(convert) => match convert(text.to_bytes()) {
-                Some(line) => line,
-                None => {
-                    message(M_CONV_FAILURE, Some(fname_cstr), lnum, Some(text));
-                    continue;
-                }
-            },
+        let mut line = if spin.conversion.is_none() {
+            text.to_bytes().to_vec()
+        } else if let Some(line) = spin.conversion.convert_exactly(text.to_bytes()) {
+            line
+        } else {
+            message(M_CONV_FAILURE, Some(fname_cstr), lnum, Some(text));
+            continue;
         };
 
         // Split the line into white-separated items; an info item keeps its inner spaces.
@@ -838,15 +832,11 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
         let is_prefix = first_byte(0) == b'P';
 
         if rule(c"SET", 2) && aff.enc.is_none() {
-            let encoding = CString::new(canonical_encoding(items[1])).unwrap_or_default();
+            let encoding =
+                CString::new(encoding::canonize(items[1].to_bytes())).unwrap_or_default();
             aff.enc = Some(encoding.as_bytes_with_nul().to_vec());
-            if !ascii {
-                match line_conversion(&encoding) {
-                    Ok(conversion) => spin.conversion = conversion,
-                    Err(reovim_base::encoding::NoConversion) => {
-                        message(M_CONV_UNSUPPORTED, Some(fname_cstr), 0, Some(&encoding));
-                    }
-                }
+            if !ascii && !spin.convert_from(encoding.as_bytes()) {
+                message(M_CONV_UNSUPPORTED, Some(fname_cstr), 0, Some(&encoding));
             }
         } else if rule(c"FLAG", 2) && aff.flagtype == AFT_CHAR {
             if eq(items[1], c"long") {

@@ -4,6 +4,7 @@ use super::{
     stream::{MatchArgs, SearchInfo, State, cstr_bytes},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::conversion::Conversion;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TagFileError {
     FormatError,
@@ -216,7 +217,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: Option<&CStr>) {
                     break;
                 }
             }
-            if s.conversion.kind != 0 {
+            if !s.conversion.is_none() {
                 super::stream::reovim_tag_convert_line(s);
             }
             if s.state == 0
@@ -257,7 +258,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: Option<&CStr>) {
 }
 pub(super) fn reovim_tag_in_file(s: &mut State, buffer_file: Option<&CStr>) {
     let mut args = MatchArgs::for_flags(s.flags);
-    s.conversion.kind = 0;
+    s.conversion = Conversion::None;
     s.sorted = 0;
     s.file = None;
     if crate::value::window::host::curbuf_live()
@@ -277,18 +278,7 @@ pub(super) fn reovim_tag_in_file(s: &mut State, buffer_file: Option<&CStr>) {
     s.state = 0;
     all(s, &mut args, buffer_file);
     s.file = None;
-    if s.conversion.kind != 0 {
-        // SAFETY: `s.conversion` was initialized on the editor main thread and is torn down once.
-        unsafe {
-            crate::value::mbyte::reovim_convert_setup_ext(
-                ptr::addr_of_mut!(s.conversion).cast(),
-                ptr::null_mut(),
-                true,
-                ptr::null_mut(),
-                true,
-            );
-        }
-    }
+    s.conversion = Conversion::None;
     if args.sort_error {
         format_error(1, Some(cstr_bytes(&s.filename)));
     }

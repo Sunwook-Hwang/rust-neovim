@@ -114,6 +114,8 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub safe fn _errno() -> *mut i32;
     #[cfg(windows)]
+    pub safe fn _get_errno(value: &mut i32) -> i32;
+    #[cfg(windows)]
     pub fn _putenv_s(name: *const u8, value: *const u8) -> i32;
     #[cfg(windows)]
     pub fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;

@@ -2,10 +2,6 @@
 use crate::{editor_globals::FENC_DEFAULT, text_unicode::encoding_skip_len};
 use std::ffi::{CStr, CString};
 
-/// No conversion from one encoding to another is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoConversion;
-
 struct Encoding {
     name: &'static CStr,
     props: i32,
@@ -235,8 +231,9 @@ pub fn without_kind(name: &[u8]) -> &[u8] {
 }
 
 /// `enc_canonize()`: the name that is used for `name` in the options. "default" is the encoding that
-/// the locale gave at startup.
+/// the locale gave at startup. A NUL ends the name.
 pub fn canonize(name: &[u8]) -> Vec<u8> {
+    let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
     if name == b"default" {
         return FENC_DEFAULT
             .get()
@@ -309,6 +306,7 @@ mod tests {
             (b"8bit-latin-1", b"latin1"),
             (b"custom_enc", b"custom-enc"),
             (b"2byte-custom", b"2byte-custom"),
+            (b"UTF8\0rest", b"utf-8"),
             (b"", b""),
         ] {
             assert_eq!(canonize(name), canonical);

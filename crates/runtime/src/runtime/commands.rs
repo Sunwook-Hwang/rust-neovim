@@ -1,8 +1,9 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
 use super::{CMDMOD, retired};
 use crate::storage::memline::ml_get_line_bytes;
-use crate::value::{abi_types::Exarg, execution_stack, mbyte::canonical_encoding};
+use crate::value::{abi_types::Exarg, execution_stack};
 use core::ffi::CStr;
+use reovim_base::encoding;
 use reovim_base::line_source::{LineSource, SourceKind};
 use reovim_features::ex_command::{ExCommand, InCommandLoop as _};
 use std::ffi::CString;
@@ -192,7 +193,7 @@ pub fn reovim_ex_scriptencoding(e: &Exarg) {
     let name = if name.is_empty() {
         CString::default()
     } else {
-        CString::new(canonical_encoding(name)).unwrap_or_default()
+        CString::new(encoding::canonize(name.to_bytes())).unwrap_or_default()
     };
     script.set_script_encoding(&name);
 }

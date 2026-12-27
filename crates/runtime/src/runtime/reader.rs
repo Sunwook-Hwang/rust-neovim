@@ -3,14 +3,12 @@ use super::{
     lines::{LineContinuation, classify_continued_line},
     script_bytes::{ScriptReader, script_read_line},
 };
-use crate::value::{
-    execution_stack,
-    mbyte::{TextConversion, replacing_conversion},
-};
+use crate::value::execution_stack;
 use core::{
     cell::{Cell, RefCell},
     ffi::CStr,
 };
+use reovim_base::conversion::Conversion;
 use reovim_base::line_source::{
     BodyKind, BodyState, LineSource, RunningBody, SourceKind, SourceLine,
 };
@@ -162,7 +160,7 @@ pub(super) struct RunningScript {
     next: Cell<Option<SourceLine>>,
     name: CString,
     state: BodyState,
-    conversion: RefCell<Option<TextConversion>>,
+    conversion: RefCell<Conversion>,
 }
 
 impl RunningScript {
@@ -185,20 +183,18 @@ impl RunningScript {
             next: Cell::new(None),
             name: name.to_owned(),
             state,
-            conversion: RefCell::new(None),
+            conversion: RefCell::default(),
         }
     }
 
     pub(super) fn converts_from(&self, encoding: &CStr) {
         let to = reovim_base::option_values::ENCODING.read();
-        *self.conversion.borrow_mut() = replacing_conversion(encoding, &to);
+        *self.conversion.borrow_mut() =
+            Conversion::new(encoding.to_bytes(), to.to_bytes()).unwrap_or_default();
     }
 
     pub(super) fn converted(&self, line: SourceLine) -> SourceLine {
-        let text = match &*self.conversion.borrow() {
-            Some(convert) => convert(line.to_bytes()),
-            None => None,
-        };
+        let text = self.conversion.borrow().convert(line.to_bytes());
         text.map_or(line, |text| SourceLine::copy_of(&text))
     }
 

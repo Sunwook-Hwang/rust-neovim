@@ -1,7 +1,7 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
 use core::ffi::{CStr, c_void};
-use reovim_text::upcalls::{LineConversion, VisualWord};
+use reovim_text::upcalls::VisualWord;
 use std::ffi::CString;
 
 /// # Safety
@@ -83,22 +83,6 @@ pub extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8 {
     // SAFETY: the caller gives a C string.
     unsafe { crate::value::mbyte::reovim_enc_canonize(name.cast_mut()) }
-}
-
-/// The canonical name of the encoding `name`.
-#[unsafe(export_name = "reovim_upcall_l3_canonical_encoding")]
-pub fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8> {
-    crate::value::mbyte::canonical_encoding(name)
-}
-
-/// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error when no
-/// conversion is known.
-#[unsafe(export_name = "reovim_upcall_l3_line_conversion")]
-pub fn reovim_upcall_l3_line_conversion(
-    from: &CStr,
-) -> Result<Option<LineConversion>, reovim_base::encoding::NoConversion> {
-    let to = reovim_base::option_values::ENCODING.read();
-    crate::value::mbyte::text_conversion(from, &to)
 }
 
 /// Shows `text` as a message.

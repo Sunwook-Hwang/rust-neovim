@@ -10,14 +10,13 @@ use crate::memline::{
 };
 use crate::undo::metadata::has_undofile;
 use crate::upcalls::{
-    reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_iconv_close,
-    reovim_upcall_l2_fileio_my_iconv_open as reovim_my_iconv_open,
-    reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
+    reovim_upcall_l2_fileio_convert, reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
     reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
     reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force,
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
+use reovim_base::conversion::Iconv;
 use reovim_base::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     sha256::{Context, reovim_sha256_start},
@@ -40,7 +39,6 @@ use core::{
     ptr,
 };
 const UCS_BOM: i32 = 0x4000;
-const NO_ICONV: *mut c_void = usize::MAX as *mut c_void;
 
 /// Copies a memline slice into a raw read buffer, restoring embedded NUL bytes from `b'\n'`.
 fn copy_memline_chunk_to_raw(src: &[u8], dst: &mut [u8]) {
@@ -165,7 +163,7 @@ pub struct Output {
     pub bytes: i64,
     pub encoding: *mut u8,
     pub temp: *mut u8,
-    pub iconv: *mut c_void,
+    pub iconv: Option<Iconv>,
     pub error: bool,
     pub owned: bool,
     pub converted: bool,
@@ -192,7 +190,7 @@ impl Default for Output {
             bytes: 0,
             encoding: ptr::null_mut(),
             temp: ptr::null_mut(),
-            iconv: ptr::null_mut(),
+            iconv: None,
             error: false,
             owned: false,
             converted: false,
@@ -330,7 +328,7 @@ impl<'a> Stream<'a> {
                 fd: input.fd,
                 line: input.from,
                 format_error: read_lines::UNKNOWN,
-                iconv: NO_ICONV,
+                iconv: None,
                 bad: i32::from(b'?'),
                 ..Output::default()
             };
@@ -422,10 +420,7 @@ impl<'a> Stream<'a> {
             } else {
                 s.format = read_lines::UNKNOWN;
             }
-            if s.iconv != NO_ICONV {
-                reovim_upcall_l2_fileio_iconv_close(s.iconv);
-                s.iconv = NO_ICONV;
-            }
+            s.iconv = None;
             if self.advance {
                 self.advance = false;
                 if s.owned {
@@ -458,9 +453,12 @@ impl<'a> Stream<'a> {
                     reovim_fileio_encoding_flags(s.encoding)
                 };
                 if self.fio == 0 && !self.tried_iconv {
-                    s.iconv = reovim_my_iconv_open(c"utf-8".as_ptr().cast_mut().cast(), s.encoding);
+                    s.iconv = Iconv::open(
+                        b"utf-8",
+                        core::ffi::CStr::from_ptr(s.encoding.cast()).to_bytes(),
+                    );
                 }
-                if self.fio == 0 && s.iconv == NO_ICONV {
+                if self.fio == 0 && s.iconv.is_none() {
                     if !self.input.stdin()
                         && !self.input.buffer()
                         && reovim_base::option_values::CHARCONVERT.first_byte() != 0
@@ -569,8 +567,7 @@ impl<'a> Stream<'a> {
                 b.buffer = allocation;
                 b.start = allocation;
                 b.capacity = b.size as i32;
-                let read_budget =
-                    scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
+                let read_budget = scaled_read_budget(b.size, self.state.iconv.is_some(), self.fio);
                 let carry_len = b.carry_len as usize;
                 if carry_len > 0 {
                     alloc_buf[linerest..linerest + carry_len]
@@ -590,7 +587,7 @@ impl<'a> Stream<'a> {
                 if size < 0 {
                     self.state.error = true;
                 } else if size == 0 && b.carry_len > 0 {
-                    let converting = self.fio != 0 || self.state.iconv != NO_ICONV;
+                    let converting = self.fio != 0 || self.state.iconv.is_some();
                     let line = curbuf.read(buf::LINES) - self.input.lines_before + 1;
                     if converting {
                         if can_retry {
@@ -614,10 +611,7 @@ impl<'a> Stream<'a> {
                             b.carry_len = 0;
                         }
                         self.fio = 0;
-                        if self.state.iconv != NO_ICONV {
-                            reovim_upcall_l2_fileio_iconv_close(self.state.iconv);
-                            self.state.iconv = NO_ICONV;
-                        }
+                        self.state.iconv = None;
                     }
                 }
             }
@@ -680,8 +674,7 @@ impl<'a> Stream<'a> {
         }
     }
     fn retry_encoding(&mut self) {
-        if reovim_base::option_values::CHARCONVERT.first_byte() != 0 && self.state.iconv != NO_ICONV
-        {
+        if reovim_base::option_values::CHARCONVERT.first_byte() != 0 && self.state.iconv.is_some() {
             self.tried_iconv = true;
         } else {
             self.advance = true;
@@ -693,7 +686,7 @@ impl<'a> Stream<'a> {
     /// much of the file is at hand.
     #[cfg(unix)]
     fn first_block<'t>(&self, text: &'t [u8], bom_len: usize) -> &'t [u8] {
-        let budget = scaled_read_budget(BLOCK, self.state.iconv != NO_ICONV, self.fio) as usize;
+        let budget = scaled_read_budget(BLOCK, self.state.iconv.is_some(), self.fio) as usize;
         let block = &text[..text.len().min(budget)];
         &block[bom_len.min(block.len())..]
     }
@@ -816,7 +809,7 @@ impl<'a> Stream<'a> {
             || self.input.skip != 0
             || self.input.count != i32::MAX
             || self.state.fd < 0
-            || self.state.iconv != NO_ICONV
+            || self.state.iconv.is_some()
             || !self.state.temp.is_null()
             || (self.fio != 0 && self.fio != UCS_BOM)
             || (self.fio == 0 && self.state.converted)
@@ -1045,7 +1038,7 @@ impl<'a> Stream<'a> {
                     if read_decode::decode(
                         &mut self.block,
                         self.fio,
-                        self.state.iconv,
+                        self.state.iconv.as_ref(),
                         can_retry,
                         self.state.bad,
                         self.state.bytes,
@@ -1293,7 +1286,7 @@ mod tests {
     fn output_default_zero_initializes_all_fields() {
         let out = Output::default();
         assert!(out.buffer.is_null() && out.cursor.is_null() && out.start.is_null());
-        assert!(out.encoding.is_null() && out.temp.is_null() && out.iconv.is_null());
+        assert!(out.encoding.is_null() && out.temp.is_null() && out.iconv.is_none());
         assert_eq!(
             (out.fd, out.line, out.format_error, out.bad, out.bytes),
             (0, 0, 0, 0, 0)

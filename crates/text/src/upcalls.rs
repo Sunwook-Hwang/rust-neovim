@@ -3,9 +3,6 @@
 use core::ffi::{CStr, c_void};
 use std::ffi::CString;
 
-/// Converts a line of a file to 'encoding'; `None` when it cannot be converted.
-pub type LineConversion = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
-
 /// What `z=` found when it looked for a Visual area.
 pub enum VisualWord {
     /// Visual mode is not active.
@@ -45,13 +42,6 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_os_isdir(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_os_path_exists(path: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l3_directory_exists(path: &core::ffi::CStr) -> bool;
-    /// The canonical name of the encoding `name`.
-    pub safe fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8>;
-    /// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error
-    /// when no conversion is known.
-    pub safe fn reovim_upcall_l3_line_conversion(
-        from: &CStr,
-    ) -> Result<Option<LineConversion>, reovim_base::encoding::NoConversion>;
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
     pub safe fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr);
     pub safe fn reovim_upcall_l3_spell_sugfile_show(text: &CStr);

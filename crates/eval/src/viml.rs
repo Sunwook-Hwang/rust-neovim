@@ -1,7 +1,6 @@
 //! VimL parser input and inline vectors keep Native allocation and ABI ownership.
 pub mod expressions;
 pub mod retired;
-use crate::value::mbyte::{self, Conversion};
 use core::{
     ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
@@ -31,7 +30,6 @@ pub struct Reader {
     get_line: Option<unsafe extern "C" fn(*mut c_void, *mut Line)>,
     cookie: *mut c_void,
     lines: Vector<Line, 4>,
-    conversion: Conversion,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,28 +58,11 @@ pub unsafe extern "C" fn reovim_viml_simple_line(cookie: *mut c_void, line: *mut
 }
 fn reovim_viml_reader_line(reader: &mut Reader) -> Line {
     // SAFETY: `Reader` is only constructed inside `State` via `reovim_viml_init`,
-    // which guarantees `get_line`, `cookie`, `conversion`, and `lines` are initialized.
+    // which guarantees `get_line`, `cookie` and `lines` are initialized.
     unsafe {
         let mut line = MaybeUninit::<Line>::uninit();
         (reader.get_line.expect("parser line getter"))(reader.cookie, line.as_mut_ptr());
-        let mut line = line.assume_init();
-        if reader.conversion.kind != 0 && line.size != 0 {
-            let mut converted = Line {
-                data: ptr::null(),
-                size: line.size,
-                allocated: true,
-            };
-            converted.data = mbyte::reovim_string_convert_ext(
-                ptr::addr_of!(reader.conversion),
-                line.data.cast_mut(),
-                &mut converted.size,
-                ptr::null_mut(),
-            );
-            if line.allocated {
-                crate::allocation::xfree(line.data.cast_mut().cast());
-            }
-            line = converted;
-        }
+        let line = line.assume_init();
         push(ptr::addr_of_mut!(reader.lines), line);
         line
     }
@@ -176,7 +157,6 @@ pub unsafe extern "C" fn reovim_viml_init(
         ptr::write_bytes(state, 0, 1);
         (*state).reader.get_line = Some(get_line);
         (*state).reader.cookie = cookie;
-        (*state).reader.conversion.factor = 1;
         (*state).colors = colors;
         initialize(ptr::addr_of_mut!((*state).reader.lines));
         initialize(ptr::addr_of_mut!((*state).stack));
@@ -241,8 +221,7 @@ crate::foundations::layout!(
     Reader {
         get_line,
         cookie,
-        lines,
-        conversion
+        lines
     }
 );
 

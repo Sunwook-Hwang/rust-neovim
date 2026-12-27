@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crate::ffi::libc_ext::{memchr, qsort, strcmp, strnlen};
+use crate::ffi::libc_ext::{memchr, strcmp, strnlen};
 use crate::unicode::{CharTable, WidthTable};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
@@ -862,22 +862,6 @@ pub unsafe extern "C" fn reovim_sort_compare(
     // SAFETY: `left` and `right` point to live `*const u8` NUL-terminated C string pointers.
     unsafe { strcmp(*left.cast::<*const u8>(), *right.cast::<*const u8>()) }
 }
-/// # Safety
-/// Array has count initialized, writable string slots and owns their allocation.
-pub unsafe fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
-    if strings.is_null() || count <= 1 {
-        return;
-    }
-    // SAFETY: `strings` holds `count` initialized string pointer slots.
-    unsafe {
-        qsort(
-            strings.cast(),
-            count as usize,
-            core::mem::size_of::<*mut u8>(),
-            reovim_sort_compare,
-        );
-    }
-}
 
 #[repr(C)]
 pub struct KeyValue {
@@ -1039,28 +1023,6 @@ pub unsafe fn skip_to_option_part_cstr(value: *const u8) -> *mut u8 {
     unsafe {
         let input = core::ffi::CStr::from_ptr(value.cast()).to_bytes();
         value.add(skip_to_option_part_offset(input)).cast_mut()
-    }
-}
-
-/// # Safety
-/// `*option` and `separators` must be valid NUL-terminated C strings and `buffer[..capacity]` writable.
-pub unsafe fn copy_option_part_cstr(
-    option: *mut *mut u8,
-    buffer: *mut u8,
-    capacity: usize,
-    separators: *mut u8,
-) -> usize {
-    // SAFETY: Caller guarantees valid NUL-terminated strings and writable output buffer.
-    unsafe {
-        let value = *option;
-        let input = core::ffi::CStr::from_ptr(value.cast()).to_bytes();
-        let sep = core::ffi::CStr::from_ptr(separators.cast()).to_bytes();
-        let out = core::slice::from_raw_parts_mut(buffer, capacity);
-        let (length, consumed) = copy_option_part_bytes(input, sep, out);
-        let tail = value.add(consumed);
-        let skip = skip_to_option_part_offset(&input[consumed..]);
-        *option = tail.add(skip);
-        length
     }
 }
 

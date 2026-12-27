@@ -7,7 +7,7 @@ use super::*;
 use crate::ffi::libc_ext::nl_langinfo;
 use crate::unicode::CHARTAB;
 use crate::{grapheme, unicode, utf8, utf8proc};
-use reovim_base::{encoding, mbyte::cluster_len};
+use reovim_base::{conversion::Conversion, encoding, mbyte::cluster_len};
 use utf8proc::unicode_property_bits;
 
 #[cfg(target_os = "macos")]
@@ -31,19 +31,6 @@ pub fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
 pub use reovim_text::regex_types::Position;
-#[repr(C)]
-pub struct Conversion {
-    pub kind: i32,
-    pub factor: i32,
-    fd: *mut c_void,
-    fail: bool,
-}
-impl Conversion {
-    /// `text` in the other encoding. `None` when it cannot be converted.
-    pub fn convert(&self, text: &[u8]) -> Option<Vec<u8>> {
-        string_convert_ext_vec(self, text, None)
-    }
-}
 #[inline]
 pub fn cellwidths_generation() -> u64 {
     crate::unicode::cellwidths_generation()
@@ -370,491 +357,6 @@ pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
     mb_tolower(c)
 }
 
-/// # Safety
-/// Caller passes valid NUL-terminated encoding names on the editor main thread.
-pub unsafe extern "C" fn reovim_my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
-    // SAFETY: Caller passes valid NUL-terminated encoding names on the editor main thread.
-    unsafe {
-        let bad = usize::MAX as *mut c_void;
-        if retired::mbyte_hf::iconv_status() == 2 {
-            return bad;
-        }
-        let to_cstr = core::ffi::CStr::from_ptr(to.cast()).to_bytes_with_nul();
-        let from_cstr = core::ffi::CStr::from_ptr(from.cast()).to_bytes_with_nul();
-        let to_skip = reovim_base::text_unicode::encoding_skip_len(&to_cstr[..to_cstr.len() - 1]);
-        let from_skip =
-            reovim_base::text_unicode::encoding_skip_len(&from_cstr[..from_cstr.len() - 1]);
-        let mut fd = retired::mbyte_hf::iconv_open(
-            to_cstr[to_skip..].as_ptr().cast_mut(),
-            from_cstr[from_skip..].as_ptr().cast_mut(),
-        );
-        if fd != bad && retired::mbyte_hf::iconv_status() == 0 {
-            let mut buffer = [0u8; 400];
-            let mut p = buffer.as_mut_ptr();
-            let mut left = buffer.len();
-            retired::mbyte_hf::iconv(fd, ptr::null_mut(), ptr::null_mut(), &mut p, &mut left);
-            if p.is_null() {
-                retired::mbyte_hf::set_iconv_status(2);
-                retired::mbyte_hf::iconv_close(fd);
-                fd = bad;
-            } else {
-                retired::mbyte_hf::set_iconv_status(1);
-            }
-        }
-        fd
-    }
-}
-/// Built-in conversion strategy selected from source/target encoding properties.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BuiltinConversion {
-    Latin1ToUtf8,
-    Latin9ToUtf8,
-    Utf8ToLatin1,
-    Utf8ToLatin9,
-    Iconv { from_utf8: bool, to_utf8: bool },
-}
-
-/// Pure Safe Rust selection of built-in vs iconv encoding conversion strategy.
-fn classify_conversion(
-    from_props: i32,
-    from_unicode: bool,
-    to_props: i32,
-    to_unicode: bool,
-) -> BuiltinConversion {
-    let from_utf8 = if from_unicode {
-        from_props & 4 != 0
-    } else {
-        from_props == 4
-    };
-    let to_utf8 = if to_unicode {
-        to_props & 4 != 0
-    } else {
-        to_props == 4
-    };
-    if from_props & 0x200 != 0 && to_utf8 {
-        BuiltinConversion::Latin1ToUtf8
-    } else if from_props & 0x400 != 0 && to_utf8 {
-        BuiltinConversion::Latin9ToUtf8
-    } else if from_utf8 && to_props & 0x200 != 0 {
-        BuiltinConversion::Utf8ToLatin1
-    } else if from_utf8 && to_props & 0x400 != 0 {
-        BuiltinConversion::Utf8ToLatin9
-    } else {
-        BuiltinConversion::Iconv { from_utf8, to_utf8 }
-    }
-}
-
-/// Pure Safe Rust ISO-8859-15 (latin9) byte -> Unicode scalar value mapping.
-#[inline]
-fn latin9_byte_to_unicode(b: u8) -> i32 {
-    match b {
-        0xa4 => 0x20ac,
-        0xa6 => 0x160,
-        0xa8 => 0x161,
-        0xb4 => 0x17d,
-        0xb8 => 0x17e,
-        0xbc => 0x152,
-        0xbd => 0x153,
-        0xbe => 0x178,
-        _ => i32::from(b),
-    }
-}
-
-/// Pure Safe Rust Unicode scalar value -> ISO-8859-15 (latin9) byte mapping.
-/// Returns `0x100` for Latin-1 code points removed in Latin-9 so callers treat them as unmappable.
-#[inline]
-fn unicode_to_latin9_codepoint(c: i32) -> i32 {
-    match c {
-        0x20ac => 0xa4,
-        0x160 => 0xa6,
-        0x161 => 0xa8,
-        0x17d => 0xb4,
-        0x17e => 0xb8,
-        0x152 => 0xbc,
-        0x153 => 0xbd,
-        0x178 => 0xbe,
-        0xa4 | 0xa6 | 0xa8 | 0xb4 | 0xb8 | 0xbc | 0xbd | 0xbe => 0x100,
-        _ => c,
-    }
-}
-
-/// Pure Safe Rust conversion of Latin-1 (`latin9 = false`) or Latin-9 (`latin9 = true`) bytes to UTF-8.
-fn convert_single_byte_to_utf8(input: &[u8], latin9: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut enc = [0u8; 4];
-    let mut rest = input;
-    while let Some(&b) = rest.first() {
-        if b.is_ascii() {
-            let (run, behind) = rest.split_at(reovim_base::text_unicode::ascii_run_bytes(rest));
-            out.extend_from_slice(run);
-            rest = behind;
-            continue;
-        }
-        rest = &rest[1..];
-        let cp = if latin9 {
-            latin9_byte_to_unicode(b)
-        } else {
-            i32::from(b)
-        };
-        if let Some(ch) = char::from_u32(cp as u32) {
-            out.extend_from_slice(ch.encode_utf8(&mut enc).as_bytes());
-        }
-    }
-    out
-}
-
-/// RAII wrapper around `Conversion` that automatically closes any open `iconv` descriptor on drop.
-struct ActiveConversion(Conversion);
-
-impl ActiveConversion {
-    fn new() -> Self {
-        Self(Conversion {
-            kind: 0,
-            factor: 0,
-            fd: ptr::null_mut(),
-            fail: false,
-        })
-    }
-
-    fn setup(
-        &mut self,
-        from: Option<&core::ffi::CStr>,
-        from_unicode: bool,
-        to: Option<&core::ffi::CStr>,
-        to_unicode: bool,
-    ) -> i32 {
-        convert_setup_ext_live(&mut self.0, from, from_unicode, to, to_unicode)
-    }
-}
-
-/// Converts text from one encoding to another; `None` for text that has no form in the other one.
-pub type TextConversion = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
-
-/// How to turn text in encoding `from` into `to`: `Ok(None)` when it is the same, an error when no
-/// conversion is known.
-pub fn text_conversion(
-    from: &core::ffi::CStr,
-    to: &core::ffi::CStr,
-) -> Result<Option<TextConversion>, reovim_base::encoding::NoConversion> {
-    let mut conversion = ActiveConversion::new();
-    if conversion.setup(Some(from), true, Some(to), true) == 0 {
-        return Err(reovim_base::encoding::NoConversion);
-    }
-    if conversion.0.kind == 0 {
-        return Ok(None);
-    }
-    conversion.0.fail = true;
-    Ok(Some(Box::new(move |text| conversion.0.convert(text))))
-}
-
-/// As [`text_conversion`], but what has no form in the other encoding becomes `?`. `None` when the
-/// two are the same or no conversion is known.
-pub fn replacing_conversion(
-    from: &core::ffi::CStr,
-    to: &core::ffi::CStr,
-) -> Option<TextConversion> {
-    let mut conversion = ActiveConversion::new();
-    conversion.setup(Some(from), true, Some(to), true);
-    (conversion.0.kind != 0)
-        .then(|| Box::new(move |text: &[u8]| conversion.0.convert(text)) as TextConversion)
-}
-
-/// The canonical name of the encoding `name`.
-pub fn canonical_encoding(name: &core::ffi::CStr) -> Vec<u8> {
-    encoding::canonize(name.to_bytes())
-}
-
-impl Drop for ActiveConversion {
-    fn drop(&mut self) {
-        convert_setup_ext_live(&mut self.0, None, true, None, true);
-    }
-}
-
-fn convert_setup_ext_live(
-    conv: &mut Conversion,
-    from: Option<&core::ffi::CStr>,
-    from_unicode: bool,
-    to: Option<&core::ffi::CStr>,
-    to_unicode: bool,
-) -> i32 {
-    if conv.kind == 5 && conv.fd != usize::MAX as *mut c_void {
-        // SAFETY: `conv.fd` is an open iconv descriptor owned by `conv`.
-        unsafe { retired::mbyte_hf::iconv_close(conv.fd) };
-    }
-    *conv = Conversion {
-        kind: 0,
-        factor: 1,
-        fd: ptr::null_mut(),
-        fail: false,
-    };
-    let (Some(from_cstr), Some(to_cstr)) = (from, to) else {
-        return 1;
-    };
-    let (from_bytes, to_bytes) = (from_cstr.to_bytes(), to_cstr.to_bytes());
-    if from_bytes.is_empty() || to_bytes.is_empty() || from_bytes == to_bytes {
-        return 1;
-    }
-    let a = encoding::props(from_bytes);
-    let b = encoding::props(to_bytes);
-    match classify_conversion(a, from_unicode, b, to_unicode) {
-        BuiltinConversion::Latin1ToUtf8 => {
-            conv.kind = 1;
-            conv.factor = 2;
-        }
-        BuiltinConversion::Latin9ToUtf8 => {
-            conv.kind = 2;
-            conv.factor = 3;
-        }
-        BuiltinConversion::Utf8ToLatin1 => {
-            conv.kind = 3;
-        }
-        BuiltinConversion::Utf8ToLatin9 => {
-            conv.kind = 4;
-        }
-        BuiltinConversion::Iconv { from_utf8, to_utf8 } => {
-            let to_ptr = if to_utf8 {
-                c"utf-8".as_ptr().cast_mut().cast()
-            } else {
-                to_cstr.as_ptr().cast_mut().cast()
-            };
-            let from_ptr = if from_utf8 {
-                c"utf-8".as_ptr().cast_mut().cast()
-            } else {
-                from_cstr.as_ptr().cast_mut().cast()
-            };
-            // SAFETY: Both `to_ptr` and `from_ptr` point to valid NUL-terminated encoding names.
-            conv.fd = unsafe { reovim_my_iconv_open(to_ptr, from_ptr) };
-            if conv.fd != usize::MAX as *mut c_void {
-                conv.kind = 5;
-                conv.factor = 4;
-            }
-        }
-    }
-    i32::from(conv.kind != 0)
-}
-
-/// # Safety
-/// Caller passes a valid writable `Conversion*` and optional NUL-terminated encoding names.
-pub unsafe extern "C" fn reovim_convert_setup_ext(
-    conv: *mut Conversion,
-    from: *mut u8,
-    from_unicode: bool,
-    to: *mut u8,
-    to_unicode: bool,
-) -> i32 {
-    // SAFETY: Caller passes a valid `Conversion*` and valid NUL-terminated `from`/`to` when non-null.
-    let (conv_ref, from_cstr, to_cstr) = unsafe {
-        (
-            &mut *conv,
-            (!from.is_null()).then(|| core::ffi::CStr::from_ptr(from.cast())),
-            (!to.is_null()).then(|| core::ffi::CStr::from_ptr(to.cast())),
-        )
-    };
-    convert_setup_ext_live(conv_ref, from_cstr, from_unicode, to_cstr, to_unicode)
-}
-/// Pure Safe Rust UTF-8 → Latin1/Latin9 converter replacing raw `xmalloc`/pointer-stepping
-/// in `string_convert_ext` (`kind == 3 || kind == 4`). Returns `None` on an illegal UTF-8 lead
-/// byte or unrepresentable codepoint when `fail` is set; otherwise `(encoded, unconverted_tail)`.
-fn convert_utf8_to_single_byte(
-    input: &[u8],
-    latin9: bool,
-    fail: bool,
-    stop_on_incomplete: bool,
-    char_cells: impl Fn(i32) -> i32,
-) -> Option<(Vec<u8>, usize)> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        let rest = &input[i..];
-        if rest[0].is_ascii() {
-            let run = reovim_base::text_unicode::ascii_run_bytes(rest);
-            out.extend_from_slice(&rest[..run]);
-            i += run;
-            continue;
-        }
-        let mut len = utf8::byte_length_slice(rest);
-        if len == 1 {
-            let expected = retired::utf8len_tab_zero[usize::from(rest[0])] as usize;
-            if expected == 0 {
-                return None;
-            }
-            if stop_on_incomplete && expected > rest.len() {
-                return Some((out, rest.len()));
-            }
-            out.push(rest[0]);
-        } else {
-            // Not only Unicode scalars: a surrogate, an overlong form and a 5 or 6 byte form are
-            // characters here, and a sequence cut off by the end stands for its lead byte.
-            let (_, mut c) = utf8::decode_with_length_slice(rest);
-            if latin9 {
-                c = unicode_to_latin9_codepoint(c);
-            }
-            if !iscomposing_legacy_direct(c) {
-                if let Ok(byte) = u8::try_from(c) {
-                    out.push(byte);
-                } else if fail {
-                    return None;
-                } else {
-                    out.push(0xbf);
-                    if char_cells(c) > 1 {
-                        out.push(b'?');
-                    }
-                }
-            }
-            len = len.min(rest.len());
-        }
-        i += len;
-    }
-    Some((out, 0))
-}
-
-fn iconv_string_vec(
-    conv: &Conversion,
-    input: &[u8],
-    mut unconverted: Option<&mut usize>,
-) -> Option<Vec<u8>> {
-    // SAFETY: `conv.fd` is an open iconv descriptor and `input` is a valid byte slice.
-    unsafe {
-        let errnos = core::slice::from_raw_parts(retired::mbyte_hf::errnos(), 3);
-        let mut from = input.as_ptr();
-        let mut left = input.len();
-        let mut done = 0usize;
-        let mut buf: Vec<u8> = Vec::new();
-        let mut out;
-        loop {
-            // Two bytes stay free for the end of the text, and the marks of a character that could
-            // not be converted may have used them up.
-            if buf.len() < done + 4 || retired::mbyte_hf::get_errno() == errnos[0] {
-                let new_cap = buf.len() + left * 2 + 40;
-                buf.resize(new_cap, 0);
-            }
-            out = buf[done..].as_mut_ptr();
-            let mut room = buf.len() - done - 2;
-            if retired::mbyte_hf::iconv(conv.fd, &mut from, &mut left, &mut out, &mut room)
-                != usize::MAX
-            {
-                *out = 0;
-                break;
-            }
-            let error = retired::mbyte_hf::get_errno();
-            let invalid = error == errnos[1];
-            if !conv.fail
-                && let Some(unconv_out) = unconverted.as_deref_mut()
-                && invalid
-            {
-                *out = 0;
-                *unconv_out = left;
-                break;
-            } else if !conv.fail && (invalid || error == errnos[2]) {
-                *out = b'?';
-                out = out.add(1);
-                if utf_first_cells(core::slice::from_raw_parts(from.cast(), left)) > 1 {
-                    *out = b'?';
-                    out = out.add(1);
-                }
-                let n = grapheme::reovim_utfc_ptr2len_len(from, left as i32) as usize;
-                // It is 0 at a NUL, and past the end when that cuts the character off.
-                let n = n.clamp(1, left);
-                from = from.add(n);
-                left -= n;
-            } else if error != errnos[0] {
-                return None;
-            }
-            done = out.offset_from(buf.as_ptr()) as usize;
-        }
-        let final_len = out.offset_from(buf.as_ptr()) as usize;
-        buf.truncate(final_len);
-        Some(buf)
-    }
-}
-
-fn string_convert_ext_vec(
-    conv: &Conversion,
-    input: &[u8],
-    unconverted: Option<&mut usize>,
-) -> Option<Vec<u8>> {
-    if input.is_empty() {
-        return Some(Vec::new());
-    }
-    let kind = conv.kind;
-    if kind == 5 {
-        return iconv_string_vec(conv, input, unconverted);
-    }
-    if !(1..=4).contains(&kind) {
-        return None;
-    }
-    if kind <= 2 {
-        Some(convert_single_byte_to_utf8(input, kind == 2))
-    } else {
-        let (out, tail) =
-            convert_utf8_to_single_byte(input, kind == 4, conv.fail, unconverted.is_some(), |c| {
-                retired::mbyte_hf::char_cells(c)
-            })?;
-        if let Some(unconv_out) = unconverted
-            && tail > 0
-        {
-            *unconv_out = tail;
-        }
-        Some(out)
-    }
-}
-
-fn string_convert_ext_live(
-    conv: &Conversion,
-    input: &[u8],
-    out_len: Option<&mut usize>,
-    unconverted: Option<&mut usize>,
-) -> *mut u8 {
-    if input.is_empty() {
-        return crate::value::duplicate_bytes(b"");
-    }
-    let Some(encoded) = string_convert_ext_vec(conv, input, unconverted) else {
-        return ptr::null_mut();
-    };
-    let result = crate::value::duplicate_bytes(&encoded);
-    if let Some(len_out) = out_len {
-        *len_out = encoded.len();
-    }
-    result
-}
-
-/// # Safety
-/// Caller passes a valid `Conversion*`, `text` buffer, and optional writable `lenp`/`unconverted` pointers.
-pub unsafe extern "C" fn reovim_string_convert_ext(
-    conv: *const Conversion,
-    text: *mut u8,
-    lenp: *mut usize,
-    unconverted: *mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `conv` is valid, `text` has `*lenp` bytes (or is NUL-terminated when `lenp` is null),
-    // and `lenp`/`unconverted` are writable when non-null.
-    let (conv_ref, input, out_len, unconv) = unsafe {
-        let len = if lenp.is_null() {
-            garray::string_len(text)
-        } else {
-            *lenp
-        };
-        let input = if len == 0 || text.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text, len)
-        };
-        (
-            &*conv,
-            input,
-            (!lenp.is_null()).then(|| &mut *lenp),
-            (!unconverted.is_null()).then(|| &mut *unconverted),
-        )
-    };
-    string_convert_ext_live(conv_ref, input, out_len, unconv)
-}
-
-fn canonical_encoding_cstr(slice: &[u8]) -> Vec<u8> {
-    let mut out = encoding::canonize(encoding::without_kind(slice));
-    out.push(0);
-    out
-}
-
 pub(super) fn f_iconv_live(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
     ret_val.set_empty_string();
     let mut string_buf = [0u8; 65];
@@ -862,32 +364,21 @@ pub(super) fn f_iconv_live(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) 
         .get(0)
         .and_then(|v| v.str_bytes(&mut string_buf))
         .unwrap_or(b"");
-    let mut from_buf = [0u8; 65];
-    let from_slice = eval_args
-        .get(1)
-        .and_then(|v| v.str_bytes(&mut from_buf))
-        .unwrap_or(b"");
-    let from_vec = canonical_encoding_cstr(from_slice);
-
-    let mut to_buf = [0u8; 65];
-    let to_slice = eval_args
-        .get(2)
-        .and_then(|v| v.str_bytes(&mut to_buf))
-        .unwrap_or(b"");
-    let to_vec = canonical_encoding_cstr(to_slice);
-
-    let mut conv = ActiveConversion::new();
-    conv.setup(
-        core::ffi::CStr::from_bytes_until_nul(&from_vec).ok(),
-        true,
-        core::ffi::CStr::from_bytes_until_nul(&to_vec).ok(),
-        true,
-    );
-    if conv.0.kind == 0 {
-        ret_val.set_bytes(text);
-    } else {
-        let converted = string_convert_ext_live(&conv.0, text, None, None);
-        ret_val.set_owned_string(converted);
+    let encoding = |index| {
+        let mut buffer = [0u8; 65];
+        let name = eval_args
+            .get(index)
+            .and_then(|v| v.str_bytes(&mut buffer))
+            .unwrap_or(b"");
+        encoding::canonize(encoding::without_kind(name))
+    };
+    let (from, to) = (encoding(1), encoding(2));
+    match Conversion::new(&from, &to).unwrap_or_default() {
+        Conversion::None => ret_val.set_bytes(text),
+        conversion => match conversion.convert(text) {
+            Some(converted) => ret_val.set_bytes(&converted),
+            None => ret_val.set_owned_string(ptr::null_mut()),
+        },
     }
 }
 /// Pure Safe Rust scanner returning the byte offset of the first illegal/overlong UTF-8 byte in `bytes`.
@@ -919,15 +410,15 @@ fn utf_find_illegal() {
         return;
     };
     let saved = curwin.read(win::CURSOR);
-    let mut conv = ActiveConversion::new();
+    let mut conv = Conversion::None;
     let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
     if encoding::props(fenc_bytes) & 1 != 0 {
-        conv.setup(
-            Some(&reovim_base::option_values::ENCODING.read()),
-            true,
-            curbuf.read_cstr(buf::FILEENCODING),
-            true,
-        );
+        // "enc" is utf-8 and "fenc" is an 8-bit encoding: look for what cannot be written.
+        conv = Conversion::new(
+            reovim_base::option_values::ENCODING.read().to_bytes(),
+            fenc_bytes,
+        )
+        .unwrap_or_default();
     }
     let mut pos = saved;
     pos.extra = 0;
@@ -942,8 +433,8 @@ fn utf_find_illegal() {
             let start = (pos.col.max(0) as usize).min(line.len());
             let raw_bytes = &line[start..];
             let converted_buf;
-            let line_bytes = if conv.0.kind != 0 {
-                let Some(buf) = string_convert_ext_vec(&conv.0, raw_bytes, None) else {
+            let line_bytes = if !conv.is_none() {
+                let Some(buf) = conv.convert(raw_bytes) else {
                     return ScanStep::Abort;
                 };
                 converted_buf = buf;
@@ -957,7 +448,7 @@ fn utf_find_illegal() {
             let Some(off) = find_illegal_utf8_offset(line_bytes) else {
                 return ScanStep::Continue;
             };
-            let delta = if conv.0.kind == 0 {
+            let delta = if conv.is_none() {
                 off as i32
             } else {
                 let mut remaining = off;
@@ -1193,8 +684,6 @@ pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *
 }
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
 
-pub use retired::{convert_setup, string_convert};
-
 pub mod direct {
     pub use super::reovim_mb_check_adjust_col as mb_check_adjust_col;
 }
@@ -1202,10 +691,8 @@ pub mod direct {
 #[cfg(test)]
 mod tests {
     use super::{
-        BuiltinConversion, CellWidthError, classify_conversion, convert_single_byte_to_utf8,
-        find_illegal_utf8_offset, format_utf8_hex_bytes, latin9_byte_to_unicode,
-        normalize_locale_encoding, sort_and_verify_cellwidths, unicode_to_latin9_codepoint,
-        validate_cellwidth_row,
+        CellWidthError, find_illegal_utf8_offset, format_utf8_hex_bytes, normalize_locale_encoding,
+        sort_and_verify_cellwidths, validate_cellwidth_row,
     };
 
     #[test]
@@ -1247,60 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn latin9_conversion_tables_and_utf8_encoding_roundtrip() {
-        let pairs = [
-            (0xa4u8, 0x20aci32),
-            (0xa6, 0x160),
-            (0xa8, 0x161),
-            (0xb4, 0x17d),
-            (0xb8, 0x17e),
-            (0xbc, 0x152),
-            (0xbd, 0x153),
-            (0xbe, 0x178),
-        ];
-        for (byte, cp) in pairs {
-            assert_eq!(latin9_byte_to_unicode(byte), cp);
-            assert_eq!(unicode_to_latin9_codepoint(cp), i32::from(byte));
-            assert_eq!(unicode_to_latin9_codepoint(i32::from(byte)), 0x100);
-        }
-        assert_eq!(
-            convert_single_byte_to_utf8(b"abc\xa4", false),
-            "abc¤".as_bytes()
-        );
-        assert_eq!(
-            convert_single_byte_to_utf8(b"abc\xa4", true),
-            "abc€".as_bytes()
-        );
-    }
-
-    #[test]
-    fn classify_conversion_selects_builtin_and_iconv_paths() {
-        assert_eq!(
-            classify_conversion(0x200, true, 4, true),
-            BuiltinConversion::Latin1ToUtf8
-        );
-        assert_eq!(
-            classify_conversion(0x400, true, 4, true),
-            BuiltinConversion::Latin9ToUtf8
-        );
-        assert_eq!(
-            classify_conversion(4, true, 0x200, true),
-            BuiltinConversion::Utf8ToLatin1
-        );
-        assert_eq!(
-            classify_conversion(4, true, 0x400, true),
-            BuiltinConversion::Utf8ToLatin9
-        );
-        assert_eq!(
-            classify_conversion(0x0c, false, 0x200, true),
-            BuiltinConversion::Iconv {
-                from_utf8: false,
-                to_utf8: false,
-            }
-        );
-    }
-
-    #[test]
     fn cellwidth_validation_sorting_and_overlap_detection() {
         assert_eq!(
             validate_cellwidth_row(0x7f, 0x80, 2, 0).err(),
@@ -1338,45 +771,5 @@ mod tests {
         assert_eq!(find_illegal_utf8_offset("한글 é".as_bytes()), None);
         assert_eq!(find_illegal_utf8_offset(b"abc\xffdef"), Some(3));
         assert_eq!(find_illegal_utf8_offset(b"\xc0\xaf"), Some(0));
-    }
-
-    #[test]
-    fn convert_utf8_to_single_byte_handles_latin1_latin9_fallback_and_tail() {
-        // ASCII + NUL + Latin1 é (U+00E9).
-        assert_eq!(
-            super::convert_utf8_to_single_byte(b"a\0\xc3\xa9", false, false, false, |_| 1),
-            Some((vec![b'a', 0, 0xe9], 0))
-        );
-        // Latin9 maps Euro (U+20AC) to 0xa4 and skips composing acute (U+0301).
-        assert_eq!(
-            super::convert_utf8_to_single_byte("€e\u{0301}".as_bytes(), true, false, false, |_| 1),
-            Some((vec![0xa4, b'e'], 0))
-        );
-        // Out-of-range codepoint: fail=true returns None; fail=false emits 0xbf (+ '?' if wide).
-        assert_eq!(
-            super::convert_utf8_to_single_byte("한".as_bytes(), false, true, false, |_| 2),
-            None
-        );
-        assert_eq!(
-            super::convert_utf8_to_single_byte("한".as_bytes(), false, false, false, |_| 2),
-            Some((vec![0xbf, b'?'], 0))
-        );
-        // A sequence cut off by the end stands for its lead byte, with and without a tail wanted:
-        // the tail is only for a lead byte that something else follows.
-        for want_tail in [false, true] {
-            assert_eq!(
-                super::convert_utf8_to_single_byte(b"ok\xe2\x82", false, false, want_tail, |_| 1),
-                Some((vec![b'o', b'k', 0xe2], 0))
-            );
-        }
-        assert_eq!(
-            super::convert_utf8_to_single_byte(b"ok\xe2x", false, false, true, |_| 1),
-            Some((vec![b'o', b'k'], 2))
-        );
-        // Invalid lead byte 0xff returns None.
-        assert_eq!(
-            super::convert_utf8_to_single_byte(b"ok\xff", false, false, false, |_| 1),
-            None
-        );
     }
 }

@@ -134,15 +134,6 @@ unsafe extern "C-unwind" {
         len: usize,
         newfile: i32,
     ) -> i32;
-    /// Run one `mbyte.iconv` step and report whether `errno == EINVAL` (incomplete).
-    pub fn reovim_upcall_l2_fileio_iconv_step(
-        fd: *mut c_void,
-        input: *mut *const u8,
-        left: *mut usize,
-        output: *mut *mut u8,
-        room: *mut usize,
-        incomplete: *mut bool,
-    ) -> usize;
     /// `value::mbyte::reovim_utf_head_off` callback for `fileio_read_decode`.
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     /// Read current buffer line count and binary flag for `fileio_read_decode`.
@@ -169,12 +160,10 @@ unsafe extern "C-unwind" {
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub fn reovim_upcall_l2_fileio_enc_canon_props(name: *const u8) -> i32;
     pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
-    pub fn reovim_upcall_l2_fileio_my_iconv_open(to: *const u8, from: *const u8) -> *mut c_void;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
         buf: *const c_void,
         eap: *const c_void,
     ) -> i32;
-    pub fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void);
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
     // PR A4k (`paths` core 9 modules)

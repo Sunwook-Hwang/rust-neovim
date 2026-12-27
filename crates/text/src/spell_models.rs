@@ -1,6 +1,7 @@
 //! Native-compatible dictionary records remain owned in place.
 use crate::spell_wordtree::{NodeId, WordTreeArena};
 use core::{ffi::c_void, ptr};
+use reovim_base::conversion::Conversion;
 use reovim_base::key_table::KeyTable;
 use std::collections::HashMap;
 
@@ -383,7 +384,7 @@ pub struct Syllable {
 /// `spellinfo_T` blob, 35 `OFF_SI_*` byte offsets, 6 `GArray`s, and `si_commonwords` `HashTable`).
 pub struct SpellInfo {
     /// Turns the text of the file that is read into 'encoding'.
-    pub conversion: Option<crate::upcalls::LineConversion>,
+    pub conversion: Conversion,
     pub arena: WordTreeArena,
     pub foldroot: Option<NodeId>,
     pub foldwcount: i32,
@@ -432,9 +433,19 @@ pub struct SpellInfo {
 }
 
 impl SpellInfo {
+    /// Has the text of the file that is read converted from `encoding`. False when there is no way
+    /// to do that, and the text is then read as it is.
+    pub fn convert_from(&mut self, encoding: &[u8]) -> bool {
+        let editor = reovim_base::option_values::ENCODING.read();
+        let conversion = Conversion::new(encoding, editor.to_bytes());
+        let found = conversion.is_some();
+        self.conversion = conversion.unwrap_or_default();
+        found
+    }
+
     pub fn new(verbose: bool, ascii: bool) -> Self {
         Self {
-            conversion: None,
+            conversion: Conversion::None,
             arena: WordTreeArena::new(),
             foldroot: None,
             foldwcount: 0,

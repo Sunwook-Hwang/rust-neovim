@@ -269,16 +269,6 @@ pub fn encoding_skip_len(bytes: &[u8]) -> usize {
     }
 }
 
-/// # Safety
-/// p is a terminated string; returned pointer aliases it.
-pub unsafe fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
-    // SAFETY: `p` is a readable NUL-terminated C string and `skip <= bytes.len()`.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(p.cast_const().cast()).to_bytes();
-        p.add(encoding_skip_len(bytes))
-    }
-}
-
 #[inline]
 fn compare_nul_bounded_bytes(a: &[u8], b: &[u8]) -> i32 {
     let mut ai = a.iter().copied().take_while(|&x| x != 0);

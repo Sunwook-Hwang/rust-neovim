@@ -27,27 +27,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
 }
 
 /// # Safety
-/// All output pointers must be non-null writable.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_step")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(
-    fd: *mut c_void,
-    input: *mut *const u8,
-    left: *mut usize,
-    output: *mut *mut u8,
-    room: *mut usize,
-    incomplete: *mut bool,
-) -> usize {
-    // SAFETY: forwards to `mbyte.iconv` and reads the iconv errno slot.
-    unsafe {
-        let result = crate::value::mbyte::retired::mbyte_hf::iconv(fd, input, left, output, room);
-        *incomplete = result == usize::MAX
-            && crate::value::mbyte::retired::mbyte_hf::get_errno()
-                == *crate::value::mbyte::retired::mbyte_hf::errnos().add(1);
-        result
-    }
-}
-
-/// # Safety
 /// `line_count`/`is_binary` must be non-null writable.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_decode_context")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
@@ -154,25 +133,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_enc_canon_props(name: *c
     // SAFETY: Caller passes valid NUL-terminated encoding name.
     let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
     reovim_base::encoding::props(name.to_bytes())
-}
-
-/// Opens an iconv descriptor for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_my_iconv_open")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_my_iconv_open(
-    to: *const u8,
-    from: *const u8,
-) -> *mut c_void {
-    // SAFETY: Caller passes valid NUL-terminated encoding names.
-    unsafe { crate::value::mbyte::reovim_my_iconv_open(to.cast_mut(), from.cast_mut()) }
-}
-
-/// Closes an iconv descriptor for `reovim-storage::fileio_read_stream`.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_close")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_close(cd: *mut c_void) {
-    // SAFETY: Caller passes a valid iconv descriptor.
-    unsafe {
-        crate::value::mbyte::retired::mbyte_hf::iconv_close(cd);
-    }
 }
 
 /// Runs `'charconvert'` conversion for `reovim-storage::fileio_read_stream`.

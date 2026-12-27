@@ -6,15 +6,12 @@ use crate::spell_file_read::count_clusters_slice;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree as wordtree;
 use crate::upcalls::{
-    reovim_upcall_l3_canonical_encoding as canonical_encoding,
-    reovim_upcall_l3_line_conversion as line_conversion,
     reovim_upcall_l3_spell_wordfile_progress as wordfile_progress,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::ffi::CStr;
-use reovim_base::{text_file::LineReader, upcalls::os_time_secs as os_time};
+use reovim_base::{encoding, text_file::LineReader, upcalls::os_time_secs as os_time};
 use std::collections::HashSet;
-use std::ffi::CString;
 use wordtree::store_word as store;
 
 const OK: i32 = 1;
@@ -79,10 +76,13 @@ fn say_bytes(spin: &SpellInfo, prefix: &[u8], body: &[u8], suffix: &[u8]) {
 /// The text of `line` in 'encoding' with a NUL. `Ok(None)` when no conversion is needed, an error when
 /// the line cannot be converted.
 fn convert_line_if_needed(spin: &SpellInfo, line: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    let Some(convert) = &spin.conversion else {
+    if spin.conversion.is_none() {
         return Ok(None);
-    };
-    let mut text = convert(cstr_bytes(line)).ok_or(())?;
+    }
+    let mut text = spin
+        .conversion
+        .convert_exactly(cstr_bytes(line))
+        .ok_or(())?;
     text.push(0);
     Ok(Some(text))
 }
@@ -910,7 +910,7 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
         if line_buf[0] == b'/' {
             let directive = cstr_bytes(&line_buf[1..]);
             if directive.starts_with(b"encoding=") {
-                if spin.conversion.is_some() {
+                if !spin.conversion.is_none() {
                     report_message(
                         MessageKind::EncodingDuplicate,
                         fname,
@@ -929,19 +929,9 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
                 } else {
                     // Set up conversion from the file's encoding to 'encoding'.
                     let enc_arg_z = &line_buf[1 + 9..];
-                    if !ascii {
-                        let name = CStr::from_bytes_until_nul(enc_arg_z).unwrap_or_default();
-                        let encoding = CString::new(canonical_encoding(name)).unwrap_or_default();
-                        match line_conversion(&encoding) {
-                            Ok(conversion) => spin.conversion = conversion,
-                            Err(reovim_base::encoding::NoConversion) => report_message(
-                                MessageKind::EncodingUnsupported,
-                                fname,
-                                0,
-                                Some(name),
-                                0,
-                            ),
-                        }
+                    let name = CStr::from_bytes_until_nul(enc_arg_z).unwrap_or_default();
+                    if !ascii && !spin.convert_from(&encoding::canonize(name.to_bytes())) {
+                        report_message(MessageKind::EncodingUnsupported, fname, 0, Some(name), 0);
                     }
                 }
                 continue;

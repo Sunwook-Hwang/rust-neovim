@@ -511,7 +511,7 @@ pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
 }
 
 /// Pure Safe Rust directory scanner replacing `MaybeUninit<Request>` + `os_scandir` +
-/// `GArray`/`reovim_sort_strings`. Returns lexicographically sorted entry basenames.
+/// `GArray` and a sort of pointers. Returns lexicographically sorted entry basenames.
 /// `filter` receives each NUL-terminated entry name in that order, after the whole directory has been
 /// read: `< 0` stops, `0` skips, `> 0` keeps.
 pub fn read_dir_entries_filtered(
