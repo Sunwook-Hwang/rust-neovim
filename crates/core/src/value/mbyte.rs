@@ -535,10 +535,10 @@ pub type TextConversion = Box<dyn Fn(&[u8]) -> Option<Vec<u8>>>;
 pub fn text_conversion(
     from: &core::ffi::CStr,
     to: &core::ffi::CStr,
-) -> Result<Option<TextConversion>, ()> {
+) -> Result<Option<TextConversion>, reovim_base::encoding::NoConversion> {
     let mut conversion = ActiveConversion::new();
     if conversion.setup(Some(from), true, Some(to), true) == 0 {
-        return Err(());
+        return Err(reovim_base::encoding::NoConversion);
     }
     if conversion.0.kind == 0 {
         return Ok(None);

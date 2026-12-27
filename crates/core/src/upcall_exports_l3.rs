@@ -94,7 +94,9 @@ pub fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8> {
 /// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error when no
 /// conversion is known.
 #[unsafe(export_name = "reovim_upcall_l3_line_conversion")]
-pub fn reovim_upcall_l3_line_conversion(from: &CStr) -> Result<Option<LineConversion>, ()> {
+pub fn reovim_upcall_l3_line_conversion(
+    from: &CStr,
+) -> Result<Option<LineConversion>, reovim_base::encoding::NoConversion> {
     let to = reovim_base::option_values::ENCODING.read();
     crate::value::mbyte::text_conversion(from, &to)
 }

@@ -40,9 +40,9 @@ impl HeapText {
     /// `parts` one after the other: C `concat_str()`.
     #[must_use]
     pub fn concat(parts: &[&[u8]]) -> Self {
-        let length = parts.iter().fold(0, |sum: usize, part| {
-            sum.checked_add(part.len()).unwrap_or(usize::MAX)
-        });
+        let length = parts
+            .iter()
+            .fold(0, |sum: usize, part| sum.saturating_add(part.len()));
         let text = reovim_xmallocz(length).cast::<u8>();
         // SAFETY: `reovim_xmallocz` gives `length` writable bytes and a NUL, or ends the editor, so
         // `text` is not null, and the parts fill exactly those bytes.

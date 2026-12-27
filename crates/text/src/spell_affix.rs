@@ -843,7 +843,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
             if !ascii {
                 match line_conversion(&encoding) {
                     Ok(conversion) => spin.conversion = conversion,
-                    Err(()) => {
+                    Err(reovim_base::encoding::NoConversion) => {
                         message(M_CONV_UNSUPPORTED, Some(fname_cstr), 0, Some(&encoding));
                     }
                 }

@@ -2,6 +2,10 @@
 use crate::{editor_globals::FENC_DEFAULT, text_unicode::encoding_skip_len};
 use std::ffi::{CStr, CString};
 
+/// No conversion from one encoding to another is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoConversion;
+
 struct Encoding {
     name: &'static CStr,
     props: i32,

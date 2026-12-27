@@ -934,7 +934,7 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
                         let encoding = CString::new(canonical_encoding(name)).unwrap_or_default();
                         match line_conversion(&encoding) {
                             Ok(conversion) => spin.conversion = conversion,
-                            Err(()) => report_message(
+                            Err(reovim_base::encoding::NoConversion) => report_message(
                                 MessageKind::EncodingUnsupported,
                                 fname,
                                 0,

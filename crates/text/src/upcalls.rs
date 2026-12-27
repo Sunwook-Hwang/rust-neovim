@@ -49,8 +49,9 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_canonical_encoding(name: &CStr) -> Vec<u8>;
     /// How to turn text in encoding `from` into 'encoding': `Ok(None)` when it is the same, an error
     /// when no conversion is known.
-    pub safe fn reovim_upcall_l3_line_conversion(from: &CStr)
-    -> Result<Option<LineConversion>, ()>;
+    pub safe fn reovim_upcall_l3_line_conversion(
+        from: &CStr,
+    ) -> Result<Option<LineConversion>, reovim_base::encoding::NoConversion>;
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
     pub safe fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, word: &CStr);
     pub safe fn reovim_upcall_l3_spell_sugfile_show(text: &CStr);

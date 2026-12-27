@@ -15,6 +15,8 @@ use reovim_state::value::Value;
 use reovim_state::value::abi_types::Exarg;
 use reovim_state::value::abi_types::ScriptContext;
 
+type SuggestionFile = fn(&core::ffi::CStr, &core::ffi::CStr, &mut dyn FnMut(&[u8], i32));
+
 macro_rules! check_upcall {
     ($name:ident, $def:path, $ty:ty) => {
         const _: () = {
@@ -389,10 +391,18 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_enc_canonize;
     let _: fn(&[u8]) = reovim_storage::upcalls::reovim_upcall_l3_smsg;
-    let _: fn(&core::ffi::CStr) -> Result<Option<reovim_text::upcalls::LineConversion>, ()> =
-        reovim_text::upcalls::reovim_upcall_l3_line_conversion;
-    let _: fn(&core::ffi::CStr) -> Result<Option<reovim_text::upcalls::LineConversion>, ()> =
-        crate::upcall_exports_l3::reovim_upcall_l3_line_conversion;
+    let _: fn(
+        &core::ffi::CStr,
+    ) -> Result<
+        Option<reovim_text::upcalls::LineConversion>,
+        reovim_base::encoding::NoConversion,
+    > = reovim_text::upcalls::reovim_upcall_l3_line_conversion;
+    let _: fn(
+        &core::ffi::CStr,
+    ) -> Result<
+        Option<reovim_text::upcalls::LineConversion>,
+        reovim_base::encoding::NoConversion,
+    > = crate::upcall_exports_l3::reovim_upcall_l3_line_conversion;
     let _: fn(&[u8]) = reovim_text::upcalls::reovim_upcall_l3_smsg;
     let _: fn(&[u8]) = crate::upcall_exports_l3::reovim_upcall_l3_smsg;
     let _: fn(i32, i32, &core::ffi::CStr) =
@@ -401,10 +411,8 @@ const _: () = {
         crate::upcall_exports_l3::reovim_upcall_l3_spell_wordfile_progress;
     let _: fn(&core::ffi::CStr) = reovim_text::upcalls::reovim_upcall_l3_spell_sugfile_show;
     let _: fn(&core::ffi::CStr) = crate::upcall_exports_l3::reovim_upcall_l3_spell_sugfile_show;
-    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut dyn FnMut(&[u8], i32)) =
-        reovim_text::upcalls::reovim_upcall_l3_spell_sugdrive_expr_each;
-    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut dyn FnMut(&[u8], i32)) =
-        crate::upcall_exports_l3::reovim_upcall_l3_spell_sugdrive_expr_each;
+    let _: SuggestionFile = reovim_text::upcalls::reovim_upcall_l3_spell_sugdrive_expr_each;
+    let _: SuggestionFile = crate::upcall_exports_l3::reovim_upcall_l3_spell_sugdrive_expr_each;
     let _: fn() -> Option<Vec<u8>> = reovim_text::upcalls::reovim_upcall_l3_data_home;
     let _: fn() -> Option<Vec<u8>> = crate::upcall_exports_l3::reovim_upcall_l3_data_home;
     let _: fn() -> Option<std::ffi::CString> = reovim_text::upcalls::reovim_upcall_l3_tempname;
