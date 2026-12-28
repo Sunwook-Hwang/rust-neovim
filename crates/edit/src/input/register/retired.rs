@@ -9,9 +9,11 @@ use super::{SpecialRegister, YankRegister, controller, put};
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{
     ffi::{CStr, c_char, c_void},
+    mem::MaybeUninit,
     ptr, slice,
 };
 use reovim_base::{
+    heap_text::HeapText,
     registers::{self, Slot},
     yank_register::RegisterLine,
 };
@@ -74,16 +76,8 @@ entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
     registers::previous().map_or(ptr::null_mut(),registers::address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
 
-/// # Safety
-/// `new_line` is null or an `xmalloc`-allocated NUL-terminated C string handed over for release.
-#[unsafe(export_name = "set_expr_line")]
-pub unsafe extern "C-unwind" fn entry_set_expr_line(new_line: *mut u8) {
-    let line = (!new_line.is_null()).then(|| {
-        // SAFETY: Caller hands over an `xmalloc`-allocated NUL-terminated string.
-        unsafe { RegisterLine::from_raw(new_line, CStr::from_ptr(new_line.cast()).count_bytes()) }
-    });
-    super::set_expression(line.as_ref().map(RegisterLine::as_bytes));
-}
+entry!(safe "set_expr_line",entry_set_expr_line,(new_line:Option<HeapText>)->(),
+    super::set_expression(new_line.as_deref().map(CStr::to_bytes)));
 
 entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,
     super::expression_result().map_or(ptr::null_mut(),RegisterLine::into_raw));
@@ -289,31 +283,16 @@ pub unsafe extern "C-unwind" fn entry_write_reg_contents_ex(
     super::write_register(name, text, must_append, yank_type, block_len);
 }
 
-/// C fills in the lines afterwards, so the old fields are overwritten and not freed.
-///
-/// # Safety
-/// `reg` is writable and `regtype` borrows `regtype.size` readable bytes when non-empty.
-#[unsafe(export_name = "prepare_yankreg_from_object")]
-pub unsafe extern "C-unwind" fn entry_prepare_yankreg_from_object(
-    reg: Register,
-    regtype: ApiString,
-    _lines: usize,
-) -> bool {
-    // SAFETY: Caller provides a valid `ApiString` and writable `reg` slot.
-    unsafe {
-        let bytes = if regtype.size == 0 || regtype.data.is_null() {
-            &[]
-        } else {
-            slice::from_raw_parts(regtype.data, regtype.size)
-        };
-        let register = super::prepare_register(bytes);
-        let valid = register.is_some();
-        if let Some(register) = register {
-            reg.write(register);
-        }
-        valid
+// C fills in the lines afterwards, so the old fields are overwritten and not freed.
+entry!(safe "prepare_yankreg_from_object",entry_prepare_yankreg_from_object,(reg:&mut MaybeUninit<YankRegister>,regtype:ApiString,_lines:usize)->bool,{
+    let bytes=crate::script::api_value::string_bytes(&regtype);
+    if let Some(register)=super::prepare_register(bytes) {
+        reg.write(register);
+        true
+    } else {
+        false
     }
-}
+});
 
 entry!(safe "finish_yankreg_from_object",entry_finish_yankreg_from_object,(reg:&mut YankRegister,clipboard_adjust:bool)->(),
     super::finish_register(reg,clipboard_adjust));

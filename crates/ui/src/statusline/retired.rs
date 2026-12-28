@@ -9,7 +9,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::click_table::ClickAction;
+use reovim_base::{click_table::ClickAction, cstr_arg::CStrArg};
 use reovim_state::typed_refs::LiveWindow;
 use std::rc::Rc;
 
@@ -260,24 +260,20 @@ fn lend_records(
 // C entry points of the retired `statusline.c`, for plugins that call them.
 
 /// # Safety
-/// `buf` points to at least `NAME_CAPACITY` writable bytes, and `stcp` is null or a valid `StatusColumn`.
+/// `buf` points to at least `NAME_CAPACITY` writable bytes.
 #[unsafe(export_name = "build_statuscol_str")]
 pub unsafe extern "C" fn build_statuscol_str(
     wp: *mut c_void,
     lnum: i32,
     relnum: i32,
     buf: *mut u8,
-    stcp: *mut StatusColumn,
+    stcp: Option<&mut StatusColumn>,
 ) -> i32 {
-    let Some(win) = LiveWindow::from_raw(wp) else {
+    let (Some(win), Some(column)) = (LiveWindow::from_raw(wp), stcp) else {
         return 0;
     };
-    // SAFETY: Caller guarantees `stcp` is null or writable `StatusColumn` and `buf` holds `NAME_CAPACITY` bytes.
-    let (Some(column), out) = (unsafe { stcp.as_mut() }, unsafe {
-        core::slice::from_raw_parts_mut(buf, super::NAME_CAPACITY)
-    }) else {
-        return 0;
-    };
+    // SAFETY: Caller guarantees `buf` holds `NAME_CAPACITY` writable bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, super::NAME_CAPACITY) };
     let mut highlights = Vec::new();
     let width = super::build_statuscol_str(win, (lnum, relnum), out, &mut highlights, column);
     column.c_records = lend_records(buf, &highlights, Vec::new()).0 as usize;
@@ -288,33 +284,28 @@ pub unsafe extern "C" fn build_statuscol_str(
 //   int opt_scope, schar_T fillchar, int maxwidth, stl_hlrec_t **hltab, size_t *hltab_len,
 //   StlClickRecord **tabtab, statuscol_T *stcp)`
 /// # Safety
-/// `out` has `outlen` writable bytes, `fmt` is a NUL-terminated C string, and non-null out-pointers are writable.
+/// `out` has `outlen` writable bytes.
 #[unsafe(export_name = "build_stl_str_hl")]
 pub unsafe extern "C" fn build_stl_str_hl(
     wp: *mut c_void,
     out: *mut u8,
     outlen: usize,
-    fmt: *mut u8,
+    fmt: CStrArg<'_>,
     opt_idx: i32,
     opt_scope: i32,
     fillchar: u32,
     maxwidth: i32,
-    hltab: *mut *mut NativeHighlight,
-    hltab_len: *mut usize,
-    tabtab: *mut *mut NativeClick,
-    stcp: *mut StatusColumn,
+    hltab: Option<&mut *mut NativeHighlight>,
+    hltab_len: Option<&mut usize>,
+    tabtab: Option<&mut *mut NativeClick>,
+    stcp: Option<&mut StatusColumn>,
 ) -> i32 {
     let Some(win) = LiveWindow::from_raw(wp) else {
         return 0;
     };
-    // SAFETY: Caller supplies NUL-terminated `fmt`, writable `out[..outlen]`, and valid nullable out-pointers.
-    let (format, out_buf, column) = unsafe {
-        (
-            CStr::from_ptr(fmt.cast()).to_owned(),
-            core::slice::from_raw_parts_mut(out, outlen),
-            stcp.as_mut(),
-        )
-    };
+    let format = fmt.text().to_owned();
+    // SAFETY: Caller supplies writable `out[..outlen]`.
+    let out_buf = unsafe { core::slice::from_raw_parts_mut(out, outlen) };
     let source = LineFormat {
         format: &format,
         option: opt_idx,
@@ -324,23 +315,20 @@ pub unsafe extern "C" fn build_stl_str_hl(
     };
     let (mut highlights, mut clicks) = (Vec::new(), Vec::new());
     let marks = LineMarks {
-        highlights: (!hltab.is_null()).then_some(&mut highlights),
-        clicks: (!tabtab.is_null()).then_some(&mut clicks),
+        highlights: hltab.is_some().then_some(&mut highlights),
+        clicks: tabtab.is_some().then_some(&mut clicks),
     };
-    let width = super::build_line(win, out_buf, &source, marks, column);
-    // SAFETY: Non-null `hltab_len`, `hltab`, `tabtab` are writable per C ABI contract.
-    unsafe {
-        if let Some(length) = hltab_len.as_mut() {
-            *length = highlights.len();
+    let width = super::build_line(win, out_buf, &source, marks, stcp);
+    if let Some(length) = hltab_len {
+        *length = highlights.len();
+    }
+    if hltab.is_some() || tabtab.is_some() {
+        let (highlights, clicks) = lend_records(out, &highlights, clicks);
+        if let Some(table) = hltab {
+            *table = highlights;
         }
-        if !hltab.is_null() || !tabtab.is_null() {
-            let (highlights, clicks) = lend_records(out, &highlights, clicks);
-            if let Some(table) = hltab.as_mut() {
-                *table = highlights;
-            }
-            if let Some(table) = tabtab.as_mut() {
-                *table = clicks;
-            }
+        if let Some(table) = tabtab {
+            *table = clicks;
         }
     }
     width

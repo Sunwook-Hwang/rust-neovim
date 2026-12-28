@@ -16,6 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr, slice,
 };
+use reovim_base::cstr_arg::CStrArg;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// Fixed-capacity inline buffer for the current batched redraw event name (`< 32` bytes).
@@ -1770,17 +1771,8 @@ macro_rules! entry {
             $body
         }
     };
-    ($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/ui.c` entry-point contract.
-            unsafe { $body }
-        }
-    };
 }
-entry!(remote_ui_disconnect,(id:u64,e:*mut ApiError,error_exit:bool)->(),disconnect(id,e.as_mut(),error_exit));
+entry!(remote_ui_disconnect,safe,(id:u64,e:Option<&mut ApiError>,error_exit:bool)->(),disconnect(id,e,error_exit));
 // C defines this only under EXITFREE;the unconditional export is unreferenced otherwise.
 entry!(remote_ui_free_all_mem,safe,()->(),free_all());
 entry!(remote_ui_wait_for_attach,safe,()->(),wait());
@@ -1788,36 +1780,69 @@ entry!(nvim_ui_attach,safe,(id:u64,width:i64,height:i64,options:Dict,e:&mut ApiE
 entry!(ui_attach,safe,(id:u64,width:i64,height:i64,rgb:bool,e:&mut ApiError)->(),legacy_attach(id,width,height,rgb,e));
 entry!(nvim_ui_set_focus,safe,(id:u64,gained:bool,e:&mut ApiError)->(),focus(id,gained,e));
 entry!(nvim_ui_detach,safe,(id:u64,e:&mut ApiError)->(),detach(id,e));
-entry!(remote_ui_connect,(id:u64,address:*mut u8,e:*mut ApiError)->(),connect(id,CStr::from_ptr(address.cast()),&mut *e));
+entry!(remote_ui_connect,safe,(id:u64,address:CStrArg<'_>,e:&mut ApiError)->(),connect(id,address.text(),e));
 entry!(remote_ui_stop,safe,(ui:*mut RemoteUi)->(),stop(ui));
 entry!(nvim_ui_try_resize,safe,(id:u64,width:i64,height:i64,e:&mut ApiError)->(),resize(id,width,height,e));
 entry!(nvim_ui_set_option,safe,(id:u64,name:String,value:Object,e:&mut ApiError)->(),option(id,name,value,e));
 entry!(nvim_ui_try_resize_grid,safe,(id:u64,grid:i64,width:i64,height:i64,e:&mut ApiError)->(),resize_grid(id,grid,width,height,e));
 entry!(nvim_ui_pum_set_height,safe,(id:u64,height:i64,e:&mut ApiError)->(),popup_height(id,height,e));
 entry!(nvim_ui_pum_set_bounds,safe,(id:u64,width:f64,height:f64,row:f64,col:f64,e:&mut ApiError)->(),popup_bounds(id,width,height,row,col,e));
-entry!(remote_ui_grid_clear,(ui:*mut RemoteUi,grid:i64)->(),grid_clear(&mut *ui,grid));
-entry!(remote_ui_grid_resize,(ui:*mut RemoteUi,grid:i64,width:i64,height:i64)->(),grid_resize(&mut *ui,grid,width,height));
-entry!(remote_ui_grid_scroll,(ui:*mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->(),grid_scroll(&mut *ui,grid,top,bottom,left,right,rows,cols));
-entry!(remote_ui_default_colors_set,(ui:*mut RemoteUi,fg:i64,bg:i64,sp:i64,cterm_fg:i64,cterm_bg:i64)->(),colors(&mut *ui,fg,bg,sp,cterm_fg,cterm_bg));
-entry!(ui_send_all_hls,(ui:*mut RemoteUi)->(),send_all_highlights(&mut *ui));
-entry!(remote_ui_hl_attr_define,(ui:*mut RemoteUi,id:i64,rgb:HlAttrs,cterm:HlAttrs,info:Array)->(),attr_define(&mut *ui,id,rgb,cterm,info));
-entry!(remote_ui_highlight_set,(ui:*mut RemoteUi,id:i32)->(),highlight_set(&mut *ui,id));
-entry!(remote_ui_grid_cursor_goto,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->(),grid_cursor(&mut *ui,grid,row,col));
-entry!(remote_ui_cursor_goto,(ui:*mut RemoteUi,row:i64,col:i64)->(),cursor(&mut *ui,row,col));
-entry!(remote_ui_put,(ui:*mut RemoteUi,cell:*const u8)->(),put_cell_bytes(&mut *ui, CStr::from_ptr(cell.cast()).to_bytes()));
-entry!(remote_ui_raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),{
+entry!(remote_ui_grid_clear,safe,(ui:&mut RemoteUi,grid:i64)->(),grid_clear(ui,grid));
+entry!(remote_ui_grid_resize,safe,(ui:&mut RemoteUi,grid:i64,width:i64,height:i64)->(),grid_resize(ui,grid,width,height));
+entry!(remote_ui_grid_scroll,safe,(ui:&mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->(),grid_scroll(ui,grid,top,bottom,left,right,rows,cols));
+entry!(remote_ui_default_colors_set,safe,(ui:&mut RemoteUi,fg:i64,bg:i64,sp:i64,cterm_fg:i64,cterm_bg:i64)->(),colors(ui,fg,bg,sp,cterm_fg,cterm_bg));
+entry!(ui_send_all_hls,safe,(ui:&mut RemoteUi)->(),send_all_highlights(ui));
+entry!(remote_ui_hl_attr_define,safe,(ui:&mut RemoteUi,id:i64,rgb:HlAttrs,cterm:HlAttrs,info:Array)->(),attr_define(ui,id,rgb,cterm,info));
+entry!(remote_ui_highlight_set,safe,(ui:&mut RemoteUi,id:i32)->(),highlight_set(ui,id));
+entry!(remote_ui_grid_cursor_goto,safe,(ui:&mut RemoteUi,grid:i64,row:i64,col:i64)->(),grid_cursor(ui,grid,row,col));
+entry!(remote_ui_cursor_goto,safe,(ui:&mut RemoteUi,row:i64,col:i64)->(),cursor(ui,row,col));
+entry!(remote_ui_put,safe,(ui:&mut RemoteUi,cell:CStrArg<'_>)->(),put_cell_bytes(ui,cell.text().to_bytes()));
+
+/// # Safety
+/// When `end > start`, `chunk` and `attrs` point to at least `(end - start) as usize` readable items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn remote_ui_raw_line(
+    ui: &mut RemoteUi,
+    grid: i64,
+    row: i64,
+    start: i64,
+    end: i64,
+    clear: i64,
+    clear_attr: i64,
+    flags: i32,
+    chunk: *const u32,
+    attrs: *const i32,
+) {
     let ncells = (end - start).max(0) as usize;
     let (chunk_slice, attrs_slice) = if ncells == 0 || chunk.is_null() || attrs.is_null() {
         (&[][..], &[][..])
     } else {
-        (slice::from_raw_parts(chunk, ncells), slice::from_raw_parts(attrs, ncells))
+        // SAFETY: Caller supplies `ncells` readable cells and attrs for `remote_ui_raw_line`.
+        unsafe {
+            (
+                slice::from_raw_parts(chunk, ncells),
+                slice::from_raw_parts(attrs, ncells),
+            )
+        }
     };
-    raw_line(&mut *ui,grid,row,start,end,clear,clear_attr,flags,chunk_slice,attrs_slice);
-});
-entry!(remote_ui_flush,(ui:*mut RemoteUi)->(),flush(&mut *ui));
-entry!(remote_ui_ui_send,(ui:*mut RemoteUi,content:String)->(),ui_send(&mut *ui,content));
-entry!(remote_ui_flush_pending_data,(ui:*mut RemoteUi)->(),pending(&mut *ui));
-entry!(remote_ui_event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->(),event(&mut *ui,CStr::from_ptr(name.cast()),args));
+    raw_line(
+        ui,
+        grid,
+        row,
+        start,
+        end,
+        clear,
+        clear_attr,
+        flags,
+        chunk_slice,
+        attrs_slice,
+    );
+}
+
+entry!(remote_ui_flush,safe,(ui:&mut RemoteUi)->(),flush(ui));
+entry!(remote_ui_ui_send,safe,(ui:&mut RemoteUi,content:String)->(),ui_send(ui,content));
+entry!(remote_ui_flush_pending_data,safe,(ui:&mut RemoteUi)->(),pending(ui));
+entry!(remote_ui_event,safe,(ui:&mut RemoteUi,name:CStrArg<'_>,args:Array)->(),event(ui,name.text(),args));
 entry!(nvim_ui_send,safe,(id:u64,content:String,e:&mut ApiError)->(),broadcast(id,content,e));
 
 // Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
@@ -1833,12 +1858,10 @@ pub(crate) fn push_event(ui: &mut RemoteUi, name: &'static CStr, args: &mut [Obj
 }
 macro_rules! event {
     ($symbol:ident,$name:literal,($($arg:ident:$ty:ty=>$obj:expr),*)) => {
-        /// # Safety
-        /// Retains the generated C remote UI event contract;`ui` is an attached Native RemoteUI.
+        /// Retains the generated C remote UI event contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol(ui:*mut RemoteUi$(,$arg:$ty)*) {
-            // SAFETY: Caller supplies a live attached `RemoteUi` pointer on the main thread.
-            unsafe { push_event(&mut *ui, $name, &mut [$($obj),*]) }
+        pub extern "C-unwind" fn $symbol(ui: &mut RemoteUi$(,$arg:$ty)*) {
+            push_event(ui, $name, &mut [$($obj),*])
         }
     };
 }

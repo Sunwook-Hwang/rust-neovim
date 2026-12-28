@@ -70,14 +70,12 @@ entry!(
     super::reovim_pum_get_height()
 );
 
-/// # Safety
-/// Retains the C entry point of the retired `popupmenu.c`; `dict` is null or a valid mutable `Dict`.
-#[unsafe(export_name = "pum_set_event_info")]
-pub unsafe extern "C" fn pum_set_event_info(dict: *mut crate::value::Dict) {
-    // SAFETY: C caller guarantees `dict` is null or a valid mutable `Dict`.
-    let dict = unsafe { dict.as_mut() };
-    super::reovim_pum_set_event_info(dict);
-}
+entry!(
+    safe "pum_set_event_info",
+    pum_set_event_info,
+    (dict: Option<&mut crate::value::Dict>),
+    super::reovim_pum_set_event_info(dict)
+);
 
 entry!(
     safe "pum_make_popup",

@@ -31,39 +31,37 @@ pub(super) static ERROR_TEXTS: [&core::ffi::CStr; 14] = [
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.
 
 /// # Safety
-/// `buf` has at least `2 * MAX_SCHAR_SIZE + 1` writable bytes and `sign_text` points to `[u32; 2]`.
+/// `buf` has at least `2 * MAX_SCHAR_SIZE + 1` writable bytes.
 #[unsafe(export_name = "describe_sign_text")]
-pub unsafe extern "C-unwind" fn describe_sign_text(buf: *mut u8, sign_text: *const u32) -> usize {
-    // SAFETY: Caller supplies a writable output buffer and a 2-element `schar_T` array.
-    let (arr, out) = unsafe {
-        let arr = *sign_text.cast::<[u32; 2]>();
-        let need = crate::grid::controller::schar_len(arr[0])
-            + if arr[0] == 0 {
-                0
-            } else {
-                crate::grid::controller::schar_len(arr[1])
-            }
-            + 1;
-        (arr, core::slice::from_raw_parts_mut(buf, need))
-    };
-    super::describe_sign_text_into(out, &arr)
+pub unsafe extern "C-unwind" fn describe_sign_text(buf: *mut u8, sign_text: &[u32; 2]) -> usize {
+    let need = crate::grid::controller::schar_len(sign_text[0])
+        + if sign_text[0] == 0 {
+            0
+        } else {
+            crate::grid::controller::schar_len(sign_text[1])
+        }
+        + 1;
+    // SAFETY: Caller supplies a writable output buffer of at least `need` bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, need) };
+    super::describe_sign_text_into(out, sign_text)
 }
 
 /// # Safety
-/// `sign_text` points to a writable `[u32; 2]` and `text` is a writable NUL-terminated C string.
+/// `text` is a writable NUL-terminated C string.
 #[unsafe(export_name = "init_sign_text")]
 pub unsafe extern "C-unwind" fn init_sign_text(
     sp: *mut Definition,
-    sign_text: *mut u32,
+    sign_text: &mut [u32; 2],
     text: *mut u8,
 ) -> i32 {
-    // SAFETY: Caller passes writable `sign_text` (`[u32; 2]`) and writable NUL-terminated `text`.
-    let (buffer, out) = unsafe {
+    // SAFETY: Caller passes writable NUL-terminated `text`.
+    let buffer = unsafe {
         let len = core::ffi::CStr::from_ptr(text.cast()).count_bytes();
-        (
-            core::slice::from_raw_parts_mut(text, len + 1),
-            &mut *sign_text.cast::<[u32; 2]>(),
-        )
+        core::slice::from_raw_parts_mut(text, len + 1)
     };
-    i32::from(super::init_sign_text_in_place(buffer, !sp.is_null(), out))
+    i32::from(super::init_sign_text_in_place(
+        buffer,
+        !sp.is_null(),
+        sign_text,
+    ))
 }

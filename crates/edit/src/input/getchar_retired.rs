@@ -13,7 +13,7 @@ use core::{
     ptr,
 };
 
-use crate::ffi::libc_ext::{fprintf, stderr};
+use std::io::Write as _;
 
 const ON_KEY_INIT_CAP: usize = 51;
 
@@ -170,16 +170,14 @@ pub(super) fn on_key_reset_with(used: Vec<u8>) {
     ON_KEY_BUF.with_borrow_mut(|b| b.reset_with(used));
 }
 
-const fn s(text: &CStr) -> *const u8 {
-    text.as_ptr().cast()
-}
-
 pub(super) fn reovim_script_stdin_error(name: &core::ffi::CStr, error: i32) {
-    // SAFETY: `name` is a valid NUL-terminated path and `error` is a libuv error code.
-    unsafe {
-        let fmt = s(c"Cannot open for reading: \"%s\": %s\n");
-        fprintf(stderr, fmt, name.as_ptr(), UvError(error).message_ptr());
-    }
+    let err = UvError(error).message();
+    let mut stderr = std::io::stderr();
+    let _ = stderr.write_all(b"Cannot open for reading: \"");
+    let _ = stderr.write_all(name.to_bytes());
+    let _ = stderr.write_all(b"\": ");
+    let _ = stderr.write_all(err.as_bytes());
+    let _ = stderr.write_all(b"\n");
 }
 
 #[allow(unused_unsafe, dead_code)]

@@ -319,24 +319,19 @@ export!("server_stop", entry_server_stop, |endpoint,
 });
 
 /// The C name of nvim: the addresses as C strings of their own, and how many there are.
-///
-/// # Safety
-/// `size` is writable.
 #[unsafe(export_name = "server_address_list")]
-pub unsafe extern "C" fn entry_server_address_list(size: *mut usize) -> *mut *mut u8 {
+pub extern "C" fn entry_server_address_list(size: &mut usize) -> *mut *mut u8 {
     let list: Vec<*mut u8> = addresses()
         .iter()
         .map(|address| crate::value::duplicate_bytes(address.to_bytes()))
         .collect();
     let bytes = size_of_val(list.as_slice());
-    // SAFETY: the caller gives the place of the count, and the list is copied to C memory of its size.
-    unsafe {
-        size.write(list.len());
-        if list.is_empty() {
-            return ptr::null_mut();
-        }
-        crate::allocation::reovim_xmemdupz(list.as_ptr().cast(), bytes).cast()
+    *size = list.len();
+    if list.is_empty() {
+        return ptr::null_mut();
     }
+    // SAFETY: the list is copied to C memory of its exact byte length.
+    unsafe { crate::allocation::reovim_xmemdupz(list.as_ptr().cast(), bytes).cast() }
 }
 
 #[unsafe(export_name = "server_teardown")]

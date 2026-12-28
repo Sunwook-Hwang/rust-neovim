@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
-use super::stack::{At, LuaStack, Slot, Stack};
+use super::stack::{At, LuaStack, Slot};
 use crate::allocation::Arena;
 use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
@@ -935,25 +935,27 @@ pub(super) fn init_types(lua: LuaStack) {
     lua.raw_set(-3);
 }
 
-#[derive(Clone, Copy)]
-struct ValueItem {
-    value: *mut Value,
-    length: usize,
-    container: bool,
-    special: bool,
+enum PopContainer {
+    Array {
+        list: value::owned::OwnedList,
+        length: usize,
+    },
+    Dict {
+        dict: value::owned::OwnedDict,
+        pending_key: Option<Vec<u8>>,
+    },
+    SpecialMap {
+        outer: value::owned::OwnedDict,
+        val_list: value::owned::OwnedList,
+        pending_key: Option<Vec<u8>>,
+    },
+}
+
+struct PopFrame {
+    container: PopContainer,
     index: i32,
 }
-impl ValueItem {
-    fn leaf(value: *mut Value) -> Self {
-        Self {
-            value,
-            length: 0,
-            container: false,
-            special: false,
-            index: 0,
-        }
-    }
-}
+
 /// Pure Safe Rust scalar Lua-to-`Value` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
 fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
     match lua_type {
@@ -972,11 +974,14 @@ fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
 }
 
 /// Pure Safe Rust parent-table cycle check for `pop_value`.
-fn find_recursive_parent(lua: LuaStack, stack: &Stack<ValueItem>) -> Option<*mut Value> {
-    for index in 0..stack.len() {
-        let parent = stack.item(index);
-        if parent.container && lua.raw_equal(-1, parent.index) {
-            return Some(parent.value);
+fn find_recursive_parent(lua: LuaStack, frames: &[PopFrame]) -> Option<Value> {
+    for frame in frames {
+        if lua.raw_equal(-1, frame.index) {
+            return Some(match &frame.container {
+                PopContainer::Array { list, .. } => Value::from(list.clone()),
+                PopContainer::Dict { dict, .. } => Value::from(dict.clone()),
+                PopContainer::SpecialMap { val_list, .. } => Value::from(val_list.clone()),
+            });
         }
     }
     None
@@ -990,171 +995,222 @@ const fn value_error_cstr(lua_type: i32) -> &'static core::ffi::CStr {
     }
 }
 
+fn attach_popped_value(frames: &mut [PopFrame], output: &mut Value, val: Value) {
+    match frames.last_mut() {
+        None => *output = val,
+        Some(frame) => match &mut frame.container {
+            PopContainer::Array { list, .. } => {
+                list.append_owned(val);
+            }
+            PopContainer::Dict { dict, pending_key } => {
+                let key = pending_key.take().expect("dict key");
+                let name = value::dict_item::item_name(&key);
+                if dict.add_item(name, val, 0).is_err() {
+                    std::process::abort();
+                }
+            }
+            PopContainer::SpecialMap {
+                val_list,
+                pending_key,
+                ..
+            } => {
+                let key = pending_key.take().expect("special map key");
+                let mut pair = value::owned::OwnedList::with_capacity(2);
+                pair.append_owned(decode::decode_bytes(Some(&key), true));
+                pair.append_owned(val);
+                val_list.append_owned(pair.into());
+            }
+        },
+    }
+}
+
 /// Takes the value at the top of the stack into `output`; false when it has no Vim value.
 pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
-    // SAFETY: The items on the work stack are `output` and values inside it, which stay in place while
-    // their container is filled.
-    unsafe {
-        let mut success = true;
-        let initial = lua.get_top();
-        let mut stack = Stack::new();
-        stack.push(ValueItem::leaf(output));
-        while success && stack.len() != 0 {
+    enum Step {
+        Leaf(Value),
+        Container(PopFrame),
+    }
+
+    let mut success = true;
+    let initial = lua.get_top();
+    *output = Value::new(TypedPayload::Number(0));
+    let mut frames: Vec<PopFrame> = Vec::new();
+
+    loop {
+        if !lua.check_stack(lua.get_top() + 3) {
+            converter_retired::reovim_lua_stack_error(lua.get_top() + 3);
+            success = false;
+            break;
+        }
+        let lua_type = lua.type_at(-1);
+        let step = if let Some(scalar) = pop_scalar_value(lua, lua_type) {
+            Step::Leaf(scalar)
+        } else {
+            match lua_type {
+                STRING => {
+                    let bytes = lua.bytes_at(-1);
+                    Step::Leaf(decode::decode_bytes(Some(bytes), false))
+                }
+                TABLE => {
+                    let mut reference = crate::value::typval_retired::LUA_NOREF;
+                    if lua.get_metatable(-1) {
+                        lua.pop(1);
+                        reference = lua.global_ref_of_top();
+                    }
+                    let props = traverse(lua, lua.top_slot());
+                    if let Some(parent_value) = find_recursive_parent(lua, &frames) {
+                        Step::Leaf(parent_value)
+                    } else {
+                        match props.kind {
+                            ARRAY_OBJECT => {
+                                let mut list = value::owned::OwnedList::with_capacity(
+                                    props.max_index as isize,
+                                );
+                                list.lua_ref = reference;
+                                if props.max_index == 0 {
+                                    Step::Leaf(list.into())
+                                } else {
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::Array {
+                                            list,
+                                            length: props.max_index,
+                                        },
+                                        index: lua.get_top(),
+                                    })
+                                }
+                            }
+                            DICT_OBJECT => {
+                                if props.string_keys == 0 {
+                                    let mut dict = value::owned::OwnedDict::new();
+                                    dict.lua_ref = reference;
+                                    Step::Leaf(dict.into())
+                                } else if props.string_with_nul {
+                                    let mut dict_val = Value::unknown();
+                                    decode::decode_map(&mut dict_val, props.string_keys as isize);
+                                    let outer =
+                                        dict_val.share_dict().expect("decode_map creates a dict");
+                                    let mut val_list = outer
+                                        .find_value(b"_VAL")
+                                        .and_then(Value::share_list)
+                                        .expect("a special dictionary has a _VAL");
+                                    dict_val.clear();
+                                    val_list.lua_ref = reference;
+                                    let table_index = lua.get_top();
+                                    lua.push_nil();
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::SpecialMap {
+                                            outer,
+                                            val_list,
+                                            pending_key: None,
+                                        },
+                                        index: table_index,
+                                    })
+                                } else {
+                                    let mut dict = value::owned::OwnedDict::new();
+                                    dict.lua_ref = reference;
+                                    let table_index = lua.get_top();
+                                    lua.push_nil();
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::Dict {
+                                            dict,
+                                            pending_key: None,
+                                        },
+                                        index: table_index,
+                                    })
+                                }
+                            }
+                            FLOAT_OBJECT => {
+                                Step::Leaf(Value::new(TypedPayload::Float(props.value)))
+                            }
+                            NIL => {
+                                crate::message::emsg_cstr(value_error_cstr(TABLE));
+                                success = false;
+                                break;
+                            }
+                            _ => std::process::abort(),
+                        }
+                    }
+                }
+                FUNCTION => {
+                    let reference = lua.global_ref_of_top();
+                    let engine = crate::script::ScriptEngine::Lua;
+                    let name = userfunc::register_script_ref(engine, reference);
+                    let copy = crate::value::duplicate_bytes(name.to_bytes());
+                    Step::Leaf(Value::new(TypedPayload::Func(copy)))
+                }
+                USERDATA => {
+                    if is_lua_nil_userdata(lua, lua.top_slot()) {
+                        Step::Leaf(Value::new(TypedPayload::Special(SPECIAL_NULL)))
+                    } else {
+                        crate::message::emsg_cstr(value_error_cstr(USERDATA));
+                        success = false;
+                        break;
+                    }
+                }
+                _ => {
+                    crate::message::emsg_cstr(value_error_cstr(lua_type));
+                    success = false;
+                    break;
+                }
+            }
+        };
+
+        match step {
+            Step::Leaf(val) => {
+                lua.pop(1);
+                attach_popped_value(&mut frames, output, val);
+            }
+            Step::Container(frame) => {
+                frames.push(frame);
+            }
+        }
+
+        let has_next_child = loop {
+            let Some(top) = frames.last_mut() else {
+                break false;
+            };
             if !lua.check_stack(lua.get_top() + 3) {
                 converter_retired::reovim_lua_stack_error(lua.get_top() + 3);
                 success = false;
-                break;
+                break false;
             }
-            let mut current = stack.pop();
-            if current.container {
-                if current.special || (*current.value).kind == 5 {
+            match &mut top.container {
+                PopContainer::Array { list, length } => {
+                    if list.items.len() < *length {
+                        lua.raw_geti(-1, list.len() + 1);
+                        break true;
+                    }
+                }
+                PopContainer::Dict { pending_key, .. }
+                | PopContainer::SpecialMap { pending_key, .. } => {
                     if next_string_key(lua, lua.top_slot().below(1)) {
-                        let bytes = lua.bytes_at(-2);
-                        if current.special {
-                            let pair = value::List::alloc_new(2);
-                            let key = decode::decode_bytes(Some(bytes), true);
-                            pair.append_owned(key);
-                            let slot =
-                                ptr::from_mut(pair.append_owned(Value::new(TypedPayload::Unknown)));
-                            stack.push(current);
-                            (*(*current.value).data.list.ptr()).append_list(pair);
-                            current = ValueItem::leaf(slot);
-                        } else {
-                            let dict = &mut *(*current.value).data.dict.ptr();
-                            let name = value::dict_item::item_name(bytes);
-                            let Ok(item) = dict.add_item(name, Value::unknown(), 0) else {
-                                std::process::abort();
-                            };
-                            stack.push(current);
-                            current = ValueItem::leaf(&raw mut item.value);
-                        }
-                    } else {
-                        lua.pop(1);
-                        continue;
-                    }
-                } else {
-                    let list = (*current.value).data.list.ptr();
-                    if (*list).items.len() == current.length {
-                        lua.pop(1);
-                        continue;
-                    }
-                    lua.raw_geti(-1, (*list).len() + 1);
-                    let slot =
-                        ptr::from_mut((*list).append_owned(Value::new(TypedPayload::Unknown)));
-                    stack.push(current);
-                    current = ValueItem::leaf(slot);
-                }
-            }
-            *current.value = Value::new(TypedPayload::Number(0));
-            let lua_type = lua.type_at(-1);
-            if let Some(scalar) = pop_scalar_value(lua, lua_type) {
-                *current.value = scalar;
-            } else {
-                match lua_type {
-                    STRING => {
-                        let bytes = lua.bytes_at(-1);
-                        *current.value = decode::decode_bytes(Some(bytes), false);
-                    }
-                    TABLE => {
-                        let mut reference = crate::value::typval_retired::LUA_NOREF;
-                        if lua.get_metatable(-1) {
-                            lua.pop(1);
-                            reference = lua.global_ref_of_top();
-                        }
-                        let props = traverse(lua, lua.top_slot());
-                        if let Some(parent_value) = find_recursive_parent(lua, &stack) {
-                            (*parent_value).clone_into(&mut *current.value);
-                            current.container = false;
-                        } else {
-                            match props.kind {
-                                ARRAY_OBJECT => {
-                                    let room = props.max_index as isize;
-                                    let mut list = value::owned::OwnedList::with_capacity(room);
-                                    list.lua_ref = reference;
-                                    *current.value = list.into();
-                                    current.length = props.max_index;
-                                    if props.max_index != 0 {
-                                        current.container = true;
-                                        current.index = lua.get_top();
-                                        stack.push(current);
-                                    }
-                                }
-                                DICT_OBJECT => {
-                                    if props.string_keys == 0 {
-                                        let mut dict = value::owned::OwnedDict::new();
-                                        dict.lua_ref = reference;
-                                        *current.value = dict.into();
-                                    } else {
-                                        current.special = props.string_with_nul;
-                                        if current.special {
-                                            decode::decode_map(
-                                                &mut *current.value,
-                                                props.string_keys as isize,
-                                            );
-                                            current.value = (*(*current.value).dict_ptr())
-                                                .find_value_mut(b"_VAL")
-                                                .expect("a special dictionary has a _VAL");
-                                            (*(*current.value).data.list.ptr()).lua_ref = reference;
-                                            current.length = props.string_keys;
-                                        } else {
-                                            let mut dict = value::owned::OwnedDict::new();
-                                            dict.lua_ref = reference;
-                                            *current.value = dict.into();
-                                        }
-                                        current.container = true;
-                                        current.index = lua.get_top();
-                                        stack.push(current);
-                                        lua.push_nil();
-                                    }
-                                }
-                                FLOAT_OBJECT => {
-                                    (*current.value).set_payload(TypedPayload::Float(props.value));
-                                }
-                                NIL => {
-                                    let msg = value_error_cstr(TABLE);
-                                    crate::message::emsg_cstr(msg);
-                                    success = false;
-                                }
-                                _ => std::process::abort(),
-                            }
-                        }
-                    }
-                    FUNCTION => {
-                        let reference = lua.global_ref_of_top();
-                        let engine = crate::script::ScriptEngine::Lua;
-                        let name = userfunc::register_script_ref(engine, reference);
-                        let copy = crate::value::duplicate_bytes(name.to_bytes());
-                        (*current.value).set_payload(TypedPayload::Func(copy));
-                    }
-                    USERDATA => {
-                        if is_lua_nil_userdata(lua, lua.top_slot()) {
-                            (*current.value).set_payload(TypedPayload::Special(SPECIAL_NULL));
-                        } else {
-                            let msg = value_error_cstr(USERDATA);
-                            crate::message::emsg_cstr(msg);
-                            success = false;
-                        }
-                    }
-                    _ => {
-                        let msg = value_error_cstr(lua_type);
-                        crate::message::emsg_cstr(msg);
-                        success = false;
+                        *pending_key = Some(lua.bytes_at(-2).to_vec());
+                        break true;
                     }
                 }
             }
-            if !current.container {
-                lua.pop(1);
-            }
+            lua.pop(1);
+            let done = frames.pop().expect("non-empty frames");
+            let finished = match done.container {
+                PopContainer::Array { list, .. } => Value::from(list),
+                PopContainer::Dict { dict, .. } => Value::from(dict),
+                PopContainer::SpecialMap { outer, .. } => Value::from(outer),
+            };
+            attach_popped_value(&mut frames, output, finished);
+        };
+        if !has_next_child {
+            break;
         }
-        drop(stack);
-        if !success {
-            (*output).clear();
-            *output = Value::new(TypedPayload::Number(0));
-            lua.pop(lua.get_top() - initial + 1);
-        }
-        debug_assert_eq!(lua.get_top(), initial - 1);
-        success
     }
+
+    drop(frames);
+    if !success {
+        output.clear();
+        *output = Value::new(TypedPayload::Number(0));
+        lua.pop(lua.get_top() - initial + 1);
+    }
+    debug_assert_eq!(lua.get_top(), initial - 1);
+    success
 }
 pub(crate) use pop_value as reovim_lua_pop_value;
 

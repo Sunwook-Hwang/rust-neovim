@@ -152,29 +152,24 @@ pub extern "C-unwind" fn digraph_getlist_common(list_all: bool, rettv: &mut Valu
 }
 
 /// # Safety
-/// `wp` is null or a live `win_T`, `fmt` is a valid NUL-terminated format string, and `buf` has
-/// at least `len` writable bytes when `len > 0`.
+/// `wp` is null or a live `win_T`, and `buf` has at least `len` writable bytes when `len > 0`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_keymap_str(
     wp: *mut c_void,
-    fmt: *mut u8,
+    fmt: Option<reovim_base::cstr_arg::CStrArg<'_>>,
     buf: *mut u8,
     len: i32,
 ) -> i32 {
-    if len <= 0 || buf.is_null() || fmt.is_null() {
+    if len <= 0 || buf.is_null() {
         return 0;
     }
-    let Some(window) = reovim_state::typed_refs::LiveWindow::from_raw(wp) else {
+    let (Some(format), Some(window)) = (fmt, reovim_state::typed_refs::LiveWindow::from_raw(wp))
+    else {
         return 0;
     };
-    // SAFETY: Caller supplies valid format C string and `buf` with `len` writable bytes.
-    let (format, output) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(fmt.cast()),
-            core::slice::from_raw_parts_mut(buf, len as usize),
-        )
-    };
-    super::keymap_text(window, format, output)
+    // SAFETY: Caller supplies `buf` with `len` writable bytes.
+    let output = unsafe { core::slice::from_raw_parts_mut(buf, len as usize) };
+    super::keymap_text(window, format.text(), output)
 }
 
 /// `keymap_ga_clear()`: the entries of 'keymap' have an owner, so no array of them is left to clear.

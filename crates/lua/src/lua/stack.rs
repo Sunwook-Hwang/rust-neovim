@@ -1,73 +1,10 @@
-//! Small-buffer-optimized work stack and typed `LuaStack` FFI boundary wrapper.
+//! Typed `LuaStack` FFI boundary wrapper.
 use core::ffi::CStr;
 use core::marker::PhantomData;
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicPtr, Ordering};
 use reovim_base::cstr_arg::CStrArg;
 use reovim_base::late_error;
-
-/// Small-buffer-optimized work stack (up to 8 inline elements before spilling to `Vec<T>`).
-/// Pure Safe Rust with automatic heap cleanup on drop.
-pub(super) enum Stack<T: Copy> {
-    Inline { data: [Option<T>; 8], len: usize },
-    Heap(Vec<T>),
-}
-
-impl<T: Copy> Stack<T> {
-    pub(super) fn new() -> Self {
-        Self::Inline {
-            data: [None; 8],
-            len: 0,
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        match self {
-            Self::Inline { len, .. } => *len,
-            Self::Heap(v) => v.len(),
-        }
-    }
-
-    pub(super) fn item(&self, index: usize) -> T {
-        match self {
-            Self::Inline { data, len } => {
-                debug_assert!(index < *len);
-                data[index].expect("initialized inline stack slot")
-            }
-            Self::Heap(v) => v[index],
-        }
-    }
-
-    pub(super) fn push(&mut self, value: T) {
-        match self {
-            Self::Inline { data, len } => {
-                if *len < data.len() {
-                    data[*len] = Some(value);
-                    *len += 1;
-                } else {
-                    let mut heap = Vec::with_capacity(16);
-                    for slot in data.iter() {
-                        heap.push(slot.expect("initialized inline stack slot"));
-                    }
-                    heap.push(value);
-                    *self = Self::Heap(heap);
-                }
-            }
-            Self::Heap(v) => v.push(value),
-        }
-    }
-
-    pub(super) fn pop(&mut self) -> T {
-        match self {
-            Self::Inline { data, len } => {
-                debug_assert!(*len > 0);
-                *len -= 1;
-                data[*len].take().expect("initialized inline stack slot")
-            }
-            Self::Heap(v) => v.pop().expect("non-empty heap stack"),
-        }
-    }
-}
 
 mod native;
 
@@ -1259,28 +1196,6 @@ mod tests {
     fn lua_stack_is_pointer_sized_transparent_abi() {
         assert_eq!(size_of::<LuaStack>(), size_of::<*mut State>());
         assert_eq!(align_of::<LuaStack>(), align_of::<*mut State>());
-    }
-
-    #[test]
-    fn small_stack_handles_inline_spill_and_pop() {
-        let mut s = Stack::<i32>::new();
-        assert_eq!(s.len(), 0);
-        for i in 0..8 {
-            s.push(i * 10);
-        }
-        assert_eq!(s.len(), 8);
-        assert_eq!(s.item(3), 30);
-        // 9th push spills to heap while preserving all 8 inline entries.
-        s.push(80);
-        s.push(90);
-        assert_eq!(s.len(), 10);
-        assert_eq!(s.item(3), 30);
-        assert_eq!(s.pop(), 90);
-        assert_eq!(s.pop(), 80);
-        for i in (0..8).rev() {
-            assert_eq!(s.pop(), i * 10);
-        }
-        assert_eq!(s.len(), 0);
     }
 
     #[test]
