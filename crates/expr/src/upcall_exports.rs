@@ -173,7 +173,6 @@ pub fn reovim_upcall_l4e_x_get_expr_name(xp: &reovim_base::expand::Expand, idx: 
 pub fn reovim_upcall_l4e_x_get_function_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
     ee::remaining_builtins::remaining_builtins_funcs_retired::get_function_name(xp, idx)
 }
-e!(reovim_upcall_l4e_x_modify_fname, (a: *mut u8, b: B, c: *mut usize, d: *mut *mut u8, e: *mut *mut u8, f: *mut usize) -> N, crate::value::fs::retired::entry_modify_fname(a, b, c, d, e, f));
 
 /// `vim_is_fname_char()` for the spell checker.
 #[unsafe(export_name = "reovim_upcall_l3_text_fname")]

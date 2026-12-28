@@ -4,8 +4,7 @@
 use super::*;
 
 pub(super) use crate::fileio::retired::{
-    c_delete_recursive as delete_recursive, c_file_pat_to_reg_pat as file_pat_to_reg_pat,
-    c_vim_copyfile as vim_copyfile, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
+    remove_recursive_cstr as delete_recursive, vim_copyfile_cstr as vim_copyfile,
 };
 pub(super) use crate::filesystem::operations::os_rmdir;
 #[cfg(windows)]
@@ -21,7 +20,7 @@ pub(super) use crate::upcalls_l4_eval::{
 };
 use crate::value::script_table::is_lua as script_is_lua;
 
-pub(super) use crate::environment::expand::expand_env_save;
+pub(super) use crate::environment::expand::expand_env_owned;
 
 pub(super) fn fs_lstat(path: &core::ffi::CStr) -> Option<FileData> {
     crate::runtime_rs::uv::fs::lstat(path)
@@ -62,13 +61,6 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
     }
 }
 
-/// The buffer's own `'path'`, null or empty when the global value applies.
-pub(super) fn fs_local_path() -> *const u8 {
-    crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
-        b.text_ptr(reovim_base::typed_refs::buf::PATH).cast_const()
-    })
-}
-
 pub(super) fn fs_lua_script() -> bool {
     script_is_lua(reovim_base::editor_globals::CURRENT_SCRIPT.id())
 }
@@ -77,16 +69,25 @@ pub(super) fn fs_wild_ignorecase() -> bool {
     reovim_base::option_values::WILDIGNORECASE.get()
 }
 
-pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> *mut u8 {
+/// The file that the shortcut `path` stands for.
+pub(super) fn fs_shortcut(path: &core::ffi::CStr) -> Option<std::ffi::CString> {
     #[cfg(windows)]
     {
-        // SAFETY: `path` is a valid NUL-terminated `CStr` on the main thread.
-        unsafe { os_resolve_shortcut(path.as_ptr().cast()) }
+        // SAFETY: the target is null or a text that the caller frees.
+        unsafe {
+            let target = os_resolve_shortcut(path.as_ptr().cast());
+            if target.is_null() {
+                return None;
+            }
+            let text = core::ffi::CStr::from_ptr(target.cast()).to_owned();
+            crate::allocation::xfree(target.cast());
+            Some(text)
+        }
     }
     #[cfg(not(windows))]
     {
         let _ = path;
-        ptr::null_mut()
+        None
     }
 }
 
@@ -101,60 +102,6 @@ pub(super) fn fs_reparse(path: &core::ffi::CStr) -> bool {
         let _ = path;
         false
     }
-}
-
-/// # Safety
-/// Retains the `modify_fname` C entry point of the retired `eval/fs.c`.
-pub unsafe extern "C" fn entry_modify_fname(
-    src: *mut u8,
-    tilde_file: bool,
-    usedlen: *mut usize,
-    fnamep: *mut *mut u8,
-    bufp: *mut *mut u8,
-    fnamelen: *mut usize,
-) -> i32 {
-    // SAFETY: Caller satisfies the `modify_fname` C ABI pointer contract on the main thread.
-    unsafe { reovim_fs_modify_fname(src, tilde_file, usedlen, fnamep, bufp, fnamelen) }
-}
-
-macro_rules! eval_entry {
-    ($($c:literal => $entry:ident => $kernel:ident;)*) => {$(
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/fs.c`; same contract as the C builtin.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $entry(
-            argvars: *mut Value,
-            rettv: *mut Value,
-            _fptr: *mut c_void,
-        ) {
-            // SAFETY: Caller satisfies the eval builtin `argvars`/`rettv` ABI contract on the main thread.
-            unsafe { super::$kernel(argvars, rettv) }
-        }
-    )*};
-}
-
-eval_entry! {
-    "f_chdir" => entry_f_chdir => reovim_fs_chdir;
-    "f_delete" => entry_f_delete => reovim_fs_delete;
-    "f_executable" => entry_f_executable => reovim_fs_executable;
-    "f_exepath" => entry_f_exepath => reovim_fs_exepath;
-    "f_filecopy" => entry_f_filecopy => reovim_fs_filecopy;
-    "f_finddir" => entry_f_finddir => reovim_fs_finddir;
-    "f_findfile" => entry_f_findfile => reovim_fs_findfile;
-    "f_fnamemodify" => entry_f_fnamemodify => reovim_fs_fnamemodify;
-    "f_glob" => entry_f_glob => reovim_fs_glob;
-    "f_glob2regpat" => entry_f_glob2regpat => reovim_fs_glob2regpat;
-    "f_globpath" => entry_f_globpath => reovim_fs_globpath;
-    "f_mkdir" => entry_f_mkdir => reovim_fs_mkdir;
-    "f_pathshorten" => entry_f_pathshorten => reovim_fs_pathshorten;
-    "f_readblob" => entry_f_readblob => reovim_fs_readblob;
-    "f_readdir" => entry_f_readdir => reovim_fs_readdir;
-    "f_readfile" => entry_f_readfile => reovim_fs_readfile;
-    "f_rename" => entry_f_rename => reovim_fs_rename;
-    "f_resolve" => entry_f_resolve => reovim_fs_resolve;
-    "f_simplify" => entry_f_simplify => reovim_fs_simplify;
-    "f_tempname" => entry_f_tempname => reovim_fs_tempname;
-    "f_writefile" => entry_f_writefile => reovim_fs_writefile;
 }
 
 #[cfg(test)]

@@ -126,8 +126,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
-    pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
-    pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
     pub fn reovim_upcall_l4e_cmd_body_run_pre(a: V);
     pub fn reovim_upcall_l4e_cmd_body_run_post(a: V, b: U) -> B;
     pub fn reovim_upcall_l4e_cmd_body_enter_try(a: V);
@@ -142,18 +140,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
-    pub fn reovim_upcall_l4e_x_modify_fname(
-        src: *mut u8,
-        tilde_file: B,
-        usedlen: *mut usize,
-        fnamep: *mut *mut u8,
-        bufp: *mut *mut u8,
-        fnamelen: *mut usize,
-    ) -> N;
 }
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) -> B;
+    pub safe fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N;
     /// Opens the report `path` of `--startuptime` for the process `process`.
     pub safe fn reovim_upcall_l4e_time_init(path: &CStr, process: &CStr);
     /// Appends the redirection `opt` to the file `name` to the text in `line`, as far as it has room.
@@ -795,7 +787,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_set_type(N, N);
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
-        reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_set_vim_var_char(N);

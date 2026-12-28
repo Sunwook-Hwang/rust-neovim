@@ -22,7 +22,6 @@ use reovim_state::builtin_definitions::{COUNT, DEFINITIONS, Function};
 use reovim_state::search::patterns;
 use reovim_state::storage::undo::metadata as undo;
 use reovim_state::value::mbyte::{self, retired as mbyte_retired};
-use reovim_state::value::{Value, abi_types::EvalFuncData};
 use reovim_state::value::{typval_retired, window};
 use reovim_ui::matches::builtins as matches;
 use reovim_ui::menu::metadata as menu;
@@ -30,32 +29,8 @@ use reovim_ui::signs::builtins as signs;
 use reovim_value::value::buffer;
 use reovim_value::value::fs;
 
-unsafe extern "C" {
-    fn f_chdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_delete(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_executable(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_exepath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_filecopy(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_finddir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_findfile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_fnamemodify(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_glob(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_glob2regpat(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_globpath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_mkdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_pathshorten(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_readblob(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_readdir(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_readfile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_rename(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_resolve(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_simplify(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_tempname(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_writefile(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-}
-
 const fn body(function: Function) -> Body {
-    use Body::{Api, ApiAllocated, Math, Plain, Raw, Reads, Takes, View};
+    use Body::{Api, ApiAllocated, Math, Plain, Reads, Takes, View};
     use Function as F;
     match function {
         F::Api(place) => {
@@ -404,7 +379,7 @@ const fn body(function: Function) -> Body {
         F::Byteidx => Takes(|args, ret| text::reovim_byteidx_common(args, ret, false)),
         F::Byteidxcomp => Takes(|args, ret| text::reovim_byteidx_common(args, ret, true)),
         F::Charclass => Takes(text::reovim_f_charclass),
-        F::Chdir => Raw(f_chdir),
+        F::Chdir => Reads(fs::f_chdir),
         F::Cindent => Reads(reovim_edit::value::cindent::f_cindent),
         F::CmdcompleteInfo => Plain(completion::cmdcomplete_info),
         F::Complete => View(complete::complete),
@@ -412,16 +387,16 @@ const fn body(function: Function) -> Body {
         F::CompleteCheck => Plain(complete::complete_check),
         F::CompleteInfo => View(complete::complete_info),
         F::Ctxpop => Plain(context_builtins::reovim_f_ctxpop),
-        F::Delete => Raw(f_delete),
+        F::Delete => Reads(fs::f_delete),
         F::DiffFiller => Reads(diff_retired::f_diff_filler),
         F::DiffHlID => Reads(diff_retired::f_diff_hlID),
         F::DigraphGet => Takes(digraph::digraph_get),
         F::DigraphGetlist => Takes(digraph::digraph_getlist),
         F::DigraphSet => Takes(digraph::digraph_set),
         F::DigraphSetlist => Takes(digraph::digraph_setlist),
-        F::Executable => Raw(f_executable),
+        F::Executable => Reads(fs::f_executable),
         F::Execute => Takes(capture::reovim_f_execute),
-        F::Exepath => Raw(f_exepath),
+        F::Exepath => Reads(fs::f_exepath),
         F::Expand => Takes(remaining_builtins::reovim_remaining_expand),
         F::Extend => {
             Takes(|args, ret| expression::reovim_extend(args, ret, c"extend() argument", false))
@@ -429,11 +404,11 @@ const fn body(function: Function) -> Body {
         F::Extendnew => {
             Takes(|args, ret| expression::reovim_extend(args, ret, c"extendnew() argument", true))
         }
-        F::Filecopy => Raw(f_filecopy),
+        F::Filecopy => Reads(fs::f_filecopy),
         F::Filter => Takes(|args, ret| expression::reovim_filter_map(args, ret, 0)),
-        F::Finddir => Raw(f_finddir),
-        F::Findfile => Raw(f_findfile),
-        F::Fnamemodify => Raw(f_fnamemodify),
+        F::Finddir => Reads(fs::f_finddir),
+        F::Findfile => Reads(fs::f_findfile),
+        F::Fnamemodify => Reads(fs::f_fnamemodify),
         F::Foldclosed => Reads(fold::finish::f_foldclosed),
         F::Foldclosedend => Reads(fold::finish::f_foldclosedend),
         F::Foldlevel => Reads(fold::finish::f_foldlevel),
@@ -459,9 +434,9 @@ const fn body(function: Function) -> Body {
         F::Getmousepos => Plain(reovim_edit::cursor::mouse::f_getmousepos),
         F::Getqflist => Reads(quickfix::f_getqflist),
         F::Getscriptinfo => Reads(runtime::retired::f_getscriptinfo),
-        F::Glob => Raw(f_glob),
-        F::Glob2regpat => Raw(f_glob2regpat),
-        F::Globpath => Raw(f_globpath),
+        F::Glob => Reads(fs::f_glob),
+        F::Glob2regpat => Reads(fs::f_glob2regpat),
+        F::Globpath => Reads(fs::f_globpath),
         F::Hasmapto => Takes(mapping::hasmapto),
         F::Histadd => Takes(history::histadd),
         F::Histdel => Takes(history::histdel),
@@ -485,14 +460,14 @@ const fn body(function: Function) -> Body {
         F::Mapset => Takes(mapping::mapset),
         F::Matchfuzzy => Takes(fuzzy::reovim_f_matchfuzzy),
         F::Matchfuzzypos => Takes(fuzzy::reovim_f_matchfuzzypos),
-        F::Mkdir => Raw(f_mkdir),
-        F::Pathshorten => Raw(f_pathshorten),
+        F::Mkdir => Reads(fs::f_mkdir),
+        F::Pathshorten => Reads(fs::f_pathshorten),
         F::Preinserted => Plain(complete::preinserted),
-        F::Readblob => Raw(f_readblob),
-        F::Readdir => Raw(f_readdir),
-        F::Readfile => Raw(f_readfile),
-        F::Rename => Raw(f_rename),
-        F::Resolve => Raw(f_resolve),
+        F::Readblob => Reads(fs::f_readblob),
+        F::Readdir => Reads(fs::f_readdir),
+        F::Readfile => Reads(fs::f_readfile),
+        F::Rename => Reads(fs::f_rename),
+        F::Resolve => Reads(fs::f_resolve),
         F::Rpcstart => Takes(deprecated::f_rpcstart),
         F::Rpcstop => Takes(deprecated::f_rpcstop),
         F::Screenpos => View(scroll::f_screenpos),
@@ -503,7 +478,7 @@ const fn body(function: Function) -> Body {
         F::Setcmdpos => View(completion::setcmdpos),
         F::Setloclist => Reads(quickfix::f_setloclist),
         F::Setqflist => Reads(quickfix::f_setqflist),
-        F::Simplify => Raw(f_simplify),
+        F::Simplify => Reads(fs::f_simplify),
         F::Slice => Reads(evaluator::parser::reovim_f_slice),
         F::Sort => Takes(crate::value::sort::f_sort),
         F::Strcharlen => Takes(|args, ret| text::reovim_strchar_common(args, ret, true)),
@@ -516,7 +491,7 @@ const fn body(function: Function) -> Body {
             Takes(|args, ret| evaluator::system::reovim_system_output(args, ret, true))
         }
         F::Tagfiles => Plain(remaining_builtins::reovim_remaining_tagfiles),
-        F::Tempname => Raw(f_tempname),
+        F::Tempname => Plain(fs::f_tempname),
         F::Termopen => Takes(deprecated::f_termopen),
         F::TestGarbagecollectNow => Plain(testing::f_test_garbagecollect_now),
         F::TestWriteListLog => Takes(testing::f_test_write_list_log),
@@ -528,7 +503,7 @@ const fn body(function: Function) -> Body {
         F::Virtcol2col => View(scroll::f_virtcol2col),
         F::Wildtrigger => Plain(completion::wildtrigger),
         F::Windowsversion => Plain(rpc_builtins::reovim_rpc_windowsversion),
-        F::Writefile => Raw(f_writefile),
+        F::Writefile => Reads(fs::f_writefile),
     }
 }
 

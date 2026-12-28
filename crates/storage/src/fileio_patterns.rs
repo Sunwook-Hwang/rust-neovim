@@ -191,6 +191,12 @@ pub fn file_pattern(pattern: &CStr, limit: Option<usize>) -> Option<CString> {
     regex_for(full, limit.unwrap_or(full.len()), false).map(|(regex, _)| regex)
 }
 
+/// The regular expression for all of the file name pattern `pattern`; `None` after an error.
+pub fn translate_name(pattern: &CStr) -> Option<CString> {
+    let pattern = pattern.to_bytes();
+    regex_for(pattern, pattern.len(), false).map(|(regex, _)| regex)
+}
+
 /// # Safety
 /// `p` ends with a NUL, `limit` is null or in `p`, and `dirs` is null or writable. The caller frees the
 /// result.

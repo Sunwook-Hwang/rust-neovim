@@ -268,8 +268,14 @@ pub fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>> {
 pub fn reovim_upcall_l4e_cmd_find_cmdline_var(text: &[u8]) -> Option<usize> {
     cm::filename::match_cmdline_variable(text).map(|(_, length)| length)
 }
-e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
-e!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (a: U, b: N) -> N, cm::ex_docmd_retired::vim_mkdir_emsg(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) -> B {
+    new_dir.is_some_and(|dir| cm::directories::change_directory_to(dir.to_bytes(), scope))
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N {
+    cm::ex_docmd_retired::vim_mkdir_emsg(name, mode)
+}
 e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).run_pre());
 e!(reovim_upcall_l4e_cmd_body_run_post, (a: V, b: U) -> B, (*a.cast::<cm::commandline::CompiledBody>()).run_post(core::ffi::CStr::from_ptr(b.cast())));
 e!(reovim_upcall_l4e_cmd_body_enter_try, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).enter_try());

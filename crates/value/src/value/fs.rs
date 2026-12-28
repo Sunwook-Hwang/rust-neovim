@@ -1,11 +1,13 @@
 //! Filesystem builtin control keeps OS operations as Native atomic services.
 use super::*;
 use crate::filesystem::buffered::BufferedFile;
+use crate::message::FormatArg;
 use crate::value::TypedPayload;
+use crate::value::arg_check::ArgType;
 use reovim_base::arena::TabpageId;
 use reovim_base::found_names::FoundNames;
 use reovim_base::typed_refs::buf;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 #[path = "fs_retired.rs"]
 pub mod retired;
 #[repr(C)]
@@ -30,14 +32,14 @@ const MAX_PATH: usize = 4096;
 const FILE_MODES: [u64; 8] = [
     0xf000, 0x8000, 0x4000, 0xa000, 0x6000, 0x2000, 0x1000, 0xc000,
 ];
-const INVALID_ARGUMENT: *const u8 = c"E474: Invalid argument".as_ptr().cast();
-const INVALID_EXPRESSION: *const u8 = c"E15: Invalid expression: \"%s\"".as_ptr().cast();
+const INVALID_ARGUMENT: &CStr = c"E474: Invalid argument";
+const INVALID_EXPRESSION: &CStr = c"E15: Invalid expression: \"%s\"";
 const BACKSLASH: bool = cfg!(windows);
 const WRITE_ERROR: &core::ffi::CStr = c"E80: Error while writing: %s";
 const MKDIR_FAILURE: &core::ffi::CStr = c"E739: Cannot create directory %s: %s";
-const DIRECTORY_ERROR: *const u8 = c"E17: \"%s\" is a directory".as_ptr().cast();
-const OPEN_ERROR: *const u8 = c"E484: Can't open file %s".as_ptr().cast();
-const READ_ERROR: *const u8 = c"E485: Can't read file %s".as_ptr().cast();
+const DIRECTORY_ERROR: &CStr = c"E17: \"%s\" is a directory";
+const OPEN_ERROR: &CStr = c"E484: Can't open file %s";
+const READ_ERROR: &CStr = c"E485: Can't read file %s";
 const SEEK_SET: i32 = 0;
 const SEEK_END: i32 = 2;
 const VALUE_INDEX: i32 = 35;
@@ -47,14 +49,17 @@ const RESOLVE_MODE: i32 = if cfg!(windows) { 0 } else { 1 };
 
 #[derive(Copy, Clone)]
 struct Fs;
-macro_rules! filesystem{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native argument slots, result storage and filesystem services obey the pinned builtin contract.
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{
-     // SAFETY: Caller satisfies the pinned builtin C ABI and main-thread invariants for `$symbol`.
-     unsafe{let $h=Fs;let _=$h;$body}
- }
-};}
+/// The text of the argument at `at`, empty after the error for a value without a text.
+fn text_arg<'a>(args: &'a [Value], at: usize, number: &'a mut NumberBuffer) -> &'a CStr {
+    args[at].text(number).unwrap_or_default()
+}
+
+/// The Number of the argument at `at`, 0 when it is not there or after an error.
+fn number_arg(args: &[Value], at: usize) -> i64 {
+    args.get(at)
+        .map_or(0, |arg| ValueRef::from_value(arg).number_or_zero())
+}
+
 fn is_mode(mode: u64, index: usize) -> bool {
     mode & FILE_MODES[0] == FILE_MODES[index]
 }
@@ -113,107 +118,113 @@ fn file_type_name(mode: u64) -> &'static core::ffi::CStr {
     }
     c"other"
 }
-filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-    if (*args).kind != STRING {
+/// `chdir({dir} [, {scope}])`
+pub fn f_chdir(args: &[Value], result: &mut Value) {
+    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    if args[0].kind != STRING {
         return;
     }
     if let Ok(mut cwd) = crate::runtime_rs::uv::os::cwd() {
         if BACKSLASH {
             reovim_base::paths::forward_slash_bytes(&mut cwd);
         }
-        (*result).set_owned_string(duplicate_bytes(&cwd));
+        result.set_bytes(&cwd);
     }
-    let mut scope = 2;
-    if (*args.add(1)).kind != UNKNOWN {
-        let name = control::reovim_value_get_string(args.add(1));
-        let scope_cstr = std::ffi::CStr::from_ptr(name.cast());
-        let Some(parsed) = parse_chdir_scope(scope_cstr.to_bytes()) else {
-            retired::fs_scope_error(scope_cstr);
+    let mut number = [0; 65];
+    let scope = if args.len() > 1 {
+        let name = text_arg(args, 1, &mut number);
+        let Some(scope) = parse_chdir_scope(name.to_bytes()) else {
+            retired::fs_scope_error(name);
             return;
         };
-        scope = parsed;
-    } else if !h.window_directory().is_null() {
-        scope = 0;
+        scope
+    } else if Fs.window_local(Fs.current_window()).is_some() {
+        0
     } else if reovim_base::live_state::current_tab().is_some_and(|t| t.has_local_dir()) {
-        scope = 1;
+        1
+    } else {
+        2
+    };
+    if !retired::changedir_func(args[0].as_text(), scope) {
+        result.clear();
+        result.set_empty_string();
     }
-    if !retired::changedir_func((*args).text_ptr(), scope) {
-        crate::allocation::xfree((*result).text_ptr().cast());
-        (*result).set_empty_string();
-    }
-});
-filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_number(-1);
+}
+/// `delete({fname} [, {flags}])`
+pub fn f_delete(args: &[Value], result: &mut Value) {
+    result.set_number(-1);
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
         return;
     }
-    let name = control::reovim_value_get_string(args);
-    if *name == 0 {
-        (crate::value::typval_retired::reovim_value_message)(INVALID_ARGUMENT);
+    let mut number = [0; 65];
+    let name = text_arg(args, 0, &mut number);
+    if name.is_empty() {
+        crate::message::emsg_cstr(INVALID_ARGUMENT);
         return;
     }
-    let mut buffer = [0u8; 65];
-    let flags = if (*args.add(1)).kind != UNKNOWN {
-        control::reovim_value_string_buffer(args.add(1), buffer.as_mut_ptr())
+    let mut number = [0; 65];
+    let flags = if args.len() > 1 {
+        text_arg(args, 1, &mut number)
     } else {
-        c"".as_ptr().cast()
+        c""
     };
-    let bytes = std::ffi::CStr::from_ptr(flags.cast()).to_bytes();
-    match parse_delete_mode(bytes) {
-        Some(DeleteMode::File) => {
-            (*result).set_number(if crate::filesystem::operations::os_remove(std::ffi::CStr::from_ptr(name.cast())) == 0 {
-                0
-            } else {
-                -1
-            });
-        }
-        Some(DeleteMode::Dir) => {
-            (*result).set_number(if retired::os_rmdir(std::ffi::CStr::from_ptr(name.cast())) == 0 { 0 } else { -1 });
-        }
+    let deleted = match parse_delete_mode(flags.to_bytes()) {
+        Some(DeleteMode::File) => crate::filesystem::operations::os_remove(name) == 0,
+        Some(DeleteMode::Dir) => retired::os_rmdir(name) == 0,
         Some(DeleteMode::Recursive) => {
-            (*result).set_number(i64::from(retired::delete_recursive(name)));
+            result.set_number(i64::from(retired::delete_recursive(name)));
+            return;
         }
-        None => (crate::value::typval_retired::reovim_value_string_error)(INVALID_EXPRESSION, flags),
+        None => {
+            crate::message::semsg_fmt(INVALID_EXPRESSION, &[FormatArg::Str(flags)]);
+            return;
+        }
+    };
+    if deleted {
+        result.set_number(0);
     }
-});
-filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
-    if !crate::value::arg_check::ArgType::String.check(&*args, 0) {
+}
+/// `executable({expr})`
+pub fn f_executable(args: &[Value], result: &mut Value) {
+    if !ArgType::String.check(&args[0], 0) {
         return;
     }
-    (*result).set_number(i64::from(crate::filesystem::os_can_exe(core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast()), true)));
-});
-filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
-    if !crate::value::arg_check::ArgType::NonemptyString.check(&*args, 0) {
+    let name = args[0].as_text().unwrap_or_default();
+    result.set_number(i64::from(crate::filesystem::os_can_exe(name, true)));
+}
+/// `exepath({expr})`
+pub fn f_exepath(args: &[Value], result: &mut Value) {
+    if !ArgType::NonemptyString.check(&args[0], 0) {
         return;
     }
-    let name = core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast());
+    let name = args[0].as_text().unwrap_or_default();
     let Some(path) = crate::filesystem::executable::executable_path(name) else {
-        (*result).set_empty_string();
+        result.set_empty_string();
         return;
     };
     let mut path = path.into_bytes();
     if BACKSLASH {
         reovim_base::paths::forward_slash_bytes(&mut path);
     }
-    (*result).set_bytes(&path);
-});
-filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_number(0);
+    result.set_bytes(&path);
+}
+/// `filecopy({from}, {to})`
+pub fn f_filecopy(args: &[Value], result: &mut Value) {
+    result.set_number(0);
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure()
-        || !crate::value::arg_check::ArgType::String.check(&*args, 0)
-        || !crate::value::arg_check::ArgType::String.check(&*args.add(1), 1)
+        || !ArgType::String.check(&args[0], 0)
+        || !ArgType::String.check(&args[1], 1)
     {
         return;
     }
-    let from = control::reovim_value_get_string(args);
-    if !from.is_null()
-        && let Some(data) = retired::fs_lstat(core::ffi::CStr::from_ptr(from.cast()))
+    let from = args[0].as_text().unwrap_or_default();
+    if let Some(data) = retired::fs_lstat(from)
         && (is_mode(data.mode, 1) || is_mode(data.mode, 3))
     {
-        (*result).set_number(i64::from(retired::vim_copyfile(control::reovim_value_get_string(args), control::reovim_value_get_string(args.add(1))) == 1));
+        let to = args[1].as_text().unwrap_or_default();
+        result.set_number(i64::from(retired::vim_copyfile(from, to) == 1));
     }
-});
+}
 fn arg_path_cstr(args: EvalArgs<'_>) -> Option<std::ffi::CString> {
     let mut nbuf = [0u8; 65];
     args.get(0)
@@ -252,35 +263,36 @@ pub fn f_getftype(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         ret.set_bytes(file_type_name(data.mode).to_bytes());
     }
 }
-filesystem!(reovim_fs_pathshorten,(h,args:*mut Value,result:*mut Value)->(),{
-    let trim = if (*args.add(1)).kind == UNKNOWN {
+/// `pathshorten({path} [, {len}])`
+pub fn f_pathshorten(args: &[Value], result: &mut Value) {
+    let trim = if args.len() > 1 {
+        (number_arg(args, 1) as i32).max(1)
+    } else {
         1
-    } else {
-        (control::reovim_value_number(args.add(1)) as i32).max(1)
     };
-    (*result).kind = STRING;
-    let text = control::reovim_value_string_checked(args);
-    if text.is_null() {
-        (*result).set_empty_string();
-    } else {
-        let output = crate::allocation::reovim_xstrdup(text);
-        let path = core::slice::from_raw_parts_mut(output, garray::string_len(output));
-        let short = crate::paths::native::shorten_dir_name(path, trim);
-        *output.add(short) = 0;
-        (*result).set_owned_string(output);
-    }
-});
-filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
+    let mut number = [0; 65];
+    let mut path = match args[0].text(&mut number) {
+        Some(path) => path.to_bytes().to_vec(),
+        None => {
+            result.set_empty_string();
+            return;
+        }
+    };
+    let short = crate::paths::native::shorten_dir_name(&mut path, trim);
+    result.set_bytes(&path[..short]);
+}
+/// `rename({from}, {to})`
+pub fn f_rename(args: &[Value], result: &mut Value) {
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
-        (*result).set_number(-1);
-    } else {
-        let mut buffer = [0u8; 65];
-        let first = control::reovim_value_get_string(args);
-        let second =
-            control::reovim_value_string_buffer(args.add(1), buffer.as_mut_ptr());
-        (*result).set_number(i64::from(retired::vim_rename(first, second)));
+        result.set_number(-1);
+        return;
     }
-});
+    let (mut first, mut second) = ([0; 65], [0; 65]);
+    let from = text_arg(args, 0, &mut first);
+    let to = text_arg(args, 1, &mut second);
+    let renamed = crate::fileio::retired::rename(from, to);
+    result.set_number(if renamed { 0 } else { -1 });
+}
 pub fn f_filereadable(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let readable = arg_path_cstr(args)
         .filter(|cstr| !cstr.as_bytes().is_empty())
@@ -480,33 +492,38 @@ pub fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         tab.is_some_and(|t| t.has_local_dir()),
     )));
 }
-filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
+/// `findfile({name} [, {path} [, {count}]])`, and `finddir()` with `find_what` 1.
+fn find_file_or_dir(args: &[Value], result: &mut Value, find_what: i32) {
     let mut found = None;
-    let global_path = reovim_base::option_values::PATH.read(); let mut path = retired::fs_local_path(); if path.is_null() || *path == 0 { path = global_path.as_ptr().cast(); }
+    let global_path = reovim_base::option_values::PATH.read();
+    let buffer = crate::value::window::host::curbuf_live();
+    let local_path = buffer.and_then(|b| b.read_cstr(buf::PATH));
+    let mut path: &CStr = match local_path.as_deref() {
+        Some(local) if !local.is_empty() => local,
+        _ => &global_path,
+    };
     let mut count = 1i32;
     let mut error = false;
-    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-    let name = control::reovim_value_get_string(args);
-    let mut buffer = [0u8; 65];
-    if (*args.add(1)).kind != UNKNOWN {
-        let option = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
-        if option.is_null() {
-            error = true;
-        } else {
-            if *option != 0 {
+    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    let mut number = [0; 65];
+    let name = text_arg(args, 0, &mut number).to_bytes();
+    let mut number = [0; 65];
+    if let Some(given) = args.get(1) {
+        if let Some(option) = given.text(&mut number) {
+            if !option.is_empty() {
                 path = option;
             }
-            if (*args.add(2)).kind != UNKNOWN {
-                count = (*args.add(2)).get_number(Some(&mut error)) as i32;
+            if let Some(given) = args.get(2) {
+                count = given.get_number(Some(&mut error)) as i32;
             }
+        } else {
+            error = true;
         }
     }
     if count < 0 {
-        (*result).alloc_list(-1);
+        result.alloc_list(-1);
     }
-    let name = CStr::from_ptr(name.cast()).to_bytes();
     if !name.is_empty() && !error {
-        let buffer = crate::value::window::host::curbuf_live();
         let full_name = buffer.and_then(|b| b.read_cstr(buf::FULL_NAME));
         let suffixes = buffer
             .filter(|_| find_what != 1)
@@ -515,7 +532,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
             retired::Wanted {
                 name,
                 flags: 0,
-                option: CStr::from_ptr(path.cast()).to_bytes(),
+                option: path.to_bytes(),
                 what: find_what,
                 related: full_name.as_deref(),
                 suffixes: suffixes.as_deref().unwrap_or_default(),
@@ -524,13 +541,10 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
         );
         loop {
             let next = search.as_mut().and_then(|search| search.next(false));
-            if (*result).kind == LIST
-                && let Some(name) = &next
-                && let Some(list) = (*result).list_ptr().as_mut()
-            {
-                list.append_text(Some(name));
-            }
-            let more = if (*result).kind == LIST {
+            let more = if let Some(list) = result.as_list_mut() {
+                if let Some(name) = &next {
+                    list.append_text(Some(name));
+                }
                 true
             } else {
                 count = count.wrapping_sub(1);
@@ -543,16 +557,18 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
             }
         }
     }
-    if (*result).kind == STRING {
-        (*result).set_owned_string(found.map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes())));
+    if result.kind == STRING
+        && let Some(name) = found
+    {
+        result.set_bytes(name.to_bytes());
     }
-});
-filesystem!(reovim_fs_finddir,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_fs_findfilendir(args, result, 1);
-});
-filesystem!(reovim_fs_findfile,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_fs_findfilendir(args, result, 0);
-});
+}
+pub fn f_finddir(args: &[Value], result: &mut Value) {
+    find_file_or_dir(args, result, 1);
+}
+pub fn f_findfile(args: &[Value], result: &mut Value) {
+    find_file_or_dir(args, result, 0);
+}
 
 fn write_error(error: i32) {
     retired::fs_io_error(WRITE_ERROR, error, None);
@@ -693,37 +709,37 @@ fn write_list(file: &mut BufferedFile, list: Option<&List>, binary: bool) -> boo
     }
     ok && flush(file)
 }
-filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_number(-1);
+/// `writefile({object}, {fname} [, {flags}])`
+pub fn f_writefile(args: &[Value], result: &mut Value) {
+    result.set_number(-1);
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
         return;
     }
-    let kind = (*args).kind;
+    let object = &args[0];
+    let kind = object.kind;
     if kind == LIST {
-        let list = (*args).list_ptr();
-        for value in list.as_ref().map(List::iter).unwrap_or_default() {
+        for value in object.as_list().map(List::iter).unwrap_or_default() {
             if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(value) {
                 return;
             }
         }
     } else if kind != BLOB && !(kind == STRING && retired::fs_lua_script()) {
-        (crate::value::typval_retired::reovim_value_string_error)(
-            c"E475: Invalid argument: %s".as_ptr().cast(),
-            c"writefile() first argument must be a List or a Blob"
-                .as_ptr()
-                .cast(),
+        crate::message::semsg_fmt(
+            c"E475: Invalid argument: %s",
+            &[FormatArg::Str(
+                c"writefile() first argument must be a List or a Blob",
+            )],
         );
         return;
     }
     let (mut binary, mut append, mut defer, mut sync, mut mkdir) =
-        (false, false, false, h.fsync_option(), false);
-    if (*args.add(2)).kind != UNKNOWN {
-        let flags = control::reovim_value_string_checked(args.add(2));
-        if flags.is_null() {
+        (false, false, false, Fs.fsync_option(), false);
+    if let Some(flags) = args.get(2) {
+        let mut number = [0; 65];
+        let Some(flags) = flags.text(&mut number) else {
             return;
-        }
-        let flag_bytes = core::ffi::CStr::from_ptr(flags.cast()).to_bytes();
-        for (idx, &flag) in flag_bytes.iter().enumerate() {
+        };
+        for (idx, &flag) in flags.to_bytes().iter().enumerate() {
             match flag {
                 b'b' => binary = true,
                 b'a' => append = true,
@@ -732,30 +748,28 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
                 b'S' => sync = false,
                 b'p' => mkdir = true,
                 _ => {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E5060: Unknown flag: %s".as_ptr().cast(),
-                        flags.add(idx),
+                    crate::message::semsg_fmt(
+                        c"E5060: Unknown flag: %s",
+                        &[FormatArg::Str(&flags[idx..])],
                     );
                     return;
                 }
             }
         }
     }
-    let mut buffer = [0u8; 65];
-    let name = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
-    if name.is_null() {
+    let mut number = [0; 65];
+    let Some(name) = args[1].text(&mut number) else {
         return;
-    }
+    };
     if defer && !crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_can_add_defer() {
         return;
     }
-    if *name == 0 {
-        (crate::value::typval_retired::reovim_value_message)(c"E482: Can't open file with an empty name".as_ptr().cast());
+    if name.is_empty() {
+        crate::message::emsg_cstr(c"E482: Can't open file with an empty name");
         return;
     }
-    let shown = CStr::from_ptr(name.cast());
     let mut file = match BufferedFile::open(
-        shown,
+        name,
         (if append { 64 } else { 32 }) | (if mkdir { 256 } else { 2 }) | 2,
         0o666,
     ) {
@@ -764,107 +778,102 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
             retired::fs_io_error(
                 c"E482: Can't open file %s for writing: %s",
                 error,
-                Some(shown),
+                Some(name),
             );
             return;
         }
     };
     if defer {
-        let value = Value::new(TypedPayload::Text(crate::paths::full_name_save(name, false)));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &[value]);
+        let full = crate::paths::native::full_name_text(name, false);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &[text_value(&full)]);
     }
     let success = match kind {
-        BLOB => {
-            match (*args).as_blob() {
-                None => true,
-                Some(blob) => write_data(&mut file, &blob.bytes),
-            }
-        }
-        STRING => {
-            let text = (*args).text_ptr();
-            let data = if text.is_null() { c"" } else { CStr::from_ptr(text.cast()) };
-            write_data(&mut file, data.to_bytes())
-        }
-        _ => write_list(&mut file, (*args).list_ptr().as_ref(), binary),
+        BLOB => object
+            .as_blob()
+            .is_none_or(|blob| write_data(&mut file, &blob.bytes)),
+        STRING => write_data(&mut file, object.as_text().unwrap_or_default().to_bytes()),
+        _ => write_list(&mut file, object.as_list(), binary),
     };
     if success {
-        (*result).set_number(0);
+        result.set_number(0);
     }
     let error = file.close(sync);
     if error != 0 {
-        retired::fs_io_error(c"E80: Error when closing file %s: %s", error, Some(shown));
+        retired::fs_io_error(c"E80: Error when closing file %s: %s", error, Some(name));
     }
-});
-filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
+}
+/// A String of its own with this text.
+fn text_value(text: &CStr) -> Value {
+    let mut value = Value::unknown();
+    value.set_bytes(text.to_bytes());
+    value
+}
+/// `mkdir({name} [, {flags} [, {prot}]])`
+pub fn f_mkdir(args: &[Value], result: &mut Value) {
     let mut permissions = 0o755;
-    (*result).set_number(0);
+    result.set_number(0);
     if crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() {
         return;
     }
-    let mut buffer = [0u8; 65];
-    let directory = control::reovim_value_string_buffer(args, buffer.as_mut_ptr());
-    if *directory == 0 {
+    let mut number = [0; 65];
+    let mut directory = text_arg(args, 0, &mut number).to_owned();
+    if directory.is_empty() {
         return;
     }
-    if *crate::paths::path_tail(directory) == 0 {
-        let end = crate::filesystem::operations::tail_sep_offset(
-            std::ffi::CStr::from_ptr(directory.cast()).to_bytes(),
-        );
-        *directory.cast_mut().add(end) = 0;
+    if crate::paths::native::path_tail_slice(directory.to_bytes()).is_empty() {
+        let mut bytes = directory.into_bytes();
+        bytes.truncate(crate::filesystem::operations::tail_sep_offset(&bytes));
+        directory = CString::new(bytes).unwrap_or_default();
     }
     let (mut defer, mut recursive) = (false, false);
-    let mut created: *mut u8 = ptr::null_mut();
-    if (*args.add(1)).kind != UNKNOWN {
-        if (*args.add(2)).kind != UNKNOWN {
-            permissions = (*args.add(2)).get_number(None) as i32;
+    let mut created = None;
+    if args.len() > 1 {
+        if let Some(given) = args.get(2) {
+            permissions = given.get_number(None) as i32;
             if permissions == -1 {
                 return;
             }
         }
-        let flags = control::reovim_value_get_string(args.add(1));
-        let bytes = std::ffi::CStr::from_ptr(flags.cast()).to_bytes();
-        defer = bytes.contains(&b'D');
-        recursive = bytes.contains(&b'R');
-        if (defer || recursive)
-            && !crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_can_add_defer()
+        let mut number = [0; 65];
+        let flags = text_arg(args, 1, &mut number).to_bytes();
+        defer = flags.contains(&b'D');
+        recursive = flags.contains(&b'R');
+        if (defer || recursive) && !crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_can_add_defer()
         {
             return;
         }
-        if bytes.contains(&b'p') {
-            let path = std::ffi::CStr::from_ptr(directory.cast());
-            match crate::filesystem::operations::mkdir_recurse(path, permissions) {
+        if flags.contains(&b'p') {
+            match crate::filesystem::operations::mkdir_recurse(&directory, permissions) {
                 Ok(Some(first)) if defer || recursive => {
-                    created = crate::paths::full_name_save(first.as_ptr().cast(), false);
+                    created = Some(crate::paths::native::full_name_text(&first, false));
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    retired::fs_io_error(MKDIR_FAILURE, error.status, Some(error.failed.as_c_str()));
+                    retired::fs_io_error(
+                        MKDIR_FAILURE,
+                        error.status,
+                        Some(error.failed.as_c_str()),
+                    );
                     return;
                 }
             }
-            (*result).set_number(1);
+            result.set_number(1);
         }
     }
-    if (*result).as_number() == Some(0) {
-        (*result).set_number(i64::from(retired::vim_mkdir_emsg(directory, permissions)));
+    if result.as_number() == Some(0) {
+        result.set_number(i64::from(retired::vim_mkdir_emsg(&directory, permissions)));
     }
-    if (*result).as_number() == Some(1) && created.is_null() && (defer || recursive) {
-        created = crate::paths::full_name_save(directory, false);
+    if result.as_number() == Some(1) && created.is_none() && (defer || recursive) {
+        created = Some(crate::paths::native::full_name_text(&directory, false));
     }
-    if !created.is_null() {
-        let values = [
-            Value::new(TypedPayload::Text(created)),
-            Value::new(TypedPayload::Text(crate::allocation::reovim_xstrdup(
-                        if recursive {
-                            c"rf".as_ptr().cast()
-                        } else {
-                            c"d".as_ptr().cast()
-                        },
-                    ))),
-        ];
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete", &values);
+    if let Some(created) = created {
+        let flags = if recursive { c"rf" } else { c"d" };
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(
+            c"delete",
+            &[text_value(&created), text_value(flags)],
+        );
     }
-});
+}
 
 /// Pure Safe Rust range/seek resolver for `readblob(file, offset, size)`.
 /// Returns `Some((seek_offset, read_len, whence))` when bytes should be read, or `None` for empty read.
@@ -959,7 +968,7 @@ fn read_blob(file: &mut std::fs::File, offset: i64, size: i64) -> Result<Vec<u8>
     Ok(bytes)
 }
 
-filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,always_blob:bool)->(),{
+fn read_file_or_blob(args: &[Value], result: &mut Value, always_blob: bool) {
     let mut binary = false;
     let mut blob = always_blob;
     let mut buffer = FS_READ_BUF.with(|cell| core::mem::take(&mut *cell.borrow_mut()));
@@ -970,60 +979,59 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
     let mut maxline = 0x7fffffff_i64;
     let mut offset = 0;
     let mut size = -1;
-    if (*args.add(1)).kind != UNKNOWN {
+    if args.len() > 1 {
         if always_blob {
-            offset = control::reovim_value_number(args.add(1));
-            if (*args.add(2)).kind != UNKNOWN {
-                size = control::reovim_value_number(args.add(2));
+            offset = number_arg(args, 1);
+            if args.len() > 2 {
+                size = number_arg(args, 2);
             }
         } else {
-            let first = control::reovim_value_get_string(args.add(1));
-            let mode_bytes = core::ffi::CStr::from_ptr(first.cast()).to_bytes();
-            if mode_bytes == b"b" {
-                binary = true;
-            } else if mode_bytes == b"B" {
-                blob = true;
+            let mut number = [0; 65];
+            match text_arg(args, 1, &mut number).to_bytes() {
+                b"b" => binary = true,
+                b"B" => blob = true,
+                _ => {}
             }
-            if (*args.add(2)).kind != UNKNOWN {
-                maxline = control::reovim_value_number(args.add(2));
+            if args.len() > 2 {
+                maxline = number_arg(args, 2);
             }
         }
     }
     if blob {
-        (*result).alloc_blob();
+        result.alloc_blob();
     } else {
-        (*result).alloc_list(-1);
+        result.alloc_list(-1);
     }
-    let name = control::reovim_value_get_string(args);
-    let name_cstr = core::ffi::CStr::from_ptr(name.cast());
-    let name_bytes = name_cstr.to_bytes();
-    if crate::runtime_rs::uv::fs::stat(name_cstr).is_ok_and(|st| is_mode(st.mode, 2)) {
-        (crate::value::typval_retired::reovim_value_string_error)(DIRECTORY_ERROR, name);
-    } else if name_bytes.is_empty() {
-        (crate::value::typval_retired::reovim_value_string_error)(
-            OPEN_ERROR,
-            crate::value::typval_retired::reovim_value_translate(c"<empty>".as_ptr().cast()),
-        );
-    } else if let Ok(mut file) = open_readable_file(name_bytes) {
+    let mut number = [0; 65];
+    let name = text_arg(args, 0, &mut number);
+    let name_error = |error| {
+        crate::message::semsg_fmt(error, &[FormatArg::Str(name)]);
+    };
+    if crate::runtime_rs::uv::fs::stat(name).is_ok_and(|st| is_mode(st.mode, 2)) {
+        name_error(DIRECTORY_ERROR);
+    } else if name.is_empty() {
+        crate::message::semsg_fmt(OPEN_ERROR, &[FormatArg::Str(c"<empty>")]);
+    } else if let Ok(mut file) = open_readable_file(name.to_bytes()) {
         if blob {
             match read_blob(&mut file, offset, size) {
-                Ok(bytes) => (*result).set_blob_bytes(bytes),
+                Ok(bytes) => result.set_blob_bytes(bytes),
                 Err(()) => {
-                    (*result).clear();
-                    (crate::value::typval_retired::reovim_value_string_error)(READ_ERROR, name);
+                    result.clear();
+                    name_error(READ_ERROR);
                 }
             }
-        } else {
-            let list = (*result).list_ptr();
-            while maxline < 0 || i64::from((*list).len()) < maxline {
-                let mut readlen = read_chunk_eintr(&mut file, &mut buffer[..FS_IO_CHUNK_SIZE]) as isize;
+        } else if let Some(list) = result.as_list_mut() {
+            while maxline < 0 || i64::from(list.len()) < maxline {
+                let mut readlen =
+                    read_chunk_eintr(&mut file, &mut buffer[..FS_IO_CHUNK_SIZE]) as isize;
                 let mut cursor = 0isize;
                 let mut start = 0isize;
                 while cursor < readlen || (readlen <= 0 && (!previous.is_empty() || binary)) {
                     if readlen > 0 {
-                        if let Some(off) =
-                            find_readfile_special(&buffer[cursor as usize..readlen as usize], binary)
-                        {
+                        if let Some(off) = find_readfile_special(
+                            &buffer[cursor as usize..readlen as usize],
+                            binary,
+                        ) {
                             cursor += off as isize;
                         } else {
                             cursor = readlen;
@@ -1042,26 +1050,22 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                                 }
                             }
                         }
-                        let text = if previous.is_empty() {
-                            crate::allocation::xmemdupz(buffer.as_ptr().add(start as usize).cast(), len)
-                                .cast::<u8>()
+                        let rest = &buffer[start as usize..start as usize + len];
+                        if previous.is_empty() {
+                            list.append_bytes(rest);
                         } else {
-                            previous.extend_from_slice(&buffer[start as usize..start as usize + len]);
-                            let out =
-                                crate::allocation::xmemdupz(previous.as_ptr().cast(), previous.len())
-                                    .cast::<u8>();
+                            previous.extend_from_slice(rest);
+                            list.append_bytes(&previous);
                             previous.clear();
-                            out
-                        };
-                        (*list).append_allocated_string(text);
+                        }
                         start = cursor + 1;
                         if maxline < 0 {
-                            if i64::from((*list).len()) > maxline.wrapping_neg()
-                                && let Some(mut oldest) = (*list).items.pop_front()
+                            if i64::from(list.len()) > maxline.wrapping_neg()
+                                && let Some(mut oldest) = list.items.pop_front()
                             {
                                 oldest.clear();
                             }
-                        } else if i64::from((*list).len()) >= maxline {
+                        } else if i64::from(list.len()) >= maxline {
                             break;
                         }
                         if readlen <= 0 {
@@ -1092,7 +1096,10 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                                 let adjust = if dest < 0 { (-dest) as usize } else { 0 };
                                 dest = dest.max(0);
                                 if readlen > cursor + 1 {
-                                    buffer.copy_within((cursor + 1) as usize..readlen as usize, dest as usize);
+                                    buffer.copy_within(
+                                        (cursor + 1) as usize..readlen as usize,
+                                        dest as usize,
+                                    );
                                 }
                                 readlen -= 3 - adjust as isize;
                                 previous.truncate(previous.len().saturating_sub(adjust));
@@ -1102,7 +1109,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                     }
                     cursor += 1;
                 }
-                if (maxline >= 0 && i64::from((*list).len()) >= maxline) || readlen <= 0 {
+                if (maxline >= 0 && i64::from(list.len()) >= maxline) || readlen <= 0 {
                     break;
                 }
                 if start < cursor {
@@ -1111,25 +1118,27 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
             }
         }
     } else {
-        (crate::value::typval_retired::reovim_value_string_error)(OPEN_ERROR, name);
+        name_error(OPEN_ERROR);
     }
     FS_READ_BUF.with(|cell| {
         *cell.borrow_mut() = buffer;
     });
-});
-filesystem!(reovim_fs_readblob,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_fs_read_file_or_blob(args, result, true);
-});
-filesystem!(reovim_fs_readfile,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_fs_read_file_or_blob(args, result, false);
-});
+}
+/// `readblob({fname} [, {offset} [, {size}]])`
+pub fn f_readblob(args: &[Value], result: &mut Value) {
+    read_file_or_blob(args, result, true);
+}
+/// `readfile({fname} [, {type} [, {max}]])`
+pub fn f_readfile(args: &[Value], result: &mut Value) {
+    read_file_or_blob(args, result, false);
+}
 
 /// `readdir_checkitem()`: what `expr` gives for the entry `name`, 1 without one and -1 after an error.
-fn readdir_checkitem(expr: &Value, name: &core::ffi::CStr) -> i64 {
+fn readdir_checkitem(expr: Option<&Value>, name: &core::ffi::CStr) -> i64 {
     use crate::upcalls_l4_eval as eval;
-    if expr.kind == UNKNOWN {
+    let Some(expr) = expr else {
         return 1;
-    }
+    };
     let saved = eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX);
     eval::reovim_upcall_l4e_v_set_text(VALUE_INDEX, Some(name.to_bytes()));
     let mut args = [
@@ -1150,118 +1159,118 @@ fn readdir_checkitem(expr: &Value, name: &core::ffi::CStr) -> i64 {
     eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved);
     number
 }
-filesystem!(reovim_fs_readdir,(h,args:*mut Value,result:*mut Value)->(),{
-    let Some(mut list) = (*result).alloc_list(-1) else {
+/// `readdir({directory} [, {expr}])`
+pub fn f_readdir(args: &[Value], result: &mut Value) {
+    let Some(mut list) = result.alloc_list(-1) else {
         return;
     };
-    let path = control::reovim_value_get_string(args);
-    let path_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
-    let filter = &*args.add(1);
-    match crate::fileio::retired::read_dir_entries_filtered(path_bytes, |nul_name| {
-        let name = core::ffi::CStr::from_bytes_until_nul(nul_name).unwrap_or_default();
-        readdir_checkitem(filter, name) as i32
+    let mut number = [0; 65];
+    let path = text_arg(args, 0, &mut number);
+    match crate::fileio::retired::read_dir_entries_filtered(path.to_bytes(), |nul_name| {
+        let name = CStr::from_bytes_until_nul(nul_name).unwrap_or_default();
+        readdir_checkitem(args.get(1), name) as i32
     }) {
         Ok(entries) => {
             for entry in &entries {
                 list.append_bytes(entry);
             }
         }
-        Err(_) => crate::fileio::retired::directory_error(path),
+        Err(_) => crate::fileio::retired::directory_error(Some(path)),
     }
-});
-filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
+}
+/// Whether the optional flag at `at` is given and true.
+fn flag_arg(args: &[Value], at: usize, error: &mut bool) -> bool {
+    args.get(at)
+        .is_some_and(|flag| flag.get_number(Some(error)) != 0)
+}
+/// `glob({expr} [, {nosuf} [, {list} [, {alllinks}]]])`
+pub fn f_glob(args: &[Value], result: &mut Value) {
     let mut options = 0x40 | 0x04;
     let mut error = false;
-    (*result).kind = STRING;
-    if (*args.add(1)).kind != UNKNOWN {
-        if (*args.add(1)).get_number(Some(&mut error)) != 0 {
-            options |= 0x20;
-        }
-        if (*args.add(2)).kind != UNKNOWN {
-            if (*args.add(2)).get_number(Some(&mut error)) != 0 {
-                (*result).set_payload(TypedPayload::List(ptr::null_mut()));
-            }
-            if (*args.add(3)).kind != UNKNOWN
-                && (*args.add(3)).get_number(Some(&mut error)) != 0
-            {
-                options |= 0x200;
-            }
-        }
+    if flag_arg(args, 1, &mut error) {
+        options |= 0x20;
+    }
+    let as_list = flag_arg(args, 2, &mut error);
+    if flag_arg(args, 3, &mut error) {
+        options |= 0x200;
     }
     if error {
-        (*result).set_empty_string();
+        result.set_empty_string();
         return;
     }
     if retired::fs_wild_ignorecase() {
         options += 0x100;
     }
-    let pattern = core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast());
+    let mut number = [0; 65];
+    let pattern = text_arg(args, 0, &mut number);
     let files = reovim_base::expand::FILES;
-    if (*result).kind == STRING {
-        match crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(files, pattern, options, 6) {
-            Some(expanded) => (*result).set_bytes(expanded.to_bytes()),
-            None => (*result).set_empty_string(),
-        }
-    } else {
-        crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(files, pattern, options, &mut |matches| {
-            if let Some(mut list) = (*result).alloc_list(matches.len() as isize) {
-                for file in matches {
-                    list.append_bytes(file);
+    if as_list {
+        result.set_payload(TypedPayload::List(ptr::null_mut()));
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(
+            files,
+            pattern,
+            options,
+            &mut |matches| {
+                if let Some(mut list) = result.alloc_list(matches.len() as isize) {
+                    for file in matches {
+                        list.append_bytes(file);
+                    }
                 }
-            }
-        });
+            },
+        );
+    } else {
+        match crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
+            files, pattern, options, 6,
+        ) {
+            Some(expanded) => result.set_bytes(expanded.to_bytes()),
+            None => result.set_empty_string(),
+        }
     }
-});
-filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
+}
+/// `globpath({path}, {expr} [, {nosuf} [, {list} [, {allinks}]]])`
+pub fn f_globpath(args: &[Value], result: &mut Value) {
     let mut flags = 0x400;
     let mut error = false;
-    (*result).kind = STRING;
-    if (*args.add(2)).kind != UNKNOWN {
-        if (*args.add(2)).get_number(Some(&mut error)) != 0 {
-            flags |= 0x20;
-        }
-        if (*args.add(3)).kind != UNKNOWN {
-            if (*args.add(3)).get_number(Some(&mut error)) != 0 {
-                (*result).set_payload(TypedPayload::List(ptr::null_mut()));
-            }
-            if (*args.add(4)).kind != UNKNOWN
-                && (*args.add(4)).get_number(Some(&mut error)) != 0
-            {
-                flags |= 0x200;
-            }
-        }
+    if flag_arg(args, 2, &mut error) {
+        flags |= 0x20;
     }
-    let mut buffer = [0u8; 65];
-    let file = control::reovim_value_string_buffer_checked(args.add(1), buffer.as_mut_ptr());
-    if file.is_null() || error {
-        (*result).set_empty_string();
+    let as_list = flag_arg(args, 3, &mut error);
+    if flag_arg(args, 4, &mut error) {
+        flags |= 0x200;
+    }
+    let mut number = [0; 65];
+    let Some(file) = args[1].text(&mut number).filter(|_| !error) else {
+        result.set_empty_string();
         return;
-    }
+    };
+    let mut number = [0; 65];
     let mut found = FoundNames::default();
     crate::upcalls_l4_eval::reovim_upcall_l4e_globpath(
-        core::ffi::CStr::from_ptr(control::reovim_value_get_string(args).cast()).to_bytes(),
-        core::ffi::CStr::from_ptr(file.cast()).to_bytes(),
+        text_arg(args, 0, &mut number).to_bytes(),
+        file.to_bytes(),
         &mut found,
         flags,
         false,
     );
-    if (*result).kind == STRING {
-        (*result).set_bytes(&found.joined(b"\n"));
-    } else if let Some(mut list) = (*result).alloc_list(found.len() as isize) {
+    if !as_list {
+        result.set_bytes(&found.joined(b"\n"));
+    } else if let Some(mut list) = result.alloc_list(found.len() as isize) {
         for name in found.names() {
             list.append_bytes(name.to_bytes());
         }
     }
-});
+}
 
-filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
-    let pattern = control::reovim_value_string_checked(args);
-    (*result).set_payload(TypedPayload::Text(if pattern.is_null() {
-        ptr::null_mut()
-    } else {
-        retired::file_pat_to_reg_pat(pattern, ptr::null(), ptr::null_mut(), 0)
-    }));
-});
+/// `glob2regpat({string})`
+pub fn f_glob2regpat(args: &[Value], result: &mut Value) {
+    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    let mut number = [0; 65];
+    if let Some(pattern) = args[0].text(&mut number)
+        && let Some(regex) = crate::fileio::patterns::translate_name(pattern)
+    {
+        result.set_bytes(regex.to_bytes());
+    }
+}
 
 fn previous_char_offset(bytes: &[u8], pos: usize) -> usize {
     if pos == 0 {
@@ -1269,261 +1278,219 @@ fn previous_char_offset(bytes: &[u8], pos: usize) -> usize {
     }
     pos - (crate::value::mbyte::utf_head_off_slice(bytes, pos - 1) + 1)
 }
-filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut usize,filename:*mut *mut u8,buffer:*mut *mut u8,length:*mut usize)->i32,{
+/// What [`modify_fname`] made of a file name.
+pub struct ModifiedName {
+    pub text: Vec<u8>,
+    /// The bytes of the modifiers that it took.
+    pub used: usize,
+    /// `VALID_PATH` with `:p`, `VALID_HEAD` with `:h`.
+    pub valid: i32,
+}
+
+/// `modify_fname()`: applies the file name modifiers at the start of `modifiers`, like `:p:h`, to
+/// `name`. With `tilde_file` the name `~` is a file, not the home directory.
+pub fn modify_fname(modifiers: &[u8], tilde_file: bool, name: &CStr) -> ModifiedName {
+    let is_sep = |byte: u8| crate::paths::is_pathsep(i32::from(byte));
+    let next = |used: usize| {
+        let byte = |at: usize| modifiers.get(at).copied().unwrap_or(0);
+        (byte(used) == b':').then(|| byte(used + 1)).unwrap_or(0)
+    };
+    let c_text = |text: &[u8]| CString::new(text).unwrap_or_default();
+    let mut used = 0;
     let mut valid = 0;
     let mut full = false;
     let mut home = false;
-    let mut directory_buf = vec![0u8; MAX_PATH];
-    let directory = directory_buf.as_mut_ptr();
+    // The name that is kept is `text[start..start + len]`.
+    let mut text = name.to_bytes().to_vec();
+    let (mut start, mut len);
     loop {
-        if *source.add(*used) == b':' && *source.add(*used + 1) == b'p' {
+        if next(used) == b'p' {
             full = true;
             valid |= 1;
-            *used += 2;
-            let name = *filename;
-            if *name == b'~'
+            used += 2;
+            if text.first() == Some(&b'~')
                 && (UNIX_PATHS
-                    || *name.add(1) == b'/'
-                    || (BACKSLASH && *name.add(1) == b'\\')
-                    || *name.add(1) == 0)
-                && !(tilde_file && *name.add(1) == 0)
+                    || matches!(text.get(1), None | Some(b'/'))
+                    || (BACKSLASH && text.get(1) == Some(&b'\\')))
+                && !(tilde_file && text.len() == 1)
             {
-                *filename = retired::expand_env_save(name.cast_const());
-                crate::allocation::xfree((*buffer).cast());
-                *buffer = *filename;
-                if (*filename).is_null() {
-                    return -1;
-                }
+                text = retired::expand_env_owned(&c_text(&text));
             }
-            let mut cursor = *filename;
-            while *cursor != 0 {
-                if crate::paths::is_pathsep(i32::from(*cursor))
-                    && *cursor.add(1) == b'.'
-                    && (*cursor.add(2) == 0
-                        || crate::paths::is_pathsep(i32::from(*cursor.add(2)))
-                        || (*cursor.add(2) == b'.'
-                            && (*cursor.add(3) == 0 || crate::paths::is_pathsep(i32::from(*cursor.add(3))))))
+            // A `.` or `..` directory inside of the name asks for the full name also of a full name.
+            let mut at = 0;
+            while at < text.len() {
+                let ends = |byte: Option<&u8>| byte.is_none_or(|&byte| is_sep(byte));
+                if is_sep(text[at])
+                    && text.get(at + 1) == Some(&b'.')
+                    && (ends(text.get(at + 2))
+                        || (text.get(at + 2) == Some(&b'.') && ends(text.get(at + 3))))
                 {
                     break;
                 }
-                cursor = cursor.add(crate::paths::native::character_len(cursor));
+                at += reovim_base::mbyte::cluster_len(&text[at..]).max(1);
             }
-            if *cursor != 0
-                || !crate::paths::is_abs_name_bytes(
-                    core::ffi::CStr::from_ptr((*filename).cast()).to_bytes(),
-                    crate::paths::HOST_PATH_FLAGS,
-                )
-                || (WINDOWS_PATHS && (**filename == b'/' || **filename == b'\\'))
+            let dots = at < text.len();
+            if dots
+                || !crate::paths::is_abs_name_bytes(&text, crate::paths::HOST_PATH_FLAGS)
+                || (WINDOWS_PATHS && matches!(text.first(), Some(b'/' | b'\\')))
             {
-                *filename = crate::paths::full_name_save(*filename, *cursor != 0);
-                crate::allocation::xfree((*buffer).cast());
-                *buffer = *filename;
-                if (*filename).is_null() {
-                    return -1;
-                }
+                text = crate::paths::native::full_name_text(&c_text(&text), dots).into_bytes();
             }
-            if crate::filesystem::os_isdir(core::ffi::CStr::from_ptr((*filename).cast())) {
-                let count = garray::string_len(*filename);
-                let expanded = crate::allocation::xmalloc(count + 3).cast::<u8>();
-                ptr::copy_nonoverlapping(*filename, expanded, count + 1);
-                ptr::write_bytes(expanded.add(count), 0, 3);
-                *filename = expanded;
-                crate::allocation::xfree((*buffer).cast());
-                *buffer = *filename;
-                crate::paths::add_pathsep(core::slice::from_raw_parts_mut(expanded, count + 3));
+            if crate::filesystem::os_isdir(&c_text(&text)) {
+                let count = text.len();
+                text.resize(count + 3, 0);
+                crate::paths::add_pathsep(&mut text);
+                let end = text.iter().position(|&byte| byte == 0).unwrap_or(count);
+                text.truncate(end);
             }
         }
-        while *source.add(*used) == b':' && matches!(*source.add(*used + 1), b'.' | b'~' | b'8') {
-            let modifier = *source.add(*used + 1);
-            *used += 2;
+        while let modifier @ (b'.' | b'~' | b'8') = next(used) {
+            used += 2;
             if modifier == b'8' {
                 continue;
             }
-            let mut temporary = ptr::null_mut();
-            let mut path = if !full && !home {
-                temporary = if **filename == b'~' {
-                    retired::expand_env_save((*filename).cast_const())
+            // The full name decides, but the name itself stays when it is not below the directory.
+            let mut path = c_text(&text);
+            if !full && !home {
+                path = if text.first() == Some(&b'~') {
+                    c_text(&retired::expand_env_owned(&path))
                 } else {
-                    crate::paths::full_name_save(*filename, false)
+                    crate::paths::native::full_name_text(&path, false)
                 };
-                temporary
-            } else {
-                *filename
-            };
+            }
             full = false;
-            if !path.is_null() {
-                if modifier == b'.' {
-                    let buf = core::slice::from_raw_parts_mut(directory, MAX_PATH);
-                    if let Err(why) = crate::runtime_rs::uv::os::current_dir(buf) {
-                        reovim_base::text::strlcpy_bytes(buf, why.text().to_bytes());
-                    }
-                    if home {
-                        let current = core::ffi::CStr::from_ptr(directory.cast()).to_owned();
-                        crate::environment::home_replace_into(current.to_bytes(), &mut directory_buf, true);
-                    }
-                    let count = garray::string_len(directory);
-                    if crate::paths::native::fnamencmp(CStr::from_ptr(path.cast()), CStr::from_ptr(directory.cast()), count) == 0 {
-                        path = path.add(count);
-                        if crate::paths::is_pathsep(i32::from(*path)) {
-                            while *path != 0 && crate::paths::is_pathsep(i32::from(*path)) {
-                                path = path.add(1);
-                            }
-                            *filename = path;
-                            if !temporary.is_null() {
-                                crate::allocation::xfree((*buffer).cast());
-                                *buffer = temporary;
-                                temporary = ptr::null_mut();
-                            }
-                        }
-                    }
-                } else {
-                    crate::environment::home_replace_into(core::ffi::CStr::from_ptr(path.cast()).to_bytes(), &mut directory_buf, true);
-                    if *directory == b'~' {
-                        let saved = crate::allocation::reovim_xstrdup(directory);
-                        *filename = saved;
-                        crate::allocation::xfree((*buffer).cast());
-                        *buffer = saved;
-                        home = true;
-                    }
+            let mut directory = vec![0u8; MAX_PATH];
+            if modifier == b'.' {
+                if let Err(why) = crate::runtime_rs::uv::os::current_dir(&mut directory) {
+                    reovim_base::text::strlcpy_bytes(&mut directory, why.text().to_bytes());
                 }
-                crate::allocation::xfree(temporary.cast());
-            }
-        }
-        let mut tail = crate::paths::path_tail(*filename);
-        *length = garray::string_len(*filename);
-        while *source.add(*used) == b':' && *source.add(*used + 1) == b'h' {
-            valid |= 2;
-            *used += 2;
-            let start_off = crate::paths::past_head_offset(
-                core::ffi::CStr::from_ptr((*filename).cast()).to_bytes(),
-                crate::paths::HOST_PATH_FLAGS,
-                |b| b.is_ascii_alphabetic(),
-            );
-            let mut tail_off = tail.offset_from(*filename) as usize;
-            let fname_slice = core::slice::from_raw_parts(*filename, *length);
-            while tail_off > start_off
-                && crate::paths::is_pathsep(i32::from(*(*filename).add(tail_off - 1)))
-            {
-                tail_off = previous_char_offset(fname_slice, tail_off);
-            }
-            *length = tail_off;
-            if *length == 0 {
-                crate::allocation::xfree((*buffer).cast());
-                let saved = crate::allocation::reovim_xstrdup(c".".as_ptr().cast());
-                *buffer = saved;
-                *filename = saved;
-                tail = saved;
-                *length = 1;
-            } else {
-                while tail_off > start_off
-                    && !crate::paths::is_pathsep(i32::from(*(*filename).add(tail_off - 1)))
+                if home {
+                    let current = CStr::from_bytes_until_nul(&directory)
+                        .unwrap_or_default()
+                        .to_owned();
+                    crate::environment::home::home_replace_into(
+                        current.to_bytes(),
+                        &mut directory,
+                        true,
+                    );
+                }
+                let directory = CStr::from_bytes_until_nul(&directory).unwrap_or_default();
+                let count = directory.count_bytes();
+                if crate::paths::compare::fnamencmp_cstr(
+                    &path,
+                    directory,
+                    count,
+                    crate::paths::HOST_PATH_FLAGS,
+                ) == 0
                 {
-                    tail_off = previous_char_offset(fname_slice, tail_off);
+                    let below = path.to_bytes().get(count..).unwrap_or_default();
+                    let separators = below.iter().take_while(|&&byte| is_sep(byte)).count();
+                    if separators > 0 {
+                        text = below[separators..].to_vec();
+                    }
                 }
-                tail = (*filename).add(tail_off);
-            }
-        }
-        if *source.add(*used) == b':' && *source.add(*used + 1) == b'8' {
-            *used += 2;
-        }
-        if *source.add(*used) == b':' && *source.add(*used + 1) == b't' {
-            *used += 2;
-            *length -= tail.offset_from(*filename) as usize;
-            *filename = tail;
-        }
-        while *source.add(*used) == b':' && matches!(*source.add(*used + 1), b'e' | b'r') {
-            let extension = *source.add(*used + 1) == b'e';
-            let second = *filename > tail;
-            let mut cursor = if extension && second {
-                (*filename).wrapping_sub(2)
             } else {
-                (*filename).wrapping_add(*length).wrapping_sub(1)
-            };
-            while cursor > tail {
-                if *cursor == b'.' {
-                    break;
+                crate::environment::home::home_replace_into(path.to_bytes(), &mut directory, true);
+                if directory[0] == b'~' {
+                    let shown = CStr::from_bytes_until_nul(&directory).unwrap_or_default();
+                    text = shown.to_bytes().to_vec();
+                    home = true;
                 }
-                cursor = cursor.sub(1);
             }
-            if extension {
-                if cursor > tail {
-                    let start = cursor.add(1);
-                    *length = length
-                        .read()
-                        .wrapping_add((*filename).offset_from(start) as usize);
-                    *filename = start;
-                } else if *filename <= tail {
-                    *length = 0;
-                }
-            } else if cursor > tail.max(*filename) {
-                *length = cursor.offset_from(*filename) as usize;
-            }
-            *used += 2;
         }
-        let mod_tail = core::ffi::CStr::from_ptr(source.add(*used).cast()).to_bytes();
-        if let Some(sub) = parse_fnamemodify_sub(mod_tail) {
-            let pattern = std::ffi::CString::new(sub.pattern).unwrap_or_default();
-            let replacement = std::ffi::CString::new(sub.replacement).unwrap_or_default();
-            let input = core::slice::from_raw_parts(*filename, *length);
-            let input = std::ffi::CString::new(input).unwrap_or_default();
-            *used += sub.consumed;
+        let mut tail = text.len() - crate::paths::native::path_tail_slice(&text).len();
+        start = 0;
+        len = text.len();
+        while next(used) == b'h' {
+            valid |= 2;
+            used += 2;
+            let head = crate::paths::past_head_offset(&text, crate::paths::HOST_PATH_FLAGS, |b| {
+                b.is_ascii_alphabetic()
+            });
+            let shown = &text[..len];
+            while tail > head && is_sep(shown[tail - 1]) {
+                tail = previous_char_offset(shown, tail);
+            }
+            let kept = tail;
+            while tail > head && !is_sep(shown[tail - 1]) {
+                tail = previous_char_offset(shown, tail);
+            }
+            len = kept;
+            if len == 0 {
+                // The head of a relative name without a directory is the current directory.
+                text = b".".to_vec();
+                tail = 0;
+                len = 1;
+            }
+        }
+        if next(used) == b'8' {
+            used += 2;
+        }
+        if next(used) == b't' {
+            used += 2;
+            len -= tail - start;
+            start = tail;
+        }
+        while let modifier @ (b'e' | b'r') = next(used) {
+            // A second `:e` looks before the extension that is there, else the last `.` counts.
+            let mut dot = if modifier == b'e' && start > tail {
+                start.saturating_sub(2)
+            } else {
+                (start + len).saturating_sub(1)
+            };
+            while dot > tail && text[dot] != b'.' {
+                dot -= 1;
+            }
+            if modifier == b'e' {
+                if dot > tail {
+                    len = start + len - (dot + 1);
+                    start = dot + 1;
+                } else if start <= tail {
+                    len = 0;
+                }
+            } else if dot > tail.max(start) {
+                len = dot - start;
+            }
+            used += 2;
+        }
+        let kept = &text[start..start + len];
+        if let Some(sub) = parse_fnamemodify_sub(modifiers.get(used..).unwrap_or_default()) {
+            used += sub.consumed;
+            let replacement = c_text(sub.replacement);
             let new = crate::regex::Replacement::Source(&replacement);
-            let output = super::string_sub::do_string_sub(&input, &pattern, new, sub.global);
-            *length = output.len();
-            let output = crate::allocation::xmemdupz(output.as_ptr().cast(), output.len()).cast();
-            *filename = output;
-            crate::allocation::xfree((*buffer).cast());
-            *buffer = output;
+            text = super::string_sub::do_string_sub(
+                &c_text(kept),
+                &c_text(sub.pattern),
+                new,
+                sub.global,
+            )
+            .into_owned();
             continue;
         }
-        if *source.add(*used) == b':' && *source.add(*used + 1) == b'S' {
-            let byte = *(*filename).add(*length);
-            if byte != 0 {
-                *(*filename).add(*length) = 0;
-            }
-            let name = core::ffi::CStr::from_ptr((*filename).cast()).to_bytes();
-            let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(name, false, false);
-            if byte != 0 {
-                *(*filename).add(*length) = byte;
-            }
-            crate::allocation::xfree((*buffer).cast());
-            *length = escaped.len();
-            *buffer = crate::value::duplicate_bytes(&escaped);
-            *filename = *buffer;
-            *used += 2;
-        }
-        return valid;
+        let text = if next(used) == b'S' {
+            used += 2;
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(kept, false, false)
+        } else {
+            kept.to_vec()
+        };
+        return ModifiedName { text, used, valid };
     }
-});
-filesystem!(reovim_fs_fnamemodify,(h,args:*mut Value,result:*mut Value)->(),{
-    let mut allocation = ptr::null_mut();
-    let mut length = 0;
-    let mut storage = [0u8; 65];
-    let mut filename = control::reovim_value_string_checked(args).cast_mut();
-    let modifiers = control::reovim_value_string_buffer_checked(args.add(1), storage.as_mut_ptr());
-    if modifiers.is_null() || filename.is_null() {
-        filename = ptr::null_mut();
+}
+/// `fnamemodify({fname}, {mods})`
+pub fn f_fnamemodify(args: &[Value], result: &mut Value) {
+    let (mut first, mut second) = ([0; 65], [0; 65]);
+    let name = args[0].text(&mut first);
+    let modifiers = args[1].text(&mut second);
+    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    let (Some(name), Some(modifiers)) = (name, modifiers) else {
+        return;
+    };
+    if modifiers.is_empty() {
+        result.set_bytes(name.to_bytes());
     } else {
-        length = garray::string_len(filename);
-        if *modifiers != 0 {
-            let mut used = 0;
-            reovim_fs_modify_fname(
-                modifiers.cast_mut(),
-                false,
-                &mut used,
-                &mut filename,
-                &mut allocation,
-                &mut length,
-            );
-        }
+        result.set_bytes(&modify_fname(modifiers.to_bytes(), false, name).text);
     }
-    (*result).set_payload(TypedPayload::Text(if filename.is_null() {
-        ptr::null_mut()
-    } else {
-        crate::allocation::xmemdupz(filename.cast(), length).cast()
-    }));
-    crate::allocation::xfree(allocation.cast());
-});
+}
 
 fn next_posix_component_offset(bytes: &[u8]) -> usize {
     match bytes.iter().position(|&b| b == b'/') {
@@ -1612,69 +1579,54 @@ fn resolve_symlinks_posix(
     Ok(path)
 }
 
-/// `path` with every link resolved, for the caller to free; null when it names nothing.
-fn real_path(path: &core::ffi::CStr) -> *mut u8 {
-    crate::runtime_rs::uv::fs::realpath(path, |resolved| duplicate_bytes(resolved.to_bytes()))
-        .unwrap_or(ptr::null_mut())
+/// `path` with every link resolved; `None` when it names nothing.
+fn real_path(path: &CStr) -> Option<CString> {
+    crate::runtime_rs::uv::fs::realpath(path, |resolved| resolved.to_owned()).ok()
 }
 
-filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).kind = STRING;
-    let name = control::reovim_value_get_string(args);
+/// `resolve({filename})`
+pub fn f_resolve(args: &[Value], result: &mut Value) {
+    let mut number = [0; 65];
+    let name = text_arg(args, 0, &mut number);
     if RESOLVE_MODE == 0 {
-        let name_cstr = std::ffi::CStr::from_ptr(name.cast());
-        let mut resolved = retired::fs_shortcut(name_cstr);
-        if resolved.is_null() && retired::fs_reparse(name_cstr) {
-            resolved = real_path(name_cstr);
-        }
-        (*result).set_owned_string(if resolved.is_null() {
-            crate::allocation::reovim_xstrdup(name)
-        } else {
-            resolved
-        });
-    } else if RESOLVE_MODE == 2 {
-        let resolved = real_path(std::ffi::CStr::from_ptr(name.cast()));
-        (*result).set_owned_string(if resolved.is_null() {
-            crate::allocation::reovim_xstrdup(name)
-        } else {
-            resolved
-        });
-    } else {
-        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        match resolve_symlinks_posix(name_bytes, |candidate| h.read_link_bytes(candidate)) {
-            Ok(resolved) => {
-                (*result).set_owned_string(crate::allocation::xmemdupz(resolved.as_ptr().cast(), resolved.len()).cast());
-            }
-            Err(()) => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E655: Too many symbolic links (cycle?)".as_ptr().cast(),
-                );
-                (*result).set_empty_string();
-                return;
-            }
+        let resolved = retired::fs_shortcut(name)
+            .or_else(|| retired::fs_reparse(name).then(|| real_path(name)).flatten());
+        set_simplified(result, resolved.as_deref().unwrap_or(name).to_bytes());
+        return;
+    }
+    if RESOLVE_MODE == 2 {
+        let resolved = real_path(name);
+        set_simplified(result, resolved.as_deref().unwrap_or(name).to_bytes());
+        return;
+    }
+    match resolve_symlinks_posix(name.to_bytes(), |candidate| Fs.read_link_bytes(candidate)) {
+        Ok(resolved) => set_simplified(result, &resolved),
+        Err(()) => {
+            crate::message::emsg_cstr(c"E655: Too many symbolic links (cycle?)");
+            result.set_empty_string();
         }
     }
-    simplify_text(&mut *result);
-});
-/// Makes the path in `value` simpler.
-fn simplify_text(value: &mut Value) {
-    let text = value.as_text().unwrap_or_default();
-    let mut path = text.to_bytes_with_nul().to_vec();
-    crate::paths::identity::simplify(&mut path, crate::paths::HOST_PATH_FLAGS);
-    value.clear();
-    value.set_bytes(
-        CStr::from_bytes_until_nul(&path)
-            .unwrap_or_default()
-            .to_bytes(),
-    );
 }
-filesystem!(reovim_fs_simplify,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).set_bytes(CStr::from_ptr(control::reovim_value_get_string(args).cast()).to_bytes());
-    simplify_text(&mut *result);
-});
-filesystem!(reovim_fs_tempname,(h,_args:*mut Value,result:*mut Value)->(),{
-    (*result).set_payload(TypedPayload::Text(retired::vim_tempname()));
-});
+/// Makes `result` the simplest form of `path`.
+fn set_simplified(result: &mut Value, path: &[u8]) {
+    let mut path = path.to_vec();
+    path.push(0);
+    crate::paths::identity::simplify(&mut path, crate::paths::HOST_PATH_FLAGS);
+    let path = CStr::from_bytes_until_nul(&path).unwrap_or_default();
+    result.set_bytes(path.to_bytes());
+}
+/// `simplify({filename})`
+pub fn f_simplify(args: &[Value], result: &mut Value) {
+    let mut number = [0; 65];
+    set_simplified(result, text_arg(args, 0, &mut number).to_bytes());
+}
+/// `tempname()`
+pub fn f_tempname(result: &mut Value) {
+    result.set_payload(TypedPayload::Text(ptr::null_mut()));
+    if let Some(name) = crate::filesystem::tempdir::next_name() {
+        result.set_bytes(name.to_bytes());
+    }
+}
 pub fn f_isabsolutepath(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let mut nbuf = [0u8; 65];
     let abs = args
@@ -1693,13 +1645,6 @@ pub fn f_browsedir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 
 impl Fs {
-    #[inline]
-    fn window_directory(&self) -> *const u8 {
-        crate::value::window::host::curwin_live().map_or(ptr::null(), |w| {
-            w.text_ptr(reovim_base::typed_refs::win::LOCALDIR)
-                .cast_const()
-        })
-    }
     #[inline]
     fn stat(&self, path: &core::ffi::CStr) -> Option<FileData> {
         crate::runtime_rs::uv::fs::stat(path)

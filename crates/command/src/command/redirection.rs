@@ -170,24 +170,17 @@ pub(crate) fn reovim_ex_redir(e: &mut ExCommand<'_>) {
         reovim_base::editor_globals::set_redir_off(false);
     }
 }
-/// # Safety
-/// Name is terminated; Native mkdir status and strerror are preserved verbatim.
-pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> i32 {
-    unsafe {
-        let result = super::ex_docmd_retired::os_mkdir(CStr::from_ptr(name.cast()), mode);
-        if result != 0 {
-            semsg_fmt(
-                c"E739: Cannot create directory %s: %s",
-                &[
-                    FormatArg::from_ptr(name),
-                    FormatArg::from_ptr(UvError(result).message_ptr()),
-                ],
-            );
-            0
-        } else {
-            1
-        }
+/// `vim_mkdir_emsg()`: makes the directory `name`; 0 after an error message.
+pub fn reovim_cmd_mkdir(name: &CStr, mode: i32) -> i32 {
+    let result = super::ex_docmd_retired::os_mkdir(name, mode);
+    if result == 0 {
+        return 1;
     }
+    semsg_fmt(
+        c"E739: Cannot create directory %s: %s",
+        &[FormatArg::Str(name), FormatArg::Str(UvError(result).text())],
+    );
+    0
 }
 
 #[cfg(test)]

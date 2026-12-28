@@ -314,15 +314,9 @@ pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
     }
 }
 
-fn directory_error_cstr(path: Option<&CStr>) {
+pub fn directory_error(path: Option<&CStr>) {
     let name = path.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
     crate::message::smsg_bytes(0, &[b"E484: Can't open file ", name].concat());
-}
-
-pub unsafe extern "C-unwind" fn directory_error(path: *const u8) {
-    // SAFETY: Caller passes null or a valid NUL-terminated `path` on the main thread.
-    let path_cstr = unsafe { (!path.is_null()).then(|| CStr::from_ptr(path.cast())) };
-    directory_error_cstr(path_cstr);
 }
 
 pub(crate) fn temp_mask(mask: u32) -> u32 {
@@ -550,7 +544,7 @@ fn stat_link(path: &CStr) -> Option<std::fs::Metadata> {
     bytes_to_path(path.to_bytes()).and_then(|p| std::fs::symlink_metadata(p).ok())
 }
 
-fn remove_recursive_cstr(name: &CStr) -> i32 {
+pub fn remove_recursive_cstr(name: &CStr) -> i32 {
     if !stat_link(name).is_some_and(|st| st.is_dir()) {
         return if crate::runtime_rs::uv::fs::unlink(name).is_ok() {
             0
@@ -560,7 +554,7 @@ fn remove_recursive_cstr(name: &CStr) -> i32 {
     }
     let base = name.to_bytes();
     let Ok(entries) = read_dir_entries_filtered(base, |_| 1) else {
-        directory_error_cstr(Some(name));
+        directory_error(Some(name));
         return -1;
     };
     let mut ret = 0;
@@ -578,12 +572,6 @@ fn remove_recursive_cstr(name: &CStr) -> i32 {
         ret = -1;
     }
     ret
-}
-
-pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated path pointer.
-    let name_cstr = unsafe { CStr::from_ptr(name.cast()) };
-    remove_recursive_cstr(name_cstr)
 }
 
 pub use super::timestamps::buffer as c_buf_check_timestamp;
@@ -622,7 +610,6 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
 }
 pub use super::timestamps::check as c_check_timestamps;
 pub use patterns::translate as c_file_pat_to_reg_pat;
-pub use remove_recursive as c_delete_recursive;
 
 pub use super::names::modname as c_modname;
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
@@ -645,7 +632,7 @@ pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtim
     const SLOP: u64 = 0;
     super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
 }
-fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
+pub fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
     #[cfg(unix)]
     if let Some(res) = copy_symlink_if_link(from, to) {
         return res;

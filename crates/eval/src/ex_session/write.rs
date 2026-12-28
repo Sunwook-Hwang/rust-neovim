@@ -76,7 +76,7 @@ pub(super) fn ex_mkrc(cmdidx: i32, arg: &CStr, mut forceit: bool) {
     // SAFETY: Editor globals, `filename`, and filesystem services are live on the main thread.
     unsafe {
         if using_directory && !super::retired::os_isdir(&view_dir) {
-            super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
+            super::retired::vim_mkdir_emsg(&view_dir, 0o755);
         }
         if let Some(mut out) = SessionFile::open(filename, forceit, c"wb") {
             let mut failed = false;

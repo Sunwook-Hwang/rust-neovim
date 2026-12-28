@@ -426,6 +426,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let held_ident;
         let held_name;
         let held_stack;
+        let modified_name;
         let mut length;
         if matches!(spec, 2..=4) {
             held_ident = super::ex_docmd_retired::ident_under_cursor(match spec {
@@ -600,11 +601,14 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 let tail_off = result_bytes.len() - path_tail_slice(result_bytes).len();
                 length = strip_extension_len(result_bytes, tail_off);
             } else if !skip_mod {
-                valid |= native::modify(src, tilde, used, &mut result, &mut owned, &mut length);
-                if result.is_null() {
-                    *error = c"".as_ptr().cast();
-                    return ptr::null_mut();
-                }
+                let modifiers = CStr::from_ptr(src.add(*used).cast()).to_bytes();
+                let modified =
+                    crate::value::fs::modify_fname(modifiers, tilde, CStr::from_ptr(result.cast()));
+                *used += modified.used;
+                valid |= modified.valid;
+                modified_name = modified.text;
+                result = modified_name.as_ptr().cast_mut();
+                length = modified_name.len();
             }
         }
         if length == 0 || valid != id(6) {

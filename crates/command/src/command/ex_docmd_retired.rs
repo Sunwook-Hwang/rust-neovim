@@ -400,7 +400,6 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6s_status_redraw_curbuf as stat
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_current_func_returned as current_func_returned;
 pub(super) use crate::value::expression::evaluator::userfunc::scriptlocal_function_name;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
-use crate::value::fs::retired::entry_modify_fname as modify_fname;
 /// Sets the global value of a string option as the editor itself, not a script, would.
 pub(super) fn set_string_option(option: i32, value: &CStr) {
     crate::options::set_direct(option, GivenValue::Text(value), 0, SID_NONE);
@@ -1011,17 +1010,6 @@ pub mod filename_native {
         name.map_or(core::ptr::null_mut(), |name| {
             crate::value::duplicate_bytes(name.to_bytes())
         })
-    }
-    pub(crate) fn modify(
-        src: *mut u8,
-        tilde: bool,
-        used: *mut usize,
-        result: *mut *mut u8,
-        owned: *mut *mut u8,
-        length: *mut usize,
-    ) -> i32 {
-        // SAFETY: `modify_fname` runs on the editor main thread with valid output pointers.
-        unsafe { modify_fname(src, tilde, used, result, owned, length) }
     }
 }
 

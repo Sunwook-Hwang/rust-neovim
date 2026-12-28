@@ -21,13 +21,7 @@ pub enum Body {
     Api(ApiCall),
     /// An API function whose result the caller frees.
     ApiAllocated(ApiCall),
-    /// Still takes C pointers.
-    Raw(RawBody),
 }
-
-/// A builtin that takes the arguments up to the first `UNKNOWN` one.
-pub type RawBody =
-    unsafe extern "C" fn(*mut Value, *mut Value, crate::value::abi_types::EvalFuncData);
 
 /// An API function as the RPC server calls it.
 pub type ApiCall = fn(u64, &ApiArray, &mut crate::allocation::Arena, &mut ApiError) -> ApiObject;
@@ -63,11 +57,6 @@ pub(super) fn run(body: Body, args: &mut [Value], ret: &mut Value) {
         Body::Api(call) => rpc_builtins::reovim_rpc_api(&mut args[..count], ret, call, false),
         Body::ApiAllocated(call) => {
             rpc_builtins::reovim_rpc_api(&mut args[..count], ret, call, true);
-        }
-        Body::Raw(body) => {
-            let data = crate::value::abi_types::EvalFuncData { null: ptr::null() };
-            // SAFETY: the last value of `args` is `UNKNOWN` and ends them.
-            unsafe { body(args.as_mut_ptr(), ret, data) }
         }
     }
 }
