@@ -324,31 +324,38 @@ fn lent_text(text: &[u8]) -> ApiObject {
         lent(text)
     })
 }
+/// A piece of a displayed line. Its text begins where the one of the chunk before it ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScrollChunk {
     eol: bool,
     column: i32,
     highlight: i32,
-    /// NUL-terminated byte payload for display handoff.
-    text: Vec<u8>,
+    /// The end of its text in [`Scrollback::text`].
+    end: usize,
 }
 
-impl ScrollChunk {
-    #[inline]
-    fn bytes(&self) -> &[u8] {
-        &self.text[..self.text.len().saturating_sub(1)]
-    }
-}
-
-/// Safe Rust scrollback buffer replacing the C-ported intrusive doubly-linked
-/// `msgchunk_T` list and flexible-array manual `malloc`/`free` management.
+/// The displayed messages. A listing has a chunk for each word and space, so the texts are in one
+/// vector: a chunk with memory of its own took twice what nvim needs.
 #[derive(Debug, Default)]
 struct Scrollback {
     chunks: Vec<ScrollChunk>,
+    text: Vec<u8>,
     clear_mode: i32,
 }
 
 impl Scrollback {
+    /// Where the text of the chunk `idx` begins.
+    fn text_start(&self, idx: usize) -> usize {
+        idx.checked_sub(1)
+            .map_or(0, |before| self.chunks[before].end)
+    }
+
+    /// Drops the chunks from `idx` on.
+    fn truncate(&mut self, idx: usize) {
+        self.text.truncate(self.text_start(idx));
+        self.chunks.truncate(idx);
+    }
+
     fn line_start(&self, mut idx: usize) -> usize {
         while idx > 0 && !self.chunks[idx - 1].eol {
             idx -= 1;
@@ -372,17 +379,24 @@ impl Scrollback {
 
     fn clear(&mut self, all: bool) {
         if all {
-            self.chunks.clear();
+            self.truncate(0);
         } else if let Some(start) = self.last_line_start() {
+            let gone = self.text_start(start);
+            self.text.drain(..gone);
             self.chunks.drain(..start);
+            for chunk in &mut self.chunks {
+                chunk.end -= gone;
+            }
         }
+        // A long listing does not keep its memory.
+        self.text.shrink_to(1 << 14);
+        self.chunks.shrink_to(1 << 10);
     }
 
     fn restart_cmdline(&mut self) {
         self.clear_mode = 2;
         if self.chunks.last().is_some_and(|c| !c.eol) {
-            let start = self.line_start(self.chunks.len() - 1);
-            self.chunks.truncate(start);
+            self.truncate(self.line_start(self.chunks.len() - 1));
         }
     }
 
@@ -409,23 +423,21 @@ impl Scrollback {
             self.clear_mode = 0;
         }
         if !bytes.is_empty() {
-            let mut text = Vec::with_capacity(bytes.len() + 1);
-            text.extend_from_slice(bytes);
-            text.push(0);
+            self.text.extend_from_slice(bytes);
             self.chunks.push(ScrollChunk {
                 eol: finish,
                 column,
                 highlight,
-                text,
+                end: self.text.len(),
             });
         } else if finish {
             self.end_line();
         }
     }
 
-    /// Snapshot all chunks belonging to the line starting at `start_idx`, along
-    /// with the starting index of the following line (if any).
-    fn snapshot_line(&self, start_idx: usize) -> (Vec<ScrollChunk>, Option<usize>) {
+    /// The chunks of the line that starts at `start_idx`, each with its text, and where the line
+    /// after it starts.
+    fn snapshot_line(&self, start_idx: usize) -> (Vec<(ScrollChunk, Vec<u8>)>, Option<usize>) {
         if start_idx >= self.chunks.len() {
             return (Vec::new(), None);
         }
@@ -433,7 +445,8 @@ impl Scrollback {
         let mut idx = start_idx;
         loop {
             let chunk = &self.chunks[idx];
-            out.push(chunk.clone());
+            let text = self.text[self.text_start(idx)..chunk.end].to_vec();
+            out.push((chunk.clone(), text));
             let next = idx + 1;
             if chunk.eol || next >= self.chunks.len() {
                 return (out, (next < self.chunks.len()).then_some(next));
@@ -2186,10 +2199,10 @@ pub fn set_keep_msg_bytes(bytes: Option<&[u8]>, highlight: i32) {
 }
 fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
     let (chunks, next) = SCROLLBACK.with(|sb| sb.borrow().snapshot_line(start_idx));
-    for chunk in &chunks {
+    for (chunk, text) in &chunks {
         reovim_base::editor_globals::set_msg_row(row);
         reovim_base::editor_globals::set_msg_col(chunk.column);
-        display_bytes(chunk.bytes(), chunk.highlight, true);
+        display_bytes(text, chunk.highlight, true);
     }
     next
 }
@@ -5572,8 +5585,8 @@ mod tests {
 
         let (line0, next) = sb.snapshot_line(0);
         assert_eq!(line0.len(), 2);
-        assert_eq!(line0[0].text, b"hello \0");
-        assert_eq!(line0[1].text, b"world\0");
+        assert_eq!(line0[0].1, b"hello ");
+        assert_eq!(line0[1].1, b"world");
         assert_eq!(next, Some(2));
 
         // Partial clear keeps only the last line.
@@ -5581,7 +5594,7 @@ mod tests {
         assert_eq!(sb.last_line_start(), Some(0));
         let (kept, next) = sb.snapshot_line(0);
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].text, b"line2\0");
+        assert_eq!(kept[0].1, b"line2");
         assert_eq!(next, None);
 
         // Cmdline start finishes previous line; restart drops unfinished cmdline chunks.
@@ -5596,7 +5609,8 @@ mod tests {
         sb.set_clear_mode(3);
         sb.store_bytes(b"\nafter", 4, 0, true);
         assert_eq!(sb.chunks.len(), 2);
-        assert_eq!(sb.chunks[1].text, b"after\0");
+        assert_eq!(sb.snapshot_line(0).0[0].1, b"line2");
+        assert_eq!(sb.snapshot_line(1).0[0].1, b"after");
 
         // Full clear empties everything.
         sb.clear(true);
