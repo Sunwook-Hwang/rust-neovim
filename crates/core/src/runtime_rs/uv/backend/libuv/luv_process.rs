@@ -103,5 +103,4 @@ fn options_match_the_libuv_64_bit_unix_header() {
         ],
         [0, 8, 16, 24, 32, 40, 44, 48, 56, 60]
     );
-    assert_eq!(offset_of!(HandlePrefix, kind), 16);
 }

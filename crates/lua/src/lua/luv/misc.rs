@@ -7,6 +7,8 @@
 use super::LuvStack;
 use super::native;
 use super::posix as libc;
+#[cfg(unix)]
+use crate::ffi::libc_ext;
 use core::ffi::{CStr, c_int};
 use std::ffi::{CString, OsStr};
 use std::net::IpAddr;
@@ -548,12 +550,6 @@ pub(super) fn luv_if_indextoiid(s: LuvStack) -> i32 {
 }
 
 #[cfg(unix)]
-unsafe extern "C" {
-    safe fn setuid(uid: libc::uid_t) -> c_int;
-    safe fn setgid(gid: libc::gid_t) -> c_int;
-}
-
-#[cfg(unix)]
 fn set_posix_id<T>(s: LuvStack, id: T, op: extern "C" fn(T) -> c_int, err_msg: &str) -> i32 {
     if op(id) == -1 {
         s.raise_error(err_msg);
@@ -565,7 +561,7 @@ fn set_posix_id<T>(s: LuvStack, id: T, op: extern "C" fn(T) -> c_int, err_msg: &
 #[cfg(unix)]
 pub(super) fn luv_setgid(s: LuvStack) -> i32 {
     let gid = s.check_integer(1) as libc::gid_t;
-    set_posix_id(s, gid, setgid, "Error setting GID")
+    set_posix_id(s, gid, libc_ext::setgid, "Error setting GID")
 }
 
 fn push_rusage_table(s: LuvStack, r: &crate::ffi::libuv::UvRusage) {
@@ -747,7 +743,7 @@ pub(super) fn luv_random(s: LuvStack) -> i32 {
 #[cfg(unix)]
 pub(super) fn luv_setuid(s: LuvStack) -> i32 {
     let uid = s.check_integer(1) as libc::uid_t;
-    set_posix_id(s, uid, setuid, "Error setting UID")
+    set_posix_id(s, uid, libc_ext::setuid, "Error setting UID")
 }
 
 #[cfg(test)]

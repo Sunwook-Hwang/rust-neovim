@@ -242,6 +242,7 @@ pub(crate) extern "C-unwind" fn reovim_lua_std_stricmp(lua: LuaStack) -> i32 {
     1
 }
 pub(crate) extern "C-unwind" fn reovim_lua_std_regex_str(lua: LuaStack) -> i32 {
+    lua.check_udata(1, c"nvim_regex");
     let text = lua.check_cstr(2);
     let outcome = lua.with_boxed_mut::<Option<Program>, _>(1, c"nvim_regex", |program| {
         let result = match_text(lua, program, text);
@@ -291,6 +292,7 @@ pub fn validate_regex_line_range(
 }
 
 pub(crate) extern "C-unwind" fn reovim_lua_std_regex_line(lua: LuaStack) -> i32 {
+    lua.check_udata(1, c"nvim_regex");
     let argc = lua.get_top();
     if argc < 3 {
         lua.raise_error("not enough args");
