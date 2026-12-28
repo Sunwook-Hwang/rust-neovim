@@ -150,8 +150,15 @@ pub mod native {
         reovim_channel_incref_native, reovim_channel_job_start_native,
         reovim_channel_terminal_alloc_native,
     };
+    pub(crate) use crate::message::{
+        reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
+        reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
+    };
     pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
+    #[cfg(windows)]
+    pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
+    pub use crate::storage::buffer_retired::setfname;
     pub(crate) use crate::storage::memline::native::ml_get_buf_len;
     pub(crate) use crate::storage::memline::native::ml_open;
     pub(crate) use crate::storage::memline::native::{decl, incl};
@@ -162,49 +169,10 @@ pub mod native {
     };
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_vvcols as vvcols;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn searchit(
-        win: *mut u8,
-        buf: *mut c_void,
-        pos: *mut Position,
-        end_pos: *mut Position,
-        dir: i32,
-        pat: *mut u8,
-        patlen: usize,
-        count: i64,
-        options: i32,
-        pat_use: i32,
-        extra_arg: *mut crate::search::patterns::SearchArgs,
-    ) -> i32 {
-        // SAFETY: Caller supplies valid `win`, `buf`, position pointers, pattern buffer, and `extra_arg`.
-        unsafe {
-            crate::search::patterns::retired::entry_searchit(
-                win.cast(),
-                buf,
-                pos.cast(),
-                end_pos.cast(),
-                dir,
-                pat,
-                patlen,
-                count as i32,
-                options,
-                pat_use,
-                extra_arg,
-            )
-        }
-    }
-    pub(crate) use crate::message::{
-        reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
-        reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
-    };
-    #[cfg(windows)]
-    pub(crate) use crate::startup::globals_retired::p_csl;
-    pub use crate::storage::buffer_retired::setfname;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos as setmark_pos;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
     pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {

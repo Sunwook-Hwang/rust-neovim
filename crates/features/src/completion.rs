@@ -2431,7 +2431,7 @@ safe_export!(reovim_is_regex_match, (pattern:*mut u8,text:*mut u8) -> bool, {
     let Some(mut expression) = compiled else { return false; };
     expression.ic = reovim_base::option_values::IGNORECASE.get();
     if reovim_base::option_values::IGNORECASE.get() && reovim_base::option_values::SMARTCASE.get() {
-        expression.ic = !crate::search::patterns::reovim_pat_has_uppercase(pattern);
+        expression.ic = !crate::search::patterns::pat_has_uppercase(CStr::from_ptr(pattern.cast()));
     }
     reovim_base::editor_globals::add_emsg_off(1);
     reovim_base::editor_globals::add_msg_silent(1);
@@ -2600,6 +2600,7 @@ safe_export!(expand_pattern_in_buffer, (pattern:&CStr,direction:i32) -> Option<F
     let has_range = reovim_base::editor_globals::search_first_line() != 0;
     if pattern.is_empty() { return None; }
     let length = pattern.count_bytes();
+    let looked_for = pattern.to_bytes();
     let pattern: *mut u8 = pattern.as_ptr().cast_mut().cast();
     let zero = crate::value::mbyte::Position{line:0,col:0,extra:0};
     let mut position = if has_range { crate::value::mbyte::Position{line:reovim_base::editor_globals::search_first_line(),..zero} }
@@ -2615,7 +2616,7 @@ safe_export!(expand_pattern_in_buffer, (pattern:&CStr,direction:i32) -> Option<F
     loop {
         reovim_base::editor_globals::add_emsg_off(1);
         reovim_base::editor_globals::add_msg_silent(1);
-        let found = crate::search::patterns::reovim_searchit(ptr::null_mut(),curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),&mut position,&mut end,direction,pattern,length,1,flags,2,ptr::null_mut());
+        let found = crate::search::patterns::searchit(crate::search::patterns::SearchQuery{win:None,buf:curbuf_live(),dir:direction,pat:looked_for,saved_len:length,count:1,options:flags,pat_use:2},&mut position,Some(&mut end),None);
         reovim_base::editor_globals::add_msg_silent(-(1));
         reovim_base::editor_globals::add_emsg_off(-(1));
         if found == 0 { break; }
@@ -3419,7 +3420,7 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
         *character = crate::options::host::search_cursor_character();
         if *character != 0 {
             if reovim_base::option_values::IGNORECASE.get() && reovim_base::option_values::SMARTCASE.get() &&
-                !crate::search::patterns::reovim_pat_has_uppercase(command_line::current().text_ptr().add(skip as usize).cast_mut()) {
+                !crate::search::patterns::pat_has_uppercase(CStr::from_ptr(command_line::current().text_ptr().add(skip as usize).cast())) {
                 *character = crate::value::mbyte::reovim_mb_tolower(*character);
             }
             let special: &[u8] = if crate::options::reovim_magic_isset() { b"\\~^$.*[" } else { b"\\^$" };
@@ -4645,8 +4646,6 @@ safe_export!(reovim_may_do_command_line_next_incsearch, (first:i32,count:i32,sta
         pattern.pop();
         if let Some(last)=pattern.last_mut() && *last==b'\\' { *last=first as u8; }
     }
-    let length=pattern.len();
-    pattern.push(0);
     let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();
     let start=field::<Position>(state,*offsets.add(6));
     let end=field::<Position>(state,*offsets.add(7));
@@ -4658,7 +4657,7 @@ safe_export!(reovim_may_do_command_line_next_incsearch, (first:i32,count:i32,sta
     }
     if !reovim_base::option_values::HLSEARCH.get() { flags+=0x400; }
     reovim_base::editor_globals::add_emsg_off(1);
-    let found=crate::search::patterns::reovim_searchit(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr),&mut position,ptr::null_mut(),if next { 1 } else { -1 },pattern.as_mut_ptr(),length,count,flags,0,ptr::null_mut());
+    let found=crate::search::patterns::searchit(crate::search::patterns::SearchQuery{win:curwin_live(),buf:curbuf_live(),dir:if next { 1 } else { -1 },pat:&pattern,saved_len:pattern.len(),count,options:flags,pat_use:0},&mut position,None,None);
     reovim_base::editor_globals::add_emsg_off(-(1));
     crate::options::host::search_busy_stop();
     if found!=0 {

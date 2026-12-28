@@ -22,6 +22,21 @@ impl<'a> CStrArg<'a> {
     pub const fn as_ptr(self) -> *const c_char {
         self.0.as_ptr()
     }
+
+    #[inline]
+    #[must_use]
+    pub const fn text(self) -> &'a CStr {
+        // SAFETY: `new` takes a text that ends with a NUL and lives for `'a`, and one that foreign
+        // code hands over has to be the same by the meaning of this type.
+        unsafe { CStr::from_ptr(self.0.as_ptr()) }
+    }
+
+    /// The text of an argument that may be null, empty for null.
+    #[inline]
+    #[must_use]
+    pub fn text_or_empty(argument: Option<Self>) -> &'a CStr {
+        argument.map_or(c"", Self::text)
+    }
 }
 
 impl<'a> From<&'a CStr> for CStrArg<'a> {
@@ -39,6 +54,8 @@ mod tests {
     fn an_argument_is_one_pointer() {
         let text = c"a";
         assert_eq!(CStrArg::new(text).as_ptr(), text.as_ptr());
+        assert_eq!(CStrArg::new(text).text(), text);
+        assert_eq!(CStrArg::text_or_empty(None), c"");
         assert_eq!(size_of::<Option<CStrArg<'_>>>(), size_of::<*const u8>());
     }
 }

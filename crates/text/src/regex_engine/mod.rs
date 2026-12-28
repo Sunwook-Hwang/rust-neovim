@@ -4,8 +4,7 @@ use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::terminated;
 use crate::upcalls::{
-    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
-    reovim_upcall_l3_regex_is_file as regex_is_file,
+    arabic_shaping as regex_arabic_shaping, reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
     reovim_upcall_l3_regex_tv_list_alloc as regex_tv_list_alloc,
     reovim_upcall_l3_regex_tv_list_append_string as regex_tv_list_append_string,
@@ -5612,12 +5611,6 @@ pub unsafe extern "C" fn reovim_regex_head_off(base: *const u8, p: *const u8) ->
     // SAFETY: caller guarantees `p` lies inside NUL-terminated UTF-8 string `base`.
     unsafe { utf_head_off(base, p) }
 }
-/// # Safety
-/// Returns line byte length for `(buf, lnum)`.
-pub unsafe extern "C" fn reovim_regex_line_len(buf: *mut c_void, lnum: i32) -> i32 {
-    // SAFETY: caller guarantees live `buf` and valid 1-based `lnum`.
-    unsafe { regex_line_len(buf, lnum) }
-}
 /// 'iskeyword' of `buf`, a bit for each byte.
 #[inline(always)]
 fn keywords_of(buf: Option<LiveBuffer<'_>>) -> [u64; 4] {
@@ -5902,20 +5895,16 @@ impl SearchFastFilter {
         false
     }
 
-    /// Returns `false` if `line[col..len]` provably cannot contain a match for `self.prog`.
-    ///
-    /// # Safety
-    /// Caller guarantees `line` is readable for at least `len` bytes.
+    /// Returns `false` if `line[col..]` provably cannot contain a match for `self.prog`.
     #[inline]
-    pub unsafe fn line_may_match(&self, line: *const u8, len: usize, col: usize) -> bool {
+    pub fn line_may_match(&self, line: &[u8], col: usize) -> bool {
         if self.anchored && col > 0 {
             return true;
         }
-        if col >= len {
+        let slice = line.get(col..).unwrap_or_default();
+        if slice.is_empty() {
             return false;
         }
-        // SAFETY: caller guarantees `line` has at least `len` readable bytes.
-        let slice = unsafe { core::slice::from_raw_parts(line.add(col), len - col) };
         let is_in = |part: &[u8]| self.line_may_match_slice(part, &self.tail);
         self.scan.may_be_in_line(slice, is_in)
     }

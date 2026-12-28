@@ -962,23 +962,18 @@ fn search_last_pattern(backwards: bool, pattern: i32, line: i32) -> Option<i32> 
         col: if backwards { 0 } else { id(31) },
         extra: 0,
     };
-    // SAFETY: The window and the buffer are the current ones, and the empty text stands for the last
-    // pattern.
-    let found = unsafe {
-        super::ex_docmd_retired::searchit(
-            super::ranges::cur_window(),
-            super::ranges::cur_buffer(),
-            &mut pos,
-            ptr::null_mut(),
-            id(if backwards { 37 } else { 38 }),
-            c"".as_ptr().cast_mut().cast(),
-            0,
-            1,
-            id(34),
-            pattern,
-            ptr::null_mut(),
-        )
+    let query = crate::search::patterns::SearchQuery {
+        win: crate::value::window::host::curwin_live(),
+        buf: crate::value::window::host::curbuf_live(),
+        dir: id(if backwards { 37 } else { 38 }),
+        // The last pattern.
+        pat: b"",
+        saved_len: 0,
+        count: 1,
+        options: id(34),
+        pat_use: pattern,
     };
+    let found = crate::search::patterns::searchit(query, &mut pos, None, None);
     (found != 0).then_some(pos.line)
 }
 

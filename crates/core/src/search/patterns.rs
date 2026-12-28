@@ -120,16 +120,17 @@ fn save_re_pat(slot: retired::PatternSlot, text: &SharedText, magic: bool) {
     }
     crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
 }
-/// # Safety
-/// `pat` must be readable for `len` bytes on the editor main thread.
-pub unsafe fn reovim_save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
+/// `save_re_pat()` for a pattern of a caller: nothing happens when it is the text of the slot itself.
+pub fn save_given_pattern(index: i32, pattern: &[u8], magic: bool) {
     let slot = retired::PatternSlot::from_index(index);
-    if retired::read_slot(slot, |slot| slot.text.as_ref().map(SharedText::as_c_ptr)) == Some(pat) {
+    if retired::read_slot(slot, |slot| {
+        slot.text
+            .as_ref()
+            .is_some_and(|text| ptr::eq(text.as_c_ptr(), pattern.as_ptr()))
+    }) {
         return;
     }
-    // SAFETY: Caller passes `pat` readable for `len` bytes; it is copied before anything else.
-    let text = SharedText::new(unsafe { core::slice::from_raw_parts(pat, len) });
-    save_re_pat(slot, &text, magic != 0);
+    save_re_pat(slot, &SharedText::new(pattern), magic);
 }
 pub(crate) fn save_search_patterns() {
     let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -207,17 +208,6 @@ fn set_last_csearch_bytes(c: i32, character: &[u8]) {
     let len = retired::set_last_char_bytes(character);
     retired::char_len().store(len as i32, core::sync::atomic::Ordering::Relaxed);
 }
-/// # Safety
-/// `s` must be readable for `len` bytes when `len != 0` on the editor main thread.
-pub unsafe fn reovim_set_last_csearch(c: i32, s: *mut u8, len: i32) {
-    let bytes = if len != 0 {
-        // SAFETY: Caller passes `s` readable for `len` bytes on the main thread.
-        unsafe { core::slice::from_raw_parts(s, (len as usize).min(SEARCHHOST_CHAR_CAPACITY)) }
-    } else {
-        &[]
-    };
-    set_last_csearch_bytes(c, bytes);
-}
 fn apply_last_search_pat(
     pat_bytes: &[u8],
     index: i32,
@@ -256,17 +246,6 @@ pub fn set_last_search_pat(pat_bytes: &[u8], index: i32, magic: bool, setlast: b
     if apply_last_search_pat(pat_bytes, index, magic, setlast, time()) {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(self::retired::UPD_SOME_VALID);
     }
-}
-/// # Safety
-/// `s` must be null or a valid NUL-terminated pattern string on the editor main thread.
-pub unsafe fn reovim_set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: bool) {
-    let pat_bytes = if s.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller passes a valid NUL-terminated pattern string.
-        unsafe { core::ffi::CStr::from_ptr(s.cast()).to_bytes() }
-    };
-    set_last_search_pat(pat_bytes, index, magic != 0, setlast);
 }
 fn pat_has_uppercase_bytes(
     pat: &[u8],
@@ -378,16 +357,11 @@ fn cluster_len(bytes: &[u8]) -> usize {
     )
 }
 
-fn pat_has_uppercase(pat: &core::ffi::CStr) -> bool {
+/// Whether a pattern has an upper-case character that 'smartcase' looks at.
+pub fn pat_has_uppercase(pat: &core::ffi::CStr) -> bool {
     let m = magic(pat);
     let bytes = pat.to_bytes();
     pat_has_uppercase_bytes(bytes, m, cluster_len, decode_utf8_char, |c| upper(c))
-}
-/// # Safety
-/// `pat` must be a valid NUL-terminated regex pattern string.
-pub unsafe fn reovim_pat_has_uppercase(pat: *mut u8) -> bool {
-    // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
-    pat_has_uppercase(unsafe { core::ffi::CStr::from_ptr(pat.cast()) })
 }
 /// Whether a search for `pat` ignores case, with `ic_in` for 'ignorecase' and `scs` for 'smartcase'.
 pub fn ignorecase_opt(pat: &core::ffi::CStr, ic_in: i32, scs: i32) -> i32 {
@@ -655,43 +629,6 @@ pub fn compile_line_pattern(
 /// right-to-left and 'rightleftcmd' says so.
 pub fn displayed_pattern() -> Vec<u8> {
     retired::compiled().map_or_else(Vec::new, |text| text.as_cstr().to_bytes().to_vec())
-}
-/// # Safety
-/// Arguments and C-owned pattern slots satisfy the pinned search compilation contract.
-pub unsafe fn reovim_search_regcomp(
-    pat: *mut u8,
-    len: usize,
-    used: *mut *mut u8,
-    save: i32,
-    which: i32,
-    options: i32,
-    matched: *mut crate::regex::MultiMatch,
-) -> i32 {
-    // SAFETY: Caller passes a null or NUL-terminated pattern, a valid `MultiMatch`,
-    // and a null or writable `used` output slot.
-    let (bytes, matched, used) = unsafe {
-        let bytes = if pat.is_null() {
-            &[]
-        } else {
-            core::ffi::CStr::from_ptr(pat.cast()).to_bytes()
-        };
-        (bytes, &mut *matched, used.as_mut())
-    };
-    let pattern = PatternText {
-        bytes,
-        saved_len: len,
-    };
-    let Some(text) = search_regcomp(pattern, save, which, options, matched) else {
-        return 0;
-    };
-    if let Some(used_slot) = used {
-        *used_slot = if bytes.is_empty() {
-            text.as_c_ptr()
-        } else {
-            pat
-        };
-    }
-    1
 }
 /// Compiles the pattern of the last search or substitution into `matched`.
 pub fn last_pat_prog(matched: &mut crate::regex::MultiMatch) {
@@ -1003,12 +940,6 @@ pub fn search_char(command: &mut CommandArguments, until: bool) -> bool {
         until,
         &mut command.operator,
     )
-}
-/// # Safety
-/// `cap` must point to a valid `CommandArguments` that nothing else uses during the call.
-pub unsafe fn reovim_searchc(cap: *mut c_void, until: bool) -> i32 {
-    // SAFETY: Caller passes a valid, unshared `CommandArguments`.
-    i32::from(search_char(unsafe { &mut *cap.cast() }, until))
 }
 fn is_zero_width(
     pattern_opt: Option<&[u8]>,
@@ -2062,19 +1993,24 @@ fn show_pat_in_path(
     }
 }
 
-struct SearchQuery<'a> {
-    win: Option<reovim_base::typed_refs::LiveWindow<'a>>,
-    buf: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
-    dir: i32,
-    pat: &'a [u8],
+/// What [`searchit`] looks for, and where.
+pub struct SearchQuery<'a> {
+    /// Where the items of a pattern that ask for a window look.
+    pub win: Option<reovim_base::typed_refs::LiveWindow<'a>>,
+    pub buf: Option<reovim_base::typed_refs::LiveBuffer<'a>>,
+    pub dir: i32,
+    /// Empty for the remembered pattern that `pat_use` names.
+    pub pat: &'a [u8],
     /// How much of `pat` is remembered as the last pattern; the search itself uses all of it.
-    saved_len: usize,
-    count: i32,
-    options: i32,
-    pat_use: i32,
+    pub saved_len: usize,
+    pub count: i32,
+    pub options: i32,
+    pub pat_use: i32,
 }
 
-fn searchit(
+/// `searchit()`: moves `pos` to the match and `end_pos` to its end. 0 when there is none, otherwise
+/// one more than the number of the sub-pattern that matched.
+pub fn searchit(
     query: SearchQuery<'_>,
     pos: &mut crate::value::mbyte::Position,
     end_pos: Option<&mut crate::value::mbyte::Position>,
@@ -2189,547 +2125,541 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         found.lines
     };
     let mut wrapped_hit = false;
-    // SAFETY: Caller / FFI boundary provides valid window/buffer handles, and pattern state on the main thread.
-    unsafe {
-        // `n` and `\/` pass an empty pattern: a remembered one, as `search_regcomp` reads it.
-        let remembered = || {
-            pat.is_empty()
-                .then(|| retired::pattern_slot(named_slot(pat_use)))
-        };
+    // `n` and `\/` pass an empty pattern: a remembered one, as `search_regcomp` reads it.
+    let remembered = || {
+        pat.is_empty()
+            .then(|| retired::pattern_slot(named_slot(pat_use)))
+    };
 
-        if matched.prog.is_none()
-            && search_regcomp(
-                PatternText {
-                    saved_len,
-                    ..PatternText::whole(pat)
-                },
-                0,
-                pat_use,
-                options & (0x20 | 0x400),
-                matched,
-            )
-            .is_none()
-        {
-            if options & 0x0c != 0 && !crate::regex::rc_did_emsg() {
-                search_error(SearchErrorKind::InvalidString(compiled_cstr(
-                    &retired::compiled(),
-                )));
-            }
-            return 0;
+    if matched.prog.is_none()
+        && search_regcomp(
+            PatternText {
+                saved_len,
+                ..PatternText::whole(pat)
+            },
+            0,
+            pat_use,
+            options & (0x20 | 0x400),
+            matched,
+        )
+        .is_none()
+    {
+        if options & 0x0c != 0 && !crate::regex::rc_did_emsg() {
+            search_error(SearchErrorKind::InvalidString(compiled_cstr(
+                &retired::compiled(),
+            )));
         }
-        // Fast path (RS-167): serve `n`/`N`/search directly from the shared MatchIndex
-        // in O(log M) with 0 regex executions when the index covers this buffer & pattern.
-        if !COUNT_ONLY
-            && crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buf)
-            && stop == 0
-            && !is_reusable
-            && (options & (0x40 | 0x20 | 0x1000)) == 0
-            && (pat_use == 0 || pat_use == 2)
-            && pos.line >= 1
-        {
-            // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
-            let last = remembered();
-            let pat_bytes = last.as_ref().map_or(pat, Pattern::bytes);
-            let magic = last.as_ref().map_or_else(|| magic_set(), |last| last.magic);
-            let wrap = reovim_base::option_values::WRAPSCAN.get();
-            let include_start = (options & 0x100) != 0;
-            let key = index_key(BufferText::current(), matched.ic, magic);
+        return 0;
+    }
+    // Fast path (RS-167): serve `n`/`N`/search directly from the shared MatchIndex
+    // in O(log M) with 0 regex executions when the index covers this buffer & pattern.
+    if !COUNT_ONLY
+        && crate::value::window::host::curbuf_live().is_some_and(|b| b.as_ptr() == buf)
+        && stop == 0
+        && !is_reusable
+        && (options & (0x40 | 0x20 | 0x1000)) == 0
+        && (pat_use == 0 || pat_use == 2)
+        && pos.line >= 1
+    {
+        // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
+        let last = remembered();
+        let pat_bytes = last.as_ref().map_or(pat, Pattern::bytes);
+        let magic = last.as_ref().map_or_else(|| magic_set(), |last| last.magic);
+        let wrap = reovim_base::option_values::WRAPSCAN.get();
+        let include_start = (options & 0x100) != 0;
+        let key = index_key(BufferText::current(), matched.ic, magic);
 
-            match lookup_match_index(key, pat_bytes, *pos, dir, count, include_start, wrap) {
-                IndexLookup::Miss => {}
-                IndexLookup::NotFound => {
-                    if options & 0x0c == 0x0c {
-                        search_error(SearchErrorKind::for_not_found(
-                            wrap,
-                            dir == -1,
-                            compiled_cstr(&retired::compiled()),
-                        ));
-                    }
-                    return 0;
+        match lookup_match_index(key, pat_bytes, *pos, dir, count, include_start, wrap) {
+            IndexLookup::Miss => {}
+            IndexLookup::NotFound => {
+                if options & 0x0c == 0x0c {
+                    search_error(SearchErrorKind::for_not_found(
+                        wrap,
+                        dir == -1,
+                        compiled_cstr(&retired::compiled()),
+                    ));
                 }
-                IndexLookup::Found {
-                    start: ms,
-                    end: me,
-                    wrapped,
-                } => {
-                    if wrapped {
-                        if !short_message(b's') && short_message(b'S') && options & 0x0c != 0 {
-                            wrap_warning(dir == -1);
-                        }
-                        if let Some(e) = extra {
-                            e.wrapped = 1;
-                        }
+                return 0;
+            }
+            IndexLookup::Found {
+                start: ms,
+                end: me,
+                wrapped,
+            } => {
+                if wrapped {
+                    if !short_message(b's') && short_message(b'S') && options & 0x0c != 0 {
+                        wrap_warning(dir == -1);
                     }
-                    *pos = ms;
-                    pos.extra = 0;
-                    if let Some(ep) = end_pos.as_deref_mut() {
-                        *ep = me;
-                        ep.extra = 0;
+                    if let Some(e) = extra {
+                        e.wrapped = 1;
                     }
-                    retired::set_match_span(0, me.col);
-                    return 1;
                 }
+                *pos = ms;
+                pos.extra = 0;
+                if let Some(ep) = end_pos.as_deref_mut() {
+                    *ep = me;
+                    ep.extra = 0;
+                }
+                retired::set_match_span(0, me.col);
+                return 1;
             }
         }
+    }
 
-        let from_end = retired::cpo_contains(b'c');
-        let aborted = |timed_out: bool| {
-            reovim_base::editor_globals::got_int()
-                || reovim_base::editor_globals::called_emsg() > errors
-                || timed_out
-        };
-        let mut submatch = 0;
-        let mut first_match = true;
-        let mut break_loop = false;
-        let mut found;
-        let mut line_number;
-        let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(matched);
-        let mut skipped_fast: u32 = 0;
-        // Lines tried one by one before block scans start: setting one up costs more than a few
-        // lines, and a caller that steps through every match finds the next one right here.
-        let mut near_lines: u32 = 8;
-        let parallel_last;
-        let mut parallel_pat = if !COUNT_ONLY
-            && deadline.unwrap_or(0) == 0
-            && matched.prog.is_some()
-            && (pat_use == 0 || pat_use == 2)
-            && !matched.is_multiline()
+    let from_end = retired::cpo_contains(b'c');
+    let aborted = |timed_out: bool| {
+        reovim_base::editor_globals::got_int()
+            || reovim_base::editor_globals::called_emsg() > errors
+            || timed_out
+    };
+    let mut submatch = 0;
+    let mut first_match = true;
+    let mut break_loop = false;
+    let mut found;
+    let mut line_number;
+    let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(matched);
+    let mut skipped_fast: u32 = 0;
+    // Lines tried one by one before block scans start: setting one up costs more than a few
+    // lines, and a caller that steps through every match finds the next one right here.
+    let mut near_lines: u32 = 8;
+    let parallel_last;
+    let mut parallel_pat = if !COUNT_ONLY
+        && deadline.unwrap_or(0) == 0
+        && matched.prog.is_some()
+        && (pat_use == 0 || pat_use == 2)
+        && !matched.is_multiline()
+    {
+        parallel_last = remembered();
+        let raw_bytes = parallel_last.as_ref().map_or(pat, Pattern::bytes);
+        crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
+    } else {
+        None
+    };
+    loop {
+        let char_len = if pos.col == i32::MAX {
+            0
+        } else if pos.line >= 1
+            && pos.line <= lines()
+            && pos.col < i32::MAX - 2
+            && let Some(b) = live_buf
         {
-            parallel_last = remembered();
-            let raw_bytes = parallel_last.as_ref().map_or(pat, Pattern::bytes);
-            crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
+            crate::storage::memline::with_buf_line(b, pos.line, |line| {
+                let col = pos.col.max(0) as usize;
+                if col >= line.len() {
+                    1
+                } else {
+                    cluster_len(&line[col..]).max(1) as i32
+                }
+            })
         } else {
-            None
+            1
         };
-        loop {
-            let char_len = if pos.col == i32::MAX {
-                0
-            } else if pos.line >= 1
-                && pos.line <= lines()
-                && pos.col < i32::MAX - 2
-                && let Some(b) = live_buf
-            {
-                crate::storage::memline::with_buf_line(b, pos.line, |line| {
-                    let col = pos.col.max(0) as usize;
-                    if col >= line.len() {
-                        1
+        let extra_col = if dir == 1 {
+            if options & 0x100 != 0 { 0 } else { char_len }
+        } else if options & 0x100 != 0 {
+            char_len
+        } else {
+            0
+        };
+        let start = *pos;
+        found = false;
+        let mut first_line = true;
+        if pos.line == 0 {
+            pos.line = 1;
+            pos.col = 0;
+            first_line = false;
+        }
+        line_number = if dir == -1 && start.col == 0 && options & 0x100 == 0 {
+            first_line = false;
+            pos.line - 1
+        } else {
+            pos.line
+        };
+        let mut allow_filter_parallel = true;
+        for round in 0..=1 {
+            'lines: while line_number > 0 && line_number <= lines() {
+                macro_rules! next_line {
+                    () => {{
+                        line_number += dir;
+                        first_line = false;
+                        continue 'lines;
+                    }};
+                }
+                if stop != 0
+                    && (if dir == 1 {
+                        line_number > stop
                     } else {
-                        cluster_len(&line[col..]).max(1) as i32
+                        line_number < stop
+                    })
+                {
+                    break;
+                }
+                if deadline.is_some_and(|deadline| {
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(deadline)
+                }) {
+                    break;
+                }
+                let col = if first_line && options & 0x1000 != 0 {
+                    pos.col
+                } else {
+                    0
+                };
+                let effective_parallel_pat = parallel_pat.or_else(|| {
+                    if !allow_filter_parallel {
+                        return None;
                     }
-                })
-            } else {
-                1
-            };
-            let extra_col = if dir == 1 {
-                if options & 0x100 != 0 { 0 } else { char_len }
-            } else if options & 0x100 != 0 {
-                char_len
-            } else {
-                0
-            };
-            let start = *pos;
-            found = false;
-            let mut first_line = true;
-            if pos.line == 0 {
-                pos.line = 1;
-                pos.col = 0;
-                first_line = false;
-            }
-            line_number = if dir == -1 && start.col == 0 && options & 0x100 == 0 {
-                first_line = false;
-                pos.line - 1
-            } else {
-                pos.line
-            };
-            let mut allow_filter_parallel = true;
-            for round in 0..=1 {
-                'lines: while line_number > 0 && line_number <= lines() {
-                    macro_rules! next_line {
-                        () => {{
-                            line_number += dir;
-                            first_line = false;
-                            continue 'lines;
-                        }};
-                    }
-                    if stop != 0
-                        && (if dir == 1 {
-                            line_number > stop
-                        } else {
-                            line_number < stop
-                        })
-                    {
-                        break;
-                    }
-                    if deadline.is_some_and(|deadline| {
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(deadline)
-                    }) {
-                        break;
-                    }
-                    let col = if first_line && options & 0x1000 != 0 {
-                        pos.col
-                    } else {
-                        0
-                    };
-                    let effective_parallel_pat = parallel_pat.or_else(|| {
-                        if !allow_filter_parallel {
+                    fast_filter.as_ref().and_then(|f| {
+                        if !f.is_for(matched) {
                             return None;
                         }
-                        fast_filter.as_ref().and_then(|f| {
-                            if !f.is_for(matched) {
-                                return None;
-                            }
-                            let (needle, ignore_case) = f.must_contain_literal()?;
-                            Some(crate::storage::parallel_search::SimplePattern {
-                                kind: crate::storage::parallel_search::SimplePatKind::Contains,
-                                needle,
-                                ignore_case,
-                            })
+                        let (needle, ignore_case) = f.must_contain_literal()?;
+                        Some(crate::storage::parallel_search::SimplePattern {
+                            kind: crate::storage::parallel_search::SimplePatKind::Contains,
+                            needle,
+                            ignore_case,
                         })
-                    });
-                    if near_lines > 0 {
-                        near_lines -= 1;
-                    } else if !first_line && let Some(sp) = effective_parallel_pat {
-                        let (r_lo, r_hi) = if dir == 1 {
-                            let hi = if stop != 0 {
-                                stop.min(lines())
-                            } else {
-                                lines()
-                            };
-                            (line_number, hi)
+                    })
+                });
+                if near_lines > 0 {
+                    near_lines -= 1;
+                } else if !first_line && let Some(sp) = effective_parallel_pat {
+                    let (r_lo, r_hi) = if dir == 1 {
+                        let hi = if stop != 0 {
+                            stop.min(lines())
                         } else {
-                            let lo = if stop != 0 { stop.max(1) } else { 1 };
-                            (lo, line_number)
+                            lines()
                         };
-                        if r_hi.saturating_sub(r_lo) >= 1024 {
-                            let deadline =
-                                if let Some(limit_ns) = deadline.filter(|&limit| limit != 0) {
-                                    let now_ns = crate::os_time::reovim_os_hrtime();
-                                    if limit_ns <= now_ns {
-                                        break 'lines;
-                                    }
-                                    Some(
-                                        std::time::Instant::now()
-                                            + std::time::Duration::from_nanos(limit_ns - now_ns),
-                                    )
-                                } else {
-                                    None
-                                };
-                            let Some(mut live) =
-                                reovim_base::typed_refs::LiveBufferMut::from_raw(buf)
-                            else {
+                        (line_number, hi)
+                    } else {
+                        let lo = if stop != 0 { stop.max(1) } else { 1 };
+                        (lo, line_number)
+                    };
+                    if r_hi.saturating_sub(r_lo) >= 1024 {
+                        let deadline = if let Some(limit_ns) = deadline.filter(|&limit| limit != 0)
+                        {
+                            let now_ns = crate::os_time::reovim_os_hrtime();
+                            if limit_ns <= now_ns {
                                 break 'lines;
-                            };
-                            match crate::storage::parallel_search::find_first_matching_line(
-                                &mut live, r_lo, r_hi, dir, sp, deadline,
-                            ) {
-                                crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
-                                    line_number = hit;
-                                }
-                                crate::storage::parallel_search::ScanOutcome::Done(None) => {
-                                    line_number = if dir < 0 { 0 } else { lines() + 1 };
-                                    break 'lines;
-                                }
-                                crate::storage::parallel_search::ScanOutcome::Interrupted => {
-                                    break 'lines;
-                                }
-                                crate::storage::parallel_search::ScanOutcome::Fallback => {
-                                    parallel_pat = None;
-                                    allow_filter_parallel = false;
-                                }
                             }
-                        }
-                    }
-                    if let Some(ref filter) = fast_filter {
-                        if filter.is_for(matched) {
-                            let raw_line =
-                                crate::storage::memline::native::ml_get_buf(buf, line_number);
-                            let raw_len =
-                                crate::regex::reovim_regex_line_len(buf, line_number) as usize;
-                            if !filter.line_may_match(raw_line, raw_len, col.max(0) as usize) {
-                                skipped_fast = skipped_fast.wrapping_add(1);
-                                if skipped_fast & 0xfff == 0 {
-                                    crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-                                    if reovim_base::editor_globals::got_int() {
-                                        break;
-                                    }
-                                }
-                                next_line!();
-                            }
+                            Some(
+                                std::time::Instant::now()
+                                    + std::time::Duration::from_nanos(limit_ns - now_ns),
+                            )
                         } else {
-                            fast_filter = crate::regex::SearchFastFilter::from_multi_match(matched);
+                            None
+                        };
+                        match crate::storage::parallel_search::find_first_matching_line(
+                            &mut buffer.to_mut(),
+                            r_lo,
+                            r_hi,
+                            dir,
+                            sp,
+                            deadline,
+                        ) {
+                            crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
+                                line_number = hit;
+                            }
+                            crate::storage::parallel_search::ScanOutcome::Done(None) => {
+                                line_number = if dir < 0 { 0 } else { lines() + 1 };
+                                break 'lines;
+                            }
+                            crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                                break 'lines;
+                            }
+                            crate::storage::parallel_search::ScanOutcome::Fallback => {
+                                parallel_pat = None;
+                                allow_filter_parallel = false;
+                            }
                         }
                     }
-                    SEARCH_REGEXEC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let mut nmatched = find(matched, line_number, col);
-                    if matched.prog.is_none()
-                        || reovim_base::editor_globals::called_emsg() > errors
-                        || timed_out.get()
-                    {
-                        break;
+                }
+                if let Some(ref filter) = fast_filter {
+                    if filter.is_for(matched) {
+                        let start = col.max(0) as usize;
+                        if !crate::storage::memline::with_buf_line(buffer, line_number, |line| {
+                            filter.line_may_match(line, start)
+                        }) {
+                            skipped_fast = skipped_fast.wrapping_add(1);
+                            if skipped_fast & 0xfff == 0 {
+                                crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+                                if reovim_base::editor_globals::got_int() {
+                                    break;
+                                }
+                            }
+                            next_line!();
+                        }
+                    } else {
+                        fast_filter = crate::regex::SearchFastFilter::from_multi_match(matched);
                     }
-                    if nmatched > 0 {
-                        let mut matchpos = matched.start[0];
-                        let mut end = matched.end[0];
-                        let line_count = lines();
-                        if dir == 1 && first_line {
-                            let mut ok = true;
-                            while matchpos.line == 0
-                                && (if options & 0x40 != 0 && first_match {
-                                    nmatched == 1 && end.col - 1 < start.col + extra_col
-                                } else {
-                                    matchpos.col
-                                        - i32::from(buf_col_is_end(
-                                            live_buf,
-                                            line_number,
-                                            line_count,
-                                            matchpos.col,
-                                        ))
-                                        < start.col + extra_col
-                                })
-                            {
-                                let col = if from_end {
-                                    if nmatched > 1 {
-                                        ok = false;
-                                        break;
-                                    }
-                                    if end.col == matchpos.col {
-                                        advance_buf_cluster_col(
-                                            live_buf,
-                                            line_number,
-                                            line_count,
-                                            end.col,
-                                        )
-                                    } else {
-                                        end.col
-                                    }
-                                } else {
+                }
+                SEARCH_REGEXEC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let mut nmatched = find(matched, line_number, col);
+                if matched.prog.is_none()
+                    || reovim_base::editor_globals::called_emsg() > errors
+                    || timed_out.get()
+                {
+                    break;
+                }
+                if nmatched > 0 {
+                    let mut matchpos = matched.start[0];
+                    let mut end = matched.end[0];
+                    let line_count = lines();
+                    if dir == 1 && first_line {
+                        let mut ok = true;
+                        while matchpos.line == 0
+                            && (if options & 0x40 != 0 && first_match {
+                                nmatched == 1 && end.col - 1 < start.col + extra_col
+                            } else {
+                                matchpos.col
+                                    - i32::from(buf_col_is_end(
+                                        live_buf,
+                                        line_number,
+                                        line_count,
+                                        matchpos.col,
+                                    ))
+                                    < start.col + extra_col
+                            })
+                        {
+                            let col = if from_end {
+                                if nmatched > 1 {
+                                    ok = false;
+                                    break;
+                                }
+                                if end.col == matchpos.col {
                                     advance_buf_cluster_col(
                                         live_buf,
                                         line_number,
                                         line_count,
-                                        matched.col,
+                                        end.col,
                                     )
-                                };
-                                if col == 0 && options & 0x100 != 0 {
-                                    break;
-                                }
-                                if buf_col_is_end(live_buf, line_number, line_count, col) {
-                                    ok = false;
-                                    break;
-                                }
-                                nmatched = find(matched, line_number, col);
-                                if nmatched == 0 {
-                                    ok = false;
-                                    break;
-                                }
-                                if matched.prog.is_none() {
-                                    break;
-                                }
-                                matchpos = matched.start[0];
-                                end = matched.end[0];
-                                if matchpos.line != 0 {
-                                    break;
-                                }
-                            }
-                            if !ok {
-                                next_line!();
-                            }
-                        }
-                        // Forward retries discard intermediate matches;backward search
-                        // records the submatch only when its candidate passes the edge test.
-                        if dir == 1 {
-                            submatch = first_submatch_ref(matched);
-                        }
-                        if dir == -1 {
-                            let mut ok = false;
-                            loop {
-                                let edge = if options & 0x40 != 0 {
-                                    matched.end[0]
                                 } else {
-                                    matched.start[0]
-                                };
-                                if round != 0
-                                    || line_number + edge.line < start.line
-                                    || (line_number + edge.line == start.line
-                                        && edge.col - i32::from(options & 0x40 != 0)
-                                            < start.col + extra_col)
-                                {
-                                    ok = true;
-                                    matchpos = matched.start[0];
-                                    end = matched.end[0];
-                                    submatch = first_submatch_ref(matched);
-                                } else {
-                                    break;
-                                }
-                                let match_lnum = line_number + matchpos.line;
-                                let col = if from_end {
-                                    if nmatched > 1 {
-                                        break;
-                                    }
-                                    if end.col == matchpos.col {
-                                        advance_buf_cluster_col(
-                                            live_buf, match_lnum, line_count, end.col,
-                                        )
-                                    } else {
-                                        end.col
-                                    }
-                                } else {
-                                    if matchpos.line > 0 {
-                                        break;
-                                    }
-                                    advance_buf_cluster_col(
-                                        live_buf,
-                                        match_lnum,
-                                        line_count,
-                                        matchpos.col,
-                                    )
-                                };
-                                let ended = buf_col_is_end(live_buf, match_lnum, line_count, col);
-                                if !ended {
-                                    nmatched = find(matched, match_lnum, col);
-                                }
-                                if ended || nmatched == 0 {
-                                    if deadline.is_some_and(|deadline| {
-                                        crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(deadline)
-                                    }) {
-                                        ok = false;
-                                    }
-                                    break;
-                                }
-                                if matched.prog.is_none() {
-                                    break;
-                                }
-                            }
-                            if !ok {
-                                next_line!();
-                            }
-                        }
-                        if options & 0x40 != 0
-                            && options & 0x80 == 0
-                            && !(matchpos.line == end.line && matchpos.col == end.col)
-                        {
-                            pos.line = line_number + end.line;
-                            pos.col = end.col;
-                            if end.col == 0 {
-                                if pos.line > 1
-                                    && let Some(b) = live_buf
-                                {
-                                    pos.line -= 1;
-                                    pos.col = crate::storage::memline::with_buf_line(
-                                        b,
-                                        pos.line,
-                                        |line| line.len() as i32,
-                                    );
+                                    end.col
                                 }
                             } else {
-                                pos.col -= 1;
-                                if pos.line <= line_count
-                                    && let Some(b) = live_buf
-                                {
-                                    pos.col -= crate::storage::memline::with_buf_line(
-                                        b,
-                                        pos.line,
-                                        |line| {
-                                            crate::value::mbyte::utf_head_off_slice(
-                                                line,
-                                                pos.col.max(0) as usize,
-                                            ) as i32
-                                        },
-                                    );
-                                }
+                                advance_buf_cluster_col(
+                                    live_buf,
+                                    line_number,
+                                    line_count,
+                                    matched.col,
+                                )
+                            };
+                            if col == 0 && options & 0x100 != 0 {
+                                break;
                             }
-                            if let Some(ep) = end_pos.as_deref_mut() {
-                                ep.line = line_number + matchpos.line;
-                                ep.col = matchpos.col;
+                            if buf_col_is_end(live_buf, line_number, line_count, col) {
+                                ok = false;
+                                break;
+                            }
+                            nmatched = find(matched, line_number, col);
+                            if nmatched == 0 {
+                                ok = false;
+                                break;
+                            }
+                            if matched.prog.is_none() {
+                                break;
+                            }
+                            matchpos = matched.start[0];
+                            end = matched.end[0];
+                            if matchpos.line != 0 {
+                                break;
+                            }
+                        }
+                        if !ok {
+                            next_line!();
+                        }
+                    }
+                    // Forward retries discard intermediate matches;backward search
+                    // records the submatch only when its candidate passes the edge test.
+                    if dir == 1 {
+                        submatch = first_submatch_ref(matched);
+                    }
+                    if dir == -1 {
+                        let mut ok = false;
+                        loop {
+                            let edge = if options & 0x40 != 0 {
+                                matched.end[0]
+                            } else {
+                                matched.start[0]
+                            };
+                            if round != 0
+                                || line_number + edge.line < start.line
+                                || (line_number + edge.line == start.line
+                                    && edge.col - i32::from(options & 0x40 != 0)
+                                        < start.col + extra_col)
+                            {
+                                ok = true;
+                                matchpos = matched.start[0];
+                                end = matched.end[0];
+                                submatch = first_submatch_ref(matched);
+                            } else {
+                                break;
+                            }
+                            let match_lnum = line_number + matchpos.line;
+                            let col = if from_end {
+                                if nmatched > 1 {
+                                    break;
+                                }
+                                if end.col == matchpos.col {
+                                    advance_buf_cluster_col(
+                                        live_buf, match_lnum, line_count, end.col,
+                                    )
+                                } else {
+                                    end.col
+                                }
+                            } else {
+                                if matchpos.line > 0 {
+                                    break;
+                                }
+                                advance_buf_cluster_col(
+                                    live_buf,
+                                    match_lnum,
+                                    line_count,
+                                    matchpos.col,
+                                )
+                            };
+                            let ended = buf_col_is_end(live_buf, match_lnum, line_count, col);
+                            if !ended {
+                                nmatched = find(matched, match_lnum, col);
+                            }
+                            if ended || nmatched == 0 {
+                                if deadline.is_some_and(|deadline| {
+                                    crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(
+                                        deadline,
+                                    )
+                                }) {
+                                    ok = false;
+                                }
+                                break;
+                            }
+                            if matched.prog.is_none() {
+                                break;
+                            }
+                        }
+                        if !ok {
+                            next_line!();
+                        }
+                    }
+                    if options & 0x40 != 0
+                        && options & 0x80 == 0
+                        && !(matchpos.line == end.line && matchpos.col == end.col)
+                    {
+                        pos.line = line_number + end.line;
+                        pos.col = end.col;
+                        if end.col == 0 {
+                            if pos.line > 1
+                                && let Some(b) = live_buf
+                            {
+                                pos.line -= 1;
+                                pos.col =
+                                    crate::storage::memline::with_buf_line(b, pos.line, |line| {
+                                        line.len() as i32
+                                    });
                             }
                         } else {
-                            pos.line = line_number + matchpos.line;
-                            pos.col = matchpos.col;
-                            if let Some(ep) = end_pos.as_deref_mut() {
-                                ep.line = line_number + end.line;
-                                ep.col = end.col;
+                            pos.col -= 1;
+                            if pos.line <= line_count
+                                && let Some(b) = live_buf
+                            {
+                                pos.col -=
+                                    crate::storage::memline::with_buf_line(b, pos.line, |line| {
+                                        crate::value::mbyte::utf_head_off_slice(
+                                            line,
+                                            pos.col.max(0) as usize,
+                                        ) as i32
+                                    });
                             }
                         }
-                        pos.extra = 0;
                         if let Some(ep) = end_pos.as_deref_mut() {
-                            ep.extra = 0;
+                            ep.line = line_number + matchpos.line;
+                            ep.col = matchpos.col;
                         }
-                        found = true;
-                        first_match = false;
-                        retired::set_match_span(end.line - matchpos.line, end.col);
-                        break;
+                    } else {
+                        pos.line = line_number + matchpos.line;
+                        pos.col = matchpos.col;
+                        if let Some(ep) = end_pos.as_deref_mut() {
+                            ep.line = line_number + end.line;
+                            ep.col = end.col;
+                        }
                     }
-                    line_breakcheck();
-                    if reovim_base::editor_globals::got_int() {
-                        break;
+                    pos.extra = 0;
+                    if let Some(ep) = end_pos.as_deref_mut() {
+                        ep.extra = 0;
                     }
-                    if options & 0x800 != 0
-                        && ((line_number - pos.line) & 0x3f) == 0
-                        && char_available()
-                    {
-                        break_loop = true;
-                        break;
-                    }
-                    if round != 0 && line_number == start.line {
-                        break;
-                    }
-                    line_number += dir;
-                    first_line = false;
-                }
-                first_line = false;
-                if matched.prog.is_none()
-                    || !reovim_base::option_values::WRAPSCAN.get()
-                    || stop != 0
-                    || aborted(timed_out.get())
-                    || break_loop
-                    || found
-                    || round != 0
-                {
+                    found = true;
+                    first_match = false;
+                    retired::set_match_span(end.line - matchpos.line, end.col);
                     break;
                 }
-                line_number = if dir == -1 { lines() } else { 1 };
-                if !short_message(b's') && short_message(b'S') && options & 0x0c != 0 {
-                    wrap_warning(dir == -1);
+                line_breakcheck();
+                if reovim_base::editor_globals::got_int() {
+                    break;
                 }
-                wrapped_hit = true;
+                if options & 0x800 != 0
+                    && ((line_number - pos.line) & 0x3f) == 0
+                    && char_available()
+                {
+                    break_loop = true;
+                    break;
+                }
+                if round != 0 && line_number == start.line {
+                    break;
+                }
+                line_number += dir;
+                first_line = false;
             }
-            if aborted(timed_out.get()) || break_loop {
+            first_line = false;
+            if matched.prog.is_none()
+                || !reovim_base::option_values::WRAPSCAN.get()
+                || stop != 0
+                || aborted(timed_out.get())
+                || break_loop
+                || found
+                || round != 0
+            {
                 break;
             }
-            count -= 1;
-            if count <= 0 || !found {
-                break;
+            line_number = if dir == -1 { lines() } else { 1 };
+            if !short_message(b's') && short_message(b'S') && options & 0x0c != 0 {
+                wrap_warning(dir == -1);
             }
+            wrapped_hit = true;
         }
-        if let Some(e) = extra {
-            e.timed_out = i32::from(timed_out.get());
-            if wrapped_hit {
-                e.wrapped = 1;
-            }
+        if aborted(timed_out.get()) || break_loop {
+            break;
         }
-        if !found {
-            if reovim_base::editor_globals::got_int() {
-                search_error(SearchErrorKind::Interrupted);
-            } else if options & 0x0c == 0x0c {
-                search_error(SearchErrorKind::for_not_found(
-                    reovim_base::option_values::WRAPSCAN.get(),
-                    line_number == 0,
-                    compiled_cstr(&retired::compiled()),
-                ));
-            }
-            return 0;
+        count -= 1;
+        if count <= 0 || !found {
+            break;
         }
-        if pos.line > lines() {
-            pos.line = lines();
-            pos.col = live_buf.map_or(0, |b| {
-                crate::storage::memline::with_buf_line(b, pos.line, |line| line.len() as i32)
-            });
-            if pos.col > 0 {
-                pos.col -= 1;
-            }
-        }
-        submatch + 1
     }
+    if let Some(e) = extra {
+        e.timed_out = i32::from(timed_out.get());
+        if wrapped_hit {
+            e.wrapped = 1;
+        }
+    }
+    if !found {
+        if reovim_base::editor_globals::got_int() {
+            search_error(SearchErrorKind::Interrupted);
+        } else if options & 0x0c == 0x0c {
+            search_error(SearchErrorKind::for_not_found(
+                reovim_base::option_values::WRAPSCAN.get(),
+                line_number == 0,
+                compiled_cstr(&retired::compiled()),
+            ));
+        }
+        return 0;
+    }
+    if pos.line > lines() {
+        pos.line = lines();
+        pos.col = live_buf.map_or(0, |b| {
+            crate::storage::memline::with_buf_line(b, pos.line, |line| line.len() as i32)
+        });
+        if pos.col > 0 {
+            pos.col -= 1;
+        }
+    }
+    submatch + 1
 }
 /// The next match of `pattern` in `buffer` from `position` on, which moves there. `window` is
 /// where the items of a pattern that ask for a window look.
@@ -2758,57 +2688,6 @@ pub fn search_in_buffer(
         None,
     )
 }
-/// # Safety
-/// Caller passes valid window, buffer, position, pattern, and optional `end_pos` / `SearchArgs` pointers on the main thread.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_searchit(
-    win: *mut c_void,
-    buf: *mut c_void,
-    pos: *mut crate::value::mbyte::Position,
-    end_pos: *mut crate::value::mbyte::Position,
-    dir: i32,
-    pat: *mut u8,
-    patlen: usize,
-    count: i32,
-    options: i32,
-    pat_use: i32,
-    extra: *mut SearchArgs,
-) -> i32 {
-    // SAFETY: Caller passes valid `win`, `buf`, `pos`, `pat`, and optional `end_pos` / `extra` on the main thread.
-    let (live_win, live_buf, pos_ref, end_ref, pat_bytes, extra_ref) = unsafe {
-        let pat_bytes = if pat.is_null() || *pat == 0 {
-            &[]
-        } else if patlen > 0 {
-            core::slice::from_raw_parts(pat, patlen)
-        } else {
-            core::ffi::CStr::from_ptr(pat.cast()).to_bytes()
-        };
-        (
-            reovim_base::typed_refs::LiveWindow::from_raw(win),
-            reovim_base::typed_refs::LiveBuffer::from_raw(buf),
-            &mut *pos,
-            (!end_pos.is_null()).then(|| &mut *end_pos),
-            pat_bytes,
-            (!extra.is_null()).then(|| &mut *extra),
-        )
-    };
-    searchit(
-        SearchQuery {
-            win: live_win,
-            buf: live_buf,
-            dir,
-            pat: pat_bytes,
-            saved_len: pat_bytes.len(),
-            count,
-            options,
-            pat_use,
-        },
-        pos_ref,
-        end_ref,
-        extra_ref,
-    )
-}
-
 fn parse_search_offset(bytes: &[u8], allow_esb: bool) -> (bool, bool, i64, usize) {
     let mut i = 0usize;
     let mut line = false;
@@ -3252,39 +3131,6 @@ pub fn do_search(
         });
     }
     result
-}
-
-/// # Safety
-/// `oap` is null or a valid `OperatorArguments`, `pat` null or a NUL-terminated text of `patlen`
-/// bytes, `extra` null or a valid `SearchArgs`; nothing else uses them during the call.
-#[allow(clippy::too_many_arguments)]
-unsafe fn reovim_do_search(
-    oap: *mut c_void,
-    dir: i32,
-    delimiter: i32,
-    pat: *mut u8,
-    _patlen: usize,
-    count: i32,
-    options: i32,
-    extra: *mut SearchArgs,
-) -> i32 {
-    // SAFETY: the caller upholds the contract above.
-    let (operator, pattern, extra) = unsafe {
-        (
-            oap.cast::<OperatorArguments>().as_mut(),
-            (!pat.is_null()).then(|| core::ffi::CStr::from_ptr(pat.cast())),
-            extra.as_mut(),
-        )
-    };
-    do_search(
-        operator,
-        dir,
-        delimiter,
-        pattern.unwrap_or(c""),
-        count,
-        options,
-        extra,
-    )
 }
 
 #[inline]
@@ -4006,21 +3852,6 @@ pub fn find_match_limit(
     }
     found
 }
-/// # Safety
-/// `oap` must be null or a valid writable `OperatorArguments` pointer on the main thread.
-pub unsafe fn reovim_findmatchlimit(
-    oap: *mut c_void,
-    init: i32,
-    flags: i32,
-    maxtravel: i64,
-) -> *mut crate::value::mbyte::Position {
-    // SAFETY: Caller passes null or a valid, unshared `OperatorArguments`.
-    let operator = unsafe { oap.cast::<OperatorArguments>().as_mut() };
-    match find_match_limit(operator, init, flags, maxtravel) {
-        Some(pos) => retired::set_match_position(pos),
-        None => ptr::null_mut(),
-    }
-}
 /// `setcharsearch()`.
 pub fn f_setcharsearch(args: crate::value::EvalArgs<'_>, _ret: &mut crate::value::ValueMut<'_>) {
     let Some(dict) = args.dict(0) else {
@@ -4185,13 +4016,10 @@ fn invalid_count_pos(arg: &core::ffi::CStr) {
 }
 #[inline]
 fn time_limit(msec: i64) -> u64 {
-    // SAFETY: Delegates to the profiler time-limit helper with `reovim_os_hrtime`.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
-            msec,
-            crate::os_time::reovim_os_hrtime,
-        )
-    }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
+        msec,
+        crate::os_time::reovim_os_hrtime,
+    )
 }
 use crate::message::reovim_msg_putchar as message_char;
 use crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline as goto_cmdline;

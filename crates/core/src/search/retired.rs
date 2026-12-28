@@ -10,7 +10,9 @@ use core::cell::RefCell;
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8};
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::typed_refs::{buf, win};
+use std::ffi::CString;
 
 const IOSIZE: usize = 1025;
 pub(super) const UPD_SOME_VALID: i32 = 35;
@@ -151,22 +153,19 @@ pub(super) fn reovim_search_infercase() -> bool {
         && crate::value::window::host::curbuf_live().is_some_and(|b| b.read(buf::INFERCASE) != 0)
 }
 
-pub(super) fn reovim_path_resolve(
+pub(super) fn resolve_included(
     text: &CStr,
     len: usize,
     use_match: bool,
     parent: Option<&CStr>,
-) -> *mut u8 {
-    let found = if use_match {
+) -> Option<CString> {
+    if use_match {
         let bytes = text.to_bytes();
         let slice = &bytes[..len.min(bytes.len())];
         crate::paths::file_search::find_file_name_in_path(slice, FNAME_PATH_FLAGS, parent)
     } else {
         crate::paths::file_search::file_name_in_line(text, FNAME_PATH_FLAGS, parent)
-    };
-    found.map_or(core::ptr::null_mut(), |name| {
-        crate::value::duplicate_bytes(name.to_bytes())
-    })
+    }
 }
 
 /// Typed UI events emitted during `:ilist` / `:checkpath` / include-file path search.
@@ -534,32 +533,10 @@ pub(super) fn columns_val() -> i32 {
     reovim_base::live_state::screen_columns()
 }
 macro_rules! search_entry {
-    (safe $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[unsafe(export_name = $c)]
         pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             super::$target($($arg),*)
-        }
-    };
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `search.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C entry point caller upholds the retired `search.c` pointer and lifetime contract.
-            unsafe { super::$target($($arg),*) }
-        }
-    };
-}
-
-macro_rules! state_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `search.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C entry point caller upholds the retired `search.c` pointer and lifetime contract.
-            unsafe { state::$target($($arg),*) }
         }
     };
 }
@@ -573,40 +550,154 @@ macro_rules! state_entry_safe {
     };
 }
 
-search_entry!("search_regcomp", entry_search_regcomp, reovim_search_regcomp, (pat: *mut u8, patlen: usize, used_pat: *mut *mut u8, pat_save: i32, pat_use: i32, options: i32, regmatch: *mut crate::regex::MultiMatch) -> i32);
 state_entry_safe!("get_search_pat", entry_get_search_pat, reovim_search_get_compiled, () -> *mut u8);
-search_entry!("save_re_pat", entry_save_re_pat, reovim_save_re_pat, (idx: i32, pat: *mut u8, patlen: usize, magic: i32) -> ());
-search_entry!(safe "save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
-search_entry!(safe "restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
+search_entry!("save_search_patterns", entry_save_search_patterns, reovim_save_search_patterns, () -> ());
+search_entry!("restore_search_patterns", entry_restore_search_patterns, reovim_restore_search_patterns, () -> ());
 state_entry_safe!("free_search_patterns", entry_free_search_patterns, reovim_search_free_patterns, () -> ());
-search_entry!(safe "save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
-search_entry!(safe "restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
+search_entry!("save_last_search_pattern", entry_save_last_search_pattern, reovim_save_last_search_pattern, () -> ());
+search_entry!("restore_last_search_pattern", entry_restore_last_search_pattern, reovim_restore_last_search_pattern, () -> ());
 state_entry_safe!("last_search_pattern", entry_last_search_pattern, reovim_search_last_pattern, () -> *mut u8);
 state_entry_safe!("last_search_pattern_len", entry_last_search_pattern_len, reovim_search_last_pattern_len, () -> usize);
-state_entry!("ignorecase", entry_ignorecase, reovim_search_ignorecase, (pat: *mut u8) -> i32);
-search_entry!("pat_has_uppercase", entry_pat_has_uppercase, reovim_pat_has_uppercase, (pat: *mut u8) -> bool);
 state_entry_safe!("last_csearch", entry_last_csearch, reovim_search_last_character, () -> *const u8);
 state_entry_safe!("last_csearch_forward", entry_last_csearch_forward, reovim_search_character_forward, () -> i32);
 state_entry_safe!("last_csearch_until", entry_last_csearch_until, reovim_search_character_until, () -> i32);
-search_entry!("set_last_csearch", entry_set_last_csearch, reovim_set_last_csearch, (c: i32, s: *mut u8, len: i32) -> ());
 state_entry_safe!("set_csearch_direction", entry_set_csearch_direction, reovim_search_set_character_direction, (cdir: i32) -> ());
 state_entry_safe!("set_csearch_until", entry_set_csearch_until, reovim_search_set_character_until, (t_cmd: i32) -> ());
 state_entry_safe!("last_search_pat", entry_last_search_pat, reovim_search_last_used_pattern, () -> *mut u8);
 state_entry_safe!("reset_search_dir", entry_reset_search_dir, reovim_search_reset_direction, () -> ());
-search_entry!("set_last_search_pat", entry_set_last_search_pat, reovim_set_last_search_pat, (s: *const u8, idx: i32, magic: i32, setlast: bool) -> ());
-search_entry!("searchit", entry_searchit, reovim_searchit, (win: *mut c_void, buf: *mut c_void, pos: *mut Position, end_pos: *mut Position, dir: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, pat_use: i32, extra_arg: *mut SearchArgs) -> i32);
 state_entry_safe!("set_search_direction", entry_set_search_direction, reovim_search_set_direction, (cdir: i32) -> ());
-search_entry!("do_search", entry_do_search, reovim_do_search, (oap: *mut c_void, dirc: i32, search_delim: i32, pat: *mut u8, patlen: usize, count: i32, options: i32, sia: *mut SearchArgs) -> i32);
-search_entry!("searchc", entry_searchc, reovim_searchc, (cap: *mut c_void, t_cmd: bool) -> i32);
-state_entry!("findmatch", entry_findmatch, reovim_search_find_match_default, (oap: *mut c_void, initc: i32) -> *mut Position);
-search_entry!("findmatchlimit", entry_findmatchlimit, reovim_findmatchlimit, (oap: *mut c_void, initc: i32, flags: i32, maxtravel: i64) -> *mut Position);
-search_entry!(safe "showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
-search_entry!(safe "current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
+search_entry!("showmatch", entry_showmatch, reovim_showmatch, (c: i32) -> ());
+search_entry!("current_search", entry_current_search, reovim_current_search, (count: i32, forward: bool) -> i32);
 state_entry_safe!("linewhite", entry_linewhite, reovim_search_line_white, (lnum: i32) -> bool);
 state_entry_safe!("get_search_pattern_timestamp", entry_get_search_pattern_timestamp, reovim_search_pattern_timestamp, (substitute: bool) -> u64);
 state_entry_safe!("search_pattern_cleared", entry_search_pattern_cleared, reovim_search_pattern_cleared, (substitute: bool) -> bool);
 state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
 state_entry_safe!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
+
+// The entries that take a text or an address of the C caller: they turn it into what the search code
+// works on. A pointer that C may leave NULL is an `Option`.
+
+#[unsafe(export_name = "search_regcomp")]
+pub extern "C" fn entry_search_regcomp(
+    pat: Option<CStrArg<'_>>,
+    patlen: usize,
+    used_pat: Option<&mut *mut u8>,
+    pat_save: i32,
+    pat_use: i32,
+    options: i32,
+    regmatch: &mut crate::regex::MultiMatch,
+) -> i32 {
+    let bytes = CStrArg::text_or_empty(pat).to_bytes();
+    let pattern = super::PatternText {
+        bytes,
+        saved_len: patlen,
+    };
+    let Some(text) = super::search_regcomp(pattern, pat_save, pat_use, options, regmatch) else {
+        return 0;
+    };
+    if let Some(used) = used_pat {
+        *used = match pat {
+            Some(pat) if !bytes.is_empty() => pat.as_ptr().cast_mut().cast(),
+            _ => text.as_c_ptr(),
+        };
+    }
+    1
+}
+#[unsafe(export_name = "save_re_pat")]
+pub extern "C" fn entry_save_re_pat(idx: i32, pat: Option<CStrArg<'_>>, patlen: usize, magic: i32) {
+    let pattern = CStrArg::text_or_empty(pat).to_bytes();
+    let given = pattern.get(..patlen).unwrap_or(pattern);
+    super::save_given_pattern(idx, given, magic != 0);
+}
+#[unsafe(export_name = "ignorecase")]
+pub extern "C" fn entry_ignorecase(pat: Option<CStrArg<'_>>) -> i32 {
+    state::ignorecase(CStrArg::text_or_empty(pat))
+}
+#[unsafe(export_name = "pat_has_uppercase")]
+pub extern "C" fn entry_pat_has_uppercase(pat: Option<CStrArg<'_>>) -> bool {
+    super::pat_has_uppercase(CStrArg::text_or_empty(pat))
+}
+#[unsafe(export_name = "set_last_csearch")]
+pub extern "C" fn entry_set_last_csearch(c: i32, s: Option<CStrArg<'_>>, len: i32) {
+    let character = CStrArg::text_or_empty(s).to_bytes();
+    let len = (len as usize).min(super::SEARCHHOST_CHAR_CAPACITY);
+    let character = character.get(..len).unwrap_or(character);
+    super::set_last_csearch_bytes(c, character);
+}
+#[unsafe(export_name = "set_last_search_pat")]
+pub extern "C" fn entry_set_last_search_pat(
+    s: Option<CStrArg<'_>>,
+    idx: i32,
+    magic: i32,
+    setlast: bool,
+) {
+    let pattern = CStrArg::text_or_empty(s).to_bytes();
+    super::set_last_search_pat(pattern, idx, magic != 0, setlast);
+}
+#[allow(clippy::too_many_arguments)]
+#[unsafe(export_name = "searchit")]
+pub extern "C" fn entry_searchit(
+    win: *mut c_void,
+    buf: *mut c_void,
+    pos: &mut Position,
+    end_pos: Option<&mut Position>,
+    dir: i32,
+    pat: Option<CStrArg<'_>>,
+    patlen: usize,
+    count: i32,
+    options: i32,
+    pat_use: i32,
+    extra_arg: Option<&mut SearchArgs>,
+) -> i32 {
+    let pattern = CStrArg::text_or_empty(pat).to_bytes();
+    let query = super::SearchQuery {
+        win: reovim_base::typed_refs::LiveWindow::find(win),
+        buf: reovim_base::typed_refs::LiveBuffer::find(buf),
+        dir,
+        pat: pattern,
+        saved_len: patlen,
+        count,
+        options,
+        pat_use,
+    };
+    super::searchit(query, pos, end_pos, extra_arg)
+}
+#[allow(clippy::too_many_arguments)]
+#[unsafe(export_name = "do_search")]
+pub extern "C" fn entry_do_search(
+    oap: Option<&mut OperatorArguments>,
+    dirc: i32,
+    search_delim: i32,
+    pat: Option<CStrArg<'_>>,
+    _patlen: usize,
+    count: i32,
+    options: i32,
+    sia: Option<&mut SearchArgs>,
+) -> i32 {
+    let pattern = CStrArg::text_or_empty(pat);
+    super::do_search(oap, dirc, search_delim, pattern, count, options, sia)
+}
+#[unsafe(export_name = "searchc")]
+pub extern "C" fn entry_searchc(cap: &mut CommandArguments, t_cmd: bool) -> i32 {
+    i32::from(super::search_char(cap, t_cmd))
+}
+#[unsafe(export_name = "findmatch")]
+pub extern "C" fn entry_findmatch(
+    oap: Option<&mut OperatorArguments>,
+    initc: i32,
+) -> *mut Position {
+    entry_findmatchlimit(oap, initc, 0, 0)
+}
+#[unsafe(export_name = "findmatchlimit")]
+pub extern "C" fn entry_findmatchlimit(
+    oap: Option<&mut OperatorArguments>,
+    initc: i32,
+    flags: i32,
+    maxtravel: i64,
+) -> *mut Position {
+    super::find_match_limit(oap, initc, flags, maxtravel)
+        .map_or(ptr::null_mut(), set_match_position)
+}
 
 #[cfg(test)]
 mod tests {

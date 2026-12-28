@@ -84,7 +84,6 @@ pub(super) use crate::value::window::retired::win_valid_any_tab;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
 #[cfg(any(target_os = "macos", windows))]
-pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
 pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;

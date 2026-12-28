@@ -261,10 +261,7 @@ impl DebugInfo<'_> {
 
     fn place(&self) -> Place {
         fn text(text: Option<CStrArg<'_>>) -> &[u8] {
-            // SAFETY: A `CStrArg` is a text that ends with a NUL and is there for its lifetime.
-            text.map_or(&[], |text| {
-                unsafe { CStr::from_ptr(text.as_ptr()) }.to_bytes()
-            })
+            CStrArg::text_or_empty(text).to_bytes()
         }
         Place {
             native: text(self.what).starts_with(b"C"),

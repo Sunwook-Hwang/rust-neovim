@@ -827,34 +827,28 @@ pub(crate) fn reovim_sub_join_lines(
     if e.skip != 0 {
         return;
     }
-    let (pat, len) = (pattern.as_ptr().cast_mut().cast(), pattern.count_bytes());
-    // SAFETY: `ex` is only borrowed between the calls that may run callbacks, and `pat` is a
-    // NUL-terminated text that is only read.
-    unsafe {
-        let ex = &mut *e;
-        set_cursor_line(ex.line1);
-        if let Some(flag) = flag.ex_flag() {
-            ex.set_flags(flag);
+    let len = pattern.count_bytes();
+    set_cursor_line(e.line1);
+    if let Some(flag) = flag.ex_flag() {
+        e.set_flags(flag);
+    }
+    let count = e.line2 - e.line1 + 1 + i32::from(e.line2 < super::ranges::lines());
+    if count > 1 {
+        crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
+        reovim_base::editor_globals::set_sub_nsubs(count - 1);
+        reovim_base::editor_globals::set_sub_nlines(1);
+        reovim_sub_message(false);
+        super::operations::may_print_flags(super::operations::PrintFlags::from_raw(e.flags));
+    }
+    if save {
+        if !keep {
+            crate::search::patterns::save_given_pattern(
+                id(12),
+                pattern.to_bytes(),
+                crate::options::magic_isset(),
+            );
         }
-        let count = ex.line2 - ex.line1 + 1 + i32::from(ex.line2 < super::ranges::lines());
-        if count > 1 {
-            crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
-            reovim_base::editor_globals::set_sub_nsubs(count - 1);
-            reovim_base::editor_globals::set_sub_nlines(1);
-            reovim_sub_message(false);
-            super::operations::may_print_flags(super::operations::PrintFlags::from_raw(ex.flags));
-        }
-        if save {
-            if !keep {
-                super::ex_cmds_retired::save_re_pat(
-                    id(12),
-                    pat,
-                    len,
-                    i32::from(crate::options::magic_isset()),
-                );
-            }
-            crate::search::patterns::history(pattern, len);
-        }
+        crate::search::patterns::history(pattern, len);
     }
 }
 

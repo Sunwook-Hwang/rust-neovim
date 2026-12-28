@@ -27,7 +27,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_profile_dump();
     pub safe fn reovim_upcall_l4e_time_finish();
     pub safe fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> B;
-    pub fn reovim_upcall_l4e_profile_setlimit(a: i64, b: Clock) -> u64;
+    pub safe fn reovim_upcall_l4e_profile_setlimit(a: i64, b: Clock) -> u64;
     pub safe fn reovim_upcall_l4e_runtime_init();
     pub safe fn reovim_upcall_l4e_load_plugins();
     pub safe fn reovim_upcall_l4e_list_version();

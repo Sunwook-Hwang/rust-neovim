@@ -415,7 +415,6 @@ pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
-pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
 use crate::startup::main_retired::getout;
 pub(crate) use crate::storage::buffer_retired::do_bufdel;
 pub(crate) use crate::storage::buffer_retired::goto_buffer;

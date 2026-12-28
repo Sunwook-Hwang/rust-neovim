@@ -3,6 +3,7 @@
 use self::search_builtins_funcs_retired::*;
 use super::*;
 use crate::search::patterns::SearchArgs;
+use std::ffi::CString;
 
 const UNKNOWN_VALUE: Value = Value::new(TypedPayload::Unknown);
 const NOMOVE: i32 = 1;
@@ -18,14 +19,37 @@ const SEARCH_START: i32 = 0x100;
 const SEARCH_END: i32 = 0x40;
 const SEARCH_COLUMN: i32 = 0x1000;
 
-#[inline]
-fn curwin_ptr() -> *mut u8 {
-    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr().cast())
-}
-
-#[inline]
-fn curbuf_ptr() -> *mut c_void {
-    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
+/// `searchit()` in the current window: moves `position` to the next match of `pattern`.
+fn search_from(
+    position: &mut Position,
+    direction: i32,
+    pattern: &core::ffi::CStr,
+    saved_len: usize,
+    options: i32,
+    extra: &mut SearchArgs,
+) -> i32 {
+    let query = crate::search::patterns::SearchQuery {
+        win: crate::value::window::host::curwin_live(),
+        buf: crate::value::window::host::curbuf_live(),
+        dir: direction,
+        pat: pattern.to_bytes(),
+        saved_len,
+        count: 1,
+        options,
+        pat_use: 0,
+    };
+    let mut at = crate::value::mbyte::Position {
+        line: position.line,
+        col: position.column,
+        extra: position.added,
+    };
+    let found = crate::search::patterns::searchit(query, &mut at, None, Some(extra));
+    *position = Position {
+        line: at.line,
+        column: at.col,
+        added: at.extra,
+    };
+    found
 }
 
 #[inline]
@@ -163,7 +187,7 @@ pub(crate) fn build_pair_patterns(
     start: &[u8],
     middle: &[u8],
     end: &[u8],
-) -> (Vec<u8>, Vec<u8>, usize) {
+) -> (CString, CString, usize) {
     let pair_len = 16 + start.len() + end.len();
     let mut pair = Vec::with_capacity(pair_len + 1);
     pair.extend_from_slice(b"\\m\\(");
@@ -183,13 +207,11 @@ pub(crate) fn build_pair_patterns(
         out.extend_from_slice(middle);
         out.extend_from_slice(b"\\m\\)");
         out.push(0);
-        // Keep `pair` NUL-terminated at `pair_len` while guaranteeing at least `outer.len()`
-        // readable bytes because Native `searchit` retains `outer_len` after switching to `pair`.
-        pair.resize(out.len(), 0);
         out
     };
     let outer_len = outer.len() - 1;
-    (pair, outer, outer_len)
+    let text = |pattern| CString::from_vec_with_nul(pattern).unwrap_or_default();
+    (text(pair), text(outer), outer_len)
 }
 #[derive(Clone, Copy)]
 enum FastPairOutcome {
@@ -434,49 +456,40 @@ fn reovim_search_common(
     };
     let length = pattern.count_bytes();
     let mut subpattern;
-    // SAFETY: `curwin`/`curbuf`, `pattern`, `position`, `extra`, and `setpcmark`/`check_cursor`
-    // operate on live main-thread editor state.
-    unsafe {
-        loop {
-            subpattern = funcs_retired::native::searchit(
-                curwin_ptr(),
-                curbuf_ptr(),
-                &mut position,
-                ptr::null_mut(),
-                direction,
-                pattern.as_ptr().cast_mut().cast(),
-                length,
-                1,
-                options,
-                0,
-                &mut extra,
-            );
-            if first.line != 0 && equal(position, first) {
+    loop {
+        subpattern = search_from(
+            &mut position,
+            direction,
+            pattern,
+            length,
+            options,
+            &mut extra,
+        );
+        if first.line != 0 && equal(position, first) {
+            subpattern = 0;
+        }
+        if subpattern == 0 || !use_skip {
+            break;
+        }
+        if first.line == 0 {
+            first = position;
+        }
+        match eval_skip_at(&args[4], position) {
+            Ok(false) => break,
+            Ok(true) => {}
+            Err(()) => {
                 subpattern = 0;
-            }
-            if subpattern == 0 || !use_skip {
                 break;
             }
-            if first.line == 0 {
-                first = position;
-            }
-            match eval_skip_at(&args[4], position) {
-                Ok(false) => break,
-                Ok(true) => {}
-                Err(()) => {
-                    subpattern = 0;
-                    break;
-                }
-            }
-            options &= !SEARCH_START;
         }
-        if subpattern != 0 {
-            if flags & MARK != 0 {
-                funcs_retired::native::setpcmark();
-            }
-            write_cursor(position);
-            funcs_retired::native::check_cursor(crate::value::window::host::curwin());
+        options &= !SEARCH_START;
+    }
+    if subpattern != 0 {
+        if flags & MARK != 0 {
+            funcs_retired::native::setpcmark();
         }
+        write_cursor(position);
+        funcs_retired::native::check_cursor(crate::value::window::host::curwin());
     }
     let mut returned = 0;
     if subpattern != 0 {
@@ -530,135 +543,121 @@ pub fn reovim_search_pair(
         None
     };
     let saved_cursor = read_cursor();
-    // SAFETY: `reovim_base::option_values::CPOPTIONS.as_ptr()`, `saved_option`, `searchit` patterns/positions, `decl`/`incl`, and `setpcmark`
-    // operate on live main-thread editor state.
-    unsafe {
-        let mut returned = 0i32;
-        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        if let Some((s_byte, e_byte)) = fast_pair {
-            match fast_search_pair_ascii(s_byte, e_byte, direction, skip, stop, time) {
-                FastPairOutcome::Found(pos) => {
-                    if flags & MARK != 0 {
-                        funcs_retired::native::setpcmark();
-                    }
-                    write_cursor(pos);
-                    returned = pos.line;
+    let mut returned = 0i32;
+    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    if let Some((s_byte, e_byte)) = fast_pair {
+        match fast_search_pair_ascii(s_byte, e_byte, direction, skip, stop, time) {
+            FastPairOutcome::Found(pos) => {
+                if flags & MARK != 0 {
+                    funcs_retired::native::setpcmark();
                 }
-                FastPairOutcome::NotFound => {}
-                FastPairOutcome::SkipError => returned = -1,
+                write_cursor(pos);
+                returned = pos.line;
             }
-        } else {
-            let (mut pair_buf, mut outer_buf, length) =
-                build_pair_patterns(start_bytes, middle_bytes, end_bytes);
-            let mut nesting = 1i32;
-            let mut options = KEEP;
-            if flags & START != 0 {
-                options |= SEARCH_START;
+            FastPairOutcome::NotFound => {}
+            FastPairOutcome::SkipError => returned = -1,
+        }
+    } else {
+        let (pair, outer, length) = build_pair_patterns(start_bytes, middle_bytes, end_bytes);
+        let mut nesting = 1i32;
+        let mut options = KEEP;
+        if flags & START != 0 {
+            options |= SEARCH_START;
+        }
+        let use_skip = skip.is_some_and(skip_is_valid_expr);
+        let mut position = saved_cursor;
+        let mut first = zero();
+        let mut found = zero();
+        let mut use_pair = false;
+        loop {
+            let mut extra = SearchArgs {
+                stop_line: stop,
+                time: Some(time),
+                timed_out: 0,
+                wrapped: 0,
+            };
+            let pattern = if use_pair { &pair } else { &outer };
+            // Native intentionally keeps the original outer length after selecting pair.
+            let n = search_from(
+                &mut position,
+                direction,
+                pattern,
+                length,
+                options,
+                &mut extra,
+            );
+            if n == 0 || (first.line != 0 && equal(position, first)) {
+                break;
             }
-            let use_skip = skip.is_some_and(skip_is_valid_expr);
-            let mut position = saved_cursor;
-            let mut first = zero();
-            let mut found = zero();
-            let mut use_pair = false;
-            loop {
-                let mut extra = SearchArgs {
-                    stop_line: stop,
-                    time: Some(time),
-                    timed_out: 0,
-                    wrapped: 0,
+            if first.line == 0 {
+                first = position;
+            }
+            if equal(position, found) {
+                let mut next = reovim_base::Position {
+                    line: position.line,
+                    col: position.column,
+                    extra: position.added,
                 };
-                let pattern = if use_pair {
-                    pair_buf.as_mut_ptr()
+                if direction == -1 {
+                    funcs_retired::native::decl(&mut next);
                 } else {
-                    outer_buf.as_mut_ptr()
+                    funcs_retired::native::incl(&mut next);
+                }
+                position = Position {
+                    line: next.line,
+                    column: next.col,
+                    added: next.extra,
                 };
-                // Native intentionally keeps the original outer length after selecting pair.
-                let n = funcs_retired::native::searchit(
-                    curwin_ptr(),
-                    curbuf_ptr(),
-                    &mut position,
-                    ptr::null_mut(),
-                    direction,
-                    pattern,
-                    length,
-                    1,
-                    options,
-                    0,
-                    &mut extra,
-                );
-                if n == 0 || (first.line != 0 && equal(position, first)) {
-                    break;
-                }
-                if first.line == 0 {
-                    first = position;
-                }
-                if equal(position, found) {
-                    let mut next = reovim_base::Position {
-                        line: position.line,
-                        col: position.column,
-                        extra: position.added,
-                    };
-                    if direction == -1 {
-                        funcs_retired::native::decl(&mut next);
-                    } else {
-                        funcs_retired::native::incl(&mut next);
-                    }
-                    position = Position {
-                        line: next.line,
-                        column: next.col,
-                        added: next.extra,
-                    };
-                }
-                found = position;
-                options &= !SEARCH_START;
-                if use_skip && let Some(skip_val) = skip {
-                    match eval_skip_at(skip_val, position) {
-                        Ok(true) => continue,
-                        Ok(false) => {}
-                        Err(()) => {
-                            write_cursor(saved_cursor);
-                            returned = -1;
-                            break;
-                        }
-                    }
-                }
-                if (direction == -1 && n == 3) || (direction == 1 && n == 2) {
-                    nesting = nesting.wrapping_add(1);
-                    use_pair = true;
-                } else {
-                    nesting = nesting.wrapping_sub(1);
-                    if nesting == 1 {
-                        use_pair = false;
-                    }
-                }
-                if nesting == 0 {
-                    if flags & COUNT != 0 {
-                        returned = returned.wrapping_add(1);
-                    } else {
-                        returned = position.line;
-                    }
-                    if flags & MARK != 0 {
-                        funcs_retired::native::setpcmark();
-                    }
-                    write_cursor(position);
-                    if flags & REPEAT == 0 {
+            }
+            found = position;
+            options &= !SEARCH_START;
+            if use_skip && let Some(skip_val) = skip {
+                match eval_skip_at(skip_val, position) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(()) => {
+                        write_cursor(saved_cursor);
+                        returned = -1;
                         break;
                     }
-                    nesting = 1;
                 }
             }
+            if (direction == -1 && n == 3) || (direction == 1 && n == 2) {
+                nesting = nesting.wrapping_add(1);
+                use_pair = true;
+            } else {
+                nesting = nesting.wrapping_sub(1);
+                if nesting == 1 {
+                    use_pair = false;
+                }
+            }
+            if nesting == 0 {
+                if flags & COUNT != 0 {
+                    returned = returned.wrapping_add(1);
+                } else {
+                    returned = position.line;
+                }
+                if flags & MARK != 0 {
+                    funcs_retired::native::setpcmark();
+                }
+                write_cursor(position);
+                if flags & REPEAT == 0 {
+                    break;
+                }
+                nesting = 1;
+            }
         }
-        if let Some(m) = matched {
-            let cur = read_cursor();
-            m.line = cur.line;
-            m.column = cur.column.wrapping_add(1);
-        }
-        if flags & NOMOVE != 0 || returned == 0 {
-            write_cursor(saved_cursor);
-        }
-        crate::options::restore_cpoptions(blank_cpo);
-        returned
     }
+    if let Some(m) = matched {
+        let cur = read_cursor();
+        m.line = cur.line;
+        m.column = cur.column.wrapping_add(1);
+    }
+    if flags & NOMOVE != 0 || returned == 0 {
+        write_cursor(saved_cursor);
+    }
+    crate::options::restore_cpoptions(blank_cpo);
+    returned
 }
 
 fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>) -> i32 {
@@ -774,15 +773,20 @@ mod tests {
     #[test]
     fn build_pair_patterns_formats_empty_and_non_empty_middle() {
         let (pair, outer, len) = build_pair_patterns(b"\\<if\\>", b"", b"\\<endif\\>");
-        assert_eq!(pair, b"\\m\\(\\<if\\>\\m\\)\\|\\(\\<endif\\>\\m\\)\0");
+        assert_eq!(
+            pair.as_bytes_with_nul(),
+            b"\\m\\(\\<if\\>\\m\\)\\|\\(\\<endif\\>\\m\\)\0"
+        );
         assert_eq!(outer, pair);
-        assert_eq!(len, outer.len() - 1);
+        assert_eq!(len, outer.count_bytes());
 
         let (pair, outer, len) = build_pair_patterns(b"{", b"else", b"}");
-        assert_eq!(outer, b"\\m\\({\\m\\)\\|\\(}\\m\\)\\|\\(else\\m\\)\0");
-        assert_eq!(len, outer.len() - 1);
-        assert!(pair.starts_with(b"\\m\\({\\m\\)\\|\\(}\\m\\)\0"));
-        assert_eq!(pair.len(), outer.len());
+        assert_eq!(
+            outer.as_bytes_with_nul(),
+            b"\\m\\({\\m\\)\\|\\(}\\m\\)\\|\\(else\\m\\)\0"
+        );
+        assert_eq!(len, outer.count_bytes());
+        assert_eq!(pair.to_bytes(), b"\\m\\({\\m\\)\\|\\(}\\m\\)");
     }
 
     #[test]

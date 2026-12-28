@@ -1,12 +1,6 @@
 //! The remembered patterns, the character searches and the incremental highlight, for callers.
 use super::{Offset, Pattern, SharedText, retired::PatternSlot};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-    sync::atomic::Ordering,
-};
-/// `LSIZE`.
-pub(crate) const LINE_CAPACITY: usize = 512;
+use core::{ffi::CStr, ptr, sync::atomic::Ordering};
 
 /// Copies at most `dst.len() - 1` bytes from `src` into `dst`, stopping at any NUL byte,
 /// and NUL-terminates `dst`. Returns the number of bytes copied.
@@ -28,17 +22,6 @@ pub(crate) fn copy_cstr_bounded(src: &[u8], dst: &mut [u8]) -> usize {
 /// Returns `true` if `line` contains only ASCII spaces and tabs.
 pub(crate) fn is_line_white(line: &[u8]) -> bool {
     line.iter().all(|&b| matches!(b, b' ' | b'\t'))
-}
-
-macro_rules! export {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Host addresses and inputs obey the canonical Native slot and ownership contracts.
-        pub unsafe fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller guarantees canonical editor search state and pointer contracts.
-            unsafe { $body }
-        }
-    };
 }
 
 /// The address of a text that a slot holds, for C: valid until the pattern is replaced.
@@ -63,9 +46,14 @@ pub fn reovim_search_last_pattern() -> *mut u8 {
 pub fn reovim_search_last_pattern_len() -> usize {
     super::retired::read_slot(PatternSlot::Search, |pat| pat.bytes().len())
 }
-export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
-    super::ignorecase_opt(core::ffi::CStr::from_ptr(pat.cast()), i32::from(reovim_base::option_values::IGNORECASE.get()), i32::from(reovim_base::option_values::SMARTCASE.get()))
-});
+/// `ignorecase()`: whether a search for `pattern` ignores case, by 'ignorecase' and 'smartcase'.
+pub(super) fn ignorecase(pattern: &CStr) -> i32 {
+    super::ignorecase_opt(
+        pattern,
+        i32::from(reovim_base::option_values::IGNORECASE.get()),
+        i32::from(reovim_base::option_values::SMARTCASE.get()),
+    )
+}
 pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()
 }
@@ -103,21 +91,19 @@ pub fn reovim_search_set_forward() {
         dir.into(),
     );
 }
-export!(reovim_search_find_match_default, (oap: *mut c_void, initial: i32) -> *mut crate::value::mbyte::Position, {
-    super::reovim_findmatchlimit(oap, initial, 0, 0)
-});
 pub fn reovim_search_line_white(line: i32) -> bool {
     crate::value::window::host::curbuf_live()
         .is_none_or(|buf| crate::storage::memline::with_buf_line(buf, line, is_line_white))
 }
-export!(reovim_search_copy_line, (line: i32, buffer: *mut u8) -> *mut u8, {
-    let buf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    let source = crate::storage::memline::native::ml_get_buf(buf, line);
-    let src = CStr::from_ptr(source.cast()).to_bytes();
-    let dst = core::slice::from_raw_parts_mut(buffer, LINE_CAPACITY);
-    copy_cstr_bounded(src, dst);
-    buffer
-});
+/// `get_line_and_copy()`: as much of a line of the current buffer as `buffer` holds, with a NUL.
+pub(super) fn copy_line(line: i32, buffer: &mut [u8]) {
+    match crate::value::window::host::curbuf_live() {
+        Some(buf) => crate::storage::memline::with_buf_line(buf, line, |text| {
+            copy_cstr_bounded(text, buffer)
+        }),
+        None => copy_cstr_bounded(b"", buffer),
+    };
+}
 /// The remembered pattern. The one of ":s" has no offset.
 pub fn remembered_pattern(substitute: bool) -> Pattern {
     let mut pat = super::retired::pattern_slot(PatternSlot::from_is_substitute(substitute));
