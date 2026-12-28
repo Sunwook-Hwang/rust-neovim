@@ -118,15 +118,13 @@ check_rust_upcall_opt!(
     fn(&core::ffi::CStr) -> HeldValue
 );
 check_rust_upcall_opt!(reovim_upcall_opt_set_terminal_name, fn(&[u8]));
+type Buffer<'a> = Option<reovim_base::typed_refs::LiveBuffer<'a>>;
+type Window<'a> = Option<reovim_base::typed_refs::LiveWindow<'a>>;
+type InfoArena<'a> = Option<&'a mut crate::allocation::Arena>;
+type Info = crate::script::api_object::ApiDict;
 check_rust_upcall_opt!(
     reovim_upcall_opt_option_info,
-    fn(
-        &[u8],
-        i32,
-        Option<reovim_base::typed_refs::LiveBuffer<'_>>,
-        Option<reovim_base::typed_refs::LiveWindow<'_>>,
-        Option<&mut crate::allocation::Arena>,
-    ) -> Option<crate::script::api_object::ApiDict>
+    fn(&[u8], i32, Buffer<'_>, Window<'_>, InfoArena<'_>) -> Option<Info>
 );
 check_rust_upcall_opt!(
     reovim_upcall_opt_all_option_infos,
