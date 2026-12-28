@@ -384,8 +384,10 @@ pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =
     SyncCell::new([core::ptr::null(); 8]);
 
 /// What to go back to after a buffer was entered for its autocommands; by default nothing.
+#[derive(Default)]
 #[repr(C)]
 pub struct AutoCommandSave {
+    /// `None`: no temporary window. No window has the handle 0.
     pub window_index: Option<reovim_base::aucmd_windows::AucmdSlot>,
     pub window_handle: i32,
     pub new_window: i32,
@@ -396,21 +398,6 @@ pub struct AutoCommandSave {
     pub directories: u64,
     pub visual: bool,
     pub prompt: i32,
-}
-impl Default for AutoCommandSave {
-    fn default() -> Self {
-        Self {
-            // No temporary window, and no window has the handle 0.
-            window_index: None,
-            window_handle: 0,
-            new_window: 0,
-            previous_window: 0,
-            buffer: Default::default(),
-            directories: 0,
-            visual: false,
-            prompt: 0,
-        }
-    }
 }
 
 #[repr(C)]
