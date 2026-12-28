@@ -445,25 +445,21 @@ fn luv_thread_detach(s: LuvStack) -> i32 {
     finish_thread(s, true)
 }
 
-fn call_live_thread_arg<A, R>(
+fn with_live_thread<R>(
     s: LuvStack,
-    arg: A,
-    op: unsafe fn(usize, A) -> Result<R, i32>,
+    index: i32,
+    op: impl FnOnce(native_thread::LiveThread<'_>) -> Result<R, i32>,
 ) -> Result<R, i32> {
-    let tid = check_live_thread_tid(s, 1)?;
+    let tid = check_live_thread_tid(s, index)?;
     // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
-    unsafe { op(tid, arg) }.map_err(|ret| s.push_error(ret))
+    let thread = unsafe { native_thread::LiveThread::from_raw(tid) };
+    op(thread).map_err(|ret| s.push_error(ret))
 }
 
 fn luv_thread_getpriority(s: LuvStack) -> i32 {
-    let tid = match check_live_thread_tid(s, 1) {
-        Ok(tid) => tid,
-        Err(ret) => return ret,
-    };
-    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
-    let prio = match unsafe { native_thread::uv_thread_getpriority(tid) } {
+    let prio = match with_live_thread(s, 1, native_thread::uv_thread_getpriority) {
         Ok(prio) => prio,
-        Err(ret) => return s.push_error(ret),
+        Err(ret) => return ret,
     };
     s.push_integer(prio as isize);
     1
@@ -472,7 +468,7 @@ fn luv_thread_getpriority(s: LuvStack) -> i32 {
 fn luv_thread_setpriority(s: LuvStack) -> i32 {
     let _ = check_thread_id(s, 1);
     let prio = s.check_integer(2) as i32;
-    if let Err(ret) = call_live_thread_arg(s, prio, native_thread::uv_thread_setpriority) {
+    if let Err(ret) = with_live_thread(s, 1, |t| native_thread::uv_thread_setpriority(t, prio)) {
         return ret;
     }
     s.push_bool(true);
@@ -504,7 +500,8 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
         s.arg_error(2, c"cpumask size too small");
     };
     let mut mask = vec![0u8; mask_len];
-    if let Err(ret) = call_live_thread_arg(s, &mut mask[..], native_thread::uv_thread_getaffinity) {
+    if let Err(ret) = with_live_thread(s, 1, |t| native_thread::uv_thread_getaffinity(t, &mut mask))
+    {
         return ret;
     }
     push_cpumask_table(s, &mask);
@@ -514,10 +511,9 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     let _ = check_thread_id(s, 1);
     s.check_type(2, 5);
-    let tid = match check_live_thread_tid(s, 1) {
-        Ok(tid) => tid,
-        Err(ret) => return ret,
-    };
+    if let Err(ret) = check_live_thread_tid(s, 1) {
+        return ret;
+    }
     let get_old = s.to_bool(3);
     let min_size = native_thread::uv_cpumask_size();
     if min_size < 0 {
@@ -535,12 +531,10 @@ fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     } else {
         Vec::new()
     };
-    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID.
-    let res = unsafe {
-        native_thread::uv_thread_setaffinity(tid, &mask, get_old.then_some(old_mask.as_mut_slice()))
-    };
-    if let Err(ret) = res {
-        return s.push_error(ret);
+    if let Err(ret) = with_live_thread(s, 1, |t| {
+        native_thread::uv_thread_setaffinity(t, &mask, get_old.then_some(old_mask.as_mut_slice()))
+    }) {
+        return ret;
     }
     if get_old {
         push_cpumask_table(s, &old_mask);
@@ -561,7 +555,7 @@ fn luv_thread_getcpu(s: LuvStack) -> i32 {
 
 fn luv_thread_getname(s: LuvStack) -> i32 {
     let mut buf = [0u8; 64];
-    let len = match call_live_thread_arg(s, &mut buf[..], native_thread::uv_thread_getname) {
+    let len = match with_live_thread(s, 1, |t| native_thread::uv_thread_getname(t, &mut buf)) {
         Ok(len) => len,
         Err(ret) => return ret,
     };

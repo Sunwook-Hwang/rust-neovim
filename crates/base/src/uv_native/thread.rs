@@ -9,7 +9,8 @@ use core::ffi::{CStr, c_int};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::cstr_arg::CStrArg;
-use crate::ffi::libc_ext::{self, LiveThread, SchedParam, THREAD_NAME_LEN, ThreadNameBuf};
+pub use crate::ffi::libc_ext::LiveThread;
+use crate::ffi::libc_ext::{self, SchedParam, THREAD_NAME_LEN, ThreadNameBuf};
 
 const EINVAL: i32 = 22;
 const ERANGE: i32 = 34;
@@ -77,23 +78,15 @@ fn map_thread_priority(priority: i32, min: c_int, max: c_int) -> Option<c_int> {
     }
 }
 
-/// # Safety
-/// `tid` must identify a live thread.
-pub unsafe fn uv_thread_getpriority(tid: usize) -> Result<i32, i32> {
-    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
-    let thread = unsafe { LiveThread::from_raw(tid) };
+pub fn uv_thread_getpriority(thread: LiveThread<'_>) -> Result<i32, i32> {
     let (_, param) = get_thread_sched_param(thread)?;
     Ok(param.sched_priority)
 }
 
-/// # Safety
-/// `tid` must identify a live thread.
-pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> Result<(), i32> {
+pub fn uv_thread_setpriority(thread: LiveThread<'_>, priority: i32) -> Result<(), i32> {
     if !(UV_THREAD_PRIORITY_LOWEST..=UV_THREAD_PRIORITY_HIGHEST).contains(&priority) {
         return Err(-EINVAL);
     }
-    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
-    let thread = unsafe { LiveThread::from_raw(tid) };
     let (policy, mut param) = get_thread_sched_param(thread)?;
     let (min, max) = (
         libc_ext::sched_get_priority_min(policy),
@@ -159,26 +152,20 @@ fn get_thread_affinity(thread: LiveThread<'_>, cpumask: &mut [u8]) -> Result<(),
     Ok(())
 }
 
-/// # Safety
-/// `tid` must identify a live thread on Linux.
-pub unsafe fn uv_thread_getaffinity(tid: usize, cpumask: &mut [u8]) -> Result<(), i32> {
+pub fn uv_thread_getaffinity(thread: LiveThread<'_>, cpumask: &mut [u8]) -> Result<(), i32> {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
-        let thread = unsafe { LiveThread::from_raw(tid) };
         get_thread_affinity(thread, cpumask)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (tid, cpumask);
+        let _ = (thread, cpumask);
         Err(-ENOTSUP)
     }
 }
 
-/// # Safety
-/// `tid` must identify a live thread on Linux.
-pub unsafe fn uv_thread_setaffinity(
-    tid: usize,
+pub fn uv_thread_setaffinity(
+    thread: LiveThread<'_>,
     cpumask: &[u8],
     oldmask: Option<&mut [u8]>,
 ) -> Result<(), i32> {
@@ -187,8 +174,6 @@ pub unsafe fn uv_thread_setaffinity(
         if cpumask.len() < LINUX_CPU_SET_BYTES * 8 {
             return Err(-EINVAL);
         }
-        // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
-        let thread = unsafe { LiveThread::from_raw(tid) };
         if let Some(old) = oldmask {
             get_thread_affinity(thread, old)?;
         }
@@ -203,7 +188,7 @@ pub unsafe fn uv_thread_setaffinity(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (tid, cpumask, oldmask);
+        let _ = (thread, cpumask, oldmask);
         Err(-ENOTSUP)
     }
 }
@@ -212,15 +197,11 @@ pub unsafe fn uv_thread_setaffinity(
 // Thread name (`uv_thread_getname`, `uv_thread_setname`)
 // ---------------------------------------------------------------------------
 
-/// # Safety
-/// `tid` must identify a live thread.
-pub unsafe fn uv_thread_getname(tid: usize, out: &mut [u8]) -> Result<usize, i32> {
+pub fn uv_thread_getname(thread: LiveThread<'_>, out: &mut [u8]) -> Result<usize, i32> {
     if out.is_empty() {
         return Err(-EINVAL);
     }
     let mut tmp = ThreadNameBuf([0u8; 64]);
-    // SAFETY: Caller guarantees `tid` identifies a live thread for this call.
-    let thread = unsafe { LiveThread::from_raw(tid) };
     let rc = libc_ext::pthread_getname_np(thread, &mut tmp, THREAD_NAME_LEN);
     if rc != 0 && rc != ERANGE {
         return Err(-rc);

@@ -424,9 +424,9 @@ pub unsafe extern "C-unwind" fn hl_msg_free(message: Highlighted) {
     unsafe {
         for index in 0..message.size {
             let text = (*message.items.add(index)).text.data;
-            reovim_base::allocation::ops::free(text.cast());
+            reovim_base::allocation::xfree(text.cast());
         }
-        reovim_base::allocation::ops::free(message.items.cast());
+        reovim_base::allocation::xfree(message.items.cast());
     }
 }
 

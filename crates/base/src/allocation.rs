@@ -266,8 +266,18 @@ pub mod ops {
 
     #[cfg(test)]
     #[inline(always)]
-    fn is_mock() -> bool {
+    pub(super) fn is_mock() -> bool {
         MOCK_MODE.with(|m| m.get())
+    }
+
+    #[cfg(test)]
+    #[inline(always)]
+    pub(super) fn record_free() {
+        if is_mock() {
+            super::tests::record_mock_free();
+        } else {
+            TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     #[cfg(test)]
@@ -309,46 +319,6 @@ pub mod ops {
         #[cfg(not(all(not(test), feature = "alloc-hooks")))]
         {
             crate::ffi::libc_ext::calloc(n, size)
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn realloc(p: *mut c_void, n: usize) -> *mut c_void {
-        #[cfg(test)]
-        if is_mock() {
-            return ptr::null_mut();
-        }
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(all(not(test), feature = "alloc-hooks"))]
-            {
-                (*crate::foundations::memory_retired::mem_realloc.get())(p, n)
-            }
-            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-            {
-                crate::ffi::libc_ext::realloc(p, n)
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub unsafe fn free(p: *mut c_void) {
-        #[cfg(test)]
-        if is_mock() {
-            super::tests::record_mock_free();
-        } else {
-            TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
-        }
-        // SAFETY: Forwards to the configured editor allocator.
-        unsafe {
-            #[cfg(all(not(test), feature = "alloc-hooks"))]
-            {
-                (*crate::foundations::memory_retired::mem_free.get())(p)
-            }
-            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
-            {
-                crate::ffi::libc_ext::free(p)
-            }
         }
     }
 
@@ -636,9 +606,18 @@ pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void) {
     if allocation.is_null() {
         return;
     }
+    #[cfg(test)]
+    ops::record_free();
     // SAFETY: Caller transfers ownership of `allocation` allocated by the editor allocator.
     unsafe {
-        ops::free(allocation);
+        #[cfg(all(not(test), feature = "alloc-hooks"))]
+        {
+            (*crate::foundations::memory_retired::mem_free.get())(allocation);
+        }
+        #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+        {
+            crate::ffi::libc_ext::free(allocation);
+        }
     }
 }
 /// Allocates `count * size` zeroed bytes for [`reovim_xfree`] to release, exiting on OOM.
@@ -660,15 +639,28 @@ pub extern "C" fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
 #[unsafe(export_name = "xrealloc")]
 pub unsafe extern "C" fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_void {
     let size = normalize_alloc_size(size);
-    // SAFETY: Caller transfers ownership of `allocation` to resize via the editor allocator.
-    let result = unsafe {
-        let mut result = ops::realloc(allocation, size);
-        if result.is_null() {
-            reovim_try_to_free_memory();
-            result = ops::realloc(allocation, size);
+    let try_realloc = || {
+        #[cfg(test)]
+        if ops::is_mock() {
+            return ptr::null_mut();
         }
-        result
+        // SAFETY: Caller transfers ownership of `allocation` to resize via the editor allocator.
+        unsafe {
+            #[cfg(all(not(test), feature = "alloc-hooks"))]
+            {
+                (*crate::foundations::memory_retired::mem_realloc.get())(allocation, size)
+            }
+            #[cfg(not(all(not(test), feature = "alloc-hooks")))]
+            {
+                crate::ffi::libc_ext::realloc(allocation, size)
+            }
+        }
     };
+    let mut result = try_realloc();
+    if result.is_null() {
+        reovim_try_to_free_memory();
+        result = try_realloc();
+    }
     if result.is_null() {
         exit_out_of_memory();
     }
@@ -738,12 +730,9 @@ pub fn reovim_arena_align_offset(offset: u64) -> usize {
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(export_name = "free_block")]
 pub unsafe extern "C" fn reovim_free_block(block: *mut c_void) {
-    if block.is_null() {
-        return;
-    }
     // SAFETY: caller transfers exclusive ownership of `block`.
     unsafe {
-        ops::free(block);
+        reovim_xfree(block);
     }
 }
 

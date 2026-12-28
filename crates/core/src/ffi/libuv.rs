@@ -787,6 +787,19 @@ impl PendingReqTable {
     }
 }
 
+impl Drop for PendingReqTable {
+    fn drop(&mut self) {
+        // libuv may still hold pointers into in-flight requests (and their write buffers) when a
+        // thread exits (e.g. `process::exit` in a repeated `preserve_exit`, or overlapped writes
+        // on Windows); leak remaining slots rather than freeing live libuv requests.
+        for slot in &mut self.slots {
+            if let Some(pending) = slot.take() {
+                core::mem::forget(pending);
+            }
+        }
+    }
+}
+
 thread_local! {
     static PENDING_REQS: RefCell<PendingReqTable> = const { RefCell::new(PendingReqTable::new()) };
 }
