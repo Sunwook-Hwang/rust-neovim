@@ -1,4 +1,5 @@
 //! C-owned growing arrays. Allocation and path comparison remain host services.
+use crate::cstr_arg::CStrArg;
 use core::ffi::c_void;
 use core::ptr;
 
@@ -169,12 +170,10 @@ const fn append_slot_offset(len: i32, item_size: usize) -> usize {
 
 /// # Safety
 /// valid array metadata and positive item size. A size the array cannot count ends the editor with E41.
-#[inline]
-pub unsafe fn reovim_ga_grow(gap: *mut GArray, n: usize) {
-    // SAFETY: gap is live and exclusively mutable.
-    let array = unsafe { &mut *gap };
-    if !has_room(array.len, array.maxlen, n) {
-        allocate_room(array, n);
+#[unsafe(export_name = "ga_grow")]
+pub unsafe extern "C" fn reovim_ga_grow(gap: &mut GArray, n: usize) {
+    if !has_room(gap.len, gap.maxlen, n) {
+        allocate_room(gap, n);
     }
 }
 
@@ -200,8 +199,8 @@ pub use reovim_ga_grow as grow;
 
 /// # Safety
 /// host and gap are live; gap owns its allocation.
-#[inline]
-pub unsafe fn reovim_ga_clear(gap: *mut GArray) {
+#[unsafe(export_name = "ga_clear")]
+pub unsafe extern "C" fn reovim_ga_clear(gap: *mut GArray) {
     // SAFETY: free accepts NULL; itemsize/growsize are intentionally retained.
     unsafe {
         ops::ga_free((*gap).data.cast());
@@ -214,7 +213,8 @@ pub use reovim_ga_clear as clear;
 
 /// # Safety
 /// gap contains len independently owned string pointers.
-pub unsafe fn reovim_ga_clear_strings(gap: *mut GArray) {
+#[unsafe(export_name = "ga_clear_strings")]
+pub unsafe extern "C" fn reovim_ga_clear_strings(gap: *mut GArray) {
     // SAFETY: only the active pointer slots are visited; frees preserve C ownership.
     unsafe {
         if !(*gap).data.is_null() && (*gap).len > 0 {
@@ -240,7 +240,8 @@ impl GArray {
 }
 /// # Safety
 /// host/gap are live; gap is not an allocated array requiring destruction.
-pub unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
+#[unsafe(export_name = "ga_init")]
+pub unsafe extern "C" fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
     // SAFETY: initialization writes the fields without inspecting uninitialized state.
     unsafe {
         (*gap).data = ptr::null_mut();
@@ -252,7 +253,9 @@ pub unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
 }
 /// # Safety
 /// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.
-pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8 {
+#[unsafe(export_name = "ga_concat_strings")]
+pub unsafe extern "C" fn reovim_ga_concat_strings(gap: *const GArray, sep: CStrArg<'_>) -> *mut u8 {
+    let sep_bytes = sep.text().to_bytes();
     // SAFETY: length calculation reserves all copies and one terminator.
     unsafe {
         let nelem = (*gap).len as usize;
@@ -269,7 +272,6 @@ pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *m
             ptr::copy_nonoverlapping(text, copy, size);
             return copy;
         }
-        let sep_bytes = core::slice::from_raw_parts(sep, string_len(sep));
         let len = joined_byte_len(
             nelem,
             strings.iter().map(|&s| string_len(s)),
@@ -289,14 +291,14 @@ pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *m
 }
 /// # Safety
 /// s is readable for len bytes and disjoint.
-#[inline]
-pub unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
+#[unsafe(export_name = "ga_concat_len")]
+pub unsafe extern "C" fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
     // SAFETY: s is readable for len bytes, disjoint from the array's allocation.
     unsafe {
         if len == 0 {
             return;
         }
-        grow(gap, len);
+        grow(&mut *gap, len);
         ptr::copy_nonoverlapping(s, (*gap).data.add((*gap).len as usize), len);
         (*gap).len += len as i32; // `grow` made room for them
     }
@@ -305,33 +307,35 @@ pub use reovim_ga_concat_len as concat;
 
 /// # Safety
 /// host/gap are live; s is NULL or a terminated, disjoint string.
-pub unsafe fn reovim_ga_concat(gap: *mut GArray, s: *const u8) {
-    // SAFETY: NULL is the original no-op; non-NULL input is terminated.
-    unsafe {
-        if !s.is_null() {
-            concat(gap, s, string_len(s));
-        }
+#[unsafe(export_name = "ga_concat")]
+pub unsafe extern "C" fn reovim_ga_concat(gap: *mut GArray, s: Option<CStrArg<'_>>) {
+    if let Some(s) = s {
+        let bytes = s.text().to_bytes();
+        // SAFETY: `bytes` is disjoint from the array's allocation and valid for `bytes.len()`.
+        unsafe { concat(gap, bytes.as_ptr(), bytes.len()) };
     }
 }
 /// # Safety
 /// host/gap are valid; gap has byte elements and representable growth sizes.
-pub unsafe fn reovim_ga_append(gap: *mut GArray, c: u8) {
+#[unsafe(export_name = "ga_append")]
+pub unsafe extern "C" fn reovim_ga_append(gap: *mut GArray, c: u8) {
     // SAFETY: growth reserves exactly the next byte before writing.
     unsafe {
-        grow(gap, 1);
+        grow(&mut *gap, 1);
         *(*gap).data.add((*gap).len as usize) = c;
         (*gap).len += 1;
     }
 }
 /// # Safety
 /// host/gap are valid; item_size matches allocated slot capacity and lengths fit C.
-pub unsafe fn reovim_ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
+#[unsafe(export_name = "ga_append_via_ptr")]
+pub unsafe extern "C" fn reovim_ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
     // SAFETY: preserves C's warning and offset semantics even on mismatched item sizes.
     unsafe {
         if item_size as i32 != (*gap).itemsize {
             ops::ga_warn(2, item_size, (*gap).itemsize as usize);
         }
-        grow(gap, 1);
+        grow(&mut *gap, 1);
         let result = (*gap).data.add(append_slot_offset((*gap).len, item_size));
         (*gap).len += 1;
         result

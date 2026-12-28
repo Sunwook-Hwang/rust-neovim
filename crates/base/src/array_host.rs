@@ -1,12 +1,6 @@
 //! Growing array layout and allocation/sort helpers (`R1a`).
 
-use core::ffi::CStr;
-
-#[inline(always)]
-pub unsafe fn string_len(s: *const u8) -> usize {
-    // SAFETY: host strings are terminated; arbitrary non-UTF8 bytes are accepted.
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
-}
+pub use crate::text::length as string_len;
 
 #[repr(C)]
 pub struct GArray {

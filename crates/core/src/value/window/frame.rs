@@ -1546,36 +1546,20 @@ fn check_window_scroll_resize(
     }
 }
 
-pub fn win_size_save(array: Option<&mut GArray>) {
-    let Some(array) = array else {
-        return;
-    };
+pub fn win_size_save() -> Vec<i32> {
     let count = win_count().max(0) as usize;
     let slots = count * 2 + 1;
     let header_rows = (rows_available() as i32) + global_stl_height() - last_stl_height(false);
-    let array_ptr: *mut GArray = array;
-    // SAFETY: `array` is a valid writable `GArray` grown to `slots` `i32` elements on the main thread.
-    let out = unsafe {
-        garray::reovim_ga_init(array_ptr, core::mem::size_of::<i32>() as i32, 1);
-        garray::grow(array_ptr, slots);
-        core::slice::from_raw_parts_mut(array.data.cast::<i32>(), slots)
-    };
+    let mut out = vec![0i32; slots];
     let dims = super::host::windows_live_iter().map(|w| (w.outer_width(), w.height()));
-    array.len = encode_win_sizes(header_rows, dims, out) as i32;
+    let written = encode_win_sizes(header_rows, dims, &mut out);
+    out.truncate(written);
+    out
 }
-pub fn win_size_restore(array: Option<&mut GArray>) {
-    let Some(array) = array else {
-        return;
-    };
-    let data_ptr = array.data.cast::<i32>();
-    let Ok(len) = usize::try_from(array.len) else {
-        return;
-    };
-    if data_ptr.is_null() || len == 0 {
+pub fn win_size_restore(data: &[i32]) {
+    if data.is_empty() {
         return;
     }
-    // SAFETY: `array.data` holds `len` readable `i32` entries for the duration of this call.
-    let data = unsafe { core::slice::from_raw_parts(data_ptr, len) };
     let expected_windows = win_count().max(0) as usize;
     let expected_rows = rows_available() + i64::from(global_stl_height() - last_stl_height(false));
     if decode_win_sizes(data, expected_windows, expected_rows).is_none() {

@@ -3,7 +3,6 @@ use self::chain::Chained;
 use self::function::FunctionName;
 use self::list_items::ListItems;
 use self::owned::{Container, Counted, OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
-use crate::garray::{self, GArray};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, size_of};

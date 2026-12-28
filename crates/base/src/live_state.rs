@@ -8,29 +8,13 @@ use core::ffi::c_void;
 use core::sync::atomic::AtomicI32;
 use core::sync::atomic::Ordering::Relaxed;
 
-use crate::SyncCell;
 use crate::arena::{TabpageId, WindowId};
 use crate::buffer_store::BufferNumber;
 use crate::editor_globals;
 use crate::globals_retired as globals;
-use crate::globals_retired::Align8;
 use crate::option_values;
 use crate::tabpage_store::first_windows;
 use crate::typed_refs::{LiveBuffer, LiveBufferMut, LiveRef, LiveWindow, LiveWindowMut, TypedRef};
-
-/// Reads the C scalar (`int`, `OptInt` or pointer) at the start of a global cell.
-fn read_scalar<T: Copy, const N: usize>(cell: &'static SyncCell<Align8<N>>) -> T {
-    const { assert!(size_of::<T>() <= N && align_of::<T>() <= align_of::<Align8<N>>()) };
-    // SAFETY: Global cells are always initialized and accessed only on the main editor thread;
-    // size and alignment are checked above, and this module only reads integers and pointers.
-    unsafe { cell.get().cast::<T>().read() }
-}
-
-fn replace_int<const N: usize>(cell: &'static SyncCell<Align8<N>>, value: i32) -> i32 {
-    const { assert!(size_of::<i32>() <= N) };
-    // SAFETY: As in `read_scalar`; every bit pattern is a valid `int`.
-    unsafe { cell.get().cast::<i32>().replace(value) }
-}
 
 /// The window `curwin` points at, or `None` before the first window exists.
 #[inline]
@@ -402,12 +386,12 @@ pub fn publish_next_namespace_id(id: i32) {
 /// `cmdmod.cmod_flags`: the modifier bits of the running Ex command.
 #[inline]
 pub fn command_modifiers() -> i32 {
-    read_scalar(&globals::cmdmod)
+    globals::cmdmod.int(globals::CMDMOD_FLAGS)
 }
 
 /// Replaces `cmdmod.cmod_flags`.
 pub fn set_command_modifiers(flags: i32) {
-    replace_int(&globals::cmdmod, flags);
+    globals::cmdmod.set_int(globals::CMDMOD_FLAGS, flags);
 }
 
 /// `'fsync'`.

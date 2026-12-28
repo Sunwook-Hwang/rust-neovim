@@ -1,5 +1,5 @@
 //! Native Windows pseudoconsole lookup, process startup and attribute ownership.
-use crate::allocation::{xcalloc, xfree, xmalloc, xmemdupz};
+use crate::allocation::{HeapText, xcalloc, xfree, xmalloc};
 use crate::runtime_rs::uv::{error::UvError, os::DynamicLibrary};
 use core::{
     ffi::{CStr, c_void},
@@ -144,14 +144,11 @@ fn pipe(direction: &str, count: u32) -> (*mut u8, Handle) {
         descriptor: ptr::null_mut(),
         inherit: 0,
     };
-    // SAFETY: `text` is a valid UTF-8 string; `xmemdupz` returns a NUL-terminated heap copy
-    // suitable for `CreateNamedPipeA`, and `attrs` is a valid default-security `Attributes`.
-    unsafe {
-        let name = xmemdupz(text.as_ptr().cast(), text.len()).cast::<u8>();
-        // Duplex byte pipe, first instance, blocking, with one server instance.
-        let handle = CreateNamedPipeA(name, 0x80003, 0, 1, 0, 0, 30000, &mut attrs);
-        (name, handle)
-    }
+    let name = HeapText::copy_of(text.as_bytes()).into_raw();
+    // SAFETY: `name` is a NUL-terminated heap string suitable for `CreateNamedPipeA`, and `attrs`
+    // is a valid default-security `Attributes`.
+    let handle = unsafe { CreateNamedPipeA(name, 0x80003, 0, 1, 0, 0, 30000, &mut attrs) };
+    (name, handle)
 }
 unsafe fn init_attributes(p: Handle) -> Result<(), (&'static CStr, u32)> {
     unsafe {

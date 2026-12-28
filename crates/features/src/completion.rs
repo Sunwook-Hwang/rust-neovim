@@ -32,17 +32,6 @@ use std::cell::RefCell;
 use std::ffi::CString;
 use std::rc::Rc;
 
-#[inline]
-fn empty_garray() -> crate::garray::GArray {
-    crate::garray::GArray {
-        len: 0,
-        maxlen: 0,
-        itemsize: 0,
-        growsize: 0,
-        data: ptr::null_mut(),
-    }
-}
-
 pub(crate) fn reovim_cmdline_fuzzy_completion_supported(xp: &Expand) -> bool {
     let current = xp.context.get();
     !crate::options::host::fuzzy_blocked_contexts().contains(&current)
@@ -4604,7 +4593,7 @@ struct PreviewState {
     cmdmod_flags: i32,
     cmdmod_split: i32,
     cmdmod_tab: i32,
-    win_sizes: crate::garray::GArray,
+    win_sizes: Vec<i32>,
 }
 
 fn borrowed_api_string(slice: &[u8]) -> crate::decoration::ApiString {
@@ -5476,8 +5465,7 @@ fn reovim_cmdpreview_prepare() -> PreviewState {
         reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_SPLIT);
     let cmdmod_tab =
         reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_TAB);
-    let mut win_sizes = empty_garray();
-    crate::value::window::win_size_save(Some(&mut win_sizes));
+    let win_sizes = crate::value::window::win_size_save();
     crate::options::host::cmdpreview_save_search();
     reovim_base::option_values::HLSEARCH.set(false);
     cmdmod_set_preview_flags(true);
@@ -5492,7 +5480,7 @@ fn reovim_cmdpreview_prepare() -> PreviewState {
         win_sizes,
     }
 }
-fn reovim_cmdpreview_restore_state(mut info: PreviewState) {
+fn reovim_cmdpreview_restore_state(info: PreviewState) {
     let preview_ns = crate::completion::ex_getln_retired::cmdpreview_ns() as u32;
     for saved in info.buffers {
         let Some(live_buf) = saved.buffer.get() else {
@@ -5560,9 +5548,7 @@ fn reovim_cmdpreview_restore_state(mut info: PreviewState) {
         .set_int(reovim_base::globals_retired::CMDMOD_TAB, info.cmdmod_tab);
     reovim_base::option_values::HLSEARCH.set(info.hlsearch);
     crate::options::host::cmdpreview_restore_search();
-    crate::value::window::win_size_restore(Some(&mut info.win_sizes));
-    // SAFETY: `info.win_sizes` is a valid local `GArray` populated by `win_size_save`.
-    unsafe { crate::garray::reovim_ga_clear(&mut info.win_sizes) };
+    crate::value::window::win_size_restore(&info.win_sizes);
 }
 
 fn reovim_cmdpreview_may_show(line: &CommandLine) -> bool {
@@ -7915,21 +7901,15 @@ fn reovim_open_cmdwin() -> i32 {
         return keys[0];
     }
     let old_buffer = BufferNumber::of_opt(curbuf_live());
-    let mut sizes = empty_garray();
-    window::win_size_save(Some(&mut sizes));
+    let sizes = window::win_size_save();
     crate::options::host::cmdwin_hide_popup(true);
     cmdmod_set_preview_flags(false);
-    let free_sizes = |sizes: &mut crate::garray::GArray| {
-        // SAFETY: `sizes` is a local `GArray` populated by `win_size_save`.
-        unsafe { crate::garray::reovim_ga_clear(sizes) };
-    };
     if window::reovim_win_split(
         reovim_base::option_values::CMDWINHEIGHT.get() as i32,
         crate::value::window::SPLIT_BOTTOM,
     ) == 0
     {
         crate::options::host::completion_beep_flush();
-        free_sizes(&mut sizes);
         return keys[0];
     }
     // A window of this tab page, `None` once it is closed.
@@ -7941,7 +7921,6 @@ fn reovim_open_cmdwin() -> i32 {
     let old_window_live = || listed(old_window).filter(|window| old_buffer.names(window.buffer()));
     if old_window_live().is_none() || curwin_live().and_then(LiveWindow::id) == old_window {
         crate::options::host::completion_beep_flush();
-        free_sizes(&mut sizes);
         return 3;
     }
     reovim_base::editor_globals::set_got_int(false);
@@ -7977,7 +7956,6 @@ fn reovim_open_cmdwin() -> i32 {
         }
         command_window_reset(false);
         crate::options::host::completion_beep_flush();
-        free_sizes(&mut sizes);
         return 3;
     }
     command_window::set_buffer(BufferNumber::of_opt(curbuf_live()));
@@ -8158,10 +8136,9 @@ fn reovim_open_cmdwin() -> i32 {
         if !scratch.names(curbuf_live()) {
             window::wipe_command_window_buffer(scratch);
         }
-        window::win_size_restore(Some(&mut sizes));
+        window::win_size_restore(&sizes);
         reovim_base::editor_globals::set_skip_win_fix_cursor(false);
     }
-    free_sizes(&mut sizes);
     reovim_base::editor_globals::set_restart_edit(restart);
     reovim_base::editor_globals::set_cmdmsg_rl(previous_rtl);
     reovim_base::live_state::replace_mode_state(previous_state);

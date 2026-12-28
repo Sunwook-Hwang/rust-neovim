@@ -7,10 +7,12 @@
 use crate::SyncCell;
 #[cfg(not(test))]
 use crate::allocation::{Block, ReusePool};
-use crate::allocation::{
-    reovim_alloc_block, reovim_free_block, reovim_try_malloc, reovim_verbose_try_malloc,
-    reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xmallocz, reovim_xmemdup, reovim_xmemdupz,
-    reovim_xrealloc, reovim_xstrdup,
+pub use crate::allocation::{
+    reovim_alloc_block as alloc_block, reovim_free_block as free_block,
+    reovim_try_malloc as try_malloc, reovim_verbose_try_malloc as verbose_try_malloc,
+    reovim_xcalloc as xcalloc, reovim_xfree as xfree, reovim_xmalloc as xmalloc,
+    reovim_xmallocz as xmallocz, reovim_xmemdup as xmemdup, reovim_xmemdupz as xmemdupz,
+    reovim_xrealloc as xrealloc, reovim_xstrdup as xstrdup,
 };
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 use core::ffi::c_void;
@@ -97,44 +99,6 @@ pub(crate) fn reovim_allocation_report(size: usize) {
     if let Ok(msg) = core::ffi::CStr::from_bytes_with_nul(&report[..len]) {
         crate::upcalls::emsg_cstr(msg);
     }
-}
-
-// C entry points of the retired file; each calls the Rust kernel with the table above.
-macro_rules! entry {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        /// # Safety
-        /// Arguments satisfy the C contract of the function of the same name in `memory.h`.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C entry point forwards directly to the Rust kernel under the `memory.h` contract.
-            unsafe { $kernel($($arg),*) }
-        }
-    )*};
-}
-/// The entry points that take plain sizes: no argument can break the kernel, so they are safe.
-macro_rules! entry_safe {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-    )*};
-}
-entry_safe! {
-    try_malloc => reovim_try_malloc(size: usize) -> *mut c_void;
-    verbose_try_malloc => reovim_verbose_try_malloc(size: usize) -> *mut c_void;
-    xmalloc => reovim_xmalloc(size: usize) -> *mut c_void;
-    xcalloc => reovim_xcalloc(count: usize, size: usize) -> *mut c_void;
-    xmallocz => reovim_xmallocz(size: usize) -> *mut c_void;
-    alloc_block => reovim_alloc_block() -> *mut c_void;
-}
-entry! {
-    xfree => reovim_xfree(ptr: *mut c_void) -> ();
-    xrealloc => reovim_xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    xmemdupz => reovim_xmemdupz(data: *const c_void, len: usize) -> *mut c_void;
-    xstrdup => reovim_xstrdup(str: *const u8) -> *mut u8;
-    xmemdup => reovim_xmemdup(data: *const c_void, len: usize) -> *mut c_void;
-    free_block => reovim_free_block(block: *mut c_void) -> ();
 }
 
 #[cfg(test)]

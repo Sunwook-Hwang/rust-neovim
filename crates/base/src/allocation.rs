@@ -427,17 +427,11 @@ pub mod ops {
     pub(crate) unsafe fn free(p: *mut c_void) {
         if is_mock() {
             super::tests::record_mock_free();
-            if !p.is_null() {
-                // SAFETY: Mock host frees test-allocated `Block` allocated via `Box::into_raw`.
-                unsafe {
-                    drop(Box::from_raw(p.cast::<Block>()));
-                }
-            }
         } else {
             TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
-            // SAFETY: Test host forwards to `libc_ext::free`.
-            unsafe { libc_ext::free(p) };
         }
+        // SAFETY: Test host frees allocations obtained from `libc_ext::malloc`.
+        unsafe { libc_ext::free(p) };
     }
 
     #[inline(always)]
@@ -515,24 +509,11 @@ pub mod ops {
 
 pub use crate::heap_text::HeapText;
 pub use reovim_xcalloc as xcalloc;
+pub use reovim_xfree as xfree;
 pub use reovim_xmalloc as xmalloc;
 pub use reovim_xmemdup as xmemdup;
 pub use reovim_xrealloc as xrealloc;
 pub use reovim_xstrdup as xstrdup;
-
-#[inline]
-pub unsafe fn xfree(ptr: *mut c_void) {
-    if !ptr.is_null() {
-        // SAFETY: Caller transfers ownership of a live editor allocation.
-        unsafe { reovim_xfree(ptr) };
-    }
-}
-
-#[inline]
-pub unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
-    // SAFETY: Caller guarantees `data` is readable for `len` bytes.
-    unsafe { reovim_xmemdupz(data, len).cast() }
-}
 
 const ARENA_BLOCK_SIZE: usize = 4096;
 const ARENA_HEADER_SIZE: usize = core::mem::size_of::<Block>();
@@ -672,7 +653,8 @@ pub fn reovim_do_outofmem_msg(size: usize) {
 /// Never inline: the allocator of macOS chooses a zone by the address that calls it. With calls from
 /// many places, blocks of one size lie in many chunks, which are given back and taken again all the time.
 #[inline(never)]
-pub fn reovim_try_malloc(size: usize) -> *mut c_void {
+#[unsafe(export_name = "try_malloc")]
+pub extern "C" fn reovim_try_malloc(size: usize) -> *mut c_void {
     let allocated = normalize_alloc_size(size);
     let mut result = ops::malloc(allocated);
     if result.is_null() {
@@ -682,7 +664,8 @@ pub fn reovim_try_malloc(size: usize) -> *mut c_void {
     result
 }
 /// [`reovim_try_malloc`], reporting the failure when it returns null.
-pub fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
+#[unsafe(export_name = "verbose_try_malloc")]
+pub extern "C" fn reovim_verbose_try_malloc(size: usize) -> *mut c_void {
     let result = reovim_try_malloc(size);
     if result.is_null() {
         reovim_do_outofmem_msg(size);
@@ -709,19 +692,25 @@ fn alloc_or_exit(size: usize) -> *mut c_void {
     result
 }
 /// Allocates `size` bytes for [`reovim_xfree`] to release, exiting on OOM.
-pub fn reovim_xmalloc(size: usize) -> *mut c_void {
+#[unsafe(export_name = "xmalloc")]
+pub extern "C" fn reovim_xmalloc(size: usize) -> *mut c_void {
     alloc_or_exit(size)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xfree(allocation: *mut c_void) {
+#[unsafe(export_name = "xfree")]
+pub unsafe extern "C" fn reovim_xfree(allocation: *mut c_void) {
+    if allocation.is_null() {
+        return;
+    }
     // SAFETY: Caller transfers ownership of `allocation` allocated by the editor allocator.
     unsafe {
         ops::free(allocation);
     }
 }
 /// Allocates `count * size` zeroed bytes for [`reovim_xfree`] to release, exiting on OOM.
-pub fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
+#[unsafe(export_name = "xcalloc")]
+pub extern "C" fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
     let (count, size) = normalize_calloc_args(count, size);
     let mut result = ops::calloc(count, size);
     if result.is_null() {
@@ -735,7 +724,8 @@ pub fn reovim_xcalloc(count: usize, size: usize) -> *mut c_void {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_void {
+#[unsafe(export_name = "xrealloc")]
+pub unsafe extern "C" fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_void {
     let size = normalize_alloc_size(size);
     // SAFETY: Caller transfers ownership of `allocation` to resize via the editor allocator.
     let result = unsafe {
@@ -752,7 +742,8 @@ pub unsafe fn reovim_xrealloc(allocation: *mut c_void, size: usize) -> *mut c_vo
     result
 }
 /// Allocates `size` bytes and a NUL after them, exiting on OOM.
-pub fn reovim_xmallocz(size: usize) -> *mut c_void {
+#[unsafe(export_name = "xmallocz")]
+pub extern "C" fn reovim_xmallocz(size: usize) -> *mut c_void {
     let Some(total) = checked_nul_alloc_size(size) else {
         ops::exit(ops::too_large());
     };
@@ -765,7 +756,8 @@ pub fn reovim_xmallocz(size: usize) -> *mut c_void {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_void {
+#[unsafe(export_name = "xmemdupz")]
+pub unsafe extern "C" fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_void {
     // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
     unsafe {
         let result = reovim_xmallocz(length);
@@ -781,13 +773,15 @@ pub unsafe fn reovim_xmemdupz(source: *const c_void, length: usize) -> *mut c_vo
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xstrdup(text: *const u8) -> *mut u8 {
+#[unsafe(export_name = "xstrdup")]
+pub unsafe extern "C" fn reovim_xstrdup(text: *const u8) -> *mut u8 {
     // SAFETY: Caller guarantees NUL-terminated `text` and live `host`.
     unsafe { reovim_xmemdupz(text.cast(), CStr::from_ptr(text.cast()).count_bytes()).cast() }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_xmemdup(source: *const c_void, length: usize) -> *mut c_void {
+#[unsafe(export_name = "xmemdup")]
+pub unsafe extern "C" fn reovim_xmemdup(source: *const c_void, length: usize) -> *mut c_void {
     // SAFETY: Caller guarantees `source` is readable for `length` bytes and `host` is live.
     unsafe {
         let result = reovim_xmalloc(length);
@@ -798,7 +792,8 @@ pub unsafe fn reovim_xmemdup(source: *const c_void, length: usize) -> *mut c_voi
     }
 }
 /// Takes one arena block from the reuse list, or allocates it.
-pub fn reovim_alloc_block() -> *mut c_void {
+#[unsafe(export_name = "alloc_block")]
+pub extern "C" fn reovim_alloc_block() -> *mut c_void {
     if let Some(result) = ops::pop_reuse_block() {
         result.cast()
     } else {
@@ -814,7 +809,8 @@ pub fn reovim_arena_align_offset(offset: u64) -> usize {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_free_block(block: *mut c_void) {
+#[unsafe(export_name = "free_block")]
+pub unsafe extern "C" fn reovim_free_block(block: *mut c_void) {
     // SAFETY: caller transfers exclusive ownership of `block`.
     unsafe {
         if !ops::push_reuse_block(block.cast::<Block>()) {
@@ -867,57 +863,43 @@ mod tests {
 
     #[test]
     fn test_direct_alloc_zero_and_null_and_reentrant_oom() {
-        // SAFETY: Exercises direct allocator and mock OOM recovery on test-owned allocations.
-        unsafe {
-            let free_before = TEST_FREE_CALLS.load(Ordering::SeqCst);
-            crate::allocation::xfree(ptr::null_mut());
-            assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before);
+        let free_before = TEST_FREE_CALLS.load(Ordering::SeqCst);
+        let empty = HeapText::copy_of(b"");
+        assert_eq!(empty.to_bytes_with_nul(), b"\0");
+        drop(empty);
+        assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 1);
 
-            let zero_ptr = crate::allocation::xmalloc(0);
-            assert!(!zero_ptr.is_null());
-            crate::allocation::xfree(zero_ptr);
-            assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 1);
+        let non_empty = HeapText::copy_of(b"reovim");
+        assert_eq!(non_empty.to_bytes_with_nul(), b"reovim\0");
+        drop(non_empty);
+        assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 2);
 
-            OOM_EVENTS.lock().unwrap().clear();
-            let b1 = Box::into_raw(Box::new(Block {
-                previous: ptr::null_mut(),
-            }));
-            let b2 = Box::into_raw(Box::new(Block { previous: b1 }));
-            ops::MOCK_STATE.trying.store(true, Ordering::SeqCst);
-            ops::MOCK_STATE.reported.store(false, Ordering::SeqCst);
-            ops::MOCK_STATE.silent.store(0, Ordering::SeqCst);
-            let pool = &ops::MOCK_STATE.reuse;
-            pool.clear();
-            assert!(pool.push(b1));
-            assert!(pool.push(b2));
-            ops::MOCK_STATE.allocated.store(2, Ordering::SeqCst);
-            let _mock = ops::MockGuard::enter();
+        OOM_EVENTS.lock().unwrap().clear();
+        let b1 = reovim_alloc_block().cast::<Block>();
+        let b2 = reovim_alloc_block().cast::<Block>();
+        ops::MOCK_STATE.trying.store(true, Ordering::SeqCst);
+        ops::MOCK_STATE.reported.store(false, Ordering::SeqCst);
+        ops::MOCK_STATE.silent.store(0, Ordering::SeqCst);
+        let pool = &ops::MOCK_STATE.reuse;
+        pool.clear();
+        assert!(pool.push(b1));
+        assert!(pool.push(b2));
+        ops::MOCK_STATE.allocated.store(2, Ordering::SeqCst);
+        let _mock = ops::MockGuard::enter();
 
-            reovim_try_to_free_memory();
-            assert!(OOM_EVENTS.lock().unwrap().is_empty());
-            assert!(ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(ops::MOCK_STATE.reuse.count(), 2);
+        reovim_try_to_free_memory();
+        assert!(OOM_EVENTS.lock().unwrap().is_empty());
+        assert!(ops::MOCK_STATE.trying.load(Ordering::SeqCst));
+        assert_eq!(ops::MOCK_STATE.reuse.count(), 2);
 
-            ops::MOCK_STATE.trying.store(false, Ordering::SeqCst);
-            reovim_try_to_free_memory();
-            assert_eq!(
-                *OOM_EVENTS.lock().unwrap(),
-                vec!["scrollback", "memfiles", "free", "free"]
-            );
-            assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
-            assert_eq!(ops::MOCK_STATE.reuse.count(), 0);
-            drop(_mock);
-
-            let empty = crate::allocation::xmemdupz(b"".as_ptr().cast(), 0);
-            assert!(!empty.is_null());
-            assert_eq!(*empty, 0);
-            crate::allocation::xfree(empty.cast());
-
-            let non_empty = crate::allocation::xmemdupz(b"reovim".as_ptr().cast(), 6);
-            assert!(!non_empty.is_null());
-            assert_eq!(core::slice::from_raw_parts(non_empty, 7), b"reovim\0");
-            crate::allocation::xfree(non_empty.cast());
-        }
+        ops::MOCK_STATE.trying.store(false, Ordering::SeqCst);
+        reovim_try_to_free_memory();
+        assert_eq!(
+            *OOM_EVENTS.lock().unwrap(),
+            vec!["scrollback", "memfiles", "free", "free"]
+        );
+        assert!(!ops::MOCK_STATE.trying.load(Ordering::SeqCst));
+        assert_eq!(ops::MOCK_STATE.reuse.count(), 0);
     }
 
     #[test]

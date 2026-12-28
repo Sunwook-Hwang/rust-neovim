@@ -1,34 +1,10 @@
-//! Retired `garray.c` (REOVIM_RUST_CORE): its C entry points, the `reovim_array_host` table and
-//! the `static` warning callback the table named now live here. The kernels stay in
-//! `crate::garray`; every entry point calls them with this table, exactly as the C wrappers did
-//! (checked by `tests/core_retired_garray_memory_verify.py`).
+//! Retired `garray.c` (REOVIM_RUST_CORE): re-exports the `ga_*` C entry points defined directly
+//! on the kernels in `crate::garray` (checked by `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
-use crate::garray::{
-    GArray, reovim_ga_append, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_clear_strings,
-    reovim_ga_concat, reovim_ga_concat_len, reovim_ga_concat_strings, reovim_ga_grow,
-    reovim_ga_init,
+pub use crate::garray::{
+    reovim_ga_append as ga_append, reovim_ga_append_via_ptr as ga_append_via_ptr,
+    reovim_ga_clear as ga_clear, reovim_ga_clear_strings as ga_clear_strings,
+    reovim_ga_concat as ga_concat, reovim_ga_concat_len as ga_concat_len,
+    reovim_ga_concat_strings as ga_concat_strings, reovim_ga_grow as ga_grow,
+    reovim_ga_init as ga_init,
 };
-
-// C entry points of the retired file; each calls the Rust kernel with the table above.
-macro_rules! entry {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        /// # Safety
-        /// `gap` (and any string argument) satisfies the C `garray_T` contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C entry point forwards directly to the Rust kernel under the `garray_T` contract.
-            unsafe { $kernel($($arg),*) }
-        }
-    )*};
-}
-entry! {
-    ga_clear => reovim_ga_clear(gap: *mut GArray) -> ();
-    ga_clear_strings => reovim_ga_clear_strings(gap: *mut GArray) -> ();
-    ga_init => reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) -> ();
-    ga_grow => reovim_ga_grow(gap: *mut GArray, n: usize) -> ();
-    ga_concat_strings => reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8;
-    ga_concat => reovim_ga_concat(gap: *mut GArray, s: *const u8) -> ();
-    ga_concat_len => reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) -> ();
-    ga_append => reovim_ga_append(gap: *mut GArray, c: u8) -> ();
-    ga_append_via_ptr => reovim_ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8;
-}
