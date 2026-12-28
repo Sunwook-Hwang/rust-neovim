@@ -3412,7 +3412,13 @@ fn did_set_option(
             let global = current_slot(index, 1);
             // An option without a local value has one variable, which holds the new value already.
             if global != slot {
-                option_field::copy_value(slot, global);
+                match (slot, global) {
+                    // What a read gives, not what is stored: 'modified' can hold any number.
+                    (OptionSlot::Boolean(local), OptionSlot::Boolean(global)) => {
+                        global.set_tri_state(boolean_value(index, slot, local));
+                    }
+                    _ => option_field::copy_value(slot, global),
+                }
             }
         }
     }
@@ -4505,8 +4511,8 @@ fn show_option(option: &VimOption, flags: i32) {
     let prefix = match slot {
         OptionSlot::Boolean(value) => match boolean_value(option.index, slot, value) {
             0 => c"no",
-            1.. => c"  ",
-            _ => c"--",
+            _ if value.tri_state() < 0 => c"--",
+            _ => c"  ",
         },
         _ => c"  ",
     };
