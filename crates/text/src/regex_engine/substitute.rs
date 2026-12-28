@@ -382,6 +382,10 @@ pub fn append_replacement(
     // An expression can compile patterns in another buffer, or make a replacement itself.
     let _submatch_buffer = super::SubmatchBufferGuard::enter();
     super::submatch_in_current_buffer();
+    let _replacing = super::Replacing::enter(match &matched {
+        Matched::Text(..) => None,
+        Matched::Lines { first, .. } => Some(*first),
+    });
     let (submatch, quoted) = match matched {
         Matched::Text(found, text) => {
             let length = text.count_bytes();

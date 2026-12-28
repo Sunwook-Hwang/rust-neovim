@@ -20,6 +20,19 @@ fn copy_offsets(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
 }
 /// Whether the composing characters in `state` and behind it are those of `cluster`, the text of the
 /// character `current` with what is combined with it.
+/// Gives the captures of a thread to the look-around that starts at it. A group that is open there has
+/// no end, so a back-reference in the look-around takes it as unset: nvim keeps these captures apart
+/// from those of the threads, in memory that starts out empty.
+fn lend_captures(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
+    copy_offsets(rex, to, from);
+    if rex.open_ends_matter() {
+        for group in &mut to.normal.positions {
+            if group.end == Capture::NOT_ENDED {
+                group.end = Pos::UNSET;
+            }
+        }
+    }
+}
 fn composing(rex: &Rex<'_>, first: Option<StateRef<'_>>, current: i32, cluster: &[u8]) -> bool {
     let Some(first) = first else {
         return false;
@@ -282,7 +295,7 @@ struct Frame {
 impl Frame {
     fn new(rex: &Rex<'_>, prog: &NfaProgram, start: StateId) -> Self {
         let len = prog.states.count() as i32 + 1;
-        let ends_matter = rex.backref != 0 && !rex.multi;
+        let ends_matter = rex.open_ends_matter();
         NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
             let mut copy = pool.copies.pop().unwrap_or_default();
@@ -370,7 +383,7 @@ pub(super) fn nfa_regmatch(
             }
             Need::BackReference(state) => {
                 let group = prog.states[state].c;
-                frame.answer = frame.thread().map_or(-1, |thread| {
+                frame.answer = frame.thread().map_or(OTHER_TEXT, |thread| {
                     match_group_text(rex, group, &thread.subs.normal)
                 });
             }
@@ -490,7 +503,7 @@ fn run(
     m: &mut Subs,
 ) -> Need {
     let states = &prog.states;
-    let ends_matter = rex.backref != 0 && !rex.multi;
+    let ends_matter = rex.open_ends_matter();
     let known_at = |byte: u8| {
         if prog.independent {
             ascii_or_unknown(byte)
@@ -685,7 +698,7 @@ fn run(
                     {
                         let Seen::Answered { used } = seen else {
                             let used = m.normal.used;
-                            copy_offsets(rex, m, &thread.subs);
+                            lend_captures(rex, m, &thread.subs);
                             ask!(Seen::Answered { used }, Need::Around { state, from: None });
                         };
                         if answer == -1 {
@@ -732,7 +745,7 @@ fn run(
                             idx += 1;
                             continue;
                         }
-                        copy_offsets(rex, m, subs);
+                        lend_captures(rex, m, subs);
                         ask!(
                             Seen::Answered { used: 0 },
                             Need::Around { state, from: None }
@@ -851,7 +864,7 @@ fn run(
                         ask!(Seen::Answered { used: 0 }, Need::BackReference(state));
                     }
                     match answer {
-                        ..0 => {}
+                        OTHER_TEXT => {}
                         0 => {
                             *here = true;
                             *add = states[node.out].out;

@@ -490,8 +490,8 @@ impl CompiledRegex {
         }
         Some(core::array::from_fn(|n| {
             let (start, end) = self.matched.range(n)?;
-            let rest = || length - offset - start;
-            let len = reovim_text::regex_types::group_len(start, end, rest);
+            let rest = (length - offset).checked_sub(start)?;
+            let len = reovim_text::regex_types::group_len(start, end, || rest).min(rest);
             Some((offset + start, offset + start + len))
         }))
     }
@@ -3931,8 +3931,10 @@ fn get_matches_in_str(
             });
         }
         output.append_dict(dict);
+        // `\zs` in a look-behind can put a match before `start`, where it comes back for ever.
+        let place = m_start.max(start as usize);
         start = m_end as i32;
-        if start >= bytes.len() as i32 || m_end <= m_start {
+        if start >= bytes.len() as i32 || m_end <= place {
             break;
         }
     }

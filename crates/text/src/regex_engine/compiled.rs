@@ -110,9 +110,12 @@ impl Match {
         while self.find_newlines(text, tail)
             && let Some((start, end)) = self.range(0)
         {
+            // `\zs` in a look-behind can start a match before `tail`, or end it there.
+            let empty_again = start == end && empty_at == Some(start);
+            let (start, end) = (start.max(tail), end.max(tail));
             if start == end {
                 // Once at a place: the empty match there comes back until a character is skipped.
-                if empty_at == Some(start) {
+                if empty_again || empty_at == Some(start) {
                     let len = cluster_slice(&bytes[tail..], arabic_enabled());
                     out.extend_from_slice(&bytes[tail..tail + len]);
                     tail += len;
@@ -121,7 +124,7 @@ impl Match {
                 empty_at = Some(start);
             }
             out.reserve(bytes.len() - tail);
-            out.extend_from_slice(bytes.get(tail..start).unwrap_or_default());
+            out.extend_from_slice(&bytes[tail..start]);
             let options = SubOptions {
                 magic: true,
                 escape: false,

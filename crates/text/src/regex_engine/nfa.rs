@@ -227,7 +227,10 @@ fn expand_state(
                 }
                 let group = &mut sub.positions[idx];
                 group.start = place_after(rex, off);
-                if rex.multi {
+                // What the slot has behind the groups in use is from anywhere. In a string a
+                // group that starts again keeps its end until it ends again, as in nvim.
+                let unknown = saved_used != -1 && (syntax || !rex.open_ends_matter());
+                if rex.multi || unknown {
                     group.end = Pos::UNSET;
                 }
                 if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
@@ -271,7 +274,10 @@ fn expand_state(
                     &mut subs.normal
                 };
                 let saved_used = sub.used;
-                sub.used = sub.used.max(idx as i32 + 1);
+                if sub.used <= idx as i32 {
+                    sub.positions[sub.used as usize..=idx].fill(Capture::UNSET);
+                    sub.used = idx as i32 + 1;
+                }
                 let saved = sub.positions[idx];
                 sub.positions[idx].end = place_after(rex, off);
                 if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
@@ -333,8 +339,11 @@ fn place_after(rex: &Rex, off: i32) -> Pos {
         }
     }
 }
-/// Compares the group of the back-reference `state` with the text at the input: its length, or -1
-/// when it differs. The comparison has addresses, and a group of several lines moves the input.
+/// What [`match_group_text`] gives when the text differs. A length can be less than 0: in a string an
+/// open group has the end from before its start.
+const OTHER_TEXT: i32 = i32::MIN;
+/// Compares the group of the back-reference `state` with the text at the input: its length, or
+/// [`OTHER_TEXT`]. The comparison has addresses, and a group of several lines moves the input.
 fn match_group_text(rex: &mut Rex<'_>, state: i32, sub: &Sub) -> i32 {
     rex.line = matched_line(rex, rex.line_number);
     rex.input = rex.line.wrapping_offset(rex.col as isize);
@@ -345,7 +354,7 @@ fn match_group_text(rex: &mut Rex<'_>, state: i32, sub: &Sub) -> i32 {
         match_zref(rex, state - NFA_ZREF1 + 1, &mut length)
     };
     rex.col = rex.column();
-    if same != 0 { length } else { -1 }
+    if same != 0 { length } else { OTHER_TEXT }
 }
 fn match_backref(rex: &mut Rex<'_>, sub: &Sub, idx: i32, length: &mut i32) -> i32 {
     // SAFETY: `rex` and `sub` capture positions refer to live editor-thread buffer lines.

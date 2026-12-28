@@ -413,6 +413,12 @@ fn text_distance(from: *const u8, to: *const u8) -> i32 {
 }
 
 impl Rex<'_> {
+    /// Whether the end of a group that is still open is looked at, which only a back-reference in a
+    /// string does. The slots of the threads forget what earlier texts left in them then.
+    #[inline(always)]
+    fn open_ends_matter(&self) -> bool {
+        self.backref != 0 && !self.multi
+    }
     /// The column of the input in its line.
     #[inline(always)]
     fn column(&self) -> i32 {
@@ -432,6 +438,7 @@ impl<'a> Rex<'a> {
     fn in_string(program: &Compiled, m: &'a mut Match, line: &'a CStr, linebreak: bool) -> Self {
         Self {
             linebreak,
+            first: LastFirstLine::get(),
             text: line.to_bytes(),
             line: line.as_ptr().cast_mut().cast(),
             ..Self::new(
@@ -447,6 +454,7 @@ impl<'a> Rex<'a> {
 
     /// An execution in the lines of a buffer.
     fn in_lines(program: &Compiled, m: &'a mut MultiMatch, place: Place<'a>) -> Self {
+        LastFirstLine::matched_from(place.line);
         Self {
             multi: true,
             buf: Some(place.buf),
@@ -606,8 +614,9 @@ pub struct Frag {
 #[derive(Clone, Copy, Debug)]
 pub struct Capture {
     pub start: Pos,
-    /// `Pos::UNSET` in a match that has no such group. In a string a group that starts to be used
-    /// keeps what its thread has here: an end from this execution, or `NOT_ENDED`.
+    /// `Pos::UNSET` in a match that has no such group, and in a group that is open for the first
+    /// time. Where [`Rex::open_ends_matter`] such a group keeps what its thread has here: an end
+    /// from this execution, or `NOT_ENDED`.
     pub end: Pos,
 }
 impl Capture {
@@ -774,8 +783,7 @@ impl ThreadList {
         self.used = 0;
     }
 
-    /// Starts an execution. `ends_matter` tells whether it can ask for the end of a group that is
-    /// still open, which only a back-reference in a string does.
+    /// Starts an execution. `ends_matter`: see [`Rex::open_ends_matter`].
     fn start(&mut self, ends_matter: bool) {
         if ends_matter {
             // The slots have ends from other texts. This keeps their memory.
@@ -1786,6 +1794,56 @@ impl Drop for SubmatchBufferGuard {
     #[inline]
     fn drop(&mut self) {
         SUBMATCH_BUFFER.set(self.0);
+    }
+}
+/// The line where the last match in the lines of a buffer, or the last replacement in them, started.
+/// It is a number only: `\%'m` compares the line of the mark with it in a text that is no buffer line,
+/// as in nvim, where `rex.reg_firstlnum` stays from that match.
+struct LastFirstLine {
+    line: Cell<i32>,
+    /// A replacement is made. What is matched then does not change the line for what comes next.
+    replacing: Cell<bool>,
+}
+thread_local! {
+    static LAST_FIRST_LINE: LastFirstLine = const {
+        LastFirstLine { line: Cell::new(0), replacing: Cell::new(false) }
+    };
+}
+impl LastFirstLine {
+    fn get() -> i32 {
+        LAST_FIRST_LINE.with(|last| last.line.get())
+    }
+    #[inline]
+    fn matched_from(line: i32) {
+        LAST_FIRST_LINE.with(|last| {
+            if !last.replacing.get() {
+                last.line.set(line);
+            }
+        });
+    }
+}
+/// A replacement, for a match in lines from `line` on. Drop ends it.
+pub(crate) struct Replacing {
+    /// The line before, where another replacement goes on after this one.
+    outer: Option<i32>,
+}
+impl Replacing {
+    pub(crate) fn enter(line: Option<i32>) -> Self {
+        LAST_FIRST_LINE.with(|last| {
+            let outer = last.replacing.replace(true).then(|| last.line.get());
+            if let Some(line) = line {
+                last.line.set(line);
+            }
+            Self { outer }
+        })
+    }
+}
+impl Drop for Replacing {
+    fn drop(&mut self) {
+        LAST_FIRST_LINE.with(|last| match self.outer {
+            Some(line) => last.line.set(line),
+            None => last.replacing.set(false),
+        });
     }
 }
 /// Makes the current buffer the one whose lines `submatch()` gives.
@@ -3358,6 +3416,9 @@ fn copy_sub(to: &mut Sub, from: &Sub) {
     to.original_col = from.original_col;
 }
 fn copy_sub_off(to: &mut Sub, from: &Sub) {
+    if to.used == 0 {
+        to.positions[0] = Capture::UNSET;
+    }
     to.used = to.used.max(from.used);
     if from.used > 1 {
         let others = 1..from.used as usize;
