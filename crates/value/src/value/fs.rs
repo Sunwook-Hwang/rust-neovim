@@ -1183,6 +1183,14 @@ fn flag_arg(args: &[Value], at: usize, error: &mut bool) -> bool {
     args.get(at)
         .is_some_and(|flag| flag.get_number(Some(error)) != 0)
 }
+/// No answer, of the type that the flag for a list asked for.
+fn set_no_names(result: &mut Value, as_list: bool) {
+    if as_list {
+        result.set_payload(TypedPayload::List(ptr::null_mut()));
+    } else {
+        result.set_empty_string();
+    }
+}
 /// `glob({expr} [, {nosuf} [, {list} [, {alllinks}]]])`
 pub fn f_glob(args: &[Value], result: &mut Value) {
     let mut options = 0x40 | 0x04;
@@ -1195,7 +1203,7 @@ pub fn f_glob(args: &[Value], result: &mut Value) {
         options |= 0x200;
     }
     if error {
-        result.set_empty_string();
+        set_no_names(result, as_list);
         return;
     }
     if retired::fs_wild_ignorecase() {
@@ -1205,7 +1213,7 @@ pub fn f_glob(args: &[Value], result: &mut Value) {
     let pattern = text_arg(args, 0, &mut number);
     let files = reovim_base::expand::FILES;
     if as_list {
-        result.set_payload(TypedPayload::List(ptr::null_mut()));
+        set_no_names(result, true);
         crate::upcalls_features::reovim_upcall_feat_cmp_expand_matches(
             files,
             pattern,
@@ -1240,7 +1248,7 @@ pub fn f_globpath(args: &[Value], result: &mut Value) {
     }
     let mut number = [0; 65];
     let Some(file) = args[1].text(&mut number).filter(|_| !error) else {
-        result.set_empty_string();
+        set_no_names(result, as_list);
         return;
     };
     let mut number = [0; 65];
