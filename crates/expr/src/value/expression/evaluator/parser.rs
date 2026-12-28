@@ -1468,10 +1468,11 @@ pub(super) fn let_env(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>
         return false;
     }
     lvalue::with_terminated(name, |name| {
-        let name = name.as_ptr().cast();
         let previous = match op {
             // SAFETY: `name` is NUL-terminated; the text returned is allocated for the caller.
-            LetStringOp::Concat => OwnedXString::from_raw(unsafe { eval_host::getenv(name) }),
+            LetStringOp::Concat => {
+                OwnedXString::from_raw(unsafe { eval_host::getenv(name.as_ptr().cast()) })
+            }
             _ => OwnedXString::null(),
         };
         let mut buffer = [0u8; 65];
@@ -1480,8 +1481,7 @@ pub(super) fn let_env(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>
         let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
             return false;
         };
-        // SAFETY: both are NUL-terminated and copied.
-        unsafe { crate::environment::access::reovim_vim_setenv_ext(name, text.as_ptr().cast()) };
+        crate::environment::access::vim_setenv(name, text);
         true
     })
 }
@@ -1525,9 +1525,9 @@ pub(super) unsafe fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
     unsafe {
         match &lv.target {
             Target::Environment => {
+                // The name begins with the `$`.
                 lv.with_terminated_name(|name| {
-                    let name = name.as_ptr().cast::<u8>();
-                    crate::environment::access::reovim_vim_unsetenv_ext(name.add(1));
+                    crate::environment::access::vim_unsetenv(&name[1..]);
                 });
             }
             Target::Whole => {

@@ -1,6 +1,5 @@
 //! libuv environment access and Vim's environment-change side effects.
 use crate::allocation::xmemdupz;
-pub use crate::text::striequal;
 use core::{ffi::CStr, ptr};
 
 #[cfg(unix)]
@@ -148,9 +147,9 @@ pub fn os_setenv(name: &CStr, value: &CStr, overwrite: bool) -> bool {
             if value.is_empty() {
                 return reovim_os_unsetenv(name_ptr) == 0;
             }
-            if [c"LC_ALL", c"LANGUAGE", c"LANG", c"LC_MESSAGES"]
+            if ["LC_ALL", "LANGUAGE", "LANG", "LC_MESSAGES"]
                 .iter()
-                .any(|locale| striequal(name_ptr, locale.as_ptr().cast()))
+                .any(|locale| name.to_bytes().eq_ignore_ascii_case(locale.as_bytes()))
             {
                 let status = _putenv_s(name_ptr, value_ptr);
                 debug_assert_eq!(status, 0);
@@ -185,33 +184,28 @@ pub unsafe extern "C" fn reovim_os_setenv(
     }
 }
 
-pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
-    // SAFETY: Called on the main thread with a valid NUL-terminated `name` pointer.
-    unsafe {
-        reovim_os_unsetenv(name);
-        if striequal(name, c"VIM".as_ptr().cast()) {
-            reovim_base::editor_globals::set_didset_vim(false);
-        } else if striequal(name, c"VIMRUNTIME".as_ptr().cast()) {
-            reovim_base::editor_globals::set_didset_vimruntime(false);
-        }
+/// Removes `name` from the environment; `$VIM` and `$VIMRUNTIME` are found anew after that.
+pub fn vim_unsetenv(name: &CStr) {
+    unsetenv_cstr(name);
+    if name.to_bytes().eq_ignore_ascii_case(b"VIM") {
+        reovim_base::editor_globals::set_didset_vim(false);
+    } else if name.to_bytes().eq_ignore_ascii_case(b"VIMRUNTIME") {
+        reovim_base::editor_globals::set_didset_vimruntime(false);
     }
 }
 
-pub unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
-    // SAFETY: Called on the main thread with valid NUL-terminated `name` and `value` pointers.
-    unsafe {
-        reovim_os_setenv(name, value, 1);
-        if striequal(name, c"HOME".as_ptr().cast()) {
-            super::home::reovim_init_homedir();
-        } else if reovim_base::editor_globals::didset_vim()
-            && striequal(name, c"VIM".as_ptr().cast())
-        {
-            reovim_base::editor_globals::set_didset_vim(false);
-        } else if reovim_base::editor_globals::didset_vimruntime()
-            && striequal(name, c"VIMRUNTIME".as_ptr().cast())
-        {
-            reovim_base::editor_globals::set_didset_vimruntime(false);
-        }
+/// Sets `name` and brings what the editor knows of `$HOME`, `$VIM` and `$VIMRUNTIME` up to date.
+pub fn vim_setenv(name: &CStr, value: &CStr) {
+    os_setenv(name, value, true);
+    let name = name.to_bytes();
+    if name.eq_ignore_ascii_case(b"HOME") {
+        super::home::reovim_init_homedir();
+    } else if reovim_base::editor_globals::didset_vim() && name.eq_ignore_ascii_case(b"VIM") {
+        reovim_base::editor_globals::set_didset_vim(false);
+    } else if reovim_base::editor_globals::didset_vimruntime()
+        && name.eq_ignore_ascii_case(b"VIMRUNTIME")
+    {
+        reovim_base::editor_globals::set_didset_vimruntime(false);
     }
 }
 

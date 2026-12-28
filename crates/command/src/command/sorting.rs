@@ -10,10 +10,7 @@ use super::{
 use crate::{
     regex::Match,
     storage::memline::with_buf_line,
-    text::{
-        reovim_text_skiptobin, reovim_text_skiptodigit, reovim_text_skiptohex,
-        reovim_text_skipwhite, reovim_text_str2nr,
-    },
+    text::{leading_float, leading_number},
 };
 use core::{
     cell::RefCell,
@@ -134,7 +131,7 @@ std::thread_local! {
     static COMPARED: RefCell<[Vec<u8>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
 
-use super::ex_cmds_retired::{fast_breakcheck, mark_adjust, strtod};
+use super::ex_cmds_retired::{fast_breakcheck, mark_adjust};
 use crate::search::patterns::state::last_used_pattern;
 
 /// The compiled pattern of `:sort /pat/` or `:uniq /pat/`.
@@ -260,47 +257,46 @@ fn terminated(text: &[u8]) -> &CStr {
 
 /// Reads the number or float `:sort` finds in `text`.
 fn value_key(text: &CStr, kind: KeyKind) -> SortKey {
-    let begin = text.as_ptr().cast_mut().cast::<u8>();
-    // SAFETY: Every scan starts in `text` and stops at its NUL; `value` outlives the call.
-    unsafe {
-        let KeyKind::Number(format) = kind else {
-            let mut at = reovim_text_skipwhite(begin);
-            if *at == b'+' {
-                at = reovim_text_skipwhite(at.add(1));
-            }
-            return SortKey::Float(if *at == 0 {
-                -f64::MAX
-            } else {
-                strtod(at, ptr::null_mut())
-            });
-        };
-        let mut at = if format & IDS[2] != 0 {
-            reovim_text_skiptohex(begin)
-        } else if format & IDS[0] != 0 {
-            reovim_text_skiptobin(begin)
+    let KeyKind::Number(format) = kind else {
+        let mut at = skip_blanks(text);
+        if at.to_bytes().first() == Some(&b'+') {
+            at = skip_blanks(&at[1..]);
+        }
+        return SortKey::Float(if at.is_empty() {
+            -f64::MAX
         } else {
-            reovim_text_skiptodigit(begin)
-        };
-        if at > begin && *at.sub(1) == b'-' {
-            at = at.sub(1);
-        }
-        let present = *at != 0;
-        let mut value = 0;
-        if present {
-            reovim_text_str2nr(
-                at,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                format,
-                &raw mut value,
-                ptr::null_mut(),
-                0,
-                false,
-                ptr::null_mut(),
-            );
-        }
-        SortKey::Number(NumberKey { value, present })
-    }
+            leading_float(at).0
+        });
+    };
+    let text = text.to_bytes();
+    let wanted: fn(&u8) -> bool = if format & IDS[2] != 0 {
+        u8::is_ascii_hexdigit
+    } else if format & IDS[0] != 0 {
+        |byte| matches!(byte, b'0' | b'1')
+    } else {
+        u8::is_ascii_digit
+    };
+    let Some(digit) = text.iter().position(wanted) else {
+        // The minus sign that ends a text without a digit is still a text that is there.
+        return SortKey::Number(NumberKey {
+            value: 0,
+            present: text.last() == Some(&b'-'),
+        });
+    };
+    let at = digit - usize::from(digit > 0 && text[digit - 1] == b'-');
+    SortKey::Number(NumberKey {
+        value: leading_number(&text[at..], format),
+        present: true,
+    })
+}
+
+fn skip_blanks(text: &CStr) -> &CStr {
+    let blanks = text
+        .to_bytes()
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    &text[blanks..]
 }
 
 /// Orders two records by key, then by line.

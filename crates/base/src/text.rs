@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crate::ffi::libc_ext::{memchr, strcmp, strnlen};
+use crate::ffi::libc_ext::strnlen;
 use crate::unicode::{CharTable, WidthTable};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
@@ -87,27 +87,6 @@ pub unsafe fn entry_skiphex(p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skiptodigit(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<1, true>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skiptobin(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<2, true>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skiptohex(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<3, true>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
 pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<0, true>(p) }
@@ -116,9 +95,6 @@ pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
 pub use entry_skipbin as reovim_text_skipbin;
 pub use entry_skipdigits as reovim_text_skipdigits;
 pub use entry_skiphex as reovim_text_skiphex;
-pub use entry_skiptobin as reovim_text_skiptobin;
-pub use entry_skiptodigit as reovim_text_skiptodigit;
-pub use entry_skiptohex as reovim_text_skiptohex;
 pub use entry_skiptowhite as reovim_text_skiptowhite;
 pub use entry_skipwhite as reovim_text_skipwhite;
 
@@ -361,42 +337,23 @@ pub fn append_digit(value: &mut i32, digit: i32) -> bool {
 }
 
 #[inline]
-fn replace_byte(bytes: &mut [u8], from: u8, to: u8) {
-    for byte in bytes {
+pub fn replace_byte(text: &mut [u8], from: u8, to: u8) {
+    // Most API lines contain no byte to replace: search once to skip them. The plain loop is
+    // for dense matches and short texts.
+    let start = if text.len() < 16 {
+        0
+    } else {
+        match ::memchr::memchr(from, text) {
+            Some(at) => at,
+            None => return,
+        }
+    };
+    for byte in &mut text[start..] {
         if *byte == from {
             *byte = to;
         }
     }
 }
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn entry_memchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char, n: usize) {
-    let c = c as u8;
-    let x = x as u8;
-    if n == 0 {
-        return;
-    }
-    // SAFETY: caller supplies `n` writable bytes at `p`.
-    unsafe {
-        // Most API lines contain no byte to replace. Search once to skip them;
-        // retain the vectorizable Rust loop for dense matches and short inputs.
-        let start = if n < 16 {
-            p
-        } else {
-            let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
-            if found.is_null() {
-                return;
-            }
-            found
-        };
-        let len = n - start.offset_from(p) as usize;
-        replace_byte(core::slice::from_raw_parts_mut(start, len), c, x);
-    }
-}
-pub use entry_memchrsub as reovim_text_memsub;
 
 #[inline]
 pub fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
@@ -715,6 +672,21 @@ fn str2nr_compute(
     Some((pre, offset, signed, value, overflowed))
 }
 
+/// The number at the start of `text` in the bases that `what` allows, cut to the `i64` range; 0
+/// when none stands there.
+pub fn leading_number(text: &[u8], what: i32) -> i64 {
+    str2nr_compute(text, what, false, true).map_or(0, |(_, _, value, ..)| value)
+}
+
+/// `strtod()`: the float at the start of `text`, and how many bytes it takes.
+pub fn leading_float(text: &core::ffi::CStr) -> (f64, usize) {
+    let start = text.as_ptr().cast::<u8>();
+    let mut end = core::ptr::null_mut();
+    // SAFETY: `text` ends with a NUL and `end` is ours.
+    let value = unsafe { crate::ffi::libc_ext::strtod(start, &mut end) };
+    (value, end.addr() - start.addr())
+}
+
 /// Reads the number literal at the start of `bytes`: decimal, `0x`, `0b`, `0o` or legacy octal,
 /// clamped to the `i64` range. Returns the value and its length, `None` when no number stands
 /// there or a letter or digit follows it directly.
@@ -853,16 +825,6 @@ pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
     unsafe { reovim_text_skipwhite(text).offset_from(text) }
 }
 
-/// # Safety
-/// Both sort slots contain live string pointers.
-pub unsafe extern "C" fn reovim_sort_compare(
-    left: *const core::ffi::c_void,
-    right: *const core::ffi::c_void,
-) -> i32 {
-    // SAFETY: `left` and `right` point to live `*const u8` NUL-terminated C string pointers.
-    unsafe { strcmp(*left.cast::<*const u8>(), *right.cast::<*const u8>()) }
-}
-
 #[repr(C)]
 pub struct KeyValue {
     pub key: i32,
@@ -871,25 +833,6 @@ pub struct KeyValue {
 }
 
 pub use entry_xstrlcpy as xstrlcpy;
-
-/// # Safety
-/// Non-NULL pointers are NUL-terminated C strings compared case-insensitively on ASCII bytes.
-pub unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
-    if left == right {
-        return true;
-    }
-    if left.is_null() || right.is_null() {
-        return false;
-    }
-    // SAFETY: both pointers are non-NULL NUL-terminated C strings.
-    let (a, b) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(left.cast()).to_bytes(),
-            core::ffi::CStr::from_ptr(right.cast()).to_bytes(),
-        )
-    };
-    a.eq_ignore_ascii_case(b)
-}
 
 /// Returns `true` if every byte in `value` is ASCII alphanumeric or present in `allowed`.
 #[inline]
@@ -1013,16 +956,6 @@ impl<'a> Iterator for OptionParts<'a> {
         };
         self.rest = &after[skip_to_option_part_offset(after)..];
         Some(part)
-    }
-}
-
-/// # Safety
-/// `value` must be a valid NUL-terminated C string.
-pub unsafe fn skip_to_option_part_cstr(value: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees a valid NUL-terminated C string.
-    unsafe {
-        let input = core::ffi::CStr::from_ptr(value.cast()).to_bytes();
-        value.add(skip_to_option_part_offset(input)).cast_mut()
     }
 }
 

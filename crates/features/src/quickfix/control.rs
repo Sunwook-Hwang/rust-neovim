@@ -87,7 +87,7 @@ pub(crate) fn reovim_qf_initialize(
             if !cache_hit {
                 cached = None;
                 retired::set_fmt_start_idx(None);
-                if let Some(parsed) = parser::parse_efm_list(format) {
+                if let Some(parsed) = parser::parse_efm_list(format_bytes) {
                     cached = Some((format_bytes.to_vec(), parsed));
                 }
             }

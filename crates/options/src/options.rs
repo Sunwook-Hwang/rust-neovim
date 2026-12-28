@@ -1531,11 +1531,15 @@ pub extern "C" fn reovim_did_set_emoji(_args: &mut OptionSet<'_>) -> *const u8 {
     }
     reovim_check_chars_options()
 }
-option_cb!(reovim_did_set_helpfile, (_args:&mut OptionSet<'_>) -> *const u8, {
-    if reovim_base::editor_globals::didset_vim() { crate::options::retired::vim_unsetenv_ext(c"VIM".as_ptr().cast()); }
-    if reovim_base::editor_globals::didset_vimruntime() { crate::options::retired::vim_unsetenv_ext(c"VIMRUNTIME".as_ptr().cast()); }
+pub extern "C" fn reovim_did_set_helpfile(_args: &mut OptionSet<'_>) -> *const u8 {
+    if reovim_base::editor_globals::didset_vim() {
+        crate::environment::access::vim_unsetenv(c"VIM");
+    }
+    if reovim_base::editor_globals::didset_vimruntime() {
+        crate::environment::access::vim_unsetenv(c"VIMRUNTIME");
+    }
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_fileformat, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer=args.buffer.as_ptr();
     let old=args.old.text();
@@ -3135,17 +3139,18 @@ export!(reovim_get_option_newval, (index:i32, flags:i32, prefix:i32, argument:*m
             let source = (*argument).add(1);
             let source_bytes = bytes(source);
             let old = previous.data.number;
-            let mut number = 0;
+            let mut number;
             if matches!(index,ids::K_OPT_WILDCHAR | ids::K_OPT_WILDCHARM)
                 && is_wildchar_key_literal(source_bytes) {
                 number = reovim_string_to_key(source) as i64;
                 if number == 0 { *error_message = crate::options::host::invalid_argument(); return nil; }
             } else if matches!(source_bytes.first(), Some(b'-')) || source_bytes.first().is_some_and(u8::is_ascii_digit) {
-                let mut length = 0;
-                crate::text::reovim_text_str2nr(source,ptr::null_mut(),&mut length,15,&mut number,ptr::null_mut(),0,true,ptr::null_mut());
-                if length == 0 || !matches!(source_bytes.get(length as usize), None | Some(b' ' | b'\t')) {
-                    *error_message = crate::options::host::number_required_error();
-                    return nil;
+                match crate::text::number_literal(source_bytes) {
+                    Some((value, length)) if matches!(source_bytes.get(length), None | Some(b' ' | b'\t')) => number = value,
+                    _ => {
+                        *error_message = crate::options::host::number_required_error();
+                        return nil;
+                    }
                 }
             } else { *error_message = crate::options::host::number_required_error(); return nil; }
             number = apply_number_option_op(old, number, operation);

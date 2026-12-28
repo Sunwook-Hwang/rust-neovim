@@ -268,9 +268,9 @@ pub fn reovim_system_output(args: &mut [Value], ret: &mut Value, retlist: bool) 
                 *ret = crate::value::expression::bytes_to_lines(output, keep != 0).into();
                 crate::allocation::xfree(result.cast());
             } else {
-                crate::text::reovim_text_memsub(result, 0, 1, read);
+                let buf = core::slice::from_raw_parts_mut(result, read + 1);
+                crate::text::replace_byte(&mut buf[..read], 0, 1);
                 if CRNL {
-                    let buf = core::slice::from_raw_parts_mut(result, read + 1);
                     strip_crnl_in_place(buf);
                 }
                 ValueMut::from_value(ret).set_owned_string(result);

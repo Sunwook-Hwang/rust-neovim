@@ -1,5 +1,8 @@
 //! Errorformat grammar compiles directly into the canonical regex owner.
-use crate::regex::{Match, Program};
+use crate::{
+    regex::{Match, Program},
+    text::skip_to_option_part_offset,
+};
 use core::{ffi::CStr, ptr};
 const COMPILE_FLAGS: i32 = 3;
 const COMMAND_SIZE: usize = 1024;
@@ -414,46 +417,43 @@ pub(crate) fn copy_cstr_bounded(dst: &mut [u8], src: &[u8]) -> usize {
     copied
 }
 
-/// Compiles a NUL-terminated `'errorformat'` string into an owned `Vec<Format>`.
+/// Compiles the text of `'errorformat'` into an owned `Vec<Format>`.
 /// Returns `None` on empty option or regex compilation error (freeing any compiled entries via `Drop`).
-pub(super) fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
-    // SAFETY: `input` is a valid NUL-terminated string on the editor main thread.
-    unsafe {
-        let mut formats = Vec::new();
-        let mut saw_any = false;
-        while *input != 0 {
-            saw_any = true;
-            let remaining = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-            let len = efm_part_length(remaining);
-            let mut state = EfmState::default();
-            let compiled = match compile_efm_pattern(remaining, len, &mut state) {
-                Ok(mut pat) => {
-                    pat.push(0);
-                    pat
-                }
-                Err(err) => {
-                    parser_error(err.code, err.ch);
-                    return None;
-                }
-            };
-            let compiled = CStr::from_bytes_until_nul(&compiled).unwrap_or(c"");
-            let program = Some(Program::compile(compiled, COMPILE_FLAGS)?);
-            formats.push(Format {
-                program,
-                captures: state.captures,
-                prefix: state.prefix,
-                flags: state.flags,
-                continue_here: state.continue_here,
-            });
-            input = crate::options::reovim_skip_to_option_part(input.add(len));
-        }
-        // The empty-pattern error only applies to an initially empty option, not parse failures.
-        if !saw_any {
-            parser_error(378, 0);
-            return None;
-        }
-        Some(formats)
+pub(super) fn parse_efm_list(mut remaining: &[u8]) -> Option<Vec<Format>> {
+    let mut formats = Vec::new();
+    let mut saw_any = false;
+    while !remaining.is_empty() {
+        saw_any = true;
+        let len = efm_part_length(remaining);
+        let mut state = EfmState::default();
+        let compiled = match compile_efm_pattern(remaining, len, &mut state) {
+            Ok(mut pat) => {
+                pat.push(0);
+                pat
+            }
+            Err(err) => {
+                parser_error(err.code, err.ch);
+                return None;
+            }
+        };
+        let compiled = CStr::from_bytes_until_nul(&compiled).unwrap_or(c"");
+        let program = Some(Program::compile(compiled, COMPILE_FLAGS)?);
+        formats.push(Format {
+            program,
+            captures: state.captures,
+            prefix: state.prefix,
+            flags: state.flags,
+            continue_here: state.continue_here,
+        });
+        remaining = &remaining[len..];
+        remaining = &remaining[skip_to_option_part_offset(remaining)..];
     }
+    // The empty-pattern error only applies to an initially empty option, not parse failures.
+    if !saw_any {
+        parser_error(378, 0);
+        return None;
+    }
+    Some(formats)
 }
 
 #[derive(Clone, Copy)]

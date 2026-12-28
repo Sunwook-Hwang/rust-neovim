@@ -615,7 +615,6 @@ pub fn bytes_to_lines(bytes: &[u8], keep: bool) -> OwnedList {
     encode::append_lines(&mut lines, &bytes[..trim_trailing_newline_len(bytes, keep)]);
     lines
 }
-use crate::ffi::libc_ext::strtod;
 /// Pure Safe Rust prefix parser for Vim special float literals (`inf`, `-inf`, `nan`, case-insensitive).
 #[inline]
 pub fn parse_special_float_prefix(bytes: &[u8]) -> Option<(f64, usize)> {
@@ -634,13 +633,7 @@ pub(crate) fn read_float(text: &CStr) -> (f64, usize) {
     if let Some(special) = parse_special_float_prefix(text.to_bytes()) {
         return special;
     }
-    let start = text.as_ptr().cast::<u8>();
-    let mut end = ptr::null_mut();
-    // SAFETY: `text` is NUL-terminated and `strtod` leaves `end` inside it.
-    unsafe {
-        let value = strtod(start, &mut end);
-        (value, end.offset_from(start) as usize)
-    }
+    crate::text::leading_float(text)
 }
 expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
     // SAFETY: `s` is NUL-terminated and `output` is writable.

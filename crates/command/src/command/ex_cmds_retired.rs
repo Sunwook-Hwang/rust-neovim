@@ -99,8 +99,6 @@ pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;
 pub(super) use crate::value::expression::evaluator::vars::set_vim_string;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
 
-pub(super) use crate::ffi::libc_ext::strtod;
-
 pub(super) use crate::arglist::retired::do_argfile;
 pub(super) use crate::arglist::retired::set_arglist;
 pub(super) use crate::autocmd::retired::do_doautocmd;

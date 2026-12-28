@@ -103,7 +103,7 @@ pub fn store_first_slice(bytes: &[u8], first: bool, mut store: impl FnMut(&[u8])
 /// The most bytes of a line that one screen character is made of.
 const CLUSTER_MAX: usize = 31;
 
-/// Safe slice core for [`ptr2schar`]: encodes the first screen cluster in `bytes`
+/// Encodes the first screen cluster in `bytes`
 /// into `(schar, first_codepoint)`.
 pub fn ptr2schar_slice(
     bytes: &[u8],
@@ -121,24 +121,6 @@ pub fn ptr2schar_slice(
     }
     let schar = store_first_slice(&bytes[..len], first, &mut store);
     (schar, code)
-}
-
-pub unsafe fn ptr2schar<C: FnMut(i32, i32, &mut i32) -> bool>(
-    p: *const u8,
-    firstc: *mut i32,
-    first_compose: impl Fn(i32) -> bool,
-    compose: C,
-    store: impl Fn(*const u8, usize) -> u32,
-) -> u32 {
-    // SAFETY: caller provides NUL-terminated input, writable `firstc`, and valid callbacks.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(p, strnlen(p.cast(), CLUSTER_MAX));
-        let (schar, code) = ptr2schar_slice(bytes, first_compose, compose, |s| {
-            store(s.as_ptr(), s.len())
-        });
-        *firstc = code;
-        schar
-    }
 }
 
 /// Decodes the first grapheme cluster in `bytes`,
@@ -360,21 +342,6 @@ pub fn tabstop_padding(col: i32, ts: i64, vartabs: &[i32]) -> i32 {
     }
     let ts = if ts == 0 { 8 } else { ts };
     (ts - i64::from(col) % ts) as i32
-}
-
-/// # Safety
-/// vts is null or a Neovim vartabstop array (vts[0] = count, vts[1..=count] > 0).
-/// nonnegative, and cumulative widths must fit i32, matching the C contract.
-pub unsafe fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
-    // SAFETY: caller supplies null or a valid vartabstop array with `vts[0]` entries.
-    let slice = unsafe {
-        if vts.is_null() || *vts == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(vts.add(1), *vts as usize)
-        }
-    };
-    tabstop_padding(col, ts, slice)
 }
 
 pub fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {

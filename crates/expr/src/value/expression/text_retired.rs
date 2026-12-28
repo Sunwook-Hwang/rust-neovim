@@ -13,7 +13,6 @@ use crate::autocmd::retired::p_ssl;
 pub(super) use crate::ffi::libc_ext::isspace;
 use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
-pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var as find_cmdline_var;
 pub(super) use crate::value::control::reovim_value_bool_checked as tv_get_bool_chk;

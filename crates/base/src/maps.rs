@@ -981,18 +981,6 @@ pub unsafe fn reovim_set_destroy(set: *mut Set) {
         set.write_bytes(0, 1);
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_map_destroy(map: *mut Map) {
-    // SAFETY: Caller grants exclusive ownership of `map` and its backing allocations.
-    unsafe {
-        let map_ref = &mut *map;
-        reovim_set_destroy(&raw mut map_ref.set);
-        crate::array_host::free(map_ref.values.cast());
-        map_ref.values = ptr::null_mut();
-    }
-}
-
 crate::foundations::layout!(
     reovim_foundations_maps_layout,
     MapHash {

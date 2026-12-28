@@ -106,7 +106,6 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
-pub use reovim_base::text::skip_to_option_part_cstr as reovim_skip_to_option_part;
 pub use up::reovim_upcall_opt_or_c_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
@@ -154,7 +153,6 @@ pub mod strings {
 
 pub mod option_retired {
     use super::*;
-    pub use reovim_base::text::skip_to_option_part_cstr as c_skip_to_option_part;
     pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;

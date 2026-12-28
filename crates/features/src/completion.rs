@@ -74,7 +74,8 @@ safe_export!(reovim_sort_func_compare, (left:*const c_void,right:*const c_void) 
     let right_byte = **right.cast::<*const u8>();
     if left_byte != b'<' && right_byte == b'<' { return -1; }
     if left_byte == b'<' && right_byte != b'<' { return 1; }
-    crate::text::reovim_sort_compare(left, right).signum()
+    let name = |slot: *const c_void| CStr::from_ptr(*slot.cast::<*const core::ffi::c_char>());
+    name(left).cmp(name(right)) as i32
 });
 safe_export!(reovim_skip_wildmenu_char, (xp:&Expand,text:*const u8) -> i32, {
     let current = xp.context.get();

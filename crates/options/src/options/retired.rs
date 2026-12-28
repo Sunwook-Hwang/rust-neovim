@@ -53,7 +53,6 @@ pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
 }
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
-pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;

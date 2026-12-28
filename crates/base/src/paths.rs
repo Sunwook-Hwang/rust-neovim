@@ -397,13 +397,6 @@ pub fn is_pathsep(c: i32) -> bool {
     separator(c, HOST_PATH_FLAGS, false)
 }
 
-#[inline]
-pub unsafe fn with_url(p: *const u8) -> i32 {
-    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    with_url_bytes(unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() })
-}
-pub use with_url as reovim_path_with_url;
-
 /// Replaces ASCII backslashes with forward slashes in-place unless `path` starts with a URL scheme.
 pub fn forward_slash_bytes(path: &mut [u8]) {
     if with_url_bytes(path) != 0 {

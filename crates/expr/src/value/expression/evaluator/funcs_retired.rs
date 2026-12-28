@@ -273,8 +273,6 @@ pub mod native {
                 .cast()
         }
     }
-    pub(crate) use crate::environment::access::reovim_vim_setenv_ext as vim_setenv_ext;
-    pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 }
 use native::*;
 

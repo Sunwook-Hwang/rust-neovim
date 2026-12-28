@@ -117,23 +117,16 @@ pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
     let mut namebuf = [0u8; 65];
     let mut valuebuf = [0u8; 65];
-    let name = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut namebuf);
+    let name = args[0].text(&mut namebuf).unwrap_or_default();
     if crate::value::expression::safe_tv::is_secure() {
         return;
     }
     let unset = args[1].kind == SPECIAL && safe_tv::is_empty(&args[1]);
-    let value = if unset {
-        ptr::null()
+    if unset {
+        crate::environment::access::vim_unsetenv(name);
     } else {
-        TypvalRef::from_ref(&args[1]).to_cstr_or_empty(&mut valuebuf)
-    };
-    // SAFETY: `name` and (when `!unset`) `value` are valid NUL-terminated C strings.
-    unsafe {
-        if unset {
-            funcs_retired::native::vim_unsetenv_ext(name);
-        } else {
-            funcs_retired::native::vim_setenv_ext(name, value);
-        }
+        let value = args[1].text(&mut valuebuf).unwrap_or_default();
+        crate::environment::access::vim_setenv(name, value);
     }
 }
 
