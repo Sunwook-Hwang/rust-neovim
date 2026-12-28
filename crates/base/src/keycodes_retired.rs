@@ -1274,7 +1274,8 @@ pub(crate) mod host {
 macro_rules! entry_safe {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
-        /// Sound without caller preconditions: all arguments are plain scalars and `$body` is safe.
+        /// Arguments are scalars or typed FFI wrappers (`CStrArg`, `Option<&mut bool>`) upheld by
+        /// the C ABI contract, and `$body` is pure safe Rust.
         #[unsafe(export_name = $c)]
         pub extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
@@ -1333,13 +1334,25 @@ match mouse_button(code) {
     }
     None => 0,
 });
-entry!("replace_termcodes", entry_replace_termcodes,
-    (from: *const u8, from_len: usize, bufp: &mut *mut u8, sid_arg: i32, flags: i32, did_simplify: Option<&mut bool>, cpo_val: CStrArg<'_>) -> *mut u8,
-{
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
+/// When `from_len > 0`, `from` must be readable for `from_len` bytes; when `*bufp` is non-null,
+/// it must point to a writable buffer of at least 128 bytes.
+#[unsafe(export_name = "replace_termcodes")]
+pub unsafe extern "C" fn entry_replace_termcodes(
+    from: *const u8,
+    from_len: usize,
+    bufp: &mut *mut u8,
+    sid_arg: i32,
+    flags: i32,
+    did_simplify: Option<&mut bool>,
+    cpo_val: CStrArg<'_>,
+) -> *mut u8 {
     let src = if from_len == 0 {
         &[]
     } else {
-        core::slice::from_raw_parts(from, from_len)
+        // SAFETY: caller guarantees `from` is readable for `from_len` bytes.
+        unsafe { core::slice::from_raw_parts(from, from_len) }
     };
     let cpo = cpo_val.text().to_bytes();
     if bufp.is_null() {
@@ -1347,12 +1360,13 @@ entry!("replace_termcodes", entry_replace_termcodes,
         *bufp = HeapText::copy_of(&text).into_raw();
         return *bufp;
     }
-    let out = core::slice::from_raw_parts_mut(*bufp, 128);
+    // SAFETY: caller guarantees non-null `*bufp` points to at least 128 writable bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(*bufp, 128) };
     match replace_termcodes_inner::<false>(src, out, true, sid_arg, flags, did_simplify, cpo) {
         Some(_) => *bufp,
         None => ptr::null_mut(),
     }
-});
+}
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
 entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_>) -> *mut u8, {
@@ -1361,11 +1375,18 @@ entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_
     let len = text_unicode::escape_keys_into(src, &mut out, 128, 254, 88);
     HeapText::copy_of(&out[..len]).into_raw()
 });
-entry!("vim_unescape_ks", entry_vim_unescape_ks, (p: *mut u8) -> (), {
-    let len = crate::text::length(p);
-    let buf = core::slice::from_raw_parts_mut(p, len);
-    if let Some(pos) = buf.iter().position(|&b| b == 128) {
-        let new_len = text_unicode::unescape_keys_bytes(&mut buf[pos..], 128, 254, 88);
-        *p.add(pos + new_len) = 0;
+
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; `p` must be a writable NUL-terminated
+/// byte buffer.
+#[unsafe(export_name = "vim_unescape_ks")]
+pub unsafe extern "C" fn entry_vim_unescape_ks(p: *mut u8) {
+    // SAFETY: caller guarantees `p` is a writable NUL-terminated string.
+    let len = unsafe { crate::text::length(p) };
+    // SAFETY: `p` is writable for `len + 1` bytes including its trailing NUL.
+    let buf = unsafe { core::slice::from_raw_parts_mut(p, len + 1) };
+    if let Some(pos) = buf[..len].iter().position(|&b| b == 128) {
+        let new_len = text_unicode::unescape_keys_bytes(&mut buf[pos..len], 128, 254, 88);
+        buf[pos + new_len] = 0;
     }
-});
+}

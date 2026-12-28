@@ -168,6 +168,15 @@ pub enum GetAddrInfoReq {}
 #[derive(Clone, Copy)]
 pub struct Req<'r>(NonNull<c_void>, PhantomData<&'r c_void>);
 
+impl<'r> Req<'r> {
+    /// # Safety
+    /// `raw` points to a live libuv request header for `'r`.
+    #[inline]
+    pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
+        Self(raw, PhantomData)
+    }
+}
+
 /// Freshly allocated libuv request storage of kind `K` ready for one submission.
 #[repr(transparent)]
 pub struct ReadyReq<'r, K>(NonNull<c_void>, PhantomData<&'r mut c_void>, PhantomData<K>);
@@ -179,11 +188,6 @@ impl<'r, K> ReadyReq<'r, K> {
     #[inline]
     pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
         Self(raw, PhantomData, PhantomData)
-    }
-
-    #[inline]
-    pub const fn as_req(&self) -> Req<'_> {
-        Req(self.0, PhantomData)
     }
 }
 
@@ -517,7 +521,7 @@ unsafe extern "C" {
     #[link_name = "uv_handle_set_data"]
     pub safe fn uv_handle_set_data_typed(handle: Native<'_>, data: *mut c_void);
     #[link_name = "uv_req_set_data"]
-    pub safe fn uv_req_set_data_typed(req: Req<'_>, data: *mut c_void);
+    pub fn uv_req_set_data_typed(req: Req<'_>, data: *mut c_void);
     #[link_name = "uv_req_get_data"]
     pub safe fn uv_req_get_data_typed(req: Req<'_>) -> *mut c_void;
     pub fn uv_freeaddrinfo(ai: *mut c_void);

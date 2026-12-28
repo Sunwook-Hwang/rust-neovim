@@ -10,18 +10,20 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 use super::{
     ffi::{
         self, Async, ConnectReq, DoneReq, Fresh, GetAddrInfoReq, Handle, Idle, Loop, Native, Open,
-        Pipe, Process, ReadyReq, Signal, Stream, Tcp, Timer, Tty, WriteReq,
+        Pipe, Process, ReadyReq, Req, Signal, Stream, Tcp, Timer, Tty, WriteReq,
     },
     raw_main_loop,
 };
 use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
+    luv_stream::Buffer,
     registry::{HandleId, UvRegistry},
 };
 use core::{
     ffi::c_void,
     ptr::{self, NonNull},
 };
+use reovim_base::cstr_arg::CStrArg;
 use std::{
     cell::{RefCell, UnsafeCell},
     io::Write as _,
@@ -485,6 +487,35 @@ impl ReqMeta for GetAddrInfoReq {
     const KIND: i32 = 8;
 }
 
+pub(super) enum RequestOp<'a> {
+    TcpConnect {
+        socket: Open<'a, Tcp>,
+        address: &'a stream::SocketStorage,
+        cb: ffi::OnDone,
+    },
+    PipeConnect {
+        pipe: Open<'a, Pipe>,
+        name: CStrArg<'a>,
+        cb: ffi::OnDone,
+    },
+    GetAddrInfo {
+        loop_: Loop<'a>,
+        cb: extern "C" fn(DoneReq<'_>, i32, *mut c_void),
+        node: Option<CStrArg<'a>>,
+        service: Option<CStrArg<'a>>,
+        hints: &'a ffi::AddrHintsNative,
+    },
+}
+
+impl RequestOp<'_> {
+    fn kind(&self) -> i32 {
+        match self {
+            Self::TcpConnect { .. } | Self::PipeConnect { .. } => ConnectReq::KIND,
+            Self::GetAddrInfo { .. } => GetAddrInfoReq::KIND,
+        }
+    }
+}
+
 pub(super) enum RequestPayload {
     Write {
         bytes: Rc<Vec<u8>>,
@@ -501,23 +532,85 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// Allocates and submits a typed libuv request. On synchronous submission failure, returns the
-    /// payload alongside the error so the caller can drop it outside any `MAIN` registry borrow.
-    pub(super) fn submit<K: ReqMeta>(
-        data: RequestPayload,
-        call: impl FnOnce(ReadyReq<'_, K>) -> i32,
-    ) -> Result<(), (UvError, RequestPayload)> {
-        let raw = Storage::new(ffi::uv_req_size(K::KIND));
+    /// Allocates pinned request storage of `kind` and binds `Box<Self>` into `req->data`.
+    fn alloc_raw(kind: i32, data: RequestPayload) -> NonNull<c_void> {
+        let raw = Storage::new(ffi::uv_req_size(kind));
         let boxed = Box::new(Self { _raw: raw, data });
         let req = boxed._raw.non_null();
         let data = Box::into_raw(boxed);
-        // SAFETY: `req` is freshly allocated with `uv_req_size(K::KIND)` bytes and lives until its
-        // completion callback runs or submission fails below.
-        let ready = unsafe { ReadyReq::<K>::from_raw(req) };
-        ffi::uv_req_set_data_typed(ready.as_req(), data.cast());
-        let result = status(call(ready));
-        if let Err(error) = result {
-            // SAFETY: libuv does not deliver the callback on submission failure.
+        // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and `data` is the
+        // sole `Box<Self>` owned by this request until `take` reclaims it.
+        unsafe { ffi::uv_req_set_data_typed(Req::from_raw(req), data.cast()) };
+        req
+    }
+
+    /// Allocates and submits a typed libuv request directly to libuv. On synchronous submission
+    /// failure, reclaims and returns the payload alongside the error so the caller can drop it
+    /// outside any `MAIN` registry borrow.
+    pub(super) fn submit(
+        op: RequestOp<'_>,
+        data: RequestPayload,
+    ) -> Result<(), (UvError, RequestPayload)> {
+        let req = Self::alloc_raw(op.kind(), data);
+        let code = match op {
+            RequestOp::TcpConnect {
+                socket,
+                address,
+                cb,
+            } => {
+                // SAFETY: `req` has `uv_req_size(ConnectReq)` bytes and stays pinned until `cb`
+                // runs or `uv_tcp_connect` rejects it synchronously.
+                let ready = unsafe { ReadyReq::<ConnectReq>::from_raw(req) };
+                ffi::uv_tcp_connect(ready, socket, address, cb)
+            }
+            RequestOp::PipeConnect { pipe, name, cb } => {
+                // SAFETY: `req` has `uv_req_size(ConnectReq)` bytes and stays pinned until `cb`
+                // runs (`uv_pipe_connect` always queues `cb` on `pipe`'s loop).
+                let ready = unsafe { ReadyReq::<ConnectReq>::from_raw(req) };
+                ffi::uv_pipe_connect(ready, pipe, name, cb);
+                0
+            }
+            RequestOp::GetAddrInfo {
+                loop_,
+                cb,
+                node,
+                service,
+                hints,
+            } => {
+                // SAFETY: `req` has `uv_req_size(GetAddrInfoReq)` bytes and stays pinned until `cb`
+                // runs or `uv_getaddrinfo` rejects it synchronously.
+                let ready = unsafe { ReadyReq::<GetAddrInfoReq>::from_raw(req) };
+                ffi::uv_getaddrinfo_async(loop_, ready, cb, node, service, hints)
+            }
+        };
+        if let Err(error) = status(code) {
+            // SAFETY: libuv rejected submission synchronously and will not invoke the callback.
+            let done = unsafe { DoneReq::from_raw(req) };
+            return Err((error, Self::take(done)));
+        }
+        Ok(())
+    }
+
+    /// Allocates and submits a `uv_write` request.
+    ///
+    /// # Safety
+    /// `buf` must point to a valid `Buffer` whose backing bytes stay alive and immutable until `cb`
+    /// runs (or this call returns `Err`).
+    pub(super) unsafe fn submit_write(
+        stream: Native<'_, Stream>,
+        buf: *const Buffer,
+        cb: ffi::OnDone,
+        data: RequestPayload,
+    ) -> Result<(), (UvError, RequestPayload)> {
+        let req = Self::alloc_raw(WriteReq::KIND, data);
+        // SAFETY: `req` has `uv_req_size(WriteReq)` bytes; caller guarantees `buf` validity and
+        // backing-slice lifetime through completion.
+        let code = unsafe {
+            let ready = ReadyReq::<WriteReq>::from_raw(req);
+            ffi::uv_write_typed(ready, stream, buf, 1, Some(cb))
+        };
+        if let Err(error) = status(code) {
+            // SAFETY: libuv rejected `uv_write` synchronously and will not invoke `cb`.
             let done = unsafe { DoneReq::from_raw(req) };
             return Err((error, Self::take(done)));
         }
@@ -526,11 +619,12 @@ impl Request {
 
     /// Reclaims the owned [`RequestPayload`] from a completed libuv request.
     ///
-    /// Safe because `DoneReq` is non-`Copy`, consumed once, and every `ReadyReq` originates from
-    /// [`Request::submit`] storing a `Box<Request>` in `uv_req_set_data`.
+    /// Safe because `DoneReq` is non-`Copy`, consumed once, `uv_req_set_data_typed` is `unsafe`,
+    /// and every `ReadyReq` is submitted directly by [`Request::submit`] / [`Request::submit_write`]
+    /// storing a `Box<Request>` in `req->data`.
     pub(super) fn take(req: DoneReq<'_>) -> RequestPayload {
         let data = ffi::uv_req_get_data_typed(req.as_req());
-        // SAFETY: `DoneReq` is consumed by value once, and `submit` wrote this exact `Box<Self>`.
+        // SAFETY: `DoneReq` is consumed by value once, and `alloc_raw` wrote this exact `Box<Self>`.
         let boxed = unsafe { Box::<Self>::from_raw(data.cast()) };
         boxed.data
     }

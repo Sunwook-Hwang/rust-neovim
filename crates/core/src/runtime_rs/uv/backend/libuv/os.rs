@@ -1,9 +1,9 @@
 //! OS operations whose native types and storage are private to libuv.
 
 use super::{
-    ffi::{self, GetAddrInfoReq},
+    ffi,
     handles::{
-        Request, RequestPayload, can_dispatch, fast_callback_boundary,
+        Request, RequestOp, RequestPayload, can_dispatch, fast_callback_boundary,
         stream::decode_sockaddr_bytes, with_loop,
     },
 };
@@ -478,9 +478,16 @@ pub fn getaddrinfo_details(
         callback: Some(Box::new(callback)),
     });
     let submitted = with_loop(|loop_| {
-        Ok(Request::submit::<GetAddrInfoReq>(data, |req| {
-            ffi::uv_getaddrinfo_async(loop_, req, dns_complete, node, service, &hints)
-        }))
+        Ok(Request::submit(
+            RequestOp::GetAddrInfo {
+                loop_,
+                cb: dns_complete,
+                node,
+                service,
+                hints: &hints,
+            },
+            data,
+        ))
     })?;
     if let Err((error, completion)) = submitted {
         drop(completion);

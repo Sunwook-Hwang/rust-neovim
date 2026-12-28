@@ -5,8 +5,9 @@
 //! a callback.
 
 use super::{
-    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, RequestPayload, close_handle_then,
-    ffi::{self, ConnectReq, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty, WriteReq},
+    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, RequestOp, RequestPayload,
+    close_handle_then,
+    ffi::{self, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty},
     handle_id, handle_ptr, register_handle,
     stream::SocketStorage,
     with_active, with_active_accept, with_active_native, with_active_open, with_active_stream,
@@ -233,11 +234,9 @@ impl StreamHandle {
             done: Box::new(done),
         };
         submitted(with_active_stream(self.id, self.kind, |stream| {
-            Request::submit::<WriteReq>(write, |request| {
-                // SAFETY: an active pipe or socket. The request owns the bytes until `written`
-                // takes it, and libuv copies the buffer record synchronously.
-                unsafe { ffi::uv_write_typed(request, stream, &raw const buf, 1, Some(written)) }
-            })
+            // SAFETY: `write` owns `bytes` (`Rc<Vec<u8>>`) until `written` takes it, and libuv
+            // copies the `Buffer` descriptor synchronously during `uv_write`.
+            unsafe { Request::submit_write(stream, &raw const buf, written, write) }
         }))
     }
 
@@ -248,9 +247,14 @@ impl StreamHandle {
         }
         let address = SocketStorage::for_address(address);
         submitted(with_active_open::<Tcp, _>(self.id, |socket| {
-            Request::submit::<ConnectReq>(RequestPayload::Connect(Box::new(done)), |request| {
-                ffi::uv_tcp_connect(request, socket, &address, connected)
-            })
+            Request::submit(
+                RequestOp::TcpConnect {
+                    socket,
+                    address: &address,
+                    cb: connected,
+                },
+                RequestPayload::Connect(Box::new(done)),
+            )
         }))
     }
 
@@ -261,10 +265,14 @@ impl StreamHandle {
         }
         let name = CStrArg::new(name);
         submitted(with_active_open::<Pipe, _>(self.id, |pipe| {
-            Request::submit::<ConnectReq>(RequestPayload::Connect(Box::new(done)), |request| {
-                ffi::uv_pipe_connect(request, pipe, name, connected);
-                0
-            })
+            Request::submit(
+                RequestOp::PipeConnect {
+                    pipe,
+                    name,
+                    cb: connected,
+                },
+                RequestPayload::Connect(Box::new(done)),
+            )
         }))
     }
 

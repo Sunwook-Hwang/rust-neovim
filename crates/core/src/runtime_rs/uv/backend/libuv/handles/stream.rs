@@ -1,6 +1,7 @@
 use super::{
-    HandleKind, Request, RequestPayload, can_dispatch, close_handle, fast_callback_boundary,
-    ffi::{self, ConnectReq, DoneReq, Tcp},
+    HandleKind, Request, RequestOp, RequestPayload, can_dispatch, close_handle,
+    fast_callback_boundary,
+    ffi::{self, DoneReq, Tcp},
     register_handle, status, with_active_open,
 };
 use crate::runtime_rs::uv::{
@@ -145,9 +146,14 @@ pub fn tcp_connect(
 ) -> UvResult<()> {
     let address = SocketStorage::for_address(address);
     let result = with_active_open::<Tcp, _>(id.0, |handle| {
-        Request::submit::<ConnectReq>(RequestPayload::TcpConnect(Box::new(callback)), |request| {
-            ffi::uv_tcp_connect(request, handle, &address, completed)
-        })
+        Request::submit(
+            RequestOp::TcpConnect {
+                socket: handle,
+                address: &address,
+                cb: completed,
+            },
+            RequestPayload::TcpConnect(Box::new(callback)),
+        )
     });
     match result {
         Ok(Ok(())) => Ok(()),
