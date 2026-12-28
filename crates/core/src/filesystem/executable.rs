@@ -26,8 +26,6 @@ const ENV_SEP: u8 = b';';
 #[cfg(not(windows))]
 const ENV_SEP: u8 = b':';
 #[cfg(windows)]
-use crate::ffi::libc_ext::_close;
-#[cfg(windows)]
 use crate::runtime_rs::uv::legacy;
 use crate::runtime_rs::uv::{error::UvResult, os};
 
@@ -130,15 +128,13 @@ pub fn os_nodetype(name: &CStr) -> NodeType {
         if name.to_bytes().starts_with(br"\\.\") {
             return NodeType::Writable;
         }
-        // SAFETY: `name` is NUL-terminated, and `fd` is closed once.
-        let (fd, kind, closed) = unsafe {
-            let fd = super::descriptors::open_path(name, OPEN_FLAGS, 0);
-            if fd < 0 {
-                return NodeType::Normal;
-            }
-            (fd, legacy::guess_handle(fd), _close(fd))
-        };
-        if closed == -1 {
+        let fd = super::descriptors::open_path(name, OPEN_FLAGS, 0);
+        if fd < 0 {
+            return NodeType::Normal;
+        }
+        let kind = legacy::guess_handle(fd);
+        let closed = super::descriptors::reovim_os_close(fd);
+        if closed < 0 {
             crate::logging::log_line(
                 LOGLVL_ERR,
                 c"os_nodetype",

@@ -2,7 +2,9 @@
 use crate::text::strlcpy_bytes;
 
 #[cfg(target_vendor = "apple")]
-use crate::libc_ext::{task_policy_set, task_self_trap};
+use crate::libc_ext::{
+    TASK_CATEGORY_POLICY, TASK_CATEGORY_POLICY_COUNT, task_policy_set, task_self_trap,
+};
 
 pub fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
@@ -10,11 +12,15 @@ pub fn reovim_os_get_pid() -> i64 {
 
 pub fn os_hint_priority() {
     #[cfg(target_vendor = "apple")]
-    unsafe {
-        const TASK_CATEGORY_POLICY: i32 = 1;
+    {
         const TASK_DEFAULT_APPLICATION: i32 = 7;
         let policy = TASK_DEFAULT_APPLICATION;
-        task_policy_set(task_self_trap(), TASK_CATEGORY_POLICY, &policy, 1);
+        task_policy_set(
+            task_self_trap(),
+            TASK_CATEGORY_POLICY,
+            &policy,
+            TASK_CATEGORY_POLICY_COUNT,
+        );
     }
 }
 

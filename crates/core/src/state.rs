@@ -51,7 +51,7 @@ pub mod os_time;
 #[cfg(windows)]
 mod os_win_conpty;
 #[cfg(windows)]
-mod os_win_console;
+pub mod os_win_console;
 pub mod paths;
 pub mod regex;
 pub use reovim_base::render;

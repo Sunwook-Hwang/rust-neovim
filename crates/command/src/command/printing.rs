@@ -779,13 +779,14 @@ pub(crate) fn compare_sort_bytes(a: &[u8], b: &[u8]) -> i32 {
 /// Compares two keys of `:sort` or `:uniq` as its `i` and `l` flags ask.
 pub(crate) fn compare_text(a: &CStr, b: &CStr) -> i32 {
     use super::ex_cmds_retired::printing_native::{ignore_case_sort, locale_sort};
-    use crate::ffi::libc_ext::{strcasecmp, strcoll};
+    use crate::ffi::libc_ext::strcoll;
     match SortCompareMode::select(locale_sort(), ignore_case_sort()) {
         // SAFETY: Both strings end in a NUL.
         SortCompareMode::Locale => unsafe { strcoll(a.as_ptr().cast(), b.as_ptr().cast()) },
         // Neovim's STRICMP follows LC_CTYPE byte-wise `tolower`, also under UTF-8 locales.
-        // SAFETY: Both strings end in a NUL.
-        SortCompareMode::IgnoreCase => unsafe { strcasecmp(a.as_ptr().cast(), b.as_ptr().cast()) },
+        SortCompareMode::IgnoreCase => {
+            reovim_base::text::case_compare::strcasecmp_bytes(a.to_bytes(), b.to_bytes())
+        }
         SortCompareMode::ExactBytes => compare_sort_bytes(a.to_bytes(), b.to_bytes()),
     }
 }

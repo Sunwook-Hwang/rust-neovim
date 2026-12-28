@@ -57,11 +57,6 @@ const fn empty_api_array() -> ApiArray {
 #[derive(Clone, Copy)]
 pub struct EvalFuncData(usize);
 
-#[repr(transparent)]
-pub(super) struct SyncModifiers<const N: usize>(pub(super) [Modifier; N]);
-// SAFETY: `Modifier` entries point only to immutable `'static` C command-modifier strings.
-unsafe impl<const N: usize> Sync for SyncModifiers<N> {}
-
 pub(super) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 pub(super) const MSG_BUF_LEN: usize = 480;
 const MAXPATHL: usize = 4096;
@@ -211,7 +206,7 @@ pub(super) const fn empty_native_modifiers() -> NativeModifiers {
     }
 }
 
-pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
+pub(super) static cmdmods: [Modifier; 24] = [
     modifier(c"aboveleft", 3, 0),
     modifier(c"belowright", 3, 0),
     modifier(c"botright", 2, 0),
@@ -236,7 +231,7 @@ pub(super) static cmdmods: SyncModifiers<24> = SyncModifiers([
     modifier(c"unsilent", 3, 0),
     modifier(c"verbose", 4, 1),
     modifier(c"vertical", 4, 0),
-]);
+];
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_idx as qf_get_cur_idx;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_cur_valid_idx as qf_get_cur_valid_idx;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_get_size as qf_get_size;
@@ -341,8 +336,6 @@ pub(super) fn set_local_string_option(option: i32, value: &CStr) {
     crate::options::set_direct(option, GivenValue::Text(value), OPT_LOCAL, 0);
 }
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
-#[cfg(windows)]
-use crate::os_win_console_retired::os_swap_to_hidden_console;
 use crate::storage::memline::native::ml_recover;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_changed as check_changed;
@@ -452,10 +445,7 @@ pub(super) fn reovim_filename_oldfiles() -> Option<crate::value::owned::OwnedLis
 
 pub(super) fn reovim_ui_command_console() {
     #[cfg(windows)]
-    // SAFETY: Windows console swap on the editor main thread.
-    unsafe {
-        os_swap_to_hidden_console();
-    }
+    crate::os_win_console::swap_to_hidden_console();
 }
 
 pub(super) fn reovim_ui_command_log(channel: u64) {

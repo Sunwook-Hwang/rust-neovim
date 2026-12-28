@@ -62,8 +62,7 @@ impl Iconv {
         }
         let to = CString::new(encoding::without_kind(to)).ok()?;
         let from = CString::new(encoding::without_kind(from)).ok()?;
-        // SAFETY: Both names end in a NUL.
-        let descriptor = unsafe { iconv_open(to.as_ptr().cast(), from.as_ptr().cast()) };
+        let descriptor = iconv_open(to.as_c_str().into(), from.as_c_str().into());
         if descriptor.addr() == usize::MAX {
             return None;
         }

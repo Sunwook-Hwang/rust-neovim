@@ -171,7 +171,11 @@ pub mod mbyte_hf {
         reovim_mbyte_wide_upper as wide_upper, reovim_mbyte_width_error as width_error,
         utf_char2cells as char_cells,
     };
-    pub use crate::ffi::libc_ext::{tolower as ascii_lower, toupper as ascii_upper};
+    pub use crate::ffi::libc_ext::tolower as ascii_lower;
+    #[inline(always)]
+    pub fn ascii_upper(byte: u8) -> i32 {
+        crate::ffi::libc_ext::toupper(reovim_base::libc_ext::UnsignedChar::from_u8(byte))
+    }
     pub use crate::options::reovim_check_chars_options as check_options;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
     #[inline(always)]

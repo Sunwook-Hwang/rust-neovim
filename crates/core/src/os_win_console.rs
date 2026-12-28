@@ -7,3 +7,8 @@ mod imp;
 mod retired;
 
 pub(crate) use imp::*;
+
+/// Swaps the current Windows console to a hidden one for `:ui` detach.
+pub fn swap_to_hidden_console() {
+    imp::reovim_os_swap_to_hidden_console();
+}

@@ -29,7 +29,7 @@ pub(crate) fn generated_count() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn modifiers() -> &'static [Modifier] {
-    &super::ex_docmd_retired::cmdmods.0
+    &super::ex_docmd_retired::cmdmods
 }
 #[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {

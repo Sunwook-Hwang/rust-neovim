@@ -165,15 +165,14 @@ fn mb_case(c: i32, upper: bool) -> i32 {
         } else {
             retired::mbyte_hf::wide_lower(c)
         }
-    } else if c < 128 {
-        // SAFETY: `c < 128` is a valid scalar `c_int` for libc `toupper`/`tolower`.
-        unsafe {
-            if upper {
-                retired::mbyte_hf::ascii_upper(c)
-            } else {
-                retired::mbyte_hf::ascii_lower(c)
-            }
+    } else if (0..128).contains(&c) {
+        if upper {
+            retired::mbyte_hf::ascii_upper(c as u8)
+        } else {
+            retired::mbyte_hf::ascii_lower(c)
         }
+    } else if c < 0 {
+        c
     } else if upper {
         retired::mbyte_hf::unicode_upper(c)
     } else {

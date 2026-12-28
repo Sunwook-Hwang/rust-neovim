@@ -2675,32 +2675,6 @@ pub fn dump_regex_ic_stats() {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn memchr_ic_non_ascii_avx2(haystack: &[u8], lower: u8) -> (usize, Option<usize>) {
-    use core::arch::x86_64::{
-        __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_or_si256,
-        _mm256_set1_epi8,
-    };
-    let len = haystack.len();
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    let ptr = haystack.as_ptr();
-    let mut i = 0usize;
-    let v_case = _mm256_set1_epi8(0x20);
-    let v_lower = _mm256_set1_epi8(lower as i8);
-    while i + 32 <= len {
-        // SAFETY: caller verified AVX2 support; `i + 32 <= len` guarantees 32 readable bytes.
-        let v = unsafe { _mm256_loadu_si256(ptr.add(i).cast::<__m256i>()) };
-        let eq = _mm256_cmpeq_epi8(_mm256_or_si256(v, v_case), v_lower);
-        let mask = _mm256_movemask_epi8(_mm256_or_si256(eq, v));
-        if mask != 0 {
-            return (i, Some(i + (mask as u32).trailing_zeros() as usize));
-        }
-        i += 32;
-    }
-    (i, None)
-}
-
 /// Find the first byte in `haystack` matching ASCII letter `lower` (`b'a'..=b'z'`)
 /// case-insensitively (`(b | 0x20) == lower`). When `stop_non_ascii` is true (needed
 /// for `b'k'`/`b's'` whose Unicode case-folding has non-ASCII preimages U+212A/U+017F),
@@ -2711,93 +2685,54 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
     if !stop_non_ascii {
         return memchr::memchr2(lower, lower ^ 0x20, haystack);
     }
-    let len = haystack.len();
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    let ptr = haystack.as_ptr();
-    let mut i = 0usize;
 
-    #[cfg(target_arch = "aarch64")]
-    {
-        use core::arch::aarch64::{
-            vceqq_u8, vcgeq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
-            vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16,
-        };
-        // SAFETY: NEON is mandatory on aarch64; `i + 16 <= len` guarantees 16 readable bytes.
-        unsafe {
-            let v_case = vdupq_n_u8(0x20);
-            let v_lower = vdupq_n_u8(lower);
-            let v_hi = vdupq_n_u8(0x80);
-            while i + 16 <= len {
-                let v = vld1q_u8(ptr.add(i));
-                let eq = vorrq_u8(vceqq_u8(vorrq_u8(v, v_case), v_lower), vcgeq_u8(v, v_hi));
-                if vmaxvq_u8(eq) != 0 {
-                    let nibbles = vshrn_n_u16(vreinterpretq_u16_u8(eq), 4);
-                    let mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
-                    return Some(i + (mask.trailing_zeros() as usize >> 2));
-                }
-                i += 16;
-            }
-        }
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    {
-        if len >= 32 && std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: runtime AVX2 detection succeeded above.
-            let (next_i, found) = unsafe { memchr_ic_non_ascii_avx2(haystack, lower) };
-            if found.is_some() {
-                return found;
-            }
-            i = next_i;
-        }
-        use core::arch::x86_64::{
-            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
-            _mm_set1_epi8,
-        };
-        // SAFETY: SSE2 is mandatory on baseline x86-64; `i + 16 <= len` guarantees 16 readable bytes.
-        unsafe {
-            let v_case = _mm_set1_epi8(0x20);
-            let v_lower = _mm_set1_epi8(lower as i8);
-            while i + 16 <= len {
-                let v = _mm_loadu_si128(ptr.add(i).cast::<__m128i>());
-                let eq = _mm_cmpeq_epi8(_mm_or_si128(v, v_case), v_lower);
-                let mask = _mm_movemask_epi8(_mm_or_si128(eq, v));
-                if mask != 0 {
-                    return Some(i + (mask as u32).trailing_zeros() as usize);
-                }
-                i += 16;
-            }
-        }
-    }
-
-    // Portable 8-byte SWAR loop (handles non-SIMD targets and 8..15-byte SIMD tails).
+    // Dual-lane 16-byte + 8-byte portable SWAR loop (`from_le_bytes` ensures lane 0 is
+    // always the least significant byte so subtraction borrows never corrupt earlier lanes).
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     const CASE: u64 = 0x2020_2020_2020_2020;
     let target = LO * u64::from(lower);
-    while i + 8 <= len {
-        let Ok(chunk) = haystack[i..i + 8].try_into() else {
-            unreachable!();
-        };
-        let word = u64::from_ne_bytes(chunk);
-        let diff = (word | CASE) ^ target;
-        let hit = (diff.wrapping_sub(LO) & !diff & HI) | (word & HI);
-        if hit != 0 {
-            #[cfg(target_endian = "little")]
-            let lane = (hit.trailing_zeros() >> 3) as usize;
-            #[cfg(target_endian = "big")]
-            let lane = (hit.leading_zeros() >> 3) as usize;
-            return Some(i + lane);
+    let mut base = 0usize;
+    let mut chunks16 = haystack.chunks_exact(16);
+    for chunk in &mut chunks16 {
+        let w0 = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        let w1 = u64::from_le_bytes([
+            chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
+        ]);
+        let d0 = (w0 | CASE) ^ target;
+        let d1 = (w1 | CASE) ^ target;
+        let h0 = (d0.wrapping_sub(LO) & !d0 & HI) | (w0 & HI);
+        let h1 = (d1.wrapping_sub(LO) & !d1 & HI) | (w1 & HI);
+        if (h0 | h1) != 0 {
+            return if h0 != 0 {
+                Some(base + (h0.trailing_zeros() >> 3) as usize)
+            } else {
+                Some(base + 8 + (h1.trailing_zeros() >> 3) as usize)
+            };
         }
-        i += 8;
+        base += 16;
     }
 
-    while i < len {
-        let b = haystack[i];
-        if (b | 0x20) == lower || b >= 0x80 {
-            return Some(i);
+    let rem = chunks16.remainder();
+    let mut chunks8 = rem.chunks_exact(8);
+    for chunk in &mut chunks8 {
+        let w = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        let d = (w | CASE) ^ target;
+        let h = (d.wrapping_sub(LO) & !d & HI) | (w & HI);
+        if h != 0 {
+            return Some(base + (h.trailing_zeros() >> 3) as usize);
         }
-        i += 1;
+        base += 8;
+    }
+
+    for (offset, &b) in chunks8.remainder().iter().enumerate() {
+        if (b | 0x20) == lower || b >= 0x80 {
+            return Some(base + offset);
+        }
     }
     None
 }

@@ -169,6 +169,59 @@ pub const HOSTNAME_CAP: HostnameCap = HostnameCap(256);
 #[repr(transparent)]
 pub struct IfNameBuf(pub [u8; 64]);
 
+/// Guaranteed `unsigned char` value (`0..=255`) for C `<ctype.h>` functions (`toupper`/`tolower`).
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct UnsignedChar(c_int);
+
+impl UnsignedChar {
+    #[inline]
+    pub const fn from_u8(byte: u8) -> Self {
+        Self(byte as c_int)
+    }
+}
+
+/// Guaranteed `TASK_CATEGORY_POLICY` flavor (`1`) for `task_policy_set`.
+#[cfg(target_vendor = "apple")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct TaskCategoryFlavor(i32);
+
+#[cfg(target_vendor = "apple")]
+pub const TASK_CATEGORY_POLICY: TaskCategoryFlavor = TaskCategoryFlavor(1);
+
+/// Guaranteed `TASK_CATEGORY_POLICY_COUNT` (`1`) for `task_policy_set`.
+#[cfg(target_vendor = "apple")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct TaskCategoryCount(u32);
+
+#[cfg(target_vendor = "apple")]
+pub const TASK_CATEGORY_POLICY_COUNT: TaskCategoryCount = TaskCategoryCount(1);
+
+/// Guaranteed `NULL` (`LocaleRef`) selecting the system locale for `LocaleRefGetPartString`.
+#[cfg(target_vendor = "apple")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SystemLocaleRef(*const c_void);
+
+#[cfg(target_vendor = "apple")]
+pub const SYSTEM_LOCALE: SystemLocaleRef = SystemLocaleRef(core::ptr::null());
+
+/// Guaranteed `ByteCount` (`40`) within [`LocalePartBuf`] for `LocaleRefGetPartString`.
+#[cfg(target_vendor = "apple")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct LocalePartCap(c_ulong);
+
+#[cfg(target_vendor = "apple")]
+pub const LOCALE_PART_CAP: LocalePartCap = LocalePartCap(40);
+
+/// 50-byte buffer for `LocaleRefGetPartString` (cap 40 + suffix + NUL).
+#[cfg(target_vendor = "apple")]
+#[repr(transparent)]
+pub struct LocalePartBuf(pub [u8; 50]);
+
 /// Owned, initialized `pthread_attr_t` that destroys itself on drop.
 #[cfg(unix)]
 #[repr(C, align(8))]
@@ -271,7 +324,10 @@ unsafe extern "C" {
         outbytesleft: *mut usize,
     ) -> usize;
     pub fn iconv_close(cd: *mut c_void) -> i32;
-    pub fn iconv_open(tocode: *const u8, fromcode: *const u8) -> *mut c_void;
+    pub safe fn iconv_open(
+        tocode: crate::cstr_arg::CStrArg<'_>,
+        fromcode: crate::cstr_arg::CStrArg<'_>,
+    ) -> *mut c_void;
     pub fn isalnum(c: i32) -> i32;
     pub fn isalpha(c: i32) -> i32;
     pub fn isspace(c: i32) -> i32;
@@ -312,7 +368,7 @@ unsafe extern "C" {
     pub fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
     pub safe fn tolower(c: i32) -> i32;
-    pub fn toupper(c: i32) -> i32;
+    pub safe fn toupper(c: UnsignedChar) -> i32;
     pub safe fn towlower(c: u32) -> u32;
     pub safe fn towupper(c: u32) -> u32;
     #[cfg(target_vendor = "apple")]
@@ -432,13 +488,18 @@ unsafe extern "C" {
     #[cfg(target_vendor = "apple")]
     pub safe fn task_self_trap() -> u32;
     #[cfg(target_vendor = "apple")]
-    pub fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
+    pub safe fn task_policy_set(
+        task: u32,
+        flavor: TaskCategoryFlavor,
+        policy: &i32,
+        count: TaskCategoryCount,
+    ) -> i32;
     #[cfg(target_vendor = "apple")]
-    pub fn LocaleRefGetPartString(
-        locale: *const c_void,
+    pub safe fn LocaleRefGetPartString(
+        locale: SystemLocaleRef,
         mask: u32,
-        max_len: u32,
-        out: *mut u8,
+        max_len: LocalePartCap,
+        out: &mut LocalePartBuf,
     ) -> i32;
     #[cfg(unix)]
     pub fn setpwent();

@@ -89,20 +89,33 @@ const LOGLVL_ERR: i32 = 4;
 #[cfg(target_vendor = "apple")]
 const LOCALE_PRIMARY_MASK: u32 = 51;
 
-#[cfg(target_vendor = "apple")]
-use crate::ffi::libc_ext::LocaleRefGetPartString;
 use crate::ffi::libc_ext::setlocale;
+#[cfg(target_vendor = "apple")]
+use crate::ffi::libc_ext::{LOCALE_PART_CAP, LocalePartBuf, LocaleRefGetPartString, SYSTEM_LOCALE};
 
 use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
 
-pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
-    // SAFETY: Querying `setlocale(category, NULL)` on the main thread has no memory preconditions
-    // and returns null or a valid NUL-terminated C string that remains live while `f` runs.
+fn with_setlocale<R>(
+    category: i32,
+    locale: Option<&CStr>,
+    f: impl FnOnce(Option<&CStr>) -> R,
+) -> R {
+    let raw = locale.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `setlocale` runs on the main thread with NULL or a NUL-terminated C string;
+    // any returned static C string stays valid until the next `setlocale` call.
     let name = unsafe {
-        let ptr = setlocale(category, ptr::null());
+        let ptr = setlocale(category, raw);
         (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()))
     };
     f(name)
+}
+
+fn set_locale(category: i32, locale: &CStr) -> bool {
+    with_setlocale(category, Some(locale), |name| name.is_some())
+}
+
+pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) -> R) -> R {
+    with_setlocale(category, None, f)
 }
 
 fn is_valid_mess_lang_bytes(bytes: &[u8]) -> bool {
@@ -155,15 +168,13 @@ pub fn set_lang_var() {
 
 fn numeric_c() {
     if LC_NUMERIC >= 0 {
-        // SAFETY: Sets `LC_NUMERIC` to static `"C"` locale on the main thread.
-        unsafe { setlocale(LC_NUMERIC, c"C".as_ptr().cast()) };
+        set_locale(LC_NUMERIC, c"C");
     }
 }
 
 /// Initializes process locale per Neovim's `init_locale`.
 pub fn init_locale() {
-    // SAFETY: takes the locale of the process from the environment.
-    unsafe { setlocale(LC_ALL, c"".as_ptr().cast()) };
+    set_locale(LC_ALL, c"");
     numeric_c();
     if reovim_base::editor_globals::startup_is_timed() {
         crate::upcalls_features::reovim_upcall_feat_prof_time_msg(c"locale set", None);
@@ -212,57 +223,54 @@ fn parse_language_arg(arg: &CStr) -> (Option<usize>, i32, &'static CStr, &CStr) 
 }
 
 pub fn ex_language(command: &crate::value::abi_types::Exarg) {
-    // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` with NUL-terminated `arg`.
-    unsafe {
-        let arg = command.argument();
-        let (selection, what, label, name) = parse_language_arg(arg);
-        if name.is_empty() {
-            let show = |current: Option<&CStr>| {
-                let current = current
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(c"Unknown");
-                crate::message::smsg_fmt(
-                    0,
-                    c"Current %slanguage: \"%s\"",
-                    &[
-                        crate::message::FormatArg::Str(label),
-                        crate::message::FormatArg::Str(current),
-                    ],
-                );
-            };
-            if selection == Some(0) {
-                with_mess_env(show);
-            } else {
-                with_locale_val(what, show);
-            }
+    let arg = command.argument();
+    let (selection, what, label, name) = parse_language_arg(arg);
+    if name.is_empty() {
+        let show = |current: Option<&CStr>| {
+            let current = current
+                .filter(|name| !name.is_empty())
+                .unwrap_or(c"Unknown");
+            crate::message::smsg_fmt(
+                0,
+                c"Current %slanguage: \"%s\"",
+                &[
+                    crate::message::FormatArg::Str(label),
+                    crate::message::FormatArg::Str(current),
+                ],
+            );
+        };
+        if selection == Some(0) {
+            with_mess_env(show);
+        } else {
+            with_locale_val(what, show);
+        }
+        return;
+    }
+    if what >= 0 {
+        let ok = set_locale(what, name);
+        numeric_c();
+        if !ok {
+            crate::message::semsg_fmt(
+                c"E197: Cannot set language to \"%s\"",
+                &[crate::message::FormatArg::Str(name)],
+            );
             return;
         }
-        if what >= 0 {
-            let locale = setlocale(what, name.as_ptr().cast());
-            numeric_c();
-            if locale.is_null() {
-                crate::message::semsg_fmt(
-                    c"E197: Cannot set language to \"%s\"",
-                    &[crate::message::FormatArg::Str(name)],
-                );
-                return;
-            }
-        }
-        let set = |key: &CStr, value: &CStr| access::os_setenv(key, value, true);
-        set(c"LC_ALL", c"");
-        if selection != Some(2) && selection != Some(3) {
-            if selection.is_none() {
-                set(c"LANG", name);
-                set(c"LANGUAGE", c"");
-            }
-            if selection != Some(1) {
-                set(c"LC_MESSAGES", name);
-                set_helplang_default(Some(name.into()));
-            }
-        }
-        set_lang_var();
-        reovim_maketitle();
     }
+    let set = |key: &CStr, value: &CStr| access::os_setenv(key, value, true);
+    set(c"LC_ALL", c"");
+    if selection != Some(2) && selection != Some(3) {
+        if selection.is_none() {
+            set(c"LANG", name);
+            set(c"LANGUAGE", c"");
+        }
+        if selection != Some(1) {
+            set(c"LC_MESSAGES", name);
+            set_helplang_default(Some(name.into()));
+        }
+    }
+    set_lang_var();
+    reovim_maketitle();
 }
 
 /// Safe Rust cache of `locale -a` entries, replacing `AVAILABLE` (`xmalloc`/`xmemdupz`/`xfree`),
@@ -378,16 +386,18 @@ pub extern "C" fn lang_init() {
         if access::env_exists(c"LANG", true) {
             return;
         }
-        let mut buf = [0u8; 50];
-        // SAFETY: `buf` is a 50-byte stack buffer; `LocaleRefGetPartString` writes up to 40 bytes.
-        let applied = unsafe {
-            LocaleRefGetPartString(ptr::null(), LOCALE_PRIMARY_MASK, 40, buf.as_mut_ptr()) == 0
-                && format_apple_lang(&mut buf).is_some_and(|lang| {
-                    access::os_setenv(c"LANG", lang, true);
-                    setlocale(LC_ALL, c"".as_ptr().cast());
-                    true
-                })
-        };
+        let mut buf = LocalePartBuf([0u8; 50]);
+        let applied = LocaleRefGetPartString(
+            SYSTEM_LOCALE,
+            LOCALE_PRIMARY_MASK,
+            LOCALE_PART_CAP,
+            &mut buf,
+        ) == 0
+            && format_apple_lang(&mut buf.0).is_some_and(|lang| {
+                access::os_setenv(c"LANG", lang, true);
+                set_locale(LC_ALL, c"");
+                true
+            });
         if applied {
             numeric_c();
         } else {
