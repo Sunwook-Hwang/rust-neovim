@@ -92,7 +92,6 @@ check_upcall_l6g!(
     rust(LiveWindow<'_>) -> ()
 );
 check_upcall_l6g!(reovim_upcall_l6g_stl_draw_tabline, rust() -> ());
-check_upcall_l6g!(reovim_upcall_l6g_stl_get_trans_bufname, (V));
 check_upcall_l6g!(reovim_upcall_l6g_stl_global_attribute, (i32) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_stl_build_stl_str_hl, (V, *mut u8, usize, *mut u8, i32, i32, u32, i32, V, *mut usize, V, V) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_pum_visible, () -> bool);

@@ -82,17 +82,19 @@ fn file(list: &ListHandle, name: &CStr, m: &mut Match) {
             return;
         }
         let mut line = 1i32;
-        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        while !crate::fileio::stdio::vim_fgets(io, 1025, fd)
+        let mut text = [0; 1025];
+        while !crate::fileio::stdio::vim_fgets(text.as_mut_ptr(), 1025, fd)
             && !reovim_base::editor_globals::got_int()
         {
-            if m.is_match(CStr::from_ptr(io.cast())) {
+            if m.is_match(CStr::from_bytes_until_nul(&text).unwrap_or_default()) {
                 let (start, end) = m.range(0).unwrap_or_default();
-                let io_slice = core::slice::from_raw_parts_mut(io, 1025);
-                trim_trailing_signed_ws(io_slice);
+                trim_trailing_signed_ws(&mut text);
                 let new = flow::NewEntry {
                     name: Some(name),
-                    text: CStr::from_ptr(io.cast()).to_owned().into(),
+                    text: CStr::from_bytes_until_nul(&text)
+                        .unwrap_or_default()
+                        .to_owned()
+                        .into(),
                     line,
                     column: start as i32 + 1,
                     end_column: end as i32 + 1,

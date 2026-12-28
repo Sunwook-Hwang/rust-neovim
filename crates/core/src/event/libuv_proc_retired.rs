@@ -8,11 +8,11 @@
 )]
 
 use crate::runtime_rs::uv::error::UvError;
-use crate::startup::globals_retired as globals;
 use core::{
     ffi::c_void,
     sync::atomic::{AtomicBool, AtomicI32},
 };
+use std::ffi::CString;
 
 pub(crate) use crate::logging::file::log_uv_handles;
 pub use crate::upcalls_features::{
@@ -212,47 +212,30 @@ pub fn server_init_non_uv_reason(status: i32) -> &'static core::ffi::CStr {
     if status == 1 { c"empty address" } else { c"?" }
 }
 
-/// Pure Safe Rust formatter for server initialization errors into a NUL-terminated byte buffer.
-pub fn format_server_init_error(
-    supplied: bool,
-    reason: &[u8],
-    address: &[u8],
-    dst: &mut [u8],
-) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
+/// The text of a server initialization error, cut where nvim's `IObuff` ends.
+pub fn format_server_init_error(supplied: bool, reason: &[u8], address: &[u8]) -> CString {
     let prefix: &[u8] = if supplied {
         b"Failed to --listen: "
     } else {
         b"Failed $NVIM_LISTEN_ADDRESS: "
     };
-    let max_len = dst.len() - 1;
-    let mut pos = 0usize;
-    for part in [prefix, reason, b": \"", address, b"\""] {
-        let take = part.len().min(max_len.saturating_sub(pos));
-        dst[pos..pos + take].copy_from_slice(&part[..take]);
-        pos += take;
-    }
-    dst[pos] = 0;
-    pos
+    let mut text = [prefix, reason, b": \"", address, b"\""].concat();
+    text.truncate(IOSIZE - 1);
+    CString::new(text).expect("the parts are C strings")
 }
 
-pub(crate) fn reovim_server_init_error(
+pub(crate) fn server_init_error(
     supplied: bool,
     status: i32,
     address: Option<&core::ffi::CStr>,
-) {
+) -> CString {
     let reason = if status < 0 {
         UvError(status).text()
     } else {
         server_init_non_uv_reason(status)
     };
     let addr = address.map_or(b"".as_slice(), core::ffi::CStr::to_bytes);
-    // SAFETY: `IObuff` is the main-thread `IOSIZE`-byte diagnostic buffer.
-    let io_buf =
-        unsafe { core::slice::from_raw_parts_mut(globals::IObuff.get().cast::<u8>(), IOSIZE) };
-    format_server_init_error(supplied, reason.to_bytes(), addr, io_buf);
+    format_server_init_error(supplied, reason.to_bytes(), addr)
 }
 
 #[cfg(test)]
@@ -272,16 +255,16 @@ mod libuv_proc_retired_safe_tests {
         assert_eq!(server_init_non_uv_reason(0), c"?");
         assert_eq!(server_init_non_uv_reason(2), c"?");
 
-        let mut buf = [0u8; 64];
-        let n = format_server_init_error(true, b"empty address", b"/tmp/s", &mut buf);
         assert_eq!(
-            &buf[..=n],
-            b"Failed to --listen: empty address: \"/tmp/s\"\0"
+            format_server_init_error(true, b"empty address", b"/tmp/s").as_c_str(),
+            c"Failed to --listen: empty address: \"/tmp/s\""
         );
-        let mut small = [0u8; 16];
-        let m = format_server_init_error(false, b"bad", b"addr", &mut small);
-        assert_eq!(m, 15);
-        assert_eq!(&small, b"Failed $NVIM_LI\0");
+        let long = format_server_init_error(false, b"bad", &[b'a'; 2000]);
+        assert_eq!(long.as_bytes().len(), 1024);
+        assert!(
+            long.as_bytes()
+                .starts_with(b"Failed $NVIM_LISTEN_ADDRESS: bad: \"aaa")
+        );
     }
 
     #[test]

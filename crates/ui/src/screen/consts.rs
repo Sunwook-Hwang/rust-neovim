@@ -51,10 +51,8 @@ pub(crate) const WIN_STATUS_CURSOR: usize = 712;
 pub(crate) const WIN_STATUS_EMPTY: usize = 740;
 /// `offsetof(win_T, w_stl_visual_pos)`
 pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
-/// `NameBuff`
-pub(crate) const NAME_BUFFER: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
 /// `MAXPATHL`
-pub(crate) const NAME_BUFFER_SIZE: i32 = 4096;
+pub(crate) const NAME_BUFFER_SIZE: usize = 4096;
 /// `MIN_COLUMNS`
 pub(crate) const MIN_COLUMNS: i32 = 12;
 pub(crate) const SEARCH_HIGHLIGHT: *mut crate::matches::Search =

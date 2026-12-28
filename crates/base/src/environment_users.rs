@@ -84,11 +84,10 @@ fn collect_usernames() -> Vec<CString> {
             }
         }
         endpwent();
-        let remote = crate::upcalls::reovim_upcall_l0_os_getenv_noalloc(c"USER".as_ptr().cast());
-        if !remote.is_null() && *remote != 0 {
-            let name = CStr::from_ptr(remote.cast());
-            if !collected.iter().any(|local| local.as_c_str() == name) {
-                let user = getpwnam(remote).cast::<Passwd>();
+        let remote = crate::upcalls::reovim_upcall_l0_getenv(c"USER");
+        if let Some(name) = remote.and_then(|name| CString::new(name).ok()) {
+            if !collected.contains(&name) {
+                let user = getpwnam(name.as_ptr().cast()).cast::<Passwd>();
                 if !user.is_null() {
                     let pw_name = (*user).pw_name;
                     if !pw_name.is_null() && *pw_name != 0 {

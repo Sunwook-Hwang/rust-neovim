@@ -4,7 +4,7 @@
 use super::{main_retired as host, params::StartupParams};
 use crate::script::{Call, Keep};
 use crate::{
-    environment::access::os_getenv_noalloc,
+    environment::access::getenv_bytes,
     event::socket::is_tcp_address,
     script::{
         api_object::{ApiArray, ApiData, ApiError, ApiObject},
@@ -134,8 +134,8 @@ pub(super) unsafe fn remote_request(
                 let _ = stderr.write_all(b"\n");
                 host::os_exit(1);
             }
-            let parent = os_getenv_noalloc(c"NVIM".as_ptr().cast());
-            if !parent.is_null() && addr_cstr == Some(CStr::from_ptr(parent.cast())) {
+            let parent = getenv_bytes(c"NVIM");
+            if parent.is_some() && addr_cstr.map(CStr::to_bytes) == parent.as_deref() {
                 let _ = stderr.write_all(
                     b"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n",
                 );

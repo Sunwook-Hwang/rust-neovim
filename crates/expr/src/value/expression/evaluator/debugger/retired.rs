@@ -24,13 +24,7 @@ use std::rc::Rc;
 // RE_MAGIC + RE_STRING
 const REGEX_FLAGS: i32 = 3;
 
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
-    crate::startup::globals_retired::NameBuff.get().cast()
-}
 use crate::environment::expand::expand_env_save_c as expand_env_save;
-use crate::environment::home::home_replace_c as home_replace;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
 use crate::message::msg_cstr;
 pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
@@ -337,39 +331,30 @@ pub(super) fn compile_file_pattern(name: &CStr) -> Option<crate::regex::Match> {
 /// Safe Rust `:breaklist` single-entry formatter (handles `home_replace` for file breakpoints).
 pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i32) {
     use crate::message::{FormatArg, smsg_fmt};
-    // SAFETY: `name` is a valid NUL-terminated C string; `NameBuff` has `MAXPATHL` writable bytes.
-    unsafe {
-        if kind == BreakKind::Expr {
-            smsg_fmt(
-                0,
-                c"%3d  expr %s",
-                &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
-            );
-            return;
-        }
-        let display_ptr: *const u8 = if kind == BreakKind::File {
-            home_replace(
-                ptr::null_mut(),
-                name.as_ptr().cast(),
-                (&raw mut (*NameBuff())).cast(),
-                MAXPATHL,
-                true,
-            );
-            (&raw const (*NameBuff())).cast()
-        } else {
-            name.as_ptr().cast()
-        };
+    if kind == BreakKind::Expr {
         smsg_fmt(
             0,
-            c"%3d  %s %s  line %lld",
-            &[
-                FormatArg::Signed(i64::from(number)),
-                FormatArg::Str(kind.label_cstr()),
-                FormatArg::from_ptr(display_ptr),
-                FormatArg::Signed(i64::from(line)),
-            ],
+            c"%3d  expr %s",
+            &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
         );
+        return;
     }
+    let shown = if kind == BreakKind::File {
+        let name = crate::environment::home::shown_buffer_name(None, Some(name), MAXPATHL);
+        std::borrow::Cow::Owned(std::ffi::CString::new(name).unwrap_or_default())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    smsg_fmt(
+        0,
+        c"%3d  %s %s  line %lld",
+        &[
+            FormatArg::Signed(i64::from(number)),
+            FormatArg::Str(kind.label_cstr()),
+            FormatArg::Str(&shown),
+            FormatArg::Signed(i64::from(line)),
+        ],
+    );
 }
 
 /// The line that the user types at the prompt of the debugger.

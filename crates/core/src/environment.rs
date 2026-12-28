@@ -11,14 +11,12 @@ pub mod stdpaths;
 #[cfg(windows)]
 pub use access::reovim_restore_env_var;
 pub use access::{reovim_env_init, reovim_os_unsetenv};
-pub use access::{reovim_os_env_exists, reovim_os_getenv, reovim_os_getenv_noalloc};
+pub use access::{reovim_os_env_exists, reovim_os_getenv};
 pub use expand::reovim_expand_env;
 pub use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;
 pub use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
-pub use stdpaths::{
-    reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var, store_display_name,
-};
+pub use stdpaths::{appname_bytes, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var};
 
 use crate::allocation::{xfree, xmemdupz};
 use core::{

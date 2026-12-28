@@ -420,6 +420,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             found = true;
                             let mut aux = start;
                             p = start;
+                            let mut joined = [0u8; IO_SIZE];
+                            let joined = joined.as_mut_ptr();
                             'completion: {
                                 let compl_len =
                                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
@@ -445,7 +447,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
                                     && n == compl_len as usize
                                 {
-                                    ptr::copy_nonoverlapping(aux, retired::io_buffer(), n);
+                                    ptr::copy_nonoverlapping(aux, joined, n);
                                     if active.is_empty() {
                                         if line_number >= end_line {
                                             break 'completion;
@@ -472,19 +474,15 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     p = aux.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(core::ffi::CStr::from_ptr(aux.cast()).to_bytes()));
                                     p = p.add(crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(core::ffi::CStr::from_ptr(p.cast()).to_bytes()));
                                     if p > aux {
-                                        if *aux != b')' && *retired::io_buffer().add(n - 1) != b'\t'
-                                        {
-                                            if *retired::io_buffer().add(n - 1) != b' ' {
-                                                *retired::io_buffer().add(n) = b' ';
+                                        if *aux != b')' && *joined.add(n - 1) != b'\t' {
+                                            if *joined.add(n - 1) != b' ' {
+                                                *joined.add(n) = b' ';
                                                 n += 1;
                                             }
                                             if reovim_base::option_values::JOINSPACES.get()
-                                                && matches!(
-                                                    *retired::io_buffer().add(n - 2),
-                                                    b'.' | b'?' | b'!'
-                                                )
+                                                && matches!(*joined.add(n - 2), b'.' | b'?' | b'!')
                                             {
-                                                *retired::io_buffer().add(n) = b' ';
+                                                *joined.add(n) = b' ';
                                                 n += 1;
                                             }
                                         }
@@ -492,16 +490,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                             p = aux.add(IO_SIZE - n - 1);
                                         }
                                         let extra = p.offset_from(aux) as usize;
-                                        ptr::copy_nonoverlapping(
-                                            aux,
-                                            retired::io_buffer().add(n),
-                                            extra,
-                                        );
+                                        ptr::copy_nonoverlapping(aux, joined.add(n), extra);
                                         n += extra;
                                         continuation = true;
                                     }
-                                    *retired::io_buffer().add(n) = 0;
-                                    aux = retired::io_buffer();
+                                    *joined.add(n) = 0;
+                                    aux = joined;
                                     if n == compl_len as usize {
                                         break 'completion;
                                     }

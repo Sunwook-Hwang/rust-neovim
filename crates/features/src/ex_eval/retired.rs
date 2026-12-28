@@ -241,14 +241,6 @@ pub mod life {
             .get()
             .cast::<*mut Exception>()
     }
-    #[inline(always)]
-    pub(crate) fn io() -> *mut u8 {
-        crate::startup::globals_retired::IObuff.get().cast::<u8>()
-    }
-    #[inline(always)]
-    pub(crate) fn io_size() -> usize {
-        IOSIZE
-    }
     pub(crate) use super::set_exception_text as set_text;
     #[inline(always)]
     pub(crate) fn verbose_enter() -> unsafe extern "C-unwind" fn() {

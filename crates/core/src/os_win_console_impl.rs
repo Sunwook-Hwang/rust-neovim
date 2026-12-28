@@ -2,7 +2,7 @@
 use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::xfree,
-    environment::{reovim_os_getenv, reovim_os_getenv_noalloc},
+    environment::{access::getenv_bytes, reovim_os_getenv},
     filesystem::os_path_exists,
 };
 use core::{
@@ -179,8 +179,7 @@ pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
     supported: i32,
 ) {
     unsafe {
-        let ansi = reovim_os_getenv_noalloc(c"ConEmuANSI".as_ptr().cast());
-        let conemu = !ansi.is_null() && CStr::from_ptr(ansi.cast()) == c"ON";
+        let conemu = getenv_bytes(c"ConEmuANSI").as_deref() == Some(b"ON".as_slice());
         let h = _get_osfhandle(out);
         let mut mode = 0;
         let vtp = h != -1

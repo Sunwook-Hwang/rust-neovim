@@ -59,22 +59,9 @@ upcall_export!(
     )
 );
 upcall_export!(reovim_upcall_l2_need_conversion, (fenc: *const u8) -> bool, super::encoding::reovim_fileio_need_conversion(fenc));
-upcall_export!(
-    reovim_upcall_l2_add_quoted_fname,
-    (ret_buf: *mut u8, buf_len: usize, buf: *const c_void, fname: *const u8),
-    if !ret_buf.is_null() && buf_len > 0 {
-        super::messages::quoted(
-            core::slice::from_raw_parts_mut(ret_buf, buf_len),
-            LiveBuffer::find(buf.cast_mut()),
-            (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-        );
-    }
-);
-upcall_export!(safe reovim_upcall_l2_msg_add_lines, (insert_space: i32, lnum: i32, nchars: i64), super::messages::count(insert_space, lnum, nchars));
 upcall_export!(reovim_upcall_l2_buf_store_file_info, (buf: *mut c_void, file_info: *const c_void), super::retired::c_buf_store_file_info(buf, file_info.cast()));
 upcall_export!(reovim_upcall_l2_get_fio_flags, (name: *const u8) -> i32, super::encoding::reovim_fileio_encoding_flags(name));
 upcall_export!(reovim_upcall_l2_modname, (fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8, super::retired::c_modname(fname, ext, prepend_dot));
-upcall_export!(safe reovim_upcall_l2_msg_add_fileformat, (eol_type: i32) -> bool, super::messages::format(eol_type));
 upcall_export!(
     reovim_upcall_l2_set_rw_fname,
     (fname: *const u8, sfname: *const u8) -> i32,

@@ -8,6 +8,11 @@
 use core::ffi::c_char;
 
 #[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "Rust" {
+    /// The value of an environment variable, `None` when it is unset or empty.
+    pub safe fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>>;
+}
+
 unsafe extern "C-unwind" {
     /// `clear_sb_text(all)` of `message.c`: drop the scrollback to free memory.
     pub safe fn clear_sb_text(all: bool);
@@ -30,8 +35,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
     /// Writes the text shown for `c` into `text`, up to a NUL.
     pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
-    /// `reovim_os_getenv_noalloc(name)` callback for `environment_users`.
-    pub fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8;
     /// `semsg_bytes(ptr, len)` callback for `environment_{identity,users}` on Windows.
     pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     /// `utf16_to_utf8(...)` callback for `environment_{identity,users}` on Windows.

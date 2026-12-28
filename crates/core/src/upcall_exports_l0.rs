@@ -44,11 +44,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, le
 }
 
 /// # Safety
-/// Forwards `reovim_os_getenv_noalloc` for `reovim-base::environment_users`.
-#[unsafe(export_name = "reovim_upcall_l0_os_getenv_noalloc")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8 {
-    // SAFETY: caller upholds NUL-terminated `name` pointer contract.
-    unsafe { crate::environment::access::reovim_os_getenv_noalloc(name) }
+/// The value of an environment variable for `reovim-base::environment_users`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>> {
+    crate::environment::access::getenv_bytes(name)
 }
 
 /// # Safety

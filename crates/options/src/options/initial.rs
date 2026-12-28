@@ -97,19 +97,29 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
         lifecycle::change_option_default(BACKUP_INDEX,DefaultValue::Text(OptionText::copy_of(&output[..output.len()-1])));
     }
 });
-option_cb!(reovim_set_init_expand_env,()->(),{
+/// `set_init_2()`: expands the environment variables in the defaults of the text options.
+pub fn reovim_set_init_expand_env() {
     for index in 0..super::OPTION_COUNT as i32 {
-        let option=lifecycle::reovim_get_option(index);let flags=option.flags();
-        if flags&2!=0 {continue;}
-        let OptionVariable::Text(variable)=option.variable else {continue;};
-        let value=variable.read();
-        let text=if flags&(1<<15)!=0 {crate::options::retired::translate(value.as_ptr().cast()).cast_mut()}else{reovim_option_expand(index,ptr::null())};
-        if !text.is_null() {
-            variable.set(bytes(text));
-            lifecycle::change_option_default(index,DefaultValue::Text(OptionText::copy_of(bytes(text))));
+        let option = lifecycle::reovim_get_option(index);
+        let flags = option.flags();
+        if flags & 2 != 0 {
+            continue;
+        }
+        let OptionVariable::Text(variable) = option.variable else {
+            continue;
+        };
+        let value = variable.read();
+        let text = if flags & (1 << 15) != 0 {
+            Some(value.to_bytes().to_vec())
+        } else {
+            option_expand(index, None)
+        };
+        if let Some(text) = text {
+            variable.set(&text);
+            lifecycle::change_option_default(index, DefaultValue::Text(OptionText::copy_of(&text)));
         }
     }
-});
+}
 /// Sets `fenc_default` from the locale's encoding, `"utf-8"` when it names none.
 pub fn set_init_fenc_default() {
     let encoding = crate::value::mbyte::enc_locale_bytes().unwrap_or_else(|| b"utf-8".to_vec());

@@ -477,15 +477,14 @@ pub mod host_fns {
         emit_emsg(c"E95: Buffer with this name already exists");
     }
     #[inline]
-    pub(crate) fn buffer_delete_error(io_buf: &mut [u8], action: i32) {
-        let msg: &[u8] = if action == super::UNLOAD_BUFFER_ACTION {
-            b"E515: No buffers were unloaded"
+    pub(crate) fn buffer_delete_error(action: i32) -> &'static CStr {
+        if action == super::UNLOAD_BUFFER_ACTION {
+            c"E515: No buffers were unloaded"
         } else if action == super::DELETE_BUFFER_ACTION {
-            b"E516: No buffers were deleted"
+            c"E516: No buffers were deleted"
         } else {
-            b"E517: No buffers were wiped out"
-        };
-        copy_cstr_into(io_buf, msg);
+            c"E517: No buffers were wiped out"
+        }
     }
     #[inline]
     pub(crate) fn buffer_delete_report(action: i32, count: i32) {
@@ -524,8 +523,8 @@ pub mod host_fns {
         crate::message::msg_putchar_safe(b'\n' as i32);
     }
     #[inline]
-    pub(crate) fn list_message_output(text: &CStr) {
-        crate::message::msg_outtrans_bytes(text.to_bytes(), 0, false);
+    pub(crate) fn list_message_output(text: &[u8]) {
+        crate::message::msg_outtrans_bytes(text, 0, false);
     }
     #[inline]
     pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32) {

@@ -1,13 +1,16 @@
 //! File read/write progress and localized file summary text.
 use super::retired::msg_listdo_overwrite;
 use crate::{
-    environment::reovim_home_replace,
+    environment::home::shown_buffer_name,
     message::{
         reovim_msg_check_for_delay, reovim_msg_clr_eos, reovim_msg_putchar, reovim_msg_start,
     },
 };
 use core::ffi::CStr;
-use reovim_base::typed_refs::{LiveBuffer, buf};
+use reovim_base::typed_refs::LiveBuffer;
+
+/// The size of a file message with its NUL.
+pub(crate) const IOSIZE: usize = 1025;
 
 fn should_add_fileformat(eol: i32, is_windows: bool) -> bool {
     eol == 2 || (eol == 0 && is_windows) || (eol == 1 && !is_windows)
@@ -48,35 +51,18 @@ pub(super) fn append_cstr_bytes(dst: &mut [u8], text: &[u8]) {
     dst[existing + take] = 0;
 }
 
-pub(super) fn quoted(dst: &mut [u8], buffer: Option<LiveBuffer<'_>>, name: Option<&CStr>) {
-    if dst.is_empty() {
-        return;
-    }
-    let help = buffer.is_some_and(|b| b.read(buf::HELP));
-    dst[0] = b'"';
-    let name_ptr = name.unwrap_or(c"-stdin-").as_ptr().cast();
-    // SAFETY: `dst` has at least 1 byte; `dst[1..]` has `dst.len() - 1` writable bytes and `name_ptr` is NUL-terminated.
-    unsafe {
-        reovim_home_replace(
-            help,
-            name_ptr,
-            dst.as_mut_ptr().add(1),
-            dst.len().saturating_sub(4),
-            true,
-        );
-    }
-    append_cstr_bytes(dst, b"\" ");
-}
-
-pub(super) fn with_io_buf<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
-    // SAFETY: Global message I/O buffer is initialized on the main thread for `io_capacity()` bytes.
-    let io_buf = unsafe {
-        core::slice::from_raw_parts_mut(
-            crate::message::host::io_buffer(),
-            crate::message::host::io_capacity(),
-        )
-    };
-    f(io_buf)
+/// The start of a file message: the name of the file in quotes, in a buffer of `IOSIZE` bytes.
+pub(crate) fn quoted(
+    buffer: Option<LiveBuffer<'_>>,
+    name: Option<&CStr>,
+    capacity: usize,
+) -> [u8; IOSIZE] {
+    let mut text = [0; IOSIZE];
+    text[0] = b'"';
+    let name = shown_buffer_name(buffer, Some(name.unwrap_or(c"-stdin-")), capacity - 4);
+    text[1..=name.len()].copy_from_slice(&name);
+    append_cstr_bytes(&mut text[..capacity], b"\" ");
+    text
 }
 
 pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
@@ -84,11 +70,8 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
     if reovim_base::editor_globals::msg_silent() != 0 {
         return;
     }
-    with_io_buf(|io_buf| {
-        let quoted_len = io_buf.len().saturating_sub(100);
-        quoted(&mut io_buf[..quoted_len], buf, name);
-        append_cstr_bytes(io_buf, text.to_bytes());
-    });
+    let mut shown = quoted(buf, name, IOSIZE - 100);
+    append_cstr_bytes(&mut shown, text.to_bytes());
     let scroll = reovim_base::editor_globals::msg_scroll();
     if reovim_base::option_values::shortmess(b'O')
         && msg_listdo_overwrite() == 0
@@ -107,14 +90,10 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
     reovim_base::editor_globals::set_msg_scroll(scroll);
     reovim_base::editor_globals::set_msg_scrolled_ign(true);
     if text.to_bytes().is_empty() {
-        // A copy: the autocommands of the message may use the shared buffer.
-        let mut shown = with_io_buf(|io_buf| io_buf.to_vec());
         crate::message::msg_progress_buf(&mut shown, c"bufwrite", c"running", 0, false, true);
     } else {
-        let mut shown = with_io_buf(|io_buf| {
-            let end = io_buf.iter().position(|&b| b == 0).unwrap_or(io_buf.len());
-            io_buf[..end].to_vec()
-        });
+        let end = shown.iter().position(|&b| b == 0).unwrap_or(IOSIZE);
+        let mut shown = shown[..end].to_vec();
         let start = crate::message::msg_may_trunc_bytes(false, &mut shown);
         crate::message::msg_outtrans_bytes(&shown[start..], 0, false);
     }
@@ -122,18 +101,20 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
     reovim_base::editor_globals::set_msg_scrolled_ign(false);
 }
 
-pub(super) fn format(eol: i32) -> bool {
+/// `msg_add_fileformat()`: adds a file format to `message` that is not the usual one.
+pub(crate) fn format(message: &mut [u8], eol: i32) -> bool {
     if !should_add_fileformat(eol, cfg!(windows)) {
         return false;
     }
-    with_io_buf(|io_buf| append_cstr_bytes(io_buf, fileformat_tag(eol)));
+    append_cstr_bytes(message, fileformat_tag(eol));
     true
 }
 
-pub(super) fn count(insert: i32, lines: i32, bytes: i64) {
+/// `msg_add_lines()`: adds the lines and bytes of a file to `message`.
+pub(crate) fn count(message: &mut [u8], insert: bool, lines: i32, bytes: i64) {
     let short_l = reovim_base::option_values::shortmess(b'l');
-    let summary = format_file_count_summary(insert != 0, short_l, lines, bytes);
-    with_io_buf(|io_buf| append_cstr_bytes(io_buf, summary.as_bytes()));
+    let summary = format_file_count_summary(insert, short_l, lines, bytes);
+    append_cstr_bytes(message, summary.as_bytes());
 }
 
 #[cfg(test)]

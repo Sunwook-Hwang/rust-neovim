@@ -11,6 +11,7 @@ pub fn dump_write_copy_stats() {
     }
 }
 
+use crate::fileio::messages;
 use reovim_base::conversion::{Iconv, Stop};
 
 /// What is written, and what converts it.
@@ -377,7 +378,8 @@ impl WriteError {
     }
 }
 
-fn emit_err(error: &WriteError) {
+/// Gives the error of a write; `shown` is the quoted name of the file.
+fn emit_err(error: &WriteError, shown: &[u8]) {
     if error.interrupted {
         crate::message::emsg_interrupted();
         return;
@@ -386,21 +388,15 @@ fn emit_err(error: &WriteError) {
     let num_str = error.number.unwrap_or("");
     let msg_str = error.message.as_deref().unwrap_or("");
     let err_ptr = crate::runtime_rs::uv::error::UvError(error.argument).message_ptr();
-    // SAFETY: `IO_BUFFER` and `UvError::message_ptr` are valid NUL-terminated C strings on the main thread.
-    let (io_buf, err_str) = unsafe {
-        let io_buf = if super::IO_BUFFER.is_null() {
-            &[]
-        } else {
-            CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes()
-        };
-        let err_str = if err_ptr.is_null() {
+    // SAFETY: `UvError::message_ptr` is null or a NUL-terminated static text.
+    let err_str = unsafe {
+        if err_ptr.is_null() {
             ""
         } else {
             CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-        };
-        (io_buf, err_str)
+        }
     };
-    super::host::emit_write_error(kind, num_str, msg_str, io_buf, err_str);
+    super::host::emit_write_error(kind, num_str, msg_str, shown, err_str);
 }
 #[allow(clippy::too_many_arguments)]
 fn get_fileinfo_os(
@@ -1905,12 +1901,11 @@ pub fn buf_write(
                 filename = short_name;
             }
             if !filtering {
-                eval_retired::reovim_write_quoted_name(
-                    1025,
-                    live_buf.as_ref(),
-                    CStr::from_ptr(filename.cast()),
+                let io_buf = &mut messages::quoted(
+                    Some(live_buf.as_ref()),
+                    Some(CStr::from_ptr(filename.cast())),
+                    messages::IOSIZE,
                 );
-                let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
                 let mut space = false;
                 if state.conversion_error != 0 {
                     write_message_append(io_buf, c" CONVERSION ERROR");
@@ -1939,10 +1934,10 @@ pub fn buf_write(
                     write_message_append(io_buf, c"[noeol]");
                     space = true;
                 }
-                if eval_retired::msg_add_fileformat(file_format) {
+                if messages::format(io_buf, file_format) {
                     space = true;
                 }
-                eval_retired::reovim_write_message_counts(space, line, characters);
+                messages::count(io_buf, space, line, characters);
                 if !reovim_base::option_values::shortmess(super::SHORTMESS_WRITE_FLAG) {
                     let abbreviated =
                         reovim_base::option_values::shortmess(super::SHORTMESS_ABBREVIATION_FLAG);
@@ -2063,12 +2058,13 @@ pub fn buf_write(
         super::host::write_free_acl(acl);
         if error.has_message() {
             let msg_name = if cfg!(unix) { filename } else { short_name };
-            eval_retired::reovim_write_quoted_name(
-                925,
-                live_buf.as_ref(),
-                CStr::from_ptr(msg_name.cast()),
+            let shown = messages::quoted(
+                Some(live_buf.as_ref()),
+                Some(CStr::from_ptr(msg_name.cast())),
+                messages::IOSIZE - 100,
             );
-            emit_err(&error);
+            let end_of_name = shown.iter().position(|&b| b == 0).unwrap_or(messages::IOSIZE);
+            emit_err(&error, &shown[..end_of_name]);
             status = 0;
             if end == 0 {
                 super::host::write_damage_warning();

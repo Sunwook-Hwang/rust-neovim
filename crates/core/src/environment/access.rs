@@ -8,7 +8,6 @@ const UV_EINVAL: i32 = -22;
 const UV_EINVAL: i32 = -4071;
 
 const LOGLVL_ERR: i32 = 4;
-const MAXPATHL: usize = 4096;
 
 #[cfg(windows)]
 use crate::ffi::libc_ext::_putenv_s;
@@ -61,21 +60,6 @@ pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
             return ptr::null_mut();
         };
         xmemdupz(value.as_ptr().cast(), value.len()).cast()
-    }
-}
-
-pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name`; `NameBuff` is `MAXPATHL` bytes on the main thread.
-    unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        let Some(value) = getenv_bytes(name_cstr) else {
-            return ptr::null_mut();
-        };
-        let buf = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-        let copy_len = value.len().min(MAXPATHL - 1);
-        ptr::copy_nonoverlapping(value.as_ptr(), buf, copy_len);
-        *buf.add(copy_len) = 0;
-        buf
     }
 }
 
@@ -229,7 +213,6 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
 }
 
 pub(crate) use reovim_os_getenv as os_getenv;
-pub use reovim_os_getenv_noalloc as os_getenv_noalloc;
 pub(crate) use reovim_os_unsetenv as os_unsetenv;
 
 #[cfg(test)]

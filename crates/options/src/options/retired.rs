@@ -21,8 +21,6 @@ pub(crate) use super::option_retired::table::{
     OPT_BKC_VALUES, OPT_BT_VALUES, OPT_COT_VALUES, OPT_DIP_ALGORITHM_VALUES, OPT_DIP_INLINE_VALUES,
     OPT_SCL_VALUES, OPT_SPO_VALUES, OPT_SSOP_VALUES, OPT_TC_VALUES, OPT_VE_VALUES,
 };
-use crate::startup::globals_retired::IObuff;
-use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 
@@ -822,14 +820,6 @@ pub(super) mod host_fns {
         c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified"
             .as_ptr()
             .cast()
-    }
-    #[inline(always)]
-    pub fn name_buffer() -> *mut u8 {
-        NameBuff.get().cast()
-    }
-    #[inline(always)]
-    pub fn io_buffer() -> *mut u8 {
-        IObuff.get().cast()
     }
     #[inline(always)]
     pub(crate) fn sandbox_error() -> *const u8 {

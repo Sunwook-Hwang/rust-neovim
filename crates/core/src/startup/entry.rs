@@ -2,8 +2,8 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{
-    buffers, commands, config, early, main_retired as host, params::StartupParams as Params,
-    remote, scan, windows,
+    buffers, commands, config, diagnostics, early, main_retired as host,
+    params::StartupParams as Params, remote, scan, windows,
 };
 use crate::{
     environment::stdpaths::appname_is_valid,
@@ -261,9 +261,9 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
             ui_client_run();
         }
         debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
-        let listen = params.listen_addr;
-        if !server::init((!listen.is_null()).then(|| core::ffi::CStr::from_ptr(listen.cast()))) {
-            host::entry_server_error();
+        let address = params.listen_addr;
+        if let Err(error) = server::init((!address.is_null()).then(|| CStr::from_ptr(address))) {
+            diagnostics::mainerr(&error, None, None);
         }
         host::startup_time_msg(c"expanding arguments");
         has_fname

@@ -166,10 +166,6 @@ pub mod user_host {
         c"E454: Function list was modified".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn io_buffer() -> *mut u8 {
-        globals_retired::IObuff.get().cast()
-    }
-    #[inline(always)]
     pub fn local_usage() -> *mut *mut bool {
         super::super::super::retired::eval_lavars_used_ptr()
     }

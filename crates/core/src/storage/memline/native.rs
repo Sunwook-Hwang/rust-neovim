@@ -146,7 +146,6 @@ pub(crate) use crate::paths::retired::{
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
 };
-pub(super) use crate::startup::globals_retired::NameBuff;
 use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{
@@ -157,14 +156,8 @@ pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
-use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-#[inline]
-fn get_trans_bufname(buf: LiveBuffer<'_>) {
-    // SAFETY: `LiveBuffer` guarantees a live `buf_T` on the editor main thread.
-    unsafe { dn_get_trans_bufname(buf.as_ptr() as _) }
-}
 #[inline]
 fn set_fileformat(format: i32, flags: i32) {
     dn_set_fileformat(format as _, flags as _)
@@ -228,20 +221,13 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
     }
     match kind {
         1 => {
-            // SAFETY: Called on the main thread; `buf` is a live `buf_T` and `get_trans_bufname`
-            // writes a NUL-terminated path into `NameBuff`.
-            let text = unsafe {
-                LiveBuffer::find(buf).map(|buf_ref| {
-                    get_trans_bufname(buf_ref);
-                    crate::paths::native::shorten_dir(
-                        &mut *NameBuff.get().cast::<[u8; crate::paths::MAXPATHL]>(),
-                        0,
-                    );
-                    let fnum = buf_ref.number();
-                    let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
-                    format_ml_missing_line_message(number, fnum, &name)
-                })
-            };
+            let text = LiveBuffer::find(buf).map(|buffer| {
+                let mut name = crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer)
+                    .into_bytes_with_nul();
+                let length = crate::paths::native::shorten_dir_name(&mut name, 0);
+                let name = String::from_utf8_lossy(&name[..length]);
+                format_ml_missing_line_message(number, buffer.number(), &name)
+            });
             if let Some(text) = text {
                 emit_iemsg_bytes(text.as_bytes());
             }

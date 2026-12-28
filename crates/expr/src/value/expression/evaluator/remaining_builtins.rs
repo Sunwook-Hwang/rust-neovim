@@ -12,13 +12,7 @@ const MENU_ALL_MODES: i32 = 127;
 const EXPAND_USER_COMMAND: i32 = -1;
 /// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
 const WILD_NOSPACE: u32 = 16;
-/// `IObuff` capacity (`IOSIZE` in `globals_retired.rs`).
-const IO_BUFFER_SIZE: usize = 1025;
 
-#[inline(always)]
-fn io() -> *mut u8 {
-    funcs_retired::native::IObuff.get().cast()
-}
 /// Restores `'completeslash'` (`p_csl`) on drop on Windows; no-op elsewhere.
 #[cfg(windows)]
 struct CompleteSlashGuard(*mut u8);

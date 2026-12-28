@@ -12,9 +12,7 @@ const CHANNEL_PID_OFFSET: usize =
 const CHANNEL_TERM_OFFSET: usize = reovim_state::event::channel_facade::TERM;
 const MICROSOFT: bool = cfg!(windows);
 const EVENTS: [i32; 2] = [5, 4];
-const NAME_BUFFER: *mut u8 = NameBuff.get().cast();
 const HOST_NAME_SIZE: usize = NAME_SIZE;
-const IO: *mut u8 = IObuff.get().cast();
 const HOST_IO_SIZE: usize = IO_SIZE;
 
 /// Pure Safe Rust formatter for terminal buffer names: `"term://<cwd>//<pid>:<cmd>\0"`,
@@ -291,18 +289,18 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
-            funcs_retired::native::vim_FullName(cwd, NAME_BUFFER, HOST_NAME_SIZE, false);
-            let len = job_start_funcs_retired::reovim_job_home(
-                core::ffi::CStr::from_ptr(NAME_BUFFER.cast()),
-                core::slice::from_raw_parts_mut(IO, HOST_IO_SIZE),
+            let mut name = vec![0; HOST_NAME_SIZE];
+            funcs_retired::native::vim_FullName(cwd, name.as_mut_ptr(), HOST_NAME_SIZE, false);
+            let shown_cwd = crate::environment::home::shown_buffer_name(
+                None,
+                core::ffi::CStr::from_bytes_until_nul(&name).ok(),
+                HOST_IO_SIZE,
             );
-            let cwd_slice = core::slice::from_raw_parts(IO, len.min(HOST_IO_SIZE));
             let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
-            let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);
-            format_terminal_bufname(name_slice, cwd_slice, pid, cmd_slice);
+            format_terminal_bufname(&mut name, &shown_cwd, pid, cmd_slice);
             funcs_retired::native::setfname(
                 reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()).get_mut(),
-                Some(core::ffi::CStr::from_ptr(NAME_BUFFER.cast())),
+                core::ffi::CStr::from_bytes_until_nul(&name).ok(),
                 None,
                 true,
             );

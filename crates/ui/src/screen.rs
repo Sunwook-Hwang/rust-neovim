@@ -1920,18 +1920,21 @@ pub fn reovim_showmode() -> i32 {
                     if (reovim_base::live_state::mode_state() & 0x20) != 0 {
                         if host::curwin_live().is_some_and(|w| w.read(win::ARABIC) != 0) {
                             put_mode(c" Arabic");
-                        } else if crate::input::digraph::reovim_get_keymap_str(
-                            host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-                            c" (%s)".as_ptr().cast_mut().cast(),
-                            NAME_BUFFER,
-                            NAME_BUFFER_SIZE,
-                        ) > 0
-                        {
-                            crate::message::msg_puts_hl_bytes(
-                                core::ffi::CStr::from_ptr(NAME_BUFFER.cast()).to_bytes(),
-                                highlight,
-                                false,
-                            );
+                        } else {
+                            let mut keymap = [0; NAME_BUFFER_SIZE];
+                            if crate::input::digraph::reovim_get_keymap_str(
+                                host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
+                                c" (%s)".as_ptr().cast_mut().cast(),
+                                keymap.as_mut_ptr(),
+                                NAME_BUFFER_SIZE as i32,
+                            ) > 0
+                            {
+                                let end = keymap
+                                    .iter()
+                                    .position(|&b| b == 0)
+                                    .unwrap_or(NAME_BUFFER_SIZE);
+                                crate::message::msg_puts_hl_bytes(&keymap[..end], highlight, false);
+                            }
                         }
                     }
                     if (reovim_base::live_state::mode_state() & 0x10) != 0

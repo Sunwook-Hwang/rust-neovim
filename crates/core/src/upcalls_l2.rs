@@ -35,18 +35,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
     pub fn reovim_upcall_l2_filemess(buf: *mut c_void, name: *const u8, s: *const u8);
     pub fn reovim_upcall_l2_need_conversion(fenc: *const u8) -> bool;
-    pub fn reovim_upcall_l2_add_quoted_fname(
-        ret_buf: *mut u8,
-        buf_len: usize,
-        buf: *const c_void,
-        fname: *const u8,
-    );
-    pub safe fn reovim_upcall_l2_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64);
     pub fn reovim_upcall_l2_buf_store_file_info(buf: *mut c_void, file_info: *const c_void);
     pub fn reovim_upcall_l2_get_fio_flags(name: *const u8) -> i32;
     pub fn reovim_upcall_l2_modname(fname: *const u8, ext: *const u8, prepend_dot: bool)
     -> *mut u8;
-    pub safe fn reovim_upcall_l2_msg_add_fileformat(eol_type: i32) -> bool;
     pub fn reovim_upcall_l2_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32;
     pub fn reovim_upcall_l2_vim_rename(from: *const u8, to: *const u8) -> i32;
     pub fn reovim_upcall_l2_vim_tempname() -> *mut u8;

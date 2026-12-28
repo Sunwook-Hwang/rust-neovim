@@ -6,7 +6,7 @@ use super::{
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
-    decoration::ApiError, environment::access::os_getenv_noalloc, message::msg_putchar,
+    decoration::ApiError, environment::access::getenv_bytes, message::msg_putchar,
     upcalls_edit::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{
@@ -14,7 +14,9 @@ use core::{
     ptr,
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::typed_refs::BufferText;
 use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 
 fn write_tab_title(out: &mut [u8], count: i32) -> usize {
     if out.is_empty() {
@@ -185,23 +187,18 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
     else {
         return;
     };
-    // SAFETY: `os_getenv_noalloc` returns null or a NUL-terminated env value on the main thread.
-    unsafe {
-        let runtime = os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
-        if runtime.is_null() {
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MissingVimruntime);
-        } else {
-            let rtp_bytes = reovim_base::option_values::RUNTIMEPATH.read();
-            let rtp_bytes = rtp_bytes.to_bytes();
-            let runtime_cstr = CStr::from_ptr(runtime.cast());
-            let err = if bytes_contains(rtp_bytes, runtime_cstr.to_bytes()) {
-                UiCommandError::InvalidVimruntime(runtime_cstr)
+    let runtime = getenv_bytes(c"VIMRUNTIME").and_then(|value| CString::new(value).ok());
+    super::ex_docmd_retired::reovim_ui_command_error(match runtime.as_deref() {
+        None => UiCommandError::MissingVimruntime,
+        Some(runtime) => {
+            let rtp = reovim_base::option_values::RUNTIMEPATH.read();
+            if bytes_contains(rtp.to_bytes(), runtime.to_bytes()) {
+                UiCommandError::InvalidVimruntime(runtime)
             } else {
                 UiCommandError::InvalidRuntimepath
-            };
-            super::ex_docmd_retired::reovim_ui_command_error(err);
+            }
         }
-    }
+    });
     super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::MultilineEmsg(msg.as_deref()));
 }
 pub(crate) fn reovim_ex_lsp(e: &mut ExCommand<'_>) {
@@ -222,83 +219,58 @@ pub(crate) fn reovim_ex_cquit(e: &mut ExCommand<'_>) {
 /// # Safety
 /// Tab/window traversal re-reads live Native next pointers and message globals across callbacks.
 pub extern "C-unwind" fn reovim_ex_tabs() {
-    // SAFETY: Tab/window linked lists and `filename_native::io()` (`IO_SIZE` bytes) are valid live globals.
-    unsafe {
-        native::kind(reovim_base::message_kind::MessageKind::ListCmd);
-        super::ex_docmd_retired::msg_start();
-        reovim_base::editor_globals::set_msg_scroll(1);
-        let last = reovim_base::tabpage_store::last_used()
-            .filter(|tab| tab.slot().is_some())
-            .and_then(|tab| tab.current_win())
-            .map_or(ptr::null_mut(), |win| win.as_ptr());
-        for (count, tab) in (1..).zip(TabpageId::all()) {
+    native::kind(reovim_base::message_kind::MessageKind::ListCmd);
+    super::ex_docmd_retired::msg_start();
+    reovim_base::editor_globals::set_msg_scroll(1);
+    let last = reovim_base::tabpage_store::last_used()
+        .filter(|tab| tab.slot().is_some())
+        .and_then(|tab| tab.current_win())
+        .map_or(ptr::null_mut(), |win| win.as_ptr());
+    for (count, tab) in (1..).zip(TabpageId::all()) {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        if reovim_base::editor_globals::msg_col() > 0 {
+            msg_putchar(10);
+        }
+        let mut title = [0; 64];
+        write_tab_title(&mut title, count);
+        crate::message::msg_outtrans_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&title)
+                .unwrap_or(c"")
+                .to_bytes(),
+            id(2),
+            false,
+        );
+        os_breakcheck();
+        // The more prompt runs autocommands, which can close windows. So what a window has is
+        // taken before anything of it is shown.
+        let handles: Vec<i32> = tab.windows().map(|win| win.handle()).collect();
+        for handle in handles {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
-            if reovim_base::editor_globals::msg_col() > 0 {
-                msg_putchar(10);
+            let Some(win_ref) = tab.windows().find(|win| win.handle() == handle) else {
+                continue;
+            };
+            let w = win_ref.as_ptr();
+            if !win_ref.is_focusable() || win_ref.is_hidden() {
+                continue;
             }
-            let io_buf = core::slice::from_raw_parts_mut(
-                crate::command::ex_docmd_retired::filename_native::io(),
-                crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-            );
-            write_tab_title(io_buf, count);
-            crate::message::msg_outtrans_bytes(
-                core::ffi::CStr::from_bytes_until_nul(io_buf)
-                    .unwrap_or(c"")
-                    .to_bytes(),
-                id(2),
-                false,
-            );
+            let marker = tab_window_marker(w == super::ranges::cur_window(), w == last);
+            let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
+            let changed = tab_buffer_marker(super::ex_cmds_retired::bufIsChanged(b.as_ptr()));
+            let name = reovim_base::typed_refs::LiveBuffer::find(b.as_ptr())
+                .map_or_else(CString::default, |buffer| {
+                    crate::value::window::displayed_buffer_name(buffer, BufferText::Shown)
+                });
+            msg_putchar(10);
+            msg_putchar(i32::from(marker));
+            msg_putchar(32);
+            msg_putchar(i32::from(changed));
+            msg_putchar(32);
+            crate::message::msg_outtrans_bytes(name.to_bytes(), 0, false);
             os_breakcheck();
-            // The more prompt runs autocommands, which can close windows. So what a window has is
-            // taken before anything of it is shown.
-            let handles: Vec<i32> = tab.windows().map(|win| win.handle()).collect();
-            for handle in handles {
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-                let Some(win_ref) = tab.windows().find(|win| win.handle() == handle) else {
-                    continue;
-                };
-                let w = win_ref.as_ptr();
-                if !win_ref.is_focusable() || win_ref.is_hidden() {
-                    continue;
-                }
-                let marker = tab_window_marker(w == super::ranges::cur_window(), w == last);
-                let b = win_ref.read(reovim_state::typed_refs::win::BUFFER);
-                let changed = tab_buffer_marker(super::ex_cmds_retired::bufIsChanged(b.as_ptr()));
-                let shown = reovim_base::typed_refs::LiveBuffer::from_raw(b.as_ptr());
-                if let Some(special) = crate::value::window::buf_spname(shown) {
-                    crate::text::reovim_text_strlcpy(
-                        crate::command::ex_docmd_retired::filename_native::io(),
-                        special.as_ptr().cast_mut().cast(),
-                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                    );
-                } else {
-                    native::home_replace(
-                        b.as_ptr(),
-                        shown.map_or(core::ptr::null(), |b| {
-                            b.text_ptr(reovim_state::typed_refs::buf::FNAME)
-                                .cast_const()
-                        }),
-                        crate::command::ex_docmd_retired::filename_native::io(),
-                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                        true,
-                    );
-                }
-                let name = core::ffi::CStr::from_ptr(
-                    crate::command::ex_docmd_retired::filename_native::io().cast(),
-                )
-                .to_owned();
-                msg_putchar(10);
-                msg_putchar(i32::from(marker));
-                msg_putchar(32);
-                msg_putchar(i32::from(changed));
-                msg_putchar(32);
-                crate::message::msg_outtrans_bytes(name.to_bytes(), 0, false);
-                os_breakcheck();
-            }
         }
     }
 }

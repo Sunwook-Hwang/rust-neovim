@@ -892,18 +892,20 @@ pub fn reovim_expand_filename(command: &mut ExCommand<'_>) -> Result<(), Option<
         }
         if (*e).argt & id(30) as u32 != 0 && (*e).usefilter == 0 {
             if wild {
+                let mut expanded = Vec::new();
                 let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
                 if arg_bytes.contains(&b'$') || arg_bytes.contains(&b'~') {
+                    expanded.resize(native::PATH_SIZE, 0);
                     super::ex_docmd_retired::expand_env_esc(
                         (*e).arg,
-                        native::name(),
+                        expanded.as_mut_ptr(),
                         native::PATH_SIZE as i32,
                         true,
                         true,
                         ptr::null_mut(),
                     );
-                    wild = super::ex_docmd_retired::path_has_wildcard(native::name());
-                    p = native::name();
+                    wild = super::ex_docmd_retired::path_has_wildcard(expanded.as_ptr());
+                    p = expanded.as_mut_ptr();
                 } else {
                     p = ptr::null_mut();
                 }

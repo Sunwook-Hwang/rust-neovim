@@ -104,7 +104,7 @@ const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-use crate::startup::globals_retired::{CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, IObuff, cmdmod};
+use crate::startup::globals_retired::{CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, cmdmod};
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_msg_history_show as ui_msg_history_show,
@@ -366,10 +366,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn warning_highlight() -> i32 {
         HLF_W
-    }
-    #[inline(always)]
-    pub fn io_buffer() -> *mut u8 {
-        super::IObuff.get().cast()
     }
     #[inline(always)]
     pub fn io_capacity() -> usize {

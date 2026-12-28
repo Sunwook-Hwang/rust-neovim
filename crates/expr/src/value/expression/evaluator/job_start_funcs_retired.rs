@@ -5,23 +5,10 @@ pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `sizeof(NameBuff)` (MAXPATHL), `sizeof(IObuff)` (IOSIZE).
+/// `MAXPATHL` and `IOSIZE`.
 pub(super) const NAME_SIZE: usize = 4096;
 pub(super) const IO_SIZE: usize = 1025;
 
-/// `home_replace(NULL.cast(), name, dest, size, true)`.
-pub(super) fn reovim_job_home(name: &core::ffi::CStr, dest: &mut [u8]) -> usize {
-    // SAFETY: `name` is a valid C string and `dest` is writable for `dest.len()` bytes.
-    unsafe {
-        home_replace(
-            ptr::null(),
-            name.as_ptr().cast(),
-            dest.as_mut_ptr(),
-            dest.len(),
-            true,
-        )
-    }
-}
 /// Reports an invalid `jobstart()` request.
 pub(super) fn reovim_job_diagnostic(kind: i32, text: Option<&core::ffi::CStr>, number: i32) {
     use crate::value::expression::safe_tv;

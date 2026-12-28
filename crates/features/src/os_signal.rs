@@ -225,16 +225,15 @@ fn deadly_signal(signum: i32) -> ! {
             true,
             format_args!("got signal {signum} ({})", name.to_string_lossy()),
         );
-        let io_buf = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        let io_slice = core::slice::from_raw_parts_mut(io_buf, IOSIZE);
-        format_deadly_signal_msg(io_slice, name.to_bytes());
+        let mut message = [0; IOSIZE];
+        format_deadly_signal_msg(&mut message, name.to_bytes());
         if reovim_base::option_values::AUTOWRITEALL.get()
             && signum != SIGNAL_NUMBERS[INT]
             && signum != SIGNAL_NUMBERS[TERM]
         {
             reovim_upcall_l4e_cmd_autowrite_all();
         }
-        reovim_preserve_exit(io_buf.cast())
+        reovim_preserve_exit(message.as_ptr().cast())
     }
 }
 

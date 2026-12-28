@@ -428,12 +428,6 @@ pub(super) fn entry_program_path() -> std::ffi::CString {
     get_vim_var_text(VV_PROGPATH)
 }
 
-pub(super) fn entry_server_error() {
-    // SAFETY: `IObuff` contains a NUL-terminated error message prepared by the caller.
-    let msg = unsafe { CStr::from_ptr(globals_retired::IObuff.get().cast_const().cast()) };
-    diagnostics::mainerr(msg, None, None);
-}
-
 pub(super) fn entry_unbuffer_stdout() {
     // SAFETY: Disabling buffering on `stdout` before output is valid on the main thread.
     unsafe {

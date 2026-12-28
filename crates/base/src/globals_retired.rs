@@ -84,8 +84,6 @@ pub static Columns: AtomicI32 = AtomicI32::new(80);
 pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]));
-pub static IObuff: SyncCell<Align8<1025>> = SyncCell::new(Align8([0; 1025]));
-pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 #[unsafe(no_mangle)]
 pub static Rows: AtomicI32 = AtomicI32::new(24);
 #[unsafe(no_mangle)]

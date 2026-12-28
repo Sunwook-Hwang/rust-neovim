@@ -147,7 +147,6 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
         return;
     };
     // SAFETY: `reovim_environment_xdg` returns null or an `xfree`-owned C string, and
-    // `reovim_environment_app` returns a live NUL-terminated C string on the editor main thread.
     let Some((dirs_bytes, app_bytes)) = (unsafe {
         let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
         if dirs.is_null() {
@@ -155,9 +154,10 @@ fn xdg_var_list(kind: i32, ret: &mut Value) {
         } else {
             let dirs_vec = CStr::from_ptr(dirs.cast()).to_bytes().to_vec();
             crate::allocation::xfree(dirs.cast());
-            let app = environment_funcs_retired::reovim_environment_app(false);
-            let app_vec = CStr::from_ptr(app.cast()).to_bytes().to_vec();
-            Some((dirs_vec, app_vec))
+            Some((
+                dirs_vec,
+                environment_funcs_retired::reovim_environment_app(false),
+            ))
         }
     }) else {
         return;

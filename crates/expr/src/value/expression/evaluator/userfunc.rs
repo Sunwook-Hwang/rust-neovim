@@ -3564,7 +3564,12 @@ pub struct CompletionCursor {
     /// The place in the table behind the last name.
     next: usize,
 }
+std::thread_local! {
+    /// The text of the last function name that was asked for with its parentheses.
+    static COMPLETION_NAME: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 /// Command line completion: the user functions one after the other, from `index` 0 on.
+/// `get_user_func_name()`: the name stays valid until the next one is asked for.
 pub fn reovim_user_get_user_func_name(
     context: &reovim_base::expand::Expand,
     index: i32,
@@ -3594,15 +3599,17 @@ pub fn reovim_user_get_user_func_name(
     if name.len() + 4 >= retired::IOSIZE {
         return function.name.as_ptr().cast_mut().cast();
     }
-    // SAFETY: `io_buffer()` has `IOSIZE` writable bytes.
-    let out = unsafe { core::slice::from_raw_parts_mut(fn_host::io_buffer(), retired::IOSIZE) };
+    let mut shown = COMPLETION_NAME.take();
+    shown.resize(retired::IOSIZE, 0);
     let _ = format_completion_name_into(
         name,
         context.context.get() != reovim_base::expand::USER_FUNC,
         !function.varargs && function.args.is_empty(),
-        out,
+        &mut shown,
     );
-    fn_host::io_buffer()
+    let start = shown.as_mut_ptr();
+    COMPLETION_NAME.set(shown);
+    start
 }
 /// Lists the local variables of the running function.
 pub(super) fn list_func_vars(first: &mut i32) {

@@ -1,5 +1,5 @@
 //! Vimscript script listings and script-local variable/function inspection.
-use super::{NAMEBUFF, retired};
+use super::retired;
 use crate::value::function as functions;
 use crate::{
     message,
@@ -24,11 +24,9 @@ pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
             let name = script.name.as_deref().unwrap_or_default();
             name.to_bytes_with_nul().to_vec()
         } else {
-            retired::expand_script_name(e.arg_cstr());
-            // SAFETY: the expanded name in the name buffer ends in a NUL.
-            unsafe { CStr::from_ptr(NAMEBUFF.cast()) }
-                .to_bytes_with_nul()
-                .to_vec()
+            let mut name = retired::expand_script_name(e.arg_cstr());
+            name.push(0);
+            name
         };
         e.with_arg(&mut name, |e| reovim_do_exedit(e, ptr::null_mut()));
         return;

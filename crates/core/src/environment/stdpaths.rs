@@ -13,7 +13,6 @@ const CONFIG_DIRS: usize = 5;
 const DATA_DIRS: usize = 6;
 
 const NAME_BUFF_SIZE: usize = 4096;
-const IO_BUFF_SIZE: usize = 1025;
 
 #[cfg(windows)]
 const ENV_SEPSTR: &[u8] = b";";
@@ -164,7 +163,8 @@ fn adjust_slashes_bytes(path: &mut [u8], use_forward: bool) {
     }
 }
 
-pub(crate) fn appname_bytes(namelike: bool) -> Vec<u8> {
+/// `get_appname()`: $NVIM_APPNAME, with `namelike` without path separators.
+pub fn appname_bytes(namelike: bool) -> Vec<u8> {
     let mut bytes = access::getenv_bytes(c"NVIM_APPNAME").unwrap_or_else(|| b"rvim".to_vec());
     bytes.truncate(NAME_BUFF_SIZE - 1);
     if namelike {
@@ -180,28 +180,6 @@ pub(crate) fn appname_bytes(namelike: bool) -> Vec<u8> {
 fn alloc_cstr(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
     unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
-pub fn store_display_name(name: &[u8]) {
-    // SAFETY: Main-thread write into static `IObuff` bounded by `IO_BUFF_SIZE`.
-    unsafe {
-        if name.len() < IO_BUFF_SIZE {
-            let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-            ptr::copy_nonoverlapping(name.as_ptr(), io, name.len());
-            *io.add(name.len()) = 0;
-        }
-    }
-}
-
-pub extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
-    let bytes = appname_bytes(namelike);
-    // SAFETY: Main-thread write into static `NameBuff` bounded by `NAME_BUFF_SIZE`.
-    unsafe {
-        let name = crate::startup::globals_retired::NameBuff.get().cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), name, bytes.len());
-        *name.add(bytes.len()) = 0;
-        name
-    }
 }
 
 pub(crate) fn appname_is_valid() -> bool {
@@ -301,8 +279,6 @@ pub fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bool) -> 
     let path = user_subpath_bytes(STATE, name.to_bytes());
     format_state_subpath(&path, trailing, escape_commas, PATHSEP).unwrap_or(path)
 }
-
-pub use reovim_get_appname as entry_get_appname;
 
 pub extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
     stdpaths_get_xdg_var_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))

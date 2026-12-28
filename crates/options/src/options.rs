@@ -1745,20 +1745,34 @@ fn cstr_prefix_equal(left: &[u8], right: &[u8]) -> bool {
         left.starts_with(prefix)
     }
 }
-export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, {
+/// `option_expand()`: `value`, or without it the current value of the option, with environment
+/// variables expanded; `None` when that changes nothing or the option does not expand.
+pub fn option_expand(index: i32, value: Option<&core::ffi::CStr>) -> Option<Vec<u8>> {
     let option = lifecycle::reovim_get_option(index);
-    if option.flags() & 1 == 0 || option.is_hidden() { return ptr::null_mut(); }
-    let global = match option.variable { OptionVariable::Text(text) if value.is_null() => Some(text.read()), _ => None };
-    let value = global.as_ref().map_or(value, |text| text.as_ptr().cast());
-    use crate::ffi::libc_ext::strnlen;
-    if value.is_null() || strnlen(value.cast(), PATH_CAPACITY.saturating_add(1)) > PATH_CAPACITY {
-        return ptr::null_mut();
+    if option.flags() & 1 == 0 || option.is_hidden() {
+        return None;
+    }
+    let current = match option.variable {
+        OptionVariable::Text(text) if value.is_none() => Some(text.read()),
+        _ => None,
+    };
+    let value = value.or(current.as_deref())?;
+    if value.count_bytes() > PATH_CAPACITY {
+        return None;
     }
     let escape = index == ids::K_OPT_TAGS || index == ids::K_OPT_PATH;
-    let start = if index == ids::K_OPT_SPELLSUGGEST { c"file:".as_ptr().cast() } else { ptr::null() };
-    crate::options::retired::expand_environment(value, crate::options::host::name_buffer(), PATH_CAPACITY, escape, false, start);
-    if bytes(crate::options::host::name_buffer()) == bytes(value) { ptr::null_mut() } else { crate::options::host::name_buffer() }
-});
+    let start = (index == ids::K_OPT_SPELLSUGGEST).then_some(b"file:".as_slice());
+    let mut expanded = vec![0; PATH_CAPACITY];
+    let length = crate::environment::expand::expand_env_into(
+        value.to_bytes_with_nul(),
+        &mut expanded,
+        escape,
+        false,
+        start,
+    );
+    expanded.truncate(length);
+    (expanded != value.to_bytes()).then_some(expanded)
+}
 
 fn stropt_concat_with_comma_bytes(
     original: &[u8],
@@ -1995,11 +2009,9 @@ export!(reovim_stropt_get_newval, (_next:i32, index:i32, argument:*mut *mut u8, 
     let (mut value_vec, consumed) = reovim_base::text::copy_option_value(bytes(argument_value));
     argument_value = argument_value.add(consumed);
     if op == 0 || flags & OPTION_COMMA != 0 {
-        value_vec.push(0);
-        let expanded = reovim_option_expand(index, value_vec.as_ptr());
-        value_vec.pop();
-        if !expanded.is_null() {
-            value_vec = bytes(expanded).to_vec();
+        let text = std::ffi::CString::new(value_vec.as_slice()).unwrap_or_default();
+        if let Some(expanded) = option_expand(index, Some(&text)) {
+            value_vec = expanded;
         }
     }
     let orig_bytes = bytes(original);
@@ -2166,8 +2178,18 @@ option_safe!(reovim_get_option_default, (index:i32, flags:i32) -> OptionValue, {
     if flags & 2 != 0 && global_local_option(index) { return reovim_get_option_unset_value(index); }
     let default = option.default.get();
     if default.kind == 2 && option.flags() & 2 == 0 {
-        let expanded = reovim_option_expand(index,default.data.string.data);
-        if !expanded.is_null() { return OptionValue{kind:2,data:OptionData{string:OptionString{data:expanded,size:bytes(expanded).len()}}}; }
+        std::thread_local! {
+            /// The text of the default that was asked for last.
+            static EXPANDED: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
+        }
+        let text = default.data.string.data;
+        if let Some(mut expanded) = option_expand(index, (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()))) {
+            let size = expanded.len();
+            expanded.push(0);
+            let data = expanded.as_mut_ptr();
+            EXPANDED.set(expanded);
+            return OptionValue{kind:2,data:OptionData{string:OptionString{data,size}}};
+        }
     }
     default
 });
@@ -4403,11 +4425,11 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
                     let translated = bytes(crate::options::retired::translate(error));
                     let length = argument.offset_from(start) as usize;
                     let arg_span = core::slice::from_raw_parts(start, length);
-                    let io_buf = core::slice::from_raw_parts_mut(crate::options::host::io_buffer(), IO_CAPACITY);
-                    format_set_error_into(io_buf, translated, arg_span);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(io_buf);
+                    let mut message = [0; IO_CAPACITY];
+                    format_set_error_into(&mut message, translated, arg_span);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(&mut message);
                     reovim_base::editor_globals::adjust_no_wait_return(1);
-                    crate::options::retired::error_message(crate::options::host::io_buffer());
+                    crate::message::emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&message).unwrap_or_default());
                     reovim_base::editor_globals::adjust_no_wait_return(-1);
                     return 0;
                 }

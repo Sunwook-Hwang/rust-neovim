@@ -89,7 +89,13 @@ upcall_export!(safe reovim_upcall_l6g_schar_high, (sc: u32) -> bool, abi::reovim
 upcall_export!(safe reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i32, abi::reovim_grid_schar_get_first_codepoint(sc));
 upcall_export!(safe reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
 upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, if text.is_null() { 0 } else { stl::string_width(core::ffi::CStr::from_ptr(text.cast()).to_bytes()) });
-upcall_export!(reovim_upcall_l6g_stl_get_trans_bufname, (buf: *mut c_void), stl::retired::get_trans_bufname(buf));
+/// The name of `buffer` for the status line, without characters that cannot be printed.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6g_trans_bufname(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+) -> std::ffi::CString {
+    stl::translated_buffer_name(buffer)
+}
 upcall_export!(safe reovim_upcall_l6g_stl_global_attribute, (group: i32) -> i32, stl::retired::reovim_status_global_attribute(group));
 upcall_export!(reovim_upcall_l6g_stl_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8, option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut c_void, highlight_length: *mut usize, clicks: *mut c_void, statuscolumn: *mut c_void) -> i32, stl::reovim_build_stl_str_hl(win, out, capacity, format, option, scope, fill, maximum, highlights.cast(), highlight_length, clicks.cast(), statuscolumn.cast()));
 upcall_export!(safe reovim_upcall_l6g_pum_visible, () -> bool, pum::reovim_pum_visible());

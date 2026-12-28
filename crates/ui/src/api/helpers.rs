@@ -90,10 +90,6 @@ pub mod helpers_hf {
     pub(crate) fn internal_lua() -> u64 {
         (1 << 63) + 1
     }
-    #[inline(always)]
-    pub(crate) fn scratch() -> *mut u8 {
-        crate::startup::globals_retired::IObuff.get().cast::<u8>()
-    }
 }
 
 use crate::message::MessageChunk;

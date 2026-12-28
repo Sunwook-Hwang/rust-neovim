@@ -3,7 +3,7 @@ use super::search::path_limit;
 use crate::{
     allocation::{HeapText, xfree, xmemdupz, xstrdup},
     environment::{
-        reovim_get_appname, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
+        appname_bytes, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
         reovim_vim_getenv,
     },
     filesystem::os_isdir,
@@ -62,8 +62,6 @@ impl RuntimePath<'_> {
         if cfg!(windows) && data {
             app.extend_from_slice(b"-data");
         }
-        // The editor exposes the most recently formatted home application name in IObuff.
-        crate::environment::store_display_name(&app);
         self.directory(path, Some(&app), suffix);
     }
 
@@ -104,9 +102,10 @@ pub(crate) fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
                 CStr::from_ptr(p.cast()).to_bytes()
             }
         });
+        let appname = appname_bytes(false);
         let mut out = RuntimePath {
             bytes: Vec::new(),
-            app: CStr::from_ptr(reovim_get_appname(false).cast()).to_bytes(),
+            app: &appname,
             sep: crate::paths::native::separator_byte(),
         };
         out.home(config_home, false, &[]);

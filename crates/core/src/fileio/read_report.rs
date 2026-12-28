@@ -31,10 +31,10 @@ pub(super) fn report(
 ) {
     let current = crate::value::window::host::curbuf_live();
     let mut tagged = false;
-    file_messages::with_io_buf(|io_buf| {
-        file_messages::quoted(io_buf, current, short);
+    let mut message = file_messages::quoted(current, short, file_messages::IOSIZE);
+    {
         let mut append = |msg: FileInputMsg| {
-            file_messages::append_cstr_bytes(io_buf, msg.as_cstr().to_bytes());
+            file_messages::append_cstr_bytes(&mut message, msg.as_cstr().to_bytes());
             tagged = true;
         };
         if let Some(tag) = kind.special_tag() {
@@ -62,14 +62,14 @@ pub(super) fn report(
             append(FileInputMsg::Converted);
         }
         if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
-            file_messages::append_cstr_bytes(io_buf, tag.as_bytes());
+            file_messages::append_cstr_bytes(&mut message, tag.as_bytes());
             tagged = true;
         } else if out.error {
             append(FileInputMsg::ReadErrors);
         }
-    });
-    tagged |= file_messages::format(out.format);
-    file_messages::count(i32::from(tagged), line_count, out.bytes);
+    }
+    tagged |= file_messages::format(&mut message, out.format);
+    file_messages::count(&mut message, tagged, line_count, out.bytes);
 
     crate::message::replace_keep_msg(None);
     reovim_base::editor_globals::set_msg_scrolled_ign(true);
@@ -79,9 +79,7 @@ pub(super) fn report(
         if reovim_base::editor_globals::msg_col() > 0 {
             reovim_msg_putchar(i32::from(b'\r'));
         }
-        shown = file_messages::with_io_buf(|io_buf| {
-            msg_trunc_buf(io_buf, false, 0).map(|s| s.to_bytes().to_vec())
-        });
+        shown = msg_trunc_buf(&mut message, false, 0).map(|s| s.to_bytes().to_vec());
     }
     if internal
         || reovim_base::editor_globals::restart_edit() != 0

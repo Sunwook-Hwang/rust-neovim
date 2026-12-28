@@ -221,8 +221,9 @@ pub fn start(endpoint: Option<&CStr>) -> i32 {
     }
     0
 }
-/// The server of the start: `--listen`, $NVIM_LISTEN_ADDRESS, or a name of our own.
-pub fn init(endpoint: Option<&CStr>) -> bool {
+/// The server of the start: `--listen`, $NVIM_LISTEN_ADDRESS, or a name of our own. The error is the
+/// text for the user.
+pub(crate) fn init(endpoint: Option<&CStr>) -> Result<(), CString> {
     let mut source = ServerInitSource::CliArg;
     let env_cstr: CString;
     let generated_buf: [u8; 256];
@@ -248,18 +249,19 @@ pub fn init(endpoint: Option<&CStr>) -> bool {
             super::libuv_proc::retired::ServerLogEvent::TestLog,
         );
     }
-    let ok = source.is_start_ok(result);
-    if !ok {
-        super::libuv_proc::retired::reovim_server_init_error(
+    let answer = if source.is_start_ok(result) {
+        Ok(())
+    } else {
+        Err(super::libuv_proc::retired::server_init_error(
             source.is_cli_arg(),
             result,
             effective,
-        );
-    }
+        ))
+    };
     if env_exists(c"NVIM_LISTEN_ADDRESS", false) {
         let _ = unsetenv_cstr(c"NVIM_LISTEN_ADDRESS");
     }
-    ok
+    answer
 }
 /// Stops the server at `endpoint`; `keep` leaves v:servername as it is.
 pub fn stop(endpoint: &CStr, keep: bool) -> bool {
@@ -298,7 +300,7 @@ macro_rules! export {
     };
 }
 export!("server_init", entry_server_init, |endpoint| -> bool {
-    init(endpoint)
+    init(endpoint).is_ok()
 });
 export!(
     "server_address_new",

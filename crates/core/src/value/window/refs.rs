@@ -34,11 +34,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
         cmod_flags
     ))
     .cast();
-/// `IObuff`
-pub(crate) const IO_BUFFER: *mut u8 = crate::value::window::eval_retired::IObuff.get().cast();
-/// `NameBuff`
-pub(crate) const LIST_NAME_BUFFER: *mut u8 =
-    crate::value::window::eval_retired::NameBuff.get().cast();
 /// `HAVE_XATTR` (`true` when config.h defines it, else `false`)
 pub(crate) const HAS_FILE_XATTR: bool = crate::value::window::eval_retired::HAS_FILE_XATTR;
 /// `O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW`

@@ -96,8 +96,6 @@ pub mod native {
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_until as last_csearch_until;
     pub(crate) use crate::spell::incoming::reovim_spell_soundfold_direct;
-    pub(crate) use crate::startup::globals_retired::IObuff;
-    pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
@@ -230,7 +228,6 @@ pub mod native {
     pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
     pub(crate) use crate::environment::reovim_os_free_fullenv as os_free_fullenv;
     pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
-    pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
     pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;

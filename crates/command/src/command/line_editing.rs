@@ -454,9 +454,9 @@ pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
 /// # Safety
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
 pub fn reovim_do_ascii() {
-    // SAFETY: Main-thread `IObuff` and cursor line pointer are initialized.
+    // SAFETY: The cursor line is a NUL-terminated text, and `shown` holds each piece written to it.
     unsafe {
-        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
+        let mut shown = [0u8; IOSIZE];
         let data = get_cursor_pos_ptr();
         let len = crate::os_shell::utfc_ptr2len(data) as usize;
         if len == 0 {
@@ -520,25 +520,24 @@ pub fn reovim_do_ascii() {
                     format_args!("  {value},  Hex {value:02x},  Octal {value:03o}"),
                 );
             }
-            let dst = core::slice::from_raw_parts_mut(io, IOSIZE);
-            let written = crate::message::copy_fixed_message(dst, &buf);
-            crate::message::msg_multiline_bytes(&dst[..written], 0, true, false, &mut clear);
+            let written = crate::message::copy_fixed_message(&mut shown, &buf);
+            crate::message::msg_multiline_bytes(&shown[..written], 0, true, false, &mut clear);
             offset += reovim_utf_ptr2len(data) as usize;
         }
         while offset < len {
             character = reovim_utf_ptr2char(data.add(offset));
             let mut used = 0;
             if offset > 0 {
-                *io = b' ';
+                shown[0] = b' ';
                 used += 1;
             }
-            *io.add(used) = b'<';
+            shown[used] = b'<';
             used += 1;
             if utf_iscomposing_first(character) {
-                *io.add(used) = b' ';
+                shown[used] = b' ';
                 used += 1;
             }
-            used += reovim_utf_char2bytes(character, io.add(used)) as usize;
+            used += reovim_utf_char2bytes(character, shown[used..].as_mut_ptr()) as usize;
             let digraph = get_digraph_for_char(character);
             let mut buf = Vec::with_capacity(64);
             if !digraph.is_null() {
@@ -570,10 +569,9 @@ pub fn reovim_do_ascii() {
                     format_args!("> {character}, Hex {character:08x}, Octal {character:o}"),
                 );
             }
-            let tail = core::slice::from_raw_parts_mut(io.add(used), IOSIZE - used);
-            let tail_len = crate::message::copy_fixed_message(tail, &buf);
+            let tail_len = crate::message::copy_fixed_message(&mut shown[used..], &buf);
             crate::message::msg_multiline_bytes(
-                core::slice::from_raw_parts(io, used + tail_len),
+                &shown[..used + tail_len],
                 0,
                 true,
                 false,

@@ -1,5 +1,5 @@
 //! Direct C entry points, globals and host structs for retired `runtime.c`.
-use super::{IOBUFF, NAMEBUFF, cache, complete, script_info, source};
+use super::{cache, complete, script_info, source};
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
@@ -139,11 +139,8 @@ pub(super) fn source_command_error(kind: i32, filename: Option<&CStr>) {
     }
 }
 
-pub(super) fn expand_script_name(name: &CStr) {
-    // SAFETY: `name` is a valid `CStr` and `NAMEBUFF` holds at least `MAXPATHL` bytes.
-    unsafe {
-        expand_env(name.as_ptr().cast(), NAMEBUFF, MAXPATHL as i32);
-    }
+pub(super) fn expand_script_name(name: &CStr) -> Vec<u8> {
+    crate::environment::expand::expand_env_owned(name)
 }
 
 pub(super) fn script_id_error(value: Option<&CStr>) {

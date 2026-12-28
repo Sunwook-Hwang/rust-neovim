@@ -2968,6 +2968,7 @@ safe_export!(command_name, (command:&CStr,xp:&Expand) -> Option<CommandName>, {
 });
 
 safe_export!(reovim_showmatches_oneline, (xp:&Expand,found:&FoundNames,lines:i32,row:i32,width:i32,tail:bool) -> (), {
+    let mut home_name = [0u8; crate::options::PATH_CAPACITY];
     let mut previous_width = 999;
     for index in (row as usize..found.len()).step_by(lines as usize) {
         let current = xp.context.get();
@@ -2995,7 +2996,7 @@ safe_export!(reovim_showmatches_oneline, (xp:&Expand,found:&FoundNames,lines:i32
                 crate::allocation::xfree(expanded.cast());
             } else { directory = crate::filesystem::os_isdir(core::ffi::CStr::from_ptr(name.cast())); }
             if tail { shown_name(match_name,true).as_ptr().cast_mut().cast() }
-                else { crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer() }
+                else { crate::options::host::completion_home_display(name,home_name.as_mut_ptr(),crate::options::PATH_CAPACITY); home_name.as_mut_ptr() }
         } else { shown_name(match_name,tail).as_ptr().cast_mut().cast() };
         previous_width = crate::message::msg_outtrans_bytes(bytes(text),if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
     }
@@ -3034,11 +3035,12 @@ safe_export!(reovim_showmatches, (xp:&Expand,display_menu:bool,display_list:bool
     else if display_list {
         let mut width = 0;
         let count = found.len() as i32;
+        let mut home_name = [0u8; crate::options::PATH_CAPACITY];
         for match_name in found.names() {
             let name: *mut u8 = match_name.as_ptr().cast_mut().cast();
             let current = xp.context.get();
             let text = if !tail && [expand::FILES,expand::SHELLCMD,expand::BUFFERS].contains(&current) {
-                crate::options::host::completion_home_display(name,crate::options::host::name_buffer(),crate::options::PATH_CAPACITY); crate::options::host::name_buffer()
+                crate::options::host::completion_home_display(name,home_name.as_mut_ptr(),crate::options::PATH_CAPACITY); home_name.as_mut_ptr()
             } else { shown_name(match_name,tail).as_ptr().cast_mut().cast() };
             width = width.max(crate::value::mbyte::screen_size(CStr::from_ptr(text.cast()).to_bytes()));
         }
@@ -5113,19 +5115,22 @@ pub(crate) fn reovim_get_user_input(
 
 // Script-name lookup remains migrated support rather than a new logic body.
 fn reovim_get_scriptnames_arg(_xp: &Expand, index: i32) -> *mut u8 {
+    std::thread_local! {
+        /// The name that was asked for last.
+        static SHOWN: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
+    }
     let Some(script) = crate::value::script_table::find(index.saturating_add(1)) else {
         return ptr::null_mut();
     };
-    let shown = crate::options::host::name_buffer();
-    // SAFETY: the name buffer has `PATH_CAPACITY` bytes, and nothing else uses it here.
-    let buffer = unsafe { core::slice::from_raw_parts_mut(shown, crate::options::PATH_CAPACITY) };
-    match &script.name {
-        Some(name) => {
-            crate::environment::home::home_replace_into(name.to_bytes(), buffer, true);
-        }
-        None => buffer[0] = 0,
-    }
-    shown
+    let mut shown = crate::environment::home::shown_buffer_name(
+        None,
+        script.name.as_deref(),
+        crate::options::PATH_CAPACITY,
+    );
+    shown.push(0);
+    let start = shown.as_mut_ptr();
+    SHOWN.set(shown);
+    start
 }
 
 pub use crate::value::abi_types::CommandContextRule;
@@ -5610,8 +5615,9 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
     if key<0 || reovim_base::editor_globals::mod_mask()!=0 {
         reovim_put_on_cmdline(line,crate::keycodes::reovim_get_special_key_name(key,reovim_base::editor_globals::mod_mask()),-1,true);
     } else {
-        let length=crate::unicode::reovim_utf_char2bytes(key,crate::options::host::io_buffer());*crate::options::host::io_buffer().add(length as usize)=0;
-        reovim_put_on_cmdline(line,crate::options::host::io_buffer(),length,true);
+        let mut typed = [0; crate::options::COMPLETION_MAX_CHARACTER_BYTES + 1];
+        let length = crate::unicode::reovim_utf_char2bytes(key, typed.as_mut_ptr());
+        reovim_put_on_cmdline(line, typed.as_mut_ptr(), length, true);
     }
     if line.one_key.get() { 0 } else { reovim_command_line_changed(line,state) }
 });

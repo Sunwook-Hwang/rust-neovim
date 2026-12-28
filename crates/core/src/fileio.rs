@@ -90,7 +90,7 @@ mod encoding {
         }
     }
 }
-mod messages;
+pub(crate) mod messages;
 mod names;
 pub use names::modname_bytes;
 #[cfg(windows)]

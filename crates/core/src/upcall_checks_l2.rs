@@ -55,14 +55,6 @@ check_upcall_l2!(
     unsafe extern "C-unwind" fn(*const u8) -> bool
 );
 check_upcall_l2!(
-    reovim_upcall_l2_add_quoted_fname,
-    unsafe extern "C-unwind" fn(*mut u8, usize, *const c_void, *const u8)
-);
-check_upcall_l2!(
-    reovim_upcall_l2_msg_add_lines,
-    unsafe extern "C-unwind" fn(i32, i32, i64)
-);
-check_upcall_l2!(
     reovim_upcall_l2_buf_store_file_info,
     unsafe extern "C-unwind" fn(*mut c_void, *const c_void)
 );
@@ -73,10 +65,6 @@ check_upcall_l2!(
 check_upcall_l2!(
     reovim_upcall_l2_modname,
     unsafe extern "C-unwind" fn(*const u8, *const u8, bool) -> *mut u8
-);
-check_upcall_l2!(
-    reovim_upcall_l2_msg_add_fileformat,
-    unsafe extern "C-unwind" fn(i32) -> bool
 );
 check_upcall_l2!(
     reovim_upcall_l2_set_rw_fname,

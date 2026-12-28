@@ -213,10 +213,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_mf_full_name_save;
     let _: unsafe extern "C-unwind" fn(*const u8, bool) -> *mut u8 =
         crate::upcall_exports_l2::reovim_upcall_l2_mf_full_name_save;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *const u8 =
-        reovim_base::upcalls::reovim_upcall_l0_os_getenv_noalloc;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *const u8 =
-        crate::upcall_exports_l0::reovim_upcall_l0_os_getenv_noalloc;
+    let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> = reovim_base::upcalls::reovim_upcall_l0_getenv;
+    let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> =
+        crate::upcall_exports_l0::reovim_upcall_l0_getenv;
     let _: unsafe extern "C-unwind" fn(*const u8, usize) =
         reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
     let _: unsafe extern "C-unwind" fn(*const u8, usize) =

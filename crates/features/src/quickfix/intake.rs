@@ -204,65 +204,61 @@ fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::Buffer
 }
 /// `:cbuffer`, `:cgetbuffer`, `:caddbuffer` and their `:l...` forms.
 pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        if !pre(e.cmdidx, 1, true) {
-            return;
-        }
-        let (s, win) = command::allocated_stack(e.cmdidx);
-        let Some(buf_ref) = buffer_args(e) else {
-            return;
-        };
-        let b = buf_ref.as_ptr();
-        let typed = command::title_of(e.line());
-        let mut title: *const u8 = typed.as_ptr().cast();
-        let short = reovim_base::typed_refs::LiveBuffer::find(b)
-            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::SFNAME));
-        if let Some(short) = short {
-            let io = retired::iobuff_ptr();
-            let io_buf = core::slice::from_raw_parts_mut(io, retired::IOSIZE);
-            let short_bytes = short.to_bytes();
-            format_buffer_title(io_buf, typed.to_bytes(), short_bytes);
-            title = io;
-        }
-        super::stacks::enter();
-        let mut result = control::reovim_qf_initialize(
-            &s,
-            s.current.get(),
-            ptr::null(),
-            b,
-            ptr::null_mut(),
-            reovim_base::option_values::ERRORFORMAT
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-            new_list(e.cmdidx, 1),
-            e.line1,
-            e.line2,
-            title,
-            ptr::null_mut(),
-        );
-        if s.is_empty() {
-            super::stacks::leave();
-            return;
-        }
-        if result >= 0 {
-            s.with_current(|l| l.bump_changed());
-        }
-        let id = s.current_id();
-        let previous = reovim_base::live_state::current_buffer_ptr();
-        if name(e.cmdidx, 1).is_some() {
-            apply(e.cmdidx, 1, true, true);
-            if reovim_base::live_state::current_buffer_ptr() != previous {
-                result = 0;
-            }
-        }
-        if result > 0 && jumps(e.cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(&s, id, e.forceit);
-        }
-        super::stacks::leave();
+    if !pre(e.cmdidx, 1, true) {
+        return;
     }
+    let (s, win) = command::allocated_stack(e.cmdidx);
+    let Some(buf_ref) = buffer_args(e) else {
+        return;
+    };
+    let b = buf_ref.as_ptr();
+    let typed = command::title_of(e.line());
+    let mut title: *const u8 = typed.as_ptr().cast();
+    let mut with_name = Vec::new();
+    let short = reovim_base::typed_refs::LiveBuffer::find(b)
+        .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::SFNAME));
+    if let Some(short) = short {
+        with_name.resize(retired::IOSIZE, 0);
+        format_buffer_title(&mut with_name, typed.to_bytes(), short.to_bytes());
+        title = with_name.as_ptr();
+    }
+    super::stacks::enter();
+    let mut result = control::reovim_qf_initialize(
+        &s,
+        s.current.get(),
+        ptr::null(),
+        b,
+        ptr::null_mut(),
+        reovim_base::option_values::ERRORFORMAT
+            .read()
+            .as_ptr()
+            .cast_mut()
+            .cast(),
+        new_list(e.cmdidx, 1),
+        e.line1,
+        e.line2,
+        title,
+        ptr::null_mut(),
+    );
+    if s.is_empty() {
+        super::stacks::leave();
+        return;
+    }
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    let previous = reovim_base::live_state::current_buffer_ptr();
+    if name(e.cmdidx, 1).is_some() {
+        apply(e.cmdidx, 1, true, true);
+        if reovim_base::live_state::current_buffer_ptr() != previous {
+            result = 0;
+        }
+    }
+    if result > 0 && jumps(e.cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
 }
 fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
     let (s, win) = command::allocated_stack(e.cmdidx);

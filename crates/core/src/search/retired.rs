@@ -297,11 +297,6 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
     }
 }
 
-#[inline(always)]
-pub(crate) fn io_buffer() -> *mut u8 {
-    globals::IObuff.get().cast()
-}
-
 /// The slot as it is now. It shares its text with the slot, so searching again meanwhile is fine.
 #[inline]
 pub(super) fn pattern_slot(slot: PatternSlot) -> Pattern {

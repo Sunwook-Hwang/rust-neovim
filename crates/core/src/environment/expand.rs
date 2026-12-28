@@ -170,7 +170,8 @@ fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
 }
 
 /// Safe Rust expansion kernel writing into `dst` (up to `dst.len() - 1` bytes + NUL).
-fn expand_env_into(
+/// `expand_env_esc()`: expands `source_with_nul` into `dst`, which gets a NUL; returns the length.
+pub fn expand_env_into(
     source_with_nul: &[u8],
     dst: &mut [u8],
     esc: bool,

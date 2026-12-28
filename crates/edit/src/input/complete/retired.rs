@@ -132,10 +132,6 @@ pub mod host_retired {
         4
     }
     #[inline(always)]
-    pub fn io_buffer() -> *mut u8 {
-        crate::startup::globals_retired::IObuff.get().cast::<u8>()
-    }
-    #[inline(always)]
     pub fn io_capacity() -> i32 {
         1025
     }

@@ -159,6 +159,28 @@ pub(crate) fn reovim_init_homedir() {
     }
 }
 
+/// The name of `buffer` as it is shown: the tail alone for a help buffer, else with the home
+/// directory as `~`; empty for no name. Fits in a buffer of `capacity` bytes with its NUL.
+pub fn shown_buffer_name(
+    buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    name: Option<&CStr>,
+    capacity: usize,
+) -> Vec<u8> {
+    let mut shown = name.map_or(Vec::new(), |name| {
+        let name = name.to_bytes();
+        if buf_is_help(buffer) {
+            return crate::paths::native::path_tail_slice(name).to_vec();
+        }
+        // The `~` never makes a name longer: the home directory has a byte or more.
+        let mut shown = vec![0; (name.len() + 2).min(capacity)];
+        let length = home_replace_into(name, &mut shown, true);
+        shown.truncate(length);
+        shown
+    });
+    shown.truncate(capacity - 1);
+    shown
+}
+
 pub unsafe extern "C" fn reovim_home_replace(
     help: bool,
     src: *const u8,

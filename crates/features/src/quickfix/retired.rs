@@ -53,16 +53,6 @@ pub(super) fn get_region_bytecount(
     operators_get_region_bytecount(buffer, start_row, end_row, start_col, end_col) as isize
 }
 
-macro_rules! global_ptr {
-    (cell $fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(super) fn $fn_name() -> *mut $ty {
-            globals_retired::$sym.get().cast()
-        }
-    };
-}
-global_ptr!(cell iobuff_ptr, IObuff, u8);
-
 /// Safe read of the global `firstwin` pointer.
 #[inline]
 pub(super) fn first_win() -> *mut c_void {

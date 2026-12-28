@@ -142,7 +142,7 @@ pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8
     out
 }
 
-fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
+fn report(ex: &Exception, kind: ReportKind) {
     // SAFETY: `ex.value` is a live NUL-terminated string and main-thread verbose/IO globals are valid.
     unsafe {
         if reovim_base::option_values::VERBOSE.get() < VERBOSE_REPORT_THRESHOLD
@@ -151,7 +151,6 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
             return;
         }
         let silent = reovim_base::editor_globals::msg_silent();
-        let saved_io = preserve_io.then(|| CStr::from_ptr(life::io().cast()).to_bytes().to_vec());
         if reovim_base::editor_globals::debug_break_level() > 0 {
             reovim_base::editor_globals::set_msg_silent(0);
         } else {
@@ -179,10 +178,6 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
             reovim_base::editor_globals::set_msg_silent(silent);
         } else {
             (life::verbose_leave())();
-        }
-        if let Some(saved) = saved_io {
-            let io_buf = core::slice::from_raw_parts_mut(life::io(), life::io_size());
-            write_cstr_truncated(io_buf, &saved);
         }
     }
 }
@@ -256,7 +251,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
             stacktrace,
             caught: ptr::null_mut(),
         });
-        report(&*ex, ReportKind::Thrown, false);
+        report(&*ex, ReportKind::Thrown);
         set_current_exception(ex);
         1
     }
@@ -278,7 +273,7 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, fin
             return;
         }
         let ex_ref = &*ex;
-        report(ex_ref, ReportKind::from_finished(finished), true);
+        report(ex_ref, ReportKind::from_finished(finished));
         if ExceptionKind::should_free_value(ex_ref.kind) {
             reovim_base::allocation::ops::free(ex_ref.value.cast());
         }
@@ -327,7 +322,7 @@ pub(crate) fn reovim_catch_exception(ex: *mut Exception) {
         (ex, throw_name)
     };
     throwpoint(throw_name, ex.throw_line);
-    report(ex, ReportKind::Caught, false);
+    report(ex, ReportKind::Caught);
 }
 pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
     // SAFETY: `ex` matches the top of the caught stack on the editor main thread.

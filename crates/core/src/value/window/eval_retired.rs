@@ -443,24 +443,6 @@ pub(crate) fn reovim_write_busy_message(
     }
 }
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_need_conversion as reovim_write_need_conversion;
-pub(crate) fn reovim_write_quoted_name(
-    size: usize,
-    live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
-    name: &core::ffi::CStr,
-) {
-    // SAFETY: `live_buf` is a live `buf_T` and `name` is a valid NUL-terminated path C string.
-    unsafe {
-        add_quoted_fname(
-            super::IO_BUFFER,
-            size,
-            live_buf.as_ptr(),
-            name.as_ptr().cast_mut().cast(),
-        )
-    }
-}
-pub(crate) extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i64) {
-    msg_add_lines(i32::from(space), lines, chars)
-}
 
 // The functions eval/window.c exported, bound to this host.
 
@@ -484,8 +466,6 @@ entry! {
 }
 
 use crate::message::reovim_msg_grid_validate as msg_grid_validate;
-pub(crate) use crate::startup::globals_retired::IObuff;
-pub(crate) use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
@@ -514,10 +494,8 @@ pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_
 pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as has_folding;
 pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 pub use crate::upcalls_l2::{
-    reovim_upcall_l2_add_quoted_fname as add_quoted_fname,
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
     reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat,
-    reovim_upcall_l2_msg_add_lines as msg_add_lines,
     reovim_upcall_l2_shorten_fnames as shorten_fnames,
     reovim_upcall_l2_time_differs as time_differs,
 };
@@ -525,7 +503,6 @@ pub(crate) use crate::upcalls_l2::{
     reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff,
     reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff,
     reovim_upcall_l2_get_fio_flags as get_fio_flags, reovim_upcall_l2_modname as modname,
-    reovim_upcall_l2_msg_add_fileformat as msg_add_fileformat,
     reovim_upcall_l2_vim_rename as vim_rename, reovim_upcall_l2_vim_tempname as vim_tempname,
 };
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover;

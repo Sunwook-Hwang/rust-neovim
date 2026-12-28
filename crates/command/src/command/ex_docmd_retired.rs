@@ -1047,9 +1047,6 @@ pub(crate) mod directory_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_directory_ids[i]
     }
-    pub(crate) fn name() -> *mut u8 {
-        crate::startup::globals_retired::NameBuff.get().cast::<u8>()
-    }
     pub(crate) const CAPACITY: usize = MAXPATHL;
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
     pub(crate) fn chdir(dir: &CStr) -> i32 {
@@ -1076,13 +1073,7 @@ pub mod filename_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_filename_ids[i]
     }
-    pub(crate) fn io() -> *mut u8 {
-        crate::startup::globals_retired::IObuff.get().cast::<u8>()
-    }
     pub(crate) const IO_SIZE: usize = IOSIZE;
-    pub(crate) fn name() -> *mut u8 {
-        crate::startup::globals_retired::NameBuff.get().cast::<u8>()
-    }
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
     /// `escape_chars`, or `filename_nobslash` on Windows where `\\` is a path separator.
     pub(crate) fn escape_chars() -> &'static CStr {

@@ -2633,11 +2633,7 @@ pub fn do_bufdel(
             deleted += 1;
         }
         if deleted == 0 {
-            super::host::buffer_delete_error(
-                core::slice::from_raw_parts_mut(super::IO_BUFFER, 1024),
-                command,
-            );
-            super::IO_BUFFER
+            super::host::buffer_delete_error(command).as_ptr().cast_mut().cast()
         } else {
             if i64::from(deleted) >= reovim_base::option_values::REPORT.get() {
                 super::host::buffer_delete_report(command, deleted);
@@ -3569,6 +3565,25 @@ pub fn reovim_ex_buffer_all(eap: &crate::value::abi_types::Exarg) {
 }
 
 // snprintf("%s")'s bounded byte copy, with the same returned stored length.
+/// The name `which` of a buffer as lists and titles show it: `[Scratch]` and the like, or the file name with
+/// the home directory as `~`.
+pub fn displayed_buffer_name(buffer: LiveBuffer<'_>, which: BufferText) -> CString {
+    let name = buf_spname(Some(buffer)).map_or_else(
+        || {
+            let name = buffer.read_cstr(which);
+            crate::environment::home::shown_buffer_name(
+                Some(buffer),
+                name.as_deref(),
+                super::LIST_NAME_CAPACITY,
+            )
+        },
+        |name| name.to_bytes().to_vec(),
+    );
+    CString::new(name).unwrap_or_default()
+}
+fn until_nul(text: &[u8]) -> &[u8] {
+    &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())]
+}
 fn fileinfo_append(output: &mut [u8], bytes: &[u8]) -> usize {
     if output.is_empty() {
         return 0;
@@ -3838,105 +3853,78 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
     } else {
         super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
     };
-    // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
-    unsafe {
-        let mut index = 0;
-        while let Some(live_buf) = LiveBuffer::find(buffer)
-            && !reovim_base::editor_globals::got_int()
-        {
-            // Read command options anew each iteration; polling may change editor state.
-            let argument = eap.argument().to_bytes();
-            let force = eap.forceit != 0;
-            let term_ptr = live_buf.read(buf::TERMINAL);
-            let terminal = (!term_ptr.is_null()).then(|| {
-                crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr)
-            });
-            let is_current = super::host::curbuf_live().is_some_and(|cb| cb == live_buf);
-            let alt_fnum = super::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM));
-            let is_alternate = alt_fnum == live_buf.number();
-            let changed = super::host::is_buffer_changed(live_buf);
-            let state = BufListEntryState::from_live_buffer(
-                live_buf,
-                is_current,
-                is_alternate,
-                changed,
-                terminal,
-            );
-            if state.matches_ls_filter(argument, force) {
-                if let Some(name) = buf_spname(Some(live_buf)) {
-                    fileinfo_append(
-                        core::slice::from_raw_parts_mut(
-                            super::LIST_NAME_BUFFER,
-                            super::LIST_NAME_CAPACITY,
-                        ),
-                        name.to_bytes(),
-                    );
+    let mut index = 0;
+    while let Some(live_buf) = LiveBuffer::find(buffer)
+        && !reovim_base::editor_globals::got_int()
+    {
+        // Read command options anew each iteration; polling may change editor state.
+        let argument = eap.argument().to_bytes();
+        let force = eap.forceit != 0;
+        let term_ptr = live_buf.read(buf::TERMINAL);
+        let terminal = (!term_ptr.is_null()).then(|| {
+            crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr)
+        });
+        let is_current = super::host::curbuf_live().is_some_and(|cb| cb == live_buf);
+        let alt_fnum = super::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM));
+        let is_alternate = alt_fnum == live_buf.number();
+        let changed = super::host::is_buffer_changed(live_buf);
+        let state = BufListEntryState::from_live_buffer(
+            live_buf,
+            is_current,
+            is_alternate,
+            changed,
+            terminal,
+        );
+        if state.matches_ls_filter(argument, force) {
+            let list_name = displayed_buffer_name(live_buf, BufferText::Shown);
+            if !super::host::list_message_filtered(&list_name) {
+                if !eval_retired::reovim_buffer_messages_ui()
+                    || reovim_base::editor_globals::msg_col() > 0
+                {
+                    super::host::list_message_newline();
+                }
+                let number = live_buf.number();
+                let [listed_ch, selected_ch, active_ch, readonly_ch, changed_ch] =
+                    state.indicator_chars();
+                let mut io_buf = [0; 1025];
+                let mut length = super::host::list_format_entry(
+                    &mut io_buf[..1005],
+                    number,
+                    i32::from(listed_ch),
+                    i32::from(selected_ch),
+                    i32::from(active_ch),
+                    i32::from(readonly_ch),
+                    i32::from(changed_ch),
+                    list_name.to_bytes(),
+                )
+                .min(1005);
+                let width = crate::value::mbyte::screen_size(until_nul(&io_buf));
+                length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
+                let used = live_buf.read(buf::LAST_USED);
+                if eap.argument().to_bytes().contains(&b't') && used != 0 {
+                    eval_retired::reovim_buffer_list_format_time(&mut io_buf[length..], used);
                 } else {
-                    let fname = live_buf.text_ptr(buf::FNAME);
-                    super::host::buffer_home_replace(
-                        Some(live_buf),
-                        (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-                        core::slice::from_raw_parts_mut(
-                            super::LIST_NAME_BUFFER,
-                            super::LIST_NAME_CAPACITY,
-                        ),
-                    );
-                }
-                if !super::host::list_message_filtered(CStr::from_ptr(super::LIST_NAME_BUFFER.cast())) {
-                    if !eval_retired::reovim_buffer_messages_ui()
-                        || reovim_base::editor_globals::msg_col() > 0
-                    {
-                        super::host::list_message_newline();
-                    }
-                    let number = live_buf.number();
-                    let [listed_ch, selected_ch, active_ch, readonly_ch, changed_ch] =
-                        state.indicator_chars();
-                    let list_name = if super::LIST_NAME_BUFFER.is_null() {
-                        &[]
+                    let line = if is_current {
+                        super::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
                     } else {
-                        CStr::from_ptr(super::LIST_NAME_BUFFER.cast()).to_bytes()
+                        buflist_findfmark_live(Some(live_buf))
+                            .read(fmark::POSITION)
+                            .line
                     };
-                    let mut length = super::host::list_format_entry(
-                        core::slice::from_raw_parts_mut(super::IO_BUFFER, 1005),
-                        number,
-                        i32::from(listed_ch),
-                        i32::from(selected_ch),
-                        i32::from(active_ch),
-                        i32::from(readonly_ch),
-                        i32::from(changed_ch),
-                        list_name,
-                    )
-                    .min(1005);
-                    let width =
-                        crate::value::mbyte::screen_size(CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes());
-                    let io_buf = core::slice::from_raw_parts_mut(super::IO_BUFFER, 1025);
-                    length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
-                    let used = live_buf.read(buf::LAST_USED);
-                    if eap.argument().to_bytes().contains(&b't') && used != 0 {
-                        eval_retired::reovim_buffer_list_format_time(&mut io_buf[length..], used);
-                    } else {
-                        let line = if is_current {
-                            super::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
-                        } else {
-                            buflist_findfmark_live(Some(live_buf))
-                                .read(fmark::POSITION)
-                                .line
-                        };
-                        super::host::list_format_line(&mut io_buf[length..], i64::from(line));
-                    }
-                    super::host::list_message_output(CStr::from_ptr(super::IO_BUFFER.cast()));
-                    super::host::list_poll();
+                    super::host::list_format_line(&mut io_buf[length..], i64::from(line));
                 }
+                super::host::list_message_output(until_nul(&io_buf));
+                super::host::list_poll();
             }
-            if time_order {
-                index += 1;
-                buffer = sorted
-                    .get(index)
-                    .copied()
-                    .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            } else {
-                buffer = live_buf.next().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-            }
+        }
+        if time_order {
+            index += 1;
+            buffer = sorted
+                .get(index)
+                .copied()
+                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+        } else {
+            buffer = live_buf.next().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
         }
     }
 }
