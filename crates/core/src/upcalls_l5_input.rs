@@ -14,6 +14,9 @@ pub enum RegisterContents {
     List(Option<&'static mut crate::value::List>),
 }
 #[allow(clashing_extern_declarations, dead_code)]
+/// Lends a line, and the first column in which an abbreviation can begin, to what it is called with.
+pub type LendLine<'a> = &'a mut (dyn FnMut(&mut dyn FnMut(&[u8], usize)) + 'a);
+
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_init_normal_cmds();
     pub safe fn reovim_upcall_l5i_nm_normal_enter(a: B, b: B);
@@ -194,7 +197,7 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5i_map_check_abbr(
         character: N,
         column: usize,
-        with_line: &mut dyn FnMut(&mut dyn FnMut(&[u8], usize)),
+        with_line: LendLine<'_>,
     ) -> B;
     /// Whether a mapping of the modes `mode` has `right` in its right side.
     pub safe fn reovim_upcall_l5i_map_to_exists_mode(right: &[u8], mode: N, abbreviation: B) -> B;

@@ -2190,7 +2190,7 @@ fn find_abbreviation(
 pub fn check_abbr(
     character: i32,
     column: usize,
-    with_line: &mut dyn FnMut(&mut dyn FnMut(&[u8], usize)),
+    with_line: reovim_state::upcalls_l5_input::LendLine<'_>,
 ) -> bool {
     let mut found = None;
     with_line(&mut |line, minimum| {

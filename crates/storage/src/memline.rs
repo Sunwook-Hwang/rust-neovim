@@ -1347,10 +1347,14 @@ pub fn ml_line_mut<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> Option<&'a mut
         return None;
     }
     if l.has_owned() {
-        return l.owned_mut()?.get_mut(..len);
+        return lines_mut(buf).owned_mut()?.get_mut(..len);
     }
-    let handle = l.locked?;
-    let index = (n.max(1) - l.low) as usize;
+    // The line is in the cache, but a lookup since it was read can have locked another block.
+    let n = n.max(1);
+    let handle = find_in_tree(buf, n, 0x13)?;
+    let l = lines_mut(buf);
+    l.set_cache(CacheFlags::BLOCK_CHANGED);
+    let index = (n - l.low) as usize;
     let db = l.data_block(handle)?;
     let (start, span_len) = db.line_span(index);
     let rel = start - DATA_HEADER_BYTES;

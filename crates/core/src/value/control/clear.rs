@@ -296,6 +296,7 @@ fn release_graph(value: &mut Value, copy_id: i32) {
 #[cfg(test)]
 mod tests {
     use super::{PartialClearStage, give_back};
+    use core::cell::Cell;
 
     #[test]
     fn partial_clear_stage_advances_in_order() {
