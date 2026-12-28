@@ -421,6 +421,16 @@ impl<'l> LuaStack<'l> {
         &NO_TEXT[..0]
     }
 
+    /// The string or number argument at `at`, up to its first NUL.
+    #[inline]
+    pub(crate) fn check_cstr(&self, at: impl At) -> &core::ffi::CStr {
+        if let Some(bytes) = self.text_at(at.slot(*self)) {
+            return core::ffi::CStr::from_bytes_until_nul(bytes).unwrap_or(c"");
+        }
+        luaL_checklstring(*self, self.argument(at), &mut 0);
+        c""
+    }
+
     #[inline]
     pub(crate) fn check_type(self, at: impl At, ty: i32) {
         luaL_checktype(self, self.argument(at), ty);

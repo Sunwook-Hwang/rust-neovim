@@ -254,6 +254,12 @@ impl<T: Copy> Slots<T> {
     pub const fn is_full(&self) -> bool {
         self.len == self.capacity
     }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        let len = self.len;
+        &mut self.all()[..len]
+    }
 }
 
 impl Slots<ApiObject> {

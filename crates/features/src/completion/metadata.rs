@@ -6,6 +6,7 @@ use super::user::completion_name;
 use super::user_context::usercmd_retired as retired;
 use super::*;
 use crate::decoration::{ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+use crate::script::api_build::{Slots, arena_bytes};
 fn borrowed_bytes(value: &[u8]) -> ApiString {
     ApiString {
         data: value.as_ptr().cast_mut(),
@@ -18,23 +19,11 @@ fn borrowed_cstr(value: &core::ffi::CStr) -> ApiString {
 fn borrowed_cstr_object(value: &core::ffi::CStr) -> ApiObject {
     string(borrowed_cstr(value))
 }
-fn put_key(dictionary: &mut ApiDict, key: ApiString, value: ApiObject) {
-    assert!(
-        dictionary.size < dictionary.capacity,
-        "ApiDict capacity exceeded"
-    );
-    // SAFETY: `dictionary.items` is arena-allocated for `dictionary.capacity` entries, and
-    // `dictionary.size < dictionary.capacity` was just checked above.
-    unsafe {
-        ptr::write(
-            dictionary.items.add(dictionary.size),
-            ApiPair { key, value },
-        );
-        dictionary.size += 1;
-    }
-}
-fn put(dictionary: &mut ApiDict, key: &core::ffi::CStr, value: ApiObject) {
-    put_key(dictionary, borrowed_cstr(key), value);
+fn put(dictionary: &mut Slots<ApiPair>, key: &core::ffi::CStr, value: ApiObject) {
+    dictionary.push(ApiPair {
+        key: borrowed_cstr(key),
+        value,
+    });
 }
 fn nil() -> ApiObject {
     ApiObject {
@@ -70,27 +59,18 @@ fn copy_number(arena: Option<&mut crate::allocation::Arena>, value: i64) -> ApiS
             break;
         }
     }
-    retired::reovim_api_indirect_reovim_metadata_string(
-        arena,
-        ApiString {
-            data: buffer[end..].as_mut_ptr(),
-            size: buffer.len() - end,
-        },
-    )
+    arena_bytes(arena, &buffer[end..])
 }
 /// `text`, copied into the arena: the command it is from can be deleted before the result is used.
 fn copied(arena: Option<&mut crate::allocation::Arena>, text: &CStr) -> ApiString {
-    retired::reovim_api_indirect_reovim_metadata_string(arena, borrowed_cstr(text))
+    arena_bytes(arena, text.to_bytes())
 }
 
 /// The commands of `table` for `nvim_get_commands()`. A new reference to a Lua function can run a
 /// finalizer that defines or deletes commands: what is shown are the commands of now.
 pub fn commands_array(table: Table, mut arena: Option<&mut crate::allocation::Arena>) -> ApiDict {
     let commands = table.read(<[_]>::to_vec);
-    let mut result = retired::reovim_api_indirect_reovim_metadata_dictionary(
-        arena.as_deref_mut(),
-        commands.len(),
-    );
+    let mut result = Slots::pairs(arena.as_deref_mut(), commands.len());
     for command in &commands {
         let name = copied(arena.as_deref_mut(), &command.name);
         let item = ApiObject {
@@ -99,9 +79,12 @@ pub fn commands_array(table: Table, mut arena: Option<&mut crate::allocation::Ar
                 dict: command_dictionary(command, name, arena.as_deref_mut()),
             },
         };
-        put_key(&mut result, name, item);
+        result.push(ApiPair {
+            key: name,
+            value: item,
+        });
     }
-    result
+    result.into_dict()
 }
 
 fn command_dictionary(
@@ -111,8 +94,7 @@ fn command_dictionary(
 ) -> ApiDict {
     let definition = &command.definition;
     let has = |mask: usize| definition.flags & retired::ATTRIBUTE_MASKS[mask] != 0;
-    let mut item =
-        retired::reovim_api_indirect_reovim_metadata_dictionary(arena.as_deref_mut(), 16);
+    let mut item = Slots::pairs(arena.as_deref_mut(), 16);
     put(&mut item, c"name", string(name));
     let replacement = copied(arena.as_deref_mut(), &command.replacement);
     put(&mut item, c"definition", string(replacement));
@@ -164,10 +146,7 @@ fn command_dictionary(
         None => {}
     }
     let nargs = nargs(definition.flags);
-    let nargs = retired::reovim_api_indirect_reovim_metadata_string(
-        arena.as_deref_mut(),
-        borrowed_bytes(nargs.as_slice()),
-    );
+    let nargs = arena_bytes(arena.as_deref_mut(), nargs.as_slice());
     put(&mut item, c"nargs", string(nargs));
     let completion = match &definition.completion_callback {
         Some(callback) => function_reference(callback.reference()),
@@ -203,7 +182,7 @@ fn command_dictionary(
         c"addr",
         address.map_or_else(nil, |address| borrowed_cstr_object(address.name)),
     );
-    item
+    item.into_dict()
 }
 
 /// What `nvim_get_commands()` shows of a command in the `range` field.

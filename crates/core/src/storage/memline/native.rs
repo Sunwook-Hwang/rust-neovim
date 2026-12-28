@@ -841,16 +841,6 @@ entry! {
         reovim_storage_swap_dictionary(fname, d);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
-    "makeswapname" fn makeswapname(
-        fname: *mut u8,
-        _ffname: *mut u8,
-        _buf: *mut c_void,
-        dir_name: *mut u8
-    ) -> *mut u8 = super::discovery::swap_name(
-        (!fname.is_null()).then(|| CStr::from_ptr(fname.cast())),
-        &NameDirectory::new(CStr::from_ptr(dir_name.cast()).to_bytes()),
-    )
-    .map_or(ptr::null_mut(), |name| crate::value::duplicate_bytes(name.to_bytes()));
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
         crate::value::duplicate_bytes(&super::lifecycle::file_in_directory(
             CStr::from_ptr(fname.cast()).to_bytes(),

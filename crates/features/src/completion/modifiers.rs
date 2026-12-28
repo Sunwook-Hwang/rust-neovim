@@ -146,9 +146,9 @@ pub(crate) fn format_uc_modifiers(
 }
 
 pub(super) fn reovim_add_win_cmd_modifiers(
-    output: *mut u8,
+    output: &mut [u8],
     state: &CommandModifiers,
-    multiple: *mut bool,
+    multiple: &mut bool,
 ) -> usize {
     let current_tab = if state.tab > 0 {
         Some(current_tab_index())
@@ -156,14 +156,14 @@ pub(super) fn reovim_add_win_cmd_modifiers(
         None
     };
     let mut out = Vec::new();
-    // SAFETY: Caller passes valid `multiple` pointer, and either NULL or a writable
-    // NUL-terminated `output` buffer with sufficient capacity.
-    unsafe {
-        format_window_modifiers(state, current_tab, &mut *multiple, &mut out);
-        if !output.is_null() {
-            let pos = bytes(output).len();
-            ptr::copy_nonoverlapping(out.as_ptr(), output.add(pos), out.len());
-            *output.add(pos + out.len()) = 0;
+    format_window_modifiers(state, current_tab, multiple, &mut out);
+    if !output.is_empty() {
+        let pos = output.iter().position(|&b| b == 0).unwrap_or(output.len());
+        let avail = output.len().saturating_sub(pos + 1);
+        let copy_len = out.len().min(avail);
+        output[pos..pos + copy_len].copy_from_slice(&out[..copy_len]);
+        if pos + copy_len < output.len() {
+            output[pos + copy_len] = 0;
         }
     }
     out.len()

@@ -43,26 +43,22 @@ fn expand_replacement(replacement: &[u8], state: &ExpansionState<'_>) -> Vec<u8>
 }
 
 fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
-    // SAFETY: `cmdmod` is initialized.
-    unsafe {
-        let modifiers: *mut c_void = globals_retired::cmdmod.get().cast();
-        ExpansionState {
-            argument: command.argument().to_bytes(),
-            arguments: command.words().map(Iterator::collect),
-            line1: i64::from(command.line1),
-            line2: i64::from(command.line2),
-            default: cmd.definition.default,
-            address_count: command.addr_count,
-            register: command.regname,
-            force: command.forceit != 0,
-            single_argument: command.argt & retired::ATTRIBUTE_MASKS[5] != 0,
-            modifiers: CommandModifiers {
-                flags: load(modifiers, retired::CMOD_FLAGS_AT),
-                split: load(modifiers, retired::CMOD_SPLIT_AT),
-                tab: load(modifiers, retired::CMOD_TAB_AT),
-                verbose: load(modifiers, retired::CMOD_VERBOSE_AT),
-            },
-        }
+    ExpansionState {
+        argument: command.argument().to_bytes(),
+        arguments: command.words().map(Iterator::collect),
+        line1: i64::from(command.line1),
+        line2: i64::from(command.line2),
+        default: cmd.definition.default,
+        address_count: command.addr_count,
+        register: command.regname,
+        force: command.forceit != 0,
+        single_argument: command.argt & retired::ATTRIBUTE_MASKS[5] != 0,
+        modifiers: CommandModifiers {
+            flags: globals_retired::cmdmod.int(retired::CMOD_FLAGS_AT),
+            split: globals_retired::cmdmod.int(retired::CMOD_SPLIT_AT),
+            tab: globals_retired::cmdmod.int(retired::CMOD_TAB_AT),
+            verbose: globals_retired::cmdmod.int(retired::CMOD_VERBOSE_AT),
+        },
     }
 }
 

@@ -4,12 +4,15 @@ use crate::{
     script::api_object::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
     value::{Dict, List, Value, mbyte::Position},
 };
+use core::cell::Cell;
 use core::ffi::c_void;
 
-static CMDLINE_COLOR_PREVIOUS_PROMPT: SyncCell<u32> = SyncCell::new(u32::MAX);
-static CMDLINE_COLOR_PREVIOUS_ERRORS: SyncCell<i32> = SyncCell::new(0);
-static COMPLETION_FIRST_MATCH: SyncCell<i32> = SyncCell::new(0);
-static CMDLINE_LEVEL: SyncCell<i32> = SyncCell::new(0);
+thread_local! {
+    static CMDLINE_COLOR_PREVIOUS_PROMPT: Cell<u32> = const { Cell::new(u32::MAX) };
+    static CMDLINE_COLOR_PREVIOUS_ERRORS: Cell<i32> = const { Cell::new(0) };
+    static COMPLETION_FIRST_MATCH: Cell<i32> = const { Cell::new(0) };
+    static CMDLINE_LEVEL: Cell<i32> = const { Cell::new(0) };
+}
 
 macro_rules! host_forward {
     ($(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $target:path) => {
@@ -66,10 +69,8 @@ pub(super) mod host_fns {
         c"E521: Number required after ="
     }
     #[inline]
-    pub fn cmdwin_changed_error() -> *const u8 {
+    pub fn cmdwin_changed_error() -> &'static CStr {
         c"E199: Active window or buffer changed or deleted"
-            .as_ptr()
-            .cast()
     }
 
     // ── Pure Rust / libc / static-counter helpers ───────────────────────────
@@ -79,33 +80,56 @@ pub(super) mod host_fns {
         2 => fprintf(stream, c"%s %s+=".as_ptr().cast(), command, name),
         _ => fprintf(stream, c"if &%s != '%s'".as_ptr().cast(), name, argument),
     });
-    host_forward!(call cmdline_compare_insensitive(a: *const u8, b: *const u8, size: usize) -> i32 => {
-        let a_len = (crate::ffi::libc_ext::strnlen(a.cast(), size) + 1).min(size);
-        let b_len = (crate::ffi::libc_ext::strnlen(b.cast(), size) + 1).min(size);
-        parse::compare_ascii_insensitive(
-            core::slice::from_raw_parts(a, a_len),
-            core::slice::from_raw_parts(b, b_len),
-        )
-    });
+    pub fn cmdline_compare_insensitive(a: &[u8], b: &[u8], size: usize) -> i32 {
+        let a = &a[..a.len().min(size)];
+        let b = &b[..b.len().min(size)];
+        let cmp = parse::compare_ascii_insensitive(a, b);
+        if cmp != 0 {
+            return cmp;
+        }
+        if a.len() == b.len() {
+            0
+        } else if a.len() < b.len() {
+            -i32::from(b[a.len()].to_ascii_lowercase())
+        } else {
+            i32::from(a[b.len()].to_ascii_lowercase())
+        }
+    }
     #[inline]
     pub fn cmdline_color_error_limit() -> i32 {
         1
     }
     #[inline]
-    pub fn cmdline_color_previous_prompt() -> *mut u32 {
+    pub fn cmdline_color_previous_prompt() -> u32 {
         CMDLINE_COLOR_PREVIOUS_PROMPT.get()
     }
     #[inline]
-    pub fn cmdline_color_previous_errors() -> *mut i32 {
+    pub fn set_cmdline_color_previous_prompt(value: u32) {
+        CMDLINE_COLOR_PREVIOUS_PROMPT.set(value);
+    }
+    #[inline]
+    pub fn cmdline_color_previous_errors() -> i32 {
         CMDLINE_COLOR_PREVIOUS_ERRORS.get()
     }
     #[inline]
-    pub fn completion_first_match() -> *mut i32 {
+    pub fn set_cmdline_color_previous_errors(value: i32) {
+        CMDLINE_COLOR_PREVIOUS_ERRORS.set(value);
+    }
+    #[inline]
+    pub fn completion_first_match() -> i32 {
         COMPLETION_FIRST_MATCH.get()
     }
     #[inline]
-    pub fn cmdline_level() -> *mut i32 {
+    pub fn set_completion_first_match(value: i32) {
+        COMPLETION_FIRST_MATCH.set(value);
+    }
+    #[inline]
+    pub fn cmdline_level() -> i32 {
         CMDLINE_LEVEL.get()
+    }
+    #[inline]
+    pub fn set_cmdline_level(value: i32) {
+        CMDLINE_LEVEL.set(value);
     }
 
     // ── Direct Spell & API incoming / native exports ────────────────────────
@@ -116,18 +140,17 @@ pub(super) mod host_fns {
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as all_redraw;
     host_forward!(completion_grid_puts(col: i32, text: *const u8, len: i32, attr: i32) -> i32 => crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts);
+    pub use crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd as completion_sign_context;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as no_search_highlight;
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide as cmdline_ui_hide;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear as cmdline_popup_check_clear;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear as popup_clear;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height as popup_height;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as popup_undisplay;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay as cmdwin_hide_popup;
     pub use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as popup_visible;
-    host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
-    pub use crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd as completion_sign_context;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as no_search_highlight;
-    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide as cmdline_ui_hide;
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
     pub extern "C" fn cmdline_message_check() {
@@ -155,9 +178,10 @@ pub(super) mod host_fns {
         }
     }
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_char2cells as char_cells;
-    host_forward!(call menu_separator(name: *const u8) -> bool => {
-        reovim_base::text::menu_is_separator_bytes(core::ffi::CStr::from_ptr(name.cast()).to_bytes())
-    });
+    #[inline]
+    pub fn menu_separator(name: &[u8]) -> bool {
+        reovim_base::text::menu_is_separator_bytes(name)
+    }
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv as option_as_tv;
@@ -205,7 +229,6 @@ pub(super) mod host_fns {
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync as undo_sync;
-    host_forward!(completion_current_line(line: i32) -> *mut u8 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get);
     host_forward!(cmdline_position_increase(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip);
     host_forward!(cmdline_position_decrease(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip);
     pub fn cmdwin_append_line(after: i32, line: &core::ffi::CStr) -> bool {
@@ -227,7 +250,7 @@ pub(super) mod host_fns {
     pub fn cmdpreview_unblock_events() {
         crate::autocmd::dispatch::reovim_autocmd_unblock();
     }
-    host_forward!(call cmdpreview_rename_buffer(name: *const u8) -> i32 => crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()));
+    pub use crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename as cmdpreview_rename_buffer;
 
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as search_cursor_character;

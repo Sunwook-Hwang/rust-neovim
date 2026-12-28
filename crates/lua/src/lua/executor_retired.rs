@@ -9,7 +9,6 @@ use crate::garray::GArray;
 pub(super) use crate::lua::luv::luaopen_luv;
 pub(super) use crate::lua::luv::{luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread};
 use crate::runtime_rs::uv::os::ThreadId;
-use crate::startup::globals_retired as globals;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicI32};
 use reovim_base::SyncCell;
@@ -203,8 +202,7 @@ pub(super) fn split_command_words(argument: &core::ffi::CStr) -> Vec<Vec<u8>> {
 /// The modifiers of the command that runs, as text.
 pub(super) fn current_modifiers_text() -> Vec<u8> {
     let mut text = [0; 200];
-    // SAFETY: `cmdmod` is a static, which only this thread uses.
-    let length = unsafe { uc_mods(&mut text, globals::cmdmod.get().cast_const().cast(), false) };
+    let length = uc_mods(&mut text, false);
     text[..length].to_vec()
 }
 

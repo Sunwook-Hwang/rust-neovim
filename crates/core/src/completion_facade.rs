@@ -8,10 +8,7 @@
 
 use crate::upcalls_features as uf;
 
-pub use uf::reovim_upcall_feat_cmp_escape_text as escape_text;
-
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_globpath as reovim_globpath;
-pub use uf::reovim_upcall_feat_cmp_cmdline_fuzzy_complete as reovim_cmdline_fuzzy_complete;
 pub use uf::reovim_upcall_feat_cmp_cmdline_paste_str as reovim_cmdline_paste_str;
 pub use uf::reovim_upcall_feat_cmp_cmdline_pum_active as reovim_cmdline_pum_active;
 pub use uf::reovim_upcall_feat_cmp_cmdline_pum_display as reovim_cmdline_pum_display;
@@ -30,7 +27,6 @@ pub use uf::reovim_upcall_feat_cmp_set_text_context as set_text_context;
 pub use uf::reovim_upcall_feat_cmp_text_locked as reovim_text_locked;
 pub use uf::reovim_upcall_feat_cmp_tilde_replace as reovim_tilde_replace;
 pub use uf::reovim_upcall_feat_cmp_unputcmdline as reovim_unputcmdline;
-pub use uf::reovim_upcall_feat_cmp_vim_strsave_fnameescape as reovim_vim_strsave_fnameescape;
 
 pub use uf::reovim_upcall_feat_cmp_get_user_input as reovim_get_user_input;
 

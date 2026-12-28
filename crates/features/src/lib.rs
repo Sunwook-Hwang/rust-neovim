@@ -204,7 +204,6 @@ pub mod upcall_exports {
     // Moved directly from upcall_exports_l4.rs (zero double-hop):
     cmp_e_safe!(reovim_upcall_l4e_compl_use_pum, (a: bool) -> bool, cob::reovim_cmdline_compl_use_pum(a));
     cmp_e_safe!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32, cob::reovim_get_cmdline_last_prompt_id());
-    cmp_e_safe!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a));
     cmp_e_safe!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
     cmp_e_safe!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
     #[unsafe(export_name = "reovim_upcall_l4e_globpath")]
@@ -223,9 +222,6 @@ pub mod upcall_exports {
     }
 
     // Facade shims:
-    cmp_e_safe!(reovim_upcall_feat_cmp_escape_text, (text: *const u8, chars: *const u8) -> *mut u8, co::escape_text(text, chars));
-    cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_fuzzy_complete, (text: *const u8) -> bool, co::reovim_cmdline_fuzzy_complete(text));
-    cmp_e_safe!(reovim_upcall_feat_cmp_vim_strsave_fnameescape, (filename: *const u8, kind: i32) -> *mut u8, co::reovim_vim_strsave_fnameescape(filename, kind));
     /// Shortens the home directory in `files` to `~` when `pattern` starts with `~/`.
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_feat_cmp_tilde_replace(
@@ -342,7 +338,13 @@ pub mod upcall_exports {
     ) -> reovim_base::found_names::FoundNames {
         cor::expand_generic(pattern, xp, matches, getter, escaped)
     }
-    cmp_e_safe!(reovim_upcall_feat_cmp_add_win_cmd_modifiers, (buf: *mut u8, cmod: *const c_void, multi_mods: *mut bool) -> usize, couc::add_win_cmd_modifiers(buf, cmod, multi_mods));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_add_win_cmd_modifiers")]
+    pub fn reovim_upcall_feat_cmp_add_win_cmd_modifiers(
+        buf: &mut [u8],
+        multi_mods: &mut bool,
+    ) -> usize {
+        couc::add_win_cmd_modifiers(buf, multi_mods)
+    }
     #[unsafe(export_name = "reovim_upcall_feat_cmp_enter_command_line")]
     pub fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,
@@ -394,7 +396,10 @@ pub mod upcall_exports {
     ) -> Option<reovim_base::expand::UserCommandMatch> {
         crate::completion::user_context::find_user_command(name).map(|(found, _)| found)
     }
-    cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_uc_mods")]
+    pub fn reovim_upcall_feat_cmp_uc_mods(buf: &mut [u8; 200], quote: bool) -> usize {
+        couc::uc_mods(buf, quote)
+    }
 
     // Table entry shims for options_table.rs:
 }

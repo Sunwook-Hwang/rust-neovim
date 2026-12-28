@@ -285,18 +285,10 @@ use crate::value::mbyte::retired::get_encoding_name;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
 #[inline]
 pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &mut bool) -> usize {
-    // SAFETY: `buf` is a writable `MAX_MOD_LEN`-sized buffer, `cmdmod` holds the modifiers of
-    // the running command on the main thread, and `multi_mods` is an exclusive `bool` reference.
-    unsafe {
-        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            buf.as_mut_ptr(),
-            crate::startup::globals_retired::cmdmod
-                .get()
-                .cast_const()
-                .cast(),
-            multi_mods,
-        )
-    }
+    crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
+        buf.as_mut_slice(),
+        multi_mods,
+    )
 }
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::autocmd::context::is_aucmd_win;
@@ -594,40 +586,6 @@ pub(crate) fn reovim_dispatch_locked_message() -> &'static CStr {
 
 pub(super) fn reovim_editing_cmdline_ui() -> bool {
     has_ui_capability(UiCapability::Cmdline)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditingErrorKind {
-    EnteringExMode,
-    EmptyBuffer,
-    EndOfFile,
-    AutocmdClose,
-}
-
-impl EditingErrorKind {
-    const fn from_raw(kind: i32) -> Self {
-        match kind {
-            0 => Self::EnteringExMode,
-            1 => Self::EmptyBuffer,
-            2 => Self::EndOfFile,
-            _ => Self::AutocmdClose,
-        }
-    }
-
-    fn as_ptr(self) -> *const u8 {
-        match self {
-            Self::EnteringExMode => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
-                .as_ptr()
-                .cast(),
-            Self::EmptyBuffer => reovim_base::errors::E_EMPTY_BUFFER.as_ptr().cast::<u8>(),
-            Self::EndOfFile => c"E501: At end-of-file".as_ptr().cast(),
-            Self::AutocmdClose => reovim_base::errors::E_AUTOCMD_CLOSE.as_ptr().cast::<u8>(),
-        }
-    }
-}
-
-pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
-    EditingErrorKind::from_raw(kind).as_ptr()
 }
 
 pub(super) fn reovim_command_restart_session(args: &[ApiObject], err: &mut ApiError) {
@@ -1166,21 +1124,6 @@ mod tests {
 
     #[test]
     fn domain_enums_map_raw_discriminants_consistently() {
-        assert_eq!(
-            EditingErrorKind::from_raw(0),
-            EditingErrorKind::EnteringExMode
-        );
-        assert_eq!(EditingErrorKind::from_raw(1), EditingErrorKind::EmptyBuffer);
-        assert_eq!(EditingErrorKind::from_raw(2), EditingErrorKind::EndOfFile);
-        assert_eq!(
-            EditingErrorKind::from_raw(-1),
-            EditingErrorKind::AutocmdClose
-        );
-        assert!(!EditingErrorKind::EnteringExMode.as_ptr().is_null());
-        assert!(!EditingErrorKind::EmptyBuffer.as_ptr().is_null());
-        assert!(!EditingErrorKind::EndOfFile.as_ptr().is_null());
-        assert!(!EditingErrorKind::AutocmdClose.as_ptr().is_null());
-
         assert_eq!(UiLuaCommand::from_raw(0), UiLuaCommand::CheckHealth);
         assert_eq!(UiLuaCommand::from_raw(1), UiLuaCommand::Lsp);
         assert_eq!(UiLuaCommand::CheckHealth.chunk(), c"vim.health._check(...)");

@@ -45,20 +45,6 @@ pub(in crate::completion) use lua::{
     reovim_lua_copy_ref as api_new_luaref, reovim_lua_free_ref as api_free_luaref,
 };
 
-pub(in crate::completion) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary as reovim_api_indirect_reovim_metadata_dictionary;
-
-pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_string(
-    arena: Option<&mut crate::allocation::Arena>,
-    text: ApiString,
-) -> ApiString {
-    // SAFETY: `text` is a readable string, copied into the arena.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
-            arena, text,
-        )
-    }
-}
-
 // Values of the original C expressions (the test checks each one against C).
 /// `EXPAND_*` (cmdexpand_defs.h).
 pub const EXPAND_NOTHING: i32 = 0;
@@ -359,18 +345,13 @@ pub(in crate::completion) fn reovim_usercmd_native_listing_none() {
 
 // C entry points of the retired file. Each forwards to its Rust implementation.
 
-fn load<T: Copy>(base: *const c_void, offset: usize) -> T {
-    // SAFETY: Caller guarantees `base + offset` is valid and properly aligned for `T`.
-    unsafe { base.cast::<u8>().add(offset).cast::<T>().read() }
-}
-
-/// `ReovimCommandModifiers` built from `cmod->cmod_{flags,split,tab,verbose}`.
-fn modifiers(cmod: *const c_void) -> CommandModifiers {
+/// `CommandModifiers` read from global `cmdmod`.
+fn current_modifiers() -> CommandModifiers {
     CommandModifiers {
-        flags: load(cmod, CMOD_FLAGS_AT),
-        split: load(cmod, CMOD_SPLIT_AT),
-        tab: load(cmod, CMOD_TAB_AT),
-        verbose: load(cmod, CMOD_VERBOSE_AT),
+        flags: globals_retired::cmdmod.int(CMOD_FLAGS_AT),
+        split: globals_retired::cmdmod.int(CMOD_SPLIT_AT),
+        tab: globals_retired::cmdmod.int(CMOD_TAB_AT),
+        verbose: globals_retired::cmdmod.int(CMOD_VERBOSE_AT),
     }
 }
 
@@ -415,19 +396,16 @@ pub fn ex_delcommand(command: &crate::value::abi_types::Exarg) {
 }
 
 /// `size_t add_win_cmd_modifiers(char *buf, const cmdmod_T *cmod, bool *multi_mods)`
-pub(crate) extern "C" fn add_win_cmd_modifiers(
-    buf: *mut u8,
-    cmod: *const c_void,
-    multi_mods: *mut bool,
-) -> usize {
-    let state = modifiers(cmod);
+pub(crate) fn add_win_cmd_modifiers(buf: &mut [u8], multi_mods: &mut bool) -> usize {
+    let state = current_modifiers();
     reovim_add_win_cmd_modifiers(buf, &state, multi_mods)
 }
 
 /// `size_t uc_mods(char *buf, const cmdmod_T *cmod, bool quote)`
-pub(crate) extern "C" fn uc_mods(buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize {
-    let text = reovim_uc_mods(&modifiers(cmod), quote);
-    buf[..text.len()].copy_from_slice(&text);
-    buf[text.len()] = 0;
-    text.len()
+pub(crate) fn uc_mods(buf: &mut [u8; 200], quote: bool) -> usize {
+    let text = reovim_uc_mods(&current_modifiers(), quote);
+    let len = text.len().min(buf.len() - 1);
+    buf[..len].copy_from_slice(&text[..len]);
+    buf[len] = 0;
+    len
 }

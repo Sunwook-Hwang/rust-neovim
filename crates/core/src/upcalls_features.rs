@@ -15,6 +15,11 @@ use core::ffi::c_void;
 unsafe extern "Rust" {
     /// Shows `line`, indented by `indent` blanks, as one more line of the command block.
     pub safe fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(indent: usize, line: &[u8]);
+    pub safe fn reovim_upcall_feat_cmp_add_win_cmd_modifiers(
+        buf: &mut [u8],
+        multi_mods: &mut bool,
+    ) -> usize;
+    pub safe fn reovim_upcall_feat_cmp_uc_mods(buf: &mut [u8; 200], quote: bool) -> usize;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_do_tag(
         tag: &core::ffi::CStr,
@@ -212,15 +217,6 @@ unsafe extern "C-unwind" {
 
     // --- F5: completion ---
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_escape_text(text: *const u8, chars: *const u8) -> *mut u8;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_cmdline_fuzzy_complete(text: *const u8) -> bool;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_vim_strsave_fnameescape(
-        filename: *const u8,
-        kind: i32,
-    ) -> *mut u8;
-    #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_curbuf_locked() -> bool;
@@ -281,18 +277,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_wants_mouse() -> bool;
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy() -> bool;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_add_win_cmd_modifiers(
-        buf: *mut u8,
-        cmod: *const c_void,
-        multi_mods: *mut bool,
-    ) -> usize;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_uc_mods(
-        buf: &mut [u8; 200],
-        cmod: *const c_void,
-        quote: bool,
-    ) -> usize;
     pub safe fn reovim_upcall_feat_fold_has_any_folding(
         win: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
@@ -365,6 +349,12 @@ pub use test_stubs::*;
 mod test_stubs {
     use super::*;
     pub fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(_: usize, _: &[u8]) {}
+    pub fn reovim_upcall_feat_cmp_add_win_cmd_modifiers(_: &mut [u8], _: &mut bool) -> usize {
+        0
+    }
+    pub fn reovim_upcall_feat_cmp_uc_mods(_: &mut [u8; 200], _: bool) -> usize {
+        0
+    }
     pub fn reovim_upcall_feat_os_proc_children(_: i32) -> (i32, Vec<i32>) {
         (0, Vec::new())
     }
@@ -568,14 +558,6 @@ mod test_stubs {
                 unsafe { core::mem::zeroed() }
             }
         )*};
-    }
-
-    stub_zero! {
-        reovim_upcall_feat_cmp_escape_text(*const u8, *const u8) -> *mut u8;
-        reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
-        reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
-        reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
-        reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
     }
 
     stub_zero! {

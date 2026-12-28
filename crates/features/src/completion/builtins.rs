@@ -23,7 +23,7 @@ const LUA: i32 = 63;
 
 /// The completion of the command line that is being entered, unless its text is secret or
 /// nothing can be completed.
-fn shown_completion<'a>() -> Option<(&'a Expand, i32)> {
+fn shown_completion() -> Option<(std::rc::Rc<Expand>, i32)> {
     if editor_globals::cmdline_star() > 0 {
         return None;
     }
@@ -56,7 +56,8 @@ fn set_completion_type(ret: &mut Value, shown: Option<(&Expand, i32)>) {
 
 /// `getcmdcompltype()`
 pub fn getcmdcompltype(ret: &mut Value) {
-    set_completion_type(ret, shown_completion());
+    let shown = shown_completion();
+    set_completion_type(ret, shown.as_ref().map(|(xp, ctx)| (xp.as_ref(), *ctx)));
 }
 
 /// `getcmdline()`
@@ -264,7 +265,7 @@ pub fn cmdcomplete_info(ret: &mut Value) {
     info.add_string(b"cmdline_orig", completed_line().to_bytes());
     info.add_number(b"pum_visible", i64::from(host::popup_visible()));
     info.add_number(b"selected", i64::from(xp.selected.get()));
-    with_matches(xp, |matches| {
+    with_matches(&xp, |matches| {
         info.add_new_list(b"matches", matches.len() as isize, |list| {
             matches.for_each(|name| list.append_bytes(name));
         });

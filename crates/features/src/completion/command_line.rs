@@ -46,13 +46,13 @@ pub struct CommandLine {
     pub(super) highlight: Cell<i32>,
     pub(super) overstrike: Cell<bool>,
     /// The expansion of the command line loop that is running on this record.
-    pub(super) expansion: Cell<*const Expand>,
+    pub(super) expansion: RefCell<Option<Rc<Expand>>>,
     pub(super) input_context: Cell<i32>,
     pub(super) input_argument: RefCell<Option<CString>>,
     pub(super) from_input: Cell<bool>,
     pub(super) replaced: Cell<bool>,
     pub(super) prompt_id: Cell<u32>,
-    pub(super) highlight_callback: Cell<Callback>,
+    pub(super) highlight_callback: RefCell<Option<Rc<Callback>>>,
     pub(super) colored: RefCell<ColoredText>,
     pub(super) level: Cell<i32>,
     pub(super) previous: Option<Rc<CommandLine>>,
@@ -79,13 +79,13 @@ impl CommandLine {
             prompt: RefCell::new(None),
             highlight: Cell::new(0),
             overstrike: Cell::new(false),
-            expansion: Cell::new(core::ptr::null()),
+            expansion: RefCell::new(None),
             input_context: Cell::new(0),
             input_argument: RefCell::new(None),
             from_input: Cell::new(false),
             replaced: Cell::new(false),
             prompt_id: Cell::new(0),
-            highlight_callback: Cell::new(Callback::None),
+            highlight_callback: RefCell::new(None),
             colored: RefCell::new(ColoredText::default()),
             level: Cell::new(0),
             previous,
@@ -221,20 +221,6 @@ impl CommandLine {
         self.text.take().map(EnteredText::new)
     }
 
-    /// The text for code that still reads it by address, up to its NUL; null when there is none.
-    /// The address is good until the text changes its size.
-    pub(super) fn text_ptr(&self) -> *const u8 {
-        self.text
-            .borrow()
-            .as_ref()
-            .map_or(core::ptr::null(), |text| text.as_ptr())
-    }
-
-    /// The prompt for code that reads it by address; null when there is none.
-    pub(super) fn prompt_ptr(&self) -> *const u8 {
-        address_of(&self.prompt)
-    }
-
     /// The size of the text's buffer.
     pub(super) fn capacity(&self) -> i32 {
         self.text
@@ -311,16 +297,9 @@ fn buffer_size(length: i32) -> usize {
     }
 }
 
-fn address_of(text: &RefCell<Option<CString>>) -> *const u8 {
-    text.borrow()
-        .as_ref()
-        .map_or(core::ptr::null(), |text| text.as_ptr().cast())
-}
-
 /// `text` as an allocated C string; it is freed with `xfree`.
 fn c_string(text: &[u8]) -> *mut u8 {
-    // SAFETY: `text` is readable for its length.
-    unsafe { crate::allocation::xmemdupz(text.as_ptr().cast(), text.len()) }
+    crate::value::duplicate_bytes(text)
 }
 
 /// The entered text for callers that keep a C string; null when the line was left.

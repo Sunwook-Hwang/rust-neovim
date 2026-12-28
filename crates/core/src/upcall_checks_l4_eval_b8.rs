@@ -76,14 +76,25 @@ r!(
     (&mut crate::value::ex_command::ExCommand<'_>, bool)
         -> Result<(), Option<&'static core::ffi::CStr>>
 );
-c!("Rust" reovim_upcall_l4e_parse_cmdline, (&mut crate::value::ex_command::ExCommand<'_>, V) -> B);
-c!(reovim_upcall_l4e_write_rename, (*mut u8) -> N);
+r!(
+    reovim_upcall_l4e_parse_cmdline,
+    (&mut crate::value::ex_command::ExCommand<'_>)
+        -> Option<crate::upcalls_l4_eval::PreviewModifiers>
+);
+r!(reovim_upcall_l4e_write_rename, (&core::ffi::CStr) -> N);
 c!(reovim_upcall_l4e_excmd_get_argt, (N) -> u32);
 r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
-c!("Rust" reovim_upcall_l4e_execute_cmd, (&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N);
+r!(
+    reovim_upcall_l4e_execute_cmd,
+    (&mut reovim_state::value::ex_command::ExCommand<'_>, crate::upcalls_l4_eval::PreviewModifiers, B)
+        -> N
+);
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
-c!(reovim_upcall_l4e_undo_cmdmod, (V));
+r!(
+    reovim_upcall_l4e_undo_cmdmod,
+    (crate::upcalls_l4_eval::PreviewModifiers)
+);
 c!(reovim_upcall_l4e_write_secure, () -> B);
 r!(reovim_upcall_l4e_filter_command, (&core::ffi::CStr, Option<&core::ffi::CStr>, Option<&core::ffi::CStr>, B) -> std::ffi::CString);
 c!(reovim_upcall_l4e_cmd_autowrite_all, ());

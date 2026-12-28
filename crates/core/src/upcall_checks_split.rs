@@ -38,11 +38,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_compl_pattern
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_cmdline_fuzzy_complete,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_fuzzy_complete,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_fuzzy_complete
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_cmdline_overstrike,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_overstrike,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_overstrike
@@ -91,11 +86,6 @@ check_upcall_same!(
     reovim_upcall_feat_cmp_curbuf_locked,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_curbuf_locked,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_curbuf_locked
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_escape_text,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_escape_text,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
 );
 check_upcall_same!(
     reovim_upcall_feat_cmp_expand_command_line,
@@ -241,11 +231,6 @@ check_upcall_same!(
     reovim_upcall_feat_cmp_unputcmdline,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_unputcmdline,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_unputcmdline
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_vim_strsave_fnameescape,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_vim_strsave_fnameescape,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_vim_strsave_fnameescape
 );
 check_upcall_same!(
     reovim_upcall_feat_ex_aborted_in_try,
@@ -521,11 +506,6 @@ check_upcall_same!(
     reovim_upcall_l4e_globpath,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_globpath,
     reovim_features::upcall_exports::reovim_upcall_l4e_globpath
-);
-check_upcall_same!(
-    reovim_upcall_l4e_init_incsearch,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch,
-    reovim_features::upcall_exports::reovim_upcall_l4e_init_incsearch
 );
 check_upcall_same!(
     reovim_upcall_l4e_list_version,

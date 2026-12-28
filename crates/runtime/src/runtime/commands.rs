@@ -1,5 +1,5 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{CMDMOD, retired};
+use super::retired;
 use crate::storage::memline::ml_get_line_bytes;
 use crate::value::{abi_types::Exarg, execution_stack};
 use core::ffi::CStr;
@@ -102,14 +102,10 @@ pub fn reovim_ex_source(e: &mut ExCommand<'_>) {
 
 pub fn reovim_ex_options() {
     let mut modifiers = [0u8; 500];
-    // SAFETY: `modifiers` is a 500-byte zeroed buffer and `CMDMOD` points to global `cmdmod` on the main thread.
-    unsafe {
-        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            modifiers.as_mut_ptr(),
-            CMDMOD.cast(),
-            &mut false,
-        );
-    }
+    crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
+        &mut modifiers,
+        &mut false,
+    );
     if let Ok(value) = CStr::from_bytes_until_nul(&modifiers) {
         crate::environment::access::os_setenv(c"OPTWIN_CMD", value, true);
     }

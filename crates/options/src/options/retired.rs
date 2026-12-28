@@ -496,23 +496,6 @@ pub(crate) static E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR: &CStr =
 pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
     c"E1511: Wrong number of characters for field \"%s\"";
 
-// Former `static` helpers the host names.
-
-/// `_(text)`: the build has no libintl, so `_()` is the identity.
-pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
-    text
-}
-/// `emsg(_(message))`
-///
-/// # Safety
-/// `message` must point to a valid NUL-terminated C string.
-pub unsafe extern "C" fn error_message(message: *const u8) {
-    // SAFETY: Caller passes a valid NUL-terminated C string on the main thread.
-    unsafe {
-        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
-    }
-}
-
 // C entry points of the retired file.
 pub(crate) use super::reovim_did_set_ambiwidth as did_set_ambiwidth;
 pub(crate) use super::reovim_did_set_background as did_set_background;
@@ -689,20 +672,16 @@ pub(super) mod host_fns {
     }
 
     #[inline(always)]
-    pub fn fuzzy_blocked_contexts() -> *const i32 {
-        FUZZY_BLOCKED_CONTEXTS.as_ptr()
+    pub fn fuzzy_blocked_contexts() -> &'static [i32] {
+        &FUZZY_BLOCKED_CONTEXTS
     }
     #[inline(always)]
-    pub fn locked_buffer_error() -> *const u8 {
+    pub fn locked_buffer_error() -> &'static CStr {
         c"E788: Not allowed to edit another buffer now"
-            .as_ptr()
-            .cast()
     }
     #[inline(always)]
-    pub fn locked_all_buffer_error() -> *const u8 {
+    pub fn locked_all_buffer_error() -> &'static CStr {
         c"E811: Not allowed to change buffer information now"
-            .as_ptr()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn option_trailing_error() -> &'static CStr {
@@ -717,67 +696,63 @@ pub(super) mod host_fns {
         &STAR_LITERAL_CONTEXTS
     }
     #[inline(always)]
-    pub fn completion_special_contexts() -> *const i32 {
-        COMPLETION_SPECIAL_CONTEXTS.as_ptr()
+    pub fn completion_special_contexts() -> &'static [i32; 8] {
+        &COMPLETION_SPECIAL_CONTEXTS
     }
     #[inline(always)]
-    pub fn cmdline_wildmode_values() -> *const u8 {
-        CMDLINE_WILDMODE_VALUES.as_ptr()
+    pub fn cmdline_wildmode_values() -> &'static [u8; 5] {
+        &CMDLINE_WILDMODE_VALUES
     }
     #[inline(always)]
-    pub fn completion_command_ids() -> *const i32 {
-        COMPLETION_COMMAND_IDS.as_ptr()
+    pub fn completion_command_ids() -> &'static [i32; 3] {
+        &COMPLETION_COMMAND_IDS
     }
     #[inline(always)]
-    pub fn command_mouse_release_keys() -> *const i32 {
-        COMMAND_MOUSE_RELEASE_KEYS.as_ptr()
+    pub fn command_mouse_release_keys() -> &'static [i32; 2] {
+        &COMMAND_MOUSE_RELEASE_KEYS
     }
     #[inline(always)]
-    pub fn cmdline_history_keys() -> *const i32 {
-        CMDLINE_HISTORY_KEYS.as_ptr()
+    pub fn cmdline_history_keys() -> &'static [i32; 5] {
+        &CMDLINE_HISTORY_KEYS
     }
     #[inline(always)]
-    pub fn cmdline_delete_keys() -> *const i32 {
-        CMDLINE_DELETE_KEYS.as_ptr()
+    pub fn cmdline_delete_keys() -> &'static [i32; 3] {
+        &CMDLINE_DELETE_KEYS
     }
     #[inline(always)]
-    pub fn cmdpreview_modifiers() -> *mut c_void {
-        cmdmod.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_color_utf8_lengths() -> *const u8 {
-        (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast()
+    pub fn cmdline_color_utf8_lengths() -> &'static [u8; 256] {
+        &crate::value::mbyte::retired::utf8len_tab_zero
     }
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {
         c"E5050: {opts} must be the only argument".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn cmdline_execute_keys() -> *const i32 {
-        CMDLINE_EXECUTE_KEYS.as_ptr()
+    pub fn cmdline_execute_keys() -> &'static [i32; 23] {
+        &CMDLINE_EXECUTE_KEYS
     }
     #[inline(always)]
     pub fn cmdline_escape_option() -> u8 {
         120
     }
     #[inline(always)]
-    pub fn cmdline_key_rules() -> *const CommandKeyRule {
-        CMDLINE_KEY_RULES.as_ptr()
+    pub fn cmdline_key_rules() -> &'static [CommandKeyRule] {
+        &CMDLINE_KEY_RULES
     }
     #[inline(always)]
-    pub fn cmdline_recursion_error() -> *const u8 {
-        c"E169: Command too recursive".as_ptr().cast()
+    pub fn cmdline_recursion_error() -> &'static CStr {
+        c"E169: Command too recursive"
     }
     #[inline(always)]
-    pub fn cmdline_enter_constants() -> *const i32 {
-        CMDLINE_ENTER_CONSTANTS.as_ptr()
+    pub fn cmdline_enter_constants() -> &'static [i32; 4] {
+        &CMDLINE_ENTER_CONSTANTS
     }
     #[inline(always)]
     pub fn cmdline_shell_backslashes() -> bool {
         false
     }
     #[inline(always)]
-    pub fn cmdwin_constants() -> *const i32 {
-        CMDWIN_CONSTANTS.as_ptr()
+    pub fn cmdwin_constants() -> &'static [i32; 8] {
+        &CMDWIN_CONSTANTS
     }
 }

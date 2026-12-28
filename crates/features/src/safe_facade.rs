@@ -155,6 +155,10 @@ impl<'a> TypvalRef<'a> {
 
     /// Returns the non-null `*mut List` when `kind == LIST`.
     #[inline]
+    pub fn as_list(&self) -> Option<ListRef<'a>> {
+        self.0.as_list().map(ListRef::from_ref)
+    }
+
     pub fn as_list_ptr(&self) -> Option<*mut List> {
         let list = self.0.list_ptr();
         (!list.is_null()).then_some(list)
@@ -203,6 +207,10 @@ impl<'a> TypvalRef<'a> {
     /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,
     /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
     #[inline]
+    pub fn to_cstr<'b>(&'b self, buf: &'b mut [u8; 65]) -> Option<&'b CStr> {
+        self.0.text(buf)
+    }
+
     pub fn to_cstr_ptr(&self, buf: &mut [u8; 65]) -> Option<*const u8> {
         self.0.text(buf).map(|text| text.as_ptr().cast())
     }
@@ -264,16 +272,6 @@ impl<'a> DictRef<'a> {
         Self(dict)
     }
 
-    /// Borrows a raw `*const Dict` if non-null.
-    ///
-    /// # Safety
-    /// If `ptr` is non-null, it must point to a valid `Dict` that outlives `'a`.
-    #[inline]
-    pub unsafe fn from_ptr(ptr: *const Dict) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr`, when non-null, is valid for `'a`.
-        unsafe { ptr.as_ref() }.map(Self)
-    }
-
     /// Returns the lock level of the dictionary.
     #[inline]
     pub const fn lock(&self) -> i32 {
@@ -327,16 +325,6 @@ impl<'a> ListRef<'a> {
     #[inline]
     pub const fn from_ref(list: &'a List) -> Self {
         Self(list)
-    }
-
-    /// Borrows a raw `*const List` if non-null.
-    ///
-    /// # Safety
-    /// If `ptr` is non-null, it must point to a valid `List` that outlives `'a`.
-    #[inline]
-    pub unsafe fn from_ptr(ptr: *const List) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr`, when non-null, is valid for `'a`.
-        unsafe { ptr.as_ref() }.map(Self)
     }
 
     /// Returns the number of items in the list.

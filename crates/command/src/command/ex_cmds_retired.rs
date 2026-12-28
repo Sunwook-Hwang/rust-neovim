@@ -9,7 +9,6 @@ use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
 pub(super) use crate::fileio::retired::c_set_file_options as set_file_options;
 pub(super) use crate::fileio::retired::c_set_forced_fenc as set_forced_fenc;
-pub(crate) use crate::fileio::retired::c_vim_tempname as vim_tempname;
 pub(super) use crate::fileio::retired::c_write_lnum_adjust as write_lnum_adjust;
 use crate::value::mbyte::Position;
 use core::{
@@ -30,7 +29,6 @@ fn s(text: &CStr) -> *const u8 {
 
 use crate::filesystem::operations::os_file_mkdir;
 pub(crate) use crate::filesystem::operations::os_remove;
-pub(super) use crate::fold::retired::entry_foldUpdate as foldUpdate;
 
 pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
@@ -82,8 +80,6 @@ pub(super) use crate::value::window::retired::curwin_init;
 pub(super) use crate::value::window::retired::win_valid_any_tab;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
-#[cfg(any(target_os = "macos", windows))]
-pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
 pub(super) use crate::value::control::reovim_value_get_string as tv_get_string;

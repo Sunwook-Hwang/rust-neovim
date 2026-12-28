@@ -1280,16 +1280,11 @@ pub fn reovim_lua_expand_get_matches() -> Option<FoundNames> {
 
 fn rpc(lua: LuaStack, request: bool) -> i32 {
     let channel = lua.check_integer(1) as u64;
-    let raw_name = lua.check_lstring(2);
-    let nul = raw_name
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(raw_name.len());
-    let name = std::ffi::CString::new(&raw_name[..nul]).expect("name slice has no NUL");
+    let name = lua.check_cstr(2);
     let count = lua.get_top() - 2;
     let mut error = crate::script::api_own::OwnedError::default();
     let mut arena = Arena::new();
-    let mut args = Vec::with_capacity(count as usize);
+    let mut args = Slots::objects(Some(&mut arena), count as usize);
     for index in 0..count {
         lua.push_value(index + 3);
         args.push(reovim_lua_pop_object(
@@ -1305,19 +1300,23 @@ fn rpc(lua: LuaStack, request: bool) -> i32 {
     if error.has_error() {
     } else if request {
         let mut memory = Arena::new();
-        let mut result =
-            retired::rpc_send_call(channel, Some(&name), &mut args, &mut memory, error.slot());
+        let mut result = retired::rpc_send_call(
+            channel,
+            Some(name),
+            args.as_mut_slice(),
+            &mut memory,
+            error.slot(),
+        );
         if !error.has_error() {
             reovim_lua_push_object(lua, &mut result, 0);
         }
-    } else if !retired::rpc_send_event(channel, Some(&name), &mut args) {
+    } else if !retired::rpc_send_event(channel, Some(name), args.as_mut_slice()) {
         set_error(
             error.slot(),
             super::ERROR_VALIDATION,
             format!("Invalid channel: {channel}").as_bytes(),
         );
     }
-    drop(args);
     drop(arena);
     if error.has_error() || late_error_waits() {
         return raise(lua, error);

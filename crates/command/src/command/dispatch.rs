@@ -20,6 +20,7 @@ use core::{
 use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::ExCommand;
 use std::borrow::Cow;
+#[derive(Default)]
 #[repr(C)]
 pub struct NativeModifiers {
     pub flags: i32,

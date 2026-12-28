@@ -154,34 +154,31 @@ pub fn reovim_upcall_l4e_parse_address(
 ) -> Result<(), Option<&'static core::ffi::CStr>> {
     cp::reovim_parse_address(command, silent)
 }
-/// # Safety
-/// `parsed` is an empty `ParseInfo` that nobody else uses.
 #[unsafe(no_mangle)]
-pub unsafe fn reovim_upcall_l4e_parse_cmdline(
+pub fn reovim_upcall_l4e_parse_cmdline(
     command: &mut reovim_features::ex_command::ExCommand<'_>,
-    parsed: V,
-) -> B {
-    // SAFETY: the caller keeps the contract above.
-    let info = unsafe { &mut *parsed.cast::<cp::ParseInfo>() };
-    cp::reovim_parse_cmdline(command, info).is_ok()
+) -> Option<reovim_state::upcalls_l4_eval::PreviewModifiers> {
+    let mut info = cp::ParseInfo::default();
+    cp::reovim_parse_cmdline(command, &mut info)
+        .ok()
+        .map(|()| reovim_state::upcalls_l4_eval::PreviewModifiers::new(info.modifiers))
 }
-e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(core::ffi::CStr::from_ptr(a.cast())));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_write_rename(name: &core::ffi::CStr) -> N {
+    cwr::reovim_write_rename(name)
+}
 e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
     clk::reovim_cmd_get_cmdidx(name, length)
 }
-/// # Safety
-/// `parsed` starts with the modifiers that `reovim_upcall_l4e_parse_cmdline` stored; they end here.
 #[unsafe(no_mangle)]
-pub unsafe fn reovim_upcall_l4e_execute_cmd(
+pub fn reovim_upcall_l4e_execute_cmd(
     command: &mut ExCommand<'_>,
-    parsed: V,
+    modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers,
     preview: B,
 ) -> N {
-    // SAFETY: the caller keeps the contract above.
-    let modifiers = unsafe { parsed.cast::<cm::dispatch::NativeModifiers>().read() };
-    edr::execute_cmd(command, modifiers, preview)
+    edr::execute_cmd(command, modifiers.into_inner(), preview)
 }
 /// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
 #[unsafe(no_mangle)]
@@ -199,7 +196,11 @@ pub fn reovim_upcall_l4e_expand_findfunc(
 ) -> Option<reovim_base::found_names::FoundNames> {
     edr::expand_findfunc(pattern)
 }
-e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(&mut *a.cast()));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_undo_cmdmod(modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers) {
+    let mut modifiers: cm::dispatch::NativeModifiers = modifiers.into_inner();
+    edr::undo_cmdmod(&mut modifiers);
+}
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_filter_command(

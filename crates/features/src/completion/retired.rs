@@ -16,7 +16,7 @@ use super::user_context::usercmd_retired::{
     get_user_commands,
 };
 use super::{
-    CompletionRuntime, GenericCompletion, reovim_get_breakadd_arg as get_breakadd_arg,
+    GenericCompletion, reovim_get_breakadd_arg as get_breakadd_arg,
     reovim_get_filetypecmd_arg as get_filetypecmd_arg,
     reovim_get_healthcheck_names as get_healthcheck_names, reovim_get_lsp_arg as get_lsp_arg,
     reovim_get_scriptnames_arg as get_scriptnames_arg,
@@ -133,6 +133,34 @@ pub fn may_expand_pattern() -> bool {
     COMPLETION_STATE.with(|s| s.may_expand_pattern.get())
 }
 
+pub(super) fn set_may_expand_pattern(value: bool) {
+    COMPLETION_STATE.with(|s| s.may_expand_pattern.set(value));
+}
+
+pub(super) fn compl_selected() -> i32 {
+    COMPLETION_STATE.with(|s| s.compl_selected.get())
+}
+
+pub(super) fn set_compl_selected(value: i32) {
+    COMPLETION_STATE.with(|s| s.compl_selected.set(value));
+}
+
+pub(super) fn compl_column() -> i32 {
+    COMPLETION_STATE.with(|s| s.compl_startcol.get())
+}
+
+pub(super) fn set_compl_column(value: i32) {
+    COMPLETION_STATE.with(|s| s.compl_startcol.set(value));
+}
+
+pub(super) fn show_tail() -> bool {
+    COMPLETION_STATE.with(|s| s.cmd_showtail.get())
+}
+
+pub(super) fn set_show_tail(value: bool) {
+    COMPLETION_STATE.with(|s| s.cmd_showtail.set(value));
+}
+
 pub fn set_completion_selector(selector: i32, value: i32) {
     COMPLETION_STATE.with(|s| {
         if selector == 0 {
@@ -141,15 +169,6 @@ pub fn set_completion_selector(selector: i32, value: i32) {
             s.breakpt_expand_what.set(value);
         }
     });
-}
-
-pub fn reovim_completion_runtime() -> CompletionRuntime {
-    COMPLETION_STATE.with(|s| CompletionRuntime {
-        selected: s.compl_selected.as_ptr(),
-        column: s.compl_startcol.as_ptr(),
-        show_tail: s.cmd_showtail.as_ptr(),
-        may_expand: s.may_expand_pattern.as_ptr(),
-    })
 }
 
 /// How the names of `context` are listed, if generic completion knows it.
@@ -172,10 +191,6 @@ pub fn completion_search_origin() -> Position {
 
 pub fn set_completion_search_origin(pos: Position) {
     COMPLETION_STATE.with(|s| s.pre_incsearch_pos.set(pos));
-}
-
-pub fn reovim_completion_search_origin_mut() -> *mut Position {
-    COMPLETION_STATE.with(|s| s.pre_incsearch_pos.as_ptr())
 }
 
 /// Lends the command line as it was before a completion changed it.

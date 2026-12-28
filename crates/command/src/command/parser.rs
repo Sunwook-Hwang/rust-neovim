@@ -39,6 +39,7 @@ fn reads_from_ex_prompt(e: &ExCommand<'_>) -> bool {
     e.source()
         .is_some_and(|source| source.kind() == SourceKind::ExPrompt)
 }
+#[derive(Default)]
 #[repr(C)]
 pub struct ParseInfo {
     pub modifiers: NativeModifiers,

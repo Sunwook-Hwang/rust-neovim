@@ -13,11 +13,26 @@ type V = *mut c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
+/// Opaque box for parsed command modifiers passed between `reovim-command` and `reovim-features`.
+pub struct PreviewModifiers(Box<dyn core::any::Any>);
+
+impl PreviewModifiers {
+    pub fn new<T: 'static>(value: T) -> Self {
+        Self(Box::new(value))
+    }
+
+    pub fn into_inner<T: 'static>(self) -> T {
+        *self
+            .0
+            .downcast::<T>()
+            .expect("PreviewModifiers type mismatch")
+    }
+}
+
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_check_arg_idx(a: LiveWindow<'_>);
     pub safe fn reovim_upcall_l4e_compl_use_pum(a: B) -> B;
     pub safe fn reovim_upcall_l4e_cmdline_last_prompt_id() -> u32;
-    pub fn reovim_upcall_l4e_init_incsearch(a: V);
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
     pub safe fn reovim_upcall_l4e_should_abort(a: N) -> B;
@@ -38,9 +53,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
-    pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
-    pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
     pub safe fn reovim_upcall_l4e_cmd_autowrite_all();
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
@@ -186,12 +199,14 @@ unsafe extern "Rust" {
         text: &core::ffi::CStr,
         empty_error: bool,
     ) -> Result<reovim_base::ex_scan::SpecialName, &'static core::ffi::CStr>;
-    /// Runs `command`, which was parsed into `parsed`, whose modifiers end with the call.
-    pub fn reovim_upcall_l4e_execute_cmd(
+    /// Runs `command`, which was parsed into `modifiers`, whose modifiers end with the call.
+    pub safe fn reovim_upcall_l4e_execute_cmd(
         command: &mut crate::value::ex_command::ExCommand<'_>,
-        parsed: V,
+        modifiers: PreviewModifiers,
         preview: B,
     ) -> N;
+    /// Undoes the modifiers from a parsed preview command that did not run.
+    pub safe fn reovim_upcall_l4e_undo_cmdmod(modifiers: PreviewModifiers);
     /// `text` with each `<sfile>` replaced; `None` after an error.
     pub safe fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString>;
     /// nvim's `do_ecmd()` without a command: buffer `number`, or the file `name` when it is 0.
@@ -332,11 +347,11 @@ unsafe extern "Rust" {
     ) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef>;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
-    /// Reads the command line of `command`; `parsed` is the parse information of the command crate.
-    pub fn reovim_upcall_l4e_parse_cmdline(
+    pub safe fn reovim_upcall_l4e_write_rename(name: &core::ffi::CStr) -> N;
+    /// Reads the command line of `command`, returning its parsed modifiers for preview execution.
+    pub safe fn reovim_upcall_l4e_parse_cmdline(
         command: &mut crate::value::ex_command::ExCommand<'_>,
-        parsed: V,
-    ) -> B;
+    ) -> Option<PreviewModifiers>;
     /// What `exists(':name')` gives.
     pub safe fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N;
     /// What `fullcommand()` gives for `text`.
@@ -634,20 +649,21 @@ mod link_test_stubs {
         Vec::new()
     }
     #[unsafe(no_mangle)]
-    unsafe fn reovim_upcall_l4e_parse_cmdline(
+    fn reovim_upcall_l4e_parse_cmdline(
         _: &mut crate::value::ex_command::ExCommand<'_>,
-        _: V,
-    ) -> B {
-        false
+    ) -> Option<PreviewModifiers> {
+        None
     }
     #[unsafe(no_mangle)]
-    unsafe fn reovim_upcall_l4e_execute_cmd(
+    fn reovim_upcall_l4e_execute_cmd(
         _: &mut crate::value::ex_command::ExCommand<'_>,
-        _: V,
+        _: PreviewModifiers,
         _: B,
     ) -> N {
         0
     }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_undo_cmdmod(_: PreviewModifiers) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_expand_sfile(_: &CStr) -> Option<std::ffi::CString> {
         None
@@ -661,6 +677,10 @@ mod link_test_stubs {
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_cmd_exists(_: &[u8]) -> N {
+        0
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_write_rename(_: &CStr) -> N {
         0
     }
     #[unsafe(no_mangle)]
@@ -933,8 +953,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
-        reovim_upcall_l4e_undo_cmdmod(V);
-        reovim_upcall_l4e_write_rename(*mut u8) -> N;
     }
     crate::upcall_link_test_stubs! {
         safe:

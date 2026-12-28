@@ -1,9 +1,7 @@
 //! Compile-time signature checks for L4 `eval` downcalls (C6b).
 
-use core::ffi::c_void;
 type B = bool;
 type N = i32;
-type V = *mut c_void;
 type Clock = extern "C" fn() -> u64;
 
 macro_rules! cf {
@@ -15,7 +13,6 @@ macro_rules! cf {
 
 cf!(reovim_upcall_l4e_compl_use_pum, (B) -> B);
 cf!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32);
-cf!(reovim_upcall_l4e_init_incsearch, (V));
 cf!(reovim_upcall_l4e_ui_ext_cmdline_hide, (B));
 cf!(reovim_upcall_l4e_check_opt_wim, () -> N);
 /// A downcall both sides declare as a safe Rust function.

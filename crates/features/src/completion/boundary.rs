@@ -6,19 +6,9 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_cmdline_block_hide as ui_call_cmdline_block_hide,
     reovim_upcall_l6u_c_cmdline_hide as ui_call_cmdline_hide,
 };
-use crate::value::{Value, mbyte::Position};
 #[inline]
 fn ccline() -> std::rc::Rc<CommandLine> {
     command_line::current()
-}
-macro_rules! safe_internal_boundary {
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
-        #[allow(non_snake_case, unused_variables)]
-        pub(crate) fn $name($($arg:$typ),*)->$ret {
-            // SAFETY: Editor-thread completion boundary helper operating on active cmdline state.
-            unsafe {$body}
-        }
-    };
 }
 pub(super) fn init_line(first: i32, indent: i32, line: &CommandLine) {
     assert!(indent >= 0);
@@ -65,14 +55,19 @@ pub fn reovim_cmdpreview_get_bufnr() -> i32 {
 pub fn reovim_cmdpreview_get_ns() -> i32 {
     ex_getln_retired::cmdpreview_ns()
 }
-pub fn reovim_get_text_locked_msg() -> *const u8 {
+pub(crate) fn text_locked_message() -> &'static core::ffi::CStr {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
-        reovim_base::errors::E_CMDWIN.as_ptr().cast()
+        reovim_base::errors::E_CMDWIN
     } else {
-        reovim_base::errors::E_TEXTLOCK.as_ptr().cast()
+        reovim_base::errors::E_TEXTLOCK
     }
 }
-safe_internal_boundary!(reovim_text_locked_msg,()->(), {crate::options::retired::error_message(crate::options::retired::translate(reovim_get_text_locked_msg()))});
+pub fn reovim_get_text_locked_msg() -> *const u8 {
+    text_locked_message().as_ptr().cast()
+}
+pub(crate) fn reovim_text_locked_msg() {
+    crate::message::emsg_cstr(text_locked_message());
+}
 pub(crate) fn reovim_is_in_cmdwin() -> bool {
     reovim_base::editor_globals::cmdwin_type() != 0 && reovim_get_cmdline_type() == 0
 }
@@ -91,24 +86,6 @@ pub fn command_context_window<'a>() -> Option<reovim_base::typed_refs::LiveWindo
 pub(crate) fn reovim_getcmdline(first: i32, count: i32, indent: i32) -> *mut u8 {
     entered_c_string(reovim_command_line_enter(first, count, indent, true))
 }
-pub(super) fn save_view(window: *mut c_void, state: *mut c_void) {
-    // SAFETY: Caller passes valid `win_T` and `viewstate_T` pointers on the editor thread.
-    unsafe {
-        let offsets = crate::completion::ex_getln_retired::c_reovim_search_view_fields();
-        for i in 0..7 {
-            field::<i32>(state, *offsets.add(i * 2 + 1)).write(load(window, *offsets.add(i * 2)));
-        }
-    }
-}
-safe_internal_boundary!(reovim_init_incsearch_state,(state:*mut c_void)->(), {
-    let window=reovim_base::live_state::current_window_ptr();let offsets=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();let cursor=load::<Position>(window,crate::value::window::host::win_cursor());
-    *field::<i32>(state,*offsets.add(9))=reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).read(reovim_state::typed_refs::win::HANDLE);
-    for i in [0,1,6] {field::<Position>(state,*offsets.add(i)).write(cursor);}
-    for i in [2,5] {*field::<bool>(state,*offsets.add(i))=false;}
-    *field::<i32>(state,*offsets.add(4))= reovim_base::editor_globals::magic_overruled();
-    field::<Position>(state,*offsets.add(7)).write(Position{line:0,col:0,extra:0});
-    save_view(window,field::<c_void>(state,*offsets.add(8)));save_view(window,field::<c_void>(state,*offsets.add(3)));
-});
 pub(super) fn reovim_trigger_cmd_autocmd(character: i32, event: i32) {
     let name = [character as u8, 0];
     let name = core::ffi::CStr::from_bytes_until_nul(&name).ok();
@@ -126,17 +103,20 @@ pub(crate) fn reovim_ui_ext_cmdline_hide(abort: bool) {
         ui_call_cmdline_hide(line.level.get() as i64, abort);
     }
 }
-safe_internal_boundary!(reovim_ui_ext_cmdline_block_leave,()->(), {let slot=ex_getln_retired::c_reovim_cmdline_block();drop(crate::script::api_own::OwnedObject::from_raw(slot.read().into()));slot.write(crate::decoration::ApiArray{size:0,capacity:0,items:ptr::null_mut()});ui_call_cmdline_block_hide();});
+pub(crate) fn reovim_ui_ext_cmdline_block_leave() {
+    ex_getln_retired::clear_cmdline_block();
+    ui_call_cmdline_block_hide();
+}
 /// The text that the completion of the command line replaced.
 pub(crate) fn reovim_cmdline_compl_pattern() -> Option<Rc<CString>> {
     command_line::with_current(published_expansion)
         .flatten()
-        .and_then(Expand::original)
+        .and_then(|xp| xp.original())
 }
 pub(crate) fn reovim_cmdline_compl_is_fuzzy() -> bool {
     command_line::with_current(published_expansion)
         .flatten()
-        .is_some_and(reovim_cmdline_fuzzy_completion_supported)
+        .is_some_and(|xp| reovim_cmdline_fuzzy_completion_supported(&xp))
 }
 pub(crate) fn reovim_cmdline_compl_use_pum(need_menu: bool) -> bool {
     (need_menu
