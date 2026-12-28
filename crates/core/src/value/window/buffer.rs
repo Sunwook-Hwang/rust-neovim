@@ -1110,7 +1110,10 @@ fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         if flags & 1 != 0 {
             b.as_ref().with_win_infos(Vec::clear);
             free_buf_options(b, true);
-            crate::garray::reovim_ga_clear(b.field_ptr(buf::LANGUAGES).cast());
+            drop(
+                b.sub_mut(buf::SYNBLOCK)
+                    .replace(reovim_base::typed_refs::synblock::LANGUAGES, None),
+            );
         }
         if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {
             variables.clear_variables(true);

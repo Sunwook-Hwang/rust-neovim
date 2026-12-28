@@ -289,15 +289,16 @@ pub type LiveSynBlock<'a> = LiveRef<'a, SynBlockTag>;
 /// Typed `synblock_T` field offsets.
 pub mod synblock {
     use super::{FieldOffset, StringOption, SynBlockTag};
-    use crate::garray::GArray;
     use crate::window_consts as window;
+    use core::sync::atomic::AtomicBool;
     use std::rc::Rc;
 
-    pub const LANGUAGES: FieldOffset<SynBlockTag, GArray> =
+    /// The loaded languages of `'spelllang'`. Their type is in the text crate.
+    pub const LANGUAGES: FieldOffset<SynBlockTag, Option<Rc<Box<dyn core::any::Any>>>> =
         FieldOffset::new(window::SYNTAX_LANGUAGES);
     pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_SPELL_LANGUAGE);
-    pub const MIDWORDS: FieldOffset<SynBlockTag, [bool; 256]> =
+    pub const MIDWORDS: FieldOffset<SynBlockTag, [AtomicBool; 256]> =
         FieldOffset::new(window::SYNTAX_MIDWORDS);
     pub const MIDWORDS_MULTIBYTE: FieldOffset<SynBlockTag, StringOption> =
         FieldOffset::new(window::SYNTAX_MIDWORDS_MULTIBYTE);
@@ -525,6 +526,7 @@ mod sealed {
     impl SharedCell for crate::option_values::NumberOption {}
     impl SharedCell for super::StringOption {}
     impl SharedCell for core::sync::atomic::AtomicU32 {}
+    impl SharedCell for [core::sync::atomic::AtomicBool; 256] {}
 }
 
 /// A field that holds a text of its own, or says which one counts.

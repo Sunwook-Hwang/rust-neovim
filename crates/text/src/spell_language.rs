@@ -61,8 +61,7 @@ pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
     #[cfg(not(unix))]
     {
         let expanded = std::ffi::CString::new(expanded).unwrap_or_default();
-        // SAFETY: both end with a NUL.
-        unsafe { same_file_nonunix(expanded.as_ptr().cast(), b.as_ptr().cast()) }
+        same_file_nonunix(&expanded, b)
     }
 }
 /// `slang` was read from `path`.

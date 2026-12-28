@@ -3,15 +3,14 @@
 use crate::{
     regex_engine::Program, spell_dictionary::partition_midword_bytes, spell_models::Language,
 };
-use core::any::Any;
+use core::{
+    any::Any,
+    ops::Deref,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use reovim_base::option_text::{OptionBytes, OptionText};
-use reovim_base::typed_refs::Link;
-use reovim_base::{
-    allocation::reovim_xmemdupz,
-    garray::{self, GArray},
-    typed_refs::{
-        FieldOffset, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
-    },
+use reovim_base::typed_refs::{
+    FieldOffset, Link, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
 };
 use std::rc::Rc;
 
@@ -24,10 +23,19 @@ impl<'a> From<LiveSynBlock<'a>> for SpellBlock<'a> {
     }
 }
 
-/// Copies `items` into memory that C code frees with `xfree`.
-fn to_c_array<T: Copy>(items: &[T]) -> *mut T {
-    // SAFETY: the source is a live slice.
-    unsafe { reovim_xmemdupz(items.as_ptr().cast(), size_of_val(items)) }.cast()
+/// Snapshot of the loaded languages of a syntax block; remains valid even if the block changes.
+pub struct Languages(Option<Rc<Box<dyn Any>>>);
+
+impl Deref for Languages {
+    type Target = [Language];
+
+    #[inline]
+    fn deref(&self) -> &[Language] {
+        self.0
+            .as_ref()
+            .and_then(|held| held.downcast_ref::<Box<[Language]>>())
+            .map_or(&[], Box::as_ref)
+    }
 }
 
 impl<'a> SpellBlock<'a> {
@@ -51,12 +59,11 @@ impl<'a> SpellBlock<'a> {
     }
 
     fn write<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) {
-        core::mem::forget(self.replace(field, value));
+        self.0.raw().as_live_mut().write(field, value);
     }
 
     fn replace<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) -> T {
-        // SAFETY: the block is live, and all code that writes it runs on the main thread.
-        unsafe { self.0.field_ptr(field).replace(value) }
+        self.0.raw().as_live_mut().replace(field, value)
     }
 
     /// `'spelllang'`.
@@ -99,10 +106,8 @@ impl<'a> SpellBlock<'a> {
     }
 
     /// Which characters below 256 join two parts of a word.
-    pub fn midwords(&self) -> &[bool; 256] {
-        // SAFETY: `b_spell_ismw` is an initialized array in the live block, and only `&mut self`
-        // methods change it.
-        unsafe { &*self.0.field_ptr(synblock::MIDWORDS) }
+    pub fn midwords(&self) -> &'a [AtomicBool; 256] {
+        self.0.cell(synblock::MIDWORDS)
     }
 
     /// The other characters that join two parts of a word, as UTF-8.
@@ -116,61 +121,49 @@ impl<'a> SpellBlock<'a> {
     }
 
     pub fn clear_midwords(&mut self) {
-        self.write(synblock::MIDWORDS, [false; 256]);
+        for flag in self.midwords() {
+            flag.store(false, Ordering::Relaxed);
+        }
         self.set_multibyte_midwords(b"");
     }
 
     /// Adds the characters of a `MIDWORD` line.
     pub fn add_midwords(&mut self, midwords: &[u8]) {
-        let mut ascii = *self.midwords();
+        let current = self.midwords();
+        let mut ascii = core::array::from_fn(|i| current[i].load(Ordering::Relaxed));
         let mut multibyte = self.multibyte_midwords().to_vec();
         let before = multibyte.len();
         let arabic = crate::spell_characters::arabic_shaping();
         partition_midword_bytes(midwords, arabic, &mut ascii, &mut multibyte);
-        self.write(synblock::MIDWORDS, ascii);
+        for (slot, value) in current.iter().zip(ascii) {
+            slot.store(value, Ordering::Relaxed);
+        }
         if multibyte.len() != before {
             self.set_multibyte_midwords(&multibyte);
         }
     }
 
     /// The loaded languages of `'spelllang'` (`b_langp`).
-    pub fn languages(&self) -> &[Language] {
-        let array = self.0.field_ptr(synblock::LANGUAGES);
-        // SAFETY: `b_langp` of a live block is empty or holds `len` initialized `Language` entries,
-        // and only `&mut self` methods change it.
-        unsafe {
-            match usize::try_from((*array).len) {
-                Ok(len) if len > 0 => core::slice::from_raw_parts((*array).data.cast(), len),
-                _ => &[],
-            }
-        }
+    pub fn languages(&self) -> Languages {
+        Languages(self.0.held(synblock::LANGUAGES))
     }
 
     /// Forgets the loaded languages, before the spell files they point at are freed.
     pub fn clear_languages(&mut self) {
-        // SAFETY: `b_langp` of a live block is a `GArray` that owns its entries.
-        unsafe { garray::reovim_ga_clear(self.0.field_ptr(synblock::LANGUAGES)) }
+        drop(self.replace(synblock::LANGUAGES, None));
     }
 
     /// Replaces the loaded languages. Parsing again mostly gives the same ones: `spellbadword()` does
     /// it for each word when 'spell' is off.
     pub fn set_languages(&mut self, languages: &[Language]) {
-        if self.languages() == languages {
+        if &*self.languages() == languages {
             return;
         }
-        self.clear_languages();
-        if languages.is_empty() {
-            return;
-        }
-        let len = i32::try_from(languages.len()).expect("'spelllang' has few parts");
-        let array = GArray {
-            len,
-            maxlen: len,
-            itemsize: size_of::<Language>() as i32,
-            growsize: 2,
-            data: to_c_array(languages).cast(),
-        };
-        self.write(synblock::LANGUAGES, array);
+        let held = (!languages.is_empty()).then(|| {
+            let boxed: Box<[Language]> = languages.to_vec().into_boxed_slice();
+            Rc::new(Box::new(boxed) as Box<dyn Any>)
+        });
+        drop(self.replace(synblock::LANGUAGES, held));
     }
 }
 

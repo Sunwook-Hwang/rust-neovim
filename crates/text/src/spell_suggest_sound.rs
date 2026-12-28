@@ -1,15 +1,14 @@
 //! Sound-based spelling suggestions: walking the sound-folded trie, mapping a sound-folded
 //! word back to the words that fold to it, and finding the keep-case form of a word.
 use crate::spell_characters as characters;
-use crate::spell_files;
+use crate::spell_dictionary as dictionary;
 use crate::spell_models::{Language, Slang, SpellTrie, child_at};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
 use crate::spell_window::SpellBlock;
-use crate::upcalls::reovim_upcall_l2s_ml_get_buf as ml_get_buf;
-use core::ffi::CStr;
+use crate::upcalls::reovim_upcall_l2s_ml_with_line as ml_with_line;
 use core::sync::atomic::{AtomicI32, Ordering};
 use reovim_base::utf8;
 
@@ -35,10 +34,10 @@ fn has_sound_tree(slang: &Slang) -> bool {
 }
 
 fn clear_sounddone() {
-    for lp in SpellBlock::current().languages() {
-        spell_files::with_slang_mut(lp.lp_slang, |slang| {
+    for lp in SpellBlock::current().languages().iter() {
+        lp.lp_slang.read(|slang| {
             if has_sound_tree(slang) {
-                slang.sl_sounddone.clear();
+                slang.clear_sounddone();
             }
         });
     }
@@ -54,12 +53,22 @@ pub fn prep() {
 /// Find suggestions by comparing the word in a sound-a-like form.
 pub fn try_soundalike(su: &mut SugInfo) {
     let mut salword = [0u8; MAXWLEN];
-    for lp in SpellBlock::current().languages() {
-        if has_sound_tree(lp.slang()) {
-            // soundfold the bad word
-            phonetic::fold(lp.slang(), su.fbadword_bytes(), true, &mut salword);
+    for lp in SpellBlock::current().languages().iter() {
+        let should_walk = lp
+            .lp_slang
+            .read(|slang| {
+                if has_sound_tree(slang) {
+                    // soundfold the bad word
+                    phonetic::fold(slang, su.fbadword_bytes(), true, &mut salword);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if should_walk {
             // try all kinds of inserts/deletes/swaps/etc.
-            suggest_walk::walk(su, lp, salword.as_mut_ptr(), true, false);
+            suggest_walk::walk(su, lp, &mut salword, true, false);
         }
     }
 }
@@ -283,133 +292,137 @@ pub fn lookup_ftrie_word_by_nr(
 /// A sound-a-like word was found in the trie: find all the original words that fold to it
 /// and add them as suggestions.
 pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &Language) {
-    let slang_ptr = lp.lp_slang;
-    let recorded = spell_files::with_slang_mut(slang_ptr, |slang| {
-        slang.record_sounddone(good_bytes, score as i16)
-    });
-    if !recorded.unwrap_or(false) {
-        return;
-    }
-    let slang = lp.slang();
+    let slang_file = lp.lp_slang;
+    slang_file.read(|slang| {
+        if !slang.record_sounddone(good_bytes, score as i16) {
+            return;
+        }
 
-    // Find the word nr in the soundfold tree.
-    let sfwordnr = soundfold_find(slang, good_bytes);
-    if sfwordnr < 0 {
-        const MSG: &[u8] = b"E685: Internal error: add_sound_suggest()";
-        reovim_base::upcalls::siemsg(MSG);
-        return;
-    }
+        // Find the word nr in the soundfold tree.
+        let sfwordnr = soundfold_find(slang, good_bytes);
+        if sfwordnr < 0 {
+            const MSG: &[u8] = b"E685: Internal error: add_sound_suggest()";
+            reovim_base::upcalls::siemsg(MSG);
+            return;
+        }
 
-    // Go over the list of good words that produce this soundfold word.
-    // SAFETY: `slang.sl_sugbuf` is a live suggestion buffer with line `sfwordnr + 1`.
-    let mut nrline =
-        unsafe { CStr::from_ptr(ml_get_buf(slang.sl_sugbuf, sfwordnr + 1).cast()).to_bytes() };
-    let mut theword = [0u8; MAXWLEN];
-    let mut orgnr = 0i32;
-    let ftrie = &slang.sl_ftrie;
-    let is_double = sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0;
-
-    while !nrline.is_empty() {
-        // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.
-        let Some((delta, consumed)) = suggest_score::decode_sug_offset(nrline) else {
-            break; // cut off in a damaged file
+        // Go over the list of good words that produce this soundfold word.
+        let Some(sugbuf) = slang.sl_sugbuf.and_then(dictionary::live_buffer) else {
+            return;
         };
-        nrline = &nrline[consumed..];
-        orgnr = orgnr.wrapping_add(delta);
+        let mut nrline_owned = Vec::new();
+        ml_with_line(sugbuf, sfwordnr + 1, &mut |line| {
+            let end = line.iter().position(|&b| b == 0).unwrap_or(line.len());
+            nrline_owned.extend_from_slice(&line[..end]);
+        });
+        let mut nrline = nrline_owned.as_slice();
+        let mut theword = [0u8; MAXWLEN];
+        let mut orgnr = 0i32;
+        let ftrie = &slang.sl_ftrie;
+        let is_double = sps_flags.load(Ordering::Relaxed) & SPS_DOUBLE != 0;
 
-        let (n, mut i) = lookup_ftrie_word_by_nr(ftrie, orgnr, &mut theword);
-        let theword_bytes = characters::cstr_slice(&theword);
+        while !nrline.is_empty() {
+            // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.
+            let Some((delta, consumed)) = suggest_score::decode_sug_offset(nrline) else {
+                break; // cut off in a damaged file
+            };
+            nrline = &nrline[consumed..];
+            orgnr = orgnr.wrapping_add(delta);
 
-        // Go over the possible flags and regions.
-        while i <= usize::from(ftrie.byte(n)) && ftrie.byte(n + i) == 0 {
-            let mut cword = [0u8; MAXWLEN];
-            let mut flags = ftrie.index(n + i);
-            i += 1;
-            // skip words with the NOSUGGEST flag
-            if flags & WF_NOSUGGEST != 0 {
-                continue;
-            }
-            let p: &[u8] = if flags & WF_KEEPCAP != 0 {
-                // Must find the word in the keep-case tree.
-                find_keepcap_word(slang, theword_bytes, &mut cword);
-                characters::cstr_slice(&cword)
-            } else {
-                flags |= su.badflags;
-                if flags & WF_CAPMASK != 0 {
-                    // Need to fix case according to "flags".
-                    characters::make_case_slice(theword_bytes, &mut cword, flags);
+            let (n, mut i) = lookup_ftrie_word_by_nr(ftrie, orgnr, &mut theword);
+            let theword_bytes = characters::cstr_slice(&theword);
+
+            // Go over the possible flags and regions.
+            while i <= usize::from(ftrie.byte(n)) && ftrie.byte(n + i) == 0 {
+                let mut cword = [0u8; MAXWLEN];
+                let mut flags = ftrie.index(n + i);
+                i += 1;
+                // skip words with the NOSUGGEST flag
+                if flags & WF_NOSUGGEST != 0 {
+                    continue;
+                }
+                let p: &[u8] = if flags & WF_KEEPCAP != 0 {
+                    // Must find the word in the keep-case tree.
+                    find_keepcap_word(slang, theword_bytes, &mut cword);
                     characters::cstr_slice(&cword)
                 } else {
-                    theword_bytes
-                }
-            };
-
-            // Add the suggestion.
-            if is_double {
-                // Add the suggestion if the score isn't too bad.
-                if score <= su.maxscore {
-                    let badlen = su.badlen;
-                    suggest_list::add(
-                        su,
-                        SugTarget::Sound,
-                        p,
-                        badlen,
-                        score,
-                        0,
-                        false,
-                        slang_ptr,
-                        false,
-                    );
-                }
-            } else {
-                // Add a penalty for words in another region.
-                let mut goodscore = if flags & WF_REGION != 0
-                    && ((flags as u32 >> 16) & lp.lp_region as u32) == 0
-                {
-                    SCORE_REGION
-                } else {
-                    0
-                };
-                let (_, gc) = utf8::decode_with_length_slice(p);
-                if suggest_score::isupper(gc) {
-                    let (_, bc) = utf8::decode_with_length_slice(su.badword_bytes());
-                    if !suggest_score::isupper(bc)
-                        && suggest_score::tofold(bc) != suggest_score::tofold(gc)
-                    {
-                        goodscore += SCORE_ICASE / 2;
+                    flags |= su.badflags;
+                    if flags & WF_CAPMASK != 0 {
+                        // Need to fix case according to "flags".
+                        characters::make_case_slice(theword_bytes, &mut cword, flags);
+                        characters::cstr_slice(&cword)
+                    } else {
+                        theword_bytes
                     }
-                }
-                let limit = (4 * (su.sfmaxscore - goodscore) - score) / 3;
-                goodscore += if limit > SCORE_LIMITMAX {
-                    suggest_score::edit_score(Some(slang), su.badword_bytes(), p)
-                } else {
-                    suggest_score::edit_score_limit(Some(slang), su.badword_bytes(), p, limit)
                 };
 
-                // When going over the limit don't bother to do the rest.
-                if goodscore < SCORE_MAXMAX {
-                    // Give a bonus to words seen before.
-                    goodscore = suggest_score::wordcount_adj(slang, goodscore, p, false);
+                // Add the suggestion.
+                if is_double {
                     // Add the suggestion if the score isn't too bad.
-                    goodscore = (3 * goodscore + score) / 4;
-                    if goodscore <= su.sfmaxscore {
+                    if score <= su.maxscore {
                         let badlen = su.badlen;
                         suggest_list::add(
                             su,
-                            SugTarget::Main,
+                            SugTarget::Sound,
                             p,
                             badlen,
-                            goodscore,
                             score,
-                            true,
-                            slang_ptr,
-                            true,
+                            0,
+                            false,
+                            Some(slang_file),
+                            false,
                         );
+                    }
+                } else {
+                    // Add a penalty for words in another region.
+                    let mut goodscore = if flags & WF_REGION != 0
+                        && ((flags as u32 >> 16) & lp.lp_region as u32) == 0
+                    {
+                        SCORE_REGION
+                    } else {
+                        0
+                    };
+                    let (_, gc) = utf8::decode_with_length_slice(p);
+                    if suggest_score::isupper(gc) {
+                        let (_, bc) = utf8::decode_with_length_slice(su.badword_bytes());
+                        if !suggest_score::isupper(bc)
+                            && suggest_score::tofold(bc) != suggest_score::tofold(gc)
+                        {
+                            goodscore += SCORE_ICASE / 2;
+                        }
+                    }
+                    let limit = (4 * (su.sfmaxscore - goodscore) - score) / 3;
+                    goodscore += if limit > SCORE_LIMITMAX {
+                        suggest_score::edit_score(Some(slang), su.badword_bytes(), p)
+                    } else {
+                        suggest_score::edit_score_limit(Some(slang), su.badword_bytes(), p, limit)
+                    };
+
+                    // When going over the limit don't bother to do the rest.
+                    if goodscore < SCORE_MAXMAX {
+                        // Give a bonus to words seen before.
+                        goodscore = suggest_score::wordcount_adj(slang, goodscore, p, false);
+                        // Add the suggestion if the score isn't too bad.
+                        goodscore = (3 * goodscore + score) / 4;
+                        if goodscore <= su.sfmaxscore {
+                            let badlen = su.badlen;
+                            suggest_list::add(
+                                su,
+                                SugTarget::Main,
+                                p,
+                                badlen,
+                                goodscore,
+                                score,
+                                true,
+                                Some(slang_file),
+                                true,
+                            );
+                        }
                     }
                 }
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]

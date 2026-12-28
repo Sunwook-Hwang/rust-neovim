@@ -130,6 +130,11 @@ unsafe extern "Rust" {
     /// Makes `text` line `lnum` of the current buffer.
     pub safe fn reovim_upcall_l3_out_replace_line(lnum: i32, text: &[u8]) -> bool;
     pub safe fn reovim_upcall_l3_os_mkdir_recurse(path: &core::ffi::CStr, mode: i32) -> bool;
+    #[cfg(not(unix))]
+    pub safe fn reovim_upcall_l3_same_file_nonunix(
+        a: &core::ffi::CStr,
+        b: &core::ffi::CStr,
+    ) -> bool;
 }
 
 unsafe extern "C-unwind" {
@@ -141,7 +146,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
-    pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub safe fn reovim_upcall_l2s_ml_open(
         buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
@@ -156,12 +160,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_log_open_memline_err(line: u32);
     pub safe fn reovim_upcall_l3_verbose_enter();
     pub safe fn reovim_upcall_l3_verbose_leave();
-    pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
-    #[cfg(not(unix))]
-    pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
     pub safe fn reovim_upcall_l6s_redraw_later(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         kind: i32,
@@ -196,7 +197,6 @@ unsafe extern "C-unwind" {
         s: *const u8,
         len: isize,
     );
-    pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_l3_regex_sub_eval_expr(expr: *mut c_void, found: *const c_void)
     -> *mut u8;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.

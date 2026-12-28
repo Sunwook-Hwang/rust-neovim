@@ -49,16 +49,6 @@ pub extern "C-unwind" fn reovim_upcall_l3_mb_toupper(c: i32) -> i32 {
 }
 
 /// # Safety
-/// Forwards `reovim_utf_head_off` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_utf_head_off")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_head_off(
-    base: *const u8,
-    p: *const u8,
-) -> i32 {
-    // SAFETY: caller guarantees `base <= p` within a live UTF-8 buffer.
-    unsafe { crate::value::mbyte::reovim_utf_head_off(base, p) }
-}
-
 /// Removes the file `path`; 0 or a negative libuv code.
 #[unsafe(export_name = "reovim_upcall_l3_os_remove")]
 pub fn reovim_upcall_l3_os_remove(path: &core::ffi::CStr) -> i32 {
@@ -188,26 +178,17 @@ pub fn reovim_upcall_l3_expand_env(name: &CStr) -> Vec<u8> {
     crate::environment::expand::expand_env_owned(name)
 }
 
-/// # Safety
 /// Compares two paths by `os_fileinfo` on non-Unix platforms for `reovim-text::spell_language`.
 #[cfg(not(unix))]
 #[unsafe(export_name = "reovim_upcall_l3_same_file_nonunix")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_same_file_nonunix(
-    a: *const u8,
-    b: *const u8,
-) -> bool {
-    // SAFETY: caller guarantees NUL-terminated paths `a` and `b`.
-    unsafe {
-        let (Some(sa), Some(sb)) = (
-            crate::filesystem::fileinfo(core::ffi::CStr::from_ptr(a.cast())),
-            crate::filesystem::fileinfo(core::ffi::CStr::from_ptr(b.cast())),
-        ) else {
-            return false;
-        };
-        let a_words = (&raw const sa).cast::<u64>();
-        let b_words = (&raw const sb).cast::<u64>();
-        *a_words == *b_words && *a_words.add(6) == *b_words.add(6)
-    }
+pub fn reovim_upcall_l3_same_file_nonunix(a: &CStr, b: &CStr) -> bool {
+    let (Some(sa), Some(sb)) = (
+        crate::filesystem::fileinfo(a),
+        crate::filesystem::fileinfo(b),
+    ) else {
+        return false;
+    };
+    sa.device == sb.device && sa.inode == sb.inode
 }
 
 /// Emits the wrap-around navigation warning unless `shortmess` contains `'s'`.

@@ -2,7 +2,8 @@
 use crate::{
     spell_characters::{self as characters},
     spell_dictionary::{self as dictionary},
-    spell_models::{Language, byte_at, child_at, index_at},
+    spell_files::{self, Store},
+    spell_models::{Language, Slang, byte_at, child_at, index_at},
     spell_window::SpellBlock,
 };
 use reovim_base::upcalls::emsg_cstr;
@@ -184,8 +185,7 @@ fn more(m: &mut MatchInfo<'_>) -> i32 {
     m.mi_fwordlen += len;
     len
 }
-fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
-    let p = m.mi_lp.slang();
+fn prefix(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
     let bytes = p.sl_ptrie.byts.as_slice();
     if bytes.is_empty() {
         return;
@@ -222,7 +222,7 @@ fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
                 m.word,
                 characters::arabic_shaping(),
             ) as i32;
-            find(m, PREFIX);
+            find(m, store, p, PREFIX);
             if count == 0 {
                 break;
             }
@@ -254,8 +254,7 @@ fn clusters_between(text: &[u8], from: i32, to: i32, arabic: bool) -> i32 {
     count
 }
 
-fn find(m: &mut MatchInfo<'_>, mode: i32) {
-    let p = m.mi_lp.slang();
+fn find(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
     let arabic = characters::arabic_shaping();
     // The trees of words that keep their case see the text itself, the others the folded word.
     let kept = mode == KEEP || mode == KEEP_COMPOUND;
@@ -493,18 +492,24 @@ fn find(m: &mut MatchInfo<'_>, mode: i32) {
                 let languages = m.languages;
                 let mut language_index = 0;
                 while let Some(language) = languages.get(language_index) {
-                    if p.sl_nobreak {
+                    let next_p = if p.sl_nobreak {
                         m.mi_lp = language;
-                        let lang = m.mi_lp.slang();
+                        let Some(lang) = store.get(language.lp_slang) else {
+                            language_index += 1;
+                            continue;
+                        };
                         if lang.sl_ftrie.is_empty() || !lang.sl_nobreak {
                             language_index += 1;
                             continue;
                         }
-                    }
-                    find(m, COMPOUND);
+                        lang
+                    } else {
+                        p
+                    };
+                    find(m, store, next_p, COMPOUND);
                     if !p.sl_nobreak || m.mi_result == BAD {
                         m.mi_compoff = length;
-                        find(m, KEEP_COMPOUND);
+                        find(m, store, next_p, KEEP_COMPOUND);
                     }
                     if !p.sl_nobreak {
                         break;
@@ -580,7 +585,8 @@ pub fn check(
         return Checked::good(1);
     }
     let block = SpellBlock::of_window(window);
-    let Some(mut state) = MatchInfo::new(window, block.languages(), text) else {
+    let langs = block.languages();
+    let Some(mut state) = MatchInfo::new(window, &langs, text) else {
         return Checked::good(1);
     };
     let m = &mut state;
@@ -632,26 +638,30 @@ pub fn check(
     }
     m.mi_result = BAD;
     m.mi_result2 = BAD;
-    for language in m.languages {
-        m.mi_lp = language;
-        let p = language.slang();
-        if p.sl_ftrie.is_empty() {
-            continue;
-        }
-        find(m, FOLD);
-        find(m, KEEP);
-        prefix(m, FOLD);
-        if p.sl_nobreak && m.mi_result == BAD && m.mi_result2 != BAD {
-            m.mi_result = m.mi_result2;
-            m.mi_end = m.mi_end2;
-        }
-        if count && m.mi_result == OK {
-            if m.mi_end < 254 {
-                p.record_wordcount(&text[..m.mi_end], 1);
+    spell_files::with_store(|store| {
+        for language in m.languages {
+            m.mi_lp = language;
+            let Some(p) = store.get(language.lp_slang) else {
+                continue;
+            };
+            if p.sl_ftrie.is_empty() {
+                continue;
             }
-            count = false;
+            find(m, store, p, FOLD);
+            find(m, store, p, KEEP);
+            prefix(m, store, p, FOLD);
+            if p.sl_nobreak && m.mi_result == BAD && m.mi_result2 != BAD {
+                m.mi_result = m.mi_result2;
+                m.mi_end = m.mi_end2;
+            }
+            if count && m.mi_result == OK {
+                if m.mi_end < 254 {
+                    p.record_wordcount(&text[..m.mi_end], 1);
+                }
+                count = false;
+            }
         }
-    }
+    });
     let mut bad = None;
     if m.mi_result != OK {
         if number > 0 {
@@ -672,27 +682,32 @@ pub fn check(
             return Checked::good(advance(text, 0, arabic));
         } else if m.mi_end == 0 {
             m.mi_end = advance(text, 0, arabic);
-        } else if m.mi_result == BAD && m.languages[0].slang().sl_nobreak {
-            let saved = m.mi_result;
-            m.mi_lp = &m.languages[0];
-            if !m.mi_lp.slang().sl_ftrie.is_empty() {
-                let mut at = 0;
-                let mut folded = 0;
-                loop {
-                    at = advance(text, at, arabic);
-                    folded = advance(&m.mi_fword, folded, arabic);
-                    if at >= m.mi_end {
-                        break;
+        } else if m.mi_result == BAD {
+            spell_files::with_store(|store| {
+                let Some(first_lang) = store.get(m.languages[0].lp_slang) else {
+                    return;
+                };
+                if first_lang.sl_nobreak && !first_lang.sl_ftrie.is_empty() {
+                    let saved = m.mi_result;
+                    m.mi_lp = &m.languages[0];
+                    let mut at = 0;
+                    let mut folded = 0;
+                    loop {
+                        at = advance(text, at, arabic);
+                        folded = advance(&m.mi_fword, folded, arabic);
+                        if at >= m.mi_end {
+                            break;
+                        }
+                        m.mi_compoff = folded as i32;
+                        find(m, store, first_lang, COMPOUND);
+                        if m.mi_result != BAD {
+                            m.mi_end = at;
+                            break;
+                        }
                     }
-                    m.mi_compoff = folded as i32;
-                    find(m, COMPOUND);
-                    if m.mi_result != BAD {
-                        m.mi_end = at;
-                        break;
-                    }
+                    m.mi_result = saved;
                 }
-                m.mi_result = saved;
-            }
+            });
         }
         bad = Some(match m.mi_result {
             BAD | BANNED => HLF_SPB,

@@ -360,7 +360,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
     let mut input = [0u8; 254];
     let mut formatted = [0u8; IOSIZE];
     let mut n = 0;
-    let mut regions: Option<&[u8]> = None;
+    let mut regions: Option<Vec<u8>> = None;
     let mut do_region = true;
     let mut flags = initial;
     if let Some(pat) = pattern {
@@ -379,12 +379,14 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
     }
     let block = SpellBlock::current();
     let langs = block.languages();
-    for lp in langs {
-        let reg = cstr_bytes(&lp.slang().sl_regions);
-        if !reg.is_empty() {
-            match regions {
+    for lp in langs.iter() {
+        let reg = lp.lp_slang.read(|s| cstr_bytes(&s.sl_regions).to_vec());
+        if let Some(reg) = reg
+            && !reg.is_empty()
+        {
+            match &regions {
                 None => regions = Some(reg),
-                Some(prev) if prev != reg => {
+                Some(prev) if *prev != reg => {
                     do_region = false;
                     break;
                 }
@@ -393,7 +395,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
         }
     }
     if do_region
-        && let Some(reg) = regions
+        && let Some(reg) = regions.as_deref()
         && pattern.is_none()
     {
         append_formatted(n, &mut formatted, &[b"/regions=", reg]);
@@ -401,113 +403,114 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
     } else {
         do_region = false;
     }
-    for lp in langs {
-        let slang = lp.slang();
-        if slang.sl_ftrie.is_empty() {
-            continue;
-        }
-        if pattern.is_none() {
-            append_formatted(n, &mut formatted, &[b"# file: ", slang.fname_bytes()]);
-            n += 1;
-        }
-        let patlen = match pattern {
-            Some(pat) if slang.sl_ptrie.is_empty() => pat.len() as i32,
-            _ => -1,
-        };
-        for round in 1..=2 {
-            let is_empty = if round == 1 {
-                flags &= !KEEP;
-                slang.sl_ftrie.is_empty()
-            } else {
-                flags |= KEEP;
-                slang.sl_ktrie.is_empty()
-            };
-            if is_empty {
-                continue;
+    for lp in langs.iter() {
+        lp.lp_slang.read(|slang| {
+            if slang.sl_ftrie.is_empty() {
+                return;
             }
-            let mut depth: i32 = 0;
-            indices[0] = 0;
-            current[0] = 1;
-            while depth >= 0
-                && !reovim_base::editor_globals::got_int()
-                && (pattern.is_none() || !is_compl_interrupted())
-            {
-                let d = depth as usize;
-                let (limit, node_idx, code, next_val) = {
-                    let trie = if round == 1 {
-                        &slang.sl_ftrie
-                    } else {
-                        &slang.sl_ktrie
-                    };
-                    let limit = i32::from(trie.byte(indices[d] as usize));
-                    let node_idx = indices[d] + current[d];
-                    let (code, next_val) = if current[d] <= limit {
-                        (trie.byte(node_idx as usize), trie.index(node_idx as usize))
-                    } else {
-                        (0, 0)
-                    };
-                    (limit, node_idx, code, next_val)
-                };
-                let _ = node_idx;
-                if current[d] > limit {
-                    depth -= 1;
-                    check_interrupt();
-                    check_compl_keys();
+            if pattern.is_none() {
+                append_formatted(n, &mut formatted, &[b"# file: ", slang.fname_bytes()]);
+                n += 1;
+            }
+            let patlen = match pattern {
+                Some(pat) if slang.sl_ptrie.is_empty() => pat.len() as i32,
+                _ => -1,
+            };
+            for round in 1..=2 {
+                let is_empty = if round == 1 {
+                    flags &= !KEEP;
+                    slang.sl_ftrie.is_empty()
                 } else {
-                    current[d] += 1;
-                    if code == 0 || depth >= 253 {
-                        let mut wordflags = next_val;
-                        if (round == 2 || wordflags & 0x80 == 0)
-                            && wordflags & 0x200 == 0
-                            && (do_region
-                                || wordflags & 1 == 0
-                                || (wordflags as u32 >> 16) & lp.lp_region as u32 != 0)
-                        {
-                            if !do_region {
-                                wordflags &= !1;
-                            }
-                            let prefix = (wordflags as u32 >> 24) as i32;
-                            if prefix == 0 || current[d] == 2 {
-                                word_safe(
-                                    slang,
-                                    &input[..d],
-                                    pattern,
-                                    direction.as_deref_mut(),
-                                    flags,
-                                    wordflags,
-                                    n,
-                                );
-                                if pattern.is_none() {
-                                    n += 1;
+                    flags |= KEEP;
+                    slang.sl_ktrie.is_empty()
+                };
+                if is_empty {
+                    continue;
+                }
+                let mut depth: i32 = 0;
+                indices[0] = 0;
+                current[0] = 1;
+                while depth >= 0
+                    && !reovim_base::editor_globals::got_int()
+                    && (pattern.is_none() || !is_compl_interrupted())
+                {
+                    let d = depth as usize;
+                    let (limit, node_idx, code, next_val) = {
+                        let trie = if round == 1 {
+                            &slang.sl_ftrie
+                        } else {
+                            &slang.sl_ktrie
+                        };
+                        let limit = i32::from(trie.byte(indices[d] as usize));
+                        let node_idx = indices[d] + current[d];
+                        let (code, next_val) = if current[d] <= limit {
+                            (trie.byte(node_idx as usize), trie.index(node_idx as usize))
+                        } else {
+                            (0, 0)
+                        };
+                        (limit, node_idx, code, next_val)
+                    };
+                    let _ = node_idx;
+                    if current[d] > limit {
+                        depth -= 1;
+                        check_interrupt();
+                        check_compl_keys();
+                    } else {
+                        current[d] += 1;
+                        if code == 0 || depth >= 253 {
+                            let mut wordflags = next_val;
+                            if (round == 2 || wordflags & 0x80 == 0)
+                                && wordflags & 0x200 == 0
+                                && (do_region
+                                    || wordflags & 1 == 0
+                                    || (wordflags as u32 >> 16) & lp.lp_region as u32 != 0)
+                            {
+                                if !do_region {
+                                    wordflags &= !1;
+                                }
+                                let prefix = (wordflags as u32 >> 24) as i32;
+                                if prefix == 0 || current[d] == 2 {
+                                    word_safe(
+                                        slang,
+                                        &input[..d],
+                                        pattern,
+                                        direction.as_deref_mut(),
+                                        flags,
+                                        wordflags,
+                                        n,
+                                    );
+                                    if pattern.is_none() {
+                                        n += 1;
+                                    }
+                                }
+                                if prefix != 0 {
+                                    n = prefixes_safe(
+                                        slang,
+                                        &input[..d],
+                                        pattern,
+                                        direction.as_deref_mut(),
+                                        flags,
+                                        wordflags,
+                                        n,
+                                    );
                                 }
                             }
-                            if prefix != 0 {
-                                n = prefixes_safe(
-                                    slang,
-                                    &input[..d],
-                                    pattern,
-                                    direction.as_deref_mut(),
-                                    flags,
-                                    wordflags,
-                                    n,
-                                );
+                        } else {
+                            input[d] = code;
+                            depth += 1;
+                            indices[depth as usize] = next_val;
+                            current[depth as usize] = 1;
+                            if let Some(pat) = pattern
+                                && depth <= patlen
+                                && !case_equal(&input[..d + 1], pat, depth as usize)
+                            {
+                                depth -= 1;
                             }
-                        }
-                    } else {
-                        input[d] = code;
-                        depth += 1;
-                        indices[depth as usize] = next_val;
-                        current[depth as usize] = 1;
-                        if let Some(pat) = pattern
-                            && depth <= patlen
-                            && !case_equal(&input[..d + 1], pat, depth as usize)
-                        {
-                            depth -= 1;
                         }
                     }
                 }
             }
-        }
+        });
     }
 }
 
@@ -523,10 +526,16 @@ fn info() {
         if reovim_base::editor_globals::got_int() {
             break;
         }
-        let slang = lp.slang();
+        // Snapshot before printing: the more prompt can run autocommands that free spell files.
+        let Some((fname, info)) = lp
+            .lp_slang
+            .read(|slang| (slang.fname_bytes().to_vec(), slang.sl_info.clone()))
+        else {
+            continue;
+        };
         msg_puts(b"file: ");
-        msg_puts(slang.fname_bytes());
-        let info = slang.sl_info.as_deref();
+        msg_puts(&fname);
+        let info = info.as_deref();
         if i < langs.len() || info.is_some() {
             msg_putchar(10);
         }

@@ -404,10 +404,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_mb_toupper;
     let _: unsafe extern "C-unwind" fn(i32) -> i32 =
         crate::upcall_exports_l3::reovim_upcall_l3_mb_toupper;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_utf_head_off;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_utf_head_off;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_text_fname;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
@@ -430,16 +426,14 @@ const _: () = {
     let _: fn(&core::ffi::CStr) -> Vec<u8> = crate::upcall_exports_l3::reovim_upcall_l3_expand_env;
     #[cfg(not(unix))]
     {
-        let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> bool =
+        let _: fn(&core::ffi::CStr, &core::ffi::CStr) -> bool =
             reovim_text::upcalls::reovim_upcall_l3_same_file_nonunix;
-        let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> bool =
+        let _: fn(&core::ffi::CStr, &core::ffi::CStr) -> bool =
             crate::upcall_exports_l3::reovim_upcall_l3_same_file_nonunix;
     }
     let _: fn(reovim_base::autocmd_event::AutoEvent<'_>) -> bool =
         reovim_text::upcalls::reovim_autocmd_fire;
 
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l2s_ml_get_buf_len;
     let _: unsafe extern "C-unwind" fn(bool) = reovim_text::upcalls::reovim_upcall_l3_nav_wrap_warn;
     let _: unsafe extern "C-unwind" fn(bool) =
         crate::upcall_exports_l3::reovim_upcall_l3_nav_wrap_warn;

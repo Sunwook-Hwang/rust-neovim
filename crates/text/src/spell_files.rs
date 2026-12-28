@@ -8,10 +8,7 @@ use crate::{
     spell_lookup::cstr_prefix_eq,
     spell_models::{Language, Slang},
 };
-use core::{
-    ffi::CStr,
-    ptr::{self, NonNull},
-};
+use core::ffi::CStr;
 use reovim_base::arena::{SlotArena, SlotId, stale_message};
 use std::cell::RefCell;
 
@@ -24,22 +21,17 @@ struct SpellFileTag;
 
 /// Names a loaded spell file.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SpellFile(SlotId<SpellFileTag>);
+pub struct SpellFile(SlotId<SpellFileTag>);
 
-struct Store {
-    /// Each pointer comes from `Box::leak` and is owned by the arena. It is not kept as a `Box`
-    /// because the [`Language`] entries of windows point at the same `Slang`.
-    arena: SlotArena<SpellFileTag, NonNull<Slang>>,
+pub(crate) struct Store {
+    arena: SlotArena<SpellFileTag, Box<Slang>>,
     /// In the order of loading.
     files: Vec<SpellFile>,
 }
 
 impl Store {
-    fn get(&self, file: SpellFile) -> Option<&Slang> {
-        // SAFETY: the arena owns the live `Slang`, and frees it only through `&mut self`.
-        self.arena
-            .get(file.0)
-            .map(|slang| unsafe { slang.as_ref() })
+    pub(crate) fn get(&self, file: SpellFile) -> Option<&Slang> {
+        self.arena.get(file.0).map(Box::as_ref)
     }
 
     fn last_of(&self, files: &[SpellFile], wanted: impl Fn(&Slang) -> bool) -> Option<SpellFile> {
@@ -47,35 +39,25 @@ impl Store {
         files.iter().rev().copied().find(is_wanted)
     }
 
-    fn find_by_ptr(&self, target: NonNull<Slang>) -> Option<SpellFile> {
-        self.files
-            .iter()
-            .copied()
-            .find(|&file| self.arena.get(file.0) == Some(&target))
-    }
-
     /// `file` when it has the wanted items, else the first of `files` for the same language that has
-    /// them; null when there is none.
+    /// them; `None` when there is none.
     fn with_items(
         &self,
         file: SpellFile,
         files: &[(SpellFile, i32)],
         has_items: impl Fn(&Slang) -> bool,
-    ) -> *mut Slang {
+    ) -> Option<SpellFile> {
         let same_language = |other: &Slang| {
             let slang = self.get(file);
             slang.is_some_and(|slang| cstr_prefix_eq(slang.name_bytes(), other.name_bytes(), 2))
         };
-        let found = if self.get(file).is_some_and(&has_items) {
+        if self.get(file).is_some_and(&has_items) {
             Some(file)
         } else {
             let wanted = |slang: &Slang| has_items(slang) && same_language(slang);
             let mut others = files.iter().map(|&(other, _)| other);
             others.find(|&other| self.get(other).is_some_and(wanted))
-        };
-        found
-            .and_then(|file| self.arena.get(file.0))
-            .map_or(ptr::null_mut(), |slang| slang.as_ptr())
+        }
     }
 }
 
@@ -83,6 +65,12 @@ std::thread_local! {
     static STORE: RefCell<Store> = const {
         RefCell::new(Store { arena: SlotArena::new(), files: Vec::new() })
     };
+}
+
+/// Calls `read` with a shared borrow of the loaded spell file store. `read` must not load or free
+/// spell files.
+pub(crate) fn with_store<R>(read: impl FnOnce(&Store) -> R) -> R {
+    STORE.with_borrow(read)
 }
 
 /// Takes all spell files out; every [`SpellFile`] is stale from here on. The caller has cleared the
@@ -93,15 +81,13 @@ pub(crate) fn take_all() -> impl Iterator<Item = Box<Slang>> {
         let remove = |file: SpellFile| store.arena.remove(file.0);
         files.into_iter().filter_map(remove).collect()
     });
-    // SAFETY: the pointer came from `Box::leak`, and the arena gave up its only copy.
-    let owned = |slang: NonNull<Slang>| unsafe { Box::from_raw(slang.as_ptr()) };
-    removed.into_iter().map(owned)
+    removed.into_iter()
 }
 
 impl SpellFile {
     fn insert(slang: Box<Slang>) -> Self {
         STORE.with_borrow_mut(|store| {
-            let file = Self(store.arena.insert(NonNull::from(Box::leak(slang))));
+            let file = Self(store.arena.insert(slang));
             store.files.push(file);
             file
         })
@@ -144,11 +130,10 @@ impl SpellFile {
     #[track_caller]
     pub(crate) fn change<R>(self, change: impl FnOnce(&mut Slang) -> R) -> Option<R> {
         let result = STORE.with_borrow_mut(|store| {
-            // SAFETY: as in `Store::get`; the exclusive borrow keeps other handles out meanwhile.
             store
                 .arena
                 .get_mut(self.0)
-                .map(|slang| change(unsafe { slang.as_mut() }))
+                .map(|slang| change(slang.as_mut()))
         });
         if result.is_none() {
             report_stale("spell file changed", self);
@@ -171,35 +156,15 @@ impl SpellFile {
     }
 }
 
-/// Calls `read` with the loaded spell file at `slang` (from a live `Language` or `Suggest`);
-/// returns `None` when `slang` is null or no longer in the store.
-pub(crate) fn with_slang<R>(slang: *mut Slang, read: impl FnOnce(&Slang) -> R) -> Option<R> {
-    let target = NonNull::new(slang)?;
-    STORE.with_borrow(|store| {
-        let file = store.find_by_ptr(target)?;
-        store.get(file).map(read)
-    })
-}
-
-/// Calls `change` on the loaded spell file at `slang` (from a live `Language`);
-/// returns `None` when `slang` is null or no longer in the store.
-pub(crate) fn with_slang_mut<R>(
-    slang: *mut Slang,
-    change: impl FnOnce(&mut Slang) -> R,
-) -> Option<R> {
-    let target = NonNull::new(slang)?;
-    let file = STORE.with_borrow(|store| store.find_by_ptr(target))?;
-    file.change(change)
-}
-
 /// The entries of `files` and their regions for the language list of a window. `free_all` clears those
 /// lists before it frees the files.
 #[track_caller]
 pub(crate) fn entries(files: &[(SpellFile, i32)]) -> Vec<Language> {
     let entries: Vec<_> = STORE.with_borrow(|store| {
         let entry = |&(file, region): &(SpellFile, i32)| {
+            store.arena.get(file.0)?;
             Some(Language {
-                lp_slang: store.arena.get(file.0)?.as_ptr(),
+                lp_slang: file,
                 lp_sallang: store.with_items(file, files, |slang| slang.sl_sal.has_rules()),
                 lp_replang: store.with_items(file, files, |slang| !slang.sl_rep.is_empty()),
                 lp_region: region,
@@ -281,14 +246,14 @@ mod tests {
         }
         let entries = entries(&files.map(|file| (file, 255)));
         let rep_of = |index: usize| {
-            let rep = entries[index].lp_replang;
+            let rep = entries[index].lp_replang?;
             entries.iter().position(|entry| entry.lp_slang == rep)
         };
         assert_eq!(
             [0, 1, 2, 3].map(rep_of),
             [Some(2), Some(1), Some(2), Some(3)]
         );
-        assert!(entries.iter().all(|entry| entry.lp_sallang.is_null()));
+        assert!(entries.iter().all(|entry| entry.lp_sallang.is_none()));
         assert_eq!(take_all().count(), 4);
     }
 
@@ -324,46 +289,5 @@ mod tests {
             assert!(error.starts_with(&start), "{error}");
         }
         assert_eq!(take_all().count(), 1);
-    }
-
-    #[test]
-    fn with_slang_mut_validates_liveness() {
-        assert_eq!(
-            with_slang_mut(ptr::null_mut(), |slang| slang.sl_nobreak),
-            None
-        );
-        let file = insert(b"en");
-        let lang = entries(&[(file, 255)])[0];
-        let was_nobreak = with_slang_mut(lang.lp_slang, |slang| {
-            let prev = slang.sl_nobreak;
-            slang.sl_nobreak = true;
-            prev
-        });
-        assert_eq!(was_nobreak, Some(false));
-        assert_eq!(file.read(|slang| slang.sl_nobreak), Some(true));
-        assert_eq!(take_all().count(), 1);
-        assert_eq!(
-            with_slang_mut(lang.lp_slang, |slang| slang.sl_nobreak),
-            None
-        );
-    }
-
-    #[test]
-    fn with_slang_validates_liveness() {
-        assert_eq!(
-            with_slang(ptr::null_mut(), |slang| slang.name_bytes().to_vec()),
-            None
-        );
-        let file = insert(b"de");
-        let lang = entries(&[(file, 255)])[0];
-        assert_eq!(
-            with_slang(lang.lp_slang, |slang| slang.name_bytes().to_vec()).as_deref(),
-            Some(&b"de"[..])
-        );
-        assert_eq!(take_all().count(), 1);
-        assert_eq!(
-            with_slang(lang.lp_slang, |slang| slang.name_bytes().to_vec()),
-            None
-        );
     }
 }

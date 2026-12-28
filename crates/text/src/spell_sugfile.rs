@@ -10,18 +10,20 @@ use crate::spell_sugtable as sugtable;
 use crate::spell_wordtree as wordtree;
 use crate::spell_write as write;
 use crate::upcalls::{
-    reovim_upcall_l2s_ml_get_buf as ml_get_buf, reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len,
+    reovim_upcall_l2s_ml_with_line as ml_with_line,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use core::ffi::{CStr, c_void};
-use reovim_base::typed_refs::{LiveBuffer, buf as typed_buf};
+use core::ffi::CStr;
+use reovim_base::arena::BufferId;
+use reovim_base::typed_refs::buf as typed_buf;
 use reovim_base::upcalls::emsg_cstr;
 
-fn buf_line_count(buf: *mut c_void) -> i32 {
-    LiveBuffer::from_raw(buf).map_or(0, |b| b.read(typed_buf::LINES))
+fn buf_line_count(buf: Option<BufferId>) -> i32 {
+    buf.and_then(dictionary::live_buffer)
+        .map_or(0, |b| b.read(typed_buf::LINES))
 }
 
 const MAXWLEN: usize = 254;
@@ -152,19 +154,18 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
     write::put_node_safe(Some(&mut enc), &mut spin.arena, root, 0, 0, false);
 
     // <SUGTABLE>: <sugwcount> <sugline> ...
-    let buf = spin.spellbuf;
-    let wcount = buf_line_count(buf);
+    let Some(buf) = spin.spellbuf.and_then(dictionary::live_buffer) else {
+        return;
+    };
+    let wcount = buf.read(typed_buf::LINES);
     enc.put_be(wcount as u64, 4);
     for lnum in 1..=wcount {
         // <sugline>: <sugnr> ... NUL
-        // SAFETY: `buf` is a live buffer with at least `wcount` lines; `ml_get_buf` returns a NUL-terminated line.
-        let line_slice = unsafe {
-            let len = ml_get_buf_len(buf, lnum) + 1;
-            let line = ml_get_buf(buf, lnum).cast_const();
-            spin.memtot += len;
-            core::slice::from_raw_parts(line, len as usize)
-        };
-        enc.put_slice(line_slice);
+        ml_with_line(buf, lnum, &mut |line| {
+            spin.memtot += line.len() as i32 + 1;
+            enc.put_slice(line);
+            enc.put_u8(0);
+        });
     }
     // Trailing sentinel byte.
     enc.put_u8(0);
@@ -243,5 +244,7 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
         None => dictionary::clear(&mut slang),
     }
     spin.arena.clear();
-    dictionary::close_buffer(spin.spellbuf);
+    if let Some(buf) = spin.spellbuf.take() {
+        dictionary::close_buffer(buf);
+    }
 }

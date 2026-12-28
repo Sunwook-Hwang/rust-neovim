@@ -169,7 +169,7 @@ pub fn encode_sug_offset(nr: i32, out: &mut [u8; 4]) -> usize {
 /// Fill the table for one node and its children; returns the next word number or -1.
 fn fill(
     arena: &mut WordTreeArena,
-    spellbuf: *mut core::ffi::c_void,
+    spellbuf: reovim_base::arena::BufferId,
     node: Option<NodeId>,
     startwordnr: i32,
     line: &mut Vec<u8>,
@@ -197,7 +197,7 @@ fn fill(
             }
             // add the NUL byte
             line.push(0);
-            let appended = reovim_base::typed_refs::LiveBufferMut::find(spellbuf)
+            let appended = dictionary::live_buffer_mut(spellbuf)
                 .is_some_and(|mut buf| reovim_spell_sugtable_append(&mut buf, wordnr, line));
             if !appended {
                 return -1;
@@ -228,11 +228,12 @@ fn fill(
 }
 pub fn make_table(spin: &mut SpellInfo) -> i32 {
     // Allocate a buffer, use a growable byte Vec to collect the offsets of one word.
-    spin.spellbuf = dictionary::open_buffer();
+    let spellbuf = dictionary::open_buffer();
+    spin.spellbuf = Some(spellbuf);
     let mut line = Vec::with_capacity(100);
     // Go through the whole case-folded tree, soundfold each word and put it in the trie.
     let root_sib = spin.foldroot.and_then(|r| spin.arena.node(r).sibling);
-    if fill(&mut spin.arena, spin.spellbuf, root_sib, 0, &mut line) == -1 {
+    if fill(&mut spin.arena, spellbuf, root_sib, 0, &mut line) == -1 {
         FAIL
     } else {
         OK

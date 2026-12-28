@@ -120,9 +120,6 @@ pub struct AffHeader {
     pub entries: Vec<AffEntry>,
 }
 
-pub(crate) fn strlen(s: *const u8) -> usize {
-    crate::terminated::prefix(s, usize::MAX).len()
-}
 /// Pure Safe Rust parser for a leading optional `-` and ASCII decimal digits.
 /// Returns `(parsed_i32, bytes_consumed)`.
 pub fn parse_signed_digits(bytes: &[u8]) -> (i32, usize) {

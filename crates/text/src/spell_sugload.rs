@@ -1,12 +1,12 @@
 //! Loader of the suggestion (.sug) files that go with the languages of the current window.
 use crate::spell_dictionary as dictionary;
 use crate::spell_file_read::{self as file_read, Reader};
-use crate::spell_files::with_slang_mut;
 use crate::spell_models::SpellTrie;
 use crate::spell_sugtable as sugtable;
 use crate::spell_window::SpellBlock;
 use crate::upcalls::reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
+use reovim_base::arena::BufferId;
 use reovim_base::live_state;
 use reovim_base::text_file::LineReader;
 
@@ -19,24 +19,24 @@ const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
 /// RAII owner for a newly opened suggestion scratch buffer until it is committed to a `Slang`.
-struct SugBufGuard(*mut c_void);
+struct SugBufGuard(Option<BufferId>);
 
 impl SugBufGuard {
     fn open() -> Self {
-        Self(dictionary::open_buffer())
+        Self(Some(dictionary::open_buffer()))
     }
-    fn as_ptr(&self) -> *mut c_void {
+    fn id(&self) -> Option<BufferId> {
         self.0
     }
-    fn into_raw(mut self) -> *mut c_void {
-        core::mem::replace(&mut self.0, core::ptr::null_mut())
+    fn into_id(mut self) -> Option<BufferId> {
+        self.0.take()
     }
 }
 
 impl Drop for SugBufGuard {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            dictionary::close_buffer(self.0);
+        if let Some(id) = self.0.take() {
+            dictionary::close_buffer(id);
         }
     }
 }
@@ -85,7 +85,9 @@ fn read(
         };
         line.clear();
         line.extend_from_slice(list);
-        let appended = reovim_base::typed_refs::LiveBufferMut::find(sugbuf.as_ptr())
+        let appended = sugbuf
+            .id()
+            .and_then(dictionary::live_buffer_mut)
             .is_some_and(|mut buf| reovim_spell_sugtable_append(&mut buf, wordnr, &line));
         if !appended {
             return Err(M_READ_ERROR);
@@ -136,17 +138,19 @@ pub fn load() {
         };
         // Short borrow 1: mark loaded and snapshot inputs so no `STORE` borrow is held across
         // file I/O, error messages, or `sugtable::count_words` (`fast_breakcheck`).
-        let Some((sug_fname, sugtime)) = with_slang_mut(slang, |slang| {
-            if slang.sl_sugtime == 0 || slang.sl_sugloaded {
-                return None;
-            }
-            // Change ".spl" to ".sug" and open the file. When the file isn't found silently
-            // skip it. Do set "sl_sugloaded" so that we don't try again and again.
-            slang.sl_sugloaded = true;
-            let sug_fname = sug_path_for_spl(slang.fname_bytes(), ignore_case)?;
-            Some((sug_fname, slang.sl_sugtime))
-        })
-        .flatten() else {
+        let Some((sug_fname, sugtime)) = slang
+            .change(|slang| {
+                if slang.sl_sugtime == 0 || slang.sl_sugloaded {
+                    return None;
+                }
+                // Change ".spl" to ".sug" and open the file. When the file isn't found silently
+                // skip it. Do set "sl_sugloaded" so that we don't try again and again.
+                slang.sl_sugloaded = true;
+                let sug_fname = sug_path_for_spl(slang.fname_bytes(), ignore_case)?;
+                Some((sug_fname, slang.sl_sugtime))
+            })
+            .flatten()
+        else {
             continue;
         };
 
@@ -158,7 +162,7 @@ pub fn load() {
         };
         let mut reader = Reader::read_all(&mut fd);
         drop(fd);
-        let Some(mut ftrie) = with_slang_mut(slang, |slang| slang.sl_ftrie.clone()) else {
+        let Some(mut ftrie) = slang.read(|slang| slang.sl_ftrie.clone()) else {
             continue;
         };
 
@@ -167,10 +171,10 @@ pub fn load() {
                 // Short borrow 2: commit loaded suggestion tree, buffer, and word counts.
                 // If `slang` was unloaded meanwhile, `sugbuf` drops outside `STORE`.
                 let mut sugbuf = Some(sugbuf);
-                with_slang_mut(slang, |slang| {
+                slang.change(|slang| {
                     if let Some(buf) = sugbuf.take() {
                         slang.sl_strie = strie;
-                        slang.sl_sugbuf = buf.into_raw();
+                        slang.sl_sugbuf = buf.into_id();
                         slang.sl_ftrie.idxs = ftrie.idxs;
                     }
                 });
@@ -190,7 +194,7 @@ pub fn load() {
                     )],
                 );
                 if kind == M_READ_ERROR {
-                    with_slang_mut(slang, dictionary::clear_suggestion);
+                    slang.change(dictionary::clear_suggestion);
                 }
             }
         }

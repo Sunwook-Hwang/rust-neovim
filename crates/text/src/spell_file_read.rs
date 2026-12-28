@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
-use reovim_base::{grapheme, libc_ext::strerror, text_file::LineReader, unicode, utf8, utf8proc};
+use reovim_base::{grapheme, text_file::LineReader, unicode, utf8, utf8proc, uv_native};
 use std::{cell::RefCell, io::Read as _};
 
 const TRUNC: i32 = -1;
@@ -25,8 +25,8 @@ const OTHER: i32 = -3;
 pub struct Reader {
     data: Vec<u8>,
     pos: usize,
-    /// `ferror` after the read: a short section is then a read error, not a truncated file.
-    error: i32,
+    /// Read error if `read_to_end` failed: a short section is then a read error, not a truncated file.
+    error: Option<std::io::Error>,
 }
 impl Reader {
     #[cfg(test)]
@@ -34,13 +34,13 @@ impl Reader {
         Self {
             data,
             pos: 0,
-            error: 0,
+            error: None,
         }
     }
     pub(crate) fn read_all(file: &mut LineReader) -> Self {
         let mut data = Vec::new();
         // What was read before an error is used.
-        let error = i32::from(file.read_to_end(&mut data).is_err());
+        let error = file.read_to_end(&mut data).err();
         Self {
             data,
             pos: 0,
@@ -48,7 +48,7 @@ impl Reader {
         }
     }
     fn short(&self) -> i32 {
-        if self.error != 0 { OTHER } else { TRUNC }
+        if self.error.is_some() { OTHER } else { TRUNC }
     }
     /// The next byte, or -1 past the end.
     pub fn byte(&mut self) -> i32 {
@@ -875,8 +875,20 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
             return false;
         }
         OTHER => {
-            // SAFETY: `strerror(r.error)` returns a valid NUL-terminated C string.
-            let err_bytes = unsafe { CStr::from_ptr(strerror(r.error).cast()).to_bytes() };
+            let fallback;
+            let err_bytes = match r.error.as_ref().and_then(std::io::Error::raw_os_error) {
+                Some(code) => {
+                    uv_native::error::strerror(uv_native::error::uv_translate_sys_error(code))
+                        .to_bytes()
+                }
+                None => {
+                    fallback = r
+                        .error
+                        .as_ref()
+                        .map_or_else(String::new, ToString::to_string);
+                    fallback.as_bytes()
+                }
+            };
             semsg_fmt(
                 b"E5042: Failed to read spell file %s: %s",
                 &[

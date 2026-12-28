@@ -72,7 +72,8 @@ fn init_spellfile() {
     };
     let spelllang = syntax.read_cstr_bytes(synblock::SPELL_LANGUAGE);
     let block = SpellBlock::current();
-    let Some(loaded) = block.languages().first() else {
+    let langs = block.languages();
+    let Some(loaded) = langs.first() else {
         return;
     };
     if spelllang.is_empty() {
@@ -103,12 +104,17 @@ fn init_spellfile() {
     buf.push(b'/');
     buf.extend_from_slice(&language[tail..]);
     buf.truncate(MAXPATHL - 1);
-    let ascii = loaded.slang().fname_cstr().is_some_and(|fname| {
-        let mut parts = fname.to_bytes().rsplit(|&b| is_pathsep(i32::from(b)));
-        parts
-            .next()
-            .is_some_and(|tail| tail.windows(7).any(|w| w == b".ascii."))
-    });
+    let ascii = loaded
+        .lp_slang
+        .read(|slang| {
+            slang.fname_cstr().is_some_and(|fname| {
+                let mut parts = fname.to_bytes().rsplit(|&b| is_pathsep(i32::from(b)));
+                parts
+                    .next()
+                    .is_some_and(|tail| tail.windows(7).any(|w| w == b".ascii."))
+            })
+        })
+        .unwrap_or(false);
     buf.push(b'.');
     if ascii {
         buf.extend_from_slice(b"ascii");

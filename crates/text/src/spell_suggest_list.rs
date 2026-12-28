@@ -1,7 +1,7 @@
 //! The list of spelling suggestions: adding, banning, rescoring with sound-alike scores,
 //! pruning, and combining the word-based and sound-based lists.
 use crate::spell_characters::{self as characters};
-use crate::spell_files;
+use crate::spell_files::{self, SpellFile};
 use crate::spell_lookup as lookup;
 use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
@@ -10,7 +10,7 @@ use crate::spell_suggest_walk::TryState;
 use crate::spell_window::SpellBlock;
 use std::collections::HashSet;
 
-use core::{mem, ptr};
+use core::mem;
 
 const MAXWLEN: usize = 254;
 const SCORE_INS: i32 = 96;
@@ -26,7 +26,7 @@ pub struct Suggest {
     pub altscore: i32,
     pub salscore: bool,
     pub had_bonus: bool,
-    pub slang: *mut Slang,
+    pub slang: Option<SpellFile>,
 }
 
 impl Suggest {
@@ -68,7 +68,7 @@ pub struct SugInfo {
     pub fbadword: [u8; MAXWLEN],
     pub sal_badword: [u8; MAXWLEN],
     pub banned: HashSet<Vec<u8>>,
-    pub sallang: *mut Slang,
+    pub sallang: Option<SpellFile>,
 }
 
 impl Default for SugInfo {
@@ -86,7 +86,7 @@ impl Default for SugInfo {
             fbadword: [0; MAXWLEN],
             sal_badword: [0; MAXWLEN],
             banned: HashSet::new(),
-            sallang: ptr::null_mut(),
+            sallang: None,
         }
     }
 }
@@ -135,7 +135,7 @@ impl SugInfo {
 struct SalContext<'a> {
     badline: &'a [u8],
     badlen: i32,
-    sallang: *mut Slang,
+    sallang: Option<SpellFile>,
     fbadword: &'a [u8],
     sal_badword: &'a [u8],
 }
@@ -183,12 +183,15 @@ pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b == b' ' || b == b'\t')
 }
 /// The first language of `block` that has sound folding.
-fn first_sal_lang<'a>(block: &'a SpellBlock<'_>) -> Option<&'a Slang> {
-    block
-        .languages()
-        .iter()
-        .map(crate::spell_models::Language::slang)
-        .find(|slang| slang.sl_sal.has_rules())
+fn first_sal_lang(block: &SpellBlock<'_>) -> Option<SpellFile> {
+    let langs = block.languages();
+    spell_files::with_store(|store| {
+        langs.iter().map(|lp| lp.lp_slang).find(|&file| {
+            store
+                .get(file)
+                .is_some_and(|slang| slang.sl_sal.has_rules())
+        })
+    })
 }
 
 /// Sound-alike score of suggestion `stp` against the bad word, whose sound-folded form for
@@ -250,16 +253,18 @@ fn sal_score(stp: &Suggest, ctx: SalContext<'_>, slang: &Slang, badsound: &[u8])
 
 /// Recompute the score of one suggestion using its sound-alike score.
 fn rescore_one(ctx: SalContext<'_>, stp: &mut Suggest) {
-    let slang_ptr = stp.slang;
-    if slang_ptr.is_null() || stp.had_bonus {
+    let Some(slang_file) = stp.slang else {
+        return;
+    };
+    if stp.had_bonus {
         return;
     }
-    spell_files::with_slang(slang_ptr, |slang| {
+    slang_file.read(|slang| {
         if !slang.sl_sal.has_rules() {
             return;
         }
         let mut sal_badword = [0u8; MAXWLEN];
-        let p: &[u8] = if slang_ptr == ctx.sallang {
+        let p: &[u8] = if Some(slang_file) == ctx.sallang {
             ctx.sal_badword
         } else {
             phonetic::fold(slang, ctx.fbadword, true, &mut sal_badword);
@@ -276,7 +281,7 @@ fn rescore_one(ctx: SalContext<'_>, stp: &mut Suggest) {
 
 /// Recompute the score for all suggestions if sound-folding is possible.
 pub fn rescore(su: &mut SugInfo) {
-    if su.sallang.is_null() {
+    if su.sallang.is_none() {
         return;
     }
     let ctx = SalContext {
@@ -367,7 +372,7 @@ pub fn add(
     score: i32,
     altscore: i32,
     had_bonus: bool,
-    slang: *mut Slang,
+    slang: Option<SpellFile>,
     maxsf: bool,
 ) {
     // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
@@ -403,7 +408,7 @@ pub fn add(
             && bytes_prefix_eq(stp.word_bytes(), good_bytes, goodlen as usize)
         {
             // Found it. Remember the word with the lowest score.
-            if stp.slang.is_null() {
+            if stp.slang.is_none() {
                 stp.slang = slang;
             }
             let (mut new_score, mut new_altscore, mut new_had_bonus) = (score, altscore, had_bonus);
@@ -508,36 +513,38 @@ pub fn score_comp_sal(su: &mut SugInfo) {
     su.sga.reserve(su.ga.len());
     // Use the sound-folding of the first language that supports it.
     let block = SpellBlock::current();
-    let Some(slang) = first_sal_lang(&block) else {
+    let Some(slang_file) = first_sal_lang(&block) else {
         return;
     };
-    // soundfold the bad word
-    phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
-    let badsound_bytes = characters::cstr_slice(&badsound);
-    let ctx = SalContext {
-        badline: characters::cstr_slice(&su.badline),
-        badlen: su.badlen,
-        sallang: su.sallang,
-        fbadword: characters::cstr_slice(&su.fbadword),
-        sal_badword: characters::cstr_slice(&su.sal_badword),
-    };
-    for stp in &su.ga {
-        // Case-fold the suggested word, sound-fold it and compute the sound-alike score.
-        let score = sal_score(stp, ctx, slang, badsound_bytes);
-        if score < SCORE_MAXMAX {
-            // Add the suggestion.
-            su.sga.push(Suggest {
-                word: stp.word.clone(),
-                wordlen: stp.wordlen,
-                orglen: stp.orglen,
-                score,
-                altscore: 0,
-                salscore: false,
-                had_bonus: false,
-                slang: ptr::null_mut(),
-            });
+    slang_file.read(|slang| {
+        // soundfold the bad word
+        phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
+        let badsound_bytes = characters::cstr_slice(&badsound);
+        let ctx = SalContext {
+            badline: characters::cstr_slice(&su.badline),
+            badlen: su.badlen,
+            sallang: su.sallang,
+            fbadword: characters::cstr_slice(&su.fbadword),
+            sal_badword: characters::cstr_slice(&su.sal_badword),
+        };
+        for stp in &su.ga {
+            // Case-fold the suggested word, sound-fold it and compute the sound-alike score.
+            let score = sal_score(stp, ctx, slang, badsound_bytes);
+            if score < SCORE_MAXMAX {
+                // Add the suggestion.
+                su.sga.push(Suggest {
+                    word: stp.word.clone(),
+                    wordlen: stp.wordlen,
+                    orglen: stp.orglen,
+                    score,
+                    altscore: 0,
+                    salscore: false,
+                    had_bonus: false,
+                    slang: None,
+                });
+            }
         }
-    }
+    });
 }
 /// For the 'spellsuggest' "double" method: combine the results of the two methods into one
 /// list, alternating between them.
@@ -546,44 +553,46 @@ pub fn score_combine(su: &mut SugInfo) {
 
     // Add the alternate score to su_ga.
     let block = SpellBlock::current();
-    let Some(slang) = first_sal_lang(&block) else {
+    let Some(slang_file) = first_sal_lang(&block) else {
         // Using "double" without sound folding.
         let maxscore = su.maxscore;
         let maxcount = su.maxcount;
         cleanup(&mut su.ga, maxscore, maxcount);
         return;
     };
-    // soundfold the bad word
-    phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
-    let badsound_bytes = characters::cstr_slice(&badsound);
-    let ctx = SalContext {
-        badline: characters::cstr_slice(&su.badline),
-        badlen: su.badlen,
-        sallang: su.sallang,
-        fbadword: characters::cstr_slice(&su.fbadword),
-        sal_badword: characters::cstr_slice(&su.sal_badword),
-    };
-    for stp in &mut su.ga {
-        stp.altscore = sal_score(stp, ctx, slang, badsound_bytes);
-        stp.score = if stp.altscore == SCORE_MAXMAX {
-            (stp.score * 3 + SCORE_BIG) / 4
-        } else {
-            (stp.score * 3 + stp.altscore) / 4
+    slang_file.read(|slang| {
+        // soundfold the bad word
+        phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
+        let badsound_bytes = characters::cstr_slice(&badsound);
+        let ctx = SalContext {
+            badline: characters::cstr_slice(&su.badline),
+            badlen: su.badlen,
+            sallang: su.sallang,
+            fbadword: characters::cstr_slice(&su.fbadword),
+            sal_badword: characters::cstr_slice(&su.sal_badword),
         };
-        stp.salscore = false;
-    }
+        for stp in &mut su.ga {
+            stp.altscore = sal_score(stp, ctx, slang, badsound_bytes);
+            stp.score = if stp.altscore == SCORE_MAXMAX {
+                (stp.score * 3 + SCORE_BIG) / 4
+            } else {
+                (stp.score * 3 + stp.altscore) / 4
+            };
+            stp.salscore = false;
+        }
 
-    // Add the alternate score to su_sga.
-    let badword = characters::cstr_slice(&su.badword);
-    for stp in &mut su.sga {
-        stp.altscore = suggest_score::edit_score(Some(slang), badword, stp.word_bytes());
-        stp.score = if stp.score == SCORE_MAXMAX {
-            (SCORE_BIG * 7 + stp.altscore) / 8
-        } else {
-            (stp.score * 7 + stp.altscore) / 8
-        };
-        stp.salscore = true;
-    }
+        // Add the alternate score to su_sga.
+        let badword = characters::cstr_slice(&su.badword);
+        for stp in &mut su.sga {
+            stp.altscore = suggest_score::edit_score(Some(slang), badword, stp.word_bytes());
+            stp.score = if stp.score == SCORE_MAXMAX {
+                (SCORE_BIG * 7 + stp.altscore) / 8
+            } else {
+                (stp.score * 7 + stp.altscore) / 8
+            };
+            stp.salscore = true;
+        }
+    });
 
     // Remove bad suggestions, sort the suggestions and truncate at "maxcount" for both
     // lists.

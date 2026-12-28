@@ -314,14 +314,19 @@ pub fn fold(slang: &Slang, input: &[u8], folded: bool, res: &mut [u8; 254]) {
 pub fn eval(word: &[u8]) -> Vec<u8> {
     let mut sound = [0u8; 254];
     let mut result = word;
-    if checks_spelling(live_state::current_window().expect("curwin is set"))
-        && let Some(lp) = SpellBlock::current()
-            .languages()
-            .iter()
-            .find(|lp| lp.slang().sl_sal.has_rules())
-    {
-        fold(lp.slang(), word, false, &mut sound);
-        result = characters::cstr_slice(&sound);
+    if checks_spelling(live_state::current_window().expect("curwin is set")) {
+        let langs = SpellBlock::current().languages();
+        let folded = crate::spell_files::with_store(|store| {
+            let slang = langs
+                .iter()
+                .filter_map(|lp| store.get(lp.lp_slang))
+                .find(|slang| slang.sl_sal.has_rules())?;
+            fold(slang, word, false, &mut sound);
+            Some(())
+        });
+        if folded.is_some() {
+            result = characters::cstr_slice(&sound);
+        }
     }
     result.to_vec()
 }

@@ -13,13 +13,10 @@ use crate::{
         reovim_upcall_l3_os_remove as os_remove,
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use reovim_base::arena::BufferId;
 use reovim_base::live_state;
-use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf};
 use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
 
@@ -89,8 +86,6 @@ pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
     Some((from, to))
 }
 
-const OFF_B_SPELL: usize = 11171;
-
 /// Pure Safe Rust grapheme cluster decoder returning `(base_codepoint, cluster_byte_len)`.
 fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
     let Some(&first) = bytes.first() else {
@@ -106,9 +101,6 @@ fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
     .max(1);
     (decoded.1, len)
 }
-pub fn field<T>(p: *const c_void, n: usize) -> *mut T {
-    p.wrapping_byte_add(n).cast_mut().cast()
-}
 pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {
     let mut slang = Box::new(Slang::new());
     if let Some(bytes) = lang {
@@ -116,21 +108,25 @@ pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {
     }
     slang
 }
-pub(crate) fn close_buffer(b: *mut c_void) {
-    // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
-    let Some(mut buffer) = LiveBufferMut::from_raw(b) else {
+pub(crate) fn live_buffer(id: BufferId) -> Option<LiveBuffer<'static>> {
+    LiveBuffer::from_raw(id.as_ptr())
+}
+
+pub(crate) fn live_buffer_mut(id: BufferId) -> Option<LiveBufferMut<'static>> {
+    LiveBufferMut::from_raw(id.as_ptr())
+}
+
+pub(crate) fn close_buffer(id: BufferId) {
+    let Some(mut buffer) = live_buffer_mut(id) else {
         return;
     };
     storage_close(&mut buffer, true);
-    if let Some(id) = buffer.read(buf::ID) {
-        id.free();
-    }
+    id.free();
 }
 pub(crate) fn clear_suggestion(slang: &mut Slang) {
     slang.sl_strie.clear();
-    if !slang.sl_sugbuf.is_null() {
-        close_buffer(slang.sl_sugbuf);
-        slang.sl_sugbuf = ptr::null_mut();
+    if let Some(buf) = slang.sl_sugbuf.take() {
+        close_buffer(buf);
     }
     slang.sl_sugloaded = false;
     slang.sl_sugtime = 0;
@@ -155,7 +151,7 @@ fn reset_rust_fields(slang: &mut Slang) {
     slang.sl_comppat.clear();
     slang.sl_wordcount.get_mut().clear();
     slang.sl_map_hash.clear();
-    slang.sl_sounddone.clear();
+    slang.sl_sounddone.get_mut().clear();
     slang.sl_sugloaded = false;
     slang.sl_sugtime = 0;
     slang.sl_compmax = 254;
@@ -444,20 +440,17 @@ pub(crate) fn prefix(
     }
     0
 }
-pub(crate) fn open_buffer() -> *mut c_void {
-    // SAFETY: Allocates and initializes a spell scratch buffer on the main editor thread.
-    unsafe {
-        let b = BufferId::alloc().as_ptr();
-        if let Some(mut buf) = LiveBufferMut::from_raw(b) {
-            *field::<bool>(buf.as_ptr(), OFF_B_SPELL) = true;
-            buf.write(buf::SWAPFILE, 1);
-            if !storage_open(&mut buf) {
-                log_open_memline_err(line!());
-            }
-            storage_open_file(&mut buf);
+pub(crate) fn open_buffer() -> BufferId {
+    let id = BufferId::alloc();
+    if let Some(mut buf) = live_buffer_mut(id) {
+        buf.write(buf::SPELL, true);
+        buf.write(buf::SWAPFILE, 1);
+        if !storage_open(&mut buf) {
+            log_open_memline_err(line!());
         }
-        b
+        storage_open_file(&mut buf);
     }
+    id
 }
 /// Pure Safe Rust formatter for `<base>.<encoding>.spl\0`, truncated to fit `out`.
 pub(crate) fn format_wordlist_filename(base: &[u8], encoding: &[u8], out: &mut [u8]) -> usize {

@@ -233,14 +233,18 @@ fn try_change(su: &mut SugInfo) {
     if full_len < MAXWLEN {
         fword[full_len] = 0;
     }
-    for lp in SpellBlock::current().languages() {
+    for lp in SpellBlock::current().languages().iter() {
         // If reloading a spell file fails it's still in the list but everything has been
         // cleared.
-        if lp.slang().sl_ftrie.is_empty() {
+        if lp
+            .lp_slang
+            .read(|slang| slang.sl_ftrie.is_empty())
+            .unwrap_or(true)
+        {
             continue;
         }
         // Try it for this language. Will add possible suggestions.
-        suggest_walk::walk(su, lp, fword.as_mut_ptr(), false, false);
+        suggest_walk::walk(su, lp, &mut fword, false, false);
     }
 }
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
@@ -359,15 +363,17 @@ pub(crate) fn find_suggest(
     if let Some(lp) = SpellBlock::of_buffer(buffer)
         .languages()
         .iter()
-        .find(|lp| !lp.lp_sallang.is_null())
+        .find(|lp| lp.lp_sallang.is_some())
     {
         su_ref.sallang = lp.lp_sallang;
     }
     // Soundfold the bad word with the default sound folding.
-    crate::spell_files::with_slang(su_ref.sallang, |slang| {
-        let bad = characters::cstr_slice(&su_ref.fbadword);
-        phonetic::fold(slang, bad, true, &mut su_ref.sal_badword);
-    });
+    if let Some(sallang) = su_ref.sallang {
+        sallang.read(|slang| {
+            let bad = characters::cstr_slice(&su_ref.fbadword);
+            phonetic::fold(slang, bad, true, &mut su_ref.sal_badword);
+        });
+    }
 
     // If the word is not capitalised and spell_check() doesn't complain, then it is only
     // bad because of the missing capital. Suggest the capitalised word.

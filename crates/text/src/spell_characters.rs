@@ -6,6 +6,7 @@ use crate::upcalls::{
 };
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, Ordering};
 use reovim_base::option_text::OptionBytes;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
 use reovim_base::typed_refs::{LiveWindow, buf};
@@ -219,7 +220,7 @@ pub(crate) fn is_word_char_curwin(c: i32) -> bool {
 
 struct WindowWordTable<'a> {
     table: Rc<Table>,
-    mid_ascii: &'a [bool; 256],
+    mid_ascii: &'a [AtomicBool; 256],
     mid_mb: Option<OptionBytes>,
     cjk: bool,
     arabic: bool,
@@ -289,7 +290,7 @@ pub(crate) fn casefold_window(window: LiveWindow<'_>, input: &[u8], out: &mut [u
 pub(crate) fn starts_word(window: LiveWindow<'_>, text: &[u8]) -> bool {
     let first = text.first().copied().unwrap_or(0);
     let block = SpellBlock::of_window(window);
-    if first.is_ascii() && !block.midwords()[first as usize] {
+    if first.is_ascii() && !block.midwords()[first as usize].load(Ordering::Relaxed) {
         return TABLE.with_borrow(|table| table.word[first as usize]);
     }
     WindowWordTable::new(&block).is_word(text)
@@ -372,9 +373,9 @@ fn is_word_codepoint(
     }
 }
 
-fn is_midword_codepoint(c: i32, mid_ascii: &[bool; 256], mid_mb: Option<&[u8]>) -> bool {
+fn is_midword_codepoint(c: i32, mid_ascii: &[AtomicBool; 256], mid_mb: Option<&[u8]>) -> bool {
     if (0..256).contains(&c) {
-        mid_ascii[c as usize]
+        mid_ascii[c as usize].load(Ordering::Relaxed)
     } else {
         mid_mb.is_some_and(|mb| utf8_contains_codepoint(mb, c))
     }
@@ -383,7 +384,7 @@ fn is_midword_codepoint(c: i32, mid_ascii: &[bool; 256], mid_mb: Option<&[u8]>) 
 fn is_word_slice(
     bytes: &[u8],
     table: &Table,
-    mid_ascii: &[bool; 256],
+    mid_ascii: &[AtomicBool; 256],
     mid_mb: Option<&[u8]>,
     cjk: bool,
     arabic: bool,
@@ -392,7 +393,7 @@ fn is_word_slice(
     let Some(&first) = bytes.first() else {
         return false;
     };
-    if first.is_ascii() && !mid_ascii[first as usize] {
+    if first.is_ascii() && !mid_ascii[first as usize].load(Ordering::Relaxed) {
         return table.word[first as usize];
     }
     let decoded = render::decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)));
@@ -402,7 +403,7 @@ fn is_word_slice(
         cluster_len_spell(bytes, arabic)
     };
     let next_slice = if step == 1 {
-        if mid_ascii[first as usize] {
+        if mid_ascii[first as usize].load(Ordering::Relaxed) {
             &bytes[1..]
         } else {
             bytes
@@ -741,11 +742,7 @@ pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
 /// Whether words are checked in window `w`, which is looked up.
 pub extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> bool {
     LiveWindow::find(w).is_some_and(|window| {
-        checks_spelling(window)
-            && SpellBlock::of_window(window)
-                .languages()
-                .first()
-                .is_some_and(|lp| !lp.lp_slang.is_null())
+        checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty()
     })
 }
 

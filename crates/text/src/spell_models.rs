@@ -1,6 +1,8 @@
 //! Native-compatible dictionary records remain owned in place.
+use crate::spell_files::SpellFile;
 use crate::spell_wordtree::{NodeId, WordTreeArena};
-use core::{ffi::c_void, ptr};
+use core::ptr;
+use reovim_base::arena::BufferId;
 use reovim_base::conversion::Conversion;
 use reovim_base::key_table::KeyTable;
 use std::{cell::RefCell, collections::HashMap};
@@ -201,12 +203,12 @@ pub struct Slang {
     pub sl_nocompoundsugs: bool,
     pub sl_sugtime: i64,
     pub sl_strie: SpellTrie,
-    pub sl_sugbuf: *mut core::ffi::c_void,
+    pub sl_sugbuf: Option<BufferId>,
     pub sl_sugloaded: bool,
     pub sl_has_map: bool,
     pub sl_map_hash: HashMap<i32, i32>,
     pub sl_map_array: [i32; 256],
-    pub sl_sounddone: HashMap<Vec<u8>, i16>,
+    pub sl_sounddone: RefCell<HashMap<Vec<u8>, i16>>,
 }
 
 impl Default for Slang {
@@ -254,12 +256,12 @@ impl Slang {
             sl_nocompoundsugs: false,
             sl_sugtime: 0,
             sl_strie: SpellTrie::default(),
-            sl_sugbuf: ptr::null_mut(),
+            sl_sugbuf: None,
             sl_sugloaded: false,
             sl_has_map: false,
             sl_map_hash: HashMap::new(),
             sl_map_array: [0; 256],
-            sl_sounddone: HashMap::new(),
+            sl_sounddone: RefCell::new(HashMap::new()),
         }
     }
 
@@ -338,17 +340,22 @@ impl Slang {
 
     /// Record a sound-alike candidate word and its score. Returns `true` if `word` was
     /// unseen or achieved a strictly lower score than previously recorded.
-    pub fn record_sounddone(&mut self, word: &[u8], score: i16) -> bool {
-        if let Some(existing) = self.sl_sounddone.get_mut(word) {
+    pub fn record_sounddone(&self, word: &[u8], score: i16) -> bool {
+        let mut done = self.sl_sounddone.borrow_mut();
+        if let Some(existing) = done.get_mut(word) {
             if score >= *existing {
                 return false;
             }
             *existing = score;
             true
         } else {
-            self.sl_sounddone.insert(word.to_vec(), score);
+            done.insert(word.to_vec(), score);
             true
         }
+    }
+
+    pub fn clear_sounddone(&self) {
+        self.sl_sounddone.borrow_mut().clear();
     }
 }
 
@@ -357,22 +364,12 @@ pub struct FromTo {
     pub ft_from: *mut u8,
     pub ft_to: *mut u8,
 }
-#[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Language {
-    pub lp_slang: *mut Slang,
-    pub lp_sallang: *mut Slang,
-    pub lp_replang: *mut Slang,
+    pub lp_slang: SpellFile,
+    pub lp_sallang: Option<SpellFile>,
+    pub lp_replang: Option<SpellFile>,
     pub lp_region: i32,
-}
-
-impl Language {
-    /// The loaded spell file of this entry.
-    pub fn slang(&self) -> &Slang {
-        // SAFETY: `lp_slang` is set from a loaded `Slang` when the entry is made. `free_all`
-        // clears the lists of all buffers and windows before it frees the spell files.
-        unsafe { &*self.lp_slang }
-    }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -394,7 +391,7 @@ pub struct SpellInfo {
     pub prefroot: Option<NodeId>,
     pub sugtree: bool,
     pub compress_cnt: i32,
-    pub spellbuf: *mut c_void,
+    pub spellbuf: Option<BufferId>,
     pub ascii: bool,
     pub add: bool,
     pub clear_chartab: bool,
@@ -455,7 +452,7 @@ impl SpellInfo {
             prefroot: None,
             sugtree: false,
             compress_cnt: 0,
-            spellbuf: ptr::null_mut(),
+            spellbuf: None,
             ascii,
             add: false,
             clear_chartab: false,
