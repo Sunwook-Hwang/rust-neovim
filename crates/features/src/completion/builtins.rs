@@ -258,7 +258,7 @@ pub fn cmdcomplete_info(ret: &mut Value) {
     let Some(mut info) = ret.alloc_dict() else {
         return;
     };
-    let Some(xp) = published_expansion(&line).filter(|xp| xp.file_count() > 0) else {
+    let Some(xp) = published_expansion(&line).filter(|xp| xp.found_names()) else {
         return;
     };
     info.add_string(b"cmdline_orig", completed_line().to_bytes());

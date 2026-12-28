@@ -129,6 +129,8 @@ pub struct Expand {
     /// What was found; `None` before a search and after its result was dropped. The popup menu
     /// shares it.
     matches: RefCell<Option<Rc<FoundNames>>>,
+    /// The last search found names, also when they were dropped since.
+    found: Cell<bool>,
     /// The name a getter made up last; see `write_name`.
     pub buffer: RefCell<[u8; 256]>,
     pub search_direction: Cell<i32>,
@@ -161,6 +163,7 @@ impl Expand {
             selected: Cell::new(0),
             original: RefCell::new(None),
             matches: RefCell::new(None),
+            found: Cell::new(false),
             buffer: RefCell::new([0; 256]),
             search_direction: Cell::new(0),
             pre_incsearch_position: Cell::new(Position {
@@ -199,6 +202,7 @@ impl Expand {
             selected,
             original,
             matches,
+            found,
             buffer: _,
             search_direction,
             pre_incsearch_position,
@@ -218,6 +222,7 @@ impl Expand {
         self.selected.swap(&selected);
         self.original.swap(&original);
         self.matches.swap(&matches);
+        self.found.swap(&found);
         self.search_direction.swap(&search_direction);
         self.pre_incsearch_position.swap(&pre_incsearch_position);
     }
@@ -247,6 +252,7 @@ impl Expand {
 
     /// Makes `found` the result of the completion.
     pub fn set_matches(&self, found: FoundNames) {
+        self.found.set(!found.is_empty());
         self.matches.replace(Some(Rc::new(found)));
     }
 
@@ -254,6 +260,11 @@ impl Expand {
     pub fn clear_matches(&self) {
         self.matches.take();
         self.original.take();
+    }
+
+    /// True when the last search found names, also after [`Expand::clear_matches`].
+    pub fn found_names(&self) -> bool {
+        self.found.get()
     }
 
     /// The text that the first match replaced.
