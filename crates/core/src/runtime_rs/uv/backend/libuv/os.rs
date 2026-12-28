@@ -89,31 +89,33 @@ pub fn chdir(path: &CStr) -> UvResult<()> {
 }
 
 /// The current directory, written to `buf`.
+///
+/// As in libuv, a path that does not fit is `ENOBUFS`, and `ERANGE` when it is longer than `PATH_MAX`
+/// too. Nothing asks with a larger buffer: for a long path macOS reads each folder above, however
+/// many entries it has, until the buffer is full.
 pub fn current_dir(buf: &mut [u8]) -> UvResult<&CStr> {
-    if buf.is_empty() {
-        return Err(UvError::INVALID);
-    }
-    let path = working_dir()?;
-    if path.len() >= buf.len() {
-        return Err(UvError::NO_BUFFER_SPACE);
-    }
-    buf[..path.len()].copy_from_slice(&path);
-    buf[path.len()] = 0;
-    CStr::from_bytes_with_nul(&buf[..=path.len()]).map_err(|_| UvError::INVALID)
-}
-
-pub fn cwd() -> UvResult<Vec<u8>> {
-    // libuv asks again with a buffer of PATH_MAX and says ERANGE for what does not fit there either.
     const PATH_MAX: usize = if cfg!(target_os = "linux") {
         4096
     } else {
         1024
     };
-    let path = working_dir()?;
-    if path.len() >= LUV_PATH_CAPACITY && path.len() > PATH_MAX {
-        return Err(UvError(-ERANGE));
+    if buf.is_empty() {
+        return Err(UvError::INVALID);
     }
-    check_luv_path_len(path)
+    match ffi::getcwd(buf) {
+        Ok(len) => CStr::from_bytes_with_nul(&buf[..=len]).map_err(|_| UvError::INVALID),
+        Err(why) if why == -ERANGE => {
+            ffi::getcwd(&mut [0; 1 + PATH_MAX]).map_err(UvError)?;
+            Err(UvError::NO_BUFFER_SPACE)
+        }
+        Err(why) => Err(UvError(why)),
+    }
+}
+
+pub fn cwd() -> UvResult<Vec<u8>> {
+    Ok(current_dir(&mut [0; LUV_PATH_CAPACITY])?
+        .to_bytes()
+        .to_vec())
 }
 
 /// The file that this process runs, without links.
@@ -126,13 +128,6 @@ pub fn exepath() -> UvResult<Vec<u8>> {
         path
     };
     Ok(path.into_os_string().into_encoded_bytes())
-}
-
-fn working_dir() -> UvResult<Vec<u8>> {
-    Ok(std::env::current_dir()
-        .map_err(super::io_to_uv_error)?
-        .into_os_string()
-        .into_encoded_bytes())
 }
 
 pub fn homedir() -> UvResult<Vec<u8>> {
