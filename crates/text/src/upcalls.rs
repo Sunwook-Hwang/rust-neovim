@@ -219,4 +219,14 @@ mod test_stubs {
     ) -> i32 {
         0
     }
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l0_siemsg_bytes(_: &[u8]) {}
+
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l2s_storage_close(
+        _: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+        _: bool,
+    ) {
+    }
 }
