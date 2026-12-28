@@ -12,12 +12,6 @@ use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 unsafe extern "C-unwind" {
     // --- fileio ---
     pub safe fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
-    pub fn reovim_upcall_l2_file_pat_to_reg_pat(
-        pat: *const u8,
-        pat_end: *const u8,
-        allow_dirs: *mut u8,
-        no_bslash: i32,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
     pub fn reovim_upcall_l2_time_differs(
         file_info: *const c_void,
@@ -86,6 +80,11 @@ unsafe extern "Rust" {
         flags: i32,
         silent: bool,
     ) -> i32;
+    /// nvim's `file_pat_to_reg_pat()` without backslashes: the regular expression for a file name
+    /// pattern, and whether it is for whole paths. `None` after an error message.
+    pub safe fn reovim_upcall_l2_file_pat_to_reg_pat(
+        pattern: &[u8],
+    ) -> Option<(std::ffi::CString, bool)>;
     /// The regular expression for the file name pattern in the first `limit` bytes of `pattern`.
     pub safe fn reovim_upcall_l2_file_pattern(
         pattern: &CStr,

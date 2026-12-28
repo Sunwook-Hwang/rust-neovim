@@ -6,9 +6,7 @@
 //! `tests/autocmd_retired_autocmd_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    EventName, commands, context, dispatch, execution, groups,
-    registration::{self, ActiveCommand},
-    registry, triggers,
+    EventName, commands, context, dispatch, execution, groups, registration, registry, triggers,
 };
 use crate::{
     message::{emsg_cstr, msg_putchar},
@@ -18,15 +16,13 @@ use crate::{
         api_value::string_bytes,
     },
     value::Callback,
-    value::abi_types::{AutocmdAction, AutocmdRequest, Commands},
+    value::abi_types::{AutocmdAction, AutocmdRequest},
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::{
-    SyncCell, buffer_store::BufferNumber, cstr_arg::CStrArg, typed_refs::LiveBuffer,
-};
+use reovim_base::{buffer_store::BufferNumber, cstr_arg::CStrArg, typed_refs::LiveBuffer};
 pub use reovim_state::autocmd_facade::retired::{
     aucmd_span_pattern, aupat_is_buflocal, check_nomodeline,
 };
@@ -46,7 +42,6 @@ pub(super) use crate::message::{
 pub(super) use crate::os_time::entry_os_now as os_now;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
-pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_buflist_findnr as buflist_findnr;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
 pub(super) use crate::upcalls_l4_eval::{
@@ -77,8 +72,6 @@ pub(super) use crate::value::window::retired::win_goto;
 pub(super) use crate::value::window::retired::win_init_empty;
 pub(super) use crate::value::window::retired::win_remove;
 
-pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
-pub(super) use crate::paths::retired::entry_path_tail as path_tail;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
@@ -105,21 +98,10 @@ pub(super) const VV_TERMRESPONSE: i32 = 11;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const SID_NONE: i32 = -6;
 
-const EMPTY_COMMANDS: Commands = Commands {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-};
-
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects.
 unsafe impl Sync for EventName {}
 
 // File-scope state of the retired file and of `auevents_name_map.generated.h`.
-/// `static AutoCmdVec autocmds[NUM_EVENTS] = { 0 };`
-pub(crate) static autocmds: SyncCell<[Commands; NUM_EVENTS]> =
-    SyncCell::new([EMPTY_COMMANDS; NUM_EVENTS]);
-/// `static AutoPatCmd *active_apc_list = NULL;`
-pub(crate) static active_apc_list: SyncCell<*mut ActiveCommand> = SyncCell::new(ptr::null_mut());
 /// `static bool au_need_clean = false;`
 pub(crate) static au_need_clean: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
@@ -476,7 +458,7 @@ pub(super) fn reovim_autocmd_deep_error() {
     emsg_cstr(c"E218: Autocommand nesting too deep");
 }
 
-pub(super) fn reovim_autocmd_translate(text: *const u8) -> *const u8 {
+pub(super) fn reovim_autocmd_translate(text: &'static CStr) -> &'static CStr {
     text
 }
 
@@ -560,10 +542,9 @@ entry_fn!(
     safe aucmd_del_for_event_and_group(event: i32, group: i32) -> (),
     registry::reovim_autocmd_delete_group_event(event, group, NO_HOST)
 );
-entry_fn!(
-    safe au_get_autocmds_for_event(event: i32) -> *mut Commands,
-    registry::reovim_autocmd_commands(event, NO_HOST)
-);
+// The table is no `kvec_t` and is lent to nobody: the C name gives no address. Nothing in the editor
+// calls it; `registry::rows` has copies.
+entry_fn!(safe au_get_autocmds_for_event(_event: i32) -> *mut c_void, ptr::null_mut());
 entry_fn!(
     safe free_all_autocmds() -> (),
     registry::reovim_autocmd_free_all(NO_HOST)

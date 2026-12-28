@@ -1,8 +1,5 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
-use core::{
-    ffi::{CStr, c_void},
-    fmt::Write,
-};
+use core::{ffi::CStr, fmt::Write};
 #[repr(C)]
 pub struct EventName {
     pub length: usize,
@@ -21,14 +18,8 @@ pub mod registry;
 pub mod retired;
 pub mod triggers;
 
-pub(crate) use groups::opt_cstr;
-
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
-}
-
-fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
-    object.wrapping_byte_add(offset).cast()
 }
 
 /// Pure Safe Rust lookup of an autocmd event name (ASCII case-insensitive).

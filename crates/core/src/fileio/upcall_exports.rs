@@ -34,7 +34,6 @@ macro_rules! upcall_export {
 
 // --- fileio ---
 upcall_export!(safe reovim_upcall_l2_check_timestamps, (focus: i32) -> i32, super::retired::c_check_timestamps(focus));
-upcall_export!(reovim_upcall_l2_file_pat_to_reg_pat, (pat: *const u8, pat_end: *const u8, allow_dirs: *mut u8, no_bslash: i32) -> *mut u8, super::retired::c_file_pat_to_reg_pat(pat, pat_end, allow_dirs, no_bslash));
 upcall_export!(safe reovim_upcall_l2_shorten_fnames, (force: i32), super::retired::c_shorten_fnames(force));
 upcall_export!(reovim_upcall_l2_time_differs, (file_info: *const c_void, mtime: i64, mtime_ns: i64) -> bool, super::retired::c_time_differs(file_info.cast(), mtime, mtime_ns));
 upcall_export!(safe reovim_upcall_l2_buf_check_timestamp, (buf: *mut c_void) -> i32, super::retired::c_buf_check_timestamp(buf));
@@ -54,6 +53,11 @@ pub fn reovim_upcall_l2_readfile(
     silent: bool,
 ) -> i32 {
     super::read::readfile(name, short, lines, command, flags, silent)
+}
+/// The regular expression for a file name pattern, and whether it is for whole paths.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2_file_pat_to_reg_pat(pattern: &[u8]) -> Option<(std::ffi::CString, bool)> {
+    super::patterns::name_pattern(pattern)
 }
 /// The regular expression for the file name pattern in the first `limit` bytes of `pattern`.
 #[unsafe(no_mangle)]

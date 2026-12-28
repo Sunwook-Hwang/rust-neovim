@@ -240,75 +240,7 @@ pub struct UiClientHandler {
 
 pub use reovim_base::marktree::decor::{NativeVec, VirtChunk};
 
-// --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
-
-/// Names the program of one [`Pattern`]; the autocommand registry owns the program itself.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PatternRegex(pub core::num::NonZeroU32);
-
-/// What an autocommand pattern is compared with: file names, or one buffer (`<buffer=N>`). It is
-/// nvim's `buflocal_nr`, whose 0 is no buffer number, so it cannot be mistaken for a buffer here.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PatternScope(Option<core::num::NonZeroI32>);
-
-impl PatternScope {
-    pub const FILE_NAMES: Self = Self(None);
-
-    /// The scope of `<buffer=number>`.
-    pub const fn buffer_local(number: i32) -> Self {
-        Self(core::num::NonZeroI32::new(number))
-    }
-
-    /// The buffer of a buffer-local pattern.
-    pub const fn buffer(self) -> Option<i32> {
-        match self.0 {
-            Some(number) => Some(number.get()),
-            None => None,
-        }
-    }
-
-    /// Whether this is the pattern of buffer `number`. A pattern for file names is of no buffer.
-    pub fn is_of_buffer(self, number: i32) -> bool {
-        self.buffer() == Some(number)
-    }
-}
-
-#[repr(C)]
-pub struct Pattern {
-    pub refs: usize,
-    pub pattern: *mut u8,
-    /// `None` for buffer-local patterns and those matched without a regex.
-    pub regex: Option<PatternRegex>,
-    pub group: i32,
-    pub len: i32,
-    pub scope: PatternScope,
-    pub allow_dirs: i8,
-    /// `<event> Autocommands for "<pattern>"`, built when the pattern first
-    /// fires; the execution stack borrows it while holding a reference.
-    /// What the execution stack shows while a command of it runs, made at the first match.
-    pub name: Option<std::rc::Rc<core::ffi::CStr>>,
-}
-
-#[repr(C)]
-pub struct Command {
-    pub pattern: *mut Pattern,
-    pub id: i64,
-    pub desc: *mut u8,
-    pub command: *mut u8,
-    pub callback: Callback,
-    pub script: ScriptContext,
-    pub once: bool,
-    pub nested: bool,
-}
-
-#[repr(C)]
-pub struct Commands {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut Command,
-}
+// --- autocommands ---
 
 /// What `nvim_create_autocmd()` defines for one event and one pattern.
 pub struct AutocmdRequest<'a> {

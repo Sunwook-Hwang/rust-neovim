@@ -1,194 +1,295 @@
-//! Autocommand storage owns reference release and stable deferred compaction.
+//! The table of autocommands: for each event its commands, in the order in which they were defined.
+//!
+//! Nothing of the table is lent out. A borrow of it lasts for one look or one change; what runs, is
+//! shown or is compared for longer is held by a count of its own (`Rc`).
+use super::registration::FastPatternKind;
 use crate::allocation::Arena;
+use crate::regex::SharedRegex;
 use crate::script::api_build::arena_bytes;
 use crate::value::Callback;
-use crate::value::abi_types::{
-    AutocmdFilter, AutocmdRow, AutocmdRowAction, Command, Commands, Pattern,
+use crate::value::abi_types::{AutocmdFilter, AutocmdRow, AutocmdRowAction, ScriptContext};
+use core::{
+    cell::{OnceCell, RefCell},
+    ffi::CStr,
+    mem::ManuallyDrop,
+    num::NonZeroI32,
 };
-use core::{ffi::CStr, ops::ControlFlow, ptr};
 use std::ffi::CString;
-/// Drops one reference to `pat` and frees it with its text and cached name
-/// when none remain.
-pub(super) fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
-    if pat.is_null() {
-        return;
+use std::rc::Rc;
+
+/// `NUM_EVENTS`
+pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
+
+/// What an autocommand pattern is compared with: file names, or one buffer (`<buffer=N>`). It is
+/// nvim's `buflocal_nr`, whose 0 is no buffer number, so it cannot be mistaken for a buffer here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PatternScope(Option<NonZeroI32>);
+
+impl PatternScope {
+    pub(super) const FILE_NAMES: Self = Self(None);
+
+    /// The scope of `<buffer=number>`.
+    pub(super) const fn buffer_local(number: i32) -> Self {
+        Self(NonZeroI32::new(number))
     }
-    // SAFETY: `pat` is a live refcounted `Pattern` boxed by `registration::register`.
-    unsafe {
-        (*pat).refs -= 1;
-        if (*pat).refs == 0 {
-            reovim_base::array_host::free((*pat).pattern.cast());
-            (*pat).pattern = ptr::null_mut();
-            (*pat).name = None;
-            if let Some(regex) = (*pat).regex.take() {
-                super::registration::release_regex(regex);
+
+    /// The buffer of a buffer-local pattern.
+    pub(super) fn buffer(self) -> Option<i32> {
+        self.0.map(NonZeroI32::get)
+    }
+
+    /// Whether this is the pattern of buffer `number`. A pattern for file names is of no buffer.
+    pub(super) fn is_of_buffer(self, number: i32) -> bool {
+        self.buffer() == Some(number)
+    }
+}
+
+/// How a pattern for file names is compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PatternKind {
+    /// With the last part of the name, by comparing bytes where that gives what the program would.
+    Fast(FastPatternKind),
+    /// With the last part of the name.
+    Tail,
+    /// With the whole name, or the short one.
+    WholePath,
+}
+
+/// A pattern; commands defined one after the other for the same one share it.
+pub(super) struct Pattern {
+    pub(super) text: CString,
+    pub(super) group: i32,
+    pub(super) scope: PatternScope,
+    pub(super) kind: PatternKind,
+    /// The compiled form. `None` for `<buffer=N>`, and for a fast one until it is needed.
+    pub(super) regex: RefCell<Option<SharedRegex>>,
+    /// `<event> Autocommands for "<pattern>"`, made at the first match: what the execution stack
+    /// shows while a command of it runs.
+    pub(super) name: OnceCell<Rc<CStr>>,
+}
+
+/// A callback; the function it holds is given back with the last holder.
+pub(super) struct HeldCallback(Callback);
+
+impl HeldCallback {
+    pub(super) fn copy_of(callback: &Callback) -> Rc<Self> {
+        Rc::new(Self(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
+            callback,
+        )))
+    }
+
+    pub(super) fn get(&self) -> &Callback {
+        &self.0
+    }
+}
+
+impl Drop for HeldCallback {
+    fn drop(&mut self) {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.0);
+    }
+}
+
+/// What an autocommand does.
+#[derive(Clone)]
+pub(super) enum Handler {
+    Command(Rc<CStr>),
+    Callback(Rc<HeldCallback>),
+}
+
+impl Handler {
+    /// The command, or what stands for the callback.
+    pub(super) fn text(&self) -> CString {
+        match self {
+            Self::Command(command) => CStr::to_owned(command),
+            Self::Callback(callback) => {
+                reovim_expr::value::expression::callback_text(callback.get())
             }
-            drop(Box::from_raw(pat));
         }
     }
 }
 
-pub(super) fn release(ac: &mut Command) {
-    let pat = ac.pattern;
-    if !pat.is_null() {
-        unref_pattern(pat);
-    }
-    ac.pattern = ptr::null_mut();
-    // SAFETY: `ac` owns either `command` or `callback`, and `desc` if non-null.
-    unsafe {
-        if !ac.command.is_null() {
-            reovim_base::array_host::free(ac.command.cast());
-            ac.command = ptr::null_mut();
-        } else {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut ac.callback);
-        }
-        reovim_base::array_host::free(ac.desc.cast());
-    }
-    ac.desc = ptr::null_mut();
-    if ac.id > 0 {
-        DEAD_IDS.with_borrow_mut(|ids| ids.insert(ac.id));
-    }
-    super::retired::set_need_clean(true);
+/// An autocommand. The place of a deleted one stays until [`cleanup`], as commands that run count
+/// the places.
+#[derive(Clone)]
+pub(super) struct Command {
+    /// `None` for a deleted one, and for a `++once` callback while it runs.
+    pub(super) pattern: Option<Rc<Pattern>>,
+    pub(super) id: i64,
+    pub(super) desc: Option<Rc<CStr>>,
+    /// `None` for a deleted one.
+    pub(super) handler: Option<Handler>,
+    pub(super) script: ScriptContext,
+    pub(super) once: bool,
+    pub(super) nested: bool,
 }
+
+/// What a deleted autocommand held. It is dropped when the table is not borrowed: the end of a
+/// function can run code that defines autocommands.
+type Released = (Option<Rc<Pattern>>, Option<Handler>, Option<Rc<CStr>>);
+
+impl Command {
+    /// nvim's `aucmd_del()`; one that was deleted before is left as it is.
+    fn release(&mut self) -> Released {
+        if self.id > 0 {
+            DEAD_IDS.with_borrow_mut(|ids| ids.insert(self.id));
+        }
+        super::retired::set_need_clean(true);
+        (self.pattern.take(), self.handler.take(), self.desc.take())
+    }
+}
+
 thread_local! {
+    /// The commands of each event. They are not dropped at the end of the thread, when the scripts
+    /// that the callbacks belong to may be gone: [`reovim_autocmd_free_all`] does that.
+    static TABLE: RefCell<ManuallyDrop<[Vec<Command>; COUNT as usize]>> =
+        const { RefCell::new(ManuallyDrop::new([const { Vec::new() }; COUNT as usize])) };
     /// Ids of released commands that upstream would still keep as dead slots until the next
     /// `au_cleanup()`. `nvim_del_autocmd` compacts its dead slots at once, and upstream's
     /// `autocmd_delete_id` still reports success for a dead slot, so the id is remembered
     /// here until `cleanup` runs.
-    static DEAD_IDS: core::cell::RefCell<std::collections::HashSet<i64>> =
-        core::cell::RefCell::new(std::collections::HashSet::new());
-}
-fn destroy(commands: &mut Commands) {
-    // SAFETY: `commands.items` is null or an allocation owned by `Commands`.
-    unsafe {
-        reovim_base::array_host::free(commands.items.cast());
-    }
-    commands.items = ptr::null_mut();
-    commands.size = 0;
-    commands.capacity = 0;
-}
-/// Pure Safe Rust stable in-place compaction: moves every element satisfying `is_live`
-/// into the prefix `0..kept` preserving relative order, returning `kept`.
-pub(crate) fn compact_live_slots<T>(items: &mut [T], is_live: impl Fn(&T) -> bool) -> usize {
-    let mut kept = 0;
-    for i in 0..items.len() {
-        if is_live(&items[i]) {
-            if kept != i {
-                items.swap(kept, i);
-            }
-            kept += 1;
-        }
-    }
-    kept
+    static DEAD_IDS: RefCell<std::collections::HashSet<i64>> =
+        RefCell::new(std::collections::HashSet::new());
 }
 
-/// Pure Safe Rust stable compaction for `nvim_del_autocmd`: preserves live slots in order,
-/// and when all slots are dead in a non-empty slice keeps one dead slot at index 0 so
-/// upstream's `size == 0` checks still see the event until `au_cleanup()`.
-pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) -> bool) -> usize {
-    let kept = compact_live_slots(items, is_live);
-    if kept == 0 && !items.is_empty() {
-        1
-    } else {
-        kept
-    }
+/// Calls `f` with the commands of `event`. It must not run anything that could ask for the table.
+fn with_commands<R>(event: i32, f: impl FnOnce(&mut Vec<Command>) -> R) -> R {
+    TABLE.with_borrow_mut(|table| f(&mut table[event as usize]))
 }
 
-pub(super) fn commands_slice_mut(commands: &mut Commands) -> &mut [Command] {
-    if commands.size == 0 {
-        &mut []
-    } else {
-        // SAFETY: `commands.items` owns `commands.size` initialized `Command` slots.
-        unsafe { core::slice::from_raw_parts_mut(commands.items, commands.size) }
-    }
-}
-
-pub(super) fn with_commands<R>(event: i32, f: impl FnOnce(&mut Commands) -> R) -> R {
-    assert!((0..COUNT).contains(&event));
-    // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
-    unsafe { f(&mut *COMMANDS.add(event as usize)) }
-}
-
-pub(super) fn with_event_commands_mut<R>(event: i32, f: impl FnOnce(&mut [Command]) -> R) -> R {
-    with_commands(event, |commands| f(commands_slice_mut(commands)))
-}
-
+/// Whether `event` has autocommands. Deleted ones count until [`cleanup`], as in Neovim.
 pub(super) fn has_commands(event: i32) -> bool {
-    (0..COUNT).contains(&event) && with_commands(event, |commands| commands.size != 0)
+    event_command_count(event) != 0
 }
 
 pub(super) fn event_command_count(event: i32) -> usize {
-    with_commands(event, |commands| commands.size)
-}
-
-/// Visits live commands for `event` in `start..limit`, providing typed `&mut Pattern` and its
-/// pattern bytes to `inspect` without exposing raw pointer dereferences to callers.
-///
-/// The `&mut Pattern` borrow is released before `on_match` runs so callers may safely release
-/// or mutate the matched `Command` slot.
-pub(super) fn visit_live_commands_mut<R>(
-    event: i32,
-    start: usize,
-    limit: Option<usize>,
-    mut inspect: impl FnMut(usize, *mut Pattern, &mut Pattern, &[u8]) -> ControlFlow<R, bool>,
-    mut on_match: impl FnMut(&mut Command) -> ControlFlow<R>,
-) -> Option<R> {
-    with_event_commands_mut(event, |slice| {
-        let end = match limit {
-            Some(n) => {
-                debug_assert!(n <= slice.len());
-                n.min(slice.len())
-            }
-            None => slice.len(),
-        };
-        if start >= end {
-            return None;
-        }
-        for (offset, ac) in slice[start..end].iter_mut().enumerate() {
-            let pat_ptr = ac.pattern;
-            if pat_ptr.is_null() {
-                continue;
-            }
-            let decision = {
-                // SAFETY: Non-null `ac.pattern` points to a live `Pattern` with `len` valid bytes.
-                let (pat, pat_bytes) = unsafe {
-                    let pat = &mut *pat_ptr;
-                    let pat_bytes = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
-                    (pat, pat_bytes)
-                };
-                inspect(start + offset, pat_ptr, pat, pat_bytes)
-            };
-            match decision {
-                ControlFlow::Break(val) => return Some(val),
-                ControlFlow::Continue(false) => {}
-                ControlFlow::Continue(true) => {
-                    if let ControlFlow::Break(val) = on_match(ac) {
-                        return Some(val);
-                    }
-                }
-            }
-        }
-        None
+    TABLE.with_borrow(|table| {
+        usize::try_from(event)
+            .ok()
+            .and_then(|event| table.get(event))
+            .map_or(0, Vec::len)
     })
 }
 
-pub(super) fn visit_matching_commands_mut(
+/// Goes over the commands of `event` in the places from `start` on and before `end`, the deleted ones
+/// too, until `look` gives something. `look` only looks: it must not run anything that could ask for
+/// the table.
+pub(super) fn find<R>(
     event: i32,
-    mut matches: impl FnMut(&Pattern, &[u8]) -> bool,
-    action: impl FnMut(&mut Command) -> ControlFlow<()>,
-) -> bool {
-    visit_live_commands_mut(
-        event,
-        0,
-        None,
-        |_, _, pat, pat_bytes| ControlFlow::Continue(matches(pat, pat_bytes)),
-        action,
-    )
+    start: usize,
+    end: usize,
+    mut look: impl FnMut(usize, &Command) -> Option<R>,
+) -> Option<R> {
+    TABLE.with_borrow(|table| {
+        let commands = &table[event as usize];
+        let end = end.min(commands.len());
+        commands
+            .get(start..end)?
+            .iter()
+            .enumerate()
+            .find_map(|(offset, command)| look(start + offset, command))
+    })
+}
+
+/// The first command of `event` from place `start` on that is not deleted, with its place. It is held:
+/// the table can change while the caller has it.
+pub(super) fn next_live(event: i32, start: usize) -> Option<(usize, Rc<Pattern>, Command)> {
+    find(event, start, usize::MAX, |place, command| {
+        let pattern = command.pattern.as_ref()?;
+        Some((place, Rc::clone(pattern), command.clone()))
+    })
+}
+
+/// Whether `event` has an autocommand with a pattern for which `matches` holds.
+pub(super) fn any_live_pattern(event: i32, matches: impl Fn(&Pattern) -> bool) -> bool {
+    find(event, 0, usize::MAX, |_, command| {
+        command
+            .pattern
+            .as_deref()
+            .filter(|pat| matches(pat))
+            .map(drop)
+    })
     .is_some()
 }
 
-pub(super) fn any_live_pattern(event: i32, matches: impl FnMut(&Pattern, &[u8]) -> bool) -> bool {
-    visit_matching_commands_mut(event, matches, |_| ControlFlow::Break(()))
+/// The pattern of the last command of `event` that is not deleted.
+pub(super) fn last_pattern(event: i32) -> Option<Rc<Pattern>> {
+    with_commands(event, |commands| {
+        commands.iter().rev().find_map(|ac| ac.pattern.clone())
+    })
+}
+
+/// Adds `command` after the other ones of `event`.
+pub(super) fn add(event: i32, command: Command) {
+    with_commands(event, |commands| commands.push(command));
+}
+
+/// Deletes the first command of `event` from place `start` on for which `which` holds, and gives its
+/// place. What it held is dropped before this returns.
+fn delete_next(event: i32, start: usize, which: impl Fn(&Command) -> bool) -> Option<usize> {
+    let (place, released) = with_commands(event, |commands| {
+        let place = start + commands.get(start..)?.iter().position(which)?;
+        Some((place, commands[place].release()))
+    })?;
+    drop(released);
+    Some(place)
+}
+
+/// Deletes the commands of `event` with a pattern for which `which` holds, and calls `deleted` after
+/// each one.
+pub(super) fn delete_matching(
+    event: i32,
+    which: impl Fn(&Pattern) -> bool,
+    mut deleted: impl FnMut(),
+) {
+    let mut start = 0;
+    while let Some(place) =
+        delete_next(event, start, |ac| ac.pattern.as_deref().is_some_and(&which))
+    {
+        deleted();
+        start = place + 1;
+    }
+}
+
+/// Takes the pattern from the command at `place`, so that it is not found while it runs.
+pub(super) fn hide(event: i32, place: usize) {
+    // The active command holds the pattern too: nothing ends here.
+    let pattern = with_commands(event, |commands| {
+        commands.get_mut(place).and_then(|ac| ac.pattern.take())
+    });
+    drop(pattern);
+}
+
+/// Deletes the command at `place`.
+pub(super) fn delete_at(event: i32, place: usize) {
+    let released = with_commands(event, |commands| {
+        commands.get_mut(place).map(Command::release)
+    });
+    drop(released);
+}
+
+/// Takes the deleted commands of `event` out and gives what they still held. With `keep_one`, one of
+/// them stays when there are no others: Neovim's checks for an empty list still see the event then.
+fn compact(event: i32, keep_one: bool) -> Vec<Released> {
+    with_commands(event, |commands| {
+        let mut held = Vec::new();
+        if keep_one && commands.iter().all(|ac| ac.pattern.is_none()) {
+            let first = commands.len().min(1);
+            for ac in commands.drain(first..) {
+                held.extend(ac.handler.map(|handler| (None, Some(handler), ac.desc)));
+            }
+            return held;
+        }
+        commands.retain_mut(|ac| {
+            if ac.pattern.is_none() && ac.handler.is_some() {
+                held.push((None, ac.handler.take(), ac.desc.take()));
+            }
+            ac.pattern.is_some()
+        });
+        if commands.is_empty() {
+            *commands = Vec::new();
+        }
+        held
+    })
 }
 
 /// The autocommands of `event` that `filter` lets through. Nothing of the table is lent: the texts
@@ -199,98 +300,60 @@ pub(crate) fn rows(
     mut arena: Option<&mut Arena>,
 ) -> Vec<AutocmdRow> {
     let mut rows = Vec::new();
-    let wanted = core::cell::Cell::new(None);
-    visit_live_commands_mut(
-        event,
-        0,
-        None,
-        |_, _, pat, text| {
-            let shown = filter.group.is_none_or(|group| group == pat.group)
-                && (filter.patterns.is_empty() || filter.patterns.contains(&text));
-            if shown {
-                wanted.set(Some((pat.group, pat.scope.buffer(), pat.pattern)));
-            }
-            ControlFlow::<(), bool>::Continue(shown)
-        },
-        |ac| {
-            let Some((group, buffer, pattern)) = wanted.take() else {
-                return ControlFlow::Continue(());
-            };
-            if filter.id.is_some_and(|id| id != ac.id) {
-                return ControlFlow::Continue(());
-            }
-            let mut copy = |text: &CStr| arena_bytes(arena.as_deref_mut(), text.to_bytes());
-            let action = if let Some(command) = super::opt_cstr(ac.command) {
-                AutocmdRowAction::Command(copy(command))
-            } else if let Some((engine, id)) = ac.callback.script() {
-                AutocmdRowAction::Script(engine, id)
-            } else {
-                AutocmdRowAction::Function(copy(&handler_text(ac)))
-            };
-            rows.push(AutocmdRow {
-                id: ac.id,
-                group,
-                group_name: (group != super::groups::AUGROUP_DEFAULT)
-                    .then(|| super::groups::shown_name(group))
-                    .flatten()
-                    .map(|name| copy(name.as_c_str())),
-                desc: super::opt_cstr(ac.desc).map(&mut copy),
-                action,
-                pattern: copy(super::opt_cstr(pattern).unwrap_or_default()),
-                once: ac.once,
-                buffer,
-            });
-            ControlFlow::Continue(())
-        },
-    );
+    let mut place = 0;
+    while let Some((at, pat, ac)) = next_live(event, place) {
+        place = at + 1;
+        let shown = filter.group.is_none_or(|group| group == pat.group)
+            && (filter.patterns.is_empty() || filter.patterns.contains(&pat.text.as_bytes()))
+            && filter.id.is_none_or(|id| id == ac.id);
+        let Some(handler) = ac.handler.filter(|_| shown) else {
+            continue;
+        };
+        let mut copy = |text: &CStr| arena_bytes(arena.as_deref_mut(), text.to_bytes());
+        let action = match &handler {
+            Handler::Command(command) => AutocmdRowAction::Command(copy(command)),
+            Handler::Callback(callback) => match callback.get().script() {
+                Some((engine, id)) => AutocmdRowAction::Script(engine, id),
+                None => AutocmdRowAction::Function(copy(&handler.text())),
+            },
+        };
+        rows.push(AutocmdRow {
+            id: ac.id,
+            group: pat.group,
+            group_name: (pat.group != super::groups::AUGROUP_DEFAULT)
+                .then(|| super::groups::shown_name(pat.group))
+                .flatten()
+                .map(|name| copy(name.as_c_str())),
+            desc: ac.desc.as_deref().map(&mut copy),
+            action,
+            pattern: copy(&pat.text),
+            once: ac.once,
+            buffer: pat.scope.buffer(),
+        });
+    }
     rows
 }
 
 /// Whether each autocommand of `event` calls a Lua function.
 pub(crate) fn all_call_lua(event: i32) -> bool {
-    with_event_commands_mut(event, |commands| {
-        commands
-            .iter()
-            .filter(|ac| !ac.pattern.is_null())
-            .all(|ac| ac.command.is_null() && matches!(ac.callback, Callback::Lua(_)))
+    find(event, 0, usize::MAX, |_, ac| {
+        let calls_lua = matches!(&ac.handler, Some(Handler::Callback(callback))
+            if matches!(callback.get(), Callback::Lua(_)));
+        (ac.pattern.is_some() && !calls_lua).then_some(())
     })
+    .is_none()
 }
 
-/// The command of `ac`, or what stands for its callback.
-pub(super) fn handler_text(ac: &Command) -> CString {
-    if ac.command.is_null() {
-        reovim_expr::value::expression::callback_text(&ac.callback)
-    } else {
-        super::groups::opt_cstr(ac.command).map_or_else(CString::default, CStr::to_owned)
-    }
-}
-
+/// nvim's `au_cleanup()`: takes the deleted commands out, unless autocommands run.
 pub(super) fn cleanup() {
     if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
         return;
     }
-    for event in 0..COUNT {
-        with_commands(event, |commands| {
-            let slice = commands_slice_mut(commands);
-            let size = if slice.is_empty() {
-                0
-            } else {
-                // Dead slots own no remaining values. Only surviving slots enter
-                // the stable live prefix; this loop invokes no editor callbacks.
-                compact_live_slots(slice, |ac| !ac.pattern.is_null())
-            };
-            if size == 0 {
-                destroy(commands);
-            } else {
-                commands.size = size;
-            }
-        });
-    }
-    DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::retired::set_need_clean(false);
-}
-pub fn reovim_autocmd_commands(event: i32, _h: *const core::ffi::c_void) -> *mut Commands {
-    with_commands(event, |commands| &raw mut *commands)
+    DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
+    for event in 0..COUNT {
+        drop(compact(event, false));
+    }
 }
 pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core::ffi::c_void) {
     let range = if event < 0 {
@@ -299,14 +362,7 @@ pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core
         event..(event + 1)
     };
     for ev in range {
-        visit_matching_commands_mut(
-            ev,
-            |pat, _| pat.group == group,
-            |ac| {
-                release(ac);
-                ControlFlow::Continue(())
-            },
-        );
+        delete_matching(ev, |pat| pat.group == group, || {});
     }
     // Also when the group had none: it ends the time in which deleted ids still count as deleted now.
     cleanup();
@@ -315,74 +371,118 @@ pub fn reovim_autocmd_delete_group_event(event: i32, group: i32, _h: *const core
 pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     debug_assert!(id > 0);
     let mut success = DEAD_IDS.with_borrow(|ids| ids.contains(&id));
-    let compact = reovim_base::editor_globals::autocmd_busy() == 0;
+    let idle = reovim_base::editor_globals::autocmd_busy() == 0;
     for event in 0..COUNT {
-        with_commands(event, |commands| {
-            let slice = commands_slice_mut(commands);
-            if slice.is_empty() {
-                return;
-            }
-            for ac in slice.iter_mut() {
-                if ac.id == id {
-                    release(ac);
-                    success = true;
-                }
-            }
-            if compact {
-                commands.size = compact_keeping_one_dead(slice, |ac| !ac.pattern.is_null());
-            }
-        });
+        let mut start = 0;
+        while let Some(place) = delete_next(event, start, |ac| ac.id == id) {
+            success = true;
+            start = place + 1;
+        }
+        if idle {
+            drop(compact(event, true));
+        }
     }
     success
 }
 pub fn reovim_autocmd_free_all(_h: *const core::ffi::c_void) {
     for event in 0..COUNT {
-        with_commands(event, |commands| {
-            for ac in commands_slice_mut(commands) {
-                release(ac);
-            }
-            destroy(commands);
-            super::retired::set_need_clean(false);
-        });
+        let commands = with_commands(event, core::mem::take);
+        drop(commands);
     }
+    super::retired::set_need_clean(false);
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::groups::clear_all();
     super::registration::free_interned_regexes();
 }
 
-// Compile-time values that replaced `RegistryHost` fields (batch 21 h2). Each doc comment is the
-// C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&autocmds`
-pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get().cast();
-/// `NUM_EVENTS`
-pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
-
 #[cfg(test)]
 mod tests {
-    use super::{compact_keeping_one_dead, compact_live_slots};
+    use super::*;
 
-    #[test]
-    fn compact_live_slots_preserves_order() {
-        let mut items = vec![0, 10, 0, 20, 30, 0];
-        let kept = compact_live_slots(&mut items, |&x| x != 0);
-        assert_eq!(kept, 3);
-        assert_eq!(&items[..kept], &[10, 20, 30]);
+    fn command(id: i64, text: &CStr) -> Command {
+        Command {
+            pattern: Some(Rc::new(Pattern {
+                text: text.to_owned(),
+                group: 1,
+                scope: PatternScope::FILE_NAMES,
+                kind: PatternKind::Fast(FastPatternKind::Literal),
+                regex: RefCell::new(None),
+                name: OnceCell::new(),
+            })),
+            id,
+            desc: None,
+            handler: Some(Handler::Command(c"echo".into())),
+            script: ScriptContext {
+                id: 0,
+                sequence: 0,
+                line: 0,
+                channel: 0,
+            },
+            once: false,
+            nested: false,
+        }
+    }
 
-        let mut empty: Vec<i32> = Vec::new();
-        assert_eq!(compact_live_slots(&mut empty, |&x| x != 0), 0);
+    fn ids(event: i32) -> Vec<i64> {
+        let mut ids = Vec::new();
+        find(event, 0, usize::MAX, |_, ac| {
+            ids.extend(ac.pattern.as_ref().map(|_| ac.id));
+            None::<()>
+        });
+        ids
     }
 
     #[test]
-    fn compact_keeping_one_dead_retains_single_sentinel_when_all_dead() {
-        let mut all_dead = vec![0, 0, 0];
-        assert_eq!(compact_keeping_one_dead(&mut all_dead, |&x| x != 0), 1);
+    fn deleted_commands_keep_their_places_until_they_are_taken_out() {
+        for (id, text) in [(1, c"a"), (2, c"b"), (3, c"a"), (4, c"c")] {
+            add(0, command(id, text));
+        }
+        let mut count = 0;
+        delete_matching(0, |pat| pat.text.as_bytes() == b"a", || count += 1);
+        assert_eq!(count, 2);
+        assert_eq!(event_command_count(0), 4);
+        assert_eq!(ids(0), [2, 4]);
+        assert_eq!(next_live(0, 2).map(|(place, ..)| place), Some(3));
+        assert!(compact(0, false).is_empty());
+        assert_eq!((event_command_count(0), ids(0)), (2, vec![2, 4]));
+    }
 
-        let mut mixed = vec![0, 7, 0, 9];
-        let kept = compact_keeping_one_dead(&mut mixed, |&x| x != 0);
-        assert_eq!(kept, 2);
-        assert_eq!(&mixed[..kept], &[7, 9]);
+    #[test]
+    fn a_held_command_outlives_its_place() {
+        add(1, command(7, c"x"));
+        let (place, pattern, held) = next_live(1, 0).expect("it was added");
+        delete_at(1, place);
+        assert!(has_commands(1) && next_live(1, 0).is_none());
+        for id in 8..40 {
+            add(1, command(id, c"y"));
+        }
+        assert_eq!(pattern.text.as_c_str(), c"x");
+        assert_eq!(held.handler.expect("held").text().as_c_str(), c"echo");
+    }
 
-        let mut empty: Vec<i32> = Vec::new();
-        assert_eq!(compact_keeping_one_dead(&mut empty, |&x| x != 0), 0);
+    #[test]
+    fn a_hidden_command_is_not_found_and_keeps_its_handler_until_it_is_taken_out() {
+        add(2, command(9, c"x"));
+        hide(2, 0);
+        assert!(!any_live_pattern(2, |_| true));
+        assert_eq!(compact(2, false).len(), 1);
+        assert!(!has_commands(2));
+    }
+
+    #[test]
+    fn one_deleted_command_stays_when_all_are_deleted() {
+        for id in [1, 2] {
+            add(3, command(id, c"x"));
+        }
+        delete_matching(3, |_| true, || {});
+        compact(3, true);
+        assert_eq!(event_command_count(3), 1);
+        compact(4, true);
+        assert_eq!(event_command_count(4), 0);
+    }
+
+    #[test]
+    fn no_event_outside_of_the_table_has_commands() {
+        assert!(!has_commands(-1) && !has_commands(COUNT));
     }
 }

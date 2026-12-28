@@ -1,15 +1,18 @@
 //! Active iterator and callback payloads preserve vector reallocation and oneshot ordering.
 use super::{
-    registration::{ActiveCommand, FastPatternKind},
-    registry,
+    registration::{ActiveBuffer, FastPatternKind},
+    registry::{self, Handler, HeldCallback, Pattern, PatternKind},
 };
 use crate::value::execution_stack::{self, Name};
 use crate::{
     script::api_object::{ApiData, ApiDict, ApiObject, ApiPair, ApiString},
-    value::abi_types::{Command, Pattern},
-    value::{Callback, Value},
+    value::Value,
 };
-use core::{ffi::CStr, ops::ControlFlow, ptr};
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    ptr,
+};
 use reovim_base::autocmd_event::AutoEvent;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::{
@@ -17,6 +20,7 @@ use reovim_base::{
     line_source::{LineSource, SourceKind, SourceLine},
     typed_refs::LiveBuffer,
 };
+use std::rc::Rc;
 fn borrowed(text: Option<&CStr>) -> ApiString {
     match text {
         None => ApiString {
@@ -162,36 +166,23 @@ pub(crate) fn callback_group_action(group: i32) -> CallbackGroupAction {
         g => CallbackGroupAction::Include(i64::from(g)),
     }
 }
-struct CallbackSnapshot {
-    pattern: *mut crate::value::abi_types::Pattern,
-    id: i64,
-    call: SnapshotCall,
-}
-/// What the autocommand calls. A function is held by a reference of its own, because the
-/// autocommand can delete itself; a script reference is looked up by its number.
-enum SnapshotCall {
-    Script(crate::script::ScriptEngine, i32),
-    Function(Callback),
-}
-impl Drop for CallbackSnapshot {
-    fn drop(&mut self) {
-        if let SnapshotCall::Function(held) = &mut self.call {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(held);
-        }
-    }
-}
-fn callback_snapshot(ac: &Command) -> CallbackSnapshot {
-    let call = match ac.callback.script() {
-        Some((engine, id)) => SnapshotCall::Script(engine, id),
-        None => SnapshotCall::Function(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
-            &ac.callback,
-        )),
-    };
-    CallbackSnapshot {
-        pattern: ac.pattern,
-        id: ac.id,
-        call,
-    }
+/// An event whose autocommands run, and how far that is. It is what their commands are read from.
+pub(super) struct ActiveCommand<'a> {
+    /// The pattern of the command that runs, or ran last.
+    pub(super) last_pattern: RefCell<Option<Rc<Pattern>>>,
+    /// The place in the table of the command that is next.
+    pub(super) index: Cell<usize>,
+    /// How many commands the event had when it began: later ones do not run.
+    pub(super) size: usize,
+    pub(super) original_file: Option<SharedCStr>,
+    pub(super) filename: SharedCStr,
+    pub(super) shortname: Option<SharedCStr>,
+    /// Where the last part of `filename` begins.
+    pub(super) tail: usize,
+    pub(super) group: i32,
+    pub(super) event: i32,
+    pub(super) buffer: ActiveBuffer,
+    pub(super) data: Option<&'a ApiObject>,
 }
 fn integer(value: i64) -> ApiObject {
     ApiObject {
@@ -207,214 +198,224 @@ fn string(text: Option<&CStr>) -> ApiObject {
         },
     }
 }
-/// Allocates a NUL-terminated copy of `bytes` in editor array-host memory.
-pub(super) fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `alloc(bytes.len() + 1)` returns a valid writable buffer of `bytes.len() + 1` bytes.
-    unsafe {
-        let p = reovim_base::array_host::alloc(bytes.len() + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
-        *p.add(bytes.len()) = 0;
-        p
-    }
-}
-#[inline]
-fn match_pattern(
-    pat: &mut Pattern,
-    pat_bytes: &[u8],
-    fname: Option<&CStr>,
-    short: Option<&CStr>,
-    tail: Option<&CStr>,
-) -> bool {
-    let ic = reovim_base::live_state::file_ignore_case();
-    let whole_path = pat.allow_dirs > 0;
-    if pat.allow_dirs < 0 {
-        let Some(tail) = tail else {
-            return false;
-        };
-        if let Some(fast_kind) = FastPatternKind::from_allow_dirs(pat.allow_dirs)
-            && let Some(matched) = match_fast_pattern(fast_kind, pat_bytes, tail.to_bytes(), ic)
-        {
-            return matched;
+/// Whether `pat` matches by comparing bytes; `None` when only its program can tell.
+fn match_without_program(pat: &Pattern, tail: &CStr, ignore_case: bool) -> Option<bool> {
+    match pat.kind {
+        PatternKind::Fast(kind) => {
+            match_fast_pattern(kind, pat.text.as_bytes(), tail.to_bytes(), ignore_case)
         }
-        if pat.regex.is_none() {
-            pat.regex = super::registration::intern_or_compile_regex(pat_bytes)
-                .map(|(regex, _)| super::registration::hold_regex(regex));
-        }
-    }
-    let Some(regex) = pat.regex else {
-        return false;
-    };
-    super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    let matches = |path: Option<&CStr>| {
-        path.is_some_and(|path| super::registration::regex_matches(regex, path, ic))
-    };
-    if whole_path {
-        matches(fname) || matches(short)
-    } else {
-        matches(tail)
+        PatternKind::Tail | PatternKind::WholePath => None,
     }
 }
 
-/// Clears the current entry's borrowed name and drops the reference it held
-/// on `(*apc).last_pattern`.
-pub(super) fn release_stack_name(apc: &ActiveCommand) {
-    if execution_stack::replace_name(None) {
-        crate::autocmd::registry::unref_pattern(apc.last_pattern);
-    }
+/// Whether the program of `pat` matches; it is compiled here when a fast pattern needs it.
+fn match_program(
+    pat: &Pattern,
+    fname: &CStr,
+    short: Option<&CStr>,
+    tail: &CStr,
+    ignore_case: bool,
+) -> bool {
+    let held = pat.regex.borrow().clone();
+    let program = match pat.kind {
+        PatternKind::Fast(_) => held.or_else(|| {
+            super::registration::intern_or_compile_regex(pat.text.as_bytes())
+                .map(|(regex, _)| regex)
+        }),
+        PatternKind::Tail | PatternKind::WholePath => held,
+    };
+    let Some(mut regex) = program else {
+        return false;
+    };
+    super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let matched = if pat.kind == PatternKind::WholePath {
+        regex.is_match(fname, ignore_case)
+            || short.is_some_and(|short| regex.is_match(short, ignore_case))
+    } else {
+        regex.is_match(tail, ignore_case)
+    };
+    // The program that execution leaves is the one kept.
+    let previous = pat.regex.replace(Some(regex));
+    drop(previous);
+    matched
 }
 
 /// Estack names formatted for matched patterns (RS-127 test hook).
 pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
-pub(super) fn next(apc: &mut ActiveCommand) {
-    let fname = super::groups::opt_cstr(apc.filename);
-    let short = super::groups::opt_cstr(apc.shortname);
-    let tail = super::groups::opt_cstr(apc.tail);
-    let found = registry::visit_live_commands_mut(
-        apc.event,
-        apc.index,
-        Some(apc.size),
-        |i, pat_ptr, pat, pat_bytes| {
-            if reovim_base::editor_globals::got_int() {
-                return ControlFlow::Break(None);
-            }
-            if pat_ptr == apc.last_pattern {
-                return ControlFlow::Break(Some((i, pat_ptr, None)));
+/// What the execution stack shows while a command of `pat` runs for `event`.
+fn stack_name(pat: &Pattern, event: i32) -> Rc<CStr> {
+    let name = pat.name.get_or_init(|| {
+        let name_bytes = event_name_bytes(event);
+        let format = super::retired::reovim_autocmd_translate(c"%s Autocommands for \"%s\"");
+        let size = format.count_bytes() + name_bytes.len() + pat.text.count_bytes() + 1;
+        let mut buf = vec![0u8; size];
+        let written =
+            format_two_str_template(format.to_bytes(), name_bytes, pat.text.as_bytes(), &mut buf);
+        NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        CStr::from_bytes_until_nul(&buf[..=written])
+            .unwrap_or_default()
+            .into()
+    });
+    Rc::clone(name)
+}
+
+/// A command that may be the next one, with its place.
+enum Candidate {
+    /// It has the pattern of the one before.
+    SamePattern(usize),
+    Matches(usize, Rc<Pattern>),
+    /// The program of the pattern must tell.
+    Unsure(usize, Rc<Pattern>),
+}
+
+/// nvim's `aucmd_next()`: goes to the next command that is for this event. `last_pattern` is `None`
+/// when there is none.
+pub(super) fn next(apc: &ActiveCommand<'_>) {
+    let fname = apc.filename.as_c_str();
+    let short = apc.shortname.as_ref().map(SharedCStr::as_c_str);
+    let tail = &fname[apc.tail..];
+    let ignore_case = reovim_base::live_state::file_ignore_case();
+    let last = apc.last_pattern.borrow().clone();
+    let mut start = apc.index.get();
+    let found = loop {
+        if reovim_base::editor_globals::got_int() {
+            break None;
+        }
+        let buffer = apc.buffer.number();
+        // The table is only looked at here. A program runs when it is free again.
+        let candidate = registry::find(apc.event, start, apc.size, |place, ac| {
+            let pat = ac.pattern.as_ref()?;
+            if last.as_ref().is_some_and(|last| Rc::ptr_eq(last, pat)) {
+                return Some(Candidate::SamePattern(place));
             }
             if apc.group != -3 && apc.group != pat.group {
-                return ControlFlow::Continue(false);
+                return None;
             }
             let matches = match pat.scope.buffer() {
-                None => match_pattern(pat, pat_bytes, fname, short, tail),
-                Some(number) => number == apc.buffer,
+                Some(number) => Some(number == buffer),
+                None => match_without_program(pat, tail, ignore_case),
             };
-            if !matches {
-                return ControlFlow::Continue(false);
+            match matches {
+                Some(true) => Some(Candidate::Matches(place, Rc::clone(pat))),
+                Some(false) => None,
+                None => Some(Candidate::Unsure(place, Rc::clone(pat))),
             }
-            let name = pat.name.get_or_insert_with(|| {
-                let name_bytes = event_name_bytes(apc.event);
-                let format = super::retired::reovim_autocmd_translate(
-                    c"%s Autocommands for \"%s\"".as_ptr().cast(),
-                );
-                let fmt_bytes = super::groups::opt_cstr(format).map_or(&[][..], CStr::to_bytes);
-                let size = fmt_bytes.len() + name_bytes.len() + pat_bytes.len() + 1;
-                let mut buf = vec![0u8; size];
-                let written = format_two_str_template(fmt_bytes, name_bytes, pat_bytes, &mut buf);
-                NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                CStr::from_bytes_until_nul(&buf[..=written])
-                    .unwrap_or_default()
-                    .into()
-            });
-            let name = name.clone();
-            pat.refs += 1;
-            ControlFlow::Break(Some((i, pat_ptr, Some(name))))
-        },
-        |_| ControlFlow::Continue(()),
-    )
-    .flatten();
-    if let Some((i, pat_ptr, new_name)) = found {
-        if let Some(text) = new_name {
-            if reovim_base::option_values::VERBOSE.get() >= 8 {
-                super::retired::reovim_autocmd_execution_verbose(0, None);
-                super::retired::reovim_autocmd_execution_verbose(1, Some(&text));
-                super::retired::reovim_autocmd_execution_verbose(2, None);
-            }
-            // The active command keeps a reference on the pattern, so deleting the autocommand
-            // while it runs cannot free it.
-            if execution_stack::replace_name(Some(Name::Shared(text))) {
-                crate::autocmd::registry::unref_pattern(apc.last_pattern);
+        });
+        match candidate {
+            None => break None,
+            Some(Candidate::SamePattern(place)) => break Some((place, None)),
+            Some(Candidate::Matches(place, pat)) => break Some((place, Some(pat))),
+            Some(Candidate::Unsure(place, pat)) => {
+                if match_program(&pat, fname, short, tail, ignore_case) {
+                    break Some((place, Some(pat)));
+                }
+                start = place + 1;
             }
         }
-        apc.last_pattern = pat_ptr;
-        apc.index = i;
-        super::retired::line_breakcheck();
+    };
+    let Some((place, new_pattern)) = found else {
+        execution_stack::replace_name(None);
+        apc.last_pattern.replace(None);
+        apc.index.set(usize::MAX);
         return;
-    }
-    release_stack_name(apc);
-    apc.last_pattern = ptr::null_mut();
-    apc.index = usize::MAX;
-}
-fn callback(ac: &mut CallbackSnapshot, apc: &ActiveCommand) -> bool {
-    // SAFETY: `ac.pattern` and `apc` are live on the main editor thread.
-    unsafe {
-        if let SnapshotCall::Script(engine, id) = ac.call {
-            const EMPTY_PAIR: ApiPair = ApiPair {
-                key: ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-                value: ApiObject {
-                    kind: 0,
-                    data: ApiData { integer: 0 },
-                },
-            };
-            let mut pairs = [EMPTY_PAIR; 7];
-            let mut size = 0;
-            let mut put = |key: &'static core::ffi::CStr, value: ApiObject| {
-                pairs[size] = ApiPair {
-                    key: ApiString {
-                        data: key.as_ptr().cast_mut().cast(),
-                        size: key.to_bytes().len(),
-                    },
-                    value,
-                };
-                size += 1;
-            };
-            put(c"id", integer(ac.id));
-            put(
-                c"event",
-                ApiObject {
-                    kind: 4,
-                    data: ApiData {
-                        string: event_string(apc.event),
-                    },
-                },
-            );
-            let orig_cstr = super::groups::opt_cstr(apc.original_file);
-            let matched = reovim_base::editor_globals::AUTOCMD_MATCH.get();
-            let match_cstr = matched.as_ref().map(SharedCStr::as_c_str);
-            put(c"file", string(orig_cstr));
-            put(c"match", string(match_cstr));
-            put(
-                c"buf",
-                integer(reovim_base::editor_globals::autocmd_bufnr() as i64),
-            );
-            if !apc.data.is_null() {
-                put(c"data", *apc.data);
-            }
-            match callback_group_action((*ac.pattern).group) {
-                CallbackGroupAction::Abort => std::process::abort(),
-                CallbackGroupAction::Omit => {}
-                CallbackGroupAction::Include(g) => put(c"group", integer(g)),
-            }
-            let arg = ApiObject {
-                kind: 6,
-                data: ApiData {
-                    dict: ApiDict {
-                        size,
-                        capacity: 7,
-                        items: pairs.as_mut_ptr(),
-                    },
-                },
-            };
-            if engine != crate::script::ScriptEngine::Lua {
-                let table = crate::script::api_object::from_api(&arg);
-                return script_callback(id, table);
-            }
-            crate::script::Call::new(&[arg], crate::script::Keep::Truth).is_true(id, None)
-        } else if let SnapshotCall::Function(cb) = &mut ac.call {
-            let mut ret = Value::unknown();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                cb,
-                &mut [Value::unknown()],
-                &mut ret,
-            );
-            false
-        } else {
-            false
+    };
+    if let Some(pat) = new_pattern {
+        let text = stack_name(&pat, apc.event);
+        if reovim_base::option_values::VERBOSE.get() >= 8 {
+            super::retired::reovim_autocmd_execution_verbose(0, None);
+            super::retired::reovim_autocmd_execution_verbose(1, Some(&text));
+            super::retired::reovim_autocmd_execution_verbose(2, None);
         }
+        execution_stack::replace_name(Some(Name::Shared(text)));
+        // Deleting the autocommand while it runs does not free the pattern that is held here.
+        apc.last_pattern.replace(Some(pat));
     }
+    apc.index.set(place);
+    super::retired::line_breakcheck();
+}
+/// nvim's `au_callback()`: calls `held`, of the autocommand `id`. True when that shall be deleted.
+fn callback(held: &HeldCallback, id: i64, apc: &ActiveCommand<'_>) -> bool {
+    let Some((engine, reference)) = held.get().script() else {
+        let mut ret = Value::unknown();
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+            held.get(),
+            &mut [Value::unknown()],
+            &mut ret,
+        );
+        return false;
+    };
+    const EMPTY_PAIR: ApiPair = ApiPair {
+        key: ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        value: ApiObject {
+            kind: 0,
+            data: ApiData { integer: 0 },
+        },
+    };
+    let mut pairs = [EMPTY_PAIR; 7];
+    let mut size = 0;
+    let mut put = |key: &'static core::ffi::CStr, value: ApiObject| {
+        pairs[size] = ApiPair {
+            key: ApiString {
+                data: key.as_ptr().cast_mut().cast(),
+                size: key.to_bytes().len(),
+            },
+            value,
+        };
+        size += 1;
+    };
+    put(c"id", integer(id));
+    put(
+        c"event",
+        ApiObject {
+            kind: 4,
+            data: ApiData {
+                string: event_string(apc.event),
+            },
+        },
+    );
+    let matched = reovim_base::editor_globals::AUTOCMD_MATCH.get();
+    put(
+        c"file",
+        string(apc.original_file.as_ref().map(SharedCStr::as_c_str)),
+    );
+    put(c"match", string(matched.as_ref().map(SharedCStr::as_c_str)));
+    put(
+        c"buf",
+        integer(reovim_base::editor_globals::autocmd_bufnr() as i64),
+    );
+    if let Some(data) = apc.data {
+        put(c"data", *data);
+    }
+    let group = apc
+        .last_pattern
+        .borrow()
+        .as_ref()
+        .map_or(-1, |pat| pat.group);
+    match callback_group_action(group) {
+        CallbackGroupAction::Abort => std::process::abort(),
+        CallbackGroupAction::Omit => {}
+        CallbackGroupAction::Include(g) => put(c"group", integer(g)),
+    }
+    let arg = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size,
+                capacity: 7,
+                items: pairs.as_mut_ptr(),
+            },
+        },
+    };
+    if engine != crate::script::ScriptEngine::Lua {
+        let table = crate::script::api_object::from_api(&arg);
+        return script_callback(reference, table);
+    }
+    crate::script::Call::new(&[arg], crate::script::Keep::Truth).is_true(reference, None)
 }
 /// Native (kind 5) autocmd callbacks receive the same table as Lua callbacks.
 /// Native callbacks can request detachment, and a native panic also detaches.
@@ -446,93 +447,63 @@ fn script_callback(id: i32, table: crate::script::Object) -> bool {
     }
     native::call(NativeRef(id), &NativeEvent::Autocmd(&event)).detaches()
 }
-/// The commands of the handlers that match an event. Those that are callbacks run when they are read.
-pub(super) struct HandlerSource(ptr::NonNull<ActiveCommand>);
-impl HandlerSource {
-    /// # Safety
-    /// `active` lives until the source is dropped.
-    pub(super) unsafe fn new(active: ptr::NonNull<ActiveCommand>) -> Self {
-        Self(active)
-    }
-}
-impl LineSource for HandlerSource {
+impl LineSource for ActiveCommand<'_> {
+    /// The command of the next autocommand; an empty one for a callback, which runs here.
     fn next_line(&self, _: i32, _: i32, _: bool) -> Option<SourceLine> {
-        // SAFETY: `new` was given a record that is still alive.
-        getnext(unsafe { &mut *self.0.as_ptr() })
+        getnext(self)
     }
     fn kind(&self) -> SourceKind {
         SourceKind::Autocommand
     }
 }
-fn getnext(apc: &mut ActiveCommand) -> Option<SourceLine> {
+fn getnext(apc: &ActiveCommand<'_>) -> Option<SourceLine> {
     next(apc);
-    if apc.last_pattern.is_null() {
+    if apc.last_pattern.borrow().is_none() {
         return None;
     }
-    enum Action {
-        Command(SourceLine),
-        Callback {
-            initial_oneshot: bool,
-            copy: CallbackSnapshot,
-        },
-    }
-    let action = registry::with_event_commands_mut(apc.event, |commands| {
-        debug_assert!(apc.index < commands.len());
-        let ac = &mut commands[apc.index];
-        debug_assert!(!ac.pattern.is_null());
-        let oneshot = ac.once;
+    let place = apc.index.get();
+    let command = registry::find(apc.event, place, apc.size, |at, ac| {
+        (at == place).then(|| (ac.handler.clone(), ac.id, ac.script, ac.once, ac.nested))
+    });
+    // Without a handler it was deleted at the prompt of the message in `next`.
+    let line = if let Some((Some(handler), id, script, once, nested)) = command {
         if reovim_base::option_values::VERBOSE.get() >= 9 {
             super::retired::reovim_autocmd_execution_verbose(3, None);
-            let text = registry::handler_text(ac);
-            super::retired::reovim_autocmd_execution_verbose(4, Some(&text));
+            super::retired::reovim_autocmd_execution_verbose(4, Some(&handler.text()));
             super::retired::reovim_autocmd_execution_verbose(5, None);
         }
-        super::retired::set_nested(ac.nested);
-        reovim_base::editor_globals::CURRENT_SCRIPT.set(ac.script);
-        execution_stack::set_definition(ac.script);
-        if let Some(command) = super::groups::opt_cstr(ac.command) {
-            let cmd = SourceLine::copy_of(command.to_bytes());
-            if oneshot {
-                registry::release(ac);
+        super::retired::set_nested(nested);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(script);
+        execution_stack::set_definition(script);
+        match handler {
+            Handler::Command(command) => {
+                if once {
+                    registry::delete_at(apc.event, place);
+                }
+                SourceLine::copy_of(command.to_bytes())
             }
-            Action::Command(cmd)
-        } else {
-            // Callback may grow the vector. Copy its live owner and reacquire the slot afterwards.
-            let copy = callback_snapshot(ac);
-            if oneshot {
-                ac.pattern = ptr::null_mut();
-            }
-            Action::Callback {
-                initial_oneshot: oneshot,
-                copy,
+            Handler::Callback(held) => {
+                if once {
+                    // `:doautocmd` in the callback must not find it again.
+                    registry::hide(apc.event, place);
+                }
+                let remove = callback(&held, id, apc);
+                // The callback can have changed the table, but no place in it while commands run.
+                if once || remove {
+                    registry::delete_at(apc.event, place);
+                }
+                SourceLine::copy_of(&[])
             }
         }
-    });
-    let result = match action {
-        Action::Command(cmd) => cmd,
-        Action::Callback {
-            initial_oneshot,
-            mut copy,
-        } => {
-            let remove = callback(&mut copy, apc);
-            if initial_oneshot || remove {
-                registry::with_event_commands_mut(apc.event, |commands| {
-                    let ac = &mut commands[apc.index];
-                    if initial_oneshot {
-                        ac.pattern = copy.pattern;
-                    }
-                    registry::release(ac);
-                });
-            }
-            SourceLine::copy_of(&[])
-        }
-    };
-    if apc.index < apc.size {
-        apc.index += 1;
     } else {
-        apc.index = usize::MAX;
-    }
-    Some(result)
+        SourceLine::copy_of(&[])
+    };
+    apc.index.set(if place < apc.size {
+        place + 1
+    } else {
+        usize::MAX
+    });
+    Some(line)
 }
 /// `has_autocmd()`: whether an autocommand of `event` is for the file `short` or for `buffer`.
 pub fn has_match(event: i32, short: &CStr, buffer: Option<LiveBuffer<'_>>) -> bool {
@@ -549,24 +520,29 @@ pub fn has_match(event: i32, short: &CStr, buffer: Option<LiveBuffer<'_>>) -> bo
     #[cfg(windows)]
     let short = short.as_c_str();
     let target = buffer.map(LiveBuffer::number);
-    registry::visit_live_commands_mut(
-        event,
-        0,
-        None,
-        |_, _, pat, pat_bytes| {
-            let matched = match pat.scope.buffer() {
-                None => match_pattern(pat, pat_bytes, Some(&full), Some(short), Some(tail)),
-                number => number == target,
-            };
-            if matched {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(false)
-            }
-        },
-        |_| ControlFlow::Continue(()),
-    )
-    .is_some()
+    let ignore_case = reovim_base::live_state::file_ignore_case();
+    let mut start = 0;
+    // The table is only looked at in `find`. A program runs when it is free again.
+    while let Some((place, unsure)) = registry::find(event, start, usize::MAX, |place, ac| {
+        let pat = ac.pattern.as_ref()?;
+        let matches = match pat.scope.buffer() {
+            Some(number) => Some(Some(number) == target),
+            None => match_without_program(pat, tail, ignore_case),
+        };
+        match matches {
+            Some(true) => Some((place, None)),
+            Some(false) => None,
+            None => Some((place, Some(Rc::clone(pat)))),
+        }
+    }) {
+        let matched =
+            unsure.is_none_or(|pat| match_program(&pat, &full, Some(short), tail, ignore_case));
+        if matched {
+            return true;
+        }
+        start = place + 1;
+    }
+    false
 }
 /// Runs the autocommands of `TermResponse` for `sequence`, what the terminal has sent.
 pub(crate) fn termresponse(sequence: &[u8]) {

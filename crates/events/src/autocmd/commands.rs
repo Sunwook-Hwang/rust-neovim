@@ -1,14 +1,18 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    consume_flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry,
+    consume_flag, groups, is_buflocal_pattern, local_number, normalize, parse_event,
+    registry::{self, Handler},
     white,
 };
 use crate::environment::expand::expand_env_owned;
 use crate::event::multiqueue::Queue;
 use crate::value::ex_command::ExCommand;
 use core::cell::Cell;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::expand::Expand;
+use std::borrow::Cow;
+use std::ffi::CString;
+use std::rc::Rc;
 
 /// Formats an autocommand handler description (`"<handler> [<desc>]"` or `" [<desc>]"`)
 /// into a NUL-terminated fixed buffer, matching `snprintf(buf, 100, ...)` truncation at 99 bytes.
@@ -119,128 +123,96 @@ fn show(group: i32, event: i32, text: &[u8]) {
         span = &rest[off..off + len];
         rest = &rest[off + len..];
     }
-    // SAFETY: `event` is within `0..COUNT` and `Command` / `Pattern` entries are editor-owned on the main thread.
-    unsafe {
-        registry::with_event_commands_mut(event, |commands| {
-            let mut normalized = [0u8; 25];
-            let mut last_group = -2;
-            loop {
-                let mut last_pattern = ptr::null_mut();
-                let filter_pat = if is_buflocal_pattern(span) {
-                    normalize(&mut normalized, span, local_number(span));
-                    CStr::from_bytes_until_nul(&normalized).map_or(&[][..], CStr::to_bytes)
-                } else {
-                    span
-                };
-                for ac in commands.iter_mut() {
-                    if ac.pattern.is_null() {
-                        continue;
-                    }
-                    let pat = &*ac.pattern;
-                    let entry_pat = core::slice::from_raw_parts(pat.pattern, pat.len as usize);
-                    if !matches_show_filter(group, pat.group, filter_pat, entry_pat) {
-                        continue;
-                    }
-                    if pat.group != last_group {
-                        last_group = pat.group;
-                        let name = groups::name(last_group);
-                        if reovim_base::editor_globals::got_int() {
-                            return;
-                        }
-                        super::retired::reovim_autocmd_command_message(5, None, 0);
-                        if reovim_base::editor_globals::got_int() {
-                            return;
-                        }
-                        if pat.group != -1 {
-                            if name.is_null() {
-                                super::retired::reovim_autocmd_command_message(
-                                    6,
-                                    groups::opt_cstr(groups::deleted()),
-                                    HIGHLIGHTS[0],
-                                );
-                            } else {
-                                super::retired::reovim_autocmd_command_message(
-                                    6,
-                                    groups::opt_cstr(name),
-                                    HIGHLIGHTS[1],
-                                );
-                            }
-                            super::retired::reovim_autocmd_command_message(2, Some(c"  "), 0);
-                        }
-                        super::retired::reovim_autocmd_command_message(
-                            6,
-                            groups::opt_cstr(super::retired::EVENT_NAMES[event as usize].name),
-                            HIGHLIGHTS[1],
-                        );
-                    }
-                    if last_pattern != ac.pattern {
-                        last_pattern = ac.pattern;
-                        super::retired::reovim_autocmd_command_message(5, None, 0);
-                        if reovim_base::editor_globals::got_int() {
-                            return;
-                        }
-                        super::retired::reovim_autocmd_command_message(7, None, 4);
-                        super::retired::reovim_autocmd_command_message(
-                            8,
-                            groups::opt_cstr(pat.pattern),
-                            0,
-                        );
-                    }
-                    if reovim_base::editor_globals::got_int() {
-                        return;
-                    }
-                    if reovim_base::editor_globals::msg_col() >= 14 {
-                        super::retired::reovim_autocmd_command_message(5, None, 0);
-                    }
-                    super::retired::reovim_autocmd_command_message(7, None, 14);
-                    if reovim_base::editor_globals::got_int() {
-                        return;
-                    }
-                    let handler = registry::handler_text(ac);
-                    let handler_cstr = Some(handler.as_c_str());
-                    if !ac.desc.is_null() {
-                        let desc_bytes = CStr::from_ptr(ac.desc.cast()).to_bytes();
-                        let mut msg = [0u8; 101];
-                        if !ac.command.is_null() {
-                            let handler_bytes = handler_cstr.map_or(&[][..], CStr::to_bytes);
-                            format_handler_desc(Some(handler_bytes), desc_bytes, &mut msg);
-                        } else {
-                            super::retired::reovim_autocmd_command_message(
-                                6,
-                                handler_cstr,
-                                HIGHLIGHTS[2],
-                            );
-                            format_handler_desc(None, desc_bytes, &mut msg);
-                        }
-                        super::retired::reovim_autocmd_command_message(
-                            8,
-                            CStr::from_bytes_until_nul(&msg).ok(),
-                            0,
-                        );
-                    } else if !ac.command.is_null() {
-                        super::retired::reovim_autocmd_command_message(8, handler_cstr, 0);
-                    } else {
-                        super::retired::reovim_autocmd_command_message(
-                            6,
-                            handler_cstr,
-                            HIGHLIGHTS[2],
-                        );
-                    }
-                    if reovim_base::option_values::VERBOSE.get() > 0 {
-                        super::retired::last_set_msg(ac.script);
-                    }
-                    if reovim_base::editor_globals::got_int() {
-                        return;
-                    }
-                }
-                let (off, next_len) = reovim_base::text::autocmd_pattern_span_bytes(rest);
-                if next_len == 0 {
-                    break;
-                }
-                span = &rest[off..off + next_len];
-                rest = &rest[off + next_len..];
+    use super::retired::reovim_autocmd_command_message as message;
+    use reovim_base::editor_globals::got_int;
+    let mut normalized = [0u8; 25];
+    let mut last_group = -2;
+    loop {
+        let mut last_pattern: Option<Rc<registry::Pattern>> = None;
+        let filter_pat = if is_buflocal_pattern(span) {
+            normalize(&mut normalized, span, local_number(span));
+            CStr::from_bytes_until_nul(&normalized).map_or(&[][..], CStr::to_bytes)
+        } else {
+            span
+        };
+        // The more prompt runs timers and callbacks, which can define and delete autocommands: each
+        // command is held while it is shown, and the next one is looked up by its place.
+        let mut place = 0;
+        while let Some((at, pat, ac)) = registry::next_live(event, place) {
+            place = at + 1;
+            if !matches_show_filter(group, pat.group, filter_pat, pat.text.as_bytes()) {
+                continue;
             }
-        });
+            if pat.group != last_group {
+                last_group = pat.group;
+                let name = groups::shown_name(last_group);
+                if got_int() {
+                    return;
+                }
+                message(5, None, 0);
+                if got_int() {
+                    return;
+                }
+                if pat.group != -1 {
+                    match &name {
+                        None => message(6, Some(groups::DELETED_NAME), HIGHLIGHTS[0]),
+                        Some(name) => message(6, Some(name), HIGHLIGHTS[1]),
+                    }
+                    message(2, Some(c"  "), 0);
+                }
+                message(6, Some(super::event_name(event)), HIGHLIGHTS[1]);
+            }
+            if last_pattern
+                .as_ref()
+                .is_none_or(|last| !Rc::ptr_eq(last, &pat))
+            {
+                message(5, None, 0);
+                if got_int() {
+                    return;
+                }
+                message(7, None, 4);
+                message(8, Some(&pat.text), 0);
+                last_pattern = Some(pat);
+            }
+            if got_int() {
+                return;
+            }
+            if reovim_base::editor_globals::msg_col() >= 14 {
+                message(5, None, 0);
+            }
+            message(7, None, 14);
+            if got_int() {
+                return;
+            }
+            let is_command = matches!(ac.handler, Some(Handler::Command(_)));
+            let handler = ac.handler.map(|handler| handler.text()).unwrap_or_default();
+            if let Some(desc) = &ac.desc {
+                let mut msg = [0u8; 101];
+                if is_command {
+                    format_handler_desc(Some(handler.as_bytes()), desc.to_bytes(), &mut msg);
+                } else {
+                    message(6, Some(&handler), HIGHLIGHTS[2]);
+                    format_handler_desc(None, desc.to_bytes(), &mut msg);
+                }
+                message(8, CStr::from_bytes_until_nul(&msg).ok(), 0);
+            } else if is_command {
+                message(8, Some(&handler), 0);
+            } else {
+                message(6, Some(&handler), HIGHLIGHTS[2]);
+            }
+            if reovim_base::option_values::VERBOSE.get() > 0 {
+                super::retired::last_set_msg(ac.script);
+            }
+            if got_int() {
+                return;
+            }
+        }
+        let (off, next_len) = reovim_base::text::autocmd_pattern_span_bytes(rest);
+        if next_len == 0 {
+            break;
+        }
+        span = &rest[off..off + next_len];
+        rest = &rest[off + next_len..];
     }
 }
 fn show_all(group: i32, text: &[u8]) {
@@ -277,136 +249,124 @@ pub(crate) fn group(arg: &CStr, delete: bool) {
         super::retired::reovim_autocmd_command_message(4, None, 0);
     }
 }
-fn blank_length(text: &[u8]) -> usize {
-    text.iter().take_while(|&&byte| white(byte)).count()
+/// How many blanks `text` begins with.
+fn blanks(text: &[u8]) -> usize {
+    text.iter().take_while(|&&b| white(b)).count()
+}
+/// `pattern` with `~` and environment variables expanded, with slashes in them.
+fn expand_pattern(pattern: &[u8]) -> Option<Vec<u8>> {
+    let pattern = CString::new(pattern).ok()?;
+    // BACKSLASH_IN_FILENAME: 'shellslash' is on meanwhile.
+    #[cfg(windows)]
+    // SAFETY: the option is only used by the main thread, and nobody holds a reference to it.
+    let saved = unsafe { crate::autocmd::retired::p_ssl.get().replace(1) };
+    let mut expanded = expand_env_owned(&pattern);
+    #[cfg(windows)]
+    // SAFETY: as above.
+    unsafe {
+        crate::autocmd::retired::p_ssl.get().write(saved);
+    }
+    let end = expanded.iter().position(|&b| b == 0);
+    expanded.truncate(end.unwrap_or(expanded.len()));
+    Some(expanded)
 }
 /// `:autocmd`
 pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
-    let (mut arg, force) = (e.arg_start(), e.forceit);
-    // SAFETY: Caller guarantees `arg` is a mutable NUL-terminated C string.
-    unsafe {
-        let mut environment;
-        let arg_start = arg;
-        let expanded;
-        let mut once = false;
-        let mut nested = false;
-        let group;
-        if *arg == b'|' {
-            e.set_next_in_arg(Some(1));
-            arg = c"".as_ptr().cast_mut().cast();
-            group = -3;
-        } else {
-            let (parsed_group, consumed) =
-                groups::parse_argument_group(CStr::from_ptr(arg.cast()).to_bytes());
-            arg = arg.add(consumed);
-            group = parsed_group;
+    // A copy: expanding and listing below can run code that changes the line.
+    let line = e.arg_cstr().to_owned();
+    let (text, force) = (line.as_bytes(), e.forceit);
+    let mut once = false;
+    let mut nested = false;
+    let (group, start) = if text.first() == Some(&b'|') {
+        e.set_next_in_arg(Some(1));
+        (-3, text.len())
+    } else {
+        groups::parse_argument_group(text)
+    };
+    let Some(event_end) = groups::skip_event_list(&line.as_c_str()[start..], group != -3) else {
+        return;
+    };
+    let arg = &text[start..];
+    let pattern_start = start + event_end + blanks(&arg[event_end..]);
+    let mut pattern: Cow<'_, [u8]> = Cow::Borrowed(&[]);
+    let mut command = None;
+    if text.get(pattern_start) == Some(&b'|') {
+        e.set_next_in_arg(Some(pattern_start + 1));
+    } else {
+        let after_events = &text[pattern_start..];
+        let (end, expand) = scan_pattern_token(after_events);
+        pattern = Cow::Borrowed(&after_events[..end]);
+        if expand && let Some(expanded) = expand_pattern(&pattern) {
+            pattern = Cow::Owned(expanded);
         }
-        let Some(event_end) = groups::skip_event_list(CStr::from_ptr(arg.cast()), group != -3)
-        else {
+        let mut rest = after_events.get(end + 1..).unwrap_or_default();
+        rest = &rest[blanks(rest)..];
+        let mut invalid = false;
+        for _ in 0..2 {
+            if rest.is_empty() {
+                continue;
+            }
+            invalid |= consume_flag(&mut once, &mut rest, c"++once");
+            invalid |= consume_flag(&mut nested, &mut rest, c"++nested");
+            invalid |= consume_flag(&mut nested, &mut rest, c"nested");
+        }
+        if invalid {
             return;
-        };
-        let mut pattern = arg.add(event_end);
-        pattern = pattern.add(blank_length(CStr::from_ptr(pattern.cast()).to_bytes()));
-        let mut cmd;
-        if *pattern == b'|' {
-            e.set_next_in_arg(Some(pattern.add(1).offset_from(arg_start) as usize));
-            pattern = c"".as_ptr().cast_mut().cast();
-            cmd = pattern;
-        } else {
-            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-            let (end_off, expand) = scan_pattern_token(pat_bytes);
-            cmd = pattern.add(end_off);
-            if *cmd != 0 {
-                *cmd = 0;
-                cmd = cmd.add(1);
-            }
-            if expand {
-                let saved = if SHELLSLASH.is_null() {
-                    0
-                } else {
-                    let old = *SHELLSLASH;
-                    *SHELLSLASH = 1;
-                    old
-                };
-                environment = expand_env_owned(CStr::from_ptr(pattern.cast()));
-                environment.push(0);
-                if !SHELLSLASH.is_null() {
-                    *SHELLSLASH = saved;
-                }
-                pattern = environment.as_mut_ptr();
-            }
-            cmd = cmd.add(blank_length(CStr::from_ptr(cmd.cast()).to_bytes()));
-            let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-            let mut cmd_tail = cmd_bytes;
-            let mut invalid = false;
-            for _ in 0..2 {
-                if cmd_tail.is_empty() {
-                    continue;
-                }
-                invalid |= consume_flag(&mut once, &mut cmd_tail, c"++once");
-                invalid |= consume_flag(&mut nested, &mut cmd_tail, c"++nested");
-                invalid |= consume_flag(&mut nested, &mut cmd_tail, c"nested");
-            }
-            if invalid {
-                return;
-            }
-            cmd = cmd.add(cmd_bytes.len() - cmd_tail.len());
-            if *cmd != 0 {
-                let Some(text) = super::retired::expand_sfile(CStr::from_ptr(cmd.cast())) else {
-                    return;
-                };
-                expanded = text;
-                cmd = expanded.as_ptr().cast_mut().cast();
-            }
         }
-        let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-        let arg_all_or_empty = matches!(arg_bytes.first(), None | Some(b'*' | b'|'));
-        if force == 0 && cmd_bytes.is_empty() {
-            super::retired::reovim_autocmd_command_message(1, None, 0);
-            super::retired::reovim_autocmd_command_message(9, None, 0);
-            if arg_all_or_empty {
-                show_all(group, pat_bytes);
-            } else {
-                let (event, _) = parse_event(arg_bytes);
-                debug_assert!(event < super::COUNT);
-                show(group, event, pat_bytes);
-            }
-        } else if arg_all_or_empty {
-            if !cmd_bytes.is_empty() {
-                super::retired::reovim_autocmd_command_message(11, None, 0);
-            } else {
-                super::registration::all_events_bytes(
-                    pat_bytes,
-                    once,
-                    i32::from(nested),
-                    cmd_bytes,
-                    force != 0,
-                    group,
-                );
-            }
+        if !rest.is_empty() {
+            let Some(expanded) =
+                super::retired::expand_sfile(&line.as_c_str()[text.len() - rest.len()..])
+            else {
+                return;
+            };
+            command = Some(expanded);
+        }
+    }
+    let command = command.as_deref().map_or(&[][..], CStr::to_bytes);
+    let all_events = matches!(arg.first(), None | Some(b'*' | b'|'));
+    if force == 0 && command.is_empty() {
+        super::retired::reovim_autocmd_command_message(1, None, 0);
+        super::retired::reovim_autocmd_command_message(9, None, 0);
+        if all_events {
+            show_all(group, &pattern);
         } else {
-            let mut rest = arg_bytes;
-            while let Some(&b) = rest.first()
-                && b != b'|'
-                && !white(b)
+            let (event, _) = parse_event(arg);
+            debug_assert!(event < super::COUNT);
+            show(group, event, &pattern);
+        }
+    } else if all_events {
+        if !command.is_empty() {
+            super::retired::reovim_autocmd_command_message(11, None, 0);
+        } else {
+            super::registration::all_events_bytes(
+                &pattern,
+                once,
+                i32::from(nested),
+                command,
+                force != 0,
+                group,
+            );
+        }
+    } else {
+        let mut rest = arg;
+        while let Some(&b) = rest.first()
+            && b != b'|'
+            && !white(b)
+        {
+            let (event, next) = parse_event(rest);
+            rest = &rest[next..];
+            debug_assert!(event < super::COUNT);
+            if super::registration::event_modify_bytes(
+                event,
+                &pattern,
+                once,
+                i32::from(nested),
+                command,
+                force != 0,
+                group,
+            ) == 0
             {
-                let (event, next) = parse_event(rest);
-                rest = &rest[next..];
-                debug_assert!(event < super::COUNT);
-                if super::registration::event_modify_bytes(
-                    event,
-                    pat_bytes,
-                    once,
-                    i32::from(nested),
-                    cmd_bytes,
-                    force != 0,
-                    group,
-                ) == 0
-                {
-                    break;
-                }
+                break;
             }
         }
     }
@@ -464,13 +424,6 @@ pub fn reovim_autocmd_queue_free() {
 pub(crate) const HIGHLIGHTS: [i32; 3] = [6, 23, 1];
 /// `{EXPAND_EVENTS, EXPAND_FILES, EXPAND_NOTHING}`
 pub(crate) const CONTEXTS: [i32; 3] = [10, 2, 0];
-/// `&reovim_allocation_host`
-/// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
-#[cfg(windows)]
-pub(crate) const SHELLSLASH: *mut i32 = crate::autocmd::retired::p_ssl.get();
-/// `&p_ssl` with `BACKSLASH_IN_FILENAME` (MSWIN), else `NULL`.
-#[cfg(not(windows))]
-pub(crate) const SHELLSLASH: *mut i32 = ptr::null_mut();
 
 #[cfg(test)]
 mod tests {

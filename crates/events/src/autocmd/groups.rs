@@ -2,7 +2,6 @@
 use super::{parse_event, registry, white};
 use core::{
     ffi::{CStr, c_void},
-    ops::ControlFlow,
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
@@ -108,23 +107,25 @@ impl AugroupRegistry {
         }
     }
 
-    pub(crate) fn name_ptr(&self, mut group: i32, current: i32) -> *mut u8 {
+    /// What `augroup_name()` gives: `None` for a number that no group had.
+    pub(crate) fn name_text(&self, mut group: i32, current: i32) -> Option<&CStr> {
         debug_assert!(group != 0);
         if group == DELETED {
-            return deleted();
+            return Some(DELETED_NAME);
         }
         if group == ALL {
             group = current;
         }
         if group == self.next_id {
-            return c"END".as_ptr().cast_mut().cast();
+            return Some(c"END");
         }
         if group > self.next_id {
-            return ptr::null_mut();
+            return None;
         }
-        self.id_to_name
-            .get(&group)
-            .map_or_else(deleted, |buf| buf.as_ptr().cast_mut())
+        let name = self.id_to_name.get(&group);
+        Some(name.map_or(DELETED_NAME, |name| {
+            CStr::from_bytes_until_nul(name).unwrap_or_default()
+        }))
     }
 
     pub(crate) fn list_display_names(&self) -> Vec<Box<[u8]>> {
@@ -296,16 +297,24 @@ pub(crate) fn event_entry_by_index(index: i32, window_only: bool) -> Option<usiz
     }
     None
 }
-pub(super) fn deleted() -> *mut u8 {
-    c"--Deleted--".as_ptr().cast_mut().cast()
+/// What a list shows for a group that is gone. A static: `reovim_autocmd_expand_event` knows it by its
+/// address.
+pub(super) static DELETED_NAME: &CStr = c"--Deleted--";
+
+/// Calls `show` with the name of `group`, see [`AugroupRegistry::name_text`].
+fn with_name<R>(group: i32, show: impl FnOnce(Option<&CStr>) -> R) -> R {
+    let current = current_group();
+    let groups = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    show(groups.name_text(group, current))
 }
 
-pub(super) fn name(group: i32) -> *mut u8 {
-    let current = current_group();
-    REGISTRY
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .name_ptr(group, current)
+fn name_address(name: Option<&CStr>) -> *mut u8 {
+    name.map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+}
+
+/// The address of the name of `group` for a C caller, good until the group is deleted.
+fn name(group: i32) -> *mut u8 {
+    with_name(group, name_address)
 }
 
 pub(crate) fn find_bytes(name: &[u8]) -> i32 {
@@ -326,19 +335,10 @@ fn map_delete_bytes(id: i32, name: Option<&[u8]>) {
         .map_delete(id, name);
 }
 
-pub(crate) fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
-    if text.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
-        Some(unsafe { CStr::from_ptr(text.cast()) })
-    }
-}
-
 /// The name that a list shows for `group`: `--Deleted--` for one that is gone, `None` for a number
 /// that no group had.
 pub(crate) fn shown_name(group: i32) -> Option<std::ffi::CString> {
-    opt_cstr(name(group)).map(CStr::to_owned)
+    with_name(group, |name| name.map(CStr::to_owned))
 }
 
 pub fn reovim_autocmd_group_name(group: i32, _h: *const c_void) -> *mut u8 {
@@ -360,27 +360,15 @@ pub(crate) fn delete_group(name: Option<&CStr>, legacy: bool) {
         super::retired::reovim_autocmd_group_message(1, None);
         return;
     }
-    let mut legacy_aborted = false;
     for event in 0..crate::autocmd::registry::COUNT {
-        let aborted = registry::visit_matching_commands_mut(
-            event,
-            |pat, _| pat.group == group,
-            |ac| {
-                if legacy {
-                    super::retired::reovim_autocmd_group_message(2, None);
-                    REGISTRY
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .mark_legacy_deleted(group, bytes);
-                    legacy_aborted = true;
-                    ControlFlow::Break(())
-                } else {
-                    registry::release(ac);
-                    ControlFlow::Continue(())
-                }
-            },
-        );
-        if aborted || legacy_aborted {
+        if !legacy {
+            registry::delete_matching(event, |pat| pat.group == group, || {});
+        } else if registry::any_live_pattern(event, |pat| pat.group == group) {
+            super::retired::reovim_autocmd_group_message(2, None);
+            REGISTRY
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .mark_legacy_deleted(group, bytes);
             return;
         }
     }
@@ -434,7 +422,7 @@ pub(crate) fn exists(query: &CStr) -> bool {
             is_buffer_local,
         } => (group, event, pattern, is_buffer_local),
     };
-    let nul_pattern = pattern.filter(|_| !is_buffer_local).map(to_nul_box);
+    let pattern = pattern.filter(|_| !is_buffer_local);
     let target_buf = if is_buffer_local {
         match reovim_base::live_state::current_buffer() {
             Some(buf) => Some(buf.number()),
@@ -443,14 +431,13 @@ pub(crate) fn exists(query: &CStr) -> bool {
     } else {
         None
     };
-    registry::any_live_pattern(event, |pat, _| {
+    registry::any_live_pattern(event, |pat| {
         (group == ALL || pat.group == group)
-            && match (&nul_pattern, target_buf) {
+            && match (pattern, target_buf) {
                 (None, None) => true,
                 (_, Some(buf_num)) => pat.scope.is_of_buffer(buf_num),
-                (Some(pat_nul), None) => {
-                    // SAFETY: `pat.pattern` and `pat_nul` are valid NUL-terminated path strings.
-                    unsafe { super::retired::path_fnamecmp(pat.pattern, pat_nul.as_ptr()) == 0 }
+                (Some(name), None) => {
+                    crate::paths::native::compare_names(pat.text.as_bytes(), name) == 0
                 }
             }
     })
@@ -461,13 +448,17 @@ pub fn reovim_autocmd_expand_group(index: i32) -> *mut u8 {
 }
 
 pub fn reovim_autocmd_expand_event(index: i32) -> *mut u8 {
-    let n = name(index + 1);
-    if !n.is_null() {
-        return if !include_groups() || n == deleted() {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            n
-        };
+    let shown = with_name(index + 1, |name| {
+        name.map(|name| {
+            if !include_groups() || core::ptr::eq(name.as_ptr(), DELETED_NAME.as_ptr()) {
+                name_address(Some(c""))
+            } else {
+                name_address(Some(name))
+            }
+        })
+    });
+    if let Some(shown) = shown {
+        return shown;
     }
     let next = REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).next_id();
     let i = index - next;
@@ -557,7 +548,7 @@ mod tests {
         // Legacy delete marks name as DELETED, drops id_to_name, and displays `--Deleted--`.
         reg.mark_legacy_deleted(b, b"Beta");
         assert_eq!(reg.find(b"Beta"), DELETED);
-        assert_eq!(reg.name_ptr(b, AUGROUP_DEFAULT), deleted());
+        assert_eq!(reg.name_text(b, AUGROUP_DEFAULT), Some(DELETED_NAME));
         let names_after_legacy = reg.list_display_names();
         assert_eq!(
             names_after_legacy
@@ -579,8 +570,8 @@ mod tests {
         assert_eq!(reg.find(b"Beta"), b2);
 
         // END / out-of-range sentinel behavior.
-        assert!(!reg.name_ptr(reg.next_id(), AUGROUP_DEFAULT).is_null());
-        assert!(reg.name_ptr(reg.next_id() + 1, AUGROUP_DEFAULT).is_null());
+        assert!(reg.name_text(reg.next_id(), AUGROUP_DEFAULT).is_some());
+        assert!(reg.name_text(reg.next_id() + 1, AUGROUP_DEFAULT).is_none());
 
         // Clear drops all entries while keeping next_id monotonic.
         reg.clear();

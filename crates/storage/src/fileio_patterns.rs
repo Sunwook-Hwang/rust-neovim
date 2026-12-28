@@ -1,8 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{PathPattern, reovim_upcall_l2_path_pattern};
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::{
-    allocation::reovim_xstrdup,
     paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
     text::{copy_option_part_bytes, skip_to_option_part_offset},
     unicode::{CHARTAB, CharTable},
@@ -197,31 +196,10 @@ pub fn translate_name(pattern: &CStr) -> Option<CString> {
     regex_for(pattern, pattern.len(), false).map(|(regex, _)| regex)
 }
 
-/// # Safety
-/// `p` ends with a NUL, `limit` is null or in `p`, and `dirs` is null or writable. The caller frees the
-/// result.
-pub unsafe fn translate(
-    p: *const u8,
-    limit: *const u8,
-    dirs: *mut u8,
-    no_backslash: i32,
-) -> *mut u8 {
-    // SAFETY: the caller promises it.
-    unsafe {
-        let full = CStr::from_ptr(p.cast()).to_bytes();
-        let limit = if limit.is_null() {
-            full.len()
-        } else {
-            limit.offset_from(p) as usize
-        };
-        let translated = regex_for(full, limit, no_backslash != 0);
-        if let Some(dirs) = dirs.as_mut() {
-            *dirs = u8::from(translated.as_ref().is_some_and(|(_, has_dirs)| *has_dirs));
-        }
-        translated.map_or(ptr::null_mut(), |(regex, _)| {
-            reovim_xstrdup(regex.as_ptr().cast())
-        })
-    }
+/// The regular expression for all of the file name pattern `pattern`, in which a backslash is no
+/// separator, and whether it is for whole paths; `None` after an error.
+pub fn name_pattern(pattern: &[u8]) -> Option<(CString, bool)> {
+    regex_for(pattern, pattern.len(), true)
 }
 /// Returns the path tail (after the last path separator), or `c""` when `path` is `None`.
 fn tail_cstr(path: Option<&CStr>) -> &CStr {

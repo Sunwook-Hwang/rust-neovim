@@ -20,7 +20,7 @@ check_upcall_l2!(
 );
 check_upcall_l2!(
     reovim_upcall_l2_file_pat_to_reg_pat,
-    unsafe extern "C-unwind" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8
+    fn(&[u8]) -> Option<(std::ffi::CString, bool)>
 );
 check_upcall_l2!(
     reovim_upcall_l2_shorten_fnames,

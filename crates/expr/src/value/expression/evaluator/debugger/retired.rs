@@ -27,7 +27,6 @@ use std::rc::Rc;
 const REGEX_FLAGS: i32 = 3;
 
 use crate::environment::expand::expand_env_owned;
-use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
 use crate::message::msg_cstr;
 pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
 
@@ -332,16 +331,8 @@ pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
 
 /// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.
 pub(super) fn compile_file_pattern(name: &CStr) -> Option<crate::regex::Match> {
-    // SAFETY: `name` is NUL-terminated; intermediate pattern string is freed via `HeapText`.
-    unsafe {
-        let pattern = HeapText::from_raw(file_pat_to_reg_pat(
-            name.as_ptr().cast(),
-            ptr::null(),
-            ptr::null_mut(),
-            0,
-        ))?;
-        crate::regex::Match::compile(&pattern, REGEX_FLAGS)
-    }
+    let pattern = crate::fileio::patterns::translate_name(name)?;
+    crate::regex::Match::compile(&pattern, REGEX_FLAGS)
 }
 
 /// Safe Rust `:breaklist` single-entry formatter (handles `home_replace` for file breakpoints).

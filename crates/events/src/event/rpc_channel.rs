@@ -7,7 +7,6 @@ use super::{
     proc,
     unpacker::{self, NoMessage, Unpacker},
 };
-use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
 use crate::script::api_own::{ApiOwned, OwnedError, OwnedObject, clear_error, set_error};
 use crate::script::api_value::{ApiValue, array_items, dict_pairs, text_bytes, text_or_null};
@@ -348,6 +347,15 @@ pub(super) fn start(ch: &Rc<Channel>) {
         out.start(Some(Rc::new(move |bytes: &[u8], eof| {
             receive(&ch, bytes, eof)
         })));
+    }
+}
+/// The text at `text`, or `None` for null.
+fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
+    if text.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
+        Some(unsafe { CStr::from_ptr(text.cast()) })
     }
 }
 pub(crate) fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool {

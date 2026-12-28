@@ -1,5 +1,5 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
-use super::{encoding, names, patterns, reload};
+use super::{encoding, names, reload};
 use crate::{
     filesystem::{Stat, operations::reovim_os_rename as os_rename},
     startup::globals_retired,
@@ -599,7 +599,6 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
     }
 }
 pub use super::timestamps::check as c_check_timestamps;
-pub use patterns::translate as c_file_pat_to_reg_pat;
 
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
 /// Sets 'fileencoding' to the encoding that `++enc` gave to `command`, if any.
