@@ -5,7 +5,7 @@ use super::{
     hunk::{self, Hunk},
     listed_buffers,
 };
-use crate::storage::memline::{buffer_file, with_buf_line};
+use crate::storage::memline::{buffer_file, with_buf_text};
 use reovim_base::diff_store::Change;
 use reovim_base::diff_text::{Token, WORD, is_only_separators, tokenize};
 
@@ -107,7 +107,7 @@ fn refine_words(
                 if (1..=5).contains(&gap)
                     && let Some(buffer) = listed_buffers(buffers)[slot]
                 {
-                    let separators = with_buf_line(buffer, start_line + end_line, |line| {
+                    let separators = with_buf_text(buffer, start_line + end_line, |line| {
                         is_only_separators(line, pos as usize, gap as usize, |text| {
                             is_word(text, table)
                         })
@@ -184,7 +184,7 @@ pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffe
         let bytes = if i == slot { &mut original } else { &mut peer };
         bytes.clear();
         for off in 0..block.count[i] {
-            with_buf_line(buf, block.line[i] + off, |line| {
+            with_buf_text(buf, block.line[i] + off, |line| {
                 tokenize(
                     line,
                     off,

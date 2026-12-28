@@ -1473,6 +1473,13 @@ pub fn buf_line_len(buf: LiveBuffer<'_>, n: i32) -> i32 {
     with_buf_line(buf, n, |line| line.len() as i32)
 }
 
+/// [`with_buf_line`] with the text of the line alone: what `++bad=drop` left behind a NUL is not in it
+/// ([`line_text`]). For whoever compares, shows or stores a line.
+#[inline]
+pub fn with_buf_text<R>(buf: LiveBuffer<'_>, n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line(buf, n, |line| f(line_text(line)))
+}
+
 /// The address of line `n`, for the callers that keep a position in the line over calls which can
 /// read the buffer. It is valid until the next line is read; reading through it is unsafe. It is not
 /// inlined: the drawing loops that call it once per line would keep their locals farther away.

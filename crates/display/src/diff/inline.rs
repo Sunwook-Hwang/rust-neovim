@@ -3,7 +3,7 @@ use super::{
     BlockSpan, Buffers, SLOTS, active_slots, current_diff, listed_buffers,
     reovim_diff_check_sanity, update_current_diff,
 };
-use crate::storage::memline::with_buf_line;
+use crate::storage::memline::with_buf_text;
 use crate::value::mbyte::utf_head_off_slice;
 use core::ops::Range;
 use reovim_base::diff_store::{Change, DiffLine};
@@ -31,11 +31,11 @@ fn diff_find_change_simple(
     let Some(own) = live[slot] else {
         return false;
     };
-    let text = with_buf_line(own, line, <[u8]>::to_vec);
+    let text = with_buf_text(own, line, <[u8]>::to_vec);
     let mut added = true;
     for (i, peer) in peers.filter_map(|i| Some((i, live[i]?))) {
         added = false;
-        with_buf_line(peer, block.line[i] + offset, |peer| {
+        with_buf_text(peer, block.line[i] + offset, |peer| {
             compare_ends(
                 &text,
                 peer,

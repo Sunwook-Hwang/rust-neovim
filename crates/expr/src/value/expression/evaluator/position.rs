@@ -37,7 +37,7 @@ fn count_clusters_bytes(bytes: &[u8], arabic: bool) -> i32 {
 
 fn characters(buffer: LiveBuffer<'_>, line: i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
-    crate::storage::memline::with_buf_line(buffer, line, |bytes| {
+    crate::storage::memline::with_buf_text(buffer, line, |bytes| {
         count_clusters_bytes(bytes, arabic)
     })
 }
@@ -56,7 +56,7 @@ fn byteidx_to_charidx_buf(buffer: LiveBuffer<'_>, line: i32, byte_col: i32) -> i
     }
     let arabic = crate::value::mbyte::arabic_shaping();
     let clamped_line = line.min(buffer.line_count());
-    crate::storage::memline::with_buf_line(buffer, clamped_line, |bytes| {
+    crate::storage::memline::with_buf_text(buffer, clamped_line, |bytes| {
         parser::byteidx_to_charidx_bytes(bytes, byte_col, |rest| cluster_len_bytes(rest, arabic))
     })
 }

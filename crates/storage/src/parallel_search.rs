@@ -6,7 +6,7 @@
 //! `(lnum, col)` order. Between two batches the main thread looks for `<C-c>`.
 
 use crate::memline::{
-    self,
+    self, line_text,
     text_blocks::{self, Batch, BlockCursor, BlockView, NoBatch},
 };
 use core::ffi::c_void;
@@ -391,9 +391,11 @@ impl<'a> PreparedMatcher<'a> {
             while blk.line_span(lnum).end <= hit {
                 lnum -= 1;
             }
-            // A character that combines with the end of the needle needs a closer look.
+            // A character that combines with the end of the needle needs a closer look, and so does
+            // a place behind a NUL, which is not in the text.
+            let before = &blk.raw[blk.line_span(lnum).start.max(at)..hit];
             let needs_verify = match blk.raw.get(hit + self.needle.len()) {
-                Some(..0x80) => Some(false),
+                Some(..0x80) if memchr::memchr(0, before).is_none() => Some(false),
                 _ => self.match_line(blk.line_bytes(lnum)),
             };
             hits.extend(needs_verify.map(|needs_combining_verify| LineHit {
@@ -411,6 +413,11 @@ impl<'a> PreparedMatcher<'a> {
     #[inline]
     fn match_line(&self, line: &[u8]) -> Option<bool> {
         let nlen = self.needle.len();
+        // The needle has no NUL, so its place at the start of a line is never behind one.
+        let line = match self.kind {
+            SimplePatKind::Prefix => line,
+            _ => line_text(line),
+        };
         if line.len() < nlen {
             return None;
         }

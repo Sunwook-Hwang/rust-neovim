@@ -1173,7 +1173,7 @@ fn with_buf_line_bytes(buffer: *mut c_void, line: i32, f: impl FnOnce(&[u8], boo
         .filter(|buf| !buf.read(reovim_state::typed_refs::buf::MEMFILE).is_null());
     loaded.map_or(-1, |buf| {
         let line = line.min(buf.line_count());
-        crate::storage::memline::with_buf_line(buf, line, |bytes| f(bytes, arabic))
+        crate::storage::memline::with_buf_text(buf, line, |bytes| f(bytes, arabic))
     })
 }
 

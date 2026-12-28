@@ -185,7 +185,14 @@ fn yanked_text(o: &OperatorArguments) -> YankRegister {
             1 => RegisterLine::new(&line[..line.len() - 1]),
             0 => {
                 let span = operators::charwise_span(o.start, o.end, lnum, o.inclusive, line);
-                yanked_span(&span, line, false)
+                // A line that `++bad=drop` cut can count more bytes than its text has.
+                let text = memline::line_text(span.text(&line[..line.len() - 1]));
+                super::yanked_line(
+                    text,
+                    span.startspaces as usize,
+                    span.endspaces as usize,
+                    false,
+                )
             }
             _ => std::process::abort(),
         })
