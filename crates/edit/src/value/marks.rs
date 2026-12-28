@@ -1562,27 +1562,26 @@ pub fn reovim_ex_jumps() {
 use reovim_ex_jumps as ex_jumps;
 
 pub fn reovim_ex_changes() {
-    let (Some(cb), Some(cw)) = (
-        crate::value::window::host::curbuf_live(),
-        crate::value::window::host::curwin_live(),
-    ) else {
-        return;
-    };
+    use crate::value::window::host::{curbuf_live, curwin_live};
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\nchange line  col text");
-    for i in 0..cb.change_count() {
-        let Some(Mark { position: p, .. }) = cb.change_mark(i as usize) else {
-            break;
-        };
-        if got_int() {
-            break;
-        }
-        if p.line != 0 {
+    let count = || curbuf_live().map_or(0, LiveBuffer::change_count);
+    let position = |i: i32| {
+        let change = curbuf_live()?.change_mark(i as usize)?;
+        Some(change.position)
+    };
+    let current = || curwin_live().map_or(0, |window| window.read(win::CHANGELIST_INDEX));
+    let mut i = 0;
+    while i < count() && !got_int() {
+        if position(i).is_some_and(|p| p.line != 0) {
             msg_putchar(i32::from(b'\n'));
             if got_int() {
                 break;
             }
-            let idx = cw.read(win::CHANGELIST_INDEX);
+            // While the more prompt waited an autocommand can have changed the buffer: the row is
+            // about the one that is current now, which may have fewer changes.
+            let p = position(i).unwrap_or_default();
+            let idx = current();
             self::retired::emit_mark_row(
                 self::retired::MarkRowKind::Change,
                 if i == idx { b'>' } else { b' ' },
@@ -1595,8 +1594,9 @@ pub fn reovim_ex_changes() {
             }
             crate::input::os::reovim_os_breakcheck();
         }
+        i += 1;
     }
-    if cw.read(win::CHANGELIST_INDEX) == cb.change_count() {
+    if current() == count() {
         msg_puts_cstr(c"\n>");
     }
 }
