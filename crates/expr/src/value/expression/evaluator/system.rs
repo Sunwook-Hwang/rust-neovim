@@ -174,13 +174,10 @@ pub(crate) fn reovim_system_argv(
         emit_system_diag(SystemDiag::EmptyList);
         return None;
     };
-    let Some(first_cstr) = lref
+    let first_cstr = lref
         .iter()
         .next()
-        .and_then(|v| safe_tv::get_string_buf(v.as_raw(), &mut buf))
-    else {
-        return None;
-    };
+        .and_then(|v| safe_tv::get_string_buf(v.as_raw(), &mut buf))?;
     let Some(program) = crate::filesystem::executable::executable_path(first_cstr) else {
         if let Some(exe_out) = executable {
             emit_system_diag(SystemDiag::NotExecutable(first_cstr));

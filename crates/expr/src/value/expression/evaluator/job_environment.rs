@@ -69,10 +69,10 @@ pub fn reovim_job_environment(
     }
     if pty {
         for key in REQUIRED_ENV_VARS {
-            if env.find_item(key.to_bytes()).is_none() {
-                if let Some(text) = crate::environment::access::getenv_bytes(key) {
-                    env.add_bytes(key.to_bytes(), &text);
-                }
+            if env.find_item(key.to_bytes()).is_none()
+                && let Some(text) = crate::environment::access::getenv_bytes(key)
+            {
+                env.add_bytes(key.to_bytes(), &text);
             }
         }
     }

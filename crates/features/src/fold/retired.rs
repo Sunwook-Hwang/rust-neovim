@@ -281,6 +281,7 @@ safe_entry!("foldUpdateAfterInsert",entry_foldUpdateAfterInsert,()->(),reovim_fo
 safe_entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
 safe_entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 safe_entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w));
+safe_entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::put_folds(file,w));
 
 /// A copy of line `line`: the text of a fold can be saved, and its buffer read, before it is used.
 pub(super) fn line_copy(

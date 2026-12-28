@@ -1,5 +1,6 @@
 //! Visual endpoints, Vimscript fold numbers and session output use Rust tree owners.
 use super::*;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_put_line as reovim_put_line;
 use crate::value::Value;
 use std::fmt::Write as _;
 fn visual() {
@@ -144,6 +145,18 @@ pub fn session_lines(win: LiveWindow<'_>) -> Vec<String> {
         });
     }
     lines
+}
+/// The C entry `put_folds()`: writes [`session_lines`] of `w` to the stream `file`.
+pub(super) fn put_folds(file: *mut c_void, w: *mut c_void) -> i32 {
+    let Some(win) = LiveWindow::find(w) else {
+        return 1;
+    };
+    let written = session_lines(win).into_iter().all(|line| {
+        let line = std::ffi::CString::new(line).expect("a command of a session has no NUL");
+        // SAFETY: the C caller gives a stream that it has open; the text lives until the call ends.
+        unsafe { reovim_put_line(file, line.as_ptr().cast()) != 0 }
+    });
+    i32::from(written)
 }
 pub fn reovim_fold_visual() {
     visual();
