@@ -1,5 +1,4 @@
 //! CreateProcessW command-line quoting, including runs of backslashes before quotes.
-use core::ffi::CStr;
 
 fn append(line: &mut Vec<u8>, arg: &[u8], cmdexe: bool) {
     if cmdexe || (!arg.is_empty() && !arg.iter().any(|&c| matches!(c, b' ' | b'\t' | b'"'))) {
@@ -23,7 +22,9 @@ fn append(line: &mut Vec<u8>, arg: &[u8], cmdexe: bool) {
     line.extend(core::iter::repeat_n(b'\\', 2 * slashes));
     line.push(b'"');
 }
-fn quote_command<'a>(args: impl IntoIterator<Item = &'a [u8]>, cmdexe: bool) -> Vec<u8> {
+
+/// Formats `args` as a NUL-terminated Windows `CreateProcessW` command line.
+pub fn quote_command<'a>(args: impl IntoIterator<Item = &'a [u8]>, cmdexe: bool) -> Vec<u8> {
     let mut line = Vec::new();
     let mut first = true;
     for arg in args {
@@ -35,20 +36,6 @@ fn quote_command<'a>(args: impl IntoIterator<Item = &'a [u8]>, cmdexe: bool) -> 
     }
     line.push(0);
     line
-}
-
-/// # Safety
-/// `argv` must point to a non-null, NUL-terminated array of valid NUL-terminated C strings.
-pub unsafe fn command(mut argv: *mut *mut u8, cmdexe: bool) -> Vec<u8> {
-    let mut args = Vec::new();
-    // SAFETY: `argv` is a non-null, NULL-terminated array of valid NUL-terminated C strings.
-    unsafe {
-        while !(*argv).is_null() {
-            args.push(CStr::from_ptr((*argv).cast()).to_bytes());
-            argv = argv.add(1);
-        }
-    }
-    quote_command(args, cmdexe)
 }
 
 #[cfg(test)]

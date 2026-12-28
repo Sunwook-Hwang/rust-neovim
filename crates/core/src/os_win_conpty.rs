@@ -6,4 +6,4 @@ mod imp;
 #[path = "os_win_conpty_retired.rs"]
 mod retired;
 
-pub(crate) use imp::*;
+pub use imp::*;

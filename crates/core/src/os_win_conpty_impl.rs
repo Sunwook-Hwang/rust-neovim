@@ -1,28 +1,45 @@
 //! Native Windows pseudoconsole lookup, process startup and attribute ownership.
-use crate::allocation::{HeapText, xcalloc, xfree, xmalloc};
 use crate::runtime_rs::uv::{error::UvError, os::DynamicLibrary};
 use core::{
     ffi::{CStr, c_void},
+    marker::PhantomData,
     mem::{self, size_of},
-    ptr,
+    ptr::{self, NonNull},
 };
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicU32, Ordering},
+use reovim_base::cstr_arg::CStrArg;
+use std::{
+    ffi::CString,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
-pub(crate) type Handle = *mut c_void;
+pub type Handle = *mut c_void;
+
 #[repr(C)]
 pub(crate) struct Coord {
     x: i16,
     y: i16,
 }
+
 #[repr(C)]
 struct Attributes {
     len: u32,
     descriptor: Handle,
     inherit: i32,
 }
+
+impl Attributes {
+    const fn default_security() -> Self {
+        Self {
+            len: size_of::<Self>() as u32,
+            descriptor: ptr::null_mut(),
+            inherit: 0,
+        }
+    }
+}
+
 #[repr(C)]
 struct ProcessInfo {
     process: Handle,
@@ -30,35 +47,107 @@ struct ProcessInfo {
     pid: u32,
     thread_id: u32,
 }
-#[repr(C)]
-pub(crate) struct Layout {
-    pub(crate) size: usize,
-    pub(crate) startup: usize,
-    pub(crate) startup_size: usize,
-    pub(crate) attributes: usize,
+
+/// 64-bit Windows `STARTUPINFOEXW`: 104-byte `STARTUPINFOW` followed by `lpAttributeList` at offset 104.
+#[repr(C, align(8))]
+struct StartupInfoExW {
+    cb: u32,
+    _pad_and_fields: [u8; 100],
+    attribute_list: Handle,
 }
+
+const _: () = assert!(
+    size_of::<StartupInfoExW>() == 112
+        && core::mem::offset_of!(StartupInfoExW, attribute_list) == 104
+);
+
+impl StartupInfoExW {
+    const fn new() -> Self {
+        Self {
+            cb: size_of::<Self>() as u32,
+            _pad_and_fields: [0; 100],
+            attribute_list: ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ProcessRef<'a>(NonNull<c_void>, PhantomData<&'a OwnedProcessHandle>);
+
+struct OwnedWinHandle(NonNull<c_void>);
+
+impl OwnedWinHandle {
+    fn from_raw(raw: Handle) -> Option<Self> {
+        NonNull::new(raw)
+            .filter(|ptr| ptr.as_ptr() != INVALID)
+            .map(Self)
+    }
+
+    fn as_raw(&self) -> Handle {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for OwnedWinHandle {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an open Win32 kernel handle owned exclusively by `Self`.
+        unsafe {
+            CloseHandle(self.0.as_ptr());
+        }
+    }
+}
+
+/// Owned Win32 process handle closed via `CloseHandle` on drop.
+pub struct OwnedProcessHandle(OwnedWinHandle);
+
+impl OwnedProcessHandle {
+    fn as_ref(&self) -> ProcessRef<'_> {
+        ProcessRef(self.0.0, PhantomData)
+    }
+
+    pub fn pid(&self) -> u32 {
+        GetProcessId(self.as_ref())
+    }
+
+    pub fn exit_code(&self) -> u32 {
+        let mut code = 0;
+        GetExitCodeProcess(self.as_ref(), &mut code);
+        code
+    }
+
+    pub fn terminate(&self, status: u32) {
+        TerminateProcess(self.as_ref(), status);
+    }
+
+    pub fn as_raw(&self) -> Handle {
+        self.0.as_raw()
+    }
+}
+
 pub(crate) type Create = unsafe extern "system" fn(Coord, Handle, Handle, u32, *mut Handle) -> i32;
 pub(crate) type Resize = unsafe extern "system" fn(Handle, Coord) -> i32;
 pub(crate) type Close = unsafe extern "system" fn(Handle);
 const INVALID: Handle = usize::MAX as Handle;
 
-use super::retired::{
-    pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole, reovim_conpty_layout,
-};
+use super::retired::{pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;
-    fn GetLastError() -> u32;
-    fn CreateNamedPipeA(
-        name: *const u8,
+    safe fn GetLastError() -> u32;
+    safe fn GetProcessId(handle: ProcessRef<'_>) -> u32;
+    safe fn GetExitCodeProcess(handle: ProcessRef<'_>, exit: &mut u32) -> i32;
+    safe fn TerminateProcess(handle: ProcessRef<'_>, status: u32) -> i32;
+    safe fn CreateNamedPipeA(
+        name: CStrArg<'_>,
         open: u32,
         mode: u32,
         max: u32,
         out: u32,
         input: u32,
         timeout: u32,
-        attrs: *mut Attributes,
+        attrs: &mut Attributes,
     ) -> Handle;
     fn InitializeProcThreadAttributeList(
         list: Handle,
@@ -89,7 +178,8 @@ unsafe extern "system" {
         result: *mut ProcessInfo,
     ) -> i32;
 }
-pub(crate) extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
+
+pub extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
     static INIT: OnceLock<bool> = OnceLock::new();
     let ok = *INIT.get_or_init(|| {
         // SAFETY: `OnceLock` guarantees single-threaded one-time initialization; `kernel32.dll`
@@ -124,9 +214,11 @@ pub(crate) extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
     });
     i32::from(ok)
 }
-pub(crate) extern "C" fn reovim_os_has_conpty_working() -> bool {
+
+pub extern "C" fn reovim_os_has_conpty_working() -> bool {
     reovim_os_dyn_conpty_init() != 0
 }
+
 fn coord(width: u16, height: u16) -> Coord {
     debug_assert!(width <= i16::MAX as u16 && height <= i16::MAX as u16);
     Coord {
@@ -134,91 +226,113 @@ fn coord(width: u16, height: u16) -> Coord {
         y: height as i16,
     }
 }
-fn pipe(direction: &str, count: u32) -> (*mut u8, Handle) {
+
+fn pipe(direction: &str, count: u32) -> (CString, Option<OwnedWinHandle>) {
     let text = format!(
         r"\\.\pipe\nvim-term-{direction}-{}-{count}",
         std::process::id()
     );
-    let mut attrs = Attributes {
-        len: size_of::<Attributes>() as u32,
-        descriptor: ptr::null_mut(),
-        inherit: 0,
-    };
-    let name = HeapText::copy_of(text.as_bytes()).into_raw();
-    // SAFETY: `name` is a NUL-terminated heap string suitable for `CreateNamedPipeA`, and `attrs`
-    // is a valid default-security `Attributes`.
-    let handle = unsafe { CreateNamedPipeA(name, 0x80003, 0, 1, 0, 0, 30000, &mut attrs) };
-    (name, handle)
+    let name = CString::new(text).expect("pipe name has no interior NUL");
+    let mut attrs = Attributes::default_security();
+    let handle = CreateNamedPipeA(CStrArg::new(&name), 0x80003, 0, 1, 0, 0, 30000, &mut attrs);
+    (name, OwnedWinHandle::from_raw(handle))
 }
-unsafe fn init_attributes(p: Handle) -> Result<(), (&'static CStr, u32)> {
-    unsafe {
-        let l = &reovim_conpty_layout;
-        p.byte_add(l.startup)
-            .cast::<u32>()
-            .write(l.startup_size as u32);
-        let dest = p.byte_add(l.attributes).cast::<Handle>();
-        let mut size = 0usize;
-        InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
-        let list = xmalloc(size);
-        if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
-            let err = GetLastError();
-            xfree(list);
-            return Err((c"InitializeProcThreadAttributeList failed", err));
+
+/// Owned Windows ConPTY handle together with its `STARTUPINFOEXW` and attribute list backing buffer.
+pub struct ConPty {
+    pty: Handle,
+    startup: StartupInfoExW,
+    _attr_storage: Vec<usize>,
+}
+
+// SAFETY: `ConPty` exclusively owns its HPCON handle and heap-allocated attribute list storage,
+// which Win32 allows closing from a worker thread (`ClosePseudoConsole`).
+unsafe impl Send for ConPty {}
+
+impl Drop for ConPty {
+    fn drop(&mut self) {
+        // SAFETY: `self.startup.attribute_list` was initialized by `InitializeProcThreadAttributeList`
+        // when non-null, and `self.pty` was created by `CreatePseudoConsole` when non-null.
+        unsafe {
+            if !self.startup.attribute_list.is_null() {
+                DeleteProcThreadAttributeList(self.startup.attribute_list);
+            }
+            if !self.pty.is_null() {
+                (*pClosePseudoConsole.get()).unwrap()(self.pty);
+            }
         }
-        dest.write(list);
-        if UpdateProcThreadAttribute(
-            list,
-            0,
-            0x20016,
-            p.cast::<Handle>().read(),
-            size_of::<Handle>(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        ) == 0
-        {
-            return Err((c"UpdateProcThreadAttribute failed", GetLastError()));
-        }
-        Ok(())
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
-    input: *mut *mut u8,
-    output: *mut *mut u8,
-    width: u16,
-    height: u16,
-) -> Handle {
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    unsafe {
-        let count = COUNT.load(Ordering::Relaxed);
-        let p = xcalloc(1, reovim_conpty_layout.size);
-        let (in_name, from) = pipe("in", count);
-        *input = in_name;
-        let mut to = INVALID;
-        let result = if from == INVALID {
-            Err((c"create input pipe failed", GetLastError()))
-        } else {
-            let (out_name, handle) = pipe("out", count);
-            *output = out_name;
-            to = handle;
-            if to == INVALID {
-                Err((c"create output pipe failed", GetLastError()))
-            } else if (*pCreatePseudoConsole.get()).unwrap()(
-                coord(width, height),
-                from,
-                to,
+
+impl ConPty {
+    fn init_attributes(&mut self) -> Result<(), (&'static CStr, u32)> {
+        let mut size = 0usize;
+        // SAFETY: First call queries the required byte size into `size`; second call initializes
+        // our pointer-aligned `self._attr_storage` buffer; third binds `self.pty` into it.
+        unsafe {
+            InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+            self._attr_storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+            let list = self._attr_storage.as_mut_ptr().cast::<c_void>();
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err((c"InitializeProcThreadAttributeList failed", GetLastError()));
+            }
+            self.startup.attribute_list = list;
+            if UpdateProcThreadAttribute(
+                list,
                 0,
-                p.cast(),
-            ) < 0
+                0x20016,
+                self.pty,
+                size_of::<Handle>(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            ) == 0
             {
-                Err((c"create pseudo console failed", GetLastError()))
-            } else {
-                init_attributes(p)
+                return Err((c"UpdateProcThreadAttribute failed", GetLastError()));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn new(width: u16, height: u16) -> Option<(Self, CString, CString)> {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.load(Ordering::Relaxed);
+        let mut conpty = Self {
+            pty: ptr::null_mut(),
+            startup: StartupInfoExW::new(),
+            _attr_storage: Vec::new(),
+        };
+        let (in_name, from) = pipe("in", count);
+        let (out_name, to) = if from.is_some() {
+            pipe("out", count)
+        } else {
+            (CString::default(), None)
+        };
+        let result = match (&from, &to) {
+            (None, _) => Err((c"create input pipe failed", GetLastError())),
+            (_, None) => Err((c"create output pipe failed", GetLastError())),
+            (Some(from), Some(to)) => {
+                // SAFETY: `pCreatePseudoConsole` is initialized before `ConPty::new`, `from` and
+                // `to` are valid open pipe handles, and `&mut conpty.pty` receives the owned HPCON.
+                let hr = unsafe {
+                    (*pCreatePseudoConsole.get()).unwrap()(
+                        coord(width, height),
+                        from.as_raw(),
+                        to.as_raw(),
+                        0,
+                        &mut conpty.pty,
+                    )
+                };
+                if hr < 0 {
+                    Err((c"create pseudo console failed", GetLastError()))
+                } else {
+                    conpty.init_attributes()
+                }
             }
         };
-        let result = match result {
+        match result {
             Ok(()) => {
                 COUNT.fetch_add(1, Ordering::Relaxed);
-                p
+                Some((conpty, in_name, out_name))
             }
             Err((msg, err)) => {
                 crate::logging::log_line(
@@ -232,54 +346,49 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
                         UvError::from_sys_error(err as i32).0,
                     ),
                 );
-                reovim_os_conpty_free(p);
-                ptr::null_mut()
+                None
             }
-        };
-        if from != INVALID {
-            CloseHandle(from);
         }
-        if to != INVALID {
-            CloseHandle(to);
-        }
-        result
     }
-}
-pub(crate) unsafe extern "C" fn reovim_os_conpty_spawn(
-    p: Handle,
-    process: *mut Handle,
-    name: *const u16,
-    line: *mut u16,
-    cwd: *const u16,
-    env: *mut u16,
-) -> bool {
-    unsafe {
-        let mut info: ProcessInfo = mem::zeroed();
-        if CreateProcessW(
-            name,
-            line,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            0,
-            0x80000 | 0x400,
-            env.cast(),
-            cwd,
-            p.byte_add(reovim_conpty_layout.startup),
-            &mut info,
-        ) == 0
-        {
-            return false;
+
+    pub fn spawn(
+        &mut self,
+        cmd: &mut [u16],
+        cwd: Option<&[u16]>,
+        env: Option<&mut [u16]>,
+    ) -> Result<OwnedProcessHandle, u32> {
+        debug_assert!(cmd.last() == Some(&0));
+        debug_assert!(cwd.is_none_or(|c| c.last() == Some(&0)));
+        // SAFETY: `cmd`, optional `cwd`, and optional `env` are NUL-terminated UTF-16 buffers,
+        // and `self.startup` is an initialized `STARTUPINFOEXW` bound to `self.pty`.
+        unsafe {
+            let mut info: ProcessInfo = mem::zeroed();
+            if CreateProcessW(
+                ptr::null(),
+                cmd.as_mut_ptr(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                0,
+                0x80000 | 0x400,
+                env.map_or(ptr::null_mut(), <[u16]>::as_mut_ptr).cast(),
+                cwd.map_or(ptr::null(), <[u16]>::as_ptr),
+                (&raw mut self.startup).cast(),
+                &mut info,
+            ) == 0
+            {
+                return Err(GetLastError());
+            }
+            drop(OwnedWinHandle::from_raw(info.thread));
+            OwnedWinHandle::from_raw(info.process)
+                .map(OwnedProcessHandle)
+                .ok_or_else(GetLastError)
         }
-        *process = info.process;
-        CloseHandle(info.thread);
-        true
     }
-}
-pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16, height: u16) {
-    unsafe {
-        if (*pResizePseudoConsole.get()).unwrap()(p.cast::<Handle>().read(), coord(width, height))
-            != 0
-        {
+
+    pub fn set_size(&self, width: u16, height: u16) {
+        // SAFETY: `self.pty` is a live HPCON and `pResizePseudoConsole` is initialized.
+        let rc = unsafe { (*pResizePseudoConsole.get()).unwrap()(self.pty, coord(width, height)) };
+        if rc != 0 {
             crate::logging::log_line(
                 4,
                 c"os_conpty_set_size",
@@ -293,22 +402,11 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16,
         }
     }
 }
+
+/// Legacy compatibility shim for `runtime_rs::uv::backend::libuv::legacy::callbacks::win_pty_free_console`.
 pub(crate) unsafe extern "C" fn reovim_os_conpty_free(p: Handle) {
-    unsafe {
-        if !p.is_null() {
-            let list = p
-                .byte_add(reovim_conpty_layout.attributes)
-                .cast::<Handle>()
-                .read();
-            if !list.is_null() {
-                DeleteProcThreadAttributeList(list);
-                xfree(list);
-            }
-            let terminal = p.cast::<Handle>().read();
-            if !terminal.is_null() {
-                (*pClosePseudoConsole.get()).unwrap()(terminal);
-            }
-        }
-        xfree(p);
+    if !p.is_null() {
+        // SAFETY: Caller hands over a boxed `ConPty` pointer once.
+        unsafe { drop(Box::from_raw(p.cast::<ConPty>())) };
     }
 }

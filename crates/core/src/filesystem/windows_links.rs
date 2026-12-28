@@ -1,8 +1,7 @@
 //! Shell-link resolution and reparse-point detection.
-use crate::allocation::xfree;
-use crate::value::mbyte::{utf8_to_utf16, utf16_to_utf8};
 use core::{
     ffi::{CStr, c_void},
+    marker::PhantomData,
     ptr::{self, NonNull},
 };
 use std::ffi::CString;
@@ -62,8 +61,27 @@ struct IPersistFileVtbl {
     load: unsafe extern "system" fn(*mut c_void, *const u16, u32) -> i32,
 }
 
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct NullPtr(*mut c_void);
+
+const NULL_PTR: NullPtr = NullPtr(ptr::null_mut());
+
+/// Borrowed NUL-terminated UTF-16 string pointer for Win32 `*W` APIs.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct WideCStr<'a>(*const u16, PhantomData<&'a [u16]>);
+
+impl<'a> WideCStr<'a> {
+    fn from_nul(slice: &'a [u16]) -> Option<Self> {
+        slice
+            .contains(&0)
+            .then_some(Self(slice.as_ptr(), PhantomData))
+    }
+}
+
 unsafe extern "system" {
-    fn CoInitialize(reserved: *mut c_void) -> i32;
+    safe fn CoInitialize(reserved: NullPtr) -> i32;
     fn CoUninitialize();
     fn CoCreateInstance(
         rclsid: *const Guid,
@@ -72,7 +90,26 @@ unsafe extern "system" {
         riid: *const Guid,
         ppv: *mut *mut c_void,
     ) -> i32;
-    fn GetFileAttributesW(name: *const u16) -> u32;
+    safe fn GetFileAttributesW(name: WideCStr<'_>) -> u32;
+}
+
+/// RAII guard for a `CoInitialize`/`CoUninitialize` pair on the current thread.
+struct ComGuard;
+
+impl ComGuard {
+    fn enter() -> Self {
+        let _ = CoInitialize(NULL_PTR);
+        Self
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        // SAFETY: Pairs 1-to-1 with `CoInitialize` in `ComGuard::enter`, after all COM pointers drop.
+        unsafe {
+            CoUninitialize();
+        }
+    }
 }
 
 /// Owned COM interface pointer released via `IUnknown::Release` on drop.
@@ -174,56 +211,37 @@ fn has_lnk_extension(path: &[u8]) -> bool {
     path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".lnk")
 }
 
+fn encode_utf16_nul(bytes: &[u8]) -> Vec<u16> {
+    String::from_utf8_lossy(bytes)
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .collect()
+}
+
+fn decode_utf16_nul(wide: &[u16]) -> Option<CString> {
+    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+    if end == 0 {
+        return None;
+    }
+    CString::new(String::from_utf16_lossy(&wide[..end])).ok()
+}
+
 fn resolve_shortcut(path: &CStr, limit: usize) -> Option<CString> {
     if !has_lnk_extension(path.to_bytes()) {
         return None;
     }
-
-    let mut target = ptr::null_mut();
-    // SAFETY: `CoInitialize`/`CoUninitialize` bracket COM usage on this thread, with all
-    // `ShellLink`/`PersistFile` handles dropped inside the inner block before `CoUninitialize`.
-    // `path` is NUL-terminated, and `name` is allocated by `utf8_to_utf16` and freed with `xfree`.
-    unsafe {
-        CoInitialize(ptr::null_mut());
-        {
-            if let Some(link) = ShellLink::create() {
-                let mut name = ptr::null_mut();
-                let result = utf8_to_utf16(path.as_ptr().cast(), -1, &mut name);
-                if result != 0 {
-                    crate::message::semsg_bytes(
-                        format!("utf8_to_utf16 failed: {result}").as_bytes(),
-                    );
-                } else if !name.is_null() {
-                    let mut name_len = 0;
-                    while *name.add(name_len) != 0 {
-                        name_len += 1;
-                    }
-                    let wide_name = core::slice::from_raw_parts(name, name_len + 1);
-                    if let Some(file) = link.query_persist()
-                        && file.load(wide_name)
-                    {
-                        let mut wide_target = vec![0u16; limit];
-                        if link.get_path(&mut wide_target) {
-                            let result = utf16_to_utf8(wide_target.as_ptr(), -1, &mut target);
-                            if result != 0 {
-                                crate::message::semsg_bytes(
-                                    format!("utf16_to_utf8 failed: {result}").as_bytes(),
-                                );
-                            }
-                        }
-                    }
-                    xfree(name.cast());
-                }
-            }
-        }
-        CoUninitialize();
-        // `utf16_to_utf8` leaves null or a NUL-terminated allocation that is ours.
-        (!target.is_null()).then(|| {
-            let text = CStr::from_ptr(target.cast()).to_owned();
-            xfree(target.cast());
-            text
-        })
+    let _com = ComGuard::enter();
+    let link = ShellLink::create()?;
+    let wide_name = encode_utf16_nul(path.to_bytes());
+    let file = link.query_persist()?;
+    if !file.load(&wide_name) {
+        return None;
     }
+    let mut wide_target = vec![0u16; limit];
+    if !link.get_path(&mut wide_target) {
+        return None;
+    }
+    decode_utf16_nul(&wide_target)
 }
 
 /// `os_resolve_shortcut()`: the file that the shortcut `path` stands for.
@@ -268,36 +286,19 @@ fn reparse_prefix_ends(wide: &[u16], limit: usize) -> Vec<usize> {
 }
 
 fn is_reparse_point_include(path: &CStr, limit: usize, invalid: u32, reparse: u32) -> bool {
-    // SAFETY: `path` is NUL-terminated; `utf8_to_utf16` returns a NUL-terminated `xmalloc`
-    // buffer on success which is mutated in place and freed with `xfree` before returning.
-    unsafe {
-        let mut wide = ptr::null_mut();
-        let result = utf8_to_utf16(path.as_ptr().cast(), -1, &mut wide);
-        if result != 0 {
-            crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
-            return false;
+    let mut wide_buf = encode_utf16_nul(path.to_bytes());
+    let wide_len = wide_buf.len().saturating_sub(1);
+    for end in reparse_prefix_ends(&wide_buf[..wide_len], limit) {
+        // Terminate each prefix temporarily so the native lookup sees precisely that component.
+        let saved = wide_buf[end];
+        wide_buf[end] = 0;
+        let attributes = WideCStr::from_nul(&wide_buf).map_or(invalid, GetFileAttributesW);
+        wide_buf[end] = saved;
+        if attributes != invalid && attributes & reparse != 0 {
+            return true;
         }
-        let mut wide_len = 0;
-        while *wide.add(wide_len) != 0 {
-            wide_len += 1;
-        }
-        let wide_buf = core::slice::from_raw_parts_mut(wide, wide_len + 1);
-        let mut found = false;
-        for end in reparse_prefix_ends(&wide_buf[..wide_len], limit) {
-            // The converted name is private to this call. Terminate each prefix
-            // temporarily so the native lookup sees precisely that component.
-            let saved = wide_buf[end];
-            wide_buf[end] = 0;
-            let attributes = GetFileAttributesW(wide_buf.as_ptr());
-            wide_buf[end] = saved;
-            if attributes != invalid && attributes & reparse != 0 {
-                found = true;
-                break;
-            }
-        }
-        xfree(wide.cast());
-        found
     }
+    false
 }
 
 /// `os_is_reparse_point_include()`: whether a link is somewhere in `path`.
@@ -310,7 +311,19 @@ pub(crate) use os_resolve_shortcut as reovim_os_resolve_shortcut;
 
 #[cfg(test)]
 mod tests {
-    use super::{has_lnk_extension, reparse_prefix_ends};
+    use super::{
+        WideCStr, decode_utf16_nul, encode_utf16_nul, has_lnk_extension, reparse_prefix_ends,
+    };
+
+    #[test]
+    fn utf16_roundtrip_and_wide_cstr_validate_nul() {
+        let wide = encode_utf16_nul(br"C:\tmp\hi");
+        assert_eq!(wide.last(), Some(&0));
+        assert!(WideCStr::from_nul(&wide).is_some());
+        assert!(WideCStr::from_nul(&wide[..wide.len() - 1]).is_none());
+        assert_eq!(decode_utf16_nul(&wide).as_deref(), Some(c"C:\\tmp\\hi"));
+        assert_eq!(decode_utf16_nul(&[0]), None);
+    }
 
     #[test]
     fn has_lnk_extension_checks_stem_and_case() {

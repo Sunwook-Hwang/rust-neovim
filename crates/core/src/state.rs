@@ -49,7 +49,7 @@ pub mod os_shell;
 pub mod os_signal;
 pub mod os_time;
 #[cfg(windows)]
-mod os_win_conpty;
+pub mod os_win_conpty;
 #[cfg(windows)]
 pub mod os_win_console;
 pub mod paths;

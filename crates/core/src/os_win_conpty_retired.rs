@@ -1,10 +1,7 @@
 //! Retired C entry points and globals for `neovim/src/nvim/os/pty_conpty_win.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::imp::{
-    Close, Create, Layout, Resize, reovim_os_conpty_init, reovim_os_conpty_set_size,
-    reovim_os_conpty_spawn, reovim_os_dyn_conpty_init, reovim_os_has_conpty_working,
-};
+use super::imp::{Close, Create, Resize, reovim_os_dyn_conpty_init, reovim_os_has_conpty_working};
 use reovim_base::SyncCell;
 
 pub static pCreatePseudoConsole: SyncCell<Option<Create>> = SyncCell::new(None);
@@ -13,20 +10,7 @@ pub static pResizePseudoConsole: SyncCell<Option<Resize>> = SyncCell::new(None);
 
 pub static pClosePseudoConsole: SyncCell<Option<Close>> = SyncCell::new(None);
 
-// 64-bit Windows (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`) layout:
-// - `STARTUPINFOW` is 104 bytes (align 8)
-// - `STARTUPINFOEXW` is 112 bytes with `lpAttributeList` at offset 104
-// - `conpty_t { HPCON pty; STARTUPINFOEXW si_ex; }` is 120 bytes with `si_ex` at offset 8
-//   and `si_ex.lpAttributeList` at offset 112.
-pub static reovim_conpty_layout: Layout = Layout {
-    size: 120,         // sizeof(conpty_t)
-    startup: 8,        // offsetof(conpty_t, si_ex)
-    startup_size: 112, // sizeof(STARTUPINFOEXW)
-    attributes: 112,   // offsetof(conpty_t, si_ex.lpAttributeList)
-};
-
 pub use super::imp::{
-    reovim_os_conpty_init as os_conpty_init, reovim_os_conpty_set_size as os_conpty_set_size,
-    reovim_os_conpty_spawn as os_conpty_spawn, reovim_os_dyn_conpty_init as os_dyn_conpty_init,
+    reovim_os_dyn_conpty_init as os_dyn_conpty_init,
     reovim_os_has_conpty_working as os_has_conpty_working,
 };
