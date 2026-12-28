@@ -239,7 +239,15 @@ extern "C-unwind" fn work_worker_cb(req: Req<'_>) {
     if let Some(vm_lock) = pool.vm() {
         let vm = vm_lock.lock().unwrap_or_else(PoisonError::into_inner);
         let lua = vm.stack();
-        if let Some(pcall) = context(LuvStack::from_lua(lua)).get().thread_cpcall {
+        let ctx = context(LuvStack::from_lua(lua));
+        struct UnbindCtx(super::Ctx);
+        impl Drop for UnbindCtx {
+            fn drop(&mut self) {
+                super::forget_ctx(self.0);
+            }
+        }
+        let _unbind = UnbindCtx(ctx);
+        if let Some(pcall) = ctx.get().thread_cpcall {
             pcall(lua, work_call, req.as_ptr(), NO_EXIT);
         }
     }

@@ -40,9 +40,10 @@ pub(super) extern "C-unwind" fn complete(r: Done<'_>, status: i32) {
 
 /// Call the callback of a request that libuv does not use, and release it.
 pub(super) fn end(data: &req::ReqData, status: i32) {
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_status(status);
-    data.fulfill(1);
+    data.fulfill_with(ctx, 1);
     data.detach();
     data.cleanup(s);
 }
@@ -57,8 +58,9 @@ fn shutdown(s: LuvStack) -> i32 {
 
 extern "C-unwind" fn connection(server: Native<'_, Stream>, status: i32) {
     if let Some(data) = HandleData::of(server) {
-        data.stack().push_status(status);
-        data.call_callback(CallbackSlot::Event, 1);
+        let ctx = data.ctx();
+        ctx.state.push_status(status);
+        data.call_callback_with(ctx, CallbackSlot::Event, 1);
     }
 }
 
@@ -89,7 +91,8 @@ extern "C-unwind" fn on_read(stream: Native<'_, Stream>, nread: isize, buffer: &
     let Some(data) = HandleData::of(stream) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     if let ReadAction::Data(len) = action {
         s.push_nil();
         data.with_read_slice(Some(buffer), len, |bytes| s.push_bytes(bytes));
@@ -104,7 +107,7 @@ extern "C-unwind" fn on_read(stream: Native<'_, Stream>, nread: isize, buffer: &
         }
         ReadAction::Data(_) => 2,
     };
-    data.call_callback(CallbackSlot::Event, nargs);
+    data.call_callback_with(ctx, CallbackSlot::Event, nargs);
 }
 
 fn read_start(s: LuvStack) -> i32 {

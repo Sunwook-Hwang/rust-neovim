@@ -146,12 +146,13 @@ extern "C-unwind" fn callback(h: Native<'_, Signal>, signum: i32) {
     let Some(data) = HandleData::of(h) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     match signal_name(signum) {
         Some(name) => s.push_cstr(name),
         None => s.push_nil(),
     }
-    data.call_callback(CallbackSlot::Event, 1);
+    data.call_callback_with(ctx, CallbackSlot::Event, 1);
 }
 
 fn parse_signal_arg(s: LuvStack) -> i32 {

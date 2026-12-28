@@ -127,6 +127,10 @@ impl ThreadSlot {
     }
 
     fn finish(&self, detach: bool) -> Result<(), i32> {
+        let mut guard = self
+            .join_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let tid = self.tid();
         if tid == 0 {
             return Err(-libc::ESRCH);
@@ -134,21 +138,24 @@ impl ThreadSlot {
         if !detach && tid == native_thread::uv_thread_self() {
             return Err(-EDEADLK);
         }
-        let handle = {
-            let mut guard = self
-                .join_handle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(handle) = guard.take() else {
-                return Err(-libc::ESRCH);
-            };
-            self.tid.store(0, Ordering::Release);
-            handle
+        let handle = match guard.take() {
+            Some(handle) => {
+                self.tid.store(0, Ordering::Release);
+                Some(handle)
+            }
+            None if detach => {
+                self.tid.store(0, Ordering::Release);
+                None
+            }
+            None => return Err(-libc::ESRCH),
         };
-        if detach {
-            drop(handle);
-        } else {
-            let _ = handle.join();
+        drop(guard);
+        if let Some(handle) = handle {
+            if detach {
+                drop(handle);
+            } else {
+                let _ = handle.join();
+            }
         }
         Ok(())
     }
@@ -351,6 +358,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 eprintln!("Uncaught Error in thread: {message}");
             }
         }
+        drop(vm);
         uv::uv_async_send(worker_notify.as_native::<Async>());
     }) {
         Ok(handle) => handle,

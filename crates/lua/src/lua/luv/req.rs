@@ -107,11 +107,6 @@ impl ReqData {
         self.ctx.get()
     }
 
-    /// The Lua state that runs the callback.
-    pub(super) fn stack(&self) -> LuvStack<'static> {
-        self.ctx().state
-    }
-
     /// Invalidate the request's methods.
     pub(super) fn detach(&self) {
         let address = self.request.native().as_ptr().addr();
@@ -119,10 +114,9 @@ impl ReqData {
         drop(listed);
     }
 
-    /// Call the callback with the `nargs` values on the top of the stack.
+    /// Call the callback with the `nargs` values on the top of the stack using an already-resolved `LuvCtx`.
     #[inline(never)]
-    pub(super) fn fulfill(&self, nargs: i32) {
-        let ctx = self.ctx();
+    pub(super) fn fulfill_with(&self, ctx: LuvCtx<'static>, nargs: i32) {
         let s = ctx.state;
         let callback = self.callback_ref.get();
         if callback == NOREF {

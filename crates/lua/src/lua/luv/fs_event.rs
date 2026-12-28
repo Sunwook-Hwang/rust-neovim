@@ -18,7 +18,8 @@ extern "C-unwind" fn callback(
     let Some(data) = HandleData::of(h) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_status(status);
     match filename {
         Some(filename) => s.push_bytes(filename.to_bytes()),
@@ -30,7 +31,7 @@ extern "C-unwind" fn callback(
             s.set_bool_field(name, true);
         }
     }
-    data.call_callback(CallbackSlot::Event, 3);
+    data.call_callback_with(ctx, CallbackSlot::Event, 3);
 }
 
 /// Pure Safe Rust bitmask builder for `uv_fs_event_start` option flags.

@@ -224,17 +224,58 @@ struct LuvCtx<'l> {
 struct Ctx(usize);
 
 thread_local! {
-    /// Owning `LuvStack` per initialized `luv_context` userdata address on this thread.
-    static VM_STACKS: core::cell::RefCell<std::collections::BTreeMap<usize, LuvStack<'static>>> =
-        const { core::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    /// Fast 1-entry cache of `(luv_context addr, LuvCtx)` for the active VM on this thread.
+    static LAST_CTX: core::cell::Cell<Option<(usize, LuvCtx<'static>)>> =
+        const { core::cell::Cell::new(None) };
+    /// Cached `LuvCtx` snapshots per initialized `luv_context` userdata address on this thread.
+    static VM_CTXS: core::cell::RefCell<Vec<(usize, LuvCtx<'static>)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
 }
 
-fn record_ctx_state(addr: usize, state: LuvStack<'static>) {
-    let _ = VM_STACKS.try_with(|map| {
-        if let Ok(mut map) = map.try_borrow_mut() {
-            map.insert(addr, state);
+fn record_ctx(addr: usize, ctx: LuvCtx<'static>) {
+    let _ = LAST_CTX.try_with(|last| last.set(Some((addr, ctx))));
+    let _ = VM_CTXS.try_with(|list| {
+        if let Ok(mut list) = list.try_borrow_mut() {
+            if let Some((_, slot)) = list.iter_mut().find(|(k, _)| *k == addr) {
+                *slot = ctx;
+            } else {
+                list.push((addr, ctx));
+            }
         }
     });
+}
+
+fn forget_ctx(ctx: Ctx) {
+    let _ = LAST_CTX.try_with(|last| {
+        if last.get().is_some_and(|(addr, _)| addr == ctx.0) {
+            last.set(None);
+        }
+    });
+    let _ = VM_CTXS.try_with(|list| {
+        if let Ok(mut list) = list.try_borrow_mut()
+            && let Some(idx) = list.iter().position(|(k, _)| *k == ctx.0)
+        {
+            list.swap_remove(idx);
+        }
+    });
+}
+
+/// If `s` already has an initialized `luv_context` in its registry, record it for the current
+/// thread without allocating new Lua objects (used before `lua_close` on cross-thread VM drops).
+fn record_existing_ctx(s: LuvStack) -> Option<Ctx> {
+    s.push_cstr(c"luv_context");
+    s.raw_get(REGISTRY);
+    let ctx = if s.type_at(-1) != NIL
+        && let Some(stored) = s.inner().read_copy_userdata::<LuvCtx<'static>>(-1)
+    {
+        let addr = s.inner().to_userdata(-1).addr();
+        record_ctx(addr, stored);
+        Some(Ctx(addr))
+    } else {
+        None
+    };
+    s.pop(1);
+    ctx
 }
 
 impl Ctx {
@@ -247,19 +288,29 @@ impl Ctx {
         self.0
     }
 
+    #[inline]
     fn get(self) -> LuvCtx<'static> {
-        let state = VM_STACKS
-            .try_with(|map| map.borrow().get(&self.0).copied())
+        if let Ok(Some((addr, ctx))) = LAST_CTX.try_with(core::cell::Cell::get)
+            && addr == self.0
+        {
+            return ctx;
+        }
+        self.get_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_slow(self) -> LuvCtx<'static> {
+        let ctx = VM_CTXS
+            .try_with(|list| {
+                list.borrow()
+                    .iter()
+                    .find_map(|&(addr, ctx)| (addr == self.0).then_some(ctx))
+            })
             .ok()
             .flatten()
             .expect("initialized luv context on owning thread");
-        state.push_cstr(c"luv_context");
-        state.raw_get(REGISTRY);
-        let ctx = state
-            .inner()
-            .read_copy_userdata::<LuvCtx<'static>>(-1)
-            .expect("initialized luv_context");
-        state.pop(1);
+        let _ = LAST_CTX.try_with(|last| last.set(Some((self.0, ctx))));
         ctx
     }
 }
@@ -274,7 +325,11 @@ impl LuvCtx<'_> {
     /// Run the function below the `nargs` values on the top of the stack as an event callback.
     fn call_event(&self, nargs: i32) {
         let pcall = self.event_pcall.expect("initialized luv callback hook");
-        pcall(self.state.inner(), nargs, 0, 0);
+        if pcall(self.state.inner(), nargs, 0, 0) == -hooks::MEMORY_ERROR
+            && let Some(loop_) = self.loop_
+        {
+            native::uv_stop(loop_);
+        }
     }
 }
 
@@ -303,7 +358,7 @@ fn context(s: LuvStack) -> Ctx {
         s.create_table(0, 0);
         s.set_field(REGISTRY, c"LUV_HANDLES");
         let addr = raw.addr();
-        record_ctx_state(addr, stored.state);
+        record_ctx(addr, stored);
         addr
     } else {
         let addr = s.inner().to_userdata(-1).addr();
@@ -312,7 +367,7 @@ fn context(s: LuvStack) -> Ctx {
             .read_copy_userdata::<LuvCtx<'static>>(-1)
             .expect("initialized luv_context");
         s.pop(1);
-        record_ctx_state(addr, stored.state);
+        record_ctx(addr, stored);
         addr
     };
     Ctx(addr)
@@ -337,7 +392,7 @@ fn with_ctx_mut<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&mut LuvCtx<'l>) -> R) ->
         .read_copy_userdata::<LuvCtx<'static>>(-1)
         .expect("updated luv_context");
     s.pop(1);
-    record_ctx_state(ctx_handle.addr(), stored.state);
+    record_ctx(ctx_handle.addr(), stored);
     result
 }
 

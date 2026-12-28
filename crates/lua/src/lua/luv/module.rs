@@ -17,6 +17,7 @@ extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
 }
 
 fn loop_gc(s: LuvStack) -> i32 {
+    let ctx = super::context(s);
     if let Some(mut owned) = s
         .inner()
         .take_boxed::<crate::ffi::libuv::OwnedLoop>(1, LOOP_META)
@@ -29,6 +30,7 @@ fn loop_gc(s: LuvStack) -> i32 {
         }
         super::set_loop_stack(s, None);
     }
+    super::forget_ctx(ctx);
     0
 }
 

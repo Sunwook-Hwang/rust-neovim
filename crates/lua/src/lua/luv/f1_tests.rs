@@ -492,3 +492,72 @@ collectgarbage('collect')
 "#,
     );
 }
+
+#[test]
+fn worker_vm_closed_on_parent_thread_drains_live_handles_without_ctx_panic() {
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
+-- Regression for cross-thread WorkerPool::drop closing a worker VM with an active handle.
+local t = assert(uv.new_thread(function()
+  local luv = require('luv')
+  local w = assert(luv.new_work(function()
+    local wuv = require('luv')
+    local timer = assert(wuv.new_timer())
+    timer:start(10000, 0, function() end)
+  end, function() end))
+  assert(w:queue())
+  assert(luv.run('default') == false)
+end))
+assert(t:join() == true)
+assert(uv.run('default') == false)
+"#,
+    );
+}
+
+#[test]
+fn worker_thread_oom_returns_cleanly_without_pthread_exit() {
+    let status = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| {
+            let vm = super::hooks::WorkerVm::acquire().expect("acquire worker vm");
+            let lua = vm.stack();
+            assert_eq!(lua.load_buffer(b"return ('xx'):rep(2^30)", c"=oom"), 0);
+            crate::lua::executor::reovim_lua_thread_call(lua, 0, 0, 0)
+        })
+        .expect("spawn thread")
+        .join()
+        .expect("std::thread join must not panic after Lua OOM");
+    assert_eq!(status, -super::hooks::MEMORY_ERROR);
+}
+
+#[test]
+fn thread_self_detach_succeeds_and_clears_tid_while_self_join_returns_edeadlk() {
+    let vm = new_uv_vm();
+    eval_lua(
+        &vm,
+        br#"
+local me = assert(uv.thread_self())
+local rj, _, nj = me:join()
+assert(rj == nil and nj == 'EDEADLK', 'self join: ' .. tostring(nj))
+assert(me:detach() == true)
+local rd2, _, nd2 = me:detach()
+assert(rd2 == nil and nd2 == 'ESRCH', 'second self detach: ' .. tostring(nd2))
+local rj2, _, nj2 = me:join()
+assert(rj2 == nil and nj2 == 'ESRCH', 'join after self detach: ' .. tostring(nj2))
+
+local t = assert(uv.new_thread(function()
+  local luv = require('luv')
+  local self_t = assert(luv.thread_self())
+  local r, _, n = self_t:join()
+  assert(r == nil and n == 'EDEADLK', 'worker self join: ' .. tostring(n))
+  assert(self_t:detach() == true)
+  local r2, _, n2 = self_t:detach()
+  assert(r2 == nil and n2 == 'ESRCH', 'worker second self detach: ' .. tostring(n2))
+end))
+assert(t:join() == true)
+assert(uv.run('default') == false)
+"#,
+    );
+}

@@ -66,10 +66,11 @@ extern "C-unwind" fn poll_cb(poll: Native<'_, Poll>, status: i32, events: i32) {
     let Some(data) = HandleData::of(poll) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_status(status);
     s.push_cstr(format_poll_events(events));
-    data.call_callback(CallbackSlot::Event, 2);
+    data.call_callback_with(ctx, CallbackSlot::Event, 2);
 }
 
 fn luv_new_poll(s: LuvStack) -> i32 {

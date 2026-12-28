@@ -257,7 +257,8 @@ fn thread_call(lua: LuaStack, nargs: i32, nresults: i32, flags: i32, place: LuvP
     }
     if status == retired::LUA_ERRMEM && flags & retired::LUVF_CALLBACK_NOEXIT == 0 {
         eprintln!("{}", reovim_base::errors::E_OUTOFMEM.to_string_lossy());
-        lua.close_and_end(retired::end_thread);
+        lua.pop(1);
+        return -status;
     }
     let text = owned_error(lua.is_string(-1).then(|| lua.bytes_at(-1)));
     crate::event::loop_state::defer(move || show_luv_error(place, text.as_deref()));

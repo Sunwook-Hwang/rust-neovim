@@ -120,7 +120,8 @@ extern "C-unwind" fn udp_recv_cb(
         return;
     }
     let len = usize::try_from(nread).unwrap_or(0);
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_status(if nread < 0 { nread as i32 } else { 0 });
     if nread < 0 || (nread == 0 && address.is_none()) {
         s.push_nil();
@@ -141,7 +142,7 @@ extern "C-unwind" fn udp_recv_cb(
             s.set_bool_field(name, true);
         }
     }
-    data.call_callback(CallbackSlot::Event, 4);
+    data.call_callback_with(ctx, CallbackSlot::Event, 4);
 }
 
 fn parse_udp_init_options(s: LuvStack) -> (u32, i32) {

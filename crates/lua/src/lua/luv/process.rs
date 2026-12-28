@@ -19,10 +19,11 @@ extern "C-unwind" fn exit_cb(process: Native<'_, Process>, status: i64, signal: 
     let Some(data) = HandleData::of(process) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_integer(status as isize);
     s.push_integer(signal as isize);
-    data.call_callback(CallbackSlot::Event, 2);
+    data.call_callback_with(ctx, CallbackSlot::Event, 2);
 }
 
 struct SpawnArgErr {

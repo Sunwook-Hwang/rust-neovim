@@ -4,7 +4,6 @@
 //! `builtin_modules` table, and luv/event/timer host helpers live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-pub(super) use crate::ffi::libc_ext::pthread_exit;
 use crate::garray::GArray;
 pub(super) use crate::lua::luv::luaopen_luv;
 pub(super) use crate::lua::luv::{luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread};
@@ -199,12 +198,6 @@ pub(super) fn exit_out_of_memory() {
     preserve_exit(Some(reovim_base::cstr_arg::CStrArg::new(
         reovim_base::errors::E_OUTOFMEM,
     )))
-}
-
-/// Ends the thread of a worker, whose Lua state is closed.
-pub(super) fn end_thread() -> ! {
-    // SAFETY: The frames below are those of the thread's own function, which hold nothing.
-    unsafe { pthread_exit(ptr::null_mut()) }
 }
 /// LuaJIT's default panic handler output for an unprotected error, then `exit(EXIT_FAILURE)`.
 pub(super) fn reovim_lua_main_thread_current() -> bool {

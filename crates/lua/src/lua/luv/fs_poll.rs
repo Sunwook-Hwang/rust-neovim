@@ -18,7 +18,8 @@ extern "C-unwind" fn callback(
     let Some(data) = HandleData::of(h) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     s.push_status(status);
     for stat in [previous, current] {
         match stat {
@@ -26,7 +27,7 @@ extern "C-unwind" fn callback(
             None => s.push_nil(),
         }
     }
-    data.call_callback(CallbackSlot::Event, 3);
+    data.call_callback_with(ctx, CallbackSlot::Event, 3);
 }
 
 fn start(s: LuvStack) -> i32 {

@@ -223,12 +223,6 @@ impl<'l> LuaStack<'l> {
         self.0.as_ptr()
     }
 
-    /// Closes the state and ends its thread or the process with `end`: nobody uses the state again.
-    pub(crate) fn close_and_end(self, end: fn() -> !) -> ! {
-        drop(OwnedLuaState(LuaStack(self.0, PhantomData)));
-        end()
-    }
-
     /// The slot of the value on the top.
     #[inline]
     pub(crate) fn top_slot(self) -> Slot {

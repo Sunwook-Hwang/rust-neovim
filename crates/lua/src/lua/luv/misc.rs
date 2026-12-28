@@ -680,7 +680,8 @@ extern "C-unwind" fn random_cb(
     let Some(data) = super::req::ReqData::finished(&r) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     let nargs = if status < 0 {
         s.push_status(status);
         1
@@ -694,7 +695,7 @@ extern "C-unwind" fn random_cb(
         s.inner().remove(-2);
         2
     };
-    data.fulfill(nargs);
+    data.fulfill_with(ctx, nargs);
     data.detach();
     data.cleanup(s);
 }

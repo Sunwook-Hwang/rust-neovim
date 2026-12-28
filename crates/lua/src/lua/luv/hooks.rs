@@ -10,7 +10,7 @@ const BOOLEAN: i32 = 1;
 const NUMBER: i32 = 3;
 const TABLE: i32 = 5;
 const MULTRET: i32 = -1;
-const MEMORY_ERROR: i32 = 4;
+pub(super) const MEMORY_ERROR: i32 = 4;
 pub(super) const NO_EXIT: i32 = 1;
 const NO_TRACEBACK: i32 = 2;
 const NO_MESSAGE: i32 = 4;
@@ -26,11 +26,26 @@ pub(in crate::lua) fn set_thread_vm(acquire: AcquireVm) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = acquire;
 }
 
-pub(super) struct WorkerVm(OwnedLuaState);
+pub(super) struct WorkerVm(Option<OwnedLuaState>);
 
 // SAFETY: A worker state can move for ownership and final cleanup. Only its
 // creating worker uses the Lua state, and work requests root it until completion.
 unsafe impl Send for WorkerVm {}
+
+impl Drop for WorkerVm {
+    fn drop(&mut self) {
+        // Record this VM's existing `luv_context` on whichever thread is closing it (e.g.
+        // `WorkerPool::drop` running on the spawning thread) so `__gc` finalizers and libuv close
+        // callbacks during `lua_close` resolve `Ctx::get()`, then remove it once closed.
+        if let Some(vm) = self.0.take() {
+            let ctx = super::record_existing_ctx(LuvStack::from_lua(vm.stack()));
+            drop(vm);
+            if let Some(ctx) = ctx {
+                super::forget_ctx(ctx);
+            }
+        }
+    }
+}
 
 impl WorkerVm {
     #[inline(never)]
@@ -38,7 +53,7 @@ impl WorkerVm {
         let acquire = *THREAD_VM
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let vm = Self(acquire()?);
+        let vm = Self(Some(acquire()?));
         let lua = vm.stack();
         lua.push_bool(true);
         lua.set_field(GLOBALS, c"_THREAD");
@@ -46,7 +61,7 @@ impl WorkerVm {
     }
 
     pub(super) fn stack(&self) -> LuaStack<'_> {
-        self.0.stack()
+        self.0.as_ref().expect("live WorkerVm").stack()
     }
 }
 

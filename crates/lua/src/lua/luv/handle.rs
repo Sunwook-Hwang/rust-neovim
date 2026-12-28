@@ -369,7 +369,7 @@ impl HandleData {
         ptr::from_ref(self).cast_mut().cast()
     }
 
-    fn ctx(&self) -> LuvCtx<'static> {
+    pub(super) fn ctx(&self) -> LuvCtx<'static> {
         Ctx(self.ctx.load(Relaxed)).get()
     }
 
@@ -380,15 +380,15 @@ impl HandleData {
         }
     }
 
-    /// The Lua state that runs the callbacks of this handle.
-    pub(super) fn stack(&self) -> LuvStack<'static> {
-        self.ctx().state
-    }
-
     /// Call the Lua callback in `slot` with the `nargs` values on the top of the stack.
     #[inline(never)]
     pub(super) fn call_callback(&self, slot: CallbackSlot, nargs: i32) {
-        let ctx = self.ctx();
+        self.call_callback_with(self.ctx(), slot, nargs);
+    }
+
+    /// Call the Lua callback in `slot` using an already-resolved `LuvCtx`.
+    #[inline(never)]
+    pub(super) fn call_callback_with(&self, ctx: LuvCtx<'static>, slot: CallbackSlot, nargs: i32) {
         let s = ctx.state;
         let reference = self.callbacks[slot as usize].load(Relaxed);
         if reference == NOREF {
@@ -413,9 +413,8 @@ impl HandleData {
         }
     }
 
-    /// Forget a handle that libuv no longer uses. Its storage goes with the last count.
-    fn free(&self) {
-        let s = self.stack();
+    /// Like [`Self::free`], using `s` directly (safe during `__gc` even before/after `loop_gc`).
+    fn free_with(&self, s: LuvStack) {
         if self.reference.load(Relaxed) == REFNIL {
             // Early __gc leaves the userdata rooted, so methods can still close it.
             // Clear the slot as its native allocation is actually being freed.
@@ -545,17 +544,18 @@ pub(super) extern "C-unwind" fn close_cb(closed: Closed<'_>) {
         return;
     };
     data.mark_closed(closed);
-    if !data.requests_ended(handle, close_cb) {
+    let ctx = data.ctx();
+    if !data.requests_ended(handle, close_cb, ctx.state) {
         return;
     }
     if let HandleExtra::SeesTurns(turns) = &data.extra {
         turns.write().unwrap_or_else(PoisonError::into_inner).take();
     }
     if data.reference.load(Relaxed) > 0 {
-        data.call_callback(CallbackSlot::Close, 0);
-        data.unref(data.stack());
+        data.call_callback_with(ctx, CallbackSlot::Close, 0);
+        data.unref(ctx.state);
     } else {
-        data.free();
+        data.free_with(ctx.state);
     }
 }
 
@@ -563,8 +563,9 @@ extern "C-unwind" fn free_cb(closed: Closed<'_>) {
     let handle = closed.native();
     if let Some(data) = HandleData::of(handle) {
         data.mark_closed(closed);
-        if data.requests_ended(handle, free_cb) {
-            data.free();
+        let ctx = data.ctx();
+        if data.requests_ended(handle, free_cb, ctx.state) {
+            data.free_with(ctx.state);
         }
     }
 }
@@ -572,7 +573,7 @@ extern "C-unwind" fn free_cb(closed: Closed<'_>) {
 impl Live {
     /// Ends the requests that the closed `handle` leaves. False when a stand-in has some: `on_close`
     /// runs again for that one.
-    fn requests_ended(&self, handle: Native<'_>, on_close: uv::OnClose) -> bool {
+    fn requests_ended(&self, handle: Native<'_>, on_close: uv::OnClose, s: LuvStack) -> bool {
         if !is_stand_in(handle)
             && let Some(stand_in) = self.stand_in.get_or_init(|| None)
         {
@@ -582,7 +583,6 @@ impl Live {
             let mut unsent = self.unsent.write().unwrap_or_else(PoisonError::into_inner);
             core::mem::take(&mut *unsent)
         };
-        let s = self.stack();
         for datagram in unsent {
             s.raw_geti(REGISTRY, datagram.req);
             let data = req::check(s, s.get_top());
@@ -614,7 +614,7 @@ fn gc(s: LuvStack) -> i32 {
     if handle.reference.load(Relaxed) == NOREF {
         clear_slot(s, 1);
         if !close_native(handle.native(), free_cb) {
-            handle.free();
+            handle.free_with(s);
         }
     } else {
         handle.reference.store(REFNIL, Relaxed);

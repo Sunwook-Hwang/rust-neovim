@@ -63,7 +63,7 @@ fn finish_submission(s: LuvStack, data: &Rc<ReqData>, status: i32) -> i32 {
         s.push_nil();
         let name = push_error(s, data, &result);
         s.push_bytes(name.as_bytes());
-        release_request(s, data, result);
+        release_request(s, None, data, result);
         data.cleanup(s);
         return 3;
     }
@@ -76,7 +76,7 @@ fn finish_submission(s: LuvStack, data: &Rc<ReqData>, status: i32) -> i32 {
         return push_directory(s, result, count);
     }
     let count = push_result(s, &result);
-    release_request(s, data, result);
+    release_request(s, None, data, result);
     data.cleanup(s);
     count
 }
@@ -84,7 +84,12 @@ fn finish_submission(s: LuvStack, data: &Rc<ReqData>, status: i32) -> i32 {
 /// Free what libuv has for `result` and detach the request. A directory that it read can be read
 /// or closed again from here on.
 #[inline(never)]
-fn release_request(s: LuvStack, data: &ReqData, result: FsResult<'_>) {
+fn release_request(
+    s: LuvStack,
+    ctx: Option<super::LuvCtx<'static>>,
+    data: &ReqData,
+    result: FsResult<'_>,
+) {
     let is_readdir = result.kind() == kind::READDIR;
     let dir = result.cleanup();
     data.detach();
@@ -106,7 +111,7 @@ fn release_request(s: LuvStack, data: &ReqData, result: FsResult<'_>) {
         })
         .flatten();
     if let Some(Directory::Open(dir)) = closing {
-        dir.close(data.ctx().open_loop(s));
+        dir.close(ctx.unwrap_or_else(|| data.ctx()).open_loop(s));
         drop(s.inner().take_boxed::<Directory>(-1, DIRECTORY));
     }
     s.pop(1);
@@ -120,7 +125,8 @@ extern "C-unwind" fn complete(done: Done<'_>) {
     let Some(result) = FsResult::open(&data.request) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     let failed = result.result() < 0;
     if result.kind() == kind::SCANDIR {
         if data.callback_ref.get() == NOREF {
@@ -144,7 +150,7 @@ extern "C-unwind" fn complete(done: Done<'_>) {
         };
         // The callback reads the entries.
         drop(result);
-        data.fulfill(args);
+        data.fulfill_with(ctx, args);
         s.pop(1);
         return;
     }
@@ -153,7 +159,7 @@ extern "C-unwind" fn complete(done: Done<'_>) {
     // callback may close the directory as soon as its result has been copied.
     let args = if failed && result.kind() != kind::ACCESS {
         push_error(s, &data, &result);
-        release_request(s, &data, result);
+        release_request(s, Some(ctx), &data, result);
         1
     } else {
         s.push_nil();
@@ -163,11 +169,11 @@ extern "C-unwind" fn complete(done: Done<'_>) {
             1 + push_directory(s, result, count)
         } else {
             let count = push_result(s, &result);
-            release_request(s, &data, result);
+            release_request(s, Some(ctx), &data, result);
             1 + count
         }
     };
-    data.fulfill(args);
+    data.fulfill_with(ctx, args);
     data.cleanup(s);
 }
 

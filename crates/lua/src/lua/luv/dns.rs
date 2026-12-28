@@ -116,7 +116,8 @@ extern "C-unwind" fn getaddrinfo_cb(r: Done<'_>, status: i32, list: Option<Addre
     let Some(data) = req::ReqData::finished(&r) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     let nargs = if status < 0 {
         s.push_status(status);
         1
@@ -125,7 +126,7 @@ extern "C-unwind" fn getaddrinfo_cb(r: Done<'_>, status: i32, list: Option<Addre
         push_addrinfo_list(s, list.as_ref());
         2
     };
-    data.fulfill(nargs);
+    data.fulfill_with(ctx, nargs);
     data.detach();
     data.cleanup(s);
 }
@@ -240,7 +241,8 @@ extern "C-unwind" fn getnameinfo_cb(
     let Some(data) = req::ReqData::finished(&r) else {
         return;
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     let nargs = if status < 0 {
         s.push_status(status);
         1
@@ -254,7 +256,7 @@ extern "C-unwind" fn getnameinfo_cb(
         }
         3
     };
-    data.fulfill(nargs);
+    data.fulfill_with(ctx, nargs);
     data.detach();
     data.cleanup(s);
 }

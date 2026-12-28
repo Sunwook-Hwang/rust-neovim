@@ -26,9 +26,10 @@ extern "C-unwind" fn async_cb(handle: Native<'_, Async>) {
         ),
         _ => Vec::new(),
     };
-    let s = data.stack();
+    let ctx = data.ctx();
+    let s = ctx.state;
     let (nargs, ud_refs) = push_args(s, &args);
-    data.call_callback(CallbackSlot::Event, nargs);
+    data.call_callback_with(ctx, CallbackSlot::Event, nargs);
     clear_pushed_userdata(s, &ud_refs);
 }
 
