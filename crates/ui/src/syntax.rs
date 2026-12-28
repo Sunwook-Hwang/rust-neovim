@@ -852,6 +852,11 @@ impl SynRuntime {
         self.syn_buf.get().expect("live syntax buffer")
     }
 
+    /// The buffer and the block being highlighted; `None` when no window was started.
+    fn highlighted<'a>(&self) -> Option<(LiveBuffer<'a>, Rc<SynBlock>)> {
+        self.syn_buf.get().zip(self.syn_block.clone())
+    }
+
     /// The window that syntax was started for.
     fn window<'a>(&self) -> Option<LiveWindow<'a>> {
         self.syn_win.and_then(WindowId::live)
@@ -1005,8 +1010,8 @@ struct ChartabGuard {
 }
 
 impl ChartabGuard {
-    fn install() -> Self {
-        let Some(block_tab) = with_active_block(|block| block.isk_chartab()) else {
+    fn install(block: &SynBlock) -> Self {
+        let Some(block_tab) = block.isk_chartab() else {
             return Self { saved: None };
         };
         let saved = with_active_buf_mut(|buf| {
@@ -1726,8 +1731,11 @@ fn syn_line_byte_at(buf: LiveBuffer<'_>, lnum: i32, col: i32) -> u8 {
 }
 
 fn syn_finish_line(syncing: bool) -> bool {
+    let Some((buffer, block)) = with_rt(SynRuntime::highlighted) else {
+        return false;
+    };
     while !with_rt(|rt| rt.current_finished) {
-        syn_current_attr(syncing, false, None, false);
+        syn_current_attr((buffer, &block), syncing, false, None, false);
         if syncing && !with_rt(|rt| rt.current_state.is_empty()) {
             let (si_idx, syn_block, syn_buf, lnum, old_col) = with_rt(|rt| {
                 (
@@ -1758,15 +1766,17 @@ pub(crate) fn get_syntax_attr(
     mut can_spell: Option<&mut bool>,
     keep_state: bool,
 ) -> i32 {
-    let syn_block = with_rt(|rt| rt.block_key());
+    let Some((buffer, block)) = with_rt(SynRuntime::highlighted) else {
+        return 0;
+    };
     let mut attr = 0;
     if let Some(spell) = can_spell.as_deref_mut() {
-        *spell = with_active_block(|block| block.default_can_spell());
+        *spell = block.default_can_spell();
     }
-    if !with_store(syn_block, |s| s.states.allocated).unwrap_or(false) {
+    if !with_store(block.key, |s| s.states.allocated).unwrap_or(false) {
         return 0;
     }
-    let maximum = active_synmaxcol();
+    let maximum = buffer.read(buf::SYNMAXCOL);
     if maximum > 0 && column >= maximum as i32 {
         clear_current_state();
         with_rt_mut(|rt| {
@@ -1786,6 +1796,7 @@ pub(crate) fn get_syntax_attr(
             break;
         }
         attr = syn_current_attr(
+            (buffer, &block),
             false,
             true,
             can_spell.as_deref_mut(),
@@ -1871,7 +1882,10 @@ pub(crate) fn syn_get_foldlevel(window: &mut LiveWindowMut<'_>, line: i32) -> i3
         if window_syn_block(window.as_ref()).is_some_and(|block| block.foldlevel.get() == 1) {
             let mut low = level;
             while !with_rt(|rt| rt.current_finished) {
-                syn_current_attr(false, false, None, false);
+                let Some((buffer, block)) = with_rt(SynRuntime::highlighted) else {
+                    break;
+                };
+                syn_current_attr((buffer, &block), false, false, None, false);
                 let current = with_rt(|rt| cur_foldlevel(&rt.current_state));
                 if current < low {
                     low = current;
@@ -2153,7 +2167,7 @@ fn syn_match_linecont(line: i32) -> i32 {
         return 0;
     };
     let mut m = crate::regex::MultiMatch::new(None, 0);
-    let chartab_guard = ChartabGuard::install();
+    let chartab_guard = with_active_block(ChartabGuard::install);
     m.ic = ic;
     let result = syn_regexec(&mut m, &prog, line, 0, &mut time);
     with_active_block(|block| {
@@ -2173,7 +2187,7 @@ fn syn_apply_match_offset(
     let (line, mut column, offset) = resolve_match_offset_base(m, pat, index, extra, is_start);
     result.line = line;
     let buf = with_rt(SynRuntime::buffer);
-    let max_lines = with_active_buf_mut(|b| b.as_ref().line_count()).unwrap_or(0);
+    let max_lines = buf.line_count();
     if result.line > max_lines {
         if is_start {
             result.line = max_lines;
@@ -4087,7 +4101,7 @@ fn find_endpos(
     let first_end = index;
     let mut best = crate::regex::MultiMatch::new(None, 0);
     let mut m = crate::regex::MultiMatch::new(None, 0);
-    let chartab_guard = ChartabGuard::install();
+    let chartab_guard = with_active_block(ChartabGuard::install);
     let mut had_match = false;
     loop {
         let mut best_index = -1;
@@ -6008,14 +6022,15 @@ fn resolve_active_can_spell(
     }
 }
 
+/// The attribute of the current column, in what [`SynRuntime::highlighted`] gives.
 fn syn_current_attr(
+    (syn_buf, block): (LiveBuffer<'_>, &SynBlock),
     syncing: bool,
     displaying: bool,
     mut can_spell: Option<&mut bool>,
     keep_state: bool,
 ) -> i32 {
-    let (syn_buf, syn_block, init_lnum, init_col) =
-        with_rt(|rt| (rt.buffer(), rt.block_key(), rt.current_lnum, rt.current_col));
+    let (init_lnum, init_col) = with_rt(|rt| (rt.current_lnum, rt.current_col));
     let (byte, next_byte) = syn_line_bytes_at(syn_buf, init_lnum, init_col);
     if byte == 0 && init_col != 0 {
         let (next_match_idx, next_match_col) = with_rt(|rt| (rt.next_match_idx, rt.next_match_col));
@@ -6038,16 +6053,12 @@ fn syn_current_attr(
         with_rt_mut(|rt| rt.next_match_idx = -1);
         syn_hf::set_try_next_column(false);
     }
-    let (has_keywords, containedin) = with_active_block(|b| {
-        (
-            b.keywords.get() > 0 || b.keywords_ic.get() > 0,
-            b.containedin.get(),
-        )
-    });
+    let has_keywords = block.keywords.get() > 0 || block.keywords_ic.get() > 0;
+    let containedin = block.containedin.get();
     let keywords = !syncing && has_keywords;
     let mut zero: Vec<i32> = Vec::new();
-    let tables = SynTables::of_block(syn_block);
-    let chartab_guard = ChartabGuard::install();
+    let tables = SynTables::of_block(block.key);
+    let chartab_guard = ChartabGuard::install(block);
     let mut cur_idx: Option<usize>;
     let mut zero_next = false;
     let mut external: Option<Rc<ExtMatch>> = None;
@@ -6324,13 +6335,11 @@ fn syn_current_attr(
             (rt.current_trans_id, found_active)
         });
         if let Some(spell) = can_spell.as_deref_mut()
-            && let Some(val) = with_active_block(|block| {
-                resolve_active_can_spell(
-                    block,
-                    cur_trans_id,
-                    active_match.as_ref().map(|(i, cl)| (*i, cl)),
-                )
-            })
+            && let Some(val) = resolve_active_can_spell(
+                block,
+                cur_trans_id,
+                active_match.as_ref().map(|(i, cl)| (*i, cl)),
+            )
         {
             *spell = val;
         }
@@ -6350,7 +6359,7 @@ fn syn_current_attr(
             }
         }
     } else if let Some(spell) = can_spell {
-        *spell = with_active_block(|block| block.default_can_spell());
+        *spell = block.default_can_spell();
     }
     let (has_next, cur_lnum, cur_col, next_flags) = with_rt(|rt| {
         (
