@@ -60,14 +60,14 @@ enum OpenOutput<'h> {
 }
 
 impl<'h> OpenOutput<'h> {
-    fn as_tty(self) -> Option<Native<'h, Tty>> {
+    fn into_tty(self) -> Option<Native<'h, Tty>> {
         match self {
             Self::Tty(tty) => Some(tty.as_native()),
             Self::Pipe(_) => None,
         }
     }
 
-    fn as_stream(self) -> Native<'h, Stream> {
+    fn into_stream(self) -> Native<'h, Stream> {
         match self {
             Self::Tty(tty) => tty.as_stream().as_native(),
             Self::Pipe(pipe) => pipe.as_stream().as_native(),
@@ -152,7 +152,8 @@ pub(super) fn set_pipe_blocking(fd: i32, blocking: bool) -> i32 {
     let loop_ = OwnedLoop::new().expect("uv_loop_init failed");
     let pipe = OutputHandle::init_pipe(loop_.as_loop(), 0).expect("uv_pipe_init failed");
     let _ = pipe.open_pipe_fd(fd);
-    let result = ffi::uv_stream_set_blocking_typed(pipe.as_open().as_stream(), i32::from(blocking));
+    let result =
+        ffi::uv_stream_set_blocking_typed(pipe.as_open().into_stream(), i32::from(blocking));
     pipe.close_on(loop_.as_loop(), RUN_NOWAIT);
     let _ = loop_.close();
     result
@@ -212,7 +213,7 @@ impl TerminalOutput {
         let Some(tty) = self
             .handle
             .as_ref()
-            .and_then(|handle| handle.as_open().as_tty())
+            .and_then(|handle| handle.as_open().into_tty())
         else {
             return INVALID.0;
         };
@@ -224,7 +225,7 @@ impl TerminalOutput {
         let tty = self
             .handle
             .as_ref()
-            .and_then(|handle| handle.as_open().as_tty())?;
+            .and_then(|handle| handle.as_open().into_tty())?;
         let (mut columns, mut rows) = (0, 0);
         let code = ffi::uv_tty_get_winsize_typed(tty, &mut columns, &mut rows);
         (code == 0).then_some((columns, rows))
@@ -242,7 +243,7 @@ impl TerminalOutput {
         let Some(stream) = self
             .handle
             .as_ref()
-            .map(|handle| handle.as_open().as_stream())
+            .map(|handle| handle.as_open().into_stream())
         else {
             on_error(INVALID.0);
             return;

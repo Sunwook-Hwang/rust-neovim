@@ -9,7 +9,7 @@
 )]
 
 pub(super) use crate::upcalls_l6_api::{
-    reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach as reovim_api_direct_nvim__chan_set_detach,
+    reovim_upcall_l6a_reovim_api_direct_nvim_chan_set_detach as reovim_api_direct_nvim_chan_set_detach,
     reovim_upcall_l6a_reovim_api_direct_nvim_command as reovim_api_direct_nvim_command,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect as reovim_api_direct_remote_ui_connect,
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect as reovim_api_direct_remote_ui_disconnect,
@@ -952,7 +952,7 @@ pub(crate) mod ui_native {
         ))
     }
     pub(crate) fn detach(channel: u64, force: bool, error: &mut ApiError) {
-        reovim_api_direct_nvim__chan_set_detach(channel, force, error);
+        reovim_api_direct_nvim_chan_set_detach(channel, force, error);
     }
     pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
         super::setting_native::kind(kind);

@@ -38,7 +38,7 @@ unsafe extern "Rust" {
         text: &[u8],
         error: &mut Error,
     );
-    pub safe fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_nvim_chan_set_detach(
         id: u64,
         detach: bool,
         error: &mut Error,
@@ -203,7 +203,7 @@ mod rust_test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(_: &[u8], _: &mut Error) {}
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_chan_set_detach(
         _: u64,
         _: bool,
         _: &mut Error,
