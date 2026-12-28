@@ -337,10 +337,8 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     added.is_ok()
 }
 
-/// # Safety
-/// `b` is a live buffer without a memline that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a live writable `buf_T` on the main thread.
+/// Opens a memline for live buffer `b`.
+pub extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
     let mut buf_mut = LiveBufferMut::find(b).expect("live buffer");
     i32::from(open(&mut buf_mut))
 }
@@ -562,14 +560,8 @@ pub fn reovim_storage_check_swap(newfile: bool) {
     }
     reovim_base::editor_globals::set_msg_silent(saved);
 }
-/// # Safety
-/// `b` is null or a live buffer that is not borrowed, used on the main thread.
-pub unsafe extern "C-unwind" fn reovim_storage_preserve(
-    b: *mut c_void,
-    message: bool,
-    fsync: bool,
-) {
-    // SAFETY: Caller passes a live `buf_T` (or null) on the editor main thread.
+/// Preserves the swap file for `b` when it names a live buffer.
+pub extern "C-unwind" fn reovim_storage_preserve(b: *mut c_void, message: bool, fsync: bool) {
     if let Some(mut live) = LiveBufferMut::find(b) {
         preserve(&mut live, message, fsync, false);
     }

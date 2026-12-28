@@ -35,19 +35,6 @@ pub enum FormatArg<'a> {
     Float(f64),
 }
 
-impl<'a> FormatArg<'a> {
-    /// The argument for text that arrives as a C pointer.
-    ///
-    /// # Safety
-    /// `text` is null or points to a NUL-terminated string that stays unchanged for `'a`.
-    pub unsafe fn from_ptr(text: *const u8) -> Self {
-        // SAFETY: not null, so the caller guarantees a NUL-terminated string.
-        (!text.is_null())
-            .then(|| unsafe { CStr::from_ptr(text.cast()) })
-            .into()
-    }
-}
-
 impl<'a> From<Option<&'a CStr>> for FormatArg<'a> {
     fn from(text: Option<&'a CStr>) -> Self {
         text.map_or(Self::Null, Self::Str)

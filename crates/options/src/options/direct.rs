@@ -237,8 +237,8 @@ pub(super) mod host_fns {
     pub fn cmdwin_replace_line(line: i32, text: &core::ffi::CStr) -> bool {
         crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(line, text)
     }
+    pub use crate::upcalls_l2::reovim_upcall_l2_extmark_clear as cmdpreview_clear_marks;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as cmdwin_normal_enter;
-    host_forward!(cmdpreview_clear_marks(buf: *mut c_void, ns: u32, lr: i32, lc: i32, ur: i32, uc: i32) -> bool => crate::upcalls_l2::reovim_upcall_l2_extmark_clear);
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────
     pub use crate::autocmd::dispatch::reovim_autocmd_has_event as command_has_event;

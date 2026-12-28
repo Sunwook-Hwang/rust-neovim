@@ -7,7 +7,7 @@ use crate::{
 use core::{
     ffi::{CStr, c_void},
     ptr,
-    sync::atomic::{AtomicPtr, Ordering},
+    sync::atomic::AtomicPtr,
 };
 use reovim_base::typed_refs::buf;
 
@@ -96,7 +96,7 @@ pub(super) fn cmdmod() -> i32 {
 use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
-use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, umask};
+use crate::ffi::libc_ext::{dup, umask};
 
 pub(super) fn read_changed_error() {
     crate::message::emsg_cstr(c"E812: Autocommands changed buffer or buffer name");
@@ -317,15 +317,6 @@ pub(crate) fn temp_mask(mask: u32) -> u32 {
     {
         let _ = mask;
         0
-    }
-}
-
-#[cfg(unix)]
-pub(crate) unsafe fn temp_lock(stream: *mut c_void) {
-    // SAFETY: Caller passes a valid open `DIR*` stream from `opendir`.
-    unsafe {
-        const LOCK_SH: i32 = 1;
-        flock(dirfd(stream), LOCK_SH);
     }
 }
 
@@ -614,14 +605,6 @@ pub fn c_vim_deltempdir() {
     let Some(dir) = crate::filesystem::tempdir::take_dir_for_delete() else {
         return;
     };
-    #[cfg(unix)]
-    {
-        let dp = vim_tempdir_dp.swap(ptr::null_mut(), Ordering::Relaxed);
-        if !dp.is_null() {
-            // SAFETY: `dp` was opened with `opendir` and is closed once on tempdir teardown.
-            unsafe { closedir(dp) };
-        }
-    }
     if let Ok(dir_cstr) = CStr::from_bytes_until_nul(&dir) {
         remove_recursive_cstr(dir_cstr);
     }

@@ -526,19 +526,6 @@ pub fn read_for(buf: LiveBuffer<'_>) {
     read_undo_file(None, &metadata::text_hash(buf), name.as_deref());
 }
 
-/// [`read_undo_file`] for callers with C strings.
-///
-/// # Safety
-/// `hash` points to 32 bytes; `name` and `original` are null or NUL-terminated and stay unchanged.
-pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
-    // SAFETY: the caller's contract.
-    let (given, hash, original) = unsafe {
-        let text = |text: *const u8| (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
-        (text(name), &*hash.cast::<[u8; 32]>(), text(original))
-    };
-    read_undo_file(given, hash, original);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,7 +48,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2_extmark_free_all(
         buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
-    pub fn reovim_upcall_l2_extmark_clear(
+    pub safe fn reovim_upcall_l2_extmark_clear(
         buf: *mut c_void,
         ns_id: u32,
         l_row: i32,

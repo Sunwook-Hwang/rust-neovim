@@ -452,7 +452,7 @@ pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<It
 
 /// Writes the entries of `value` straight into the slots of the dictionary, the flags into those of
 /// `attrs_target` when there is one.
-fn write_hlattrs_to_slices(
+pub(super) fn write_hlattrs_to_slices(
     value: HlAttrs,
     rgb: bool,
     short: bool,
@@ -470,56 +470,7 @@ fn write_hlattrs_to_slices(
 }
 
 /// The slots of a dictionary with room for the entries, and how many are taken.
-type HlDictSlots<'a> = (&'a mut [mem::MaybeUninit<ApiPair>], &'a mut usize);
-
-/// The C entry of this name; Rust code takes [`collect_hlattrs_entries`].
-///
-/// # Safety
-/// Dictionaries provide Native capacity24; output keys borrow static text.
-pub(super) unsafe extern "C" fn hlattrs2dict(
-    dict: *mut ApiDict,
-    attrs: *mut ApiDict,
-    value: HlAttrs,
-    rgb: bool,
-    short: bool,
-) {
-    // SAFETY: Caller passes live `ApiDict` pointers with capacity >= 24.
-    unsafe {
-        let dict_ref = &mut *dict;
-        let dict_slots = if dict_ref.capacity == 0 || dict_ref.items.is_null() {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(
-                dict_ref.items.cast::<mem::MaybeUninit<ApiPair>>(),
-                dict_ref.capacity,
-            )
-        };
-        let attrs_target = if attrs.is_null() || attrs == dict {
-            None
-        } else {
-            let attrs_ref = &mut *attrs;
-            let attrs_slots = if attrs_ref.capacity == 0 || attrs_ref.items.is_null() {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(
-                    attrs_ref.items.cast::<mem::MaybeUninit<ApiPair>>(),
-                    attrs_ref.capacity,
-                )
-            };
-            Some((attrs_slots, &mut attrs_ref.size))
-        };
-        debug_assert!(
-            dict_slots.len() >= 24 && attrs_target.as_ref().is_none_or(|(s, _)| s.len() >= 24)
-        );
-        write_hlattrs_to_slices(
-            value,
-            rgb,
-            short,
-            (dict_slots, &mut dict_ref.size),
-            attrs_target,
-        );
-    }
-}
+pub(super) type HlDictSlots<'a> = (&'a mut [mem::MaybeUninit<ApiPair>], &'a mut usize);
 
 #[cfg(test)]
 mod tests {

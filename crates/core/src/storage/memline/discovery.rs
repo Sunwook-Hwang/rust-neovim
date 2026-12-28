@@ -137,24 +137,15 @@ pub(super) fn reovim_storage_swap_exists(
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     name: &core::ffi::CStr,
 ) -> SwapExistsChoice {
-    // SAFETY: `buffer` is a live `buf_T` and `name` is a valid NUL-terminated CStr on the main thread.
-    unsafe {
-        native::set_vim_var_text(47i32, Some(name.to_bytes()));
-        native::set_vim_var_text(48i32, None);
-        reovim_base::editor_globals::set_allbuf_lock(
-            reovim_base::editor_globals::allbuf_lock() + 1,
-        );
-        let fname = buffer
-            .text_ptr(reovim_base::typed_refs::buf::FNAME)
-            .cast_const();
-        native::swap_event((!fname.is_null()).then(|| CStr::from_ptr(fname.cast())));
-        reovim_base::editor_globals::set_allbuf_lock(
-            reovim_base::editor_globals::allbuf_lock() - 1,
-        );
-        native::set_vim_var_text(47i32, None);
-        let choice = native::get_vim_var_text(48i32);
-        SwapExistsChoice::from_v_swapchoice(choice.to_bytes_with_nul()[0])
-    }
+    native::set_vim_var_text(47i32, Some(name.to_bytes()));
+    native::set_vim_var_text(48i32, None);
+    reovim_base::editor_globals::set_allbuf_lock(reovim_base::editor_globals::allbuf_lock() + 1);
+    let fname = buffer.read_cstr(reovim_base::typed_refs::buf::FNAME);
+    native::swap_event(fname.as_deref());
+    reovim_base::editor_globals::set_allbuf_lock(reovim_base::editor_globals::allbuf_lock() - 1);
+    native::set_vim_var_text(47i32, None);
+    let choice = native::get_vim_var_text(48i32);
+    SwapExistsChoice::from_v_swapchoice(choice.to_bytes_with_nul()[0])
 }
 /// Populates `dict` with metadata from swapfile `name` (`swapfile_dict`).
 pub fn swap_dictionary(name: Option<&CStr>, dict: &mut Dict) {
@@ -185,18 +176,6 @@ pub fn swap_dictionary(name: Option<&CStr>, dict: &mut Dict) {
     }
 }
 
-/// # Safety
-/// Name is terminated; dictionary is live for allocation and insertion services.
-pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
-    // SAFETY: Caller passes a NUL-terminated path and a live mutable `Dict` on the main thread.
-    let (name_cstr, dict) = unsafe {
-        (
-            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            &mut *d,
-        )
-    };
-    swap_dictionary(name_cstr, dict);
-}
 /// Counts the swap files of `filename`, or all without one. They are also shown if `listing`, or else
 /// added to `list`. With an `ordinal` that swap file, counted from 1, is put in `chosen` instead.
 pub(crate) fn reovim_storage_find_recovery(

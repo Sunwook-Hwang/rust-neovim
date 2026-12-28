@@ -7,7 +7,7 @@
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
     FirstBlock, ZeroBlock, buf_line_len, buf_line_ptr,
-    discovery::{reovim_storage_find_recovery, reovim_storage_swap_dictionary},
+    discovery::{reovim_storage_find_recovery, swap_dictionary},
     find_line_or_offset,
     lifecycle::{
         FileStat, open_file, reovim_storage_all, reovim_storage_check_swap,
@@ -33,6 +33,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 
@@ -204,23 +205,19 @@ fn emit_iemsg_bytes(bytes: &[u8]) {
     message::iemsg_cstr(text);
 }
 
-pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
+pub(crate) fn ml_error(kind: i32, buffer: LiveBuffer<'_>, number: i64) {
     if let Some(text) = format_ml_error_message(kind, number) {
         emit_iemsg_bytes(text.as_bytes());
         return;
     }
     match kind {
         1 => {
-            let text = LiveBuffer::find(buf).map(|buffer| {
-                let mut name = [0; 4096];
-                crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer, &mut name);
-                let length = crate::paths::native::shorten_dir_name(&mut name, 0);
-                let name = String::from_utf8_lossy(&name[..length]);
-                format_ml_missing_line_message(number, buffer.number(), &name)
-            });
-            if let Some(text) = text {
-                emit_iemsg_bytes(text.as_bytes());
-            }
+            let mut name = [0; 4096];
+            crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer, &mut name);
+            let length = crate::paths::native::shorten_dir_name(&mut name, 0);
+            let name = String::from_utf8_lossy(&name[..length]);
+            let text = format_ml_missing_line_message(number, buffer.number(), &name);
+            emit_iemsg_bytes(text.as_bytes());
         }
         9 => message::set_keep_msg_cstr(reovim_base::errors::NO_LINES_MSG, 0),
         _ => {}
@@ -780,18 +777,6 @@ macro_rules! safe_entry {
         }
     )*};
 }
-/// Defines the C entry points of the retired memline.c; each calls the Rust kernel directly.
-macro_rules! entry {
-    ($($c:literal fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $body:expr;)*) => {$(
-        /// # Safety
-        /// Retains the C entry point contract of the retired `memline.c` function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $body }
-        }
-    )*};
-}
 safe_entry! {
     "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
     "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
@@ -824,35 +809,42 @@ safe_entry! {
         LiveBuffer::find(buf).map_or(ptr::null_mut(), |buf| buf_line_ptr(buf, lnum));
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
         LiveBuffer::find(buf).map_or(0, |buf| buf_line_len(buf, lnum));
-}
-entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
-    "make_percent_swname" fn make_percent_swname(
-        dir: *mut u8,
-        dir_end: *mut u8,
-        name: *const u8
-    ) -> *mut u8 = {
-        let name = if name.is_null() { c"" } else { CStr::from_ptr(name.cast()) };
-        let percent = NameDirectory::new(CStr::from_ptr(dir.cast()).to_bytes()).percent_name(name);
-        *dir_end.sub(1) = 0;
-        crate::value::duplicate_bytes(&percent)
-    };
-    "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
-        reovim_storage_swap_dictionary(fname, d);
+    "swapfile_dict" fn swapfile_dict(fname: Option<CStrArg<'_>>, d: Option<&mut Dict>) =
+        if let Some(d) = d {
+            swap_dictionary(fname.map(CStrArg::text), d);
+        };
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
-    "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
+    "get_file_in_dir" fn get_file_in_dir(fname: CStrArg<'_>, dname: CStrArg<'_>) -> *mut u8 =
         crate::value::duplicate_bytes(&super::lifecycle::file_in_directory(
-            CStr::from_ptr(fname.cast()).to_bytes(),
-            CStr::from_ptr(dname.cast()).to_bytes(),
+            fname.text().to_bytes(),
+            dname.text().to_bytes(),
         ));
     "ml_find_line_or_offset" fn ml_find_line_or_offset(
         buf: *mut c_void,
         lnum: i32,
-        offp: *mut i32,
+        offp: Option<&mut i32>,
         no_ff: bool
     ) -> i32 = LiveBuffer::find(buf)
-        .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp.as_mut(), no_ff));
+        .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp, no_ff));
+}
+
+/// # Safety
+/// `dir_end` points one byte past a writable non-empty buffer inside `dir` (so `dir_end.sub(1)` is writable).
+#[unsafe(export_name = "make_percent_swname")]
+pub unsafe extern "C-unwind" fn make_percent_swname(
+    dir: CStrArg<'_>,
+    dir_end: *mut u8,
+    name: Option<CStrArg<'_>>,
+) -> *mut u8 {
+    let name = CStrArg::text_or_empty(name);
+    let percent = NameDirectory::new(dir.text().to_bytes()).percent_name(name);
+    // SAFETY: Caller guarantees `dir_end` points past a writable byte in `dir`.
+    unsafe {
+        *dir_end.sub(1) = 0;
+    }
+    crate::value::duplicate_bytes(&percent)
 }
 
 #[cfg(test)]

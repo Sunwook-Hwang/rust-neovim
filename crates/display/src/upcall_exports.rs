@@ -1,5 +1,5 @@
 //! Link-time upcall exports provided by L4 `reovim-display`.
-#![allow(clippy::missing_safety_doc, unused_unsafe)]
+#![allow(clippy::missing_safety_doc)]
 
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
@@ -22,20 +22,6 @@ macro_rules! e {
         #[unsafe(export_name = stringify!($name))]
         pub extern "C-unwind" fn $name($($arg: $ty),*) {
             $body
-        }
-    };
-    ($name:ident, ($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: link-time upcall contract verified in `upcall_checks_l4_display`.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident: $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: link-time upcall contract verified in `upcall_checks_l4_display`.
-            unsafe { $body }
         }
     };
 }
@@ -144,7 +130,7 @@ e!(safe reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::r
 
 // Moved L2 extmark upcall exports.
 e!(safe reovim_upcall_l2_extmark_free_all, (buf: &mut LiveBufferMut<'_>), crate::extmark::extmark_free_all(buf));
-e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::extmark_clear(&mut LiveBufferMut::from_raw(buf).expect("a live buffer"), ns_id, l_row, l_col, u_row, u_col));
+e!(safe reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::extmark_clear(&mut LiveBufferMut::from_raw(buf).expect("a live buffer"), ns_id, l_row, l_col, u_row, u_col));
 
 // L4 display (`extmark`) upcall exports.
 e!(safe reovim_upcall_l4d_em_splice, (buf: &mut LiveBufferMut<'_>, row: N, col: N, old: reovim_storage::undo::extmark::Extent, new: reovim_storage::undo::extmark::Extent, undo: N), crate::extmark::extmark_splice(buf, row, col, old, new, undo));
@@ -194,7 +180,7 @@ pub fn reovim_upcall_l3_decor_state_pop(saved: Box<dyn core::any::Any>) {
 
 // L4 display (`decoration`) upcall exports.
 e!(
-    reovim_upcall_l4d_decor_free_all_mem,
+    safe reovim_upcall_l4d_decor_free_all_mem,
     (),
     crate::decoration_provider::decor_free_all_mem()
 );

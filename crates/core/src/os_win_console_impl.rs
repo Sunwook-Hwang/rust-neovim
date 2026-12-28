@@ -147,7 +147,7 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
                     true,
                     format_args!(
                         "neovim.ico not found: {}",
-                        crate::logging::cstr_lossy(buffer)
+                        CStr::from_ptr(buffer.cast()).to_string_lossy()
                     ),
                 );
             }

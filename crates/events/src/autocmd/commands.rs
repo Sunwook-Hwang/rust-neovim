@@ -258,14 +258,10 @@ fn expand_pattern(pattern: &[u8]) -> Option<Vec<u8>> {
     let pattern = CString::new(pattern).ok()?;
     // BACKSLASH_IN_FILENAME: 'shellslash' is on meanwhile.
     #[cfg(windows)]
-    // SAFETY: the option is only used by the main thread, and nobody holds a reference to it.
-    let saved = unsafe { crate::autocmd::retired::p_ssl.get().replace(1) };
+    let saved = crate::autocmd::retired::p_ssl.swap(1, core::sync::atomic::Ordering::Relaxed);
     let mut expanded = expand_env_owned(&pattern);
     #[cfg(windows)]
-    // SAFETY: as above.
-    unsafe {
-        crate::autocmd::retired::p_ssl.get().write(saved);
-    }
+    crate::autocmd::retired::p_ssl.store(saved, core::sync::atomic::Ordering::Relaxed);
     let end = expanded.iter().position(|&b| b == 0);
     expanded.truncate(end.unwrap_or(expanded.len()));
     Some(expanded)

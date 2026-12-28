@@ -60,7 +60,7 @@ c!(reovim_upcall_l6u_gui_attached, () -> B);
 c!(reovim_upcall_l6u_active, () -> usize);
 c!(reovim_upcall_l6u_vim_beep, (u32));
 r!(reovim_upcall_l6u_line, (&ScreenGrid, N, B, LineSpan, N, B));
-c!(reovim_upcall_l6u_c_chdir, (S));
+r!(reovim_upcall_l6u_c_chdir, (&core::ffi::CStr));
 c!(reovim_upcall_l6u_c_cmdline_block_append, (A));
 c!(reovim_upcall_l6u_c_cmdline_block_show, (A));
 c!(reovim_upcall_l6u_c_cmdline_pos, (I, I));

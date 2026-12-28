@@ -234,8 +234,7 @@ pub fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     );
     #[cfg(windows)]
     if reovim_base::paths::with_url_bytes(&result) == 0 {
-        // SAFETY: Reads main-thread `'shellslash'` global flag.
-        let use_forward = unsafe { *p_ssl.get() != 0 };
+        let use_forward = p_ssl.load(core::sync::atomic::Ordering::Relaxed) != 0;
         adjust_slashes_bytes(&mut result, use_forward);
     }
     Some(result)

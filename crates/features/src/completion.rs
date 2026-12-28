@@ -5502,17 +5502,14 @@ fn reovim_cmdpreview_restore_state(mut info: PreviewState) {
         if let Some(mut buf_mut) = saved.buffer.get_mut() {
             buf_mut.write(buf::CHANGED, saved.changed);
         }
-        // SAFETY: `buffer_ptr` is a live `buf_T *` on the editor thread.
-        unsafe {
-            crate::options::host::cmdpreview_clear_marks(
-                buffer_ptr,
-                preview_ns,
-                0,
-                0,
-                i32::MAX,
-                i32::MAX,
-            );
-        }
+        crate::options::host::cmdpreview_clear_marks(
+            buffer_ptr,
+            preview_ns,
+            0,
+            0,
+            i32::MAX,
+            i32::MAX,
+        );
         if live_buf.read(buf::U_SEQ_CUR) != saved.undo.seq_cur {
             let count = crate::storage::undo::sequences_back(live_buf).len() as i32;
             let mut context = crate::value::abi_types::AutoCommandSave::default();

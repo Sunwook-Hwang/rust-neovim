@@ -49,14 +49,6 @@ impl core::fmt::Write for StackLogWriter {
     }
 }
 
-pub unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
-    if ptr.is_null() {
-        std::borrow::Cow::Borrowed("(null)")
-    } else {
-        unsafe { CStr::from_ptr(ptr.cast()).to_string_lossy() }
-    }
-}
-
 /// Write one line to the editor log; `function` and `line` say who logs.
 pub fn log_line(
     level: i32,

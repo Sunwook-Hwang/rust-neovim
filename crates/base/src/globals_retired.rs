@@ -5,7 +5,9 @@
 use crate::SyncCell;
 use crate::typed_refs::{BufferTag, EntitySlot, WindowTag};
 use core::cell::Cell;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
+#[cfg(windows)]
+use core::sync::atomic::AtomicU8;
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicU64};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
@@ -107,7 +109,19 @@ pub static curwin: EntitySlot<WindowTag> = EntitySlot::new();
 pub static display_tick: AtomicU64 = AtomicU64::new(0);
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static firstbuf: EntitySlot<BufferTag> = EntitySlot::new();
-pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
+/// Runtime counters reported by `nvim__stats()`.
+#[repr(C)]
+pub struct EditorStats {
+    pub fsync: AtomicI64,
+    pub redraw: AtomicI64,
+    pub log_skip: AtomicI16,
+}
+
+pub static g_stats: EditorStats = EditorStats {
+    fsync: AtomicI64::new(0),
+    redraw: AtomicI64::new(0),
+    log_skip: AtomicI16::new(0),
+};
 pub static last_cursormoved_win: EntitySlot<WindowTag> = EntitySlot::new();
 pub static lastbuf: EntitySlot<BufferTag> = EntitySlot::new();
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
@@ -135,16 +149,16 @@ pub static textlock: AtomicI32 = AtomicI32::new(0);
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 
 #[cfg(windows)]
-pub static p_ssl: SyncCell<i32> = SyncCell::new(0);
+pub static p_ssl: AtomicI32 = AtomicI32::new(0);
 
 #[cfg(windows)]
 pub static p_csl: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 #[cfg(windows)]
-pub static psepc: SyncCell<core::ffi::c_char> = SyncCell::new(b'\\' as core::ffi::c_char);
+pub static psepc: AtomicU8 = AtomicU8::new(b'\\');
 
 #[cfg(windows)]
-pub static psepcN: SyncCell<core::ffi::c_char> = SyncCell::new(b'/' as core::ffi::c_char);
+pub static psepcN: AtomicU8 = AtomicU8::new(b'/');
 
 /// Live regex compile options key `(regexpengine, cpo_contains_l)` shared by
 /// file-pattern and autocmd regex caches.

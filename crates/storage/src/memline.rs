@@ -12,11 +12,11 @@ use reovim_base::{
     sha256::reovim_sha256_update,
     text::FileFormat,
     text_unicode::utflen_slice,
-    typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, buf, buffer_file_format},
+    typed_refs::{LiveBuffer, LiveBufferMut, buf, buffer_file_format},
 };
 
 use core::{
-    ffi::{CStr, c_void},
+    ffi::CStr,
     mem,
     ops::Range,
     ptr,
@@ -128,8 +128,7 @@ fn is_large_file(buf: &LiveBufferMut<'_>) -> bool {
 
 #[inline]
 fn ml_error(kind: i32, buf: &LiveBufferMut<'_>, arg: i64) {
-    // SAFETY: `LiveBufferMut` guarantees `buf.as_ptr()` is a live `buf_T*` for error reporting.
-    unsafe { reovim_upcall_l2_ml_error(kind, buf.as_ptr(), arg) }
+    reovim_upcall_l2_ml_error(kind, buf.as_ref(), arg);
 }
 
 /// The part of `range` that a line of `len` bytes has.
@@ -1329,10 +1328,6 @@ pub(crate) fn find_pointer_entry(
     None
 }
 
-pub unsafe fn lines(b: *mut c_void) -> *mut Lines {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { BufferRef::from_raw_unchecked(b).raw_field(LINES_OFFSET) }
-}
 fn error_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     let l = lines_mut(buf);
     l.text_length = 4;

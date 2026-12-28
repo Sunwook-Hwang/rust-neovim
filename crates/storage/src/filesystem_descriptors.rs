@@ -293,14 +293,7 @@ pub fn os_set_cloexec(fd: i32) -> i32 {
             return 0;
         };
         let saved = *errno;
-        log_cloexec_err(
-            reovim_fs_io.error_level,
-            prefix.as_ptr(),
-            prefix.len(),
-            fd,
-            saved,
-            line!(),
-        );
+        log_cloexec_err(reovim_fs_io.error_level, prefix, fd, saved, line!());
         *errno = saved;
         -1
     }

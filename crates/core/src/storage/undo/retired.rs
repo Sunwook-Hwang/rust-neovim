@@ -5,6 +5,7 @@
 use super::*;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as get_buf_arg;
 use core::ffi::{CStr, c_void};
+use reovim_base::cstr_arg::CStrArg;
 use std::ffi::CString;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
@@ -207,15 +208,7 @@ fn undo_file_message(message: UndoFileMessage<'_>) {
 }
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `undo.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
-  // SAFETY: Exported C-unwind entry point forwarding validated ABI arguments to the Rust undo kernel.
-  unsafe{$body}
- }
-}}
-/// The entry points over scalars, which any caller may use.
+/// The entry points over scalars and typed C arguments, which any caller may use.
 macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
 }}
@@ -228,12 +221,15 @@ safe_entry!("u_inssub",entry_u_inssub,(line:i32)->i32,reovim_undo_save_range(lin
 safe_entry!("u_savedel",entry_u_savedel,(line:i32,count:i32)->i32,reovim_undo_save_range(line,count,2));
 safe_entry!("u_savecommon",entry_u_savecommon,(b:*mut c_void,top:i32,bot:i32,new_bot:i32,reload:bool)->i32,
     save::reovim_undo_save_common(b,top,bot,new_bot,reload));
-entry!("u_compute_hash",entry_u_compute_hash,(b:*mut c_void,hash:*mut u8)->(),if let Some(buf)=reovim_base::typed_refs::LiveBuffer::find(b) { hash.cast::<[u8;32]>().write(metadata::text_hash(buf)) });
-entry!("u_get_undo_file_name",entry_u_get_undo_file_name,(name:*const u8,reading:bool)->*mut u8,
-    if name.is_null() { core::ptr::null_mut() } else { metadata::file_name(CStr::from_ptr(name.cast()),reading)
-        .map_or(core::ptr::null_mut(), |file| crate::allocation::reovim_xstrdup(file.as_ptr().cast())) });
-entry!("u_read_undo",entry_u_read_undo,(name:*mut u8,hash:*const u8,original:*const u8)->(),
-    file::reovim_undo_read_file(name,hash,original));
+safe_entry!("u_compute_hash",entry_u_compute_hash,(b:*mut c_void,hash:Option<&mut [u8;32]>)->(),
+if let (Some(buf), Some(hash)) = (reovim_base::typed_refs::LiveBuffer::find(b), hash) {
+    *hash = metadata::text_hash(buf);
+});
+safe_entry!("u_get_undo_file_name",entry_u_get_undo_file_name,(name:Option<CStrArg<'_>>,reading:bool)->*mut u8,
+    name.and_then(|name| metadata::file_name(name.text(), reading))
+        .map_or(core::ptr::null_mut(), |file| crate::value::duplicate_bytes(file.to_bytes())));
+safe_entry!("u_read_undo",entry_u_read_undo,(name:Option<CStrArg<'_>>,hash:&[u8;32],original:Option<CStrArg<'_>>)->(),
+    file::read_undo_file(name.map(CStrArg::text), hash, original.map(CStrArg::text)));
 safe_entry!("u_undo",entry_u_undo,(count: i32)->(),replay::undo_command(count, false));
 safe_entry!("u_redo",entry_u_redo,(count: i32)->(),replay::undo_command(count, true));
 safe_entry!("u_undo_and_forget",entry_u_undo_and_forget,(count:i32,event:bool)->bool,

@@ -55,8 +55,7 @@ pub(super) fn text_shell_kind(kind: i32) -> bool {
 pub(super) fn text_windows_quote() -> bool {
     #[cfg(windows)]
     {
-        // SAFETY: `p_ssl` is a live global option cell on the editor main thread.
-        unsafe { *p_ssl.get() == 0 }
+        p_ssl.load(core::sync::atomic::Ordering::Relaxed) == 0
     }
     #[cfg(not(windows))]
     {

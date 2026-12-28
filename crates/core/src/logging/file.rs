@@ -1,7 +1,7 @@
 //! The file the editor logs to: finding one at startup, and writing records to it.
 use core::ffi::CStr;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicI16, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Write};
@@ -20,7 +20,6 @@ use reovim_base::logging_records::{LogLock, Record, Writing, instance_name};
 const K_XDG_STATE_HOME: usize = 3;
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
-const OFF_G_STATS_LOG_SKIP: usize = 16;
 
 /// The log of this editor: unset until startup has looked for one, `None` when no file can be written.
 static LOG_FILE: OnceLock<Option<CString>> = OnceLock::new();
@@ -141,17 +140,8 @@ fn write_record(file: Option<File>, record: &Record<'_>) -> bool {
 }
 
 /// How many records were not written, as `nvim__stats()` shows it.
-fn skipped() -> &'static AtomicI16 {
-    // SAFETY: The aligned `i16` at this offset of the static `g_stats` is written by the logger only.
-    unsafe {
-        AtomicI16::from_ptr(
-            g_stats
-                .get()
-                .cast::<u8>()
-                .add(OFF_G_STATS_LOG_SKIP)
-                .cast::<i16>(),
-        )
-    }
+fn skipped() -> &'static core::sync::atomic::AtomicI16 {
+    &g_stats.log_skip
 }
 
 /// Whether the log is open and leaves out records of `level`.

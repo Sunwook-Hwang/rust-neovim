@@ -144,19 +144,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
     pub safe fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;
-    #[cfg(unix)]
-    pub fn reovim_upcall_l2_fs_log_cloexec_err(
-        level: i32,
-        prefix: *const u8,
-        prefix_len: usize,
-        fd: i32,
-        saved_errno: i32,
-        line: u32,
-    );
     #[cfg(windows)]
     pub safe fn reovim_upcall_l2_fs_replace_stdin_to_conin();
     // PR A4i (`memline` core)
-    pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub safe fn reovim_upcall_l2_ml_open_buffer() -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub safe fn reovim_upcall_l5i_os_breakcheck();
@@ -335,6 +325,19 @@ pub fn arabic_shaping() -> bool {
 
 // The lists are lent here, so the Rust ABI is used.
 unsafe extern "Rust" {
+    #[cfg(unix)]
+    pub safe fn reovim_upcall_l2_fs_log_cloexec_err(
+        level: i32,
+        prefix: &str,
+        fd: i32,
+        saved_errno: i32,
+        line: u32,
+    );
+    pub safe fn reovim_upcall_l2_ml_error(
+        kind: i32,
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
+        arg: i64,
+    );
     /// The text that `expression` evaluates to, `None` when it fails.
     pub safe fn reovim_upcall_l4e_e_eval_to_string(
         expression: &core::ffi::CStr,

@@ -243,9 +243,9 @@ const _: () = {
         crate::upcall_exports_l2::reovim_upcall_l2_fs_uv_from_sys_error;
     #[cfg(unix)]
     {
-        let _: unsafe extern "C-unwind" fn(i32, *const u8, usize, i32, i32, u32) =
+        let _: fn(i32, &str, i32, i32, u32) =
             reovim_storage::upcalls::reovim_upcall_l2_fs_log_cloexec_err;
-        let _: unsafe extern "C-unwind" fn(i32, *const u8, usize, i32, i32, u32) =
+        let _: fn(i32, &str, i32, i32, u32) =
             crate::upcall_exports_l2::reovim_upcall_l2_fs_log_cloexec_err;
     }
     #[cfg(windows)]
@@ -256,9 +256,9 @@ const _: () = {
             crate::upcall_exports_l2::reovim_upcall_l2_fs_replace_stdin_to_conin;
     }
     // PR A4i (`memline` core)
-    let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =
+    let _: fn(i32, reovim_base::typed_refs::LiveBuffer<'_>, i64) =
         reovim_storage::upcalls::reovim_upcall_l2_ml_error;
-    let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =
+    let _: fn(i32, reovim_base::typed_refs::LiveBuffer<'_>, i64) =
         crate::upcall_exports_l2::reovim_upcall_l2_ml_error;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_ml_open_buffer;

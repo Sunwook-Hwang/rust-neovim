@@ -121,8 +121,7 @@ fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
         return None;
     }
     #[cfg(windows)]
-    // SAFETY: Reads main-thread `'shellslash'` global flag.
-    if unsafe { *crate::autocmd::retired::p_ssl.get() != 0 } {
+    if crate::autocmd::retired::p_ssl.load(core::sync::atomic::Ordering::Relaxed) != 0 {
         for b in &mut value {
             if *b == b'\\' {
                 *b = b'/';

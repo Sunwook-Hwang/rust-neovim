@@ -121,8 +121,7 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
     let dir_cstr = {
         let len = dir.count_bytes();
         let has_url = with_url_bytes(&adjusted[..len]) != 0;
-        // SAFETY: `psepc`/`psepcN` are main-thread path separator globals.
-        let (normal, opposite) = unsafe { (*super::psepc.get() as u8, *super::psepcN.get() as u8) };
+        let (normal, opposite) = (super::psepc.load(Relaxed), super::psepcN.load(Relaxed));
         adjust_slashes_bytes(&mut adjusted[..len], normal, opposite, has_url);
         CStr::from_bytes_until_nul(&adjusted).expect("adjusted path is NUL-terminated")
     };

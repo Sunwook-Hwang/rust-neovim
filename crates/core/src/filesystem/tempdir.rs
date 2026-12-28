@@ -13,11 +13,14 @@ use core::{cell::RefCell, ffi::CStr, ptr};
 use std::{ffi::CString, io::Write};
 
 /// Safe Rust state for the per-editor private temporary directory, replacing raw
-/// `VIM_TEMPDIR: SyncCell<*mut u8>`, `DISAPPEARED`, and `COUNT` globals.
+/// `VIM_TEMPDIR: SyncCell<*mut u8>`, `DISAPPEARED`, `COUNT`, and `DIR*` globals.
 #[derive(Debug, Default)]
 struct TempDirState {
     /// The directory, ending in a path separator.
     dir: Option<CString>,
+    /// Open handle holding a shared advisory lock (`LOCK_SH`) on the directory while active.
+    #[cfg(unix)]
+    dir_lock: Option<std::fs::File>,
     disappeared: i32,
     count: u64,
 }
@@ -37,6 +40,11 @@ impl TempDirState {
 
     fn take_dir_without_trailing_sep(&mut self) -> Option<Vec<u8>> {
         let mut bytes = self.dir.take()?.into_bytes();
+        #[cfg(unix)]
+        {
+            self.dir_lock = None;
+            vim_tempdir_dp.store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
+        }
         if bytes.last().is_some_and(|&b| b == b'/' || b == b'\\') {
             bytes.pop();
         }
@@ -65,6 +73,7 @@ pub(crate) fn take_dir_for_delete() -> Option<Vec<u8>> {
 
 #[cfg(unix)]
 fn open_dir() {
+    use std::os::unix::ffi::OsStrExt;
     let Some(dir) = TEMP_DIR.with(|cell| cell.borrow().dir.clone()) else {
         return;
     };
@@ -74,13 +83,11 @@ fn open_dir() {
     {
         return;
     }
-    // SAFETY: `dir` is NUL-terminated; `opendir` returns null or a valid `DIR*` for `temp_lock`.
-    unsafe {
-        let dp = crate::ffi::libc_ext::opendir(dir.as_ptr().cast());
-        if !dp.is_null() {
-            vim_tempdir_dp.store(dp, core::sync::atomic::Ordering::Relaxed);
-            crate::fileio::retired::temp_lock(dp);
-        }
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(dir.to_bytes()));
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file.lock_shared();
+        TEMP_DIR.with(|cell| cell.borrow_mut().dir_lock = Some(file));
+        vim_tempdir_dp.store(ptr::dangling_mut(), core::sync::atomic::Ordering::Relaxed);
     }
 }
 

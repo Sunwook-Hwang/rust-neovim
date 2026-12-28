@@ -1,6 +1,7 @@
 //! Link-time upcall targets exported for L2 `reovim-storage` (`R1b`).
 
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
+use reovim_base::typed_refs::LiveBuffer;
 use reovim_storage::paths::identity::FileId;
 
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
@@ -45,33 +46,26 @@ pub extern "C-unwind" fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i3
     crate::runtime_rs::uv::error::UvError::from_sys_error(error).0
 }
 
-/// # Safety
-/// Logs a `os_set_cloexec` failure for `reovim-storage::filesystem_descriptors`.
+/// Logs an `os_set_cloexec` failure for `reovim-storage::filesystem_descriptors`.
 #[cfg(unix)]
 #[unsafe(export_name = "reovim_upcall_l2_fs_log_cloexec_err")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_log_cloexec_err(
+pub fn reovim_upcall_l2_fs_log_cloexec_err(
     level: i32,
-    prefix: *const u8,
-    prefix_len: usize,
+    prefix: &str,
     fd: i32,
     saved_errno: i32,
     line: u32,
 ) {
-    // SAFETY: caller passes a valid UTF-8 slice `(prefix, prefix_len)` and valid errno.
-    unsafe {
-        let prefix_str =
-            core::str::from_utf8_unchecked(core::slice::from_raw_parts(prefix, prefix_len));
-        crate::logging::log_line(
-            level,
-            c"os_set_cloexec",
-            line,
-            true,
-            format_args!(
-                "{prefix_str} {fd}: {}",
-                crate::logging::cstr_lossy(crate::ffi::libc_ext::strerror(saved_errno)),
-            ),
-        );
-    }
+    let formatted = std::io::Error::from_raw_os_error(saved_errno).to_string();
+    let suffix = format!(" (os error {saved_errno})");
+    let err_text = formatted.strip_suffix(&suffix).unwrap_or(&formatted);
+    crate::logging::log_line(
+        level,
+        c"os_set_cloexec",
+        line,
+        true,
+        format_args!("{prefix} {fd}: {err_text}"),
+    );
 }
 
 /// Forwards `os_win_console::reovim_os_replace_stdin_to_conin` on Windows.
@@ -83,9 +77,8 @@ pub extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
 
 /// Reports a memline internal error for `reovim-storage::memline`.
 #[unsafe(export_name = "reovim_upcall_l2_ml_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64) {
-    // SAFETY: Caller passes valid buffer pointer and error kind/arg.
-    unsafe { crate::storage::memline::native::ml_error(kind, b, arg) }
+pub fn reovim_upcall_l2_ml_error(kind: i32, buf: LiveBuffer<'_>, arg: i64) {
+    crate::storage::memline::native::ml_error(kind, buf, arg);
 }
 
 /// Opens a memline buffer on demand for `reovim-storage::memline`.

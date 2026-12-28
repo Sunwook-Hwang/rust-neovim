@@ -38,10 +38,11 @@ pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
     status
 }
 pub extern "C" fn os_fsync(fd: i32) -> i32 {
+    use core::sync::atomic::Ordering;
     let stats = &crate::startup::globals_retired::g_stats;
-    let mut calls = stats.long(0);
+    let mut calls = stats.fsync.load(Ordering::Relaxed);
     let status = reovim_os_fsync(fd, &mut calls);
-    stats.set_long(0, calls);
+    stats.fsync.store(calls, Ordering::Relaxed);
     status
 }
 pub extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {

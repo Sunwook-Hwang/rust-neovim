@@ -52,12 +52,6 @@ pub use reovim_state::script::keyset::{
     KeyDict_context as ContextOptions, KeyDict_echo_opts as EchoOptions,
     KeyDict_empty as EmptyOptions, KeyDict_get_highlight as GetHighlight,
 };
-#[repr(C)]
-pub struct Stats {
-    pub fsync: i64,
-    pub redraw: i64,
-    pub log_skip: i16,
-}
 // `buf_T`, `win_T`, `memfile_T` offsets and API/UI constants.
 const MODE_CAPACITY: usize = 4;
 const UPD_NOT_VALID: i32 = 40;
@@ -85,13 +79,6 @@ pub mod vim_hf {
     #[inline(always)]
     pub(crate) fn context_all() -> *const i32 {
         (&raw const crate::value::context::kCtxAll)
-    }
-    #[inline(always)]
-    pub(crate) fn stats() -> *const Stats {
-        (crate::startup::globals_retired::g_stats
-            .get()
-            .cast_const()
-            .cast::<Stats>())
     }
     #[inline(always)]
     pub(crate) fn internal_call_mask() -> u64 {
@@ -419,24 +406,20 @@ use helpers::{copy_array as identity_array, copy_dict as identity_dict, copy_obj
 fn identity_float(f: f64) -> f64 {
     f
 }
-const _: () = {
-    assert!(core::mem::offset_of!(Stats, fsync) == 0);
-    assert!(core::mem::offset_of!(Stats, redraw) == 8);
-    assert!(core::mem::offset_of!(Stats, log_skip) == 16);
-};
-
 fn stats(arena: Option<&mut Arena>) -> Dict {
+    use core::sync::atomic::Ordering;
     let g_stats = &crate::startup::globals_retired::g_stats;
-    let log_skip_bytes = g_stats.int(16).to_ne_bytes();
-    let log_skip = i16::from_ne_bytes([log_skip_bytes[0], log_skip_bytes[1]]);
     let pairs = [
-        helpers::pair(c"fsync", integer(g_stats.long(0))),
-        helpers::pair(c"log_skip", integer(i64::from(log_skip))),
+        helpers::pair(c"fsync", integer(g_stats.fsync.load(Ordering::Relaxed))),
+        helpers::pair(
+            c"log_skip",
+            integer(i64::from(g_stats.log_skip.load(Ordering::Relaxed))),
+        ),
         helpers::pair(
             c"lua_refcount",
             integer(executor::reovim_lua_ref_count() as i64),
         ),
-        helpers::pair(c"redraw", integer(g_stats.long(8))),
+        helpers::pair(c"redraw", integer(g_stats.redraw.load(Ordering::Relaxed))),
         helpers::pair(
             c"arena_alloc_count",
             integer(reovim_base::editor_globals::arena_alloc_count() as i64),

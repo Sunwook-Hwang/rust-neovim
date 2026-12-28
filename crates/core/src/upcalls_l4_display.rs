@@ -54,7 +54,7 @@ unsafe extern "C-unwind" {
         undo_info: &reovim_storage::undo::UndoObject,
         undo: B,
     );
-    pub fn reovim_upcall_l4d_decor_free_all_mem();
+    pub safe fn reovim_upcall_l4d_decor_free_all_mem();
     pub safe fn reovim_upcall_l4d_decor_conceal_line(
         w: reovim_base::typed_refs::LiveWindow<'_>,
         row: N,

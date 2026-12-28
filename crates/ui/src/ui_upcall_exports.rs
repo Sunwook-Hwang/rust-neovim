@@ -89,7 +89,13 @@ pub fn reovim_upcall_l6u_line(
 ) {
     u::reovim_ui_line(grid, row, invalid_row, span, attribute, wrap);
 }
-e!(raw reovim_upcall_l6u_c_chdir, (p: S), ur::ui_call_chdir(p));
+#[unsafe(export_name = "reovim_upcall_l6u_c_chdir")]
+pub fn reovim_upcall_l6u_c_chdir(path: &core::ffi::CStr) {
+    ur::ui_call_chdir(S {
+        data: path.as_ptr().cast_mut().cast(),
+        size: path.count_bytes(),
+    });
+}
 e!(raw reovim_upcall_l6u_c_cmdline_block_append, (l: A), ur::ui_call_cmdline_block_append(l));
 e!(raw reovim_upcall_l6u_c_cmdline_block_show, (l: A), ur::ui_call_cmdline_block_show(l));
 e!(safe reovim_upcall_l6u_c_cmdline_pos, (pos: I, lv: I), ur::ui_call_cmdline_pos(pos, lv));

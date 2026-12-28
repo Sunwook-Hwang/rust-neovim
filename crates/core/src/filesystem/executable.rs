@@ -1,6 +1,5 @@
 //! Executable search, node kinds, and directory-change notifications.
 use super::{fileinfo, reovim_fs_modes};
-use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
 #[cfg(windows)]
 use crate::text_unicode::utf_casecmp;
@@ -105,12 +104,7 @@ pub(crate) fn reovim_os_chdir(path: &CStr, verbosity: i64) -> UvResult<()> {
         crate::message::verbose_message(&format_chdir_verbose(path.to_bytes()));
     }
     os::chdir(path)?;
-    let name = ApiString {
-        data: path.as_ptr().cast_mut().cast(),
-        size: path.count_bytes(),
-    };
-    // SAFETY: The event only reads `name`, on the main thread.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(name) };
+    crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(path);
     Ok(())
 }
 

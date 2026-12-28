@@ -31,36 +31,38 @@ mod encoding {
         e.forceit = 0;
     }
 
+    /// Converts an explicit `++ff=` character (`'u'`, `'m'`, `'d'`) to the fileformat index.
+    #[inline]
+    fn forced_fileformat_index(force_ff: i32) -> i32 {
+        if force_ff == i32::from(b'u') {
+            0
+        } else if force_ff == i32::from(b'm') {
+            2
+        } else {
+            1
+        }
+    }
+
     /// Sets 'fileformat' and 'binary' of the current buffer as `e` or the options want them.
     pub fn reovim_fileio_set_options(set: bool, e: Option<&crate::value::abi_types::Exarg>) {
         use crate::options::{
-            reovim_default_fileformat, reovim_get_fileformat_force, reovim_set_fileformat,
-            reovim_set_options_bin,
+            reovim_default_fileformat, reovim_set_fileformat, reovim_set_options_bin,
         };
-        // SAFETY: The current buffer is live on the main thread.
-        unsafe {
-            if set {
-                if let Some(e) = e.filter(|e| e.force_ff != 0) {
-                    reovim_set_fileformat(
-                        reovim_get_fileformat_force(
-                            reovim_base::live_state::current_buffer_ptr(),
-                            core::ptr::from_ref(e).cast(),
-                        ),
-                        2,
-                    );
-                } else if reovim_base::option_values::FILEFORMATS.first_byte() != 0 {
-                    reovim_set_fileformat(reovim_default_fileformat(), 2);
-                }
+        if set {
+            if let Some(e) = e.filter(|e| e.force_ff != 0) {
+                reovim_set_fileformat(forced_fileformat_index(e.force_ff), 2);
+            } else if reovim_base::option_values::FILEFORMATS.first_byte() != 0 {
+                reovim_set_fileformat(reovim_default_fileformat(), 2);
             }
-            if let Some(e) = e
-                && e.force_bin != 0
-                && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
-            {
-                let old = cur.read(reovim_base::typed_refs::buf::BINARY);
-                let new = i32::from(e.force_bin == 1);
-                cur.write(reovim_base::typed_refs::buf::BINARY, new);
-                reovim_set_options_bin(old, new, 2);
-            }
+        }
+        if let Some(e) = e
+            && e.force_bin != 0
+            && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
+        {
+            let old = cur.read(reovim_base::typed_refs::buf::BINARY);
+            let new = i32::from(e.force_bin == 1);
+            cur.write(reovim_base::typed_refs::buf::BINARY, new);
+            reovim_set_options_bin(old, new, 2);
         }
     }
 
@@ -76,12 +78,19 @@ mod encoding {
 
     #[cfg(test)]
     mod tests {
-        use super::build_enc_cmd;
+        use super::{build_enc_cmd, forced_fileformat_index};
 
         #[test]
         fn build_enc_cmd_prefixes_encoding() {
             assert_eq!(build_enc_cmd(b"utf-8"), b"e ++enc=utf-8");
             assert_eq!(build_enc_cmd(b""), b"e ++enc=");
+        }
+
+        #[test]
+        fn forced_fileformat_index_maps_unix_mac_dos() {
+            assert_eq!(forced_fileformat_index(i32::from(b'u')), 0);
+            assert_eq!(forced_fileformat_index(i32::from(b'd')), 1);
+            assert_eq!(forced_fileformat_index(i32::from(b'm')), 2);
         }
     }
 }

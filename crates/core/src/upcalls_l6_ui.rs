@@ -40,6 +40,7 @@ unsafe extern "Rust" {
     );
     pub safe fn reovim_upcall_l6u_c_restart(address: &core::ffi::CStr);
     pub safe fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr);
+    pub safe fn reovim_upcall_l6u_c_chdir(path: &core::ffi::CStr);
     pub safe fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>);
     pub safe fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>);
     /// The modes of the menu command `command`, by its prefix.
@@ -115,7 +116,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_gui_attached() -> B;
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_vim_beep(a: u32);
-    pub fn reovim_upcall_l6u_c_chdir(a: S);
     pub fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
     pub fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
     pub safe fn reovim_upcall_l6u_c_cmdline_pos(a: I, b: I);
@@ -329,6 +329,7 @@ mod ui_client_test_stubs {
     }
     pub fn reovim_upcall_l6u_c_restart(_: &core::ffi::CStr) {}
     pub fn reovim_upcall_l6u_c_msg_showcmd(_: &core::ffi::CStr) {}
+    pub fn reovim_upcall_l6u_c_chdir(_: &core::ffi::CStr) {}
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -365,7 +366,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_active() -> usize;
         reovim_upcall_l6u_busy_start();
         reovim_upcall_l6u_busy_stop();
-        reovim_upcall_l6u_c_chdir(S);
         reovim_upcall_l6u_c_cmdline_block_append(A);
         reovim_upcall_l6u_c_cmdline_block_hide();
         reovim_upcall_l6u_c_cmdline_block_show(A);
