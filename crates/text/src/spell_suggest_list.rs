@@ -694,7 +694,7 @@ mod spell_suggest_list_safe_tests {
             altscore: 50,
             salscore: false,
             had_bonus: false,
-            slang: core::ptr::null_mut(),
+            slang: None,
         };
         let s2 = super::Suggest {
             word: super::Suggest::owned_word(b"beta"),
@@ -704,7 +704,7 @@ mod spell_suggest_list_safe_tests {
             altscore: 50,
             salscore: false,
             had_bonus: false,
-            slang: core::ptr::null_mut(),
+            slang: None,
         };
         assert_eq!(s1.word_bytes(), b"alpha");
         assert_eq!(s1.word.last(), Some(&0));
@@ -780,7 +780,7 @@ mod spell_suggest_list_safe_tests {
             altscore,
             salscore: false,
             had_bonus: false,
-            slang: core::ptr::null_mut(),
+            slang: None,
         };
         let mut list = vec![
             make(b"delta", 200, 10),
