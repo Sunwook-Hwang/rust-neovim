@@ -3814,9 +3814,8 @@ fn parse_pattern_and_range(
         );
         let end_byte = rest.get(span.end).copied().unwrap_or(0);
         let last_pattern = span.end == 0 && i32::from(end_byte) == search_delimiter;
-        if span.end == 0 && !last_pattern {
-            None
-        } else if !last_pattern && is_empty_pattern_magic(&rest[..span.end], span.magic) {
+        if !last_pattern && (span.end == 0 || is_empty_pattern_magic(&rest[..span.end], span.magic))
+        {
             None
         } else {
             Some((pat_at as i32, span.end as i32, is_substitute))
@@ -4784,9 +4783,11 @@ fn reovim_command_line_next_histidx(state: &mut CommandLineState, next_match: bo
     let key = state.key;
     let history_keys = crate::options::host::cmdline_history_keys();
     // <Up> and <Down> look for a line that starts with the typed text.
-    let prefix = (key == history_keys[0] || key == history_keys[1])
-        .then(|| state.lookfor.as_deref())
-        .flatten();
+    let prefix = if key == history_keys[0] || key == history_keys[1] {
+        state.lookfor.as_deref()
+    } else {
+        None
+    };
     state.hiscnt =
         crate::options::host::cmdline_history_step(kind, state.hiscnt, start, prefix, next_match);
 }
