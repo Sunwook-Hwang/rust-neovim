@@ -500,8 +500,10 @@ mod test_stubs {
         )*};
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_autocmd_init() {}
+
     stub_zero! {
-        reovim_upcall_ev_ac_autocmd_init();
         reovim_upcall_ev_ac_autocmd_free_all_mem();
         reovim_upcall_ev_ac_aucmd_del_for_event_and_group(i32, i32);
         reovim_upcall_ev_ac_autocmd_delete_id(i64) -> bool;
