@@ -158,13 +158,13 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_enable_extended_underline(p0: V);
+    pub safe fn reovim_upcall_l6g_tui_enable_extended_underline();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_handle_term_mode(p0: V, p1: i32, p2: i32);
+    pub safe fn reovim_upcall_l6g_tui_handle_term_mode(p0: i32, p1: i32);
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_query_bg_color(p0: V);
+    pub safe fn reovim_upcall_l6g_tui_query_bg_color();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_set_size(p0: V, p1: i32, p2: i32);
+    pub safe fn reovim_upcall_l6g_tui_set_size(p0: i32, p1: i32);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_tui_startup_timeout(p0: V);
     #[cfg(not(test))]
@@ -250,10 +250,10 @@ mod tui_test_stubs {
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
         core::ptr::null()
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(_: V) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(_: V, _: i32, _: i32) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_: V) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(_: V, _: i32, _: i32) {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline() {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(_: i32, _: i32) {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color() {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(_: i32, _: i32) {}
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_: V) {}
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}

@@ -39,8 +39,7 @@ pub(super) fn reovim_tinput_term_response(input: InputRef, key: &Key) {
         return;
     };
     if key.kind == 6 && (text.starts_with(b"1$r4:3m") || text.starts_with(b"1$r0;4:3m")) {
-        // SAFETY: `InputRef` carries a live `TermInput` whose `tui` field points to a live `TUIData`.
-        unsafe { tui_enable_extended_underline(input.read(TUI)) };
+        tui_enable_extended_underline();
     }
     let mut bytes = Vec::with_capacity(2 + text.len());
     bytes.extend_from_slice(&[0x1b, marker]);
@@ -88,14 +87,8 @@ fn primary_device_attr(input: InputRef, params: &[CsiParam]) {
 
 pub(super) fn reovim_tinput_modereport(input: InputRef, key: &Key) {
     if let Some((_initial, mode, value)) = tk_mut(input).interpret_modereport(key) {
-        // SAFETY: `InputRef` carries a live `TermInput` with a valid `tui` field.
-        unsafe { tui_handle_term_mode(input.read(TUI), mode, value) };
+        tui_handle_term_mode(mode, value);
     }
-}
-
-fn handle_tui_bg_query_timeout(input: InputRef) {
-    // SAFETY: `input` is a validated live `TermInput` handle of the TUI.
-    unsafe { tui_query_bg_color(input.read(TUI)) }
 }
 
 pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
@@ -108,8 +101,7 @@ pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
         (b'c', _) if initial == b'?' => primary_device_attr(input, &params),
         (b't', [id, height, width, _, _]) if argument(id) == Some(48) => {
             if let (Some(height), Some(width)) = (argument(height), argument(width)) {
-                // SAFETY: `InputRef` carries a live `TermInput` with a valid `tui` field.
-                unsafe { tui_set_size(input.read(TUI), width, height) };
+                tui_set_size(width, height);
             }
         }
         (b'n', [arg]) => {
@@ -121,7 +113,7 @@ pub(super) fn reovim_tinput_unknown_csi(input: InputRef, key: &Key) {
             if let Some(timer) = input.read(BG_TIMER)
                 && timer_due_in(timer) == 0
             {
-                let _ = timer_start(timer, 100, 0, move || handle_tui_bg_query_timeout(input));
+                let _ = timer_start(timer, 100, 0, || tui_query_bg_color());
             }
         }
         _ => {}

@@ -61,27 +61,19 @@ pub mod upcall_exports {
         (&raw const tuir::REOVIM_TINPUT_LAYOUT).cast()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(_tui: *mut c_void) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline() {
         with_active(|tui| tui.enable_extended_underline());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_handle_term_mode")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(
-        _tui: *mut c_void,
-        mode: i32,
-        state: i32,
-    ) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(mode: i32, state: i32) {
         with_active(|tui| tui.handle_term_mode(mode, state));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_query_bg_color")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_tui: *mut c_void) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color() {
         with_active(|tui| tui.query_bg_color());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_set_size")]
-    pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(
-        _tui: *mut c_void,
-        width: i32,
-        height: i32,
-    ) {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(width: i32, height: i32) {
         with_active(|tui| tui.set_size(width, height));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_startup_timeout")]

@@ -613,22 +613,22 @@ const _: () = {
     check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_enable_extended_underline,
         l6g,
-        unsafe extern "C-unwind" fn(*mut c_void)
+        unsafe extern "C-unwind" fn()
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_handle_term_mode,
         l6g,
-        unsafe extern "C-unwind" fn(*mut c_void, i32, i32)
+        unsafe extern "C-unwind" fn(i32, i32)
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_query_bg_color,
         l6g,
-        unsafe extern "C-unwind" fn(*mut c_void)
+        unsafe extern "C-unwind" fn()
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_set_size,
         l6g,
-        unsafe extern "C-unwind" fn(*mut c_void, i32, i32)
+        unsafe extern "C-unwind" fn(i32, i32)
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_tui_startup_timeout,
