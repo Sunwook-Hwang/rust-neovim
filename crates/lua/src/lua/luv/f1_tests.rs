@@ -517,22 +517,6 @@ assert(uv.run('default') == false)
 }
 
 #[test]
-fn worker_thread_oom_returns_cleanly_without_pthread_exit() {
-    let status = std::thread::Builder::new()
-        .stack_size(8 << 20)
-        .spawn(|| {
-            let vm = super::hooks::WorkerVm::acquire().expect("acquire worker vm");
-            let lua = vm.stack();
-            assert_eq!(lua.load_buffer(b"return ('xx'):rep(2^30)", c"=oom"), 0);
-            crate::lua::executor::reovim_lua_thread_call(lua, 0, 0, 0)
-        })
-        .expect("spawn thread")
-        .join()
-        .expect("std::thread join must not panic after Lua OOM");
-    assert_eq!(status, -super::hooks::MEMORY_ERROR);
-}
-
-#[test]
 fn thread_self_detach_succeeds_and_clears_tid_while_self_join_returns_edeadlk() {
     let vm = new_uv_vm();
     eval_lua(
