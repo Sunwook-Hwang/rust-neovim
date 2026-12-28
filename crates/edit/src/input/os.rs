@@ -646,6 +646,7 @@ pub fn reovim_inbuf_poll(
     if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
         os_hf::profile_start();
     }
+    let mut ready = false;
     let mut blocking_guard = BlockingGuard::inactive();
     if (milliseconds == -1 || milliseconds > 0)
         && events != main_events()
@@ -653,18 +654,21 @@ pub fn reovim_inbuf_poll(
     {
         blocking_guard.set_blocking();
         run_waiting(before_blocking());
+        ready = reovim_os_input_ready(events);
     }
     let mut remaining = milliseconds as i64;
     let mut before = if remaining > 0 { os_hf::clock() } else { 0 };
-    while !reovim_os_input_ready(events) && !with_os_state(|s| s.eof) {
+    while !ready && !with_os_state(|s| s.eof) {
         if remaining == 0 {
             // The keys that waited are used up: here only an answer of the kernel for this very key counts.
             if !polled.is_some_and(|due| due.is_from_kernel()) {
                 crate::event::loop_state::poll_main_loop(0);
+                ready = reovim_os_input_ready(events);
             }
             break;
         }
         crate::event::loop_state::poll_main_loop(remaining);
+        ready = reovim_os_input_ready(events);
         if remaining > 0 {
             let now = os_hf::clock();
             remaining -= now.wrapping_sub(before).wrapping_div(1_000_000) as i64;
@@ -678,7 +682,7 @@ pub fn reovim_inbuf_poll(
     if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
         os_hf::profile_end();
     }
-    if reovim_os_input_ready(events) {
+    if ready {
         1
     } else if with_os_state(|s| s.eof) {
         -1

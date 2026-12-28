@@ -275,9 +275,9 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
         std::process::abort();
     }
     // The timer runs only for a wait with an end: a poll before a key does not look it up.
-    let timer = LOOP
-        .with(|state| state.timers.get())
-        .filter(|_| ms > 0)
+    let timer = (ms > 0)
+        .then(|| LOOP.with(|state| state.timers.get()))
+        .flatten()
         .map(|timers| timers.poll);
     if let Some(timer) = timer {
         LOOP.with(|state| state.poll_expired.set(false));

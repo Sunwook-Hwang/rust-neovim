@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
-use super::stack::{LuaStack, Slot, Stack};
+use super::stack::{At, LuaStack, Slot, Stack};
 use crate::allocation::Arena;
 use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
@@ -385,18 +385,11 @@ pub(crate) fn pop_string(
     }
 }
 
-pub(super) fn pop_integer_with_type_val(lua: LuaStack, kind: i32) -> Result<i64, ConvError> {
-    if kind != NUMBER {
-        lua.pop(1);
-        return Err(ConvError::ExpectedNumber);
-    }
-    let number = lua.to_number(-1);
-    lua.pop(1);
-    lua_number_to_i64(number).ok_or(ConvError::NotIntegral)
-}
-
 pub(super) fn pop_integer_val(lua: LuaStack) -> Result<i64, ConvError> {
-    pop_integer_with_type_val(lua, lua.type_at(-1))
+    let at = lua.top_slot();
+    let value = read_integer_at(lua, at);
+    lua.cut(at);
+    value
 }
 
 pub(super) fn pop_boolean(lua: LuaStack) -> bool {
@@ -406,19 +399,13 @@ pub(super) fn pop_boolean(lua: LuaStack) -> bool {
 }
 
 /// The value at `idx` as a boolean option: a number stands for whether it is not 0.
-pub(super) fn read_boolean_at(lua: LuaStack, idx: i32) -> Result<bool, ConvError> {
+pub(super) fn read_boolean_at(lua: LuaStack, idx: impl At) -> Result<bool, ConvError> {
     match lua.type_at(idx) {
         BOOLEAN => Ok(lua.to_bool(idx)),
         NUMBER => Ok(lua.to_number(idx) != 0.0),
         NIL => Ok(false),
         _ => Err(ConvError::NotBoolean),
     }
-}
-
-pub(super) fn pop_boolean_strict_val(lua: LuaStack) -> Result<bool, ConvError> {
-    let res = read_boolean_at(lua, -1);
-    lua.pop(1);
-    res
 }
 
 pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
@@ -433,14 +420,15 @@ pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
 }
 
 pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
-    let res = read_handle_at(lua, -1);
-    lua.pop(1);
-    res
+    let at = lua.top_slot();
+    let value = read_handle_at(lua, at);
+    lua.cut(at);
+    value
 }
 
 /// Pure Safe Rust stack-index scalar readers for `nlua_api_*` wrappers (zero pop, zero arena copy).
 #[inline(always)]
-pub(super) fn read_handle_at(lua: LuaStack, idx: i32) -> Result<i32, ConvError> {
+pub(super) fn read_handle_at(lua: LuaStack, idx: impl At) -> Result<i32, ConvError> {
     if lua.type_at(idx) != NUMBER {
         return Err(ConvError::ExpectedNumber);
     }
@@ -448,7 +436,7 @@ pub(super) fn read_handle_at(lua: LuaStack, idx: i32) -> Result<i32, ConvError> 
 }
 
 #[inline(always)]
-pub(super) fn read_integer_at(lua: LuaStack, idx: i32) -> Result<i64, ConvError> {
+pub(super) fn read_integer_at(lua: LuaStack, idx: impl At) -> Result<i64, ConvError> {
     if lua.type_at(idx) != NUMBER {
         return Err(ConvError::ExpectedNumber);
     }
@@ -456,7 +444,7 @@ pub(super) fn read_integer_at(lua: LuaStack, idx: i32) -> Result<i64, ConvError>
 }
 
 #[inline(always)]
-pub(super) fn read_float_at(lua: LuaStack, idx: i32) -> Result<f64, ConvError> {
+pub(super) fn read_float_at(lua: LuaStack, idx: impl At) -> Result<f64, ConvError> {
     if lua.type_at(idx) != NUMBER {
         return Err(ConvError::ExpectedNumber);
     }
@@ -1183,35 +1171,39 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
 pub(crate) use pop_value as reovim_lua_pop_value;
 
 /// Pure Safe Rust integer or highlight-group-name reader for `pop_keydict`.
-fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError> {
-    let kind = lua.type_at(-1);
-    if highlight && kind == STRING {
-        let bytes = lua.bytes_at(-1);
-        let group = if bytes.is_empty() {
-            0
-        } else {
-            i64::from(reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(bytes))
-        };
-        lua.pop(1);
-        return Ok(group);
+/// The value of a highlight group: its name or its number.
+fn read_highlight_at(lua: LuaStack, at: Slot) -> Result<i64, ConvError> {
+    if lua.type_at(at) != STRING {
+        return read_integer_at(lua, at);
     }
-    pop_integer_with_type_val(lua, kind)
+    let name = lua.bytes_at(at);
+    if name.is_empty() {
+        return Ok(0);
+    }
+    Ok(i64::from(
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(name),
+    ))
 }
 
-/// Pops the value on the top of the stack into `slot`. `false` when the slot holds a type that
-/// only the arena converters of `pop_keydict` read.
-fn pop_keydict_scalar(lua: LuaStack, slot: &mut KeySlot<'_>) -> Result<bool, ConvError> {
-    match slot {
-        KeySlot::Boolean(field) => **field = pop_boolean_strict_val(lua)?,
-        KeySlot::Integer(field) => **field = pop_keydict_integer(lua, false)?,
-        KeySlot::Highlight(field) => **field = pop_keydict_integer(lua, true)?,
-        KeySlot::Float(field) => **field = pop_float_val(lua)?,
+/// Takes the value in `at`, the top of the stack, off into `field`. `false`, with the value still there,
+/// when the field holds a type that only the arena converters of `pop_keydict` read.
+fn pop_keydict_scalar(lua: LuaStack, at: Slot, field: &mut KeySlot<'_>) -> Result<bool, ConvError> {
+    let read = match field {
+        KeySlot::Boolean(field) => read_boolean_at(lua, at).map(|value| **field = value),
+        KeySlot::Integer(field) => read_integer_at(lua, at).map(|value| **field = value),
+        KeySlot::Highlight(field) => read_highlight_at(lua, at).map(|value| **field = value),
+        KeySlot::Float(field) => {
+            return pop_float_val(lua)
+                .map(|value| **field = value)
+                .map(|()| true);
+        }
         KeySlot::Buffer(field) | KeySlot::Window(field) | KeySlot::Tabpage(field) => {
-            **field = pop_handle_val(lua)?;
+            read_handle_at(lua, at).map(|value| **field = value)
         }
         _ => return Ok(false),
-    }
-    Ok(true)
+    };
+    lua.cut(at);
+    read.map(|()| true)
 }
 
 /// Fills `options` from the table on the top of the stack and pops the table. On an error in a
@@ -1224,20 +1216,22 @@ pub(crate) fn pop_keydict(
     error: &mut ApiError,
 ) {
     {
-        if lua.type_at(-1) != TABLE {
+        let table = lua.top_slot();
+        if lua.type_at(table) != TABLE {
             write_conv_error(error, ConvError::ExpectedTable);
             lua.set_top(0);
             return;
         }
+        let (key_at, value_at) = (table.above(1), table.above(2));
         lua.push_nil();
-        while lua.next(-2) {
-            let key = lua.bytes_at(-2);
+        while lua.next(table) {
+            let key = lua.bytes_at(key_at);
             let Some((name, mut slot)) = options.open(key) else {
                 set_error(error, 1, &[b"invalid key: ", truncate_at_nul(key)].concat());
-                lua.pop(3);
+                lua.cut(table);
                 return;
             };
-            match pop_keydict_scalar(lua, &mut slot) {
+            match pop_keydict_scalar(lua, value_at, &mut slot) {
                 Ok(true) => {}
                 Err(wrong) => write_conv_error(error, wrong),
                 Ok(false) => match slot {
@@ -1254,7 +1248,7 @@ pub(crate) fn pop_keydict(
                 break;
             }
         }
-        lua.pop(1);
+        lua.cut(table);
     }
 }
 
@@ -1529,30 +1523,30 @@ mod tests {
         let (mut flag, mut number, mut float, mut handle) = (false, 0, 0.0, 0);
 
         lua.push_bool(true);
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Boolean(&mut flag));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Boolean(&mut flag));
         assert_eq!((popped, flag), (Ok(true), true));
 
         lua.push_number(42.0);
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Integer(&mut number));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Integer(&mut number));
         assert_eq!((popped, number), (Ok(true), 42));
 
         lua.push_bytes(b"");
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Highlight(&mut number));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Highlight(&mut number));
         assert_eq!((popped, number), (Ok(true), 0));
 
         lua.push_number(3.5);
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Float(&mut float));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Float(&mut float));
         assert_eq!((popped, float), (Ok(true), 3.5));
 
         lua.push_number(7.0);
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Window(&mut handle));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Window(&mut handle));
         assert_eq!((popped, handle), (Ok(true), 7));
 
         lua.push_bytes(b"bad");
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::Boolean(&mut flag));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Boolean(&mut flag));
         assert_eq!((popped, flag), (Err(ConvError::NotBoolean), true));
 
-        let popped = pop_keydict_scalar(lua, &mut KeySlot::LuaRef(&mut handle));
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::LuaRef(&mut handle));
         assert_eq!((popped, handle), (Ok(false), 7));
     }
 }
