@@ -8,19 +8,14 @@ use super::{
 };
 use crate::value::ex_command::ExCommand;
 use crate::{
-    autocmd::{context, dispatch},
+    autocmd::context,
     fold,
-    options::load,
-    storage::{buffer, change::notify, undo},
+    storage::{change::notify, undo},
     value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
-use core::{
-    ffi::{CStr, c_long},
-    mem::MaybeUninit,
-    ptr,
-};
-use reovim_base::typed_refs::BufferRef;
+use core::ffi::c_long;
+use reovim_base::typed_refs::{BufferRef, buf, win};
 
 pub(super) struct Commands {
     pub(super) get: i32,
@@ -120,117 +115,89 @@ fn current_buffer_slot() -> Option<usize> {
 }
 
 fn finish() {
-    // SAFETY: Main-thread diff update and redraw after `:diffget`/`:diffput`.
-    unsafe {
-        let update = diff_update_host();
-        reovim_base::diff_state::set_diff_busy(false);
-        if reovim_base::diff_state::diff_pending() {
-            reovim_ex_diffupdate(false);
-        }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
-            crate::value::window::host::curwin(),
-        );
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
-        if current_diff(|diff| diff.blocks.is_empty()) {
-            for window in reovim_base::live_state::windows() {
-                let win = window.as_ptr();
-                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::DIFF)
-                    != 0
-                    && *load::<*const u8>(win, crate::fold::host::method()) == b'd'
-                    && load::<i32>(win, crate::fold::host::enabled()) != 0
-                {
-                    fold::update_all(
-                        &mut reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                            .as_live_mut(),
-                    );
-                }
+    let update = diff_update_host();
+    reovim_base::diff_state::set_diff_busy(false);
+    if reovim_base::diff_state::diff_pending() {
+        reovim_ex_diffupdate(false);
+    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(crate::value::window::host::curwin());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
+    if current_diff(|diff| diff.blocks.is_empty()) {
+        for window in reovim_base::live_state::windows() {
+            let is_diff_fold = window.read_cstr_bytes(win::FOLDMETHOD).first() == Some(&b'd');
+            if window.read(win::DIFF) != 0 && is_diff_fold && window.read(win::FOLDENABLE) != 0 {
+                fold::update_all(&mut window.to_mut());
             }
         }
-        if reovim_base::diff_state::diff_pending() {
-            reovim_base::diff_state::set_diff_pending(false);
-        } else {
-            diff_redraw(false);
-            crate::autocmd::fire(crate::autocmd::AutoEvent::current(update.updated_event));
-        }
+    }
+    if reovim_base::diff_state::diff_pending() {
+        reovim_base::diff_state::set_diff_pending(false);
+    } else {
+        diff_redraw(false);
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(update.updated_event));
     }
 }
 
 /// `:diffget` and `:diffput`.
 pub fn reovim_ex_diffgetput(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
-    unsafe {
-        let commands = diff_command_host();
-        let Some(current) = current_buffer_slot() else {
-            (commands.error)(99, b"");
-            return;
-        };
-        let Some(other) = select_other(e) else {
-            return;
-        };
-        reovim_base::diff_state::set_diff_busy(true);
-        if e.addr_count == 0 {
-            include_neighbor(e);
-        }
-        let mut save = AutoCommandSave::default();
-        if e.cmdidx != commands.get {
-            let target =
-                current_diff(|diff| diff.buffers[other]).expect("the buffer is in the diff");
-            context::reovim_autocmd_prepare(&mut save, target.as_live());
-        }
-        let (from, to) = if e.cmdidx == commands.get {
-            (other, current)
-        } else {
-            (current, other)
-        };
-        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            reovim_base::live_state::current_buffer_ptr(),
-        )
-        .read(reovim_state::typed_refs::buf::CHANGED)
-            == 0
-        {
-            notify::reovim_change_warning(reovim_base::live_state::current_buffer_ptr(), 0);
-            if current_buffer_slot() != Some(to) {
-                (commands.error)(787, b"");
-                finish();
-                return;
-            }
-        }
-        reovim_diffgetput(e.addr_count, current, from, to, e.line1, e.line2);
-        if e.cmdidx != commands.get {
-            if reovim_base::editor_globals::key_typed() {
-                undo::reovim_undo_sync(false);
-            }
-            context::reovim_autocmd_restore(&mut save);
-        }
-        finish();
+    let commands = diff_command_host();
+    let Some(current) = current_buffer_slot() else {
+        (commands.error)(99, b"");
+        return;
+    };
+    let Some(other) = select_other(e) else {
+        return;
+    };
+    reovim_base::diff_state::set_diff_busy(true);
+    if e.addr_count == 0 {
+        include_neighbor(e);
     }
+    let mut save = AutoCommandSave::default();
+    if e.cmdidx != commands.get {
+        let target = current_diff(|diff| diff.buffers[other]).expect("the buffer is in the diff");
+        context::reovim_autocmd_prepare(&mut save, target.as_live());
+    }
+    let (from, to) = if e.cmdidx == commands.get {
+        (other, current)
+    } else {
+        (current, other)
+    };
+    if reovim_base::live_state::current_buffer().is_some_and(|b| b.read(buf::CHANGED) == 0) {
+        notify::reovim_change_warning(reovim_base::live_state::current_buffer_ptr(), 0);
+        if current_buffer_slot() != Some(to) {
+            (commands.error)(787, b"");
+            finish();
+            return;
+        }
+    }
+    reovim_diffgetput(e.addr_count, current, from, to, e.line1, e.line2);
+    if e.cmdidx != commands.get {
+        if reovim_base::editor_globals::key_typed() {
+            undo::reovim_undo_sync(false);
+        }
+        context::reovim_autocmd_restore(&mut save);
+    }
+    finish();
 }
 
 pub extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
-    // SAFETY: Main-thread Normal-mode `do`/`dp` handler on `curbuf`/`curwin`.
-    unsafe {
-        let h = diff_command_host();
-        if crate::value::window::host::curbuf_live()
-            .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
-        {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.operator_beep);
-            return;
-        }
-        let mut arg = if count == 0 {
-            Vec::new()
-        } else {
-            count.to_string().into_bytes()
-        };
-        arg.push(0);
-        let mut e = Exarg::new();
-        e.cmdidx = if put { h.put } else { h.get };
-        e.line1 = load(
-            reovim_base::live_state::current_window_ptr(),
-            crate::value::window::host::win_cursor(),
-        );
-        e.line2 = e.line1;
-        let mut command = ExCommand::with_line(&mut e, arg, 0).expect("the count ends in a NUL");
-        reovim_ex_diffgetput(&mut command);
+    let h = diff_command_host();
+    if crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
+    {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.operator_beep);
+        return;
     }
+    let mut arg = if count == 0 {
+        Vec::new()
+    } else {
+        count.to_string().into_bytes()
+    };
+    arg.push(0);
+    let mut e = Exarg::new();
+    e.cmdidx = if put { h.put } else { h.get };
+    e.line1 = reovim_base::live_state::current_window().map_or(0, |win| win.read(win::CURSOR).line);
+    e.line2 = e.line1;
+    let mut command = ExCommand::with_line(&mut e, arg, 0).expect("the count ends in a NUL");
+    reovim_ex_diffgetput(&mut command);
 }

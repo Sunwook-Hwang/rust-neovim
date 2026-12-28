@@ -115,6 +115,12 @@ pub fn buffer_file<'a>(buf: &'a LiveBuffer<'_>) -> Option<&'a MemFile> {
     cached_lines_of(*buf).file.as_deref()
 }
 
+/// Sets or clears `ML_EMPTY` on `buf`, returning whether it was set before.
+#[inline]
+pub fn set_has_no_lines(buf: &mut LiveBufferMut<'_>, empty: bool) -> bool {
+    lines_mut(buf).set_no_lines(empty)
+}
+
 #[inline]
 fn is_large_file(buf: &LiveBufferMut<'_>) -> bool {
     crate::large_file::is_active(buf.as_ref())

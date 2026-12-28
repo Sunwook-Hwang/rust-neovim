@@ -1,21 +1,13 @@
 //! Compute inline highlights by diffing newline-delimited grapheme or word tokens.
 use super::{
     Block, BlockSpan, Buffers, SLOTS, active_slots,
-    engine::reovim_diff_file_internal,
+    engine::diff_texts,
     hunk::{self, Hunk},
     listed_buffers,
-    retired::diff_update_host,
 };
-use crate::{
-    linematch::File, options::load, storage::memline::with_buf_line,
-    text_unicode::reovim_text_charlen, unicode::char2bytes_slice, utf8::decode_with_length_slice,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::storage::memline::{buffer_file, with_buf_line};
 use reovim_base::diff_store::Change;
-use reovim_base::diff_text::{ALL_SPACE, Token, WORD, is_only_separators, tokenize};
+use reovim_base::diff_text::{Token, WORD, is_only_separators, tokenize};
 
 /// Whether `text` starts with a character that `table` ('iskeyword') or Unicode puts in words.
 fn is_word(text: &[u8], table: &[u64; 4]) -> bool {
@@ -161,89 +153,68 @@ fn map_change(block: &Block, maps: &Maps) -> Change {
     change
 }
 
-fn mmfile(bytes: &mut [u8]) -> Option<File> {
-    Some(File {
-        data: bytes.as_mut_ptr(),
-        size: i32::try_from(bytes.len()).ok()?,
-    })
-}
-
 /// Computes the changes inside the lines of `block`; none when the texts cannot be compared.
 pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffers) -> Vec<Change> {
     let arabic = crate::value::mbyte::arabic_shaping();
-    // SAFETY: the caller checked that the buffers have all lines of `block`, and a buffer leaves
-    // the list before it is freed.
-    unsafe {
-        let flags = reovim_base::diff_state::diff_flags();
-        let update = diff_update_host();
-        let algorithm = reovim_base::diff_state::diff_algorithm() | 1 << 23;
-        let mut maps: Maps = core::array::from_fn(|_| Vec::new());
-        let mut original = Vec::new();
-        let mut peer = Vec::new();
-        let mut base = None;
-        let mut table = [0u64; 4];
-        let mut blocks: Vec<Block> = Vec::new();
-        let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
-        let mut ok = true;
-        for (i, map) in maps.iter_mut().enumerate() {
-            let Some(buf) = listed_buffers(&buffers)[i] else {
-                continue;
-            };
-            if load::<*mut c_void>(buf.as_ptr(), update.memfile).is_null() {
-                continue;
+    let flags = reovim_base::diff_state::diff_flags();
+    let algorithm = reovim_base::diff_state::diff_algorithm() | 1 << 23;
+    let mut maps: Maps = core::array::from_fn(|_| Vec::new());
+    let mut original = Vec::new();
+    let mut peer = Vec::new();
+    let mut base = None;
+    let mut table = [0u64; 4];
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
+    let mut ok = true;
+    for (i, map) in maps.iter_mut().enumerate() {
+        let Some(buf) = listed_buffers(&buffers)[i] else {
+            continue;
+        };
+        if buffer_file(&buf).is_none() {
+            continue;
+        }
+        if block.count[i] == 0 {
+            buffers[i] = None;
+            continue;
+        }
+        let slot = *base.get_or_insert(i);
+        if i == slot {
+            table = buf.read(reovim_state::typed_refs::buf::CHARTAB);
+        }
+        let bytes = if i == slot { &mut original } else { &mut peer };
+        bytes.clear();
+        for off in 0..block.count[i] {
+            with_buf_line(buf, block.line[i] + off, |line| {
+                tokenize(
+                    line,
+                    off,
+                    flags,
+                    arabic,
+                    |text| is_word(text, &table),
+                    bytes,
+                    map,
+                );
+            });
+        }
+        if i != slot {
+            ok = diff_texts(&original, &peer, algorithm, flags, |hunk| hunks.push(hunk));
+            if !ok {
+                break;
             }
-            if block.count[i] == 0 {
-                buffers[i] = None;
-                continue;
-            }
-            let slot = *base.get_or_insert(i);
-            if i == slot {
-                table = buf.read(reovim_state::typed_refs::buf::CHARTAB);
-            }
-            let bytes = if i == slot { &mut original } else { &mut peer };
-            bytes.clear();
-            for off in 0..block.count[i] {
-                with_buf_line(buf, block.line[i] + off, |line| {
-                    tokenize(
-                        line,
-                        off,
-                        flags,
-                        arabic,
-                        |text| is_word(text, &table),
-                        bytes,
-                        map,
-                    );
-                });
-            }
-            if i != slot {
-                ok = match (mmfile(&mut original), mmfile(&mut peer)) {
-                    (Some(mut a), Some(mut b)) => reovim_diff_file_internal(
-                        &mut a,
-                        &mut b,
-                        (&raw mut hunks).cast(),
-                        algorithm,
-                        flags,
-                    ),
-                    _ => false,
-                };
-                if !ok {
-                    break;
-                }
-                // The line merger uses slot zero for the reference token stream.
-                hunk::merge_internal(&mut blocks, &buffers, 0, i, &hunks);
-                hunks.clear();
+            // The line merger uses slot zero for the reference token stream.
+            hunk::merge_internal(&mut blocks, &buffers, 0, i, &hunks);
+            hunks.clear();
+        }
+    }
+    if ok {
+        if let Some(slot) = base {
+            if flags & WORD != 0 {
+                refine_words(&mut blocks, &maps, &buffers, slot, block.line[slot], &table);
+            } else {
+                refine_chars(&mut blocks, &maps[slot], slot);
             }
         }
-        if ok {
-            if let Some(slot) = base {
-                if flags & WORD != 0 {
-                    refine_words(&mut blocks, &maps, &buffers, slot, block.line[slot], &table);
-                } else {
-                    refine_chars(&mut blocks, &maps[slot], slot);
-                }
-            }
-            return blocks.iter().map(|cur| map_change(cur, &maps)).collect();
-        }
+        return blocks.iter().map(|cur| map_change(cur, &maps)).collect();
     }
     Vec::new()
 }

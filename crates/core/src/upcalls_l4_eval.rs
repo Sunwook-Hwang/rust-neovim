@@ -82,8 +82,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_v_set_nr(a: N, b: i64);
     pub safe fn reovim_upcall_l4e_v_set_type(a: N, b: N);
     pub safe fn reovim_upcall_l4e_v_set_char(a: N);
-    pub fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
-    pub fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
@@ -419,6 +417,18 @@ unsafe extern "Rust" {
         key: &core::ffi::CStr,
         new: Option<&Tv>,
         old: Option<&Tv>,
+    );
+    /// Runs 'diffexpr' on `a`, `b`, and `out`.
+    pub safe fn reovim_upcall_l4e_v_diff(
+        a: Option<&core::ffi::CStr>,
+        b: Option<&core::ffi::CStr>,
+        c: Option<&core::ffi::CStr>,
+    );
+    /// Runs 'patchexpr' on `a`, `b`, and `out`.
+    pub safe fn reovim_upcall_l4e_v_patch(
+        a: Option<&core::ffi::CStr>,
+        b: Option<&core::ffi::CStr>,
+        c: Option<&core::ffi::CStr>,
     );
     /// Runs 'charconvert' to make `output` in the encoding `to` from the file `input` in `from`.
     pub safe fn reovim_upcall_l4e_v_charconvert(
@@ -763,6 +773,20 @@ mod link_test_stubs {
     ) {
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_diff(
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+    ) {
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_patch(
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+        _: Option<&core::ffi::CStr>,
+    ) {
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_v_charconvert(
         _: &core::ffi::CStr,
         _: &core::ffi::CStr,
@@ -873,7 +897,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_transchar(N, &mut [u8; 11]);
         reovim_upcall_l4e_t_vim_isprintc(N) -> B;
         reovim_upcall_l4e_t_vim_iswordp_buf(U, V) -> B;
-        reovim_upcall_l4e_v_diff(U, U, U);
         reovim_upcall_l4e_v_get_nr(N) -> i64;
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
         reovim_upcall_l4e_v_reset_options();

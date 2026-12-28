@@ -1,11 +1,9 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
 use crate::filesystem::operations::os_remove;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 pub(super) use reovim_base::diff_external::Hunk;
 use reovim_base::diff_external::{parse_diff_ed, parse_diff_unified};
 use std::io::{self, BufRead};
-
-pub(super) use crate::ffi::libc_ext::fclose;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -75,36 +73,13 @@ fn extract_hunk<R: BufRead>(reader: &mut R, style: &mut Style) -> Option<Hunk> {
     None
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
-    old: i32,
-    old_count: i32,
-    new: i32,
-    new_count: i32,
-    data: *mut c_void,
-) -> i32 {
-    // SAFETY: `data` points to a live `Vec<Hunk>` passed by `reovim_diff_file_internal`.
-    unsafe {
-        let hunks = &mut *data.cast::<Vec<Hunk>>();
-        hunks.push(Hunk {
-            old_line: old + 1,
-            old_count,
-            new_line: new + 1,
-            new_count,
-        });
-    }
-    0
-}
-
 use super::{Block, Buffers, diff_copy_entry, update_current_diff};
-use core::ptr;
 
-pub(super) fn reovim_clear_diffin(filename: Option<&CStr>, data: &mut *mut u8) {
+pub(super) fn reovim_clear_diffin(filename: Option<&CStr>, data: &mut Vec<u8>) {
     if let Some(filename) = filename {
         os_remove(filename);
     } else {
-        // SAFETY: `data` is null or the allocation of the internal diff, freed once.
-        unsafe { crate::allocation::xfree((*data).cast()) };
-        *data = ptr::null_mut();
+        *data = Vec::new();
     }
 }
 

@@ -6,9 +6,8 @@ use reovim_base::diff_options::{CLOSE_OFF, FILLER, HIDDEN_OFF, HORIZONTAL, INTER
 
 /// Takes over `option` as 'diffopt'. The redraw at the end recomputes the folds, so every value it
 /// reads is stored before it.
-pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `'diffopt'` C string.
-    let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
+pub(super) fn reovim_diffopt_changed(option: &CStr) -> bool {
+    let Some(values) = parse(option.to_bytes()) else {
         return false;
     };
     if reovim_base::diff_state::diff_flags() != values.flags
@@ -40,7 +39,6 @@ pub(super) extern "C" fn reovim_diffopt_closeoff(flags: i32) -> bool {
 pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
     flags & FILLER != 0
 }
-pub(super) fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
-    // SAFETY: `diffexpr` is a valid NUL-terminated `'diffexpr'` option string.
-    flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
+pub(super) fn reovim_diff_internal(flags: i32, diffexpr: &CStr) -> bool {
+    flags & INTERNAL != 0 && diffexpr.is_empty()
 }

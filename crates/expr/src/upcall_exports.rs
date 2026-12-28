@@ -255,8 +255,14 @@ mod c6b {
     }
     e!(safe reovim_upcall_l4e_v_set_type, (a: N, b: N), ev::set_vim_type(a, b));
     e!(safe reovim_upcall_l4e_v_set_char, (a: N), ev::set_vim_char(a));
-    e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), false));
-    e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::file_expression((!a.is_null()).then(|| CStr::from_ptr(a.cast())), (!b.is_null()).then(|| CStr::from_ptr(b.cast())), (!c.is_null()).then(|| CStr::from_ptr(c.cast())), true));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_diff(a: Option<&CStr>, b: Option<&CStr>, c: Option<&CStr>) {
+        ev::file_expression(a, b, c, false);
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_patch(a: Option<&CStr>, b: Option<&CStr>, c: Option<&CStr>) {
+        ev::file_expression(a, b, c, true);
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_charconvert(
         from: &CStr,

@@ -1,30 +1,10 @@
 //! Byte-based line similarity for Neovim's multi-buffer diff alignment.
-use core::slice;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct File {
     pub data: *mut u8,
     pub size: i32,
-}
-
-impl File {
-    fn bytes(&self) -> &[u8] {
-        if self.size == 0 {
-            &[]
-        } else {
-            // SAFETY: Caller guarantees `self.data` is valid for `self.size` readable bytes.
-            unsafe { slice::from_raw_parts(self.data, self.size as usize) }
-        }
-    }
-
-    fn optional_bytes(&self) -> Option<&[u8]> {
-        if self.data.is_null() {
-            None
-        } else {
-            Some(self.bytes())
-        }
-    }
 }
 
 const ROW: usize = 800;
@@ -692,18 +672,6 @@ pub fn linematch_slices(buffers: &[Option<&[u8]>], lengths: &[i32], white: bool)
     }
     decisions.reverse();
     decisions
-}
-
-/// The descriptors borrow xdiff input storage for this invocation only.
-pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
-    if files.len() != lengths.len() || lengths.len() > 8 {
-        return Vec::new();
-    }
-    let mut slices: [Option<&[u8]>; 8] = [None; 8];
-    for (dst, file) in slices[..files.len()].iter_mut().zip(files) {
-        *dst = file.optional_bytes();
-    }
-    linematch_slices(&slices[..files.len()], lengths, white)
 }
 
 #[cfg(test)]

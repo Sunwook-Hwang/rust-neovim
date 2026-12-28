@@ -20,10 +20,9 @@ pub(crate) mod windows;
 pub use edit::diff_mark_adjust;
 pub use status::reovim_diff_redraw;
 
-use crate::allocation::xfree;
-use crate::linematch::{File, linematch_nbuffers};
+use crate::linematch::linematch_slices;
 use crate::value::window::host::{curbuf_live, curwin_live, curwin_live_mut, firstwin_live};
-use core::{ffi::c_void, ops::Range, ptr};
+use core::ops::Range;
 use reovim_base::arena::TabpageId;
 use reovim_base::diff_blocks::{
     BlockSpan, active_indices, active_mask, active_slots, apply_linematch,
@@ -79,35 +78,6 @@ fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
     max_diff_length(&block.count, active_mask(buffers))
 }
 
-/// RAII guard owning temporary `File` buffers allocated by `reovim_diff_write_buffer`.
-struct OwnedDiffFiles {
-    files: [File; SLOTS],
-    used: usize,
-}
-
-impl OwnedDiffFiles {
-    fn new() -> Self {
-        Self {
-            files: [File {
-                data: ptr::null_mut(),
-                size: 0,
-            }; SLOTS],
-            used: 0,
-        }
-    }
-}
-
-impl Drop for OwnedDiffFiles {
-    fn drop(&mut self) {
-        // SAFETY: Every `File::data` in `files[..used]` was allocated by `reovim_diff_write_buffer` or is null.
-        unsafe {
-            for file in &self.files[..self.used] {
-                xfree(file.data.cast());
-            }
-        }
-    }
-}
-
 /// Line up the lines of a block. Returns the blocks to use instead of it, none to keep it as it
 /// is, or `None` when the text could not be read.
 fn linematch_blocks(
@@ -116,37 +86,28 @@ fn linematch_blocks(
     white: bool,
     ignore_case: bool,
 ) -> Option<Vec<BlockSpan>> {
-    let mut owned = OwnedDiffFiles::new();
+    let mut texts: [Option<Vec<u8>>; SLOTS] = core::array::from_fn(|_| None);
     let mut lengths = [0; SLOTS];
-    let decisions = {
-        for (slot, buffer) in buffers.iter().enumerate() {
-            let Some(buffer) = buffer else {
-                continue;
-            };
-            let count = initial.count[slot];
-            if count > 0 {
-                let start = initial.line[slot];
-                // SAFETY: a buffer leaves the list before it is freed, and the block is in it.
-                let written = unsafe {
-                    engine::reovim_diff_write_buffer(
-                        buffer.as_ptr(),
-                        &mut owned.files[owned.used],
-                        start,
-                        start + (count - 1),
-                        ignore_case,
-                    )
-                };
-                if !written {
-                    return None;
-                }
-            }
-            lengths[owned.used] = count;
-            owned.used += 1;
+    let mut used = 0;
+    for (slot, buffer) in buffers.iter().enumerate() {
+        let Some(buffer) = buffer else {
+            continue;
+        };
+        let count = initial.count[slot];
+        if count > 0 {
+            let start = initial.line[slot];
+            let live_buf = buffer.as_live();
+            texts[used] = engine::write_buffer(live_buf, start, start + (count - 1), ignore_case)?;
         }
-        // SAFETY: `files[..used]` were filled above or are empty, with their line counts.
-        unsafe { linematch_nbuffers(&owned.files[..owned.used], &lengths[..owned.used], white) }
-    };
-    if decisions.is_empty() && lengths[..owned.used].iter().any(|&n| n > 0) {
+        lengths[used] = count;
+        used += 1;
+    }
+    let mut slices: [Option<&[u8]>; SLOTS] = [None; SLOTS];
+    for (dst, text) in slices[..used].iter_mut().zip(&texts[..used]) {
+        *dst = text.as_deref();
+    }
+    let decisions = linematch_slices(&slices[..used], &lengths[..used], white);
+    if decisions.is_empty() && lengths[..used].iter().any(|&n| n > 0) {
         return Some(Vec::new());
     }
     Some(plan_linematch_blocks(

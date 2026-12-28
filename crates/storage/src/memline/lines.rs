@@ -92,6 +92,18 @@ impl Lines {
         self.flags & NO_LINES != 0
     }
 
+    /// Sets or clears `ML_EMPTY` (`NO_LINES`), returning its previous state.
+    #[inline]
+    pub fn set_no_lines(&mut self, empty: bool) -> bool {
+        let was = self.has_no_lines();
+        if empty {
+            self.flags |= NO_LINES;
+        } else {
+            self.flags &= !NO_LINES;
+        }
+        was
+    }
+
     #[inline]
     pub fn cache_is(&self, any: CacheFlags) -> bool {
         self.flags & any.0 != 0

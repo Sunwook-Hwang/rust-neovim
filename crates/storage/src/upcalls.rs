@@ -137,15 +137,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_storage_open_file(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
-    /// `diff::hunk::reovim_xdiff_out` callback for `diff_engine`.
-    pub fn reovim_upcall_l2_diff_xdiff_out(
-        sa: i32,
-        ca: i32,
-        sb: i32,
-        cb: i32,
-        priv_: *mut c_void,
-    ) -> i32;
-    /// `memline::reovim_ml_get_length` callback for `diff_engine`.
     /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.

@@ -23,8 +23,7 @@ pub struct Emit {
     pub out_hunk: *mut c_void,
     pub out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
 }
-use crate::allocation::xmalloc;
-use core::{ffi::CStr, ptr};
+use reovim_base::diff_external::Hunk;
 use reovim_base::text_unicode::reovim_text_charlen;
 
 const MAX_DIFF_FILE_SIZE: i32 = 1024 * 1024 * 1023;
@@ -38,6 +37,7 @@ fn fold_ascii_byte(byte: u8) -> u8 {
     }
 }
 
+#[cfg(test)]
 fn copy_escaped_line(source: &[u8], destination: &mut [u8]) {
     for (to, &from) in destination.iter_mut().zip(source) {
         *to = if from == b'\n' { 0 } else { from };
@@ -90,62 +90,66 @@ fn folded_line(source: &[u8], destination: &mut [u8], arabic: bool) {
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_write_buffer(
-    buffer: *mut c_void,
-    out: *mut File,
+/// Serializes lines `start..=end` (or through the last line when `end < 0`) of `buf` for xdiff
+/// and linematch. Each line ends at its first NUL (`memline::line_text`).
+///
+/// Returns `None` on `i32` size overflow, `Some(None)` when `buf` has no lines or `end < start`,
+/// and `Some(Some(bytes))` otherwise.
+pub fn write_buffer(
+    buf: LiveBuffer<'_>,
     start: i32,
     end: i32,
     ignore_case: bool,
-) -> bool {
-    // SAFETY: Caller guarantees `buffer` is a live editor buffer and `out` is writable.
-    unsafe {
-        let Some(live_buf) = LiveBuffer::find(buffer) else {
-            return false;
-        };
-        let end = if end < 0 { live_buf.line_count() } else { end };
-        out.write(File {
-            data: ptr::null_mut(),
-            size: 0,
-        });
-        if live_buf.has_no_lines() || end < start {
-            return true;
-        }
-        let mut size = 0i32;
-        for n in start..=end {
-            let len = crate::memline::buf_line_len(live_buf, n);
-            let Some(next) = size.checked_add(len).and_then(|s| s.checked_add(1)) else {
-                return false;
-            };
-            size = next;
-        }
-        let data = xmalloc(size as usize).cast::<u8>();
-        let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
-        let arabic = ignore_case && crate::upcalls::arabic_shaping();
-        for n in start..=end {
-            let src_cstr =
-                CStr::from_ptr(crate::upcalls::reovim_upcall_l2s_ml_get_buf(buffer, n).cast());
-            let src = src_cstr.to_bytes();
-            let (line, rest) = dest.split_at_mut(src.len());
-            if ignore_case {
-                folded_line(src, line, arabic);
-            } else {
-                copy_escaped_line(src, line);
-            }
-            rest[0] = b'\n';
-            dest = &mut rest[1..];
-        }
-        out.write(File { data, size });
-        true
+) -> Option<Option<Vec<u8>>> {
+    let end = if end < 0 { buf.line_count() } else { end };
+    if buf.has_no_lines() || end < start {
+        return Some(None);
     }
+    let mut size = 0i32;
+    for n in start..=end {
+        let len = crate::memline::with_buf_line(buf, n, |raw| {
+            crate::memline::line_text(raw).len() as i32
+        });
+        size = size.checked_add(len).and_then(|s| s.checked_add(1))?;
+    }
+    let mut out = Vec::with_capacity(size as usize);
+    let arabic = ignore_case && crate::upcalls::arabic_shaping();
+    for n in start..=end {
+        crate::memline::with_buf_line(buf, n, |raw| {
+            let src = crate::memline::line_text(raw);
+            if ignore_case {
+                let start_len = out.len();
+                out.resize(start_len + src.len(), 0);
+                folded_line(src, &mut out[start_len..], arabic);
+            } else if memchr::memchr(b'\n', src).is_none() {
+                out.extend_from_slice(src);
+            } else {
+                out.extend(src.iter().map(|&b| if b == b'\n' { 0 } else { b }));
+            }
+            out.push(b'\n');
+        });
+    }
+    Some(Some(out))
 }
 
-pub unsafe extern "C" fn reovim_diff_file_internal(
-    a: *mut File,
-    b: *mut File,
-    result: *mut c_void,
+/// Runs bundled xdiff on `a` and `b`, invoking `found` with each 1-based hunk.
+/// Returns `false` if either input exceeds `MAX_DIFF_FILE_SIZE` or xdiff reports an error.
+pub fn diff_texts(
+    a: &[u8],
+    b: &[u8],
     algorithm: i32,
     flags: i32,
+    mut found: impl FnMut(Hunk),
 ) -> bool {
+    let Ok(a_size) = i32::try_from(a.len()) else {
+        return false;
+    };
+    let Ok(b_size) = i32::try_from(b.len()) else {
+        return false;
+    };
+    if !validate_file_sizes(a_size, b_size) {
+        return false;
+    }
     let params = xdiff::Params {
         flags: map_diff_flags(algorithm, flags),
         anchors: &[],
@@ -155,30 +159,16 @@ pub unsafe extern "C" fn reovim_diff_file_internal(
         interhunkctxlen: 0,
         flags: 0,
     };
-    // SAFETY: Caller guarantees `a`, `b`, and `result` point to valid initialized structs
-    // and readable byte slices for this call.
-    unsafe {
-        if !validate_file_sizes((*a).size, (*b).size) {
-            return false;
-        }
-        let slice_of = |f: &File| {
-            if f.size <= 0 || f.data.is_null() {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(f.data, f.size as usize)
-            }
-        };
-        xdiff::diff_hunks(
-            slice_of(&*a),
-            slice_of(&*b),
-            &params,
-            &cfg,
-            |sa, ca, sb, cb| {
-                crate::upcalls::reovim_upcall_l2_diff_xdiff_out(sa, ca, sb, cb, result)
-            },
-        )
-        .is_ok()
-    }
+    xdiff::diff_hunks(a, b, &params, &cfg, |sa, ca, sb, cb| {
+        found(Hunk {
+            old_line: sa + 1,
+            old_count: ca,
+            new_line: sb + 1,
+            new_count: cb,
+        });
+        0
+    })
+    .is_ok()
 }
 
 #[cfg(test)]

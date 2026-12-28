@@ -33,11 +33,6 @@ const HLF_CHD: i32 = 31;
 const HLF_TXD: i32 = 33;
 const HLF_TXA: i32 = 34;
 
-unsafe impl Send for Files {}
-unsafe impl Sync for Files {}
-unsafe impl Send for Anchors {}
-unsafe impl Sync for Anchors {}
-
 fn diff_file_error(code: i32) {
     match code {
         0 => {
@@ -124,9 +119,17 @@ fn diff_command_error(code: i32, arg: &[u8]) {
     }
 }
 
-static FILES: OnceLock<Files> = OnceLock::new();
-static ANCHORS: OnceLock<Anchors> = OnceLock::new();
-static UPDATE: OnceLock<Update> = OnceLock::new();
+static FILES: Files = Files {
+    error: diff_file_error,
+};
+static ANCHORS: Anchors = Anchors {
+    error: diff_anchor_error,
+};
+static UPDATE: Update = Update {
+    files: &FILES,
+    anchors: &ANCHORS,
+    updated_event: EVENT_DIFFUPDATED,
+};
 static COMMANDS: Commands = Commands {
     get: CMD_DIFFGET,
     put: CMD_DIFFPUT,
@@ -134,40 +137,12 @@ static COMMANDS: Commands = Commands {
     error: diff_command_error,
 };
 
-fn diff_files() -> &'static Files {
-    FILES.get_or_init(|| Files {
-        format: crate::options::BUFFER_FORMAT,
-        mem_flags: 40_usize,
-        modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
-        expr: reovim_base::option_values::DIFFEXPR
-            .as_ptr()
-            .cast_const()
-            .cast(),
-        redirect: reovim_base::option_values::SHELLREDIR
-            .as_ptr()
-            .cast_const()
-            .cast(),
-        error: diff_file_error,
-    })
-}
-
 fn diff_anchors() -> &'static Anchors {
-    ANCHORS.get_or_init(|| Anchors {
-        local: crate::value::window::CLEANUP_B_P_DIA,
-        global: reovim_base::option_values::DIFFANCHORS
-            .as_ptr()
-            .cast_const(),
-        error: diff_anchor_error,
-    })
+    &ANCHORS
 }
 
 pub(super) fn diff_update_host() -> &'static Update {
-    UPDATE.get_or_init(|| Update {
-        files: diff_files(),
-        anchors: diff_anchors(),
-        memfile: crate::storage::memfile::BUFFER_MEMFILE,
-        updated_event: EVENT_DIFFUPDATED,
-    })
+    &UPDATE
 }
 
 pub(super) fn diff_command_host() -> &'static Commands {
@@ -222,7 +197,7 @@ pub extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
 
 pub extern "C" fn diffopt_changed() -> i32 {
     let dip = reovim_base::option_values::DIFFOPT.read();
-    i32::from(options::reovim_diffopt_changed(dip.as_ptr().cast()))
+    i32::from(options::reovim_diffopt_changed(&dip))
 }
 
 pub extern "C" fn diffopt_horizontal() -> bool {

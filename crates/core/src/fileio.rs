@@ -104,8 +104,6 @@ pub use retired::rename;
 mod timestamps;
 pub(crate) mod upcall_exports;
 
-pub use stdio::vim_fgets;
-
 extern "C" fn reovim_fileio_time_differs(
     sec: i64,
     ns: i64,

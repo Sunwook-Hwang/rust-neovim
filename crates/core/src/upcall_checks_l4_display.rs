@@ -62,10 +62,6 @@ c_l2!(reovim_upcall_l2_diffopt_changed, () -> N);
 c_l2!(reovim_upcall_l2_diffopt_horizontal, () -> B);
 c_l2!(reovim_upcall_l2_diffopt_closeoff, () -> B);
 c_l2!(reovim_upcall_l2_diffopt_hiddenoff, () -> B);
-const _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
-    reovim_storage::upcalls::reovim_upcall_l2_diff_xdiff_out;
-const _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
-    defs::reovim_upcall_l2_diff_xdiff_out;
 
 // L4 display (`diff`) upcalls.
 c!(

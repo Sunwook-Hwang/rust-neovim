@@ -107,8 +107,22 @@ r!(reovim_upcall_l4e_v_set_text, (N, Option<&[u8]>));
 c!(reovim_upcall_l4e_v_set_type, (N, N));
 r!(reovim_upcall_l4e_v_set_tv, (N, &Tv));
 c!(reovim_upcall_l4e_v_set_char, (N));
-c!(reovim_upcall_l4e_v_diff, (U, U, U));
-c!(reovim_upcall_l4e_v_patch, (U, U, U));
+r!(
+    reovim_upcall_l4e_v_diff,
+    (
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>
+    )
+);
+r!(
+    reovim_upcall_l4e_v_patch,
+    (
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>
+    )
+);
 r!(
     reovim_upcall_l4e_v_charconvert,
     (&core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr, &core::ffi::CStr) -> B

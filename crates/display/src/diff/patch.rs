@@ -5,35 +5,20 @@ use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::filesystem::{executable::os_chdir, tempdir::get as vim_gettempdir};
 use crate::value::ex_command::ExCommand;
 use crate::{
-    allocation::xfree,
     autocmd::{dispatch, groups},
-    filesystem::{has_nonempty_file, operations::os_remove, tempdir::tempname as vim_tempname},
-    options::load,
+    filesystem::{has_nonempty_file, operations::os_remove, tempdir::next_name},
     os_shell::reovim_call_shell as call_shell,
-    value::abi_types::Exarg,
     value::window,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr::NonNull,
-};
+use core::ffi::CStr;
 use std::ffi::CString;
 
 struct TempFile {
-    raw: NonNull<u8>,
     path: CString,
 }
 impl TempFile {
     fn new() -> Option<Self> {
-        // SAFETY: `vim_tempname` returns null or a caller-owned NUL-terminated heap path.
-        unsafe {
-            let raw = NonNull::new(vim_tempname())?;
-            let path = CStr::from_ptr(raw.as_ptr().cast()).to_owned();
-            Some(Self { raw, path })
-        }
-    }
-    fn as_ptr(&self) -> *mut u8 {
-        self.raw.as_ptr()
+        Some(Self { path: next_name()? })
     }
     fn as_cstr(&self) -> &CStr {
         &self.path
@@ -45,8 +30,6 @@ impl TempFile {
 impl Drop for TempFile {
     fn drop(&mut self) {
         os_remove(&self.path);
-        // SAFETY: `self.raw` was allocated by `vim_tempname` and is freed once on drop.
-        unsafe { xfree(self.raw.as_ptr().cast()) };
     }
 }
 fn error(code: i32) {
@@ -64,59 +47,44 @@ fn enter_tempdir() -> Option<CString> {
 }
 
 fn apply(arg: &CStr, orig: &TempFile, new: &TempFile) {
-    // SAFETY: `arg`, `orig`, and `new` are valid NUL-terminated paths; `full` is
-    // freed locally before returning.
-    unsafe {
-        let arg_ptr: *const u8 = arg.as_ptr().cast();
-        #[cfg(unix)]
-        let full = crate::paths::full_name_save(arg_ptr, false);
-        #[cfg(unix)]
-        let patch = if full.is_null() {
-            arg_ptr
-        } else {
-            full.cast_const()
-        };
-        #[cfg(not(unix))]
-        let patch = arg_ptr;
-        let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(
-            CStr::from_ptr(patch.cast()).to_bytes(),
-            true,
-            true,
+    #[cfg(unix)]
+    let full = crate::paths::native::full_name_text(arg, false);
+    #[cfg(unix)]
+    let patch: &CStr = &full;
+    #[cfg(not(unix))]
+    let patch: &CStr = arg;
+    let escaped =
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch.to_bytes(), true, true);
+    #[cfg(unix)]
+    let directory = enter_tempdir();
+    if reovim_base::option_values::PATCHEXPR.first_byte() != 0 {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(
+            Some(orig.as_cstr()),
+            Some(patch),
+            Some(new.as_cstr()),
         );
-        #[cfg(unix)]
-        let directory = enter_tempdir();
-        if reovim_base::option_values::PATCHEXPR.first_byte() != 0 {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(
-                orig.as_ptr().cast_const(),
-                patch,
-                new.as_ptr().cast_const(),
-            );
-        } else {
-            let command = [
-                b"patch -o ".as_slice(),
-                new.as_bytes(),
-                b" ",
-                orig.as_bytes(),
-                b" < ",
-                &escaped,
-            ]
-            .concat();
-            dispatch::reovim_autocmd_block();
-            // A name of a file has no NUL, and a command ends at the first one.
-            let command = CString::new(command).unwrap_or_default();
-            call_shell(Some(&command), 1, None);
-            dispatch::reovim_autocmd_unblock();
+    } else {
+        let command = [
+            b"patch -o ".as_slice(),
+            new.as_bytes(),
+            b" ",
+            orig.as_bytes(),
+            b" < ",
+            &escaped,
+        ]
+        .concat();
+        dispatch::reovim_autocmd_block();
+        // A name of a file has no NUL, and a command ends at the first one.
+        let command = CString::new(command).unwrap_or_default();
+        call_shell(Some(&command), 1, None);
+        dispatch::reovim_autocmd_unblock();
+    }
+    #[cfg(unix)]
+    if let Some(directory) = directory {
+        if os_chdir(&directory).is_err() {
+            error(5);
         }
-        #[cfg(unix)]
-        {
-            if let Some(directory) = directory {
-                if os_chdir(&directory).is_err() {
-                    error(5);
-                }
-                shorten_fnames(1);
-            }
-            xfree(full.cast());
-        }
+        shorten_fnames(1);
     }
     for suffix in [b".orig".as_slice(), b".rej"] {
         if let Ok(left) = CString::new([new.as_bytes(), suffix].concat()) {
