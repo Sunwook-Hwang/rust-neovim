@@ -1,12 +1,8 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
-use crate::grapheme::{cluster_len_slice, decoded_cluster};
-use crate::render::decode_bounded;
+use crate::grapheme::cluster_len_slice;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{byte_length_slice, decode_bounded_slice, decode_with_length_slice, lead_length};
 use crate::utf8proc::fold_single;
-
-// Borrow the platform's optimized, page-safe byte search for ASCII needles.
-use crate::ffi::libc_ext::strnlen;
 
 pub fn reovim_text_charlen(c: i32) -> i32 {
     char_encoded_len(c) as i32
@@ -53,36 +49,6 @@ fn read_adv(bytes: &mut &[u8]) -> i32 {
         c
     } else {
         -1
-    }
-}
-
-/// # Safety
-/// p is terminated; for bounded=true limit bounds starting positions, not cluster
-/// reads (as in mb_charlen_len). A null p is allowed only for the unbounded call.
-pub unsafe fn reovim_text_clusters(p: *const u8, limit: i32, bounded: bool, arabic: bool) -> i32 {
-    // SAFETY: the host supplies each complete terminated cluster.
-    unsafe {
-        if !bounded && p.is_null() {
-            return 0;
-        }
-        let (mut offset, mut count) = (0usize, 0i32);
-        if (!bounded || limit >= 8) && (0..8).all(|i| (1..128).contains(&*p.add(i))) {
-            let len = if bounded {
-                strnlen(p.cast(), limit as usize)
-            } else {
-                crate::text::length(p)
-            };
-            // A following combining character may attach to the last ASCII base.
-            offset = ascii_run_bytes(core::slice::from_raw_parts(p, len)) - 1;
-            count = offset as i32;
-        }
-        while *p.add(offset) != 0 && (!bounded || (offset as isize) < limit as isize) {
-            let q = p.add(offset);
-            let first = decode_bounded(q, usize::MAX).unwrap();
-            offset += decoded_cluster::<false>(q, usize::MAX, first, arabic);
-            count = count.wrapping_add(1);
-        }
-        count
     }
 }
 

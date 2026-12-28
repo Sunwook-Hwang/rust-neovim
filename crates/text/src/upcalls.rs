@@ -141,7 +141,6 @@ unsafe extern "C-unwind" {
 
     pub safe fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
-    pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_spell_wordtree_compressing();
     pub safe fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_islower(c: i32) -> bool;

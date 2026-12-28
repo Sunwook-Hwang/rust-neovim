@@ -5,47 +5,6 @@ pub use crate::utf8::{
     decode_bounded_slice, decode_with_length_slice as decode_bounded_or_byte_slice,
 };
 
-// Decode and validate together: each continuation byte is visited once.
-// None means a truncated character; an invalid continuation returns the lead.
-#[inline]
-pub unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
-    // SAFETY: caller supplies remaining readable bytes or an earlier NUL.
-    unsafe {
-        let first = *p;
-        let len = lead_length(first);
-        if len == 1 {
-            return Some((1, first.into()));
-        }
-        let mut code = i32::from(first & (0x7f >> len));
-        macro_rules! next {
-            ($i:expr) => {
-                if $i >= remaining {
-                    return None;
-                }
-                let byte = *p.add($i);
-                if byte & 0xc0 != 0x80 {
-                    return Some((1, first.into()));
-                }
-                code = (code << 6) | i32::from(byte & 0x3f);
-            };
-        }
-        next!(1);
-        if len >= 3 {
-            next!(2);
-            if len >= 4 {
-                next!(3);
-                if len >= 5 {
-                    next!(4);
-                    if len == 6 {
-                        next!(5);
-                    }
-                }
-            }
-        }
-        Some((len, code))
-    }
-}
-
 #[inline]
 fn screen_cluster<C: FnMut(i32, i32, &mut i32) -> bool>(
     bytes: &[u8],

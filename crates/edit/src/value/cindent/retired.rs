@@ -15,7 +15,6 @@ pub(super) use crate::cursor::retired::{
 };
 pub(super) use crate::ffi::libc_ext::tolower;
 pub(super) use crate::keycodes::retired::entry_get_special_key_code as get_special_key_code;
-pub(super) use crate::os_shell::utfc_ptr2len;
 pub(super) use crate::search::patterns::retired::{
     entry_findmatchlimit as findmatchlimit, entry_linewhite as linewhite,
 };

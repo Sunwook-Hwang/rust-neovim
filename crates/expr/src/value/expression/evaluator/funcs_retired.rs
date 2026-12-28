@@ -141,7 +141,6 @@ pub mod native {
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-    pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
 
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
     pub(crate) use crate::event::channel::{

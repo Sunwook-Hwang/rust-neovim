@@ -237,20 +237,6 @@ pub unsafe extern "C" fn reovim_utf_head_off(base: *const u8, p: *const u8) -> i
     utf_head_off_slice(buf, pos) as i32
 }
 
-/// # Safety
-/// Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
-pub unsafe extern "C" fn reovim_mb_off_next(base: *const u8, p: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
-    unsafe {
-        let off = reovim_utf_head_off(base, p);
-        if off == 0 {
-            0
-        } else {
-            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize))) - off
-        }
-    }
-}
-
 /// Passes line `lnum` of `buf` to `f`, which must not read or change another buffer line.
 pub(crate) fn with_buf_line<R>(
     buf: reovim_base::typed_refs::LiveBuffer<'_>,

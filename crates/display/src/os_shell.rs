@@ -7,4 +7,4 @@ pub mod process;
 pub mod wildcard;
 pub use command::reovim_call_shell;
 #[cfg(not(windows))]
-pub use reovim_state::os_shell::{reovim_text_gettext, utfc_ptr2len};
+pub use reovim_state::os_shell::reovim_text_gettext;

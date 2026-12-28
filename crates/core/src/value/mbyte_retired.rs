@@ -8,10 +8,10 @@ use crate::{
     grapheme,
     text_unicode::{
         bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
-        reovim_text_charlen, reovim_text_clusters,
+        reovim_text_charlen,
     },
     unicode::{CellInterval, reovim_utf_printable},
-    utf8::reovim_utf_ptr2len,
+    utf8::{byte_length_slice, lead_length},
 };
 use core::{ffi::CStr, ptr};
 use reovim_base::typed_refs::{buf, win};
@@ -211,19 +211,25 @@ pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
 // Exported for plugin `ffi.cdef` callers (plenary.nvim).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte pointer.
+    // SAFETY: Caller passes a pointer readable through the first character or its first invalid
+    // continuation byte (including NUL).
     unsafe {
-        let b0 = *p_in;
-        if b0 < 0x80 {
-            return i32::from(b0 != 0);
+        let first = *p_in;
+        if first < 0x80 {
+            return i32::from(first != 0);
         }
-        reovim_utf_ptr2len(p_in)
+        let lead = lead_length(first);
+        let mut buf = [first, 0, 0, 0, 0, 0];
+        for (i, slot) in buf.iter_mut().enumerate().take(lead).skip(1) {
+            let b = *p_in.add(i);
+            if b & 0xc0 != 0x80 {
+                return 1;
+            }
+            *slot = b;
+        }
+        byte_length_slice(&buf[..lead]) as i32
     }
 }
-
-pub use grapheme::{
-    reovim_utfc_ptr2len as utfc_ptr2len, reovim_utfc_ptr2len_len as utfc_ptr2len_len,
-};
 
 pub extern "C" fn utf_char2len(c: i32) -> i32 {
     reovim_text_charlen(c)
@@ -273,8 +279,6 @@ pub extern "C" fn utf_allow_break(cc: i32, ncc: i32) -> bool {
     reovim_text_allow_break(cc, ncc)
 }
 
-pub use super::reovim_mb_off_next as mb_off_next;
-
 pub use super::reovim_utf_find_illegal as utf_find_illegal;
 
 pub extern "C" fn mb_adjust_cursor() {
@@ -290,11 +294,6 @@ pub extern "C" fn mb_adjust_cursor() {
 }
 
 pub use super::reovim_mb_prevptr as mb_prevptr;
-
-pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 C string.
-    unsafe { reovim_text_clusters(str_, 0, false, arabic_shape()) }
-}
 
 pub use super::{reovim_enc_canonize as enc_canonize, reovim_enc_locale as enc_locale};
 

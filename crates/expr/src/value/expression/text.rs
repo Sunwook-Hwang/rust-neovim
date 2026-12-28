@@ -6,7 +6,6 @@ use crate::ffi::libc_ext::strtoimax;
 use crate::format::format_type_bytes;
 use crate::message::{FormatArg, semsg_fmt};
 use crate::unicode::{CHARTAB, CharTable};
-use crate::utf8::reovim_utf_ptr2char as code;
 pub use host::*;
 use reovim_base::typed_refs::{LiveBuffer, buffer_file_format};
 pub mod host {
@@ -1992,12 +1991,25 @@ pub fn starts_with_word_char(
 /// # Safety
 /// `p` must be readable through its first UTF-8 character and `buffer` must be a valid buffer pointer.
 pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_void) -> bool {
-    // SAFETY: `p` is readable through its first UTF-8 character and `buffer` is valid.
+    // SAFETY: `p` is readable through its first UTF-8 character or first NUL/invalid byte,
+    // and `buffer` is valid.
     let (c, live_buf) = unsafe {
-        let c = if crate::utf8::lead_length(*p) > 1 {
-            code(p)
+        let first = *p;
+        let lead = crate::utf8::lead_length(first);
+        let c = if lead > 1 {
+            let mut buf = [first, 0, 0, 0, 0, 0];
+            let mut n = 1;
+            while n < lead {
+                let b = *p.add(n);
+                if b & 0xc0 != 0x80 {
+                    break;
+                }
+                buf[n] = b;
+                n += 1;
+            }
+            reovim_base::mbyte::char_value(&buf[..n])
         } else {
-            i32::from(*p)
+            i32::from(first)
         };
         (c, crate::typed_refs::LiveBuffer::from_raw(buffer))
     };

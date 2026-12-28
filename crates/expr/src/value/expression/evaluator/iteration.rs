@@ -138,9 +138,8 @@ impl LoopItems for ForInfo {
 
 /// The first character of `text`, with its composing characters; `text` ends with a NUL.
 fn next_character(text: &[u8]) -> Option<&[u8]> {
-    // SAFETY: `text` is NUL-terminated.
-    let len = unsafe { crate::grapheme::reovim_utfc_ptr2len(text.as_ptr()) };
-    text.get(..len as usize).filter(|text| !text.is_empty())
+    let len = reovim_base::mbyte::cluster_len(text);
+    text.get(..len).filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]

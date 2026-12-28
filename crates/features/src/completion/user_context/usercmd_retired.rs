@@ -30,7 +30,6 @@ pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
 use crate::startup::globals_retired;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 use crate::value::abi_types::ScriptContext;
-pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
 use core::cell::UnsafeCell;
 use core::{
     ffi::{CStr, c_void},

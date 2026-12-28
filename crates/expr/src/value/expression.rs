@@ -4,7 +4,6 @@ pub use crate::value::expr_types::Partial;
 pub mod evaluator;
 pub(crate) mod safe_tv;
 pub mod text;
-use crate::grapheme::reovim_cluster_len;
 use crate::value::dict_walk::{self, DictWalk, ExtendAction};
 use crate::value::function::PartialFunction;
 use crate::value::list_items::Items;

@@ -414,16 +414,6 @@ pub fn char2bytes_slice(c: i32, buf: &mut [u8]) -> usize {
     len
 }
 
-/// # Safety
-/// buf has room for the encoded length (1..=6 bytes). Signed/legacy inputs
-/// retain C's byte results.
-pub unsafe fn reovim_utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
-    let needed = char_encoded_len(c);
-    // SAFETY: caller supplies `needed` writable bytes at `buf`.
-    let slice = unsafe { core::slice::from_raw_parts_mut(buf, needed) };
-    char2bytes_slice(c, slice) as i32
-}
-
 /// Safe pure display-width calculation for an already-decoded codepoint `c`.
 ///
 /// `has_vs16` is queried only when `c` is a 1-cell emoji candidate under `table.emoji`.

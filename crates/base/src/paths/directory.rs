@@ -1,6 +1,6 @@
 //! Directory components and construction of editor-owned pathnames.
 use super::{ends_with_separator, separator, text_len};
-use crate::allocation::{reovim_xmalloc, reovim_xrealloc};
+use crate::allocation::reovim_xrealloc;
 use crate::grapheme::{cluster_len_slice, stateful_break};
 use crate::text::length;
 use std::ffi::c_char;
@@ -66,34 +66,6 @@ pub fn concat(first: &[u8], second: &[u8], sep: bool, flags: u32, pathsep: u8) -
     }
     path.extend_from_slice(second);
     path
-}
-
-/// # Safety
-/// Both inputs are NUL-terminated. The caller owns the returned host allocation.
-pub unsafe fn reovim_path_concat(
-    first: *const u8,
-    second: *const u8,
-    sep: bool,
-    flags: u32,
-    pathsep: c_char,
-) -> *mut u8 {
-    // SAFETY: `first` and `second` are NUL-terminated; `dest` is freshly allocated for `len1 + len2 + 3` bytes.
-    unsafe {
-        let (len1, len2) = (length(first), length(second));
-        let cap = len1 + len2 + 3;
-        let dest = reovim_xmalloc(cap).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(dest, cap);
-        dst[..len1].copy_from_slice(core::slice::from_raw_parts(first, len1));
-        write_concat_suffix(
-            dst,
-            len1,
-            core::slice::from_raw_parts(second, len2),
-            sep,
-            flags,
-            pathsep as u8,
-        );
-        dest
-    }
 }
 
 /// # Safety

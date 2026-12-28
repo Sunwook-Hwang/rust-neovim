@@ -107,9 +107,17 @@ entry!("path_fnamecmp", entry_path_fnamecmp, (f1: *const u8, f2: *const u8) -> i
 entry!("path_fnamencmp", entry_path_fnamencmp,
     (f1: *const u8, f2: *const u8, len: usize) -> i32,
     compare::fnamencmp(CStr::from_ptr(f1.cast()).to_bytes(), CStr::from_ptr(f2.cast()).to_bytes(), len, PLATFORM));
-entry!("concat_fnames", entry_concat_fnames,
-    (f1: *const u8, f2: *const u8, sep: bool) -> *mut u8,
-    directory::reovim_path_concat(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
+#[unsafe(export_name = "concat_fnames")]
+pub extern "C" fn entry_concat_fnames(f1: CStrArg<'_>, f2: CStrArg<'_>, sep: bool) -> *mut u8 {
+    let joined = directory::concat(
+        f1.text().to_bytes(),
+        f2.text().to_bytes(),
+        sep,
+        PLATFORM,
+        PATHSEP_CHAR as u8,
+    );
+    crate::value::duplicate_bytes(&joined)
+}
 entry!("concat_fnames_realloc", entry_concat_fnames_realloc,
     (f1: *mut u8, f2: *const u8, sep: bool) -> *mut u8,
     directory::reovim_path_concat_realloc(f1, f2, sep, PLATFORM, PATHSEP_CHAR));

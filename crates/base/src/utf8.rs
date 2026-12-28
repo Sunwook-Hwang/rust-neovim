@@ -1,5 +1,4 @@
 //! Neovim byte decoding, including overlong and legacy 5/6-byte encodings.
-use std::ffi::c_int;
 
 #[inline]
 pub fn lead_length(byte: u8) -> usize {
@@ -179,51 +178,6 @@ pub fn decode_with_length_slice(bytes: &[u8]) -> (usize, i32) {
     decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)))
 }
 
-#[inline]
-pub unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
-    // SAFETY: caller supplies a readable lead byte and bounds continuation reads.
-    unsafe {
-        let len = lead_length(*p);
-        for i in 1..len.min(remaining) {
-            if *p.add(i) & 0xc0 != 0x80 {
-                return 1;
-            }
-        }
-        len
-    }
-}
-
-/// Decode and determine the consumed length in one continuation-byte pass.
-/// Invalid sequences consume just their lead byte, including legacy encodings.
-#[inline(always)]
-pub unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
-    // SAFETY: the same terminated-input contract as byte_length and ptr2char.
-    unsafe {
-        let first = *p;
-        let len = lead_length(first);
-        if len == 1 {
-            return (1, i32::from(first));
-        }
-        let code = decode(p, len);
-        if code < 0 {
-            (1, i32::from(first))
-        } else {
-            (len, code)
-        }
-    }
-}
-
-/// Decode the first character, returning its lead byte for an invalid sequence.
-/// This preserves Neovim's byte semantics rather than validating Unicode scalars.
-///
-/// # Safety
-/// `p` must be readable through the first character, or through its first NUL
-/// or invalid continuation byte. No byte following that boundary is read.
-pub unsafe fn reovim_utf_ptr2char(p: *const u8) -> c_int {
-    // SAFETY: Caller guarantees `p` is readable through the first decoding boundary.
-    unsafe { decode_with_length(p).1 }
-}
-
 /// Pure Safe Rust UTF-8 sequence decoder using the supplied lead length (`2..=6`).
 /// Returns `-1` if `len` is out of range, `bytes.len() < len`, or any continuation byte is invalid.
 #[inline]
@@ -263,64 +217,6 @@ fn decode_sequence<const N: usize>(bytes: &[u8]) -> i32 {
         code = (code << 6).wrapping_add(u32::from(byte));
     }
     code.wrapping_sub(marks) as i32
-}
-
-#[inline(always)]
-pub unsafe fn decode(p: *const u8, len: usize) -> i32 {
-    const CORRECTIONS: [u32; 7] = [
-        1 << 31,
-        1 << 31,
-        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
-    ];
-    // SAFETY: caller supplies a valid correction index and readable sequence.
-    unsafe {
-        let correction = *CORRECTIONS.get_unchecked(len);
-        let mut code = u32::from(*p);
-        // Match C's unrolled path: the common 2/3-byte cases avoid a loop.
-        macro_rules! next {
-            ($index:expr) => {{
-                let byte = *p.add($index);
-                if byte & 0xc0 != 0x80 {
-                    return -1;
-                }
-                code = (code << 6).wrapping_add(u32::from(byte));
-            }};
-        }
-        next!(1);
-        if len >= 3 {
-            next!(2);
-            if len >= 4 {
-                next!(3);
-                if len >= 5 {
-                    next!(4);
-                    if len == 6 {
-                        next!(5);
-                    }
-                }
-            }
-        }
-        code.wrapping_add(correction) as i32
-    }
-}
-
-/// Return the first sequence's byte length, or zero for NUL and one if invalid.
-///
-/// # Safety
-/// `p` must be readable through the first character or its first invalid
-/// continuation byte (including NUL).
-pub unsafe fn reovim_utf_ptr2len(p: *const u8) -> c_int {
-    // SAFETY: caller supplies the bytes through the first decoding boundary.
-    unsafe {
-        if *p == 0 {
-            0
-        } else {
-            byte_length(p, usize::MAX) as c_int
-        }
-    }
 }
 
 /// Skip the bytes that file reading accepts as UTF-8 without further work:

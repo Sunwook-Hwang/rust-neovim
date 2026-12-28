@@ -317,7 +317,12 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
             }
             RegionKind::Linewise => {}
         }
-        let length = crate::grapheme::reovim_utfc_ptr2len(funcs_retired::native::ml_get_pos(&last));
+        let length = crate::value::window::host::curbuf_live().map_or(0, |buf| {
+            crate::storage::memline::with_buf_text(buf, last.line, |line| {
+                let col = usize::try_from(last.col).unwrap_or(usize::MAX);
+                line.get(col..).map_or(0, reovim_base::mbyte::cluster_len) as i32
+            })
+        });
         if length > 1 {
             last.col = last.col.wrapping_add(length - 1);
         }

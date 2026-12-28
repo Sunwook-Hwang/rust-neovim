@@ -583,14 +583,18 @@ fn display_width_with(
     width
 }
 
-option_cb!(reovim_did_set_matchpairs, (args:&mut OptionSet<'_>) -> *const u8, {
+pub extern "C" fn reovim_did_set_matchpairs(args: &mut OptionSet<'_>) -> *const u8 {
     let valid = validate_matchpairs_with(
         args.text().read().to_bytes(),
         crate::options::host::first_cluster_length,
-        |slice| crate::options::host::character(slice.as_ptr()),
+        reovim_base::mbyte::char_value,
     );
-    if valid { ptr::null() } else { crate::options::host::invalid_argument() }
-});
+    if valid {
+        ptr::null()
+    } else {
+        crate::options::host::invalid_argument()
+    }
+}
 pub extern "C" fn reovim_did_set_messagesopt(_args: &mut OptionSet<'_>) -> *const u8 {
     if crate::message::reovim_messagesopt_changed() == 0 {
         crate::options::host::invalid_argument()

@@ -1,47 +1,7 @@
 //! Neovim byte clusters with borrowed utf8proc rules and option snapshots.
 use crate::utf8::{decode_bounded_slice, decode_with_length_slice};
-use std::ffi::c_int;
 
 // Rust owners can borrow their composing state without a C callback adapter.
-
-/// Return the first cluster's byte length, keeping the host's Unicode rules.
-///
-/// # Safety
-/// `p` must be a readable NUL-terminated byte string whose first cluster fits
-/// in `c_int`. Legacy 5/6-byte encodings are intentionally kept.
-pub unsafe fn reovim_utfc_ptr2len(p: *const u8) -> c_int {
-    // SAFETY: the caller provides a terminated string.
-    unsafe {
-        let first = *p;
-        if first == 0 {
-            return 0;
-        }
-        if first < 0x80 && *p.add(1) < 0x80 {
-            return 1;
-        }
-        reovim_cluster_len(p, 0, false, crate::live_state::arabic_shaping())
-    }
-}
-
-/// Return the first cluster's byte length within `size`, or zero for size <= 0.
-///
-/// # Safety
-/// For positive size, `p` must point to `size` readable bytes or a shorter
-/// NUL-terminated string. Each non-ASCII next character is checked for truncation
-/// before it is read.
-pub unsafe fn reovim_utfc_ptr2len_len(p: *const u8, size: c_int) -> c_int {
-    if size <= 0 {
-        return 0;
-    }
-    // SAFETY: the caller supplies a bounded/terminated string.
-    unsafe {
-        let first = *p;
-        if first < 0x80 && (first == 0 || size == 1 || *p.add(1) < 0x80) {
-            return i32::from(first != 0);
-        }
-        reovim_cluster_len(p, size, true, crate::live_state::arabic_shaping())
-    }
-}
 
 /// utf8proc's stateful break predicate. The state pointer may be null.
 /// The grapheme rule of utf8proc (2.11.3) with the state of the text so far: whether a cluster ends
@@ -141,77 +101,6 @@ pub fn continue_cluster<const BOUNDED: bool>(
 #[inline(always)]
 pub fn composes(first: i32, second: i32, state: &mut i32, arabic: bool) -> bool {
     composes_with(first, second, state, arabic, stateful_break)
-}
-
-// The first decode is reused by both width calculation and cluster traversal.
-#[inline(always)]
-pub unsafe fn decoded_cluster<const BOUNDED: bool>(
-    p: *const u8,
-    size: usize,
-    first: (usize, i32),
-    arabic: bool,
-) -> usize {
-    // SAFETY: caller supplies the first decode and bounded/terminated bytes.
-    unsafe {
-        let (mut len, mut previous) = first;
-        if len == 1 && *p >= 128 {
-            return 1;
-        }
-        let mut state = 0;
-        while len < size && *p.add(len) >= 128 {
-            let Some((next_len, next)) = crate::render::decode_bounded(
-                p.add(len),
-                if BOUNDED { size - len } else { usize::MAX },
-            ) else {
-                break;
-            };
-            if !composes(previous, next, &mut state, arabic) {
-                break;
-            }
-            previous = next;
-            len += next_len;
-        }
-        len
-    }
-}
-
-/// # Safety
-/// For bounded traversal, p has size readable bytes or an earlier NUL; unbounded
-/// traversal requires a NUL-terminated cluster.
-pub unsafe fn reovim_cluster_len(p: *const u8, size: i32, bounded: bool, arabic: bool) -> i32 {
-    // SAFETY: reads stay within the bound or first terminated cluster.
-    unsafe {
-        if bounded && size <= 0 {
-            return 0;
-        }
-        if *p == 0 {
-            return 0;
-        }
-        let max = if bounded { size as usize } else { usize::MAX };
-        let Some(first) = crate::render::decode_bounded(p, max) else {
-            return 1;
-        };
-        if bounded {
-            decoded_cluster::<true>(p, max, first, arabic) as i32
-        } else {
-            decoded_cluster::<false>(p, max, first, arabic) as i32
-        }
-    }
-}
-
-/// # Safety
-/// `p` is a readable NUL-terminated string.
-pub unsafe fn cluster_len_with(p: *const u8, arabic: bool) -> i32 {
-    // SAFETY: `p` is NUL-terminated; checking `*p.add(1)` only occurs when `*p != 0`.
-    unsafe {
-        if *p == 0 {
-            return 0;
-        }
-        if *p < 0x80 && *p.add(1) < 0x80 {
-            return 1;
-        }
-        reovim_cluster_len(p, 0, false, arabic)
-    }
 }
 
 pub fn reovim_prop_is_emojilike(class: i32) -> bool {

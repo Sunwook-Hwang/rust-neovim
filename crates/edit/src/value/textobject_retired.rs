@@ -15,7 +15,6 @@ pub(crate) use crate::cursor::retired::{
 };
 pub(crate) use crate::cursor::viewport::retired::entry_adjust_skipcol as adjust_skipcol;
 pub(crate) use crate::input::edit::retired::entry_oneleft as oneleft;
-pub(crate) use crate::os_shell::utfc_ptr2len;
 pub(crate) use crate::search::patterns::retired::{
     entry_findmatch as findmatch, entry_findmatchlimit as findmatchlimit,
     entry_linewhite as linewhite,

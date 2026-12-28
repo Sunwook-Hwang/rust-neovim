@@ -6,14 +6,6 @@ use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 use reovim_text::upcalls::VisualWord;
 use std::ffi::CString;
 
-/// # Safety
-/// Forwards `utfc_ptr2len` for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_utfc_ptr2len")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32 {
-    // SAFETY: caller guarantees `p` is a valid NUL-terminated UTF-8 byte sequence.
-    unsafe { crate::os_shell::utfc_ptr2len(p) }
-}
-
 /// Forwards `reovim_spell_wordtree_compressing` for `reovim-text::spell_wordtree`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_wordtree_compressing")]
 pub extern "C-unwind" fn reovim_upcall_l3_spell_wordtree_compressing() {

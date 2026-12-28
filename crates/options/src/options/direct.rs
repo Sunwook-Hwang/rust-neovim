@@ -142,21 +142,6 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight as reset_highlight_expansion;
     pub use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as cmdpreview_restore_search;
     pub use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as cmdpreview_save_search;
-    host_forward!(character(p: *const u8) -> i32 => crate::utf8::reovim_utf_ptr2char);
-    host_forward!(call cluster_length(p: *const u8) -> i32 => {
-        if *p == 0 {
-            0
-        } else if *p < 0x80 && *p.add(1) < 0x80 {
-            1
-        } else {
-            crate::grapheme::reovim_cluster_len(
-                p,
-                0,
-                false,
-                reovim_base::live_state::arabic_shaping(),
-            )
-        }
-    });
     /// The length of the character with its composing characters at the start of `text`.
     pub fn first_cluster_length(text: &[u8]) -> usize {
         match text {
@@ -247,5 +232,4 @@ pub(super) mod host_fns {
     // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as search_cursor_character;
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as set_mouse;
-    host_forward!(search_cursor_text() -> *mut u8 => crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr);
 }
