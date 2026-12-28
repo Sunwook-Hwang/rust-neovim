@@ -133,9 +133,9 @@ pub use frame::{
     buflist_findname_exp, buflist_findpat, buflist_new, close_buffer, do_bufdel, fname_expand,
     get_winopts, no_write_message_buf, open_buffer, reovim_buf_valid as buf_valid,
     reovim_buflist_findnr as buflist_findnr, reovim_buflist_getfile as buflist_getfile,
-    reovim_col_print as col_print, reovim_do_autochdir as do_autochdir,
-    reovim_do_modelines as do_modelines, reovim_fileinfo as fileinfo,
-    reovim_goto_buffer as goto_buffer, reovim_maketitle as maketitle, setaltfname, setfname,
+    reovim_do_autochdir as do_autochdir, reovim_do_modelines as do_modelines,
+    reovim_fileinfo as fileinfo, reovim_goto_buffer as goto_buffer, reovim_maketitle as maketitle,
+    setaltfname, setfname,
 };
 
 #[cfg(test)]

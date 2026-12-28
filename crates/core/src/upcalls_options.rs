@@ -38,7 +38,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_check_buf_options(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
-    pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
@@ -171,6 +170,7 @@ unsafe extern "Rust" {
         index: i32,
         flags: i32,
     ) -> bool;
+    pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> Option<&'static core::ffi::CStr>;
     pub safe fn reovim_upcall_opt_ret_get_fileformat_name(
         context: &reovim_base::expand::Expand,
         index: i32,
@@ -180,6 +180,10 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
 #[cfg(test)]
 mod link_test_stubs_split {
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_reovim_check_chars_options() -> Option<&'static core::ffi::CStr> {
+        None
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_opt_check_stl_option(
         _: &[u8],

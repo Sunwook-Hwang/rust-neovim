@@ -120,7 +120,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_os_input_start();
     // B6: last L1-L4 -> L5 input/normal_mode/state refs (defined in `reovim_edit::upcall_exports`).
     pub safe fn reovim_upcall_l5i_nm_op_pending() -> B;
-    pub fn reovim_upcall_l5i_st_virtual_active(a: V) -> B;
+    pub safe fn reovim_upcall_l5i_st_virtual_active(
+        a: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> B;
     pub safe fn reovim_upcall_l5i_st_get_mode(a: &mut [u8; 4]);
     pub safe fn reovim_upcall_l5i_st_get_was_safe_state() -> B;
 }
@@ -506,6 +508,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_st_handle_k_event();
         reovim_upcall_l5i_st_may_trigger_modechanged();
         reovim_upcall_l5i_st_may_trigger_safestate(B);
-        reovim_upcall_l5i_st_virtual_active(V) -> B;
+        reovim_upcall_l5i_st_virtual_active(reovim_base::typed_refs::LiveWindow<'_>) -> B;
     }
 }

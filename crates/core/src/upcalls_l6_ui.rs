@@ -134,19 +134,6 @@ unsafe extern "C-unwind" {
     /// `d` is the screen character of the line above the messages.
     pub safe fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: u32, e: I, f: I);
     pub safe fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
-    pub fn reovim_upcall_l6u_c_win_float_pos(
-        a: I,
-        b: N,
-        c: S,
-        d: I,
-        e: f64,
-        f: f64,
-        g: B,
-        h: I,
-        i: I,
-        j: I,
-        k: I,
-    );
     pub safe fn reovim_upcall_l6u_c_win_pos(a: I, b: N, c: I, d: I, e: I, f: I);
     pub safe fn reovim_upcall_l6u_c_win_viewport(a: I, b: N, c: I, d: I, e: I, f: I, g: I, h: I);
     pub safe fn reovim_upcall_l6u_c_win_viewport_margins(a: I, b: N, c: I, d: I, e: I, f: I);
@@ -182,7 +169,23 @@ pub use ui_client_test_stubs::*;
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
+/// Parameters for the `win_float_pos` UI event across the L1-L6 upcall boundary.
+pub struct WinFloatPos<'a> {
+    pub grid: i64,
+    pub win: i32,
+    pub anchor: &'a core::ffi::CStr,
+    pub anchor_grid: i64,
+    pub anchor_row: f64,
+    pub anchor_col: f64,
+    pub mouse_enabled: bool,
+    pub zindex: i64,
+    pub compindex: i64,
+    pub screen_row: i64,
+    pub screen_col: i64,
+}
+
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_c_win_float_pos(pos: &WinFloatPos<'_>);
     /// The syntax item at byte `col` of `line`. `keep` leaves the items for `syn_get_stack_item`.
     pub safe fn reovim_upcall_l6u_syn_get_id(
         window: reovim_base::typed_refs::LiveWindow<'_>,
@@ -342,6 +345,8 @@ mod link_test_stubs {
     pub(crate) fn reovim_upcall_l6u_msg_showmode(_: &[ExtChunk]) {}
     #[unsafe(no_mangle)]
     pub(crate) fn reovim_upcall_l6u_msg_history_show(_: &[HistoryEntry], _: B) {}
+    #[unsafe(no_mangle)]
+    pub(crate) fn reovim_upcall_l6u_c_win_float_pos(_: &WinFloatPos<'_>) {}
     // Rust values are lent to these two, so they have the Rust ABI.
     #[unsafe(no_mangle)]
     pub(crate) fn reovim_upcall_l6u_menu_get_cmd_modes(_: &core::ffi::CStr, _: B) -> N {
@@ -404,7 +409,7 @@ mod link_test_stubs {
         reovim_upcall_l2_shada_write_file(*const core::ffi::c_char, B) -> N;
         reovim_upcall_l8_shada_check_marks_read();
         reovim_upcall_l8_shada_read_everything(*const u8, B, B) -> N;
-        reovim_upcall_l3_match_clear_matches(V);
+        reovim_upcall_l3_match_clear_matches(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
         reovim_upcall_l3_reset_expand_highlight();
         reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
         reovim_upcall_l3_syn_can_spell(reovim_base::typed_refs::LiveWindow<'_>, N, N) -> B;

@@ -3216,7 +3216,7 @@ fn win_init(new_win: Option<LiveWindowMut<'_>>, old_win: Option<LiveWindow<'_>>,
     }
 }
 
-fn window_layout_locked_err_live(command: i32, error: &mut ApiError) -> bool {
+pub fn window_layout_locked_err_live(command: i32, error: &mut ApiError) -> bool {
     if retired::reovim_window_split_lock().load(core::sync::atomic::Ordering::Relaxed) > 0
         || retired::reovim_window_close_lock().load(core::sync::atomic::Ordering::Relaxed) > 0
     {
@@ -3235,15 +3235,6 @@ fn window_layout_locked_err_live(command: i32, error: &mut ApiError) -> bool {
     }
 }
 
-/// # Safety
-/// `error` must be a valid writable `ApiError*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_window_layout_locked_err(command: i32, error: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid writable `ApiError*` on the editor main thread.
-    let err = unsafe { &mut *error.cast::<ApiError>() };
-    window_layout_locked_err_live(command, err)
-}
-
 fn window_layout_locked(command: i32) -> bool {
     let mut error = ApiError {
         kind: super::ERROR_NONE,
@@ -3259,7 +3250,10 @@ fn window_layout_locked(command: i32) -> bool {
 pub extern "C" fn reovim_window_layout_locked(command: i32) -> bool {
     window_layout_locked(command)
 }
-fn check_split_disallowed_err_live(window: Option<LiveWindow<'_>>, error: &mut ApiError) -> bool {
+pub fn check_split_disallowed_err_live(
+    window: Option<LiveWindow<'_>>,
+    error: &mut ApiError,
+) -> bool {
     use reovim_base::typed_refs::buf;
     if retired::reovim_window_split_lock().load(core::sync::atomic::Ordering::Relaxed) > 0 {
         super::host::layout_error_ref(error, 2);
@@ -3273,18 +3267,6 @@ fn check_split_disallowed_err_live(window: Option<LiveWindow<'_>>, error: &mut A
     } else {
         true
     }
-}
-
-/// # Safety
-/// `window` must be null or a live `win_T*`, and `error` must be a valid writable `ApiError*`.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_check_split_disallowed_err(
-    window: *mut c_void,
-    error: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes null/live `window` and writable `error` on the editor main thread.
-    let (win, err) = unsafe { (LiveWindow::find(window), &mut *error.cast::<ApiError>()) };
-    check_split_disallowed_err_live(win, err)
 }
 
 pub(super) fn check_split_disallowed_live(window: Option<LiveWindow<'_>>) -> i32 {
@@ -4028,65 +4010,61 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
     };
     let window = live_win.as_ptr();
     let id = live_win.as_ref().id();
-    // SAFETY: Caller transfers ownership of `live_win` being torn down on the editor main thread.
-    unsafe {
-        reovim_base::window_store::unlist_handle(live_win.read(win::HANDLE));
-        super::host::clear_folds(live_win.as_ref().to_mut());
-        if let Some(args) = live_win.as_ref().args() {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_alist_unlink(&args);
-        }
-        crate::value::window::eval_retired::reovim_window_block(true);
-        drop(live_win.replace(win::NAMESPACES, None));
-        live_win.clear_option_texts();
-        super::scope_vars::end_window(&mut live_win);
-        if live_state::previous_window_id() == id {
-            live_state::set_previous_window(None);
-        }
-        let mut page = reovim_base::tabpage_store::first();
-        while let Some(live_tab) = page {
-            if live_tab.prev_win_id() == id {
-                live_tab.set_prev_win(None);
-            }
-            page = live_tab.next();
-        }
-        for dir_field in [win::LOCALDIR, win::PREVDIR] {
-            live_win.set_text(dir_field, None);
-        }
-        let win_style = live_win.as_ref().float_facts().style;
-        let link = Link::from(live_win.as_ref());
-        let mut buffer = LiveBufferMut::find(reovim_base::live_state::first_buffer_ptr());
-        while let Some(live_buf) = buffer {
-            live_buf.as_ref().with_win_infos(|infos| {
-                window_forgotten(infos, link, win_style == WinStyle::Minimal);
-            });
-            buffer = live_buf.into_linked_mut(buf::NEXT);
-        }
-        super::host::clear_matches(window);
-        eval_retired::reovim_window_free_quickfix(&mut live_win);
-        drop(live_win.replace(win::COLORCOLUMNS, Default::default()));
-        win_free_grid_live(&mut live_win, false);
-        if let Some(id) = id {
-            if win_valid_any_tab(window) {
-                win_remove(id, live_tab);
-            }
-            current_tab_forgets(live_win.as_ref());
-            if reovim_base::editor_globals::autocmd_busy() != 0 {
-                // A loop that stands on this window ends here.
-                live_win.set_next(None);
-                id.free_later();
-            } else {
-                id.free();
-            }
-        }
-        crate::value::window::eval_retired::reovim_window_block(false);
+    reovim_base::window_store::unlist_handle(live_win.read(win::HANDLE));
+    super::host::clear_folds(live_win.as_ref().to_mut());
+    if let Some(args) = live_win.as_ref().args() {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_alist_unlink(&args);
     }
+    crate::value::window::eval_retired::reovim_window_block(true);
+    drop(live_win.replace(win::NAMESPACES, None));
+    live_win.clear_option_texts();
+    super::scope_vars::end_window(&mut live_win);
+    if live_state::previous_window_id() == id {
+        live_state::set_previous_window(None);
+    }
+    let mut page = reovim_base::tabpage_store::first();
+    while let Some(live_tab) = page {
+        if live_tab.prev_win_id() == id {
+            live_tab.set_prev_win(None);
+        }
+        page = live_tab.next();
+    }
+    for dir_field in [win::LOCALDIR, win::PREVDIR] {
+        live_win.set_text(dir_field, None);
+    }
+    let win_style = live_win.as_ref().float_facts().style;
+    let link = Link::from(live_win.as_ref());
+    let mut buffer = LiveBufferMut::find(reovim_base::live_state::first_buffer_ptr());
+    while let Some(live_buf) = buffer {
+        live_buf.as_ref().with_win_infos(|infos| {
+            window_forgotten(infos, link, win_style == WinStyle::Minimal);
+        });
+        buffer = live_buf.into_linked_mut(buf::NEXT);
+    }
+    super::host::clear_matches(&mut live_win);
+    eval_retired::reovim_window_free_quickfix(&mut live_win);
+    drop(live_win.replace(win::COLORCOLUMNS, Default::default()));
+    win_free_grid_live(&mut live_win, false);
+    if let Some(id) = id {
+        if win_valid_any_tab(window) {
+            win_remove(id, live_tab);
+        }
+        current_tab_forgets(live_win.as_ref());
+        if reovim_base::editor_globals::autocmd_busy() != 0 {
+            // A loop that stands on this window ends here.
+            live_win.set_next(None);
+            id.free_later();
+        } else {
+            id.free();
+        }
+    }
+    crate::value::window::eval_retired::reovim_window_block(false);
 }
 pub fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
     use reovim_base::typed_refs::{LiveBuffer, win};
     let Some(target_win) = target_win else {
         return;
     };
-    let wp = target_win.as_ptr();
     let wp_ref = target_win.raw();
     let invalid = flags & super::ENTER_INVALID != 0;
     if super::host::curwin_live().is_some_and(|cw| cw.raw() == wp_ref) && !invalid {
@@ -4143,8 +4121,7 @@ pub fn win_enter_ext(target_win: Option<LiveWindow<'_>>, flags: i32) {
         }
         super::host::set_current_win_and_buf(target_win);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(target_win);
-        // SAFETY: `wp` is the window that is entered, which is not freed here.
-        if !unsafe { crate::value::window::eval_retired::reovim_window_virtual_active(wp) }
+        if !crate::value::window::eval_retired::reovim_window_virtual_active(target_win)
             && let Some(mut dst_win) = find_curtab_win_mut(wp_ref)
         {
             let mut cursor = dst_win.read(win::CURSOR);
@@ -5456,121 +5433,107 @@ pub fn win_new_float<'a>(
     error: &mut ApiError,
 ) -> Option<LiveWindowMut<'a>> {
     use reovim_base::typed_refs::win;
-    let error_ptr: *mut ApiError = error;
-    // SAFETY: Caller passes optional live writable `win_T`, initialized `Config`, and writable `ApiError`.
-    unsafe {
-        let mut live_win = match window {
-            None => {
-                let mut tail = if last {
-                    super::host::lastwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
-                } else {
-                    super::lastwin_nofloating(None).map_or(ptr::null_mut(), LiveWindow::as_ptr)
-                };
-                let handle = cfg.window;
-                if handle != 0 {
-                    debug_assert!(!last);
-                    // Preserve the API error output when the configured parent is invalid.
-                    let parent = eval_retired::reovim_api_indirect_reovim_window_find_for_float(
-                        handle,
-                        error_ptr.cast(),
-                    );
-                    if parent.is_null() {
-                        return None;
-                    }
-                    let tab = WindowRef::from_raw(parent).and_then(win_find_tabpage)?;
-                    tail = super::lastwin_nofloating(tab.unless_current())
-                        .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                }
-                let allocated = win_alloc(LiveWindow::find(tail), false);
-                win_init(
-                    LiveWindowMut::find(allocated),
-                    super::host::curwin_live(),
-                    0,
-                );
-                let Some(mut live_win) = LiveWindowMut::find(allocated) else {
-                    redraw_level_live(None, super::UPDATE_VALID);
+    let mut live_win = match window {
+        None => {
+            let mut tail = if last {
+                super::host::lastwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
+            } else {
+                super::lastwin_nofloating(None).map_or(ptr::null_mut(), LiveWindow::as_ptr)
+            };
+            let handle = cfg.window;
+            if handle != 0 {
+                debug_assert!(!last);
+                // Preserve the API error output when the configured parent is invalid.
+                let parent =
+                    eval_retired::reovim_api_indirect_reovim_window_find_for_float(handle, error);
+                if parent.is_null() {
                     return None;
-                };
-                if live_win.has_text(win::LOCALBAR) && cfg.height == 1 {
-                    live_win.set_text(win::LOCALBAR, Some(OptionText::unset()));
                 }
-                if live_win.has_text(win::STATUSLINE) {
-                    live_win.set_text(win::STATUSLINE, Some(OptionText::unset()));
-                }
-                live_win
+                let tab = WindowRef::from_raw(parent).and_then(win_find_tabpage)?;
+                tail = super::lastwin_nofloating(tab.unless_current())
+                    .map_or(ptr::null_mut(), LiveWindow::as_ptr);
             }
-            Some(mut live_win) => {
-                let existing = live_win.as_ptr();
-                debug_assert!(!last && !live_win.as_ref().is_floating());
-                let owner = win_find_tabpage(live_win.raw());
-                debug_assert!(owner.is_some());
-                // `None` when the window is in the current tab page, whose list is in `firstwin`.
-                let tab = owner.and_then(TabpageId::unless_current);
-                let first = match tab {
-                    None => super::host::firstwin_live(),
-                    Some(tab) => tab.first_win(),
-                };
-                if is_win(first, existing) && is_win(super::lastwin_nofloating(tab), existing) {
-                    eval_retired::reovim_api_indirect_reovim_window_float_error(
-                        error_ptr.cast(),
-                        true,
-                    );
-                    return None;
-                } else if super::host::cmdwin_live().is_some_and(|cw| !cw.is_floating()) {
-                    let mut candidate = owner.and_then(first_win_of_tab);
-                    let mut other = false;
-                    while let Some(cand) = candidate {
-                        if cand.is_floating() {
-                            break;
-                        }
-                        if cand.as_ptr() != existing && Some(cand) != super::host::cmdwin_live() {
-                            other = true;
-                            break;
-                        }
-                        candidate = cand.next();
-                    }
-                    if !other {
-                        eval_retired::reovim_api_indirect_reovim_window_float_error(
-                            error_ptr.cast(),
-                            false,
-                        );
-                        return None;
-                    }
-                }
-                let mut direction = 0;
-                winframe_remove(Some(live_win.as_ref()), Some(&mut direction), tab, None);
-                if let Some(frame) = live_win.as_ref().frame() {
-                    frame.free();
-                }
-                live_win.set_frame(None);
-                let id = live_win.as_ref().id()?;
-                win_remove(id, tab);
-                if tab.is_none() {
-                    last_status(false);
-                    win_comp_pos();
-                }
-                let after = super::lastwin_nofloating(tab).and_then(LiveWindow::id);
-                win_append(after, id, tab);
-                live_win
+            let allocated = win_alloc(LiveWindow::find(tail), false);
+            win_init(
+                LiveWindowMut::find(allocated),
+                super::host::curwin_live(),
+                0,
+            );
+            let Some(mut live_win) = LiveWindowMut::find(allocated) else {
+                redraw_level_live(None, super::UPDATE_VALID);
+                return None;
+            };
+            if live_win.has_text(win::LOCALBAR) && cfg.height == 1 {
+                live_win.set_text(win::LOCALBAR, Some(OptionText::unset()));
             }
-        };
-        live_win.write(win::FLOATING, true);
-        let status = live_win.text_ptr(win::STATUSLINE);
-        live_win.write(
-            win::STATUS_HEIGHT,
-            i32::from(
-                !status.is_null()
-                    && *status != 0
-                    && (super::host::last_status_val() == 1 || super::host::last_status_val() == 2),
-            ),
-        );
-        for field_off in [win::BAR_HEIGHT, win::HSEP, win::VSEP] {
-            live_win.write(field_off, 0);
+            if live_win.has_text(win::STATUSLINE) {
+                live_win.set_text(win::STATUSLINE, Some(OptionText::unset()));
+            }
+            live_win
         }
-        win_config_float(&mut live_win, cfg.clone());
-        redraw_level_live(Some(live_win.as_ref()), super::UPDATE_VALID);
-        Some(live_win)
+        Some(mut live_win) => {
+            let existing = live_win.as_ptr();
+            debug_assert!(!last && !live_win.as_ref().is_floating());
+            let owner = win_find_tabpage(live_win.raw());
+            debug_assert!(owner.is_some());
+            // `None` when the window is in the current tab page, whose list is in `firstwin`.
+            let tab = owner.and_then(TabpageId::unless_current);
+            let first = match tab {
+                None => super::host::firstwin_live(),
+                Some(tab) => tab.first_win(),
+            };
+            if is_win(first, existing) && is_win(super::lastwin_nofloating(tab), existing) {
+                eval_retired::reovim_api_indirect_reovim_window_float_error(error, true);
+                return None;
+            } else if super::host::cmdwin_live().is_some_and(|cw| !cw.is_floating()) {
+                let mut candidate = owner.and_then(first_win_of_tab);
+                let mut other = false;
+                while let Some(cand) = candidate {
+                    if cand.is_floating() {
+                        break;
+                    }
+                    if cand.as_ptr() != existing && Some(cand) != super::host::cmdwin_live() {
+                        other = true;
+                        break;
+                    }
+                    candidate = cand.next();
+                }
+                if !other {
+                    eval_retired::reovim_api_indirect_reovim_window_float_error(error, false);
+                    return None;
+                }
+            }
+            let mut direction = 0;
+            winframe_remove(Some(live_win.as_ref()), Some(&mut direction), tab, None);
+            if let Some(frame) = live_win.as_ref().frame() {
+                frame.free();
+            }
+            live_win.set_frame(None);
+            let id = live_win.as_ref().id()?;
+            win_remove(id, tab);
+            if tab.is_none() {
+                last_status(false);
+                win_comp_pos();
+            }
+            let after = super::lastwin_nofloating(tab).and_then(LiveWindow::id);
+            win_append(after, id, tab);
+            live_win
+        }
+    };
+    live_win.write(win::FLOATING, true);
+    live_win.write(
+        win::STATUS_HEIGHT,
+        i32::from(
+            live_win.has_text(win::STATUSLINE)
+                && (super::host::last_status_val() == 1 || super::host::last_status_val() == 2),
+        ),
+    );
+    for field_off in [win::BAR_HEIGHT, win::HSEP, win::VSEP] {
+        live_win.write(field_off, 0);
     }
+    win_config_float(&mut live_win, cfg.clone());
+    redraw_level_live(Some(live_win.as_ref()), super::UPDATE_VALID);
+    Some(live_win)
 }
 
 pub fn win_split_ins(

@@ -884,10 +884,7 @@ fn read_cell(cursor: &mut InputCursor<'_>, g: &mut GridEvent) -> Result<(), i32>
         }
         g.row.push_ascii(cell_bytes, g.attr).ok_or(MPACK_ERROR)?;
     } else {
-        // SAFETY: the call reads the bytes that it gets with their length.
-        let data = unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell_bytes.as_ptr(), len)
-        };
+        let data = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell_bytes);
         if repeat > 0 {
             let cell = Cell { data, attr: g.attr };
             g.row

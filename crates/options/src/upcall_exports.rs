@@ -175,9 +175,9 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_buf_options(
 ) {
     crate::options::fill_buffer_texts(buffer);
 }
-#[unsafe(export_name = "reovim_upcall_opt_reovim_check_chars_options")]
-pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8 {
-    crate::options::reovim_check_chars_options()
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_reovim_check_chars_options() -> Option<&'static core::ffi::CStr> {
+    crate::options::check_chars_options()
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_opt_check_stl_option(

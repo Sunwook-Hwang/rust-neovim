@@ -6,29 +6,20 @@
 use super::{List, Value};
 pub use crate::ffi::libc_ext::time;
 pub use crate::maps::Map;
-use crate::script::api_object::ApiString;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_qf_copy_loclist_stack as copy_loclist_stack,
     reovim_upcall_feat_qf_free_window as qf_free_window,
 };
 pub use crate::upcalls_l6_ui::{
-    reovim_upcall_l6u_c_win_external_pos as ui_call_win_external_pos,
+    WinFloatPos, reovim_upcall_l6u_c_win_external_pos as ui_call_win_external_pos,
     reovim_upcall_l6u_c_win_float_pos as ui_call_win_float_pos,
     reovim_upcall_l6u_c_win_hide as ui_call_win_hide,
     reovim_upcall_l6u_c_win_pos as ui_call_win_pos,
     reovim_upcall_l6u_c_win_viewport as ui_call_win_viewport,
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
-use core::{ffi::c_void, mem::offset_of};
+use core::ffi::c_void;
 use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
-
-/// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
-#[repr(C)]
-pub(crate) struct CmdModHeader {
-    pub cmod_flags: i32,
-    pub cmod_split: i32,
-    pub cmod_tab: i32,
-}
 
 /// `kUIMessages`, `kUIMultigrid` (ui_defs.h).
 const UI_MESSAGES: i32 = 4;
@@ -204,31 +195,19 @@ pub(crate) fn reovim_window_send_float_position(
     row: f64,
     col: f64,
 ) {
-    let anchor = cstr_as_string(config.anchor.as_cstr());
-    let mouse = config.mouse;
-    let grid_handle = live_win.grid().handle.get();
-    let win_handle = live_win.read(win::HANDLE);
-    let win_row = live_win.read(win::ROW);
-    let win_col = live_win.read(win::COL);
-    let parent_grid_handle = grid_ref.handle.get();
-    let zindex = i64::from(live_win.grid().zindex.get());
-    let comp_index = i64::from(live_win.grid().comp_index.get() as i32);
-    // SAFETY: `live_win`, `config`, and `grid_ref` are live editor objects on the main thread.
-    unsafe {
-        ui_call_win_float_pos(
-            i64::from(grid_handle),
-            win_handle,
-            anchor,
-            i64::from(parent_grid_handle),
-            row,
-            col,
-            mouse,
-            zindex,
-            comp_index,
-            i64::from(win_row),
-            i64::from(win_col),
-        );
-    }
+    ui_call_win_float_pos(&WinFloatPos {
+        grid: i64::from(live_win.grid().handle.get()),
+        win: live_win.read(win::HANDLE),
+        anchor: config.anchor.as_cstr(),
+        anchor_grid: i64::from(grid_ref.handle.get()),
+        anchor_row: row,
+        anchor_col: col,
+        mouse_enabled: config.mouse,
+        zindex: i64::from(live_win.grid().zindex.get()),
+        compindex: i64::from(live_win.grid().comp_index.get() as i32),
+        screen_row: i64::from(live_win.read(win::ROW)),
+        screen_col: i64::from(live_win.read(win::COL)),
+    });
 }
 pub(crate) extern "C" fn reovim_window_send_external_position(grid: i32, win: i32) {
     ui_call_win_external_pos(i64::from(grid), win)
@@ -351,24 +330,16 @@ entry! {
     find_tabwin => reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void;
 }
 
-use crate::message::reovim_msg_grid_validate as msg_grid_validate;
-pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::empty_string_option;
-use crate::startup::main_retired::getout;
-fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
-    let bytes = text.to_bytes();
-    ApiString {
-        data: bytes.as_ptr().cast_mut(),
-        size: bytes.len(),
-    }
-}
 pub use crate::allocation::{xfree, xrealloc};
 pub use crate::autocmd::retired::{
     aubuflocal_remove, block_autocmds, event_ignored, unblock_autocmds,
 };
+use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 pub use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::paths::file_search::grab_file_name;
 use crate::paths::file_search::reovim_file_search_cd_event as do_autocmd_dirchanged;
+use crate::startup::globals_retired::empty_string_option;
+use crate::startup::main_retired::getout;
 pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg as text_locked_msg;
 pub use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as has_folding;
 pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
@@ -417,24 +388,23 @@ use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear as grid_clear;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
 
 pub mod host_fns {
-    use super::*;
     #[inline(always)]
     pub const fn win_cursor() -> usize {
         crate::value::window::WIN_CURSOR
     }
     #[inline(always)]
     pub fn split_modifiers() -> *const i32 {
-        super::cmdmod
+        reovim_base::globals_retired::cmdmod
             .get()
             .cast_const()
-            .wrapping_byte_add(offset_of!(CmdModHeader, cmod_split))
+            .wrapping_byte_add(reovim_base::globals_retired::CMDMOD_SPLIT)
             .cast()
     }
     #[inline(always)]
     pub fn tab_modifier() -> *mut i32 {
-        super::cmdmod
+        reovim_base::globals_retired::cmdmod
             .get()
-            .wrapping_byte_add(offset_of!(CmdModHeader, cmod_tab))
+            .wrapping_byte_add(reovim_base::globals_retired::CMDMOD_TAB)
             .cast()
     }
     #[inline(always)]
@@ -466,14 +436,5 @@ mod tests {
         assert_eq!(langmap_key_in_ascii_table(0), Some(0));
         assert_eq!(langmap_key_in_ascii_table(255), Some(255));
         assert_eq!(langmap_key_in_ascii_table(256), None);
-    }
-
-    #[test]
-    fn cstr_as_string_preserves_ptr_and_len() {
-        for sample in [c"", c"NW", c"NE", c"SW", c"SE"] {
-            let api = cstr_as_string(sample);
-            assert_eq!(api.size, sample.to_bytes().len());
-            assert_eq!(api.data.cast_const(), sample.as_ptr().cast());
-        }
     }
 }

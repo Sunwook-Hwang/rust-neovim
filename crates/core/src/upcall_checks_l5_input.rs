@@ -189,11 +189,11 @@ c!(reovim_upcall_l5i_os_input_start, ());
 
 /// B6 downcalls defined in `reovim_edit::upcall_exports`.
 mod b6 {
-    use super::{B, N, P, V};
+    use super::{B, N, P};
     use crate::upcalls_l5_input as decls;
     use reovim_edit::upcall_exports as defs;
     c!(reovim_upcall_l5i_nm_op_pending, () -> B);
-    c!(reovim_upcall_l5i_st_virtual_active, (V) -> B);
+    c!(reovim_upcall_l5i_st_virtual_active, (reovim_base::typed_refs::LiveWindow<'_>) -> B);
     c!(reovim_upcall_l5i_st_get_mode, (&mut [u8; 4]));
     c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
     c!(reovim_upcall_l5i_h_get_history_arg, rust (&reovim_base::expand::Expand, N) -> *mut u8);

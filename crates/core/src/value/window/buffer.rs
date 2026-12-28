@@ -755,10 +755,7 @@ fn buf_clear() {
         return;
     };
     let count = cur_buf.line_count();
-    // SAFETY: `cur_buf` is a live `buf_T` on the editor main thread.
-    unsafe {
-        super::host::free_extmarks(cur_buf.as_ptr());
-    }
+    super::host::free_extmarks(&mut cur_buf.to_mut());
     while super::host::curbuf_live()
         .is_some_and(|b| !b.has_no_lines())
     {
@@ -1105,29 +1102,26 @@ pub fn free_buf_options(
 }
 fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, flags: i32) {
     use reovim_base::typed_refs::buf;
-    // SAFETY: `b` is a live writable `buf_T` being torn down on the editor main thread.
-    unsafe {
-        if flags & 1 != 0 {
-            b.as_ref().with_win_infos(Vec::clear);
-            free_buf_options(b, true);
-            drop(
-                b.sub_mut(buf::SYNBLOCK)
-                    .replace(reovim_base::typed_refs::synblock::LANGUAGES, None),
-            );
-        }
-        if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {
-            variables.clear_variables(true);
-        }
-        if flags & 2 != 0 {
-            super::host::init_changedtick(b);
-        }
-        super::host::clear_user_commands(BufferNumber::of(b.as_ref()));
-        super::host::free_extmarks(b.as_ptr());
-        super::host::clear_buffer_mappings(b.as_ref(), false);
-        super::host::clear_buffer_mappings(b.as_ref(), true);
-        b.set_text(buf::START_ENCODING, None);
-        super::host::free_buffer_callbacks(b);
+    if flags & 1 != 0 {
+        b.as_ref().with_win_infos(Vec::clear);
+        free_buf_options(b, true);
+        drop(
+            b.sub_mut(buf::SYNBLOCK)
+                .replace(reovim_base::typed_refs::synblock::LANGUAGES, None),
+        );
     }
+    if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {
+        variables.clear_variables(true);
+    }
+    if flags & 2 != 0 {
+        super::host::init_changedtick(b);
+    }
+    super::host::clear_user_commands(BufferNumber::of(b.as_ref()));
+    super::host::free_extmarks(b);
+    super::host::clear_buffer_mappings(b.as_ref(), false);
+    super::host::clear_buffer_mappings(b.as_ref(), true);
+    b.set_text(buf::START_ENCODING, None);
+    super::host::free_buffer_callbacks(b);
 }
 /// Wipes the buffer `number` out, unless a window shows it.
 pub fn wipe_unused_buffer(number: i32) {
@@ -1420,22 +1414,6 @@ pub fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
     }
     dst[length] = 0;
     length
-}
-
-/// # Safety
-/// Caller supplies a writable `buffer` of at least `capacity` bytes.
-pub unsafe extern "C" fn reovim_col_print(
-    buffer: *mut u8,
-    capacity: usize,
-    col: i32,
-    virtual_col: i32,
-) -> i32 {
-    if capacity == 0 {
-        return 0;
-    }
-    // SAFETY: Caller supplies a writable `buffer` of at least `capacity` bytes.
-    let dst = unsafe { core::slice::from_raw_parts_mut(buffer, capacity) };
-    col_print_slice(dst, col, virtual_col) as i32
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

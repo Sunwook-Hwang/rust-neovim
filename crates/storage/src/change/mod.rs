@@ -45,7 +45,8 @@ fn curbuf_mut<'a>() -> LiveBufferMut<'a> {
 /// Puts spaces up to a cursor that is behind the end of the line, or inside a <Tab>.
 fn visual() {
     if window_cursor::cursor().extra > 0
-        && retired::virtual_active(reovim_base::live_state::current_window_ptr())
+        && let Some(win) = reovim_base::live_state::current_window()
+        && retired::virtual_active(win)
     {
         retired::coladvance_force(retired::getviscol());
     }

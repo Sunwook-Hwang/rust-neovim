@@ -127,14 +127,17 @@ fn begin_step(buf: &mut LiveBufferMut<'_>) -> bool {
     if level < 0 {
         return false;
     }
-    let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
+    let curwin = current_window_mut();
     let cursor = cursor();
-    let cursor_column =
-        if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin) && cursor.extra > 0 {
-            crate::upcalls::reovim_upcall_l5c_getviscol()
-        } else {
-            -1
-        };
+    let cursor_column = if curwin
+        .as_ref()
+        .is_some_and(|w| crate::upcalls::reovim_upcall_l5i_st_virtual_active(w.as_ref()))
+        && cursor.extra > 0
+    {
+        crate::upcalls::reovim_upcall_l5c_getviscol()
+    } else {
+        -1
+    };
     let sequence = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
     let time = super::retired::os_time().cast_signed();
     buf.write(buf::U_SEQ_LAST, sequence);

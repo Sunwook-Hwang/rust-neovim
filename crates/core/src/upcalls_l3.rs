@@ -52,7 +52,7 @@ unsafe extern "C-unwind" {
     // --- tag ---
 
     // --- matches ---
-    pub fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void);
+    pub safe fn reovim_upcall_l3_match_clear_matches(wp: &mut LiveWindowMut<'_>);
 
     // --- fuzzy ---
 

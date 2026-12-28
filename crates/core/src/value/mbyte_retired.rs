@@ -23,11 +23,6 @@ pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adju
 pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
-pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
-    // SAFETY: Caller passes a valid UTF-8 byte slice `(buf, len)` for screen-char interning.
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
-}
-
 /// The glyph of the first grapheme cluster of `text`, the number of bytes of the cluster and its
 /// first character. The glyph is 0 for a byte that is not valid UTF-8.
 pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
@@ -45,8 +40,7 @@ pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
                 },
             )
         },
-        // SAFETY: `glyph` is readable for its length.
-        |glyph| unsafe { schar_from_buf(glyph.as_ptr(), glyph.len()) },
+        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf,
     );
     (glyph, length as usize, first)
 }
@@ -364,10 +358,8 @@ pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
         return;
     }
     let old = reovim_base::cells::replace_cellwidths(rows);
-    let error = mbyte_hf::check_options();
-    if !error.is_null() {
-        // SAFETY: `error` is a valid NUL-terminated error string from `check_options()`.
-        emsg_cstr(unsafe { CStr::from_ptr(error.cast()) });
+    if let Some(error) = mbyte_hf::check_options() {
+        emsg_cstr(error);
         let _ = reovim_base::cells::replace_cellwidths(old);
         return;
     }

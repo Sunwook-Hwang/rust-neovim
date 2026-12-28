@@ -500,12 +500,7 @@ fn handle_error_and_cleanup(
 
 #[inline]
 fn create_preview_buffer_live(error: &mut ApiError) -> i32 {
-    // SAFETY: `error` is a valid writable `ApiError` on the editor main thread.
-    unsafe {
-        eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer(
-            ptr::from_mut(error).cast(),
-        )
-    }
+    eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer(error)
 }
 
 #[inline]
@@ -513,15 +508,9 @@ fn find_preview_buffer_live<'a>(
     number: i32,
     error: &mut ApiError,
 ) -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
-    // SAFETY: `error` is writable and the upcall returns null or a live writable `buf_T*`.
-    unsafe {
-        reovim_base::typed_refs::LiveBufferMut::find(
-            eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(
-                number,
-                ptr::from_mut(error).cast(),
-            ),
-        )
-    }
+    reovim_base::typed_refs::LiveBufferMut::find(
+        eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(number, error),
+    )
 }
 
 pub fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {

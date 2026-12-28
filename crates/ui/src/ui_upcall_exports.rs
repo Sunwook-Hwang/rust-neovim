@@ -187,7 +187,22 @@ pub fn reovim_upcall_l6u_msg_showmode(chunks: &[ExtChunk]) {
     with_scratch_arena(|arena| ur::ui_call_msg_showmode(ExtChunk::api_array(chunks, arena)));
 }
 e!(safe reovim_upcall_l6u_c_win_external_pos, (g: I, w: N), ur::ui_call_win_external_pos(g, w));
-e!(raw reovim_upcall_l6u_c_win_float_pos, (g: I, w: N, a: S, ag: I, ar: f64, ac: f64, me: B, z: I, ci: I, sr: I, sc: I), ur::ui_call_win_float_pos(ur::WinFloatPosArgs { grid: g, win: w, anchor: a, anchor_grid: ag, anchor_row: ar, anchor_col: ac, mouse_enabled: me, zindex: z, compindex: ci, screen_row: sr, screen_col: sc }));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_win_float_pos(pos: &reovim_state::upcalls_l6_ui::WinFloatPos<'_>) {
+    ur::ui_call_win_float_pos(ur::WinFloatPosArgs {
+        grid: pos.grid,
+        win: pos.win,
+        anchor: lent(pos.anchor.to_bytes()),
+        anchor_grid: pos.anchor_grid,
+        anchor_row: pos.anchor_row,
+        anchor_col: pos.anchor_col,
+        mouse_enabled: pos.mouse_enabled,
+        zindex: pos.zindex,
+        compindex: pos.compindex,
+        screen_row: pos.screen_row,
+        screen_col: pos.screen_col,
+    });
+}
 e!(safe reovim_upcall_l6u_c_win_pos, (g: I, w: N, sr: I, sc: I, wd: I, ht: I), ur::ui_call_win_pos(g, w, sr, sc, wd, ht));
 e!(safe reovim_upcall_l6u_c_win_viewport, (g: I, w: N, tl: I, bl: I, cl: I, cc: I, lc: I, sd: I), ur::ui_call_win_viewport(ur::WinViewportArgs { grid: g, win: w, topline: tl, botline: bl, curline: cl, curcol: cc, line_count: lc, scroll_delta: sd }));
 e!(safe reovim_upcall_l6u_c_win_viewport_margins, (g: I, w: N, t: I, b: I, l: I, r: I), ur::ui_call_win_viewport_margins(g, w, t, b, l, r));
@@ -197,14 +212,12 @@ e!(
     u::reovim_ui_free_all_mem()
 );
 
-/// # Safety
 /// Link-time L3->L6 downcall for `clear_matches`.
 #[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void) {
-    // SAFETY: caller upholds a valid, unaliased window pointer for `clear_matches`.
-    if let Some(mut win) = reovim_state::typed_refs::LiveWindowMut::from_raw(wp) {
-        crate::matches::abi::reovim_match_clear_matches(&mut win);
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(
+    win: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+) {
+    crate::matches::abi::reovim_match_clear_matches(win);
 }
 
 macro_rules! syn_upcall {

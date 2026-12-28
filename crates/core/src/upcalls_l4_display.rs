@@ -171,7 +171,7 @@ mod link_test_stubs {
         reovim_upcall_l4d_hl_combine_attr(N, N) -> N;
         reovim_upcall_l4d_hl_init();
         reovim_upcall_l4d_hl_clear_tables(B);
-        reovim_upcall_l2_extmark_free_all(V);
+        reovim_upcall_l2_extmark_free_all(&mut LiveBufferMut<'_>);
         reovim_upcall_l2_extmark_clear(V, u32, N, N, N, N) -> B;
         reovim_upcall_l4d_em_splice(&mut LiveBufferMut<'_>, N, N, reovim_storage::undo::extmark::Extent, reovim_storage::undo::extmark::Extent, N);
         reovim_upcall_l4d_em_splice_cols(&mut LiveBufferMut<'_>, N, N, N, N, N);

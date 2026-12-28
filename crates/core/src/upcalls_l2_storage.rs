@@ -61,7 +61,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_undo_current_changed() -> bool;
     pub safe fn reovim_upcall_l2s_undo_sync(force: bool);
     pub safe fn reovim_upcall_l2s_undo_reread(b: LiveBuffer<'_>);
-    pub fn reovim_upcall_l2s_buf_is_changed(b: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l2s_buf_is_changed(b: LiveBuffer<'_>) -> bool;
     pub safe fn reovim_upcall_l2s_u_save(top: i32, bot: i32) -> i32;
     pub safe fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;
     pub safe fn reovim_upcall_l2s_update_unload(b: &mut LiveBufferMut<'_>, reload: bool);

@@ -45,7 +45,9 @@ unsafe extern "C-unwind" {
 
     // --- decoration, extmark, signs, shada ---
     pub safe fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
-    pub fn reovim_upcall_l2_extmark_free_all(buf: *mut c_void);
+    pub safe fn reovim_upcall_l2_extmark_free_all(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
     pub fn reovim_upcall_l2_extmark_clear(
         buf: *mut c_void,
         ns_id: u32,

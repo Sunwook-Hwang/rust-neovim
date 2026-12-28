@@ -2242,26 +2242,25 @@ pub use frame::{
     buf_close_terminal, buf_contents_changed, buf_ensure_loaded, buf_hide, buf_jump_open_win,
     buf_open_scratch, buf_set_changedtick, buf_set_name_checked, buf_spname, buffer_name_with_home,
     buflist_add, buflist_findfmark, buflist_findname_exp, buflist_findpat, buflist_new,
-    buflist_nr2name, buflist_setfpos, check_colorcolumn, close_buffer, close_windows,
-    displayed_buffer_name, expand_buffer_names, free_buf_options, free_tabpage, get_rel_pos,
-    goto_tabpage_tp, goto_tabpage_win, otherfile_buf, read_buffer_into, reovim_buf_clear,
-    reovim_buf_valid, reovim_buf_write, reovim_buflist_findnr, reovim_buflist_getfile,
-    reovim_calc_percentage, reovim_check_split_disallowed_err, reovim_col_print,
-    reovim_command_height, reovim_curbuf_reusable, reovim_do_buffer_ext, reovim_do_modelines,
-    reovim_fileinfo, reovim_getaltfname, reovim_goto_tabpage, reovim_goto_tabpage_lastused,
-    reovim_last_status, reovim_maketitle, reovim_may_make_initial_scroll_size_snapshot,
-    reovim_may_trigger_win_scrolled_resized, reovim_set_winbar, reovim_tabpage_move,
-    reovim_win_float_create_preview, reovim_win_float_find_preview,
-    reovim_win_float_update_statusline, reovim_win_new_screen_rows, reovim_win_new_screensize,
-    reovim_win_set_minimal_style, reovim_win_split, reovim_win_ui_flush, reovim_win_valid_any_tab,
-    reovim_window_layout_locked_err, scroll_to_fraction, set_winbar_win, setfname,
+    buflist_nr2name, buflist_setfpos, check_colorcolumn, check_split_disallowed_err_live,
+    close_buffer, close_windows, displayed_buffer_name, expand_buffer_names, free_buf_options,
+    free_tabpage, get_rel_pos, goto_tabpage_tp, goto_tabpage_win, otherfile_buf, read_buffer_into,
+    reovim_buf_clear, reovim_buf_valid, reovim_buf_write, reovim_buflist_findnr,
+    reovim_buflist_getfile, reovim_calc_percentage, reovim_command_height, reovim_curbuf_reusable,
+    reovim_do_buffer_ext, reovim_do_modelines, reovim_fileinfo, reovim_getaltfname,
+    reovim_goto_tabpage, reovim_goto_tabpage_lastused, reovim_last_status, reovim_maketitle,
+    reovim_may_make_initial_scroll_size_snapshot, reovim_may_trigger_win_scrolled_resized,
+    reovim_set_winbar, reovim_tabpage_move, reovim_win_float_create_preview,
+    reovim_win_float_find_preview, reovim_win_float_update_statusline, reovim_win_new_screen_rows,
+    reovim_win_new_screensize, reovim_win_set_minimal_style, reovim_win_split, reovim_win_ui_flush,
+    reovim_win_valid_any_tab, scroll_to_fraction, set_winbar_win, setfname,
     swbuf_goto_win_with_buf, win_append, win_check_anchored_floats, win_close, win_comp_scroll,
     win_config_float, win_drag_status_line, win_drag_vsep_line, win_enter_ext, win_equal,
     win_fdccol_count, win_float_find_altwin, win_goto, win_move_after, win_new_float,
     win_new_tabpage, win_place_float_again, win_remove, win_set_buf, win_set_inner_size,
     win_setheight_win, win_setwidth_win, win_size_restore, win_size_save, win_split_ins,
-    winframe_find_altwin, winframe_remove, winframe_restore, wipe_buffer,
-    wipe_command_window_buffer, write_buffer_name,
+    window_layout_locked_err_live, winframe_find_altwin, winframe_remove, winframe_restore,
+    wipe_buffer, wipe_command_window_buffer, write_buffer_name,
 };
 pub(crate) use reovim_buf_valid as buf_valid_native;
 
@@ -2315,14 +2314,6 @@ pub mod host {
     }
 
     #[inline]
-    fn write_global<T>(slot: *mut T, value: T) {
-        // SAFETY: Editor scalar/pointer globals are valid writable slots on the main thread.
-        unsafe {
-            *slot = value;
-        }
-    }
-
-    #[inline]
     pub(crate) fn acd_val() -> bool {
         reovim_base::option_values::AUTOCHDIR.get()
     }
@@ -2339,7 +2330,7 @@ pub mod host {
 
     #[inline]
     pub fn split_modifiers_val() -> i32 {
-        read_global(split_modifiers())
+        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_SPLIT)
     }
 
     #[inline]
@@ -2363,12 +2354,6 @@ pub mod host {
     }
 
     pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;
-
-    #[inline]
-    fn read_global<T: Copy>(slot: *const T) -> T {
-        // SAFETY: Editor scalar globals are always initialized and readable on the main thread.
-        unsafe { *slot }
-    }
 
     /// The current window; every caller runs after startup created one.
     #[inline]
@@ -2504,12 +2489,12 @@ pub mod host {
 
     #[inline]
     pub fn tab_modifier_val() -> i32 {
-        read_global(tab_modifier())
+        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_TAB)
     }
 
     #[inline]
     pub fn set_tab_modifier(val: i32) {
-        write_global(tab_modifier(), val);
+        reovim_base::globals_retired::cmdmod.set_int(reovim_base::globals_retired::CMDMOD_TAB, val);
     }
 
     #[inline]
@@ -2650,8 +2635,7 @@ pub mod host {
 
     #[inline]
     pub fn is_buffer_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe { super::eval_retired::reovim_window_buffer_changed(b.as_ptr()) }
+        super::eval_retired::reovim_window_buffer_changed(b)
     }
 
     #[inline]

@@ -206,7 +206,9 @@ unsafe extern "C-unwind" {
         new_col: i32,
         undo: i32,
     );
-    pub safe fn reovim_upcall_l5i_st_virtual_active(wp: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l5i_st_virtual_active(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l5e_m_setpcmark();
     pub safe fn reovim_upcall_ev_ac_block_autocmds();
     pub safe fn reovim_upcall_ev_ac_unblock_autocmds();

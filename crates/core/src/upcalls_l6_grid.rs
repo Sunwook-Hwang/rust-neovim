@@ -18,6 +18,7 @@ type V = *mut c_void;
 unsafe extern "Rust" {
     /// How many cells `text` takes in a message or a status line.
     pub safe fn reovim_upcall_l6g_stl_string_width(text: &[u8]) -> i32;
+    pub safe fn reovim_upcall_l6g_schar_from_buf(bytes: &[u8]) -> u32;
     pub safe fn reovim_upcall_l6g_pum_make_popup(path: &core::ffi::CStr, use_mouse_pos: i32);
     /// Puts the place and the size of the popup menu in `dict`, when it is shown.
     pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut crate::value::Dict>);
@@ -152,7 +153,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_grid_line_cursor_goto(p0: i32);
     pub safe fn reovim_upcall_l6g_schar_from_char(p0: i32) -> u32;
     pub fn reovim_upcall_l6g_schar_from_str(p0: *const u8) -> u32;
-    pub fn reovim_upcall_l6g_schar_from_buf(p0: *const u8, p1: usize) -> u32;
     pub safe fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
     pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
@@ -263,6 +263,9 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_grid_line_cell(_: i32) -> (u32, i32) {
         (0, 0)
     }
+    pub fn reovim_upcall_l6g_schar_from_buf(_: &[u8]) -> u32 {
+        0
+    }
     pub fn reovim_upcall_l6g_schar_text(_: u32, _: &mut [u8; 32]) -> usize {
         0
     }
@@ -327,7 +330,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_pum_redraw();
         reovim_upcall_l6g_pum_undisplay(bool);
         reovim_upcall_l6g_pum_visible() -> bool;
-        reovim_upcall_l6g_schar_from_buf(*const u8, usize) -> u32;
         reovim_upcall_l6g_schar_from_char(i32) -> u32;
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;

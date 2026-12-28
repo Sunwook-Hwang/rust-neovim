@@ -185,7 +185,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
 upcall_export!(safe reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());
 upcall_export!(safe reovim_upcall_l2s_undo_sync, (force: bool), super::undo::reovim_undo_sync(force));
 upcall_export!(safe reovim_upcall_l2s_undo_reread, (b: LiveBuffer<'_>), super::undo::file::read_for(b));
-upcall_export!(reovim_upcall_l2s_buf_is_changed, (b: *mut c_void) -> bool, super::undo::retired::entry_bufIsChanged(b));
+upcall_export!(safe reovim_upcall_l2s_buf_is_changed, (b: LiveBuffer<'_>) -> bool, super::undo::undo_buffer_changed(b));
 upcall_export!(safe reovim_upcall_l2s_u_save, (top: i32, bot: i32) -> i32, super::undo::retired::entry_u_save(top, bot));
 upcall_export!(safe reovim_upcall_l2s_u_savesub, (line: i32) -> i32, super::undo::retired::entry_u_savesub(line));
 upcall_export!(safe reovim_upcall_l2s_update_unload, (b: &mut LiveBufferMut<'_>, reload: bool), super::updates::unload_live(b, reload));

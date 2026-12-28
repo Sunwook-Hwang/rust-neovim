@@ -143,7 +143,7 @@ e!(
 e!(safe reovim_upcall_l4d_hl_clear_tables, (reinit: B), crate::highlight_core::retired::entry_clear_hl_tables(reinit));
 
 // Moved L2 extmark upcall exports.
-e!(reovim_upcall_l2_extmark_free_all, (buf: V), crate::extmark::extmark_free_all(&mut LiveBufferMut::from_raw(buf).expect("a live buffer")));
+e!(safe reovim_upcall_l2_extmark_free_all, (buf: &mut LiveBufferMut<'_>), crate::extmark::extmark_free_all(buf));
 e!(reovim_upcall_l2_extmark_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N, u_col: N) -> B, crate::extmark::extmark_clear(&mut LiveBufferMut::from_raw(buf).expect("a live buffer"), ns_id, l_row, l_col, u_row, u_col));
 
 // L4 display (`extmark`) upcall exports.

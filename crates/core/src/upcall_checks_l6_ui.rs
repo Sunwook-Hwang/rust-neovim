@@ -4,7 +4,6 @@ use crate::script::api_object::{ApiArray, ApiString, HlAttrs};
 use crate::ui::upcall_exports as defs;
 use crate::upcalls_l6_ui as decls;
 use crate::value::abi_types::ScreenGrid;
-use core::ffi::c_void;
 use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
@@ -91,18 +90,18 @@ c!(reovim_upcall_l6u_c_msg_set_pos, (I, I, B, u32, I, I));
 r!(reovim_upcall_l6u_msg_show, (&ShownMessage<'_>));
 r!(reovim_upcall_l6u_msg_showmode, (&[ExtChunk]));
 c!(reovim_upcall_l6u_c_win_external_pos, (I, N));
-c!(
+r!(
     reovim_upcall_l6u_c_win_float_pos,
-    (I, N, S, I, f64, f64, B, I, I, I, I)
+    (&reovim_state::upcalls_l6_ui::WinFloatPos<'_>)
 );
 c!(reovim_upcall_l6u_c_win_pos, (I, N, I, I, I, I));
 c!(reovim_upcall_l6u_c_win_viewport, (I, N, I, I, I, I, I, I));
 c!(reovim_upcall_l6u_c_win_viewport_margins, (I, N, I, I, I, I));
 c!(reovim_upcall_l6u_free_all_mem, ());
 
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
+const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_match_clear_matches;
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
+const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches;
 
 const _: unsafe extern "C-unwind" fn() =

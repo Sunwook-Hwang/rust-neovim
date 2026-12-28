@@ -138,13 +138,13 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
     ()
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer, (E) -> i32);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer, (&mut Error) -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window, (i32) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float, (i32, E) -> V);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer, (i32, E) -> V);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float, (i32, &mut Error) -> V);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer, (i32, &mut Error) -> V);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error,
-    (E, bool)
+    (&mut Error, bool)
 );
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut u8, E) -> bool);

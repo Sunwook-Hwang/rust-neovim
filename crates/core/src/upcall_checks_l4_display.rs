@@ -114,7 +114,7 @@ c!(reovim_upcall_l4d_hl_init, ());
 c!(reovim_upcall_l4d_hl_clear_tables, (B));
 
 // Moved L2 extmark upcalls.
-c_l2!(reovim_upcall_l2_extmark_free_all, (V));
+c_l2!(reovim_upcall_l2_extmark_free_all, (&mut LiveBufferMut<'_>));
 c_l2!(reovim_upcall_l2_extmark_clear, (V, u32, N, N, N, N) -> B);
 
 // L4 display (`extmark`) upcalls.

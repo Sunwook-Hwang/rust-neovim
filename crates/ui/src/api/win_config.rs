@@ -829,32 +829,26 @@ fn can_move(wref: LiveWindow<'_>, tab: Option<TabpageId>, e: &mut Error) -> bool
         fail(e, 0, b"Cannot move window to another tabpage whilst in use");
         return false;
     }
-    // SAFETY: `e` is a live error and `textlock` is read on the main thread.
-    unsafe {
-        if window::reovim_window_layout_locked_err(
-            crate::value::window::COMMAND_SIZE,
-            ptr::from_mut(e).cast(),
-        ) {
-            return false;
-        }
-        if reovim_base::live_state::textlock() != 0
-            || crate::command::lifecycle::reovim_cmd_expression_locked()
-        {
-            fail(e, 0, reovim_base::errors::E_TEXTLOCK.to_bytes());
-            return false;
-        }
-        if crate::value::window::host::is_window_aucmd(wref) {
-            fail(e, 0, b"Cannot move autocmd window to another tabpage");
-            return false;
-        }
-        if win == crate::value::window::host::command_win_ptr()
-            || win == crate::value::window::host::cmdwin_old_win_ptr()
-        {
-            fail(e, 0, reovim_base::errors::E_CMDWIN.to_bytes());
-            return false;
-        }
-        true
+    if window::window_layout_locked_err_live(crate::value::window::COMMAND_SIZE, e) {
+        return false;
     }
+    if reovim_base::live_state::textlock() != 0
+        || crate::command::lifecycle::reovim_cmd_expression_locked()
+    {
+        fail(e, 0, reovim_base::errors::E_TEXTLOCK.to_bytes());
+        return false;
+    }
+    if crate::value::window::host::is_window_aucmd(wref) {
+        fail(e, 0, b"Cannot move autocmd window to another tabpage");
+        return false;
+    }
+    if win == crate::value::window::host::command_win_ptr()
+        || win == crate::value::window::host::cmdwin_old_win_ptr()
+    {
+        fail(e, 0, reovim_base::errors::E_CMDWIN.to_bytes());
+        return false;
+    }
+    true
 }
 /// The window that is entered when `wref` leaves `tab`.
 fn find_altwin(wref: LiveWindow<'_>, tab: Option<TabpageId>) -> Option<WindowRef> {
@@ -931,12 +925,11 @@ fn open_window_inner(
         fail(e, 0, b"E1159: Cannot open a float when closing the buffer");
         return 0;
     }
-    // SAFETY: `b` is a live buffer pointer and window creation runs on the main thread.
-    let (wref, tab) = unsafe {
+    let (wref, tab) = {
         let win = if split {
-            if !window::reovim_check_split_disallowed_err(
-                if parent.is_null() { curwin_ptr } else { parent },
-                ptr::from_mut(e).cast(),
+            if !window::check_split_disallowed_err_live(
+                LiveWindow::find(if parent.is_null() { curwin_ptr } else { parent }),
+                e,
             ) {
                 return 0;
             }
@@ -1211,130 +1204,124 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut FloatConfig, e: &mut 
             return false;
         }
     }
-    // SAFETY: `wref` is a live `WindowRef` and split reconfiguration runs on the main thread.
-    unsafe {
-        if !window::reovim_check_split_disallowed_err(win, ptr::from_mut(e).cast()) {
+    if !window::check_split_disallowed_err_live(Some(wref), e) {
+        return false;
+    }
+    let moving = crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win)
+        && parent.is_some()
+        && tab != parent_tab;
+    if moving {
+        let alt = find_altwin(wref, tab);
+        debug_assert!(alt.is_some());
+        window::win_goto(alt.map(|alt| alt.as_live()));
+        if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
+            let message = format!("Failed to switch away from window {}", wref.handle());
+            fail(e, 0, message.as_bytes());
             return false;
         }
-        let moving = crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win)
-            && parent.is_some()
-            && tab != parent_tab;
-        if moving {
-            let alt = find_altwin(wref, tab);
-            debug_assert!(alt.is_some());
-            window::win_goto(alt.map(|alt| alt.as_live()));
-            if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
-                let message = format!("Failed to switch away from window {}", wref.handle());
-                fail(e, 0, message.as_bytes());
-                return false;
-            }
-            tab = window::win_find_tabpage(wref.raw());
-            if tab.is_none()
-                || parent.is_none_or(|parent| window::win_find_tabpage(parent).is_none())
-            {
-                fail(e, 0, b"Windows to split were closed");
-                restore_current(wref, moving);
-                return false;
-            }
-            if was_split == wref.is_floating()
-                || parent.is_some_and(|parent| parent.as_live().is_floating())
-            {
-                fail(e, 0, b"Floating state of windows to split changed");
-                restore_current(wref, moving);
-                return false;
-            }
-        }
-        let mut direction = 0;
-        let mut unflat = None;
-        // `None` for the current tab page, whose window list is in `firstwin`.
-        let from = tab.and_then(TabpageId::unless_current);
-        let alt;
-        if was_split {
-            let Some(frame_parent) = wref.frame().and_then(|f| f.parent()) else {
-                fail(e, 0, b"Cannot move last non-floating window");
-                restore_current(wref, moving);
-                return false;
-            };
-            let mut remove = || {
-                window::winframe_remove(Some(wref), Some(&mut direction), from, Some(&mut unflat))
-            };
-            if parent.is_some() && parent_handle == wref.handle() {
-                let frames = core::iter::successors(frame_parent.child(), |fr| fr.next()).count();
-                let mut neighbor = None;
-                if frames > 2 {
-                    if frame_parent.parent().is_some() {
-                        let adj = if matches!(c.split, SplitDir::Above | SplitDir::Left) {
-                            wref.next()
-                        } else {
-                            wref.prev()
-                        };
-                        neighbor = adj.map(LiveWindow::raw);
-                    }
-                    alt = WindowRef::from_raw(remove());
-                } else if frames == 2 {
-                    alt = WindowRef::from_raw(remove());
-                    neighbor = alt;
-                } else {
-                    fail(e, 0, b"Cannot split window into itself");
-                    restore_current(wref, moving);
-                    return false;
-                }
-                parent = neighbor;
-            } else {
-                alt = WindowRef::from_raw(remove());
-            }
-        } else {
-            alt = window::win_float_find_altwin(Some(wref.raw()), from);
-        }
-        if let Some(id) = wref.id() {
-            window::win_remove(id, from);
-        }
-        if from.is_none() {
-            window::reovim_last_status(false);
-            window::reovim_win_comp_pos();
-        }
-        let flags = c.split.split_flags(parent.is_none()) | 512i32;
-        parent_tab = parent.map_or_else(
-            reovim_base::live_state::current_tab,
-            window::win_find_tabpage,
-        );
-        let saved = helpers::try_enter();
-        let need_switch = parent.is_some()
-            && crate::value::window::host::curwin_live().map(LiveWindow::raw) != parent;
-        let mut switched = window::SwitchWin::default();
-        if need_switch {
-            let result = window::switch_win(&mut switched, parent, parent_tab, true);
-            debug_assert_eq!(result, 1);
-        }
-        let success = !window::win_split_ins(0, flags, Some(wref), 0, unflat).is_null();
-        if !success && let Some(id) = wref.id() {
-            window::win_append(
-                wref.read(win::PREV),
-                id,
-                tab.and_then(TabpageId::unless_current),
-            );
-        }
-        if need_switch {
-            window::restore_win(&mut switched, true);
-        }
-        helpers::try_leave(saved, e);
-        if !success {
-            if was_split {
-                window::winframe_restore(wref, direction, unflat);
-            }
-            if e.kind == -1 {
-                let message = format!("Failed to move window {} into split", wref.handle());
-                fail(e, 0, message.as_bytes());
-            }
+        tab = window::win_find_tabpage(wref.raw());
+        if tab.is_none() || parent.is_none_or(|parent| window::win_find_tabpage(parent).is_none()) {
+            fail(e, 0, b"Windows to split were closed");
             restore_current(wref, moving);
             return false;
         }
-        if tab != parent_tab
-            && let Some(tab) = tab.and_then(TabpageId::in_place)
-            && tab.current_win().is_some_and(|w| w.raw() == wref.raw())
+        if was_split == wref.is_floating()
+            || parent.is_some_and(|parent| parent.as_live().is_floating())
         {
-            tab.set_current_win(alt.and_then(|alt| alt.as_live().id()));
+            fail(e, 0, b"Floating state of windows to split changed");
+            restore_current(wref, moving);
+            return false;
         }
+    }
+    let mut direction = 0;
+    let mut unflat = None;
+    // `None` for the current tab page, whose window list is in `firstwin`.
+    let from = tab.and_then(TabpageId::unless_current);
+    let alt;
+    if was_split {
+        let Some(frame_parent) = wref.frame().and_then(|f| f.parent()) else {
+            fail(e, 0, b"Cannot move last non-floating window");
+            restore_current(wref, moving);
+            return false;
+        };
+        let mut remove =
+            || window::winframe_remove(Some(wref), Some(&mut direction), from, Some(&mut unflat));
+        if parent.is_some() && parent_handle == wref.handle() {
+            let frames = core::iter::successors(frame_parent.child(), |fr| fr.next()).count();
+            let mut neighbor = None;
+            if frames > 2 {
+                if frame_parent.parent().is_some() {
+                    let adj = if matches!(c.split, SplitDir::Above | SplitDir::Left) {
+                        wref.next()
+                    } else {
+                        wref.prev()
+                    };
+                    neighbor = adj.map(LiveWindow::raw);
+                }
+                alt = WindowRef::from_raw(remove());
+            } else if frames == 2 {
+                alt = WindowRef::from_raw(remove());
+                neighbor = alt;
+            } else {
+                fail(e, 0, b"Cannot split window into itself");
+                restore_current(wref, moving);
+                return false;
+            }
+            parent = neighbor;
+        } else {
+            alt = WindowRef::from_raw(remove());
+        }
+    } else {
+        alt = window::win_float_find_altwin(Some(wref.raw()), from);
+    }
+    if let Some(id) = wref.id() {
+        window::win_remove(id, from);
+    }
+    if from.is_none() {
+        window::reovim_last_status(false);
+        window::reovim_win_comp_pos();
+    }
+    let flags = c.split.split_flags(parent.is_none()) | 512i32;
+    parent_tab = parent.map_or_else(
+        reovim_base::live_state::current_tab,
+        window::win_find_tabpage,
+    );
+    let saved = helpers::try_enter();
+    let need_switch = parent.is_some()
+        && crate::value::window::host::curwin_live().map(LiveWindow::raw) != parent;
+    let mut switched = window::SwitchWin::default();
+    if need_switch {
+        let result = window::switch_win(&mut switched, parent, parent_tab, true);
+        debug_assert_eq!(result, 1);
+    }
+    let success = !window::win_split_ins(0, flags, Some(wref), 0, unflat).is_null();
+    if !success && let Some(id) = wref.id() {
+        window::win_append(
+            wref.read(win::PREV),
+            id,
+            tab.and_then(TabpageId::unless_current),
+        );
+    }
+    if need_switch {
+        window::restore_win(&mut switched, true);
+    }
+    helpers::try_leave(saved, e);
+    if !success {
+        if was_split {
+            window::winframe_restore(wref, direction, unflat);
+        }
+        if e.kind == -1 {
+            let message = format!("Failed to move window {} into split", wref.handle());
+            fail(e, 0, message.as_bytes());
+        }
+        restore_current(wref, moving);
+        return false;
+    }
+    if tab != parent_tab
+        && let Some(tab) = tab.and_then(TabpageId::in_place)
+        && tab.current_win().is_some_and(|w| w.raw() == wref.raw())
+    {
+        tab.set_current_win(alt.and_then(|alt| alt.as_live().id()));
     }
     resize_split(wref, o, c, was_split)
 }

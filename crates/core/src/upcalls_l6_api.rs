@@ -165,21 +165,24 @@ unsafe extern "C-unwind" {
     ) -> bool;
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
-        error: E,
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
+        error: &mut Error,
     ) -> i32;
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(
         handle: i32,
     ) -> V;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
         handle: i32,
-        error: E,
+        error: &mut Error,
     ) -> V;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(
         handle: i32,
-        error: E,
+        error: &mut Error,
     ) -> V;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(error: E, last: bool);
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(
+        error: &mut Error,
+        last: bool,
+    );
     pub safe fn reovim_upcall_l6a_remote_ui_wait_for_attach();
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(value: *mut u8, e: E) -> bool;
     pub safe fn reovim_upcall_l6a_dump_dispatch_stats();

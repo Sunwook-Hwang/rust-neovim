@@ -273,11 +273,11 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(buffer.cast()));
         }
-        let curwin_ptr =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        reovim_base::editor_globals::set_virtual_op(
-            funcs_retired::native::virtual_active(curwin_ptr.cast()).into(),
+        let virtual_active = matches!(
+            crate::value::window::host::curwin_live(),
+            Some(w) if funcs_retired::native::virtual_active(w)
         );
+        reovim_base::editor_globals::set_virtual_op(virtual_active.into());
         first.col = first.col.wrapping_sub(1);
         last.col = last.col.wrapping_sub(1);
         if !less(first, last) {

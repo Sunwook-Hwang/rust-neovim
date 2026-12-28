@@ -1403,14 +1403,20 @@ pub extern "C" fn reovim_did_set_shada(args: &mut OptionSet<'_>) -> *const u8 {
     ptr::null()
 }
 /// Whether 'listchars' and 'fillchars' of every window still fit after the width of characters
-/// changed. Returns the error, or null.
-pub extern "C" fn reovim_check_chars_options() -> *const u8 {
+/// changed. Returns the error, or `None`.
+pub fn check_chars_options() -> Option<&'static CStr> {
     for (option, conflict) in [
-        (CharsOption::List, LISTCHARS_CONFLICT),
-        (CharsOption::Fill, FILLCHARS_CONFLICT),
+        (
+            CharsOption::List,
+            crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_LISTCHARS,
+        ),
+        (
+            CharsOption::Fill,
+            crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_FILLCHARS,
+        ),
     ] {
         if option.parse(&option.global().read()).is_err() {
-            return conflict;
+            return Some(conflict);
         }
     }
     let mut error = None;
@@ -1419,12 +1425,15 @@ pub extern "C" fn reovim_check_chars_options() -> *const u8 {
             return;
         }
         if set_window_chars(window, CharsOption::List).is_err() {
-            error = Some(LISTCHARS_CONFLICT);
+            error = Some(crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_LISTCHARS);
         } else if set_window_chars(window, CharsOption::Fill).is_err() {
-            error = Some(FILLCHARS_CONFLICT);
+            error = Some(crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_FILLCHARS);
         }
     });
-    error.unwrap_or(ptr::null())
+    error
+}
+pub extern "C" fn reovim_check_chars_options() -> *const u8 {
+    check_chars_options().map_or(ptr::null(), |s| s.as_ptr().cast())
 }
 pub extern "C" fn reovim_did_set_ambiwidth(args: &mut OptionSet<'_>) -> *const u8 {
     let error = reovim_did_set_str_generic(args);
@@ -3862,7 +3871,7 @@ option_cb!(reovim_did_set_undofile, (args:&mut OptionSet<'_>) -> *const u8, {
     if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && !reovim_base::option_values::UNDOFILE.get() { return ptr::null(); }
     for candidate in BufferIter::from_raw(reovim_base::live_state::first_buffer_ptr()) {
         if (candidate.as_ptr() == buffer || args.flags & 1 != 0 || args.flags == 0)
-            && !crate::value::window::eval_retired::reovim_window_buffer_changed(candidate.as_ptr()) && !candidate.read(buf::MEMFILE).is_null() {
+            && !crate::value::window::eval_retired::reovim_window_buffer_changed(candidate.as_live()) && !candidate.read(buf::MEMFILE).is_null() {
             crate::upcalls_l2_storage::reovim_upcall_l2s_undo_reread(candidate.as_live());
         }
     }

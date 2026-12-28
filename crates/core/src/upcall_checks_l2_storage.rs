@@ -187,7 +187,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buf_is_changed,
-    unsafe extern "C-unwind" fn(*mut c_void) -> bool
+    extern "C-unwind" fn(LiveBuffer<'_>) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_u_save,

@@ -992,7 +992,7 @@ pub fn schar_from_char(c: i32) -> u32 {
 pub fn schar_cache_clear() {
     crate::decoration::reovim_decor_check_invalid_glyphs();
     super::retired::glyph_clear();
-    if !crate::options::reovim_check_chars_options().is_null() {
+    if crate::options::reovim_check_chars_options().is_some() {
         std::process::abort();
     }
 }

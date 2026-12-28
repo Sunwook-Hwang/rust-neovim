@@ -73,7 +73,10 @@ upcall_export!(safe reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovi
 upcall_export!(safe reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col));
 upcall_export!(safe reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));
 upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s));
-upcall_export!(reovim_upcall_l6g_schar_from_buf, (buf: *const u8, len: usize) -> u32, abi::reovim_grid_schar_from_buf(buf, len));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6g_schar_from_buf(bytes: &[u8]) -> u32 {
+    super::controller::schar_from_slice(bytes)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6g_schar_text(character: u32, out: &mut [u8; 32]) -> usize {
     super::controller::schar_write_into(character, out)

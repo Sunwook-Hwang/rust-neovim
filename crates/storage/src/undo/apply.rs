@@ -287,7 +287,7 @@ pub fn undo_apply(undo: bool, event: bool) {
             set_cursor_col(saved_cursor.col);
             let window = crate::change::curwin();
             let column = applied.as_ref().map_or(-1, |step| step.cursor_column);
-            if crate::upcalls::reovim_upcall_l5i_st_virtual_active(window.as_ptr()) && column >= 0 {
+            if crate::upcalls::reovim_upcall_l5i_st_virtual_active(window) && column >= 0 {
                 crate::upcalls::reovim_upcall_l5c_coladvance(window, column);
             } else {
                 update_cursor(|pos| pos.extra = 0);
