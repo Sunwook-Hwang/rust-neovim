@@ -111,11 +111,13 @@ pub fn current_exception() -> Option<Rc<lifecycle::Exception>> {
     CURRENT.with(|current| current.borrow().clone())
 }
 
+#[inline]
 pub fn set_current_exception(exception: Option<Rc<lifecycle::Exception>>) {
     drop(replace_current_exception(exception));
 }
 
 /// Makes `exception` the one that is thrown now and gives the one from before.
+#[inline]
 pub fn replace_current_exception(
     exception: Option<Rc<lifecycle::Exception>>,
 ) -> Option<Rc<lifecycle::Exception>> {

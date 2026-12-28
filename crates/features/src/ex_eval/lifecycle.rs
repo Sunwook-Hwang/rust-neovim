@@ -295,7 +295,7 @@ pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: Option<
         return;
     };
     let text = errors.exception_text(command);
-    throw(ExceptionKind::Error, text.into(), errors);
+    throw(ExceptionKind::Error, text.into(), *errors);
     if let Some(stack) = stack {
         reovim_do_throw(stack);
     } else {

@@ -1,5 +1,5 @@
 //! Deferred error collection and finally-clause diagnostics.
-use super::retired::exc;
+use super::retired::{exc, source_place};
 use super::{
     current_exception,
     lifecycle::{Exception, ExceptionKind, reovim_discard_current_exception},
@@ -56,7 +56,7 @@ pub(crate) fn reovim_cause_errthrow(
         }
         reovim_discard_current_exception();
     }
-    messages::collect(message, multiline, concat, severe);
+    messages::collect(message, multiline, concat, severe, source_place);
     true
 }
 /// What a `:finally` clause holds back until it ends.

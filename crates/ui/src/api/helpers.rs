@@ -29,7 +29,8 @@ use std::rc::Rc;
 /// What was on its way when an API call started to catch the errors of what it runs.
 pub(crate) struct TryState {
     exception: Option<Rc<crate::ex_eval::lifecycle::Exception>>,
-    messages: Collecting,
+    /// Goes on with the errors from before when it is dropped.
+    _messages: Collecting,
     interrupted: bool,
     throwing: bool,
     rethrow: bool,
@@ -754,15 +755,14 @@ pub fn free_keydict_refs(options: &dyn KeyDict) {
 
 /// Runs `call`; its messages and exceptions become `error`, also when it unwinds.
 pub fn with_errors_caught<R>(error: &mut Error, call: impl FnOnce() -> R) -> R {
-    struct Caught<'a>(Option<TryState>, &'a mut Error);
+    struct Caught<'a>(TryState, &'a mut Error);
     impl Drop for Caught<'_> {
+        #[inline]
         fn drop(&mut self) {
-            if let Some(state) = self.0.take() {
-                try_leave(state, self.1);
-            }
+            end_try(&mut self.0, self.1);
         }
     }
-    let _caught = Caught(Some(try_enter()), error);
+    let _caught = Caught(try_enter(), error);
     call()
 }
 
@@ -771,11 +771,12 @@ pub(crate) fn c_text(s: &String) -> std::ffi::CString {
     std::ffi::CString::new(text_bytes(s)).unwrap_or_default()
 }
 
+#[inline]
 pub(crate) fn try_enter() -> TryState {
     use reovim_base::editor_globals as globals;
     let state = TryState {
         exception: crate::ex_eval::replace_current_exception(None),
-        messages: Collecting::start(),
+        _messages: Collecting::start(),
         interrupted: globals::take_got_int(),
         throwing: globals::did_throw(),
         rethrow: globals::need_rethrow(),
@@ -786,25 +787,46 @@ pub(crate) fn try_enter() -> TryState {
     globals::set_trylevel(globals::trylevel() + 1);
     state
 }
-pub(crate) fn try_leave(state: TryState, err: &mut Error) {
-    use crate::ex_eval::{
-        current_exception, lifecycle::reovim_discard_current_exception, messages,
-        set_current_exception,
-    };
+pub(crate) fn try_leave(mut state: TryState, err: &mut Error) {
+    end_try(&mut state, err);
+}
+/// Ends what `state` began: an interrupt, the errors or the exception become `err`. The errors that are
+/// collected are those from before when `state` is dropped.
+#[inline]
+fn end_try(state: &mut TryState, err: &mut Error) {
+    use crate::ex_eval::{messages, set_current_exception};
     use reovim_base::editor_globals as globals;
     assert!(globals::trylevel() > 0);
     globals::set_trylevel(globals::trylevel() - 1);
     globals::set_did_emsg(0);
     globals::set_force_abort(false);
+    let errors = if globals::got_int() {
+        None
+    } else {
+        messages::take()
+    };
+    if errors.is_some() || globals::got_int() || globals::did_throw() || globals::need_rethrow() {
+        report_caught(errors, err);
+    }
+    set_current_exception(state.exception.take());
+    globals::set_got_int(state.interrupted);
+    globals::set_did_throw(state.throwing);
+    globals::set_need_rethrow(state.rethrow);
+    globals::set_did_emsg(state.emsg);
+}
+#[cold]
+fn report_caught(errors: Option<Box<crate::ex_eval::messages::ErrorMessages>>, err: &mut Error) {
+    use crate::ex_eval::{current_exception, lifecycle::reovim_discard_current_exception};
+    use reovim_base::editor_globals as globals;
     if globals::got_int() {
         if globals::did_throw() {
             reovim_discard_current_exception();
         }
         set_error(err, 0, b"Keyboard interrupt");
         globals::set_got_int(false);
-    } else if let Some(errors) = messages::take() {
+    } else if let Some(errors) = errors {
         set_error(err, 0, errors.exception_text(None).to_bytes());
-    } else if globals::did_throw() || globals::need_rethrow() {
+    } else {
         if let Some(exception) = current_exception() {
             let (name, line) = exception.place();
             let text = exception.text().to_bytes();
@@ -812,12 +834,6 @@ pub(crate) fn try_leave(state: TryState, err: &mut Error) {
         }
         reovim_discard_current_exception();
     }
-    drop(state.messages);
-    set_current_exception(state.exception);
-    globals::set_got_int(state.interrupted);
-    globals::set_did_throw(state.throwing);
-    globals::set_need_rethrow(state.rethrow);
-    globals::set_did_emsg(state.emsg);
 }
 pub fn find_buffer(handle: i32) -> *mut c_void {
     buffer_store::by_handle(handle).map_or(ptr::null_mut(), |buf| buf.as_ptr())

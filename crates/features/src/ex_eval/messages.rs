@@ -1,6 +1,5 @@
 //! The errors that the running command gave, until they become an exception.
-use super::retired::source_place;
-use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
+use core::{cell::Cell, ffi::CStr, mem::ManuallyDrop};
 use std::ffi::CString;
 
 struct Message {
@@ -63,59 +62,81 @@ impl ErrorMessages {
     }
 }
 
+/// What the innermost command loop or API call collects. It is one of these for each call from Lua,
+/// so the errors are on the heap: there are none in most.
+#[derive(Default)]
+enum Collected {
+    /// Nothing runs that would take an error.
+    #[default]
+    Off,
+    Nothing,
+    /// One error or more.
+    Errors(Box<ErrorMessages>),
+}
+
 thread_local! {
-    /// What the innermost command loop or API call collects; `None` when nothing runs. The end of the
-    /// thread drops nothing.
-    static COLLECTED: ManuallyDrop<RefCell<Option<ErrorMessages>>> =
-        const { ManuallyDrop::new(RefCell::new(None)) };
+    /// The end of the thread drops nothing.
+    static COLLECTED: ManuallyDrop<Cell<Collected>> =
+        const { ManuallyDrop::new(Cell::new(Collected::Off)) };
 }
 
 /// The errors from now on are collected apart; the end of this value drops what is left of them and
 /// goes on with those from before.
 #[must_use]
 pub struct Collecting {
-    outer: Option<ErrorMessages>,
+    outer: Collected,
 }
 
 impl Collecting {
+    #[inline]
     pub fn start() -> Self {
-        let outer = COLLECTED.with(|list| list.replace(Some(ErrorMessages::default())));
-        Self { outer }
+        Self {
+            outer: COLLECTED.with(|list| list.replace(Collected::Nothing)),
+        }
     }
 }
 
 impl Drop for Collecting {
+    #[inline]
     fn drop(&mut self) {
-        COLLECTED.with(|list| list.replace(self.outer.take()));
+        COLLECTED.with(|list| list.set(core::mem::take(&mut self.outer)));
     }
 }
 
 /// The errors that were collected, which are no longer; `None` for no error.
-pub fn take() -> Option<ErrorMessages> {
-    COLLECTED.with(|list| match list.borrow_mut().as_mut() {
-        Some(errors) if !errors.messages.is_empty() => Some(core::mem::take(errors)),
-        _ => None,
+#[inline]
+pub fn take() -> Option<Box<ErrorMessages>> {
+    COLLECTED.with(|list| match list.replace(Collected::Nothing) {
+        Collected::Errors(errors) => Some(errors),
+        none => {
+            list.set(none);
+            None
+        }
     })
 }
 
 /// Collects `text`, or adds it to the last message with `concat`. A `severe` one is thrown instead of
-/// the first.
-pub(super) fn collect(text: &CStr, multiline: bool, concat: bool, severe: bool) {
-    let done = COLLECTED.with(|list| match list.borrow_mut().as_mut() {
-        Some(errors) => concat && errors.extend_last(text),
-        None => true,
-    });
-    if done {
-        return;
-    }
-    let (source, source_line) = source_place();
+/// the first. `place` gives where the script is, for an error that is not added to another.
+pub(super) fn collect(
+    text: &CStr,
+    multiline: bool,
+    concat: bool,
+    severe: bool,
+    place: impl FnOnce() -> (Option<CString>, i32),
+) {
     COLLECTED.with(|list| {
-        if let Some(errors) = list.borrow_mut().as_mut() {
+        let mut errors = match list.take() {
+            Collected::Off => return,
+            Collected::Nothing => Box::default(),
+            Collected::Errors(errors) => errors,
+        };
+        if !(concat && errors.extend_last(text)) {
             let at = errors.messages.len();
             if at == 0 || severe {
                 let start = super::pending::strip_vim_error_prefix_offset(text.to_bytes());
                 errors.thrown = (at, start);
             }
+            let (source, source_line) = place();
             errors.messages.push(Message {
                 text: text.to_owned(),
                 multiline,
@@ -123,12 +144,18 @@ pub(super) fn collect(text: &CStr, multiline: bool, concat: bool, severe: bool) 
                 source_line,
             });
         }
+        list.set(Collected::Errors(errors));
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Collecting, collect, take};
+    use super::{Collecting, take};
+    use core::ffi::CStr;
+
+    fn collect(text: &CStr, multiline: bool, concat: bool, severe: bool) {
+        super::collect(text, multiline, concat, severe, || (None, 0));
+    }
 
     fn thrown() -> Option<Vec<u8>> {
         take().and_then(|errors| errors.thrown_text().map(<[u8]>::to_vec))
