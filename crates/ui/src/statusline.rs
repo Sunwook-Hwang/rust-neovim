@@ -3473,7 +3473,7 @@ mod layout_tests {
     #[test]
     fn stl_postprocess_truncation_separator_highlight_and_click_helpers() {
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
-            start: start,
+            start,
             command: Some(c"Click".into()),
             minimum,
             maximum: 0,
@@ -3529,7 +3529,7 @@ mod layout_tests {
     #[test]
     fn stl_close_group_collapse_and_literal_run_copy() {
         let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
-            start: start,
+            start,
             command: None,
             minimum,
             maximum: 0,

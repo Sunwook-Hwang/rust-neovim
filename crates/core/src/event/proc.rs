@@ -86,6 +86,9 @@ enum Backend {
     Pty(Box<dyn Pty>),
 }
 
+/// Runs with the status of a process that ended.
+pub type OnExit = Box<dyn FnOnce(i32)>;
+
 /// What a process is started from.
 #[derive(Default)]
 pub struct Start {
@@ -106,7 +109,7 @@ pub struct Start {
     pub overlapped: bool,
     pub noinherit: bool,
     /// Runs once with the status, when the process ended and its streams are closed.
-    pub on_exit: Option<Box<dyn FnOnce(i32)>>,
+    pub on_exit: Option<OnExit>,
     /// Runs when the process is suspended (true) or goes on.
     pub on_state: Option<Box<dyn Fn(bool)>>,
 }
@@ -130,7 +133,7 @@ struct Process {
     input: Option<StreamId>,
     out: Option<StreamId>,
     err: Option<StreamId>,
-    on_exit: Cell<Option<Box<dyn FnOnce(i32)>>>,
+    on_exit: Cell<Option<OnExit>>,
     on_state: Option<Box<dyn Fn(bool)>>,
 }
 
