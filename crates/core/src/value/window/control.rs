@@ -59,10 +59,9 @@ pub fn min_rows(tab: TabpageId) -> i32 {
     if !tab.is_listed() || super::host::firstwin_live().is_none() {
         return 2;
     }
-    let mut total = tab
-        .frame()
-        .map_or(0, |f| frame_minimum_live::<true>(f, None))
-        + tabline_height()
+    let mut total = tab.frame().map_or(0, |f| {
+        frame_minimum_live::<true>(f, super::NextWindow::Unknown)
+    }) + tabline_height()
         + global_stl_height();
     let ch = if reovim_base::live_state::current_tab() == Some(tab) {
         super::host::command_height_val()
@@ -118,6 +117,10 @@ pub fn curwin_default_scroll() -> i64 {
 /// Goes to the window `window` (`win_enter()`), after the changes so far are one undo step.
 pub fn enter(window: reovim_base::typed_refs::LiveWindow<'_>) {
     super::frame::win_enter_ext(Some(window), 1 | 8 | 16);
+}
+/// Goes to the window `window`, and the changes so far do not become one undo step.
+pub fn enter_unsynced(window: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
+    super::frame::win_enter_ext(window, 8 | 16);
 }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::find(window),i32::from(sync)|8|16)});
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {

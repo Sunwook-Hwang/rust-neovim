@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_line_is_found_in_blocks_of_any_order() {
-        let buffer = 1usize;
+        let buffer = crate::arena::BufferId::alloc();
         let block = |line, count| Block {
             line: [line; SLOTS],
             count: [count; SLOTS],
@@ -292,7 +292,7 @@ mod tests {
         };
         let mut diff = TabDiff {
             blocks: vec![block(3, 2), block(5, 0), block(9, 4)],
-            buffers: [BufferRef::from_raw((&raw const buffer).cast_mut().cast()); SLOTS],
+            buffers: [BufferRef::from_raw(buffer.as_ptr()); SLOTS],
             ..TabDiff::default()
         };
         let find = |diff: &TabDiff| [1, 5, 6, 13, 14].map(|line| diff.block_from(0, line));

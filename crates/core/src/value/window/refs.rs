@@ -4,23 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `(void **)&aucmd_win_vec.items`
-pub(crate) const AUCMD_ITEMS: *mut *mut c_void = crate::value::window::eval_retired::aucmd_win_vec
-    .get()
-    .wrapping_byte_add(core::mem::offset_of!(
-        crate::value::window::eval_retired::KVec<*mut c_void>,
-        items
-    ))
-    .cast();
-/// `&aucmd_win_vec.size`
-pub(crate) const AUCMD_COUNT: *const usize = crate::value::window::eval_retired::aucmd_win_vec
-    .get()
-    .cast_const()
-    .wrapping_byte_add(core::mem::offset_of!(
-        crate::value::window::eval_retired::KVec<*mut c_void>,
-        size
-    ))
-    .cast();
 /// `&cmdmod.cmod_flags`
 pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
     .get()

@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::typed_refs::{LiveSynBlock, LiveWindow, buf, synblock, win};
+use reovim_base::typed_refs::{LiveWindow, buf, synblock, win};
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
@@ -150,15 +150,12 @@ pub(crate) fn reovim_spell_sugdrive_expr_each(
 
 #[inline]
 pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
-    // SAFETY: Caller passes a live `win_T*` whose `w_s` points to its `synblock_T` with `b_p_spl`.
-    unsafe {
-        let Some(win_ref) = LiveWindow::from_raw(window) else {
-            return ptr::null();
-        };
-        LiveSynBlock::from_raw(win_ref.read(win::SYNTAX).as_ptr()).map_or(ptr::null(), |syn| {
-            syn.text_ptr(synblock::SPELL_LANGUAGE).cast_const()
-        })
-    }
+    let Some(win_ref) = LiveWindow::from_raw(window) else {
+        return ptr::null();
+    };
+    win_ref.read_linked(win::SYNTAX).map_or(ptr::null(), |syn| {
+        syn.text_ptr(synblock::SPELL_LANGUAGE).cast_const()
+    })
 }
 
 // ============================================================================

@@ -399,28 +399,25 @@ pub fn f_foldtext(result: &mut Value) {
 }
 /// `foldtextresult({lnum})`
 pub fn f_foldtextresult(args: &[Value], result: &mut Value) {
-    // SAFETY: Caller guarantees `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
-    unsafe {
-        (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
-        let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
-            return;
-        };
-        let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
-        let info = LiveWindow::find(window()).map_or_else(FoldInfo::default, |w| fold_info(w, n));
-        if info.lines > 0 {
-            let mut vt = Vec::new();
-            let mut text = get_text(
-                LiveWindow::from_raw(window()).expect("a current window"),
-                n,
-                n + info.lines - 1,
-                info,
-                &mut vt,
-            );
-            for chunk in vt.iter().filter_map(|chunk| chunk.text.as_ref()) {
-                text.extend_from_slice(chunk.to_bytes());
-            }
-            (*result).set_bytes(&text);
+    (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
+    let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
+        return;
+    };
+    let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
+    let info = LiveWindow::find(window()).map_or_else(FoldInfo::default, |w| fold_info(w, n));
+    if info.lines > 0 {
+        let mut vt = Vec::new();
+        let mut text = get_text(
+            LiveWindow::from_raw(window()).expect("a current window"),
+            n,
+            n + info.lines - 1,
+            info,
+            &mut vt,
+        );
+        for chunk in vt.iter().filter_map(|chunk| chunk.text.as_ref()) {
+            text.extend_from_slice(chunk.to_bytes());
         }
+        (*result).set_bytes(&text);
     }
 }
 

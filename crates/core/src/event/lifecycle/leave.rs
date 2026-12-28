@@ -60,42 +60,38 @@ pub fn getout(exitval: i32) -> ! {
 }
 
 fn leave_buffers() {
-    // SAFETY: Walks live tabpage/window/buffer lists on the main thread during editor exit,
-    // starting over at the first tab page whenever a `BufWinLeave` autocmd may have mutated layout.
-    unsafe {
-        let mut cur = reovim_base::tabpage_store::first();
-        while let Some(tp) = cur {
-            let mut next = tp.next();
-            let mut win_ptr = tab_first_window(tp);
-            while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
-                if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER).as_ptr())
-                    && buf_valid(buf_ref.as_ptr())
-                    && buf_ref.changedtick() != -1
-                {
-                    if exit_buffer_event(buf_ref, false) {
-                        buf_set_changedtick(
-                            reovim_base::buffer_store::BufferNumber::of(buf_ref).get_mut(),
-                            -1,
-                        );
-                    }
-                    // Any window or tab can disappear inside BufWinLeave.
-                    next = reovim_base::tabpage_store::first();
-                    break;
+    let mut cur = reovim_base::tabpage_store::first();
+    while let Some(tp) = cur {
+        let mut next = tp.next();
+        let mut win_ptr = tab_first_window(tp);
+        while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
+            if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER).as_ptr())
+                && buf_valid(buf_ref.as_ptr())
+                && buf_ref.changedtick() != -1
+            {
+                if exit_buffer_event(buf_ref, false) {
+                    buf_set_changedtick(
+                        reovim_base::buffer_store::BufferNumber::of(buf_ref).get_mut(),
+                        -1,
+                    );
                 }
-                win_ptr = win_ref
-                    .next()
-                    .map_or(core::ptr::null_mut(), |win| win.as_ptr());
-            }
-            cur = next;
-        }
-        let mut buf_ptr =
-            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
-            if buf_ref.is_loaded() && !exit_buffer_event(buf_ref, true) {
+                // Any window or tab can disappear inside BufWinLeave.
+                next = reovim_base::tabpage_store::first();
                 break;
             }
-            buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
+            win_ptr = win_ref
+                .next()
+                .map_or(core::ptr::null_mut(), |win| win.as_ptr());
         }
+        cur = next;
+    }
+    let mut buf_ptr =
+        crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
+        if buf_ref.is_loaded() && !exit_buffer_event(buf_ref, true) {
+            break;
+        }
+        buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
     }
 }
 

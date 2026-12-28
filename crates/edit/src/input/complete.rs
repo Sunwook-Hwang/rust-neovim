@@ -8562,14 +8562,10 @@ mod arena_tests {
     #[test]
     fn complete_runtime_state_active_target_tracks_window_and_buffer() {
         let state = CompleteRuntimeState::new();
-        let mut win_a_slot = 0u8;
-        let mut win_b_slot = 0u8;
-        let mut buf_a_slot = 0u8;
-        let mut buf_b_slot = 0u8;
-        let win_a = WindowRef::from_raw((&raw mut win_a_slot).cast()).unwrap();
-        let win_b = WindowRef::from_raw((&raw mut win_b_slot).cast()).unwrap();
-        let buf_a = BufferRef::from_raw((&raw mut buf_a_slot).cast()).unwrap();
-        let buf_b = BufferRef::from_raw((&raw mut buf_b_slot).cast()).unwrap();
+        let [win_a, win_b] = [(); 2]
+            .map(|()| WindowRef::from_raw(reovim_base::arena::WindowId::alloc().as_ptr()).unwrap());
+        let [buf_a, buf_b] = [(); 2]
+            .map(|()| BufferRef::from_raw(reovim_base::arena::BufferId::alloc().as_ptr()).unwrap());
 
         assert!(!state.is_active_in(win_a, Some(buf_a)));
         state.set_active_target(win_a, Some(buf_a));

@@ -1974,13 +1974,13 @@ mod scroll_safe_tests {
         virtual_col_byte_index,
     };
     use crate::value::mbyte::Position;
+    use reovim_base::arena::WindowId;
     use reovim_state::typed_refs::WindowRef;
 
     #[test]
     fn cursorbind_state_detects_window_and_position_changes() {
         let mut st = CursorbindState::empty();
-        let w1 = WindowRef::from_raw(core::ptr::without_provenance_mut(0x1000));
-        let w2 = WindowRef::from_raw(core::ptr::without_provenance_mut(0x2000));
+        let [w1, w2] = [(); 2].map(|()| WindowRef::from_raw(WindowId::alloc().as_ptr()));
         let p1 = Position {
             line: 5,
             col: 2,

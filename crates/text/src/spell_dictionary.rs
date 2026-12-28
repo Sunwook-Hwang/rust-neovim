@@ -118,7 +118,7 @@ pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {
 }
 pub(crate) fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
-    let Some(mut buffer) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+    let Some(mut buffer) = LiveBufferMut::from_raw(b) else {
         return;
     };
     storage_close(&mut buffer, true);

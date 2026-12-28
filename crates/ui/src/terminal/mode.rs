@@ -112,7 +112,7 @@ fn set_terminal_winopts() -> Option<SavedOptions> {
 fn window_by_handle<'a>(handle: i32) -> Option<LiveWindowMut<'a>> {
     let window = reovim_base::window_store::by_handle(handle)?;
     // SAFETY: a listed window lives until it is closed, on the main thread.
-    Some(unsafe { window.as_live_mut() })
+    Some(window.as_live_mut())
 }
 /// Puts the options back: in the window, or in what the window remembers of the terminal buffer when
 /// it shows another one now.

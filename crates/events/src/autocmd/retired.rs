@@ -67,7 +67,6 @@ pub(super) use crate::value::window::retired::use_tabpage;
 pub(super) use crate::value::window::retired::valid_tabpage_win;
 pub(super) use crate::value::window::retired::win_alloc_aucmd_win;
 pub(super) use crate::value::window::retired::win_append;
-pub(super) use crate::value::window::retired::win_enter;
 pub(super) use crate::value::window::retired::win_find_by_handle;
 pub(super) use crate::value::window::retired::win_fix_current_dir;
 pub(super) use crate::value::window::retired::win_goto;

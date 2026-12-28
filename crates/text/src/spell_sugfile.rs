@@ -21,8 +21,7 @@ use reovim_base::typed_refs::{LiveBuffer, buf as typed_buf};
 use reovim_base::upcalls::emsg_cstr;
 
 fn buf_line_count(buf: *mut c_void) -> i32 {
-    // SAFETY: `buf` is null or a live spell suggestion buffer opened on the main thread.
-    unsafe { LiveBuffer::from_raw(buf).map_or(0, |b| b.read(typed_buf::LINES)) }
+    LiveBuffer::from_raw(buf).map_or(0, |b| b.read(typed_buf::LINES))
 }
 
 const MAXWLEN: usize = 254;

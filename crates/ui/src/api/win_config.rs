@@ -1092,78 +1092,74 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: FloatConfig, e: &mut Error
         parent = parent_live.raw();
         parent_tab = window::win_find_tabpage(parent);
     }
-    // SAFETY: `wref` is a live `WindowRef` and float reconfiguration runs on the main thread.
-    unsafe {
-        let mut moving = false;
-        let mut alt = None;
-        if tab != parent_tab {
-            if !can_move(wref, tab, e) {
+    let mut moving = false;
+    let mut alt = None;
+    if tab != parent_tab {
+        if !can_move(wref, tab, e) {
+            return false;
+        }
+        alt = find_altwin(wref, tab);
+        debug_assert!(alt.is_some());
+        let is_curwin =
+            crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win);
+        if is_curwin {
+            moving = true;
+            window::win_goto(alt.map(|alt| alt.as_live()));
+            if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
+                let message = format!("Failed to switch away from window {}", wref.handle());
+                fail(e, 0, message.as_bytes());
+                return false;
+            }
+            tab = window::win_find_tabpage(wref.raw());
+            parent_tab = window::win_find_tabpage(parent);
+            if tab.is_none() || parent_tab.is_none() {
+                fail(e, 0, b"Target windows were closed");
+                restore_current(wref, moving);
+                return false;
+            }
+            if tab != parent_tab && !can_move(wref, tab, e) {
+                restore_current(wref, moving);
                 return false;
             }
             alt = find_altwin(wref, tab);
             debug_assert!(alt.is_some());
-            let is_curwin =
-                crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win);
-            if is_curwin {
-                moving = true;
-                window::win_goto(alt.map(|alt| alt.as_live()));
-                if crate::value::window::host::curwin_live().is_some_and(|cw| cw.as_ptr() == win) {
-                    let message = format!("Failed to switch away from window {}", wref.handle());
-                    fail(e, 0, message.as_bytes());
-                    return false;
-                }
-                tab = window::win_find_tabpage(wref.raw());
-                parent_tab = window::win_find_tabpage(parent);
-                if tab.is_none() || parent_tab.is_none() {
-                    fail(e, 0, b"Target windows were closed");
-                    restore_current(wref, moving);
-                    return false;
-                }
-                if tab != parent_tab && !can_move(wref, tab, e) {
-                    restore_current(wref, moving);
-                    return false;
-                }
-                alt = find_altwin(wref, tab);
-                debug_assert!(alt.is_some());
-            }
         }
-        if !wref.is_floating() {
-            if window::win_new_float(LiveWindowMut::from_raw(win), false, &c, e).is_none() {
-                restore_current(wref, moving);
-                return false;
-            }
-            crate::screen::reovim_redraw_later(win, 40i32);
-        }
-        if tab != parent_tab {
-            let from = tab.and_then(TabpageId::unless_current);
-            let to = parent_tab.and_then(TabpageId::unless_current);
-            if let Some(id) = wref.id() {
-                window::win_remove(id, from);
-                window::win_append(
-                    window::lastwin_nofloating(to).and_then(LiveWindow::id),
-                    id,
-                    to,
-                );
-            }
-            if let Some(from) = from
-                && from.current_win().is_some_and(|w| w.raw() == wref.raw())
-            {
-                from.set_current_win(alt.and_then(|alt| alt.as_live().id()));
-            }
-            compositor::reovim_ui_comp_remove_grid(wref.grid());
-            crate::screen::reovim_redraw_later(win, 40i32);
-            crate::screen::reovim_set_must_redraw(40i32);
-        }
-        if let Some(mut float) = LiveWindowMut::from_raw(win) {
-            window::win_config_float(&mut float, c);
-        }
-        true
     }
+    if !wref.is_floating() {
+        if window::win_new_float(LiveWindowMut::from_raw(win), false, &c, e).is_none() {
+            restore_current(wref, moving);
+            return false;
+        }
+        crate::screen::reovim_redraw_later(win, 40i32);
+    }
+    if tab != parent_tab {
+        let from = tab.and_then(TabpageId::unless_current);
+        let to = parent_tab.and_then(TabpageId::unless_current);
+        if let Some(id) = wref.id() {
+            window::win_remove(id, from);
+            window::win_append(
+                window::lastwin_nofloating(to).and_then(LiveWindow::id),
+                id,
+                to,
+            );
+        }
+        if let Some(from) = from
+            && from.current_win().is_some_and(|w| w.raw() == wref.raw())
+        {
+            from.set_current_win(alt.and_then(|alt| alt.as_live().id()));
+        }
+        compositor::reovim_ui_comp_remove_grid(wref.grid());
+        crate::screen::reovim_redraw_later(win, 40i32);
+        crate::screen::reovim_set_must_redraw(40i32);
+    }
+    if let Some(mut float) = LiveWindowMut::from_raw(win) {
+        window::win_config_float(&mut float, c);
+    }
+    true
 }
 fn resize_split(wref: LiveWindow<'_>, o: &Options, c: &FloatConfig, was_split: bool) -> bool {
     let win = wref.as_ptr();
-    // SAFETY: `wref` is a live `WindowRef` on the main thread.
-    unsafe {
+    {
         if o.has(key::BIT_WIDTH) {
             window::win_setwidth_win(c.width, LiveWindowMut::from_raw(win));
         }

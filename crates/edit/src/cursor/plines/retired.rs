@@ -47,8 +47,7 @@ pub(crate) unsafe fn character_at<'a>(p: *const u8) -> &'a [u8] {
 /// `w` points at a live window.
 #[inline]
 unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
-    // SAFETY: the caller gives a live window.
-    unsafe { LiveWindow::from_raw(w) }.expect("live window pointer")
+    LiveWindow::from_raw(w).expect("live window pointer")
 }
 entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,chartabsize(window(w),character_at(p),col));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));

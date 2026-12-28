@@ -249,12 +249,10 @@ pub fn ex_diffoff(command: &Exarg) {
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
     // SAFETY: the caller passes live windows or null.
-    if let (Some(from), Some(to)) = unsafe {
-        (
-            LiveWindow::from_raw(fromwin),
-            reovim_base::typed_refs::LiveWindowMut::from_raw(towin),
-        )
-    } {
+    if let (Some(from), Some(to)) = (
+        LiveWindow::from_raw(fromwin),
+        reovim_base::typed_refs::LiveWindowMut::from_raw(towin),
+    ) {
         super::set_topline(from, to);
     }
 }
@@ -298,7 +296,7 @@ pub fn diff_fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
     // SAFETY: Caller passes null or a live window pointer.
-    let win = unsafe { LiveWindow::from_raw(wp) };
+    let win = LiveWindow::from_raw(wp);
     let context = reovim_base::editor_globals::diff_context();
     win.is_some_and(|win| super::reovim_diff_infold(win, lnum, context))
 }

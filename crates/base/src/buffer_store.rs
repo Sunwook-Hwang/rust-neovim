@@ -30,7 +30,7 @@ use crate::win_info::WinInfo;
 use crate::{Mark, Position, live_state, tabpage_store};
 
 /// Bytes of `buf_T` in nvim's layout.
-const C_SIZE: usize = 12_752;
+pub(crate) const C_SIZE: usize = 12_752;
 
 /// The state of a buffer, in the place that nvim's `b_changelist` has after [`buf::ID`]. Private: the
 /// one way to a state is [`LiveBuffer::with_state`].
@@ -92,7 +92,7 @@ impl BufferState {
             windows,
         } = self;
         for window in windows.borrow_mut().windows.drain(..) {
-            typed_refs::listed_window_mut(window).write(SHOWN_IN, None);
+            window.as_live_mut().write(SHOWN_IN, None);
         }
         owner.take();
         changes.take();
@@ -115,7 +115,7 @@ std::thread_local! {
     static STORE: RefCell<SlotArena<arena::BufferTag, Buffer>> =
         const { RefCell::new(SlotArena::new()) };
     /// The C layout blocks, by the slot of the buffer.
-    static BLOCKS: Blocks<{ C_SIZE / 8 }> = const { Blocks::new() };
+    static BLOCKS: Blocks<typed_refs::BufferTag> = const { Blocks::new() };
     /// The states of freed buffers.
     static SPARE_STATES: RefCell<Vec<&'static BufferState>> = const { RefCell::new(Vec::new()) };
     /// Buffers wiped out while an autocommand runs that may still read them.
@@ -136,11 +136,9 @@ impl BufferId {
 
     /// Makes the block of the buffer blank, but for its ID and its state.
     fn blank_block(self, state: Option<&'static BufferState>) {
-        let block = BufferRef::from_raw(BLOCKS.with(|blocks| blocks.blank(self.index())));
-        if let Some(mut block) = block.map(typed_refs::listed_buffer_mut) {
-            block.write(buf::ID, Some(self));
-            block.write(STATE, state);
-        }
+        let block = BLOCKS.with(|blocks| blocks.blank(self.index()));
+        block.write(buf::ID, Some(self));
+        block.write(STATE, state);
     }
 
     /// Drops the buffer and everything it still owns. Its block is blank from now on, but for the
@@ -170,17 +168,20 @@ impl BufferId {
         }
         BLOCKS
             .with(|blocks| blocks.of(self.index()))
-            .unwrap_or(ptr::null_mut())
+            .map_or(ptr::null_mut(), BufferRef::as_ptr)
     }
+}
+
+/// The handle of the block at `address`, also when its buffer was freed.
+#[inline]
+pub(crate) fn place_at(address: *const c_void) -> Option<BufferRef> {
+    BLOCKS.with(|blocks| blocks.at(address))
 }
 
 /// The buffer whose C layout block begins at `address`, `None` when no buffer has that block now.
 #[inline]
 pub(crate) fn buffer_at(address: *const c_void) -> Option<BufferRef> {
-    let buffer = BufferRef::from_raw(BLOCKS.with(|blocks| blocks.at(address))?)?;
-    typed_refs::listed_buffer(buffer)
-        .read(STATE)
-        .map(|_| buffer)
+    place_at(address).filter(|buffer| buffer.read(STATE).is_some())
 }
 
 /// Frees what [`BufferId::free_later`] kept. To be called when no autocommand runs.
@@ -346,7 +347,7 @@ impl<'a> LiveBuffer<'a> {
         self.check_windows();
         self.with_state(|state| {
             for &window in state.windows.borrow().windows.iter() {
-                visit(&mut typed_refs::listed_window_mut(window));
+                visit(&mut window.as_live_mut());
             }
         });
     }
@@ -370,14 +371,13 @@ impl<'a> LiveBuffer<'a> {
         let mut last = None;
         core::iter::from_fn(move || {
             last = Some(state?.window_after(last)?);
-            last.map(|(_, window)| typed_refs::listed_window(window))
+            last.map(|(_, window)| window.as_live())
         })
     }
 
     /// [`Self::windows`] with field write access.
     pub fn windows_mut(self) -> impl Iterator<Item = LiveWindowMut<'a>> {
-        self.windows()
-            .map(|window| typed_refs::listed_window_mut(window.raw()))
+        self.windows().map(LiveWindow::to_mut)
     }
 
     /// The list of windows says the same as a walk over all of them.

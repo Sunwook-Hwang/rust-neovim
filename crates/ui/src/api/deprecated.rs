@@ -136,38 +136,34 @@ fn highlight(
         return ns;
     }
     let group = highlight_group::check_group(super::helpers::string_bytes(&name));
-    // SAFETY: `buf` is a live `buf_T` and `extmark_set` runs on the main thread.
-    unsafe {
-        let mut end_line = line as i32;
-        if end == crate::api::helpers::helpers_hf::max_column() {
-            end = 0;
-            end_line += 1;
-        }
-        let decor = decoration::InlineDecoration::Highlight(decoration::InlineHighlight {
-            flags: 0,
-            priority: 0x1000,
-            highlight: group,
-            conceal_char: 0,
-        });
-        let mark = crate::extmark::NewMark {
-            start: (line as i32, start as i32),
-            end: Some((end_line, end as i32)),
-            decor,
-            decor_flags: MT_FLAG_DECOR_HL,
-            right: true,
-            end_right: false,
-            no_undo: false,
-            invalidate: false,
-        };
-        crate::extmark::extmark_set(
-            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr())
-                .expect("a live buffer"),
-            namespace,
-            0,
-            &mark,
-        );
-        ns
+    let mut end_line = line as i32;
+    if end == crate::api::helpers::helpers_hf::max_column() {
+        end = 0;
+        end_line += 1;
     }
+    let decor = decoration::InlineDecoration::Highlight(decoration::InlineHighlight {
+        flags: 0,
+        priority: 0x1000,
+        highlight: group,
+        conceal_char: 0,
+    });
+    let mark = crate::extmark::NewMark {
+        start: (line as i32, start as i32),
+        end: Some((end_line, end as i32)),
+        decor,
+        decor_flags: MT_FLAG_DECOR_HL,
+        right: true,
+        end_right: false,
+        no_undo: false,
+        invalidate: false,
+    };
+    crate::extmark::extmark_set(
+        &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr()).expect("a live buffer"),
+        namespace,
+        0,
+        &mark,
+    );
+    ns
 }
 fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error) -> i64 {
     let Some(buf) = helpers::find_buffer_live(b, e) else {
@@ -194,27 +190,23 @@ fn virtual_text(b: i32, mut source: i64, line: i64, chunks: Array, e: &mut Error
         })),
         ..decoration::ExtDecor::default()
     });
-    // SAFETY: `buf` is a live `buf_T`, and `extmark_set` runs on the main thread.
-    unsafe {
-        let mark = crate::extmark::NewMark {
-            start: (line as i32, 0),
-            end: None,
-            decor,
-            decor_flags: 0,
-            right: true,
-            end_right: false,
-            no_undo: false,
-            invalidate: false,
-        };
-        crate::extmark::extmark_set(
-            &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr())
-                .expect("a live buffer"),
-            ns,
-            0,
-            &mark,
-        );
-        source
-    }
+    let mark = crate::extmark::NewMark {
+        start: (line as i32, 0),
+        end: None,
+        decor,
+        decor_flags: 0,
+        right: true,
+        end_right: false,
+        no_undo: false,
+        invalidate: false,
+    };
+    crate::extmark::extmark_set(
+        &mut reovim_base::typed_refs::LiveBufferMut::from_raw(buf.as_ptr()).expect("a live buffer"),
+        ns,
+        0,
+        &mark,
+    );
+    source
 }
 fn hl_id(id: i64, rgb: bool, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     if highlight_group::boundary::reovim_group_syn_get_final_id(id as i32) == 0 {

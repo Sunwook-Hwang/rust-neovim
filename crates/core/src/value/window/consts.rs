@@ -136,10 +136,6 @@ pub const CTRL_C: i32 = 3;
 pub const EVENT_TABNEWENTERED: i32 = 116;
 /// `EVENT_WINENTER`
 pub const EVENT_WINENTER: i32 = 139;
-/// `sizeof(aucmdwin_T)`
-pub const AUCMD_SIZE: usize = 16;
-/// `offsetof(aucmdwin_T,auc_win)`
-pub const AUCMD_WINDOW: usize = 0;
 /// `offsetof(VirtText,items)`
 pub const TEXT_ITEMS: usize = 16;
 /// `offsetof(win_T,w_viewport_last_topline)`

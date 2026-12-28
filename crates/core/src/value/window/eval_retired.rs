@@ -30,15 +30,6 @@ pub(crate) struct CmdModHeader {
     pub cmod_tab: i32,
 }
 
-/// C-compatible layout of `kvec_t(T)` (`size`, `capacity`, `items`), used for
-/// `aucmd_win_vec`.
-#[repr(C)]
-pub(crate) struct KVec<T> {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut T,
-}
-
 /// `kUIMessages`, `kUIMultigrid` (ui_defs.h).
 const UI_MESSAGES: i32 = 4;
 const UI_MULTIGRID: i32 = 6;
@@ -393,7 +384,6 @@ entry! {
 }
 
 use crate::message::reovim_msg_grid_validate as msg_grid_validate;
-pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::main_retired::getout;

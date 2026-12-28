@@ -953,65 +953,62 @@ extern "C-unwind" fn nlua_api_nvim_get_commands(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lua: LuaStack) -> i32 {
-    // SAFETY: Direct Lua C API wrapper for `nvim_buf_get_commands(buffer, opts)` (zero Arena).
-    unsafe {
-        let mut err = NO_ERROR;
-        if !nlua_api_prologue(lua, 2, c"nvim_buf_get_commands", 1, &mut err) {
-            return nlua_api_error_cold(lua, &mut err, None);
-        }
-        let mut builtin = false;
-        if lua.type_at(1) == LUA_TNUMBER && try_parse_get_commands_opts(lua, 2, &mut builtin) {
-            let num = lua.to_number(1);
-            if (num as i32) as f64 == num {
-                let handle = num as i32;
-                if handle == -1 {
-                    if !builtin {
-                        push_commands_dict(lua, None);
-                        return 1;
-                    }
-                    // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
-                    // so it raises the exact upstream `builtin=true not implemented` error.
-                } else {
-                    let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(
-                        crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err),
-                    ) else {
-                        return nlua_api_error_cold(lua, &mut err, None);
-                    };
-                    if builtin {
-                        lua.create_table(0, 0);
-                        set_empty_dict_metatable(lua);
-                    } else {
-                        push_commands_dict(lua, Some(buf));
-                    }
+    let mut err = NO_ERROR;
+    if !nlua_api_prologue(lua, 2, c"nvim_buf_get_commands", 1, &mut err) {
+        return nlua_api_error_cold(lua, &mut err, None);
+    }
+    let mut builtin = false;
+    if lua.type_at(1) == LUA_TNUMBER && try_parse_get_commands_opts(lua, 2, &mut builtin) {
+        let num = lua.to_number(1);
+        if (num as i32) as f64 == num {
+            let handle = num as i32;
+            if handle == -1 {
+                if !builtin {
+                    push_commands_dict(lua, None);
                     return 1;
                 }
+                // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
+                // so it raises the exact upstream `builtin=true not implemented` error.
+            } else {
+                let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(
+                    crate::api::helpers::reovim_api_find_buffer_by_handle(handle, &mut err),
+                ) else {
+                    return nlua_api_error_cold(lua, &mut err, None);
+                };
+                if builtin {
+                    lua.create_table(0, 0);
+                    set_empty_dict_metatable(lua);
+                } else {
+                    push_commands_dict(lua, Some(buf));
+                }
+                return 1;
             }
         }
-        let mut arena = NO_ARENA;
-        let mut err_param = None;
-        let mut arg2 = KeyDict_get_commands { builtin: false };
-        'call: {
-            pop_keydict(lua, &mut arg2, &mut err_param, &mut arena, &mut err);
-            if err.kind != -1 {
-                break 'call;
-            }
-            let arg1 = run_conv(lua, &mut err, -1, pop_handle_val);
-            if err.kind != -1 {
-                err_param = Some(c"buf");
-                break 'call;
-            }
-            let _active = ActiveLstateGuard::enter(lua);
-            let ret = reovim_ui::api::command::entry_nvim_buf_get_commands(
-                arg1,
-                &arg2,
-                Some(&mut arena),
-                &mut err,
-            );
-            push_dict(lua, ret, 3);
-            drop(_active);
-        }
-        nlua_api_finish(lua, arena, &mut err, err_param, 1)
     }
+    let mut arena = NO_ARENA;
+    let mut err_param = None;
+    let mut arg2 = KeyDict_get_commands { builtin: false };
+    'call: {
+        pop_keydict(lua, &mut arg2, &mut err_param, &mut arena, &mut err);
+        if err.kind != -1 {
+            break 'call;
+        }
+        let arg1 = run_conv(lua, &mut err, -1, pop_handle_val);
+        if err.kind != -1 {
+            err_param = Some(c"buf");
+            break 'call;
+        }
+        let _active = ActiveLstateGuard::enter(lua);
+        let ret = reovim_ui::api::command::entry_nvim_buf_get_commands(
+            arg1,
+            &arg2,
+            Some(&mut arena),
+            &mut err,
+        );
+        push_dict(lua, ret, 3);
+        drop(_active);
+    }
+    nlua_api_finish(lua, arena, &mut err, err_param, 1)
 }
 
 extern "C-unwind" fn nlua_api_nvim_set_current_buf(lua: LuaStack) -> i32 {

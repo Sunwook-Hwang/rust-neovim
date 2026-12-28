@@ -183,7 +183,7 @@ e!(
 #[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void) {
     // SAFETY: caller upholds a valid, unaliased window pointer for `clear_matches`.
-    if let Some(mut win) = unsafe { reovim_state::typed_refs::LiveWindowMut::from_raw(wp) } {
+    if let Some(mut win) = reovim_state::typed_refs::LiveWindowMut::from_raw(wp) {
         crate::matches::abi::reovim_match_clear_matches(&mut win);
     }
 }

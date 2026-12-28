@@ -351,27 +351,24 @@ pub fn reovim_ex_diffsplit(e: &mut ExCommand<'_>) {
 }
 
 pub(super) fn open_patch(e: &mut ExCommand<'_>, old: *mut c_void, path: &CStr) -> bool {
-    // SAFETY: Caller passes the live window `old`.
-    unsafe {
-        if !split_window() {
-            return false;
-        }
-        e.set_cmdidx(diff_window_host().split_command);
-        e.with_arg(path.to_bytes(), |e| {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
-        });
-        if reovim_base::live_state::current_window_ptr() == old
-            || !window::control::reovim_win_valid(old)
-        {
-            return false;
-        }
-        let old_window = LiveWindow::from_raw(old).and_then(LiveWindow::id);
-        if let Some(window) = reovim_base::live_state::current_window() {
-            diff_win_options(window, true);
-        }
-        if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
-            diff_win_options(window, true);
-        }
-        true
+    if !split_window() {
+        return false;
     }
+    e.set_cmdidx(diff_window_host().split_command);
+    e.with_arg(path.to_bytes(), |e| {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
+    });
+    if reovim_base::live_state::current_window_ptr() == old
+        || !window::control::reovim_win_valid(old)
+    {
+        return false;
+    }
+    let old_window = LiveWindow::from_raw(old).and_then(LiveWindow::id);
+    if let Some(window) = reovim_base::live_state::current_window() {
+        diff_win_options(window, true);
+    }
+    if let Some(window) = open_window(old_window).filter(|_| in_this_tab(old_window)) {
+        diff_win_options(window, true);
+    }
+    true
 }

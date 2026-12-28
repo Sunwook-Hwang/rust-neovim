@@ -31,10 +31,10 @@ pub(crate) const C_SIZE: usize = 10_992;
 /// Words of a C layout block: the fields that are still read by offset, and behind them
 /// [`typed_refs::win::ID`], [`typed_refs::win::IS_LISTED`] and what `buffer_store` keeps of the
 /// shown buffer. A C handle to the window is the address of its block.
-const BLOCK_WORDS: usize = C_SIZE / 8 + 3;
+pub(crate) const BLOCK_WORDS: usize = C_SIZE / 8 + 3;
 
 /// Words of a syntax block (`synblock_T`), as `buf_T` has one at `b_s`.
-const SYNTAX_WORDS: usize = 1168 / 8;
+pub(crate) const SYNTAX_WORDS: usize = 1168 / 8;
 
 /// What a window has beside its C layout block.
 struct Window {
@@ -76,11 +76,11 @@ std::thread_local! {
     static DEFAULT_CONFIG: Rc<FloatConfig> = Rc::new(FloatConfig::default());
     static STORE: RefCell<SlotArena<WindowTag, Window>> = const { RefCell::new(SlotArena::new()) };
     /// The C layout blocks, by the slot of the window.
-    static BLOCKS: Blocks<BLOCK_WORDS> = const { Blocks::new() };
+    static BLOCKS: Blocks<typed_refs::WindowTag> = const { Blocks::new() };
     /// The syntax blocks of windows that ran `:ownsyntax`, by the slot of the window.
-    static OWN_SYNTAX: Blocks<SYNTAX_WORDS> = const { Blocks::new() };
+    static OWN_SYNTAX: Blocks<typed_refs::SynBlockTag> = const { Blocks::new() };
     /// Where the C block of each window is.
-    static PLACES: PlaceIndex<WindowTag> = const { PlaceIndex::new() };
+    static PLACES: PlaceIndex<WindowTag, WindowRef> = const { PlaceIndex::new() };
     /// Windows closed while an autocommand runs that may still read them.
     static FREE_LATER: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
 }
@@ -206,8 +206,8 @@ pub(crate) fn read_folds<R>(window: LiveWindow<'_>, body: impl FnOnce(&FoldList)
 pub(crate) fn visit_list(first: Option<WindowId>, mut visit: impl FnMut(&mut LiveWindowMut<'_>)) {
     PLACES.with(|places| {
         let mut next = first;
-        while let Some(raw) = next.and_then(|id| WindowRef::from_raw(places.get(id))) {
-            let mut window = typed_refs::listed_window_mut(raw);
+        while let Some(raw) = next.and_then(|id| places.get(id)) {
+            let mut window = raw.as_live_mut();
             visit(&mut window);
             next = window.read(typed_refs::win::NEXT);
         }
@@ -220,13 +220,16 @@ fn read_from<T>(window: LiveWindow<'_>, read: impl FnOnce(&Window) -> T) -> Opti
     STORE.with_borrow(|windows| windows.get(id).map(read))
 }
 
+/// The handle of the block at `address`, also when its window was freed.
+#[inline]
+pub(crate) fn place_at(address: *const c_void) -> Option<WindowRef> {
+    BLOCKS.with(|blocks| blocks.at(address))
+}
+
 /// The window whose C layout block begins at `address`, `None` when no window has that block now.
 #[inline]
 pub(crate) fn window_at(address: *const c_void) -> Option<WindowRef> {
-    let window = WindowRef::from_raw(BLOCKS.with(|blocks| blocks.at(address))?)?;
-    typed_refs::listed_window(window)
-        .read(win::IS_LIVE)
-        .then_some(window)
+    place_at(address).filter(|window| window.read(win::IS_LIVE))
 }
 
 impl LiveWindowMut<'_> {
@@ -237,8 +240,7 @@ impl LiveWindowMut<'_> {
             return;
         };
         let block = OWN_SYNTAX.with(|blocks| blocks.blank(id.index()));
-        let block = typed_refs::TypedRef::from_raw(block).map(typed_refs::own_syntax_block);
-        self.write(win::SYNTAX, block.into());
+        self.write(win::SYNTAX, block.as_live().into());
     }
 
     /// The window uses the syntax block of its buffer (again).
@@ -295,10 +297,8 @@ impl WindowId {
             report_stale("window freed", self);
             return;
         }
-        let block = WindowRef::from_raw(BLOCKS.with(|blocks| blocks.blank(self.index())));
-        if let Some(block) = block {
-            typed_refs::listed_window_mut(block).write(win::ID, Some(self));
-        }
+        let block = BLOCKS.with(|blocks| blocks.blank(self.index()));
+        block.write(win::ID, Some(self));
     }
 
     /// Frees the window when the running autocommands are done: see [`free_closed`].
@@ -320,17 +320,17 @@ impl WindowId {
 
     /// The window behind the C handle `window`, `None` when it was freed.
     pub fn from_ptr(window: *const c_void) -> Option<Self> {
-        typed_refs::listed_window(window_at(window)?).id()
+        window_at(window)?.as_live().id()
     }
 
     /// The C handle of the window: the address of its C layout block.
     #[track_caller]
     pub fn as_ptr(self) -> *mut c_void {
         let block = PLACES.with(|places| places.get(self));
-        if block.is_null() {
+        if block.is_none() {
             report_stale("window read", self);
         }
-        block
+        block.map_or(core::ptr::null_mut(), WindowRef::as_ptr)
     }
 
     /// The window in the place of this one: itself until it is freed, then the one that was opened
@@ -345,33 +345,33 @@ impl WindowId {
     #[inline]
     pub(crate) fn live_successor(self) -> Option<LiveWindow<'static>> {
         PLACES.with(|places| {
-            let block = |id| WindowRef::from_raw(places.get(id)).map(typed_refs::listed_window);
+            let block = |id| places.get(id).map(WindowRef::as_live);
             block(block(self)?.read(typed_refs::win::NEXT)?)
         })
     }
 
     #[inline]
     fn live_ref(self) -> Option<WindowRef> {
-        WindowRef::from_raw(PLACES.with(|places| places.get(self)))
+        PLACES.with(|places| places.get(self))
     }
 
     /// The window, `None` once it is freed.
     #[inline]
     pub fn live(self) -> Option<LiveWindow<'static>> {
-        self.live_ref().map(typed_refs::listed_window)
+        self.live_ref().map(WindowRef::as_live)
     }
 
     /// The window that is now in the place of this one: see [`Self::in_place`].
     #[inline]
     pub fn live_in_place(self) -> Option<LiveWindow<'static>> {
-        let block = PLACES.with(|places| places.address_in_place(self));
-        WindowRef::from_raw(block).map(typed_refs::listed_window)
+        let block = PLACES.with(|places| places.block_in_place(self));
+        block.map(WindowRef::as_live)
     }
 
     /// [`Self::live`] with field write access.
     #[inline]
     pub fn live_mut(self) -> Option<LiveWindowMut<'static>> {
-        self.live_ref().map(typed_refs::listed_window_mut)
+        self.live_ref().map(WindowRef::as_live_mut)
     }
 
     #[track_caller]

@@ -1281,16 +1281,13 @@ pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut A
     };
     if win.is_floating() {
         if width != win.width() || height != win.height() {
-            // SAFETY: `win` is a live mutable `win_T` on the main editor thread.
-            unsafe {
-                let mut win_mut = win.raw().as_live_mut();
-                let config = reovim_base::float_config::FloatConfig {
-                    width: width.max(1),
-                    height: height.max(1),
-                    ..(*win.config()).clone()
-                };
-                crate::value::window::win_config_float(&mut win_mut, config);
-            }
+            let mut win_mut = win.raw().as_live_mut();
+            let config = reovim_base::float_config::FloatConfig {
+                width: width.max(1),
+                height: height.max(1),
+                ..(*win.config()).clone()
+            };
+            crate::value::window::win_config_float(&mut win_mut, config);
         }
     } else {
         // In the global grid a window gets no larger than the largest screen: all of it is drawn.
@@ -1299,19 +1296,16 @@ pub fn reovim_ui_grid_resize(handle: i32, width: i32, height: i32, error: &mut A
         } else {
             (10000, 1000)
         };
-        // SAFETY: `win` is a live mutable `win_T` on the main editor thread.
-        unsafe {
-            let mut win_mut = win.raw().as_live_mut();
-            win_mut.write(
-                reovim_state::typed_refs::win::HEIGHT_REQUEST,
-                height.clamp(0, max_height),
-            );
-            win_mut.write(
-                reovim_state::typed_refs::win::WIDTH_REQUEST,
-                width.clamp(0, max_width),
-            );
-            crate::value::window::win_set_inner_size(Some(win_mut), true);
-        }
+        let mut win_mut = win.raw().as_live_mut();
+        win_mut.write(
+            reovim_state::typed_refs::win::HEIGHT_REQUEST,
+            height.clamp(0, max_height),
+        );
+        win_mut.write(
+            reovim_state::typed_refs::win::WIDTH_REQUEST,
+            width.clamp(0, max_width),
+        );
+        crate::value::window::win_set_inner_size(Some(win_mut), true);
     }
 }
 

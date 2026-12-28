@@ -30,68 +30,64 @@ pub(super) struct Commands {
 }
 
 fn select_other(e: &Exarg) -> Option<usize> {
-    // SAFETY: Main-thread current tabpage and `e.arg` NUL-terminated buffer argument.
-    unsafe {
-        let buffers = current_diff(|diff| diff.buffers);
-        let commands = diff_command_host();
-        let bytes = e.argument().to_bytes();
-        if bytes.is_empty() {
-            let mut result = None;
-            let mut readonly = false;
-            for (slot, buf) in buffers.into_iter().enumerate() {
-                let Some(buf) = buf else {
-                    continue;
-                };
-                if buf.as_ptr() == reovim_base::live_state::current_buffer_ptr() {
-                    continue;
-                }
-                if e.cmdidx == commands.put
-                    && buf.read(reovim_state::typed_refs::buf::MODIFIABLE) == 0
-                {
-                    readonly = true;
-                    continue;
-                }
-                if result.is_some() {
-                    (commands.error)(101, b"");
-                    return None;
-                }
-                result = Some(slot);
+    let buffers = current_diff(|diff| diff.buffers);
+    let commands = diff_command_host();
+    let bytes = e.argument().to_bytes();
+    if bytes.is_empty() {
+        let mut result = None;
+        let mut readonly = false;
+        for (slot, buf) in buffers.into_iter().enumerate() {
+            let Some(buf) = buf else {
+                continue;
+            };
+            if buf.as_ptr() == reovim_base::live_state::current_buffer_ptr() {
+                continue;
             }
-            if result.is_none() {
-                (commands.error)(if readonly { 793 } else { 100 }, b"");
+            if e.cmdidx == commands.put && buf.read(reovim_state::typed_refs::buf::MODIFIABLE) == 0
+            {
+                readonly = true;
+                continue;
             }
-            return result;
-        }
-        let len = bytes
-            .iter()
-            .rposition(|b| !matches!(*b, b' ' | b'\t'))
-            .map_or(0, |i| i + 1);
-        let pattern = &bytes[..len];
-        let number = if pattern.iter().all(u8::is_ascii_digit) {
-            pattern.iter().fold(0 as c_long, |n, b| {
-                n.saturating_mul(10).saturating_add(c_long::from(*b - b'0'))
-            }) as i32
-        } else {
-            let nr = window::buflist_findpat(bytes, pattern.len(), false, true, false);
-            if nr < 0 {
+            if result.is_some() {
+                (commands.error)(101, b"");
                 return None;
             }
-            nr
-        };
-        let buf = window::reovim_buflist_findnr(number);
-        if buf.is_null() {
-            (commands.error)(102, bytes);
-            return None;
+            result = Some(slot);
         }
-        if buf == reovim_base::live_state::current_buffer_ptr() {
-            return None;
+        if result.is_none() {
+            (commands.error)(if readonly { 793 } else { 100 }, b"");
         }
-        let other = BufferRef::from_raw(buf.cast()).and_then(current_slot);
-        if other.is_none() {
-            (commands.error)(103, bytes);
-        }
-        other
+        return result;
     }
+    let len = bytes
+        .iter()
+        .rposition(|b| !matches!(*b, b' ' | b'\t'))
+        .map_or(0, |i| i + 1);
+    let pattern = &bytes[..len];
+    let number = if pattern.iter().all(u8::is_ascii_digit) {
+        pattern.iter().fold(0 as c_long, |n, b| {
+            n.saturating_mul(10).saturating_add(c_long::from(*b - b'0'))
+        }) as i32
+    } else {
+        let nr = window::buflist_findpat(bytes, pattern.len(), false, true, false);
+        if nr < 0 {
+            return None;
+        }
+        nr
+    };
+    let buf = window::reovim_buflist_findnr(number);
+    if buf.is_null() {
+        (commands.error)(102, bytes);
+        return None;
+    }
+    if buf == reovim_base::live_state::current_buffer_ptr() {
+        return None;
+    }
+    let other = BufferRef::from_raw(buf.cast()).and_then(current_slot);
+    if other.is_none() {
+        (commands.error)(103, bytes);
+    }
+    other
 }
 
 fn include_neighbor(e: &mut ExCommand<'_>) {

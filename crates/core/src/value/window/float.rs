@@ -352,7 +352,7 @@ export!(
 fn reconfig_float_list(windows: &[WindowRef]) {
     for &wref in windows {
         // SAFETY: Each `WindowRef` was collected from the live floating window list on the main thread.
-        let mut live_win = unsafe { wref.as_live_mut() };
+        let mut live_win = wref.as_live_mut();
         win_place_float_again(&mut live_win);
     }
 }

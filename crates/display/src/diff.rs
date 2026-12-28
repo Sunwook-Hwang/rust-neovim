@@ -226,7 +226,7 @@ pub fn set_topline(from_win: LiveWindow<'_>, mut to_win: LiveWindowMut<'_>) {
 /// The buffers of a diff, to read their lines.
 fn listed_buffers(buffers: &Buffers) -> [Option<LiveBuffer<'_>>; SLOTS] {
     // SAFETY: a buffer leaves the list before it is freed.
-    buffers.map(|buffer| buffer.map(|buffer| unsafe { buffer.as_live() }))
+    buffers.map(|buffer| buffer.map(|buffer| buffer.as_live()))
 }
 
 /// Returns `false` when the text changed so much that a buffer has no longer all lines of the block.

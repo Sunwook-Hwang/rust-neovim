@@ -4,26 +4,19 @@
 //! back, so a handle that is found names something alive. Handles count up; only the number of a
 //! dummy buffer (`:vimgrep`) is given out again, after that buffer is gone.
 
-use core::ffi::c_void;
-use core::marker::PhantomData;
-use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 use std::sync::OnceLock;
 
-use crate::typed_refs::TypedRef;
+use crate::typed_refs::{EntitySlot, TypedRef};
 
 const FIRST_LEN: usize = 256;
 /// Segments of 256, 512, 1024, ... slots: together they hold every positive `i32`.
 const SEGMENTS: usize = 24;
 
-type Segment = Box<[AtomicPtr<c_void>]>;
-
 /// Handles count up from 1, so a handle is an index: finding one takes the same few steps
 /// whatever the handle and however many there are, and what is listed never moves.
 /// A segment is made when its first handle is listed, and stays.
 pub(crate) struct HandleIndex<Tag> {
-    segments: [OnceLock<Segment>; SEGMENTS],
-    _tag: PhantomData<fn() -> Tag>,
+    segments: [OnceLock<Box<[EntitySlot<Tag>]>>; SEGMENTS],
 }
 
 /// The segment of `handle` and the place in it, `None` for a negative handle.
@@ -37,31 +30,30 @@ impl<Tag> HandleIndex<Tag> {
     pub(crate) const fn new() -> Self {
         Self {
             segments: [const { OnceLock::new() }; SEGMENTS],
-            _tag: PhantomData,
         }
     }
 
     pub(crate) fn get(&self, handle: i32) -> Option<TypedRef<Tag>> {
         let (segment, slot) = place(handle)?;
         let slots = self.segments.get(segment)?.get()?;
-        TypedRef::from_raw(slots.get(slot)?.load(Relaxed))
+        slots.get(slot)?.get()
     }
 
     pub(crate) fn list(&self, handle: i32, target: TypedRef<Tag>) {
         let (segment, slot) = place(handle).expect("handles count up from 1");
         let slots = self.segments[segment].get_or_init(|| {
             (0..FIRST_LEN << segment)
-                .map(|_| AtomicPtr::new(ptr::null_mut()))
+                .map(|_| EntitySlot::new())
                 .collect()
         });
-        slots[slot].store(target.as_ptr(), Relaxed);
+        slots[slot].set(Some(target));
     }
 
     pub(crate) fn unlist(&self, handle: i32) {
         if let Some((segment, slot)) = place(handle)
             && let Some(slots) = self.segments[segment].get()
         {
-            slots[slot].store(ptr::null_mut(), Relaxed);
+            slots[slot].set(None);
         }
     }
 }
@@ -69,17 +61,17 @@ impl<Tag> HandleIndex<Tag> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::BufferId;
     use crate::typed_refs::BufferTag;
 
-    fn target(storage: &mut u64) -> TypedRef<BufferTag> {
-        TypedRef::from_raw(ptr::from_mut(storage).cast()).expect("address of a local")
+    fn targets<const N: usize>() -> [TypedRef<BufferTag>; N] {
+        [(); N].map(|()| TypedRef::from_raw(BufferId::alloc().as_ptr()).expect("a new buffer"))
     }
 
     #[test]
     fn a_handle_is_found_until_it_is_unlisted() {
         let index = HandleIndex::new();
-        let (mut a, mut b) = (0_u64, 0_u64);
-        let (first, second) = (target(&mut a), target(&mut b));
+        let [first, second] = targets();
         index.list(1, first);
         index.list(2, second);
         assert_eq!((index.get(1), index.get(2)), (Some(first), Some(second)));
@@ -101,9 +93,8 @@ mod tests {
     #[test]
     fn handles_on_both_sides_of_a_segment_border_stay_apart() {
         let index = HandleIndex::new();
-        let mut storage = [0_u64; 6];
         let handles = [1, 255, 256, 767, 768, 100_000];
-        let targets = storage.each_mut().map(target);
+        let targets: [_; 6] = targets();
         for (&handle, &target) in handles.iter().zip(&targets) {
             index.list(handle, target);
         }

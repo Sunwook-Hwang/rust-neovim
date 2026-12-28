@@ -68,8 +68,7 @@ type Window = *mut c_void;
 /// `w` points at a live window.
 #[inline]
 unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
-    // SAFETY: the caller gives a live window.
-    unsafe { LiveWindow::from_raw(w) }.expect("live window pointer")
+    LiveWindow::from_raw(w).expect("live window pointer")
 }
 use super::*;
 use crate::value::{EvalArgs, Value, ValueMut};

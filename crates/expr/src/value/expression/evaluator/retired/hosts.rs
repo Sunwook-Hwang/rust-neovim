@@ -62,13 +62,6 @@ use crate::value::expression::evaluator::vars::reovim_vars_get_value as get_vim_
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_vim_dict as get_vimvar_dict;
 use crate::value::expression::evaluator::vars::set_vim_number as set_vim_var_nr;
 
-/// `aucmdwin_T`: `{ win_T *auc_win; bool auc_win_used; }`.
-#[repr(C)]
-pub struct AutocmdWindow {
-    window: *mut c_void,
-    used: bool,
-}
-
 // Values of C expressions the tables and callbacks use (target LP64 layout), verified by
 // the test through the tables and `reovim_eval_native_layout`.
 /// `offsetof(buf_T, b_ml.ml_line_count)`
@@ -94,14 +87,13 @@ const IOSIZE: usize = 1025;
 const K_OBJECT_TYPE_STRING: i32 = 4;
 
 /// Offsets and sizes the ported callbacks hard-code, in this order, for the test.
-pub static reovim_eval_native_layout: [usize; 7] = [
+pub static reovim_eval_native_layout: [usize; 6] = [
     B_ML_LINE_COUNT,
     W_FOLDEXPR_CONTEXT,
     W_P_FDT,
     W_P_FDE,
     YANKREG_SIZE,
     XFMARK_SIZE,
-    size_of::<AutocmdWindow>(),
 ];
 
 // File-scope state of the retired file.
@@ -215,24 +207,6 @@ pub static reovim_iteration_host: u8 = 0;
 
 // --- reovim_gc_host ---------------------------------------------------------------------
 pub static reovim_gc_host: u8 = 0;
-
-/// `aucmd_win_vec` (a `kvec_t(aucmdwin_T)`), read through its Rust definition.
-fn aucmd_windows() -> *const crate::decoration::NativeVec<AutocmdWindow> {
-    globals::aucmd_win_vec.get().cast_const().cast()
-}
-
-pub(crate) fn reovim_gc_autocmd_count() -> i32 {
-    // SAFETY: `aucmd_win_vec` is live on the editor main thread during GC.
-    unsafe { (*aucmd_windows()).size as i32 }
-}
-pub(crate) fn reovim_gc_autocmd_window(index: i32) -> *mut u8 {
-    // SAFETY: `index` is within `0..reovim_gc_autocmd_count()` on the editor main thread.
-    unsafe {
-        (*(*aucmd_windows()).items.add(index as usize))
-            .window
-            .cast()
-    }
-}
 
 // --- reovim_timer_host ------------------------------------------------------------------
 pub static reovim_timer_host: u8 = 0;

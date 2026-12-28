@@ -5,8 +5,8 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use core::sync::atomic::AtomicI32;
 use core::sync::atomic::Ordering::Relaxed;
-use core::sync::atomic::{AtomicI32, AtomicPtr};
 
 use crate::SyncCell;
 use crate::arena::{TabpageId, WindowId};
@@ -16,11 +16,7 @@ use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
 use crate::option_values;
 use crate::tabpage_store::first_windows;
-use crate::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveWindow, LiveWindowMut,
-};
-
-type PointerCell = AtomicPtr<c_void>;
+use crate::typed_refs::{LiveBuffer, LiveBufferMut, LiveRef, LiveWindow, LiveWindowMut, TypedRef};
 
 /// Reads the C scalar (`int`, `OptInt` or pointer) at the start of a global cell.
 fn read_scalar<T: Copy, const N: usize>(cell: &'static SyncCell<Align8<N>>) -> T {
@@ -36,107 +32,84 @@ fn replace_int<const N: usize>(cell: &'static SyncCell<Align8<N>>, value: i32) -
     unsafe { cell.get().cast::<i32>().replace(value) }
 }
 
-#[inline]
-fn object_slot(cell: &'static PointerCell) -> *mut c_void {
-    cell.load(Relaxed)
-}
-
-#[inline]
-fn set_slot<Tag>(cell: &'static PointerCell, object: Option<LiveRef<'_, Tag>>) {
-    cell.store(
-        object.map_or(core::ptr::null_mut(), LiveRef::as_ptr),
-        Relaxed,
-    );
-}
-
-fn live_slot<'a, Tag>(cell: &'static PointerCell) -> Option<LiveRef<'a, Tag>> {
-    // SAFETY: Current-object and list-head slots hold null or a live native struct of their type.
-    unsafe { LiveRef::from_raw(object_slot(cell)) }
-}
-
-fn live_slot_mut<'a, Tag>(cell: &'static PointerCell) -> Option<LiveRefMut<'a, Tag>> {
-    // SAFETY: Current-object and list-head slots hold null or a live native struct of their type.
-    unsafe { LiveRefMut::from_raw(object_slot(cell)) }
-}
-
 /// The window `curwin` points at, or `None` before the first window exists.
 #[inline]
 pub fn current_window<'a>() -> Option<LiveWindow<'a>> {
-    live_slot(&globals::curwin)
+    globals::curwin.get().map(TypedRef::as_live)
 }
 
 /// The buffer `curbuf` points at, or `None` before the first buffer exists.
 #[inline]
 pub fn current_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    live_slot(&globals::curbuf)
+    globals::curbuf.get().map(TypedRef::as_live)
 }
 
 /// [`current_window`] with field write access.
 #[inline]
 pub fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
-    live_slot_mut(&globals::curwin)
+    globals::curwin.get().map(TypedRef::as_live_mut)
 }
 
 /// [`current_buffer`] with field write access.
 #[inline]
 pub fn current_buffer_mut<'a>() -> Option<LiveBufferMut<'a>> {
-    live_slot_mut(&globals::curbuf)
+    globals::curbuf.get().map(TypedRef::as_live_mut)
 }
 
 /// The first buffer, or `None` before there is one.
 #[inline]
 pub fn first_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    live_slot(&globals::firstbuf)
+    globals::firstbuf.get().map(TypedRef::as_live)
 }
 
 /// The last buffer, or `None` before there is one.
 #[inline]
 pub fn last_buffer<'a>() -> Option<LiveBuffer<'a>> {
-    live_slot(&globals::lastbuf)
+    globals::lastbuf.get().map(TypedRef::as_live)
 }
 
 /// `curwin` as the C handle that host upcalls take; null before the first window exists.
 #[inline]
 pub fn current_window_ptr() -> *mut c_void {
-    object_slot(&globals::curwin)
+    globals::curwin.address()
 }
 
 /// `curbuf` as the C handle that host upcalls take; null before the first buffer exists.
 #[inline]
 pub fn current_buffer_ptr() -> *mut c_void {
-    object_slot(&globals::curbuf)
+    globals::curbuf.address()
 }
 
 /// The first buffer as the C handle; null before there is one.
 #[inline]
 pub fn first_buffer_ptr() -> *mut c_void {
-    object_slot(&globals::firstbuf)
+    globals::firstbuf.address()
 }
 
 /// The last buffer as the C handle; null before there is one.
 #[inline]
 pub fn last_buffer_ptr() -> *mut c_void {
-    object_slot(&globals::lastbuf)
+    globals::lastbuf.address()
 }
 
 #[inline]
 pub fn set_current_window(window: Option<LiveWindow<'_>>) {
-    set_slot(&globals::curwin, window);
+    globals::curwin.set(window.map(LiveRef::raw));
 }
 
 #[inline]
 pub fn set_current_buffer(buffer: Option<LiveBuffer<'_>>) {
-    set_slot(&globals::curbuf, buffer);
+    globals::curbuf.set(buffer.map(LiveRef::raw));
 }
 
 #[inline]
 pub fn set_first_buffer(buffer: Option<LiveBuffer<'_>>) {
-    set_slot(&globals::firstbuf, buffer);
+    globals::firstbuf.set(buffer.map(LiveRef::raw));
 }
 
 #[inline]
 pub fn set_last_buffer(buffer: Option<LiveBuffer<'_>>) {
-    set_slot(&globals::lastbuf, buffer);
+    globals::lastbuf.set(buffer.map(LiveRef::raw));
 }
 
 /// Makes `window` and the buffer it shows the current ones, without autocommands.
@@ -281,13 +254,13 @@ pub fn current_tab() -> Option<TabpageId> {
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.
 #[inline]
 pub fn last_cursormoved_window_ptr() -> *mut c_void {
-    object_slot(&globals::last_cursormoved_win)
+    globals::last_cursormoved_win.address()
 }
 
 /// Notes the window that `CursorMoved` is triggered for.
 #[inline]
 pub fn note_cursormoved_window(window: Option<LiveWindow<'_>>) {
-    set_slot(&globals::last_cursormoved_win, window);
+    globals::last_cursormoved_win.set(window.map(LiveRef::raw));
 }
 
 /// Windows of the current tab page, first to last: see [`windows_from`].

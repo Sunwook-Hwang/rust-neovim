@@ -1164,7 +1164,7 @@ pub fn charidx_to_byteidx_bytes(
 fn with_buf_line_bytes(buffer: *mut c_void, line: i32, f: impl FnOnce(&[u8], bool) -> i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
     // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
-    let loaded = unsafe { reovim_state::typed_refs::LiveBuffer::from_raw(buffer) }
+    let loaded = reovim_state::typed_refs::LiveBuffer::from_raw(buffer)
         .filter(|buf| !buf.read(reovim_state::typed_refs::buf::MEMFILE).is_null());
     loaded.map_or(-1, |buf| {
         let line = line.min(buf.line_count());

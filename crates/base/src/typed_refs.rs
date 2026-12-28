@@ -6,9 +6,11 @@
 //! (`BufferTag` / `WindowTag`) and Rust field type so buffer/window pointers and field types
 //! cannot be mixed up at compile time.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 use crate::arena::{FrameId, WindowId};
 use crate::columns::Columns;
@@ -65,7 +67,69 @@ impl FrameLayout {
     }
 }
 
+/// A kind of record that lies in blocks of [`crate::blocks`].
+///
+/// Every field of the record lies in its first `WORDS` words, and zero is a value of each.
+pub trait Record: Sized + 'static {
+    const WORDS: usize;
+}
+
+/// A [`Record`] that callers can also name by the address of its block (a C handle).
+pub trait AddressedRecord: Record {
+    /// The handle of the block that begins at `address`: of a freed entity too.
+    fn place_at(address: *const c_void) -> Option<TypedRef<Self>>;
+    /// [`Self::place_at`] while an entity has the block.
+    fn live_at(address: *const c_void) -> Option<TypedRef<Self>>;
+}
+
+impl Record for BufferTag {
+    const WORDS: usize = crate::buffer_store::C_SIZE / 8;
+}
+
+impl Record for WindowTag {
+    const WORDS: usize = crate::window_store::BLOCK_WORDS;
+}
+
+impl Record for SynBlockTag {
+    const WORDS: usize = crate::window_store::SYNTAX_WORDS;
+}
+
+// A buffer has its syntax block inside.
+const _: () = assert!(
+    crate::window_consts::BUF_SYNTAX + SynBlockTag::WORDS * 8 <= BufferTag::WORDS * 8,
+    "a syntax block fits behind its offset"
+);
+
+impl AddressedRecord for BufferTag {
+    #[inline]
+    fn place_at(address: *const c_void) -> Option<BufferRef> {
+        crate::buffer_store::place_at(address)
+    }
+
+    #[inline]
+    fn live_at(address: *const c_void) -> Option<BufferRef> {
+        crate::buffer_store::buffer_at(address)
+    }
+}
+
+impl AddressedRecord for WindowTag {
+    #[inline]
+    fn place_at(address: *const c_void) -> Option<WindowRef> {
+        crate::window_store::place_at(address)
+    }
+
+    #[inline]
+    fn live_at(address: *const c_void) -> Option<WindowRef> {
+        crate::window_store::window_at(address)
+    }
+}
+
 /// Zero-overhead typed non-null handle to a native editor struct (`buf_T` or `win_T`).
+///
+/// A handle always names a block: it is made by [`crate::blocks`] from the block itself, or found
+/// there by its address. A block is never moved and never given back, and zero is a value of every
+/// field, so the fields behind a handle can be read and written at any time. When the entity was
+/// freed they are blank; [`TypedRef::live`] asks whether it was.
 ///
 /// Guaranteed to have the exact size and alignment of `*mut c_void`, with niche optimization
 /// so `Option<TypedRef<Tag>>` also has the size of a single pointer.
@@ -99,6 +163,49 @@ impl<Tag> core::fmt::Debug for TypedRef<Tag> {
     }
 }
 
+/// A global that names an entity, or none. It is filled from a handle only, so what it holds is one,
+/// and reading it costs one load.
+#[repr(transparent)]
+pub struct EntitySlot<Tag> {
+    address: AtomicPtr<c_void>,
+    _tag: PhantomData<fn() -> Tag>,
+}
+
+impl<Tag> EntitySlot<Tag> {
+    pub const fn new() -> Self {
+        Self {
+            address: AtomicPtr::new(core::ptr::null_mut()),
+            _tag: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    pub fn get(&self) -> Option<TypedRef<Tag>> {
+        NonNull::new(self.address()).map(|ptr| TypedRef {
+            ptr,
+            _tag: PhantomData,
+        })
+    }
+
+    #[inline(always)]
+    pub fn set(&self, entity: Option<TypedRef<Tag>>) {
+        let address = entity.map_or(core::ptr::null_mut(), TypedRef::as_ptr);
+        self.address.store(address, Relaxed);
+    }
+
+    /// The address of the entity, null when there is none.
+    #[inline(always)]
+    pub fn address(&self) -> *mut c_void {
+        self.address.load(Relaxed)
+    }
+}
+
+impl<Tag> Default for EntitySlot<Tag> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Typed handle to a live `buf_T`.
 pub type BufferRef = TypedRef<BufferTag>;
 
@@ -107,9 +214,8 @@ pub type WindowRef = TypedRef<WindowTag>;
 
 /// Borrowed, liveness-validated read-only view over a native editor struct.
 ///
-/// The liveness invariant is established **once** at construction (`TypedRef::as_live` or
-/// `LiveRef::from_raw`), allowing all typed field getters on `LiveRef<'a, Tag>` to be 100% safe
-/// Rust methods with zero runtime overhead (`#[repr(transparent)]`).
+/// It is a [`TypedRef`], which always names a block, so the getters need no check. `'a` is how long
+/// the caller means to look at the entity.
 #[repr(transparent)]
 pub struct LiveRef<'a, Tag> {
     raw: TypedRef<Tag>,
@@ -174,28 +280,6 @@ pub type LiveWindow<'a> = LiveRef<'a, WindowTag>;
 /// Borrowed live mutable view of a `win_T`.
 pub type LiveWindowMut<'a> = LiveRefMut<'a, WindowTag>;
 
-/// Marker tag for Neovim `FileInfo` (`stat`-derived metadata) pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileInfoTag;
-/// Borrowed live read-only view of a `FileInfo`.
-pub type LiveFileInfo<'a> = LiveRef<'a, FileInfoTag>;
-/// Borrowed live mutable view of a `FileInfo`.
-pub type LiveFileInfoMut<'a> = LiveRefMut<'a, FileInfoTag>;
-
-/// Typed `FileInfo` field offsets.
-pub mod file_info {
-    use super::{FieldOffset, FileInfoTag};
-    use crate::window_consts as window;
-
-    pub const MODE: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_MODE);
-    pub const UID: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_UID);
-    pub const GID: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_GID);
-    pub const ACCESS_SECONDS: FieldOffset<FileInfoTag, i64> =
-        FieldOffset::new(window::FILE_INFO_ACCESS_SECONDS);
-    pub const MODIFIED_SECONDS: FieldOffset<FileInfoTag, i64> =
-        FieldOffset::new(window::FILE_INFO_MODIFIED_SECONDS);
-}
-
 /// Marker tag for Neovim `synblock_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SynBlockTag;
@@ -232,23 +316,6 @@ pub mod synblock {
     pub const SPELLOPTIONS: FieldOffset<SynBlockTag, StringOption> = FieldOffset::new(1112);
 }
 
-/// Marker tag for Neovim `aucmd_win_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AucmdWinTag;
-/// Borrowed live read-only view of an `aucmd_win_T`.
-pub type LiveAucmdWin<'a> = LiveRef<'a, AucmdWinTag>;
-/// Borrowed live mutable view of an `aucmd_win_T`.
-pub type LiveAucmdWinMut<'a> = LiveRefMut<'a, AucmdWinTag>;
-
-/// Typed `aucmd_win_T` field offsets.
-pub mod aucmd_win {
-    use super::{AucmdWinTag, FieldOffset, Link, WindowTag};
-    use crate::window_consts as window;
-
-    pub const WINDOW: FieldOffset<AucmdWinTag, Link<WindowTag>> =
-        FieldOffset::new(window::AUCMD_WINDOW);
-}
-
 /// Compile-time typed field descriptor pairing a byte offset with its owner tag and value type.
 pub struct FieldOffset<Tag, T> {
     offset: usize,
@@ -264,17 +331,21 @@ impl<Tag, T> Clone for FieldOffset<Tag, T> {
 
 impl<Tag, T> Copy for FieldOffset<Tag, T> {}
 
-impl<Tag, T> FieldOffset<Tag, T> {
+impl<Tag: Record, T> FieldOffset<Tag, T> {
     /// Names the field of type `T` at `offset` of a `Tag` record. Only this crate may do so: the safe
-    /// accesses below believe it.
+    /// accesses below believe it, and that zero is a value of `T`.
     #[inline(always)]
     pub(crate) const fn new(offset: usize) -> Self {
+        assert!(offset + size_of::<T>() <= Tag::WORDS * size_of::<*mut c_void>());
+        assert!(offset.is_multiple_of(align_of::<T>()));
         Self {
             offset,
             _marker: PhantomData,
         }
     }
+}
 
+impl<Tag, T> FieldOffset<Tag, T> {
     /// Returns the raw byte offset within the native struct.
     #[inline(always)]
     pub const fn offset(self) -> usize {
@@ -287,26 +358,38 @@ impl<Tag, T, const N: usize> FieldOffset<Tag, [T; N]> {
     #[inline(always)]
     pub const fn element(self, index: usize) -> FieldOffset<Tag, T> {
         assert!(index < N, "an element of the array");
-        FieldOffset::new(self.offset + index * core::mem::size_of::<T>())
+        FieldOffset {
+            offset: self.offset + index * core::mem::size_of::<T>(),
+            _marker: PhantomData,
+        }
     }
 }
 
 /// The atomic view of the integer fields that options are kept in.
 impl<Tag> FieldOffset<Tag, i32> {
     pub const fn as_bool_option(self) -> FieldOffset<Tag, crate::option_values::BoolOption> {
-        FieldOffset::new(self.offset)
+        FieldOffset {
+            offset: self.offset,
+            _marker: PhantomData,
+        }
     }
 }
 
 impl<Tag> FieldOffset<Tag, i64> {
     pub const fn as_number_option(self) -> FieldOffset<Tag, crate::option_values::NumberOption> {
-        FieldOffset::new(self.offset)
+        FieldOffset {
+            offset: self.offset,
+            _marker: PhantomData,
+        }
     }
 }
 
 impl<Tag> FieldOffset<Tag, u32> {
     pub const fn as_atomic(self) -> FieldOffset<Tag, core::sync::atomic::AtomicU32> {
-        FieldOffset::new(self.offset)
+        FieldOffset {
+            offset: self.offset,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -503,7 +586,7 @@ impl TextField<BufferTag> for BufferText {
 /// Descriptor of a field that code outside its owner may read, but not write.
 pub struct ReadOnlyField<Tag, T>(FieldOffset<Tag, T>);
 
-impl<Tag, T> ReadOnlyField<Tag, T> {
+impl<Tag: Record, T> ReadOnlyField<Tag, T> {
     const fn new(offset: usize) -> Self {
         Self(FieldOffset::new(offset))
     }
@@ -547,24 +630,36 @@ impl<Tag, T> ReadableField<Tag> for ReadOnlyField<Tag, T> {
     }
 }
 
-impl<Tag> TypedRef<Tag> {
-    /// Wraps a raw pointer, returning `None` if null.
-    #[inline(always)]
-    pub fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        NonNull::new(ptr).map(|ptr| Self {
-            ptr,
+impl<Tag: Record> TypedRef<Tag> {
+    /// The handle of a block. The caller is [`crate::blocks`], whose blocks begin blank and stay.
+    #[inline]
+    pub(crate) fn of_block(block: &'static [Cell<*mut c_void>]) -> Self {
+        assert!(block.len() == Tag::WORDS);
+        Self {
+            ptr: NonNull::from(block).cast(),
             _tag: PhantomData,
-        })
+        }
     }
+}
 
-    /// Wraps a known-non-null raw pointer without a runtime null check.
+impl<Tag: AddressedRecord> TypedRef<Tag> {
+    /// The handle of the block at this address, also when its entity was freed. `None` for null and
+    /// for an address where no block begins.
+    #[inline]
+    pub fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        Tag::place_at(ptr)
+    }
+}
+
+impl<Tag> TypedRef<Tag> {
+    /// Wraps the address of a block without looking it up.
     ///
     /// # Safety
-    /// `ptr` must be non-null and point to a live native struct matching `Tag`.
+    /// `ptr` must be the address of a block of `Tag`.
     #[inline(always)]
     pub unsafe fn from_raw_unchecked(ptr: *mut c_void) -> Self {
         Self {
-            // SAFETY: Caller guarantees `ptr` is non-null and valid for `Tag`.
+            // SAFETY: Caller guarantees `ptr` is the address of a block, which is not null.
             ptr: unsafe { NonNull::new_unchecked(ptr) },
             _tag: PhantomData,
         }
@@ -576,24 +671,18 @@ impl<Tag> TypedRef<Tag> {
         self.ptr.as_ptr()
     }
 
-    /// Promotes this handle into a borrowed [`LiveRef`] with safe field accessors.
-    ///
-    /// # Safety
-    /// `self` must point to a live native struct matching `Tag` for the entire lifetime `'a`.
+    /// The fields behind this handle: blank ones when the entity was freed.
     #[inline(always)]
-    pub unsafe fn as_live<'a>(self) -> LiveRef<'a, Tag> {
+    pub fn as_live<'a>(self) -> LiveRef<'a, Tag> {
         LiveRef {
             raw: self,
             _life: PhantomData,
         }
     }
 
-    /// Promotes this handle into a borrowed [`LiveRefMut`] with safe field getters and setters.
-    ///
-    /// # Safety
-    /// `self` must point to a live, writable native struct matching `Tag` for the entire lifetime `'a`.
+    /// [`Self::as_live`] with field write access.
     #[inline(always)]
-    pub unsafe fn as_live_mut<'a>(self) -> LiveRefMut<'a, Tag> {
+    pub fn as_live_mut<'a>(self) -> LiveRefMut<'a, Tag> {
         LiveRefMut {
             raw: self,
             _life: PhantomData,
@@ -613,12 +702,10 @@ impl<Tag> TypedRef<Tag> {
     }
 
     /// Reads a `Copy` field described by `offset`.
-    ///
-    /// # Safety
-    /// `self` must point to a live struct with an initialized `T` at `offset`.
     #[inline(always)]
-    pub unsafe fn read<F: ReadableField<Tag, Value: Copy>>(self, field: F) -> F::Value {
-        // SAFETY: `field` is a verified field offset for `Tag` and caller guarantees `self` is live.
+    pub fn read<F: ReadableField<Tag, Value: Copy>>(self, field: F) -> F::Value {
+        // SAFETY: a handle names a block of a `Tag`, which has an `F::Value` at `field`: the one that
+        // was stored last, or zero, which is one too.
         unsafe {
             self.ptr
                 .as_ptr()
@@ -629,13 +716,10 @@ impl<Tag> TypedRef<Tag> {
         }
     }
 
-    /// Writes a value to the field described by `offset`.
-    ///
-    /// # Safety
-    /// `self` must point to a live, writable struct with a `T` field at `offset`.
+    /// Writes a value to the field described by `offset`. What the field owned is not dropped.
     #[inline(always)]
-    pub unsafe fn write<T>(self, offset: FieldOffset<Tag, T>, value: T) {
-        // SAFETY: `offset` is a verified field offset for `Tag` and caller guarantees `self` is writable.
+    pub fn write<T>(self, offset: FieldOffset<Tag, T>, value: T) {
+        // SAFETY: as in `read`. A block is made of cells and lent to nobody as anything but cells.
         unsafe {
             self.ptr
                 .as_ptr()
@@ -663,7 +747,7 @@ macro_rules! typed_getter {
     (@impl $(#[$meta:meta])* $name:ident($($arg:ident: $arg_ty:ty),*) -> $ret:ty, $field:path, $map:expr) => {
         $(#[$meta])*
         #[inline(always)]
-        pub unsafe fn $name(self, $($arg: $arg_ty),*) -> $ret {
+        pub fn $name(self, $($arg: $arg_ty),*) -> $ret {
             let map = $map;
             let live = LiveRef {
                 raw: self,
@@ -686,41 +770,25 @@ impl LinkedListTag for BufferTag {
 
 /// Safe iterator over a native intrusive linked list (`buf_T` or `win_T`).
 ///
-/// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
-/// every node reachable via `NEXT` must remain live and non-cyclic for the iterator's lifetime.
 pub struct ListIter<Tag: LinkedListTag> {
     current: Option<LiveRef<'static, Tag>>,
 }
 
 impl<Tag: LinkedListTag> ListIter<Tag> {
-    /// Creates an iterator starting at raw head pointer `first` (empty if null).
-    ///
-    /// # Safety
-    /// If `first` is non-null, `first` and every node reachable via `Tag::NEXT` must be a live,
-    /// non-cyclic native struct matching `Tag` for the lifetime of the iterator.
+    /// Creates an iterator starting at an optional typed handle `first`.
     #[inline(always)]
-    pub unsafe fn from_raw(first: *mut c_void) -> Self {
+    pub fn from_ref(first: Option<TypedRef<Tag>>) -> Self {
         Self {
-            current: TypedRef::from_raw(first).map(|raw| LiveRef {
-                raw,
-                _life: PhantomData,
-            }),
+            current: first.map(TypedRef::as_live),
         }
     }
+}
 
-    /// Creates an iterator starting at an optional typed handle `first`.
-    ///
-    /// # Safety
-    /// If `first` is `Some`, every node reachable via `Tag::NEXT` must remain live and non-cyclic
-    /// for the lifetime of the iterator.
-    #[inline(always)]
-    pub unsafe fn from_ref(first: Option<TypedRef<Tag>>) -> Self {
-        Self {
-            current: first.map(|raw| LiveRef {
-                raw,
-                _life: PhantomData,
-            }),
-        }
+impl<Tag: LinkedListTag + AddressedRecord> ListIter<Tag> {
+    /// Creates an iterator starting at the C handle `first` (empty if null).
+    #[inline]
+    pub fn from_raw(first: *mut c_void) -> Self {
+        Self::from_ref(TypedRef::from_raw(first))
     }
 }
 
@@ -737,37 +805,25 @@ impl<Tag: LinkedListTag> Iterator for ListIter<Tag> {
 
 impl<Tag: LinkedListTag> TypedRef<Tag> {
     /// Iterates starting from `self` through the intrusive `Tag::NEXT` chain.
-    ///
-    /// # Safety
-    /// `self` and every node reachable via `Tag::NEXT` must remain live and non-cyclic for the
-    /// lifetime of the iterator.
     #[inline(always)]
-    pub unsafe fn iter(self) -> ListIter<Tag> {
-        ListIter {
-            current: Some(LiveRef {
-                raw: self,
-                _life: PhantomData,
-            }),
-        }
+    pub fn iter(self) -> ListIter<Tag> {
+        ListIter::from_ref(Some(self))
     }
 }
 
 /// Iterator over a `buf_T` linked list (`b_next`).
 pub type BufferIter = ListIter<BufferTag>;
 
-impl<'a, Tag> LiveRef<'a, Tag> {
-    /// Wraps a raw pointer as a live read-only handle, returning `None` if null.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live native struct matching `Tag` for lifetime `'a`.
-    #[inline(always)]
-    pub unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        TypedRef::from_raw(ptr).map(|raw| Self {
-            raw,
-            _life: PhantomData,
-        })
+impl<Tag: AddressedRecord> LiveRef<'_, Tag> {
+    /// The entity behind a C handle: `None` for null, for one that was freed and for an address of
+    /// anything else.
+    #[inline]
+    pub fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        Tag::live_at(ptr).map(TypedRef::as_live)
     }
+}
 
+impl<'a, Tag> LiveRef<'a, Tag> {
     /// Returns the underlying [`TypedRef`].
     #[inline(always)]
     pub const fn raw(self) -> TypedRef<Tag> {
@@ -793,8 +849,7 @@ impl<'a, Tag> LiveRef<'a, Tag> {
     /// Safely reads a `Copy` field described by `offset`.
     #[inline(always)]
     pub fn read<F: ReadableField<Tag, Value: Copy>>(self, offset: F) -> F::Value {
-        // SAFETY: `LiveRef<'a, Tag>` guarantees `self.raw` points to a live `Tag` for `'a`.
-        unsafe { self.raw.read(offset) }
+        self.raw.read(offset)
     }
 
     /// The cell of a field that is stored to behind other readers of the object.
@@ -873,27 +928,25 @@ impl<'a, Tag> LiveRef<'a, Tag> {
         self,
         offset: FieldOffset<Tag, Inline<OtherTag>>,
     ) -> LiveRef<'a, OtherTag> {
-        LiveRef {
-            raw: TypedRef::from_raw(self.field_ptr(offset).cast())
-                .expect("embedded field of live struct is non-null"),
-            _life: PhantomData,
+        let ptr = NonNull::new(self.field_ptr(offset).cast())
+            .expect("a field of a block is not at address 0");
+        TypedRef {
+            ptr,
+            _tag: PhantomData,
         }
+        .as_live()
+    }
+}
+
+impl<Tag: AddressedRecord> LiveRefMut<'_, Tag> {
+    /// [`LiveRef::from_raw`] with field write access.
+    #[inline]
+    pub fn from_raw(ptr: *mut c_void) -> Option<Self> {
+        Tag::live_at(ptr).map(TypedRef::as_live_mut)
     }
 }
 
 impl<'a, Tag> LiveRefMut<'a, Tag> {
-    /// Wraps a raw pointer as a live mutable handle, returning `None` if null.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live, writable native struct matching `Tag` for `'a`.
-    #[inline(always)]
-    pub unsafe fn from_raw(ptr: *mut c_void) -> Option<Self> {
-        TypedRef::from_raw(ptr).map(|raw| Self {
-            raw,
-            _life: PhantomData,
-        })
-    }
-
     /// Gives up write access for a read-only [`LiveRef`] of the same lifetime.
     #[inline(always)]
     pub fn into_ref(self) -> LiveRef<'a, Tag> {
@@ -1520,7 +1573,7 @@ impl LiveWindow<'_> {
     /// address that is no window.
     #[inline]
     pub fn find(window: *const c_void) -> Option<Self> {
-        crate::window_store::window_at(window).map(listed_window)
+        crate::window_store::window_at(window).map(TypedRef::as_live)
     }
 }
 
@@ -1528,7 +1581,7 @@ impl<'a> LiveWindow<'a> {
     /// The same window with field write access.
     #[inline]
     pub fn to_mut(self) -> LiveWindowMut<'a> {
-        listed_window_mut(self.raw())
+        self.raw().as_live_mut()
     }
 }
 
@@ -1536,7 +1589,7 @@ impl LiveWindowMut<'_> {
     /// [`LiveWindow::find`] with field write access.
     #[inline]
     pub fn find(window: *const c_void) -> Option<Self> {
-        crate::window_store::window_at(window).map(listed_window_mut)
+        crate::window_store::window_at(window).map(TypedRef::as_live_mut)
     }
 }
 
@@ -1545,7 +1598,7 @@ impl LiveBuffer<'_> {
     /// address that is no buffer.
     #[inline]
     pub fn find(buffer: *const c_void) -> Option<Self> {
-        crate::buffer_store::buffer_at(buffer).map(listed_buffer)
+        crate::buffer_store::buffer_at(buffer).map(TypedRef::as_live)
     }
 }
 
@@ -1553,7 +1606,7 @@ impl<'a> LiveBuffer<'a> {
     /// The same buffer with field write access.
     #[inline]
     pub fn to_mut(self) -> LiveBufferMut<'a> {
-        listed_buffer_mut(self.raw())
+        self.raw().as_live_mut()
     }
 }
 
@@ -1561,7 +1614,7 @@ impl LiveBufferMut<'_> {
     /// [`LiveBuffer::find`] with field write access.
     #[inline]
     pub fn find(buffer: *const c_void) -> Option<Self> {
-        crate::buffer_store::buffer_at(buffer).map(listed_buffer_mut)
+        crate::buffer_store::buffer_at(buffer).map(TypedRef::as_live_mut)
     }
 }
 
@@ -1593,73 +1646,21 @@ impl BufferRef {
     }
 }
 
-/// A buffer that `buffer_store` knows to have a block.
-pub(crate) fn listed_buffer<'a>(raw: BufferRef) -> LiveBuffer<'a> {
-    LiveRef {
-        raw,
-        _life: PhantomData,
-    }
-}
-
-/// [`listed_buffer`] with field write access.
-pub(crate) fn listed_buffer_mut<'a>(raw: BufferRef) -> LiveBufferMut<'a> {
-    LiveRefMut {
-        raw,
-        _life: PhantomData,
-    }
-}
-
-/// The syntax block that `window_store` keeps for a window of its own.
-pub(crate) fn own_syntax_block<'a>(raw: TypedRef<SynBlockTag>) -> LiveSynBlock<'a> {
-    LiveRef {
-        raw,
-        _life: PhantomData,
-    }
-}
-
-/// A window a tab page names. Windows leave their tab page before they are freed.
-pub(crate) fn listed_window<'a>(raw: WindowRef) -> LiveWindow<'a> {
-    LiveRef {
-        raw,
-        _life: PhantomData,
-    }
-}
-
-/// [`listed_window`] with field write access.
-pub(crate) fn listed_window_mut<'a>(raw: WindowRef) -> LiveWindowMut<'a> {
-    LiveRefMut {
-        raw,
-        _life: PhantomData,
-    }
-}
-
 impl BufferRef {
     typed_getter!(
         /// Returns the buffer handle/number (`b_fnum`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
         number -> i32, buf::NUMBER
     );
     typed_getter!(
         /// Returns the buffer line count (`b_ml.ml_line_count`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
         line_count -> i32, buf::LINES
     );
     typed_getter!(
         /// Returns the raw `b_changed` flag.
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
         changed -> i32, buf::CHANGED
     );
     typed_getter!(
         /// Returns the raw `b_p_ma` ('modifiable') flag.
-        ///
-        /// # Safety
-        /// `self` must point to a live `buf_T`.
         modifiable -> i32, buf::MODIFIABLE
     );
 }
@@ -1667,44 +1668,26 @@ impl BufferRef {
 impl WindowRef {
     typed_getter!(
         /// Returns the window handle (`handle`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         handle -> i32, win::HANDLE
     );
     typed_getter!(
         /// Returns the first visible line number (`w_topline`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         topline -> i32, win::TOPLINE
     );
     typed_getter!(
         /// Returns the first line number below the window (`w_botline`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         botline -> i32, win::BOTLINE
     );
     typed_getter!(
         /// Returns the inner viewport height (`w_view_height`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         view_height -> i32, win::VIEW_HEIGHT
     );
     typed_getter!(
         /// Returns the inner viewport width (`w_view_width`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         view_width -> i32, win::VIEW_WIDTH
     );
     typed_getter!(
         /// Returns whether the window is floating (`w_floating`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `win_T`.
         is_floating -> bool, win::FLOATING
     );
 }
@@ -2662,12 +2645,20 @@ mod tests {
         assert!(BufferRef::from_raw(core::ptr::null_mut()).is_none());
         assert!(WindowRef::from_raw(core::ptr::null_mut()).is_none());
 
-        let mut dummy = 0u64;
-        let raw = (&raw mut dummy).cast::<c_void>();
-        let bref = BufferRef::from_raw(raw).expect("non-null buffer ref");
-        let wref = WindowRef::from_raw(raw).expect("non-null window ref");
-        assert_eq!(bref.as_ptr(), raw);
-        assert_eq!(wref.as_ptr(), raw);
+        let foreign = 0_u64;
+        let address = (&raw const foreign).cast_mut().cast::<c_void>();
+        assert!(BufferRef::from_raw(address).is_none());
+        assert!(LiveWindow::from_raw(address).is_none());
+
+        let id = crate::arena::BufferId::alloc();
+        let buffer = BufferRef::from_raw(id.as_ptr()).expect("the block of a buffer");
+        assert_eq!(buffer.as_ptr(), id.as_ptr());
+        assert!(WindowRef::from_raw(id.as_ptr()).is_none());
+        id.free();
+        // The handle still names the place, but no buffer.
+        assert_eq!(BufferRef::from_raw(buffer.as_ptr()), Some(buffer));
+        assert!(LiveBuffer::from_raw(buffer.as_ptr()).is_none());
+        assert_eq!(buffer.read(buf::NUMBER), 0);
     }
 
     #[test]
@@ -3390,13 +3381,7 @@ mod tests {
     }
 
     #[test]
-    fn file_info_and_command_argument_alignment() {
-        assert_aligned(aucmd_win::WINDOW);
-        assert_aligned(file_info::MODE);
-        assert_aligned(file_info::UID);
-        assert_aligned(file_info::GID);
-        assert_aligned(file_info::ACCESS_SECONDS);
-        assert_aligned(file_info::MODIFIED_SECONDS);
+    fn command_argument_alignment() {
         assert_aligned(buf::OP_START);
         assert_aligned(buf::OP_END);
         assert_aligned(buf::UNDOFILE);

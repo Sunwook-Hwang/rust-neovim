@@ -2074,8 +2074,6 @@ pub fn setfname(
 fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     use reovim_base::typed_refs::{buf, win};
     let buffer = live_buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
-    // SAFETY: `live_buf` is a live `buf_T` on the editor main thread.
-    unsafe {
         if reovim_base::editor_globals::visual_active() {
             crate::value::window::eval_retired::end_visual_mode();
         }
@@ -2159,7 +2157,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             (super::host::curbuf_live(), super::host::curwin_live())
             && !cur_buf.is_help()
             && cur_win.read(win::SPELL) != 0
-            && reovim_base::typed_refs::LiveSynBlock::from_raw(cur_win.read(win::SYNTAX).as_ptr())
+            && cur_win.read_linked(win::SYNTAX)
                 .is_some_and(|sb| {
                     !sb.read_cstr_bytes(reovim_base::typed_refs::synblock::SPELL_LANGUAGE)
                         .is_empty()
@@ -2177,7 +2175,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
             }
         }
         super::host::redraw_live(super::host::curwin_live());
-    }
+    
 }
 pub fn set_curbuf(
     live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>,

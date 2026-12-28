@@ -1567,8 +1567,19 @@ pub(super) fn frame_check_dimension_live(fr: FrameId, value: i32, height: bool) 
     }
     true
 }
+/// The window that has its wanted size when the smallest size of a frame is asked for
+/// (`next_curwin` of nvim's `frame_minheight()`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextWindow {
+    /// NULL: not known yet. The current window keeps a line or column at least.
+    Unknown,
+    /// NOWIN: no window has.
+    Nobody,
+    Window(WindowRef),
+}
+
 /// The smallest size of the frame of window `wp` on one axis, with the wanted size for `next`.
-fn leaf_minimum<const HEIGHT: bool>(wp: LiveWindow<'_>, next: Option<WindowRef>) -> i32 {
+fn leaf_minimum<const HEIGHT: bool>(wp: LiveWindow<'_>, next: NextWindow) -> i32 {
     let min = if HEIGHT {
         host::min_height_val()
     } else {
@@ -1584,9 +1595,9 @@ fn leaf_minimum<const HEIGHT: bool>(wp: LiveWindow<'_>, next: Option<WindowRef>)
     } else {
         wp.vsep()
     };
-    let is_next = Some(wp.raw()) == next;
+    let is_next = next == NextWindow::Window(wp.raw());
     let mut value = (if is_next { wanted } else { min }) as i32 + extra;
-    if !is_next && Some(wp) == host::curwin_live() && next.is_none() && min == 0 {
+    if !is_next && Some(wp) == host::curwin_live() && next == NextWindow::Unknown && min == 0 {
         value += 1;
     }
     value
@@ -1608,7 +1619,7 @@ fn minimum_of_children<const HEIGHT: bool>(
         children.sum()
     }
 }
-pub(super) fn frame_minimum_live<const HEIGHT: bool>(fr: FrameId, next: Option<WindowRef>) -> i32 {
+pub(super) fn frame_minimum_live<const HEIGHT: bool>(fr: FrameId, next: NextWindow) -> i32 {
     if let Some(wp) = fr.win() {
         return leaf_minimum::<HEIGHT>(wp, next);
     }
@@ -1643,10 +1654,10 @@ struct FramePlan {
 }
 
 impl FramePlan {
-    fn new(fr: FrameId, next: Option<WindowRef>) -> Self {
-        fn leaf<const HEIGHT: bool>(wp: LiveWindow<'_>, next: Option<WindowRef>) -> AxisNeeds {
+    fn new(fr: FrameId, next: NextWindow) -> Self {
+        fn leaf<const HEIGHT: bool>(wp: LiveWindow<'_>, next: NextWindow) -> AxisNeeds {
             AxisNeeds {
-                minimum: leaf_minimum::<HEIGHT>(wp, WindowRef::from_raw(usize::MAX as *mut c_void)),
+                minimum: leaf_minimum::<HEIGHT>(wp, NextWindow::Nobody),
                 needed: leaf_minimum::<HEIGHT>(wp, next),
                 fixed: if HEIGHT {
                     wp.fixheight()
@@ -1672,7 +1683,7 @@ impl FramePlan {
             return Self {
                 height: leaf::<true>(wp, next),
                 width: leaf::<false>(wp, next),
-                has_next: Some(wp.raw()) == next,
+                has_next: next == NextWindow::Window(wp.raw()),
                 bar_height: wp.bar_height(),
                 children: Vec::new(),
             };
@@ -1788,7 +1799,7 @@ pub(super) fn frame_new_width_live(fr: FrameId, mut width: i32, leftfirst: bool,
         let mut extra = width - old_width;
         if extra < 0 {
             while let Some(cur) = child {
-                let minimum = frame_minimum_live::<false>(cur, None);
+                let minimum = frame_minimum_live::<false>(cur, NextWindow::Unknown);
                 let old = cur.width();
                 if old + extra < minimum {
                     extra += old - minimum;
@@ -2038,7 +2049,7 @@ pub fn frame_new_height_live(
         let mut extra = height - old_height;
         if extra < 0 {
             while let Some(cur) = child {
-                let minimum = frame_minimum_live::<true>(cur, None);
+                let minimum = frame_minimum_live::<true>(cur, NextWindow::Unknown);
                 let old = cur.height();
                 if old + extra < minimum {
                     extra += old - minimum;
@@ -2140,7 +2151,7 @@ pub(crate) fn min_rows_for_all_tabpages() -> i32 {
     while let Some(live_tp) = tp {
         let mut n = live_tp
             .frame()
-            .map_or(0, |fr| frame_minimum_live::<true>(fr, None));
+            .map_or(0, |fr| frame_minimum_live::<true>(fr, NextWindow::Unknown));
         let ch = if Some(live_tp) == cur_tab {
             host::command_height_val()
         } else {

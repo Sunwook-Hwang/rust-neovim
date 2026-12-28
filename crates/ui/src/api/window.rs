@@ -194,8 +194,7 @@ use reovim_state::typed_refs::{
 
 fn find_window_live_mut<'a>(id: i32, err: &mut Error) -> Option<LiveWindowMut<'a>> {
     let w = helpers::find_window_live(id, err)?;
-    // SAFETY: API window mutations run on the editor main thread with exclusive access to `w`.
-    unsafe { LiveWindowMut::from_raw(w.as_ptr()) }
+    LiveWindowMut::from_raw(w.as_ptr())
 }
 
 fn tabpage_has_win_live(tab: TabpageId, target: WindowRef) -> bool {
@@ -1103,16 +1102,16 @@ mod window_api_safe_tests {
         assert!(entries.iter().all(|(_, obj)| obj.kind == 2));
     }
 
+    fn windows<const N: usize>() -> [WindowRef; N] {
+        [(); N]
+            .map(|()| WindowRef::from_raw(reovim_base::arena::WindowId::alloc().as_ptr()).unwrap())
+    }
+
     #[test]
     fn window_predicate_helpers_are_pure_safe_rust() {
-        let mut w1 = 0u8;
-        let mut w2 = 0u8;
-        let mut b1 = 0u8;
-        let mut b2 = 0u8;
-        let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
-        let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
-        let buf1 = BufferRef::from_raw(core::ptr::from_mut(&mut b1).cast()).unwrap();
-        let buf2 = BufferRef::from_raw(core::ptr::from_mut(&mut b2).cast()).unwrap();
+        let [win1, win2] = windows();
+        let [buf1, buf2] = [(); 2]
+            .map(|()| BufferRef::from_raw(reovim_base::arena::BufferId::alloc().as_ptr()).unwrap());
 
         assert!(!is_cmdwin_restricted(win1, buf1, None, None, None));
         assert!(is_cmdwin_restricted(win1, buf1, Some(win1), None, None));
@@ -1140,14 +1139,7 @@ mod window_api_safe_tests {
 
     #[test]
     fn resolve_window_number_and_owned_error_are_pure_safe_rust() {
-        let mut w1 = 0u8;
-        let mut w2 = 0u8;
-        let mut w3 = 0u8;
-        let mut w4 = 0u8;
-        let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
-        let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
-        let win3 = WindowRef::from_raw(core::ptr::from_mut(&mut w3).cast()).unwrap();
-        let win4 = WindowRef::from_raw(core::ptr::from_mut(&mut w4).cast()).unwrap();
+        let [win1, win2, win3, win4] = windows();
 
         let entries = [(win1, true), (win2, false), (win3, true)];
         assert_eq!(resolve_window_number(entries, win1), Some(1));
@@ -1162,12 +1154,7 @@ mod window_api_safe_tests {
 
     #[test]
     fn check_cmdwin_close_decisions_are_pure_safe_rust() {
-        let mut w1 = 0u8;
-        let mut w2 = 0u8;
-        let mut w3 = 0u8;
-        let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
-        let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
-        let win3 = WindowRef::from_raw(core::ptr::from_mut(&mut w3).cast()).unwrap();
+        let [win1, win2, win3] = windows();
 
         assert_eq!(
             check_cmdwin_close(win1, 0, Some(win1), Some(win2)),

@@ -42,11 +42,6 @@ fn find_curtab_win_mut<'a>(target: WindowRef) -> Option<LiveWindowMut<'a>> {
     None
 }
 
-/// Opaque ABI-aligned slot of a heap C array (`aucmd_win_T`).
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct RawAucmdWin([u8; super::AUCMD_SIZE]);
-
 /// Pure Safe Rust encoder for `win_size_save` snapshots:
 /// writes `[header_rows, w0, h0, w1, h1, ...]` into `out` and returns the slot count written.
 fn encode_win_sizes(
@@ -119,7 +114,10 @@ fn frame_set_size<const HEIGHT: bool>(live_fr: FrameId, mut size: i32) {
             FrameLayout::Col
         }
     {
-        size = size.max(frame_minimum_live::<HEIGHT>(parent_ro, None));
+        size = size.max(frame_minimum_live::<HEIGHT>(
+            parent_ro,
+            super::NextWindow::Unknown,
+        ));
         frame_set_size::<HEIGHT>(parent_ro, size);
         return;
     }
@@ -138,7 +136,7 @@ fn frame_set_size<const HEIGHT: bool>(live_fr: FrameId, mut size: i32) {
             }
             room += actual;
             if c != live_fr {
-                room -= frame_minimum_live::<HEIGHT>(c, None);
+                room -= frame_minimum_live::<HEIGHT>(c, super::NextWindow::Unknown);
             }
             child = c.next();
         }
@@ -174,12 +172,10 @@ fn frame_set_size<const HEIGHT: bool>(live_fr: FrameId, mut size: i32) {
         } else {
             super::host::min_width_val()
         };
-        let parent_target =
-            size + frame_minimum_live::<HEIGHT>(
-                parent_ro,
-                WindowRef::from_raw(usize::MAX as *mut c_void),
-            ) - minimum as i32
-                - 1;
+        let parent_target = size
+            + frame_minimum_live::<HEIGHT>(parent_ro, super::NextWindow::Nobody)
+            - minimum as i32
+            - 1;
         frame_set_size::<HEIGHT>(parent_ro, parent_target);
     }
     let mut take = size - live_fr.size(HEIGHT);
@@ -218,7 +214,7 @@ fn frame_set_size<const HEIGHT: bool>(live_fr: FrameId, mut size: i32) {
         while let Some(c) = child
             && take != 0
         {
-            let minimum = frame_minimum_live::<HEIGHT>(c, None);
+            let minimum = frame_minimum_live::<HEIGHT>(c, super::NextWindow::Unknown);
             let actual = c.size(HEIGHT);
             let resized = if reserved > 0 && c.win().is_some_and(|w| w.read(fix_field) != 0) {
                 if reserved >= actual {
@@ -371,12 +367,12 @@ pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     let grow_target = if up {
         offset = -offset;
         if fr == current {
-            room = fr.height() - frame_minimum_live::<true>(fr, None);
+            room = fr.height() - frame_minimum_live::<true>(fr, super::NextWindow::Unknown);
         } else {
             room = 0;
             let mut cur = fr.child();
             while let Some(c) = cur {
-                room += c.height() - frame_minimum_live::<true>(c, None);
+                room += c.height() - frame_minimum_live::<true>(c, super::NextWindow::Unknown);
                 if c == current {
                     break;
                 }
@@ -395,7 +391,7 @@ pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
         );
         let mut cur = current.next();
         while let Some(c) = cur {
-            room += c.height() - frame_minimum_live::<true>(c, None);
+            room += c.height() - frame_minimum_live::<true>(c, super::NextWindow::Unknown);
             cur = c.next();
         }
         Some(current)
@@ -411,7 +407,7 @@ pub fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     while let Some(c) = shrink
         && offset > 0
     {
-        let min = frame_minimum_live::<true>(c, None);
+        let min = frame_minimum_live::<true>(c, super::NextWindow::Unknown);
         let actual = c.height();
         let next_shrink = if up { c.prev() } else { c.next() };
         let (new_height, should_break) = if actual - offset <= min {
@@ -468,7 +464,7 @@ pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
         offset = -offset;
         let mut cur = fr.child();
         while let Some(c) = cur {
-            room += c.width() - frame_minimum_live::<false>(c, None);
+            room += c.width() - frame_minimum_live::<false>(c, super::NextWindow::Unknown);
             if c == current {
                 break;
             }
@@ -478,7 +474,7 @@ pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     } else {
         let mut cur = current.next();
         while let Some(c) = cur {
-            room += c.width() - frame_minimum_live::<false>(c, None);
+            room += c.width() - frame_minimum_live::<false>(c, super::NextWindow::Unknown);
             cur = c.next();
         }
         Some(current)
@@ -495,7 +491,7 @@ pub fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
     while let Some(c) = shrink
         && offset > 0
     {
-        let min = frame_minimum_live::<false>(c, None);
+        let min = frame_minimum_live::<false>(c, super::NextWindow::Unknown);
         let actual = c.width();
         let next_shrink = if left { c.prev() } else { c.next() };
         let (new_width, should_break) = if actual - offset <= min {
@@ -561,7 +557,7 @@ fn step_horizontally_resizable_frame_mut(
     } else {
         live_fr.parent()?
     };
-    while cur.height() <= frame_minimum_live::<true>(cur, None) {
+    while cur.height() <= frame_minimum_live::<true>(cur, super::NextWindow::Unknown) {
         if Some(cur) == topframe {
             return None;
         }
@@ -588,7 +584,7 @@ fn shrink_horizontally_resizable_frame_mut(live_fr: FrameId) -> bool {
 }
 
 fn resize_frame_for_status_live(live_fr: FrameId) -> bool {
-    if live_fr.height() <= frame_minimum_live::<true>(live_fr, None) {
+    if live_fr.height() <= frame_minimum_live::<true>(live_fr, super::NextWindow::Unknown) {
         if !shrink_horizontally_resizable_frame_mut(live_fr) {
             return false;
         }
@@ -607,7 +603,7 @@ fn resize_frame_for_winbar_live(live_fr: FrameId) -> bool {
     if live_fr.win().is_none() {
         return false;
     }
-    if live_fr.height() > frame_minimum_live::<true>(live_fr, None) {
+    if live_fr.height() > frame_minimum_live::<true>(live_fr, super::NextWindow::Unknown) {
         super::host::error(5);
         return false;
     }
@@ -1329,8 +1325,9 @@ fn win_new_screen_rows() {
     if super::host::firstwin_live().is_none() {
         return;
     }
-    let height = (rows_available() as i32)
-        .max(topframe().map_or(0, |f| frame_minimum_live::<true>(f, None)));
+    let height = (rows_available() as i32).max(topframe().map_or(0, |f| {
+        frame_minimum_live::<true>(f, super::NextWindow::Unknown)
+    }));
     if let Some(tf) = topframe() {
         frame_new_height_live(tf, height, false, true, false);
     }
@@ -2032,7 +2029,9 @@ fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
     let mut first = true;
     while super::host::min_width_val() > 0 {
         if super::host::columns_val()
-            >= topframe().map_or(0, |f| frame_minimum_live::<false>(f, None))
+            >= topframe().map_or(0, |f| {
+                frame_minimum_live::<false>(f, super::NextWindow::Unknown)
+            })
         {
             break;
         }
@@ -3545,7 +3544,12 @@ pub fn win_equal(next: Option<LiveWindow<'_>>, current: bool, mut direction: i32
             target,
             current,
             top,
-            &super::FramePlan::new(top, target.map(LiveWindow::raw)),
+            &super::FramePlan::new(
+                top,
+                target.map_or(super::NextWindow::Unknown, |window| {
+                    super::NextWindow::Window(window.raw())
+                }),
+            ),
             direction,
             0,
             tabline_height(),
@@ -3903,22 +3907,6 @@ fn win_fix_current_dir() {
     eval_retired::reovim_window_shorten_names();
 }
 export!(safe reovim_win_fix_current_dir,win_fix_current_dir,()->());
-fn with_aucmd_slot<R>(index: usize, f: impl FnOnce(&mut *mut c_void) -> R) -> Option<R> {
-    use reovim_base::typed_refs::{LiveAucmdWinMut, aucmd_win};
-    // SAFETY: `AUCMD_ITEMS`/`AUCMD_COUNT` are live main-thread globals and `index < count` is bounds-checked below.
-    unsafe {
-        let items = (*super::AUCMD_ITEMS).cast::<RawAucmdWin>();
-        let count = *super::AUCMD_COUNT;
-        if items.is_null() || index >= count {
-            return None;
-        }
-        let entries = core::slice::from_raw_parts_mut(items, count);
-        let entry = LiveAucmdWinMut::from_raw(ptr::from_mut(&mut entries[index]).cast())?;
-        let slot = &mut *entry.field_ptr(aucmd_win::WINDOW).cast::<*mut c_void>();
-        Some(f(slot))
-    }
-}
-
 /// `true` when `link` names the window behind the C handle `window`.
 fn is_win(link: Option<LiveWindow<'_>>, window: *mut c_void) -> bool {
     link.map_or(ptr::null_mut(), LiveWindow::as_ptr) == window
@@ -4498,7 +4486,7 @@ fn command_height() {
             break;
         };
         let amount = ((super::host::command_height_val() - i64::from(old)) as i32)
-            .min(shrink.height() - frame_minimum_live::<true>(shrink, None));
+            .min(shrink.height() - frame_minimum_live::<true>(shrink, super::NextWindow::Unknown));
         let prev = shrink.prev();
         super::frame_add_height_live(shrink, -amount);
         old += amount;
@@ -4530,7 +4518,8 @@ fn command_height() {
 }
 export!(safe reovim_command_height,command_height,()->());
 
-fn win_alloc_aucmd_win(index: i32) {
+/// Opens the floating window in which autocommands run for the buffer of `slot`.
+pub fn win_alloc_aucmd_win(slot: reovim_base::aucmd_windows::AucmdSlot) {
     use reovim_base::typed_refs::{BufferTag, buf, win};
     let cfg = FloatConfig {
         width: super::host::columns_val(),
@@ -4543,25 +4532,19 @@ fn win_alloc_aucmd_win(index: i32) {
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let window =
-        win_new_float(None, true, &cfg, &mut error).map_or(ptr::null_mut(), |w| w.as_ptr());
-    if let Ok(slot_index) = usize::try_from(index) {
-        with_aucmd_slot(slot_index, |slot| *slot = window);
+    let Some(mut window) = win_new_float(None, true, &cfg, &mut error) else {
+        return;
+    };
+    if let Some(id) = window.as_ref().id() {
+        slot.set_window(id);
     }
-    if let Some(win_ref) = WindowRef::from_raw(window)
-        && let Some(mut live_win) = super::host::lastwin_live_mut()
-            .filter(|w| w.raw() == win_ref)
-            .or_else(|| find_curtab_win_mut(win_ref))
-    {
-        if let Some(mut live_buf) = live_win.linked_mut::<BufferTag>(win::BUFFER) {
-            let windows = live_buf.read(buf::WINDOWS);
-            live_buf.write(buf::WINDOWS, windows - 1);
-        }
-        live_win.write(win::SCROLLBIND, 0);
-        live_win.write(win::CURSORBIND, 0);
+    if let Some(mut live_buf) = window.linked_mut::<BufferTag>(win::BUFFER) {
+        let windows = live_buf.read(buf::WINDOWS);
+        live_buf.write(buf::WINDOWS, windows - 1);
     }
+    window.write(win::SCROLLBIND, 0);
+    window.write(win::CURSORBIND, 0);
 }
-export!(safe reovim_win_alloc_aucmd_win,win_alloc_aucmd_win,(index:i32)->());
 
 /// Input state for computing `win_viewport` scroll delta.
 #[derive(Debug, Clone, Copy)]
@@ -5703,7 +5686,7 @@ pub fn win_split_ins(
         needed += 1;
     }
     let old_frame = live_old.as_ref().frame();
-    let nowin = WindowRef::from_raw(usize::MAX as *mut c_void);
+    let nowin = super::NextWindow::Nobody;
     let frame_min = |f: FrameId| {
         if vertical {
             frame_minimum_live::<false>(f, nowin)
@@ -6777,7 +6760,7 @@ fn compute_float_comp_pos(input: FloatCompInput) -> (i32, i32) {
 #[cfg(test)]
 mod frame_geometry_tests {
     use super::{
-        FloatCompInput, RawAucmdWin, clamp_win_height, clamp_win_width, compute_available_rows,
+        FloatCompInput, clamp_win_height, clamp_win_width, compute_available_rows,
         compute_fix_cursor_target, compute_float_comp_pos, compute_float_relative_row_offset,
         compute_max_wincount, compute_overflow_skipcol, compute_status_drag_down_base_room,
         decode_win_sizes, default_scroll_amount, drawable_size, encode_win_sizes,
@@ -7117,12 +7100,6 @@ mod frame_geometry_tests {
                 .expect("zero-window snapshot")
                 .collect::<Vec<_>>(),
             Vec::<(i32, i32)>::new()
-        );
-
-        // Verify that the typed opaque slot size matches its ABI constant.
-        assert_eq!(
-            core::mem::size_of::<RawAucmdWin>(),
-            super::super::AUCMD_SIZE
         );
     }
 

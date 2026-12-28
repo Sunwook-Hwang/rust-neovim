@@ -338,50 +338,47 @@ fn for_each_region_line(
     need_block: impl Fn(RegionKind, Pos, Pos, i32) -> bool,
     mut visit: impl FnMut(&[Value], &RegionSetup, i32, &[u8], Option<&RegionBlock<'_>>),
 ) {
-    // SAFETY: Saves/restores main-thread `curbuf`/`virtual_op` around region traversal.
-    unsafe {
-        let saved = reovim_base::live_state::current_buffer_ptr();
-        let virtual_saved = reovim_base::editor_globals::virtual_op();
-        let Some(setup) = resolve_region_setup(args) else {
-            return;
-        };
-        for line_number in setup.first.line..=setup.last.line {
-            let span = need_block(setup.kind, setup.first, setup.last, line_number).then(|| {
-                if matches!(setup.kind, RegionKind::Blockwise { .. }) {
-                    funcs_retired::native::block_prep(&setup.operator, line_number, false)
-                } else {
-                    funcs_retired::native::charwise_block_prep(
-                        setup.first,
-                        setup.last,
-                        line_number,
-                        setup.inclusive,
-                    )
-                }
+    let saved = reovim_base::live_state::current_buffer_ptr();
+    let virtual_saved = reovim_base::editor_globals::virtual_op();
+    let Some(setup) = resolve_region_setup(args) else {
+        return;
+    };
+    for line_number in setup.first.line..=setup.last.line {
+        let span = need_block(setup.kind, setup.first, setup.last, line_number).then(|| {
+            if matches!(setup.kind, RegionKind::Blockwise { .. }) {
+                funcs_retired::native::block_prep(&setup.operator, line_number, false)
+            } else {
+                funcs_retired::native::charwise_block_prep(
+                    setup.first,
+                    setup.last,
+                    line_number,
+                    setup.inclusive,
+                )
+            }
+        });
+        let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
+        crate::storage::memline::with_buf_line(buffer, line_number, |line| {
+            let block = span.map(|span| RegionBlock {
+                start_spaces: span.startspaces,
+                end_spaces: span.endspaces,
+                text_length: span.textlen,
+                text_col: span.textcol,
+                start_vcol: span.start_vcol,
+                is_one_char: span.is_one_char,
+                start_char_vcols: span.start_char_vcols,
+                text_bytes: span.text(line),
+                text_offset: span.offset(line.len()),
             });
-            let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
-            crate::storage::memline::with_buf_line(buffer, line_number, |line| {
-                let block = span.map(|span| RegionBlock {
-                    start_spaces: span.startspaces,
-                    end_spaces: span.endspaces,
-                    text_length: span.textlen,
-                    text_col: span.textcol,
-                    start_vcol: span.start_vcol,
-                    is_one_char: span.is_one_char,
-                    start_char_vcols: span.start_char_vcols,
-                    text_bytes: span.text(line),
-                    text_offset: span.offset(line.len()),
-                });
-                visit(args, &setup, line_number, line, block.as_ref());
-            });
-        }
-        reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
-            saved,
-        ));
-        if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
-            cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(saved.cast()));
-        }
-        reovim_base::editor_globals::set_virtual_op(virtual_saved);
+            visit(args, &setup, line_number, line, block.as_ref());
+        });
     }
+    reovim_base::live_state::set_current_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(
+        saved,
+    ));
+    if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+        cw.set_buffer(reovim_base::typed_refs::BufferRef::from_raw(saved.cast()));
+    }
+    reovim_base::editor_globals::set_virtual_op(virtual_saved);
 }
 
 pub fn reovim_region_strings(args: &mut [Value], result: &mut Value) {

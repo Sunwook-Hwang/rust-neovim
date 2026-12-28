@@ -3215,9 +3215,10 @@ fn format_spelllang_runtime_glob(name: &[u8]) -> Option<[u8; 200]> {
 }
 
 export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
-    let syntax = WindowRef::from_raw_unchecked(window).read(win::SYNTAX);
-    let name = reovim_base::typed_refs::LiveSynBlock::from_raw(syntax.as_ptr())
-        .expect("live synblock")
+    let window = LiveWindow::from_raw(window).expect("a window");
+    let name = window
+        .read_linked(win::SYNTAX)
+        .expect("the syntax block of a window")
         .text_ptr(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
     if let Some(output) = format_spelllang_runtime_glob(bytes(name)) {
         crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(CStr::from_bytes_until_nul(&output).unwrap_or_default(), 1);

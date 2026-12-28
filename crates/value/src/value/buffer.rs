@@ -749,99 +749,92 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
     };
-    // SAFETY: `args` are valid builtin arguments on the editor main thread; `buf::PROMPT_TEXT` is `xmalloc`-owned.
-    unsafe {
-        if retired::check_secure() {
-            return;
-        }
-        let Some(mut live_buf) =
-            retired::native_get_buf(arg0, false).and_then(|b| LiveBufferMut::from_raw(b.as_ptr()))
-        else {
-            return;
-        };
-        let mut nbuf = [0u8; 65];
-        let prompt_bytes = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
-        let length = prompt_bytes.len() as i32;
-        if retired::native_prompt(live_buf.as_ref()) && live_buf.as_ref().is_loaded() {
-            let start = live_buf.as_ref().mark_position(BufferMark::PROMPT);
-            let mut number = start.line;
-            let cur_lines =
-                crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
-            if number < 1 || number > cur_lines {
-                number = number.min(live_buf.as_ref().line_count()).max(1);
-                live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = number);
-                if let Some(mut cur_b) = crate::value::window::host::curbuf_live_mut() {
-                    cur_b.write(buf::PROMPT_APPEND, true);
-                }
-            }
-            let old_prompt = live_buf.read_cstr(buf::PROMPT_TEXT);
-            let old_prompt_slice = old_prompt.as_deref().unwrap_or(c"% ").to_bytes();
-            let cur_col =
-                crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
-            let old_column = start.col;
-            let (plan, replacement) = crate::storage::memline::with_buf_line(
-                live_buf.as_ref(),
-                number,
-                |old_line_slice| {
-                    let plan = plan_prompt_update(
-                        old_line_slice,
-                        old_prompt_slice,
-                        length,
-                        old_column,
-                        cur_col,
-                    );
-                    let replacement = match plan {
-                        PromptUpdatePlan::ReplaceWholeLine { .. } => None,
-                        PromptUpdatePlan::ReplacePrefix { .. } => {
-                            let tail = &old_line_slice[old_column as usize..];
-                            let mut combined = Vec::with_capacity(prompt_bytes.len() + tail.len());
-                            combined.extend_from_slice(prompt_bytes);
-                            combined.extend_from_slice(tail);
-                            Some(combined)
-                        }
-                    };
-                    (plan, replacement)
-                },
-            );
-            let (splice_old_len, column) = match plan {
-                PromptUpdatePlan::ReplaceWholeLine {
-                    splice_old_len,
-                    new_col,
-                }
-                | PromptUpdatePlan::ReplacePrefix {
-                    splice_old_len,
-                    new_col,
-                } => (splice_old_len, new_col),
-            };
-            replace_prompt_buf_line(
-                live_buf.as_ref(),
-                number,
-                replacement.as_deref().unwrap_or(prompt_bytes),
-            );
-            retired::native_splice(&mut live_buf, number - 1, 0, splice_old_len, length);
-            if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
-                && cw.as_ref().buffer() == Some(live_buf.as_ref())
-                && cw.read(win::CURSOR).line == number
-            {
-                let mut cursor = cw.read(win::CURSOR);
-                cursor.col = column;
-                cw.write(win::CURSOR, cursor);
-                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cw.as_ref());
-            }
-            retired::native_changed_lines(
-                live_buf.as_ref(),
-                number,
-                0,
-                number.wrapping_add(1),
-                0,
-                true,
-            );
-            retired::native_clear_undo(&mut live_buf);
-        }
-        let prompt = reovim_base::option_text::OptionText::copy_of(prompt_bytes);
-        live_buf.set_text(buf::PROMPT_TEXT, Some(prompt));
-        live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).col = length);
+    if retired::check_secure() {
+        return;
     }
+    let Some(mut live_buf) =
+        retired::native_get_buf(arg0, false).and_then(|b| LiveBufferMut::from_raw(b.as_ptr()))
+    else {
+        return;
+    };
+    let mut nbuf = [0u8; 65];
+    let prompt_bytes = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
+    let length = prompt_bytes.len() as i32;
+    if retired::native_prompt(live_buf.as_ref()) && live_buf.as_ref().is_loaded() {
+        let start = live_buf.as_ref().mark_position(BufferMark::PROMPT);
+        let mut number = start.line;
+        let cur_lines = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::line_count);
+        if number < 1 || number > cur_lines {
+            number = number.min(live_buf.as_ref().line_count()).max(1);
+            live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = number);
+            if let Some(mut cur_b) = crate::value::window::host::curbuf_live_mut() {
+                cur_b.write(buf::PROMPT_APPEND, true);
+            }
+        }
+        let old_prompt = live_buf.read_cstr(buf::PROMPT_TEXT);
+        let old_prompt_slice = old_prompt.as_deref().unwrap_or(c"% ").to_bytes();
+        let cur_col =
+            crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).col);
+        let old_column = start.col;
+        let (plan, replacement) =
+            crate::storage::memline::with_buf_line(live_buf.as_ref(), number, |old_line_slice| {
+                let plan = plan_prompt_update(
+                    old_line_slice,
+                    old_prompt_slice,
+                    length,
+                    old_column,
+                    cur_col,
+                );
+                let replacement = match plan {
+                    PromptUpdatePlan::ReplaceWholeLine { .. } => None,
+                    PromptUpdatePlan::ReplacePrefix { .. } => {
+                        let tail = &old_line_slice[old_column as usize..];
+                        let mut combined = Vec::with_capacity(prompt_bytes.len() + tail.len());
+                        combined.extend_from_slice(prompt_bytes);
+                        combined.extend_from_slice(tail);
+                        Some(combined)
+                    }
+                };
+                (plan, replacement)
+            });
+        let (splice_old_len, column) = match plan {
+            PromptUpdatePlan::ReplaceWholeLine {
+                splice_old_len,
+                new_col,
+            }
+            | PromptUpdatePlan::ReplacePrefix {
+                splice_old_len,
+                new_col,
+            } => (splice_old_len, new_col),
+        };
+        replace_prompt_buf_line(
+            live_buf.as_ref(),
+            number,
+            replacement.as_deref().unwrap_or(prompt_bytes),
+        );
+        retired::native_splice(&mut live_buf, number - 1, 0, splice_old_len, length);
+        if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
+            && cw.as_ref().buffer() == Some(live_buf.as_ref())
+            && cw.read(win::CURSOR).line == number
+        {
+            let mut cursor = cw.read(win::CURSOR);
+            cursor.col = column;
+            cw.write(win::CURSOR, cursor);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(cw.as_ref());
+        }
+        retired::native_changed_lines(
+            live_buf.as_ref(),
+            number,
+            0,
+            number.wrapping_add(1),
+            0,
+            true,
+        );
+        retired::native_clear_undo(&mut live_buf);
+    }
+    let prompt = reovim_base::option_text::OptionText::copy_of(prompt_bytes);
+    live_buf.set_text(buf::PROMPT_TEXT, Some(prompt));
+    live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).col = length);
 }
 
 pub unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {

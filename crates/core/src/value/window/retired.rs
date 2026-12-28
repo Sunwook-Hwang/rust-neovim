@@ -101,12 +101,12 @@ pub use super::frame::{
     reovim_may_open_tabpage as reovim_window_may_open_tab, reovim_reset_lnums as reset_lnums,
     reovim_set_winbar as set_winbar,
     reovim_snapshot_windows_scroll_size as snapshot_windows_scroll_size,
-    reovim_tabpage_move as tabpage_move, reovim_win_alloc_aucmd_win as win_alloc_aucmd_win,
-    reovim_win_fix_current_dir as win_fix_current_dir, reovim_win_split as win_split,
-    reovim_win_valid_any_tab as win_valid_any_tab,
+    reovim_tabpage_move as tabpage_move, reovim_win_fix_current_dir as win_fix_current_dir,
+    reovim_win_split as win_split, reovim_win_valid_any_tab as win_valid_any_tab,
     reovim_window_layout_locked as window_layout_locked, trigger_tabclosedpre, valid_tabpage_win,
-    win_append, win_close, win_fdccol_count, win_goto, win_init_empty, win_move_after,
-    win_new_tabpage, win_remove, win_set_buf, win_setheight_win, win_setwidth_win, winframe_remove,
+    win_alloc_aucmd_win, win_append, win_close, win_fdccol_count, win_goto, win_init_empty,
+    win_move_after, win_new_tabpage, win_remove, win_set_buf, win_setheight_win, win_setwidth_win,
+    winframe_remove,
 };
 pub use super::{
     find_tabpage, reovim_check_can_set_curbuf_forceit as check_can_set_curbuf_forceit,

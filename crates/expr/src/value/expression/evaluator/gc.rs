@@ -205,12 +205,8 @@ fn gc_collect_inner(testing: bool) -> bool {
     for live_win in reovim_base::live_state::all_windows() {
         mark_scope(scope_vars::of_window(live_win), id);
     }
-    for i in 0..hosts::reovim_gc_autocmd_count() {
-        if let Some(win_ref) = WindowRef::from_raw(hosts::reovim_gc_autocmd_window(i).cast()) {
-            // SAFETY: `reovim_gc_autocmd_window(i)` returns a live `win_T*` on the main thread.
-            let live_win = unsafe { win_ref.as_live() };
-            mark_scope(scope_vars::of_window(live_win), id);
-        }
+    for live_win in reovim_base::aucmd_windows::all() {
+        mark_scope(scope_vars::of_window(live_win), id);
     }
     for live_tab in TabpageId::all() {
         mark_scope(scope_vars::of_tab(live_tab), id);
