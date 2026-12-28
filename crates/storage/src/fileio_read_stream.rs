@@ -3,7 +3,7 @@ use crate::fileio_encoding::*;
 use crate::fileio_read_block::Block;
 use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
-use crate::filesystem_descriptors::read_eintr_slice;
+use crate::filesystem_descriptors::read_file_eintr;
 use crate::memline::{
     ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, with_buf_line,
 };
@@ -19,12 +19,17 @@ use reovim_base::{
     typed_refs::{LiveBuffer, LiveBufferMut, buf},
 };
 
-fn seek_fd(fd: i32, whence: i32) -> i64 {
-    reovim_base::libc_ext::lseek(fd, 0, whence)
+fn seek_file_end(file: &mut std::fs::File) -> i64 {
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::End(0))
+        .ok()
+        .and_then(|pos| i64::try_from(pos).ok())
+        .unwrap_or(-1)
 }
 
-fn read_rewind(fd: i32) -> bool {
-    seek_fd(fd, 0) == 0
+fn rewind_file(file: &mut Option<std::fs::File>) -> bool {
+    use std::io::Seek;
+    file.as_mut().is_some_and(|file| file.rewind().is_ok())
 }
 
 use core::ffi::CStr;
@@ -116,7 +121,7 @@ pub struct Input<'a> {
     pub skip: i32,
     pub count: i32,
     pub flags: i32,
-    pub fd: i32,
+    pub file: Option<std::fs::File>,
     pub lines_before: i32,
     pub formats: Formats,
     pub set_options: bool,
@@ -145,7 +150,7 @@ pub struct Output {
     pub cursor: usize,
     pub start: usize,
     pub tail: usize,
-    pub fd: i32,
+    pub file: Option<std::fs::File>,
     pub line: i32,
     pub remaining: i32,
     pub format: i32,
@@ -172,7 +177,7 @@ impl Default for Output {
             cursor: 0,
             start: 0,
             tail: 0,
-            fd: 0,
+            file: None,
             line: 0,
             remaining: 0,
             format: 0,
@@ -355,7 +360,7 @@ impl<'a, 'n> Stream<'a, 'n> {
         let mut current =
             reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
         let mut state = Output {
-            fd: input.fd,
+            file: input.file.take(),
             line: input.from,
             format_error: read_lines::UNKNOWN,
             iconv: None,
@@ -418,7 +423,7 @@ impl<'a, 'n> Stream<'a, 'n> {
         if self.rewind {
             if i.buffer() {
                 self.buffer_text.rewind();
-            } else if i.stdin() || !read_rewind(s.fd) {
+            } else if i.stdin() || !rewind_file(&mut s.file) {
                 s.error = true;
                 return Action::Stop;
             }
@@ -488,13 +493,13 @@ impl<'a, 'n> Stream<'a, 'n> {
                         s.temp = reovim_upcall_l2_fileio_convert(
                             self.input.name.unwrap_or_default(),
                             &s.encoding,
-                            &mut s.fd,
+                            &mut s.file,
                         );
                     }
                     if s.temp.is_some() {
                         return Action::Run;
                     }
-                    if s.fd < 0 {
+                    if s.file.is_none() {
                         reovim_base::upcalls::emsg_cstr(c"E202: Conversion made file unreadable!");
                         s.error = true;
                         return Action::Stop;
@@ -531,8 +536,10 @@ impl<'a, 'n> Stream<'a, 'n> {
             let read_dst = &mut b.text[b.cursor..b.cursor + read_len];
             b.size = if self.input.buffer() {
                 self.buffer_text.fill(read_dst)
+            } else if let Some(file) = &mut self.state.file {
+                read_file_eintr(file, read_dst)
             } else {
-                read_eintr_slice(self.state.fd, read_dst)
+                -1
             };
             if b.size < 0 {
                 self.state.error = true;
@@ -711,7 +718,6 @@ impl<'a, 'n> Stream<'a, 'n> {
     #[cfg(unix)]
     fn try_bulk_fast_path(&mut self) -> bool {
         const MIN_BULK_BYTES: i64 = 4096;
-        const SEEK_END: i32 = 2;
 
         if !self.input.newfile()
             || self.input.stdin()
@@ -721,7 +727,7 @@ impl<'a, 'n> Stream<'a, 'n> {
             || self.input.from != 0
             || self.input.skip != 0
             || self.input.count != i32::MAX
-            || self.state.fd < 0
+            || self.state.file.is_none()
             || self.state.iconv.is_some()
             || self.state.temp.is_some()
             || (self.fio != 0 && self.fio != UCS_BOM)
@@ -736,14 +742,14 @@ impl<'a, 'n> Stream<'a, 'n> {
             return false;
         }
 
-        let file_size = seek_fd(self.state.fd, SEEK_END);
+        let file_size = self.state.file.as_mut().map_or(-1, seek_file_end);
         if !(MIN_BULK_BYTES..=MAX_BULK_BYTES).contains(&file_size) {
             if file_size >= 0 {
-                read_rewind(self.state.fd);
+                rewind_file(&mut self.state.file);
             }
             return false;
         }
-        if !read_rewind(self.state.fd) {
+        if !rewind_file(&mut self.state.file) {
             return false;
         }
 
@@ -765,14 +771,18 @@ impl<'a, 'n> Stream<'a, 'n> {
                 );
                 return true;
             }
-            // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
-            if !read_rewind(self.state.fd) {
+            // Reset file offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
+            if !rewind_file(&mut self.state.file) {
                 return false;
             }
         }
 
-        let text = read_plain_utf8(self.state.fd, file_size as usize);
-        if !read_rewind(self.state.fd) {
+        let text = self
+            .state
+            .file
+            .as_mut()
+            .and_then(|file| read_plain_utf8(file, file_size as usize));
+        if !rewind_file(&mut self.state.file) {
             return false;
         }
         let Some(raw) = text.as_deref() else {
@@ -837,12 +847,15 @@ impl<'a, 'n> Stream<'a, 'n> {
         let mut probe = [0u8; BLOCK as usize];
         let probe_len = (file_size as usize).min(probe.len());
         let mut got = 0usize;
-        while got < probe_len {
-            let n = read_eintr_slice(self.state.fd, &mut probe[got..probe_len]);
-            if n <= 0 {
-                break;
+        {
+            let file = self.state.file.as_mut()?;
+            while got < probe_len {
+                let n = read_file_eintr(file, &mut probe[got..probe_len]);
+                if n <= 0 {
+                    break;
+                }
+                got += n as usize;
             }
-            got += n as usize;
         }
         if got == 0 {
             return None;
@@ -862,7 +875,7 @@ impl<'a, 'n> Stream<'a, 'n> {
         }
 
         let mut idx = crate::large_file::index_fd_streaming(
-            self.state.fd,
+            self.state.file.as_ref()?,
             enc.bom_len,
             file_size,
             fmt == read_lines::DOS,
@@ -981,9 +994,8 @@ impl<'a, 'n> Stream<'a, 'n> {
                     stdin: self.input.stdin(),
                     buffer: self.input.buffer(),
                     set_options: self.input.set_options,
-                    fd: s.fd,
+                    file: s.file.as_mut(),
                     hash: s.read_undo.then_some(&mut s.hash),
-                    rewind: read_rewind,
                 };
                 let result = lines.scan(&mut b.text, &mut input);
                 b.cursor = lines.cursor;
@@ -1026,7 +1038,7 @@ const MAX_BULK_BYTES: i64 = (i32::MAX / 2) as i64;
 /// The text is a copy: the file belongs to the user, and another process may truncate it at any
 /// moment. `expected` is only a hint for the size.
 #[cfg(unix)]
-fn read_plain_utf8(fd: i32, expected: usize) -> Option<Vec<u8>> {
+fn read_plain_utf8(file: &mut std::fs::File, expected: usize) -> Option<Vec<u8>> {
     const CHUNK: usize = 1024 * 1024;
     let mut text = Vec::new();
     reovim_base::allocation::fallible(|| text.try_reserve_exact(expected + CHUNK)).ok()?;
@@ -1034,7 +1046,7 @@ fn read_plain_utf8(fd: i32, expected: usize) -> Option<Vec<u8>> {
     loop {
         let before = text.len();
         text.resize(before + CHUNK, 0);
-        let got = usize::try_from(read_eintr_slice(fd, &mut text[before..])).ok()?;
+        let got = usize::try_from(read_file_eintr(file, &mut text[before..])).ok()?;
         text.truncate(before + got);
         if text.len() as i64 > MAX_BULK_BYTES || memchr::memchr(0, &text[before..]).is_some() {
             return None;

@@ -92,9 +92,9 @@ pub extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
 pub fn reovim_upcall_l2_fileio_convert(
     name: &CStr,
     encoding: &CStr,
-    fd: &mut i32,
+    file: &mut Option<std::fs::File>,
 ) -> Option<std::ffi::CString> {
-    crate::fileio::read_support::convert(name, encoding, fd)
+    crate::fileio::read_support::convert(name, encoding, file)
 }
 
 /// Whether the program `name` can be run, for `reovim-storage::paths`.

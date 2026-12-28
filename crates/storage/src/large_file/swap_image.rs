@@ -579,7 +579,6 @@ impl LargeFileStore {
 mod tests {
     use super::super::index_fd_streaming;
     use super::*;
-    use std::os::fd::AsRawFd;
 
     const PAGE: usize = 4096;
 
@@ -612,7 +611,7 @@ mod tests {
             let text: String = original.iter().map(|l| format!("{l}\n")).collect();
             std::fs::write(&path, &text).expect("original file");
             let file = File::open(&path).expect("original file");
-            let indexed = index_fd_streaming(file.as_raw_fd(), 0, text.len() as u64, false, false)
+            let indexed = index_fd_streaming(&file, 0, text.len() as u64, false, false)
                 .expect("indexed file");
             let mut store = LargeFileStore::from_indexed(1, indexed);
             store.delete_range(store.total_lines(), store.total_lines());

@@ -275,41 +275,39 @@ pub fn current_leader_length(line: &[u8], backward: bool, space: bool) -> i32 {
     leader_length_bytes(line, &comments, backward, space).0
 }
 
-/// # Safety
-/// Line/options are terminated; flags, when non-NULL, receives a borrowed pointer into the live comments option.
-pub unsafe extern "C" fn reovim_change_leader_length(
-    line: *mut u8,
-    flags: *mut *mut u8,
+/// C `get_leader_len`: returns the leader length and, when `flags` is non-null, writes a
+/// borrowed pointer into the current buffer's live `'comments'` option text.
+pub extern "C" fn reovim_change_leader_length(
+    line: reovim_base::cstr_arg::CStrArg<'_>,
+    flags: Option<&mut *mut u8>,
     backward: bool,
     space: bool,
 ) -> i32 {
-    // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
-    unsafe {
-        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = super::curbuf().text_ptr(buf::COMMENTS);
-        let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
-        let (result, flag_off) = leader_length_bytes(line_bytes, comments_bytes, backward, space);
-        if let (Some(off), false) = (flag_off, flags.is_null()) {
-            *flags = comments_ptr.add(off);
-        }
-        result
+    let curbuf = super::curbuf();
+    let comments_ptr = curbuf.text_ptr(buf::COMMENTS);
+    let comments = curbuf.read_cstr_bytes(buf::COMMENTS);
+    let (result, flag_off) =
+        leader_length_bytes(line.text().to_bytes(), &comments, backward, space);
+    if let (Some(off), Some(flags)) = (flag_off, flags) {
+        *flags = comments_ptr.wrapping_add(off);
     }
+    result
 }
 
-/// # Safety
-/// Line/comments option obey Native validation. flags receives only an option-owned pointer, never a local part.
-pub unsafe extern "C" fn reovim_change_last_leader(line: *mut u8, flags: *mut *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `line` and the current buffer's `comments` option are NUL-terminated.
-    unsafe {
-        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
-        let comments_ptr = super::curbuf().text_ptr(buf::COMMENTS);
-        let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
-        let (result, flag_off) = last_leader_bytes(line_bytes, comments_bytes);
-        if let (Some(off), false) = (flag_off, flags.is_null()) {
-            *flags = comments_ptr.add(off);
-        }
-        result
+/// C `get_last_leader_offset`: returns the offset of the last leader and, when `flags` is
+/// non-null, writes a borrowed pointer into the current buffer's live `'comments'` option text.
+pub extern "C" fn reovim_change_last_leader(
+    line: reovim_base::cstr_arg::CStrArg<'_>,
+    flags: Option<&mut *mut u8>,
+) -> i32 {
+    let curbuf = super::curbuf();
+    let comments_ptr = curbuf.text_ptr(buf::COMMENTS);
+    let comments = curbuf.read_cstr_bytes(buf::COMMENTS);
+    let (result, flag_off) = last_leader_bytes(line.text().to_bytes(), &comments);
+    if let (Some(off), Some(flags)) = (flag_off, flags) {
+        *flags = comments_ptr.wrapping_add(off);
     }
+    result
 }
 
 #[cfg(test)]

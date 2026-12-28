@@ -107,10 +107,9 @@ pub use super::buffer::{
 
 macro_rules! buffer_type {
     ($($name:ident = $kind:ident,)*) => {$(
-        /// # Safety
-        /// `buffer` is NULL or a live `buf_T`.
+        /// Checks whether `buffer` (when live) has the given `'buftype'`.
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C" fn $name(buffer: *mut c_void) -> bool {
+        pub extern "C" fn $name(buffer: *mut c_void) -> bool {
             LiveBuffer::find(buffer)
                 .is_some_and(|buffer| buffer.has_type(BufferTypeKind::$kind))
         }

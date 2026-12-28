@@ -128,17 +128,23 @@ pub struct LineBlock {
     pub format: i32,
     pub format_error: i32,
 }
-#[repr(C)]
 pub struct LineInput<'a> {
     pub new_file: bool,
     pub try_unix: bool,
     pub stdin: bool,
     pub buffer: bool,
     pub set_options: bool,
-    pub fd: i32,
+    pub file: Option<&'a mut std::fs::File>,
     /// Gets each line that is added.
     pub hash: Option<&'a mut Context>,
-    pub rewind: fn(i32) -> bool,
+}
+impl LineInput<'_> {
+    fn rewind(&mut self) -> bool {
+        use std::io::Seek;
+        self.file
+            .as_deref_mut()
+            .is_some_and(|file| file.rewind().is_ok())
+    }
 }
 #[repr(i32)]
 pub enum ScanResult {
@@ -158,7 +164,7 @@ impl LineBlock {
             if strip_dos_cr(&mut buf[self.start..self.cursor]) {
                 len -= 1;
             } else if self.format_error != DOS {
-                if input.try_unix && !input.stdin && (input.buffer || (input.rewind)(input.fd)) {
+                if input.try_unix && !input.stdin && (input.buffer || input.rewind()) {
                     self.format = UNIX;
                     if input.set_options {
                         reovim_set_fileformat(UNIX, 2);

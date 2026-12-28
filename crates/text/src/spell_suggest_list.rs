@@ -301,23 +301,7 @@ pub fn cleanup(list: &mut Vec<Suggest>, maxscore: i32, keep: i32) -> i32 {
     if list.is_empty() {
         return maxscore;
     }
-    // SAFETY: `Suggest` is bitwise movable (`Unpin`) for in-place `qsort` swaps and `sug_compare` only reads `&Suggest`.
-    unsafe {
-        // Sort the list using libc qsort to preserve exact C tie-breaking before truncation.
-        unsafe extern "C" fn sug_qsort_cmp(
-            a: *const core::ffi::c_void,
-            b: *const core::ffi::c_void,
-        ) -> i32 {
-            // SAFETY: `qsort` passes pointers to live `Suggest` elements inside `list`.
-            unsafe { suggest_score::sug_compare(&*a.cast::<Suggest>(), &*b.cast::<Suggest>()) }
-        }
-        reovim_base::libc_ext::qsort(
-            list.as_mut_ptr().cast(),
-            list.len(),
-            size_of::<Suggest>(),
-            sug_qsort_cmp,
-        );
-    }
+    list.sort_by(|a, b| suggest_score::sug_compare(a, b).cmp(&0));
     // Truncate the list to the number of suggestions that will be displayed.
     let keep_u = keep.max(0) as usize;
     if list.len() > keep_u {

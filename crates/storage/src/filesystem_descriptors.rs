@@ -27,8 +27,6 @@ pub struct IoConstants {
     pub truncate: i32,
     pub append: i32,
     binary: i32,
-    interrupted: i32,
-    again: i32,
     unknown: i32,
     error_level: i32,
 }
@@ -49,8 +47,6 @@ pub static reovim_fs_io: IoConstants = IoConstants {
     truncate: 0x0400,
     append: 0x0008,
     binary: 0,
-    interrupted: -4,
-    again: -35,
     unknown: -4094,
     error_level: 4,
 };
@@ -65,8 +61,6 @@ pub static reovim_fs_io: IoConstants = IoConstants {
     truncate: 0o1000,
     append: 0o2000,
     binary: 0,
-    interrupted: -4,
-    again: -11,
     unknown: -4094,
     error_level: 4,
 };
@@ -81,17 +75,13 @@ pub static reovim_fs_io: IoConstants = IoConstants {
     truncate: 0x0200,
     append: 0x0008,
     binary: 0x8000,
-    interrupted: -4079,
-    again: -4088,
     unknown: -4094,
     error_level: 4,
 };
 
-const STDIN_FILENO: i32 = 0;
-
 #[cfg(unix)]
-use reovim_base::libc_ext::{Iovec, fcntl, read, readv, write};
-use reovim_base::libc_ext::{dup, fdopen};
+use reovim_base::libc_ext::fcntl;
+use reovim_base::libc_ext::fdopen;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -99,7 +89,7 @@ unsafe extern "system" {
     fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
 }
 
-use crate::filesystem_buffered::{current_errno, errno_ptr};
+use crate::filesystem_buffered::errno_ptr;
 
 /// Translates a stdio `fopen` mode string (`"r"`, `"w+"`, `"rb"`, etc.) to native open flags.
 fn parse_fopen_flags(bytes: &[u8]) -> i32 {
@@ -125,69 +115,20 @@ fn parse_fopen_flags(bytes: &[u8]) -> i32 {
     mode
 }
 
-/// Classifies a negative libuv status into retry (`Ok(true)`), stop (`Ok(false)`), or error (`Err`).
-#[inline]
-fn classify_io_retry(status: i32, nonblocking: bool) -> Result<bool, i32> {
-    if status == reovim_fs_io.again {
-        Ok(!nonblocking)
-    } else if status == reovim_fs_io.interrupted {
-        Ok(true)
-    } else {
-        Err(status)
-    }
-}
-
 #[cfg(windows)]
 /// # Safety
 /// Translates a platform system error number into a libuv negative status code.
 pub use uv_from_sys_error as translate_sys_error;
 
-fn read_once(fd: i32, buf: &mut [u8]) -> isize {
-    #[cfg(unix)]
-    // SAFETY: `buf` is a valid mutable byte slice; `read` safely handles any `fd` (returning EBADF if invalid).
-    unsafe {
-        read(fd, buf.as_mut_ptr().cast(), buf.len())
-    }
-    #[cfg(windows)]
-    // SAFETY: `buf` is a valid mutable byte slice; `_read` safely handles any CRT `fd`.
-    unsafe {
-        _read(fd, buf.as_mut_ptr(), buf.len() as u32) as isize
-    }
-}
-
-fn write_once(fd: i32, buf: &[u8]) -> isize {
-    #[cfg(unix)]
-    // SAFETY: `buf` is a valid byte slice; `write` safely handles any `fd` (returning EBADF if invalid).
-    unsafe {
-        write(fd, buf.as_ptr().cast(), buf.len())
-    }
-    #[cfg(windows)]
-    // SAFETY: `buf` is a valid byte slice; `_write` safely handles any CRT `fd`.
-    unsafe {
-        _write(fd, buf.as_ptr(), buf.len() as u32) as isize
-    }
-}
-
-fn read_eintr_with(fd: i32, buf: &mut [u8], mut is_interrupted: impl FnMut() -> bool) -> isize {
+/// Reads up to `buf.len()` bytes from `file`, retrying on `EINTR`. Returns `-1` on other errors.
+pub(crate) fn read_file_eintr(file: &mut File, buf: &mut [u8]) -> isize {
+    use std::io::{ErrorKind, Read};
     loop {
-        let n = read_once(fd, buf);
-        if n >= 0 || !is_interrupted() {
-            return n;
+        match file.read(buf) {
+            Ok(n) => return n as isize,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return -1,
         }
-    }
-}
-
-/// Reads up to `buf.len()` bytes from `fd`, retrying on `EINTR`.
-pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
-    #[cfg(unix)]
-    {
-        read_eintr_with(fd, buf, || {
-            std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        read_eintr_with(fd, buf, || crate::filesystem_buffered::current_errno() == 4)
     }
 }
 
@@ -206,39 +147,6 @@ pub fn reovim_os_fopen(path: &CStr, flags: &CStr) -> *mut c_void {
     }
     // SAFETY: `flags` ends with a NUL, and `fd` was opened here for the stream alone.
     unsafe { fdopen(fd, flags.as_ptr().cast()) }
-}
-
-fn take_uv_errno() -> i32 {
-    uv_from_sys_error(current_errno())
-}
-
-fn reovim_os_dup(fd: i32) -> i32 {
-    loop {
-        let new = dup(fd);
-        if new >= 0 {
-            return new;
-        }
-        let error = take_uv_errno();
-        if error != reovim_fs_io.interrupted {
-            return error;
-        }
-    }
-}
-
-/// Returns a readable stdin file descriptor, duplicating `stdin_` if `saved <= 0`.
-pub fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32) -> i32 {
-    if saved > 0 {
-        return saved;
-    }
-    let fd = reovim_os_dup(stdin_);
-    #[cfg(windows)]
-    replace_stdin_to_conin();
-    fd
-}
-
-/// Opens or returns the saved stdin descriptor.
-pub extern "C" fn os_open_stdin_fd() -> i32 {
-    reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO)
 }
 
 /// Opens the file `name` to read it. The error is that of libuv.
@@ -268,10 +176,10 @@ pub fn open_stdin() -> Result<File, i32> {
     }
 }
 
-fn uv_error(error: std::io::Error) -> i32 {
+pub(crate) fn uv_error(error: std::io::Error) -> i32 {
     error
         .raw_os_error()
-        .map_or(UV_EINVAL, |error| uv_from_sys_error(error))
+        .map_or(UV_EINVAL, |code| uv_from_sys_error(code))
 }
 
 /// Sets `FD_CLOEXEC` (or clears `HANDLE_FLAG_INHERIT` on Windows) on `fd`; -1 when that fails.
@@ -309,48 +217,50 @@ pub fn os_set_cloexec(fd: i32) -> i32 {
     }
 }
 
-// Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
-fn retry_io(nonblocking: bool) -> Result<bool, i32> {
-    classify_io_retry(take_uv_errno(), nonblocking)
-}
-
-/// Reads from `fd` into `buf`, handling nonblocking/EINTR retries.
-pub fn reovim_os_read(fd: i32, eof: &mut bool, buf: &mut [u8], nonblocking: bool) -> isize {
+/// Reads from `file` into `buf`, handling nonblocking/EINTR retries.
+pub(crate) fn read_file(
+    file: &mut File,
+    eof: &mut bool,
+    buf: &mut [u8],
+    nonblocking: bool,
+) -> isize {
+    use std::io::{ErrorKind, Read};
     *eof = false;
     let mut count = 0;
     while count < buf.len() {
-        let n = read_once(fd, &mut buf[count..]);
-        if n > 0 {
-            count += n as usize;
-        } else if n == 0 {
-            *eof = true;
-            break;
-        } else {
-            match retry_io(nonblocking) {
-                Ok(true) => (),
-                Ok(false) => break,
-                Err(code) => return code as isize,
+        match file.read(&mut buf[count..]) {
+            Ok(0) => {
+                *eof = true;
+                break;
             }
+            Ok(n) => count += n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if nonblocking {
+                    break;
+                }
+            }
+            Err(err) => return uv_error(err) as isize,
         }
     }
     count as isize
 }
 
-/// Writes `buf` to `fd`, handling nonblocking/EINTR retries.
-pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool) -> isize {
+/// Writes `buf` to `file`, handling nonblocking/EINTR retries.
+pub(crate) fn write_file(file: &mut File, buf: &[u8], nonblocking: bool) -> isize {
+    use std::io::{ErrorKind, Write};
     let mut count = 0;
     while count < buf.len() {
-        let n = write_once(fd, &buf[count..]);
-        if n > 0 {
-            count += n as usize;
-        } else if n == 0 {
-            return reovim_fs_io.unknown as isize;
-        } else {
-            match retry_io(nonblocking) {
-                Ok(true) => (),
-                Ok(false) => break,
-                Err(code) => return code as isize,
+        match file.write(&buf[count..]) {
+            Ok(0) => return reovim_fs_io.unknown as isize,
+            Ok(n) => count += n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if nonblocking {
+                    break;
+                }
             }
+            Err(err) => return uv_error(err) as isize,
         }
     }
     count as isize
@@ -375,46 +285,46 @@ fn advance_iov_slices(bufs: &mut &mut [&mut [u8]], mut consumed: usize) {
     }
 }
 
-/// Vectored read from `fd` into `bufs`, handling nonblocking/EINTR retries.
+/// Vectored read from `file` into `bufs`, handling nonblocking/EINTR retries.
 #[cfg(unix)]
-pub(crate) fn reovim_os_readv(
-    fd: i32,
+pub(crate) fn readv_file(
+    file: &mut File,
     eof: &mut bool,
     mut bufs: &mut [&mut [u8]],
     nonblocking: bool,
 ) -> isize {
+    use std::io::{ErrorKind, IoSliceMut, Read};
     *eof = false;
     let size: usize = bufs.iter().map(|v| v.len()).sum();
     let mut read = 0;
-    let mut iov_stack: [Iovec; 8] = core::array::from_fn(|_| Iovec {
-        base: ptr::null_mut(),
-        len: 0,
-    });
-    assert!(bufs.len() <= iov_stack.len());
+    assert!(bufs.len() <= 8);
     while read < size && !bufs.is_empty() {
-        let iov_count = bufs.len();
-        for (dst, src) in iov_stack[..iov_count].iter_mut().zip(bufs.iter_mut()) {
-            *dst = Iovec {
-                base: src.as_mut_ptr(),
-                len: src.len(),
-            };
-        }
-        // SAFETY: `fd` is an open file descriptor and `iov_stack[..iov_count]` points to valid writable buffers in `bufs`.
-        let n = unsafe { readv(fd, iov_stack.as_mut_ptr(), iov_count as i32) };
-        if n == 0 {
-            *eof = true;
-            break;
-        }
-        if n < 0 {
-            match retry_io(nonblocking) {
-                Ok(true) => continue,
-                Ok(false) => break,
-                Err(code) => return code as isize,
+        let res = {
+            let mut io_slices: [IoSliceMut<'_>; 8] =
+                core::array::from_fn(|_| IoSliceMut::new(&mut []));
+            let iov_count = bufs.len();
+            for (dst, src) in io_slices[..iov_count].iter_mut().zip(bufs.iter_mut()) {
+                *dst = IoSliceMut::new(src);
             }
+            file.read_vectored(&mut io_slices[..iov_count])
+        };
+        match res {
+            Ok(0) => {
+                *eof = true;
+                break;
+            }
+            Ok(consumed) => {
+                read += consumed;
+                advance_iov_slices(&mut bufs, consumed);
+            }
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if nonblocking {
+                    break;
+                }
+            }
+            Err(err) => return uv_error(err) as isize,
         }
-        let consumed = n as usize;
-        read += consumed;
-        advance_iov_slices(&mut bufs, consumed);
     }
     read as isize
 }
@@ -460,14 +370,6 @@ mod tests {
             f.write_only | f.create | f.truncate
         );
         assert_eq!(parse_fopen_flags(b"a+"), f.read_write | f.create | f.append);
-    }
-
-    #[test]
-    fn classify_io_retry_distinguishes_eagain_eintr_and_errors() {
-        assert_eq!(classify_io_retry(reovim_fs_io.again, false), Ok(true));
-        assert_eq!(classify_io_retry(reovim_fs_io.again, true), Ok(false));
-        assert_eq!(classify_io_retry(reovim_fs_io.interrupted, true), Ok(true));
-        assert_eq!(classify_io_retry(UV_EINVAL, false), Err(UV_EINVAL));
     }
 
     #[test]

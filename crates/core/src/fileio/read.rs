@@ -8,8 +8,9 @@ use super::{
 };
 use crate::{
     filesystem::{
-        Stat, descriptors::reovim_os_close as close, file_is_writable, fileinfo, open_path,
-        os_getperm,
+        Stat,
+        descriptors::{open_stdin, open_to_read},
+        file_is_writable, fileinfo, os_getperm,
     },
     message::{emsg_cstr, reovim_msg_end},
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
@@ -238,21 +239,30 @@ impl Reader<'_> {
         }
         let file = name.unwrap_or_default();
         let mut file_ro = false;
+        let mut open_error = 0;
         if !self.i.buffer() && !self.i.stdin() {
             file_ro = !self.i.newfile()
                 || reovim_base::editor_globals::readonlymode()
                 || perm & 0o222 == 0
                 || !file_is_writable(file);
-            self.i.fd = open_path(file, super::retired::O_RDONLY, 0);
+            match open_to_read(file) {
+                Ok(opened) => self.i.file = Some(opened),
+                Err(err) => {
+                    self.i.file = None;
+                    open_error = err;
+                }
+            }
+        } else if self.i.stdin() {
+            self.i.file = open_stdin().ok();
         }
-        if self.i.fd < 0 {
+        if !self.i.buffer() && !self.i.stdin() && self.i.file.is_none() {
             reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
             if !self.i.newfile() {
                 return Err(0);
             }
             if perm != super::retired::UV_ENOENT {
-                let big = self.i.fd == super::retired::UV_EFBIG
-                    || self.i.fd == super::retired::UV_EOVERFLOW;
+                let big = open_error == super::retired::UV_EFBIG
+                    || open_error == super::retired::UV_EOVERFLOW;
                 self.message(
                     self.short,
                     if big {
@@ -316,9 +326,7 @@ impl Reader<'_> {
             reovim_storage_check_swap(self.i.newfile());
             if !self.i.stdin() && names.changed() {
                 super::retired::read_changed_error();
-                if !self.i.buffer() {
-                    close(self.i.fd);
-                }
+                self.i.file = None;
                 return Err(0);
             }
             #[cfg(unix)]
@@ -338,9 +346,7 @@ impl Reader<'_> {
             }
         }
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
-            if !self.i.buffer() && !self.i.stdin() {
-                close(self.i.fd);
-            }
+            self.i.file = None;
             return Err(0);
         }
         reovim_base::editor_globals::adjust_no_wait_return(1);
@@ -350,7 +356,7 @@ impl Reader<'_> {
             let saved = reovim_base::editor_globals::msg_scroll();
             let n = reovim_base::editor_globals::msg_scrolled();
             if !self.i.stdin() {
-                close(self.i.fd);
+                self.i.file = None;
             }
             reovim_base::editor_globals::set_msg_scroll(1);
             if self.i.filter() {
@@ -392,13 +398,13 @@ impl Reader<'_> {
             if !self.i.stdin() {
                 let changed = names.changed();
                 if !changed {
-                    self.i.fd = open_path(file, super::retired::O_RDONLY, 0);
+                    self.i.file = open_to_read(file).ok();
                 }
-                if changed || self.i.fd < 0 {
+                if changed || self.i.file.is_none() {
                     reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     emsg_cstr(
-                        if self.i.fd < 0 {
+                        if !changed {
                             FileInputMsg::ReadPreUnreadable
                         } else {
                             FileInputMsg::ReadPreChangedBuf
@@ -453,7 +459,7 @@ pub fn readfile(
         skip: lines.skip,
         count: lines.count,
         flags,
-        fd: retired::stdin_fd().max(0),
+        file: None,
         lines_before: 0,
         formats: Formats {
             unix: 0,

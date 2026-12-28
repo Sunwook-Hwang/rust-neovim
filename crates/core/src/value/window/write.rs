@@ -1582,13 +1582,26 @@ pub fn buf_write(
                         reovim_storage::memline::sync_dirty_large_file_line(&mut written);
                     }
                     let want_dos = file_format == super::WRITE_EOL_DOS;
-                    match reovim_storage::large_file::stream_write_fd(
+                    match reovim_storage::large_file::stream_write_to(
                         live_buf.as_ref(),
-                        state.fd,
                         start,
                         end,
                         want_dos,
                         omit_last_eol,
+                        |chunk| {
+                            let mut written = 0;
+                            while written < chunk.len() {
+                                match crate::runtime_rs::uv::fs::write(
+                                    state.fd,
+                                    &chunk[written..],
+                                    -1,
+                                ) {
+                                    Ok(0) | Err(_) => return Err(()),
+                                    Ok(n) => written += n,
+                                }
+                            }
+                            Ok(())
+                        },
                     ) {
                         Some(Ok(written_bytes)) => {
                             characters = characters.wrapping_add(written_bytes as i64);

@@ -233,8 +233,7 @@ pub fn fnamencmp(a: &[u8], b: &[u8], len: usize, flags: u32) -> i32 {
     }
     let arabic = crate::upcalls::arabic_shaping();
     #[cfg(windows)]
-    // SAFETY: `_getdrive` only reads the current drive of the process.
-    let current_drive = Some(unsafe { _getdrive() });
+    let current_drive = Some(_getdrive());
     #[cfg(not(windows))]
     let current_drive = None;
     fnamencmp_backslash_bytes(a, b, len, flags, ignore, arabic, current_drive)

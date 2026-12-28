@@ -23,11 +23,10 @@ use core::ffi::c_void;
 use reovim_base::{deleted_text::DeletedText, typed_refs::LiveBuffer};
 use std::cell::RefCell;
 use std::fs::File;
-use std::io::{Seek, Write};
-use std::mem::ManuallyDrop;
+use std::io::Seek;
 use std::ops::{AddAssign, Range, RangeInclusive, SubAssign};
 use std::os::unix::fs::{DirBuilderExt, FileExt};
-use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -647,18 +646,13 @@ fn private_snapshot(source: &File, min_len: u64) -> Option<File> {
 /// Returns `None` if no snapshot can be made, or if the file contains invalid UTF-8, embedded NUL, exceeds `i32::MAX / 2` lines,
 /// or fails I/O.
 pub fn index_fd_streaming(
-    fd: i32,
+    source: &File,
     bom_len: usize,
     file_size: u64,
     want_dos: bool,
     allow_unix_fallback: bool,
 ) -> Option<IndexedFile> {
-    let dup_fd = reovim_base::libc_ext::dup(fd);
-    if dup_fd < 0 {
-        return None;
-    }
-    // SAFETY: `dup_fd` is a newly created valid file descriptor.
-    let file = private_snapshot(&unsafe { File::from_raw_fd(dup_fd) }, file_size)?;
+    let file = private_snapshot(source, file_size)?;
     let file_size = file.metadata().ok()?.len();
 
     let body_start = bom_len as u64;
@@ -831,7 +825,7 @@ pub(crate) fn read_at_exact_or_eof(
 
 /// Collects text for `file` and writes it in large pieces.
 struct OutBuffer<'a> {
-    file: &'a mut File,
+    write_all: &'a mut dyn FnMut(&[u8]) -> Result<(), ()>,
     buf: Vec<u8>,
     /// How much of `buf` is waiting to be written.
     len: usize,
@@ -844,7 +838,7 @@ impl OutBuffer<'_> {
         if reovim_base::editor_globals::got_int() {
             return Err(());
         }
-        self.file.write_all(&self.buf[..self.len]).map_err(drop)?;
+        (self.write_all)(&self.buf[..self.len])?;
         self.written += self.len as u64;
         self.len = 0;
         Ok(())
@@ -1551,16 +1545,16 @@ impl LargeFileStore {
         Some(start_off + nl as u64 + 1)
     }
 
-    /// Streams lines `start..=end` (1-based) to `fd` using 1 MiB `pread` -> `write` chunks
+    /// Streams lines `start..=end` (1-based) to `write_all` using 1 MiB `pread` -> write chunks
     /// for unmodified `LineSpan::File` runs and buffered writes for CoW `OwnedPage` runs.
     /// Honors `<C-c>` (`got_int`) per 1 MiB chunk.
     fn stream_write_range(
         &self,
-        fd: i32,
         start: i32,
         end: i32,
         want_dos: bool,
         omit_last_eol: bool,
+        mut write_all: impl FnMut(&[u8]) -> Result<(), ()>,
     ) -> Option<Result<u64, ()>> {
         if self.is_dos != want_dos || start < 1 || end < start || end > self.total_lines() {
             return None;
@@ -1662,12 +1656,9 @@ impl LargeFileStore {
             return Some(Err(()));
         }
 
-        // Phase 2: Stream all pieces to `fd` through one buffer (without closing `fd`).
-        // SAFETY: `fd` is a valid open write descriptor owned by `buf_write`; `ManuallyDrop` ensures
-        // `File::drop` never closes `fd`.
-        let mut out_file = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+        // Phase 2: Stream all pieces through one buffer via `write_all`.
         let mut out = OutBuffer {
-            file: &mut out_file,
+            write_all: &mut write_all,
             buf: vec![0u8; planned.clamp(1, SCAN_CHUNK_BYTES as u64) as usize],
             len: 0,
             written: 0,
@@ -2585,29 +2576,30 @@ pub fn find_offset(
     })
 }
 
-/// Streams lines `start..=end` (1-based) of a `LargeFileStore`-backed buffer directly to `fd`
-/// using 1 MiB `pread` -> `write` chunks for unmodified `LineSpan::File` runs.
-pub fn stream_write_fd(
+/// Streams lines `start..=end` (1-based) of a `LargeFileStore`-backed buffer directly to
+/// `write_all` using 1 MiB `pread` -> write chunks for unmodified `LineSpan::File` runs.
+pub fn stream_write_to(
     buffer: LiveBuffer<'_>,
-    fd: i32,
     start: i32,
     end: i32,
     want_dos: bool,
     omit_last_eol: bool,
+    write_all: impl FnMut(&[u8]) -> Result<(), ()>,
 ) -> Option<Result<u64, ()>> {
-    if !has_active() || fd < 0 {
+    if !has_active() {
         return None;
     }
     let fnum = buffer.number();
     STORES.with_borrow(|reg| {
         let s = reg.get(buffer.as_ptr() as usize, fnum)?;
-        s.stream_write_range(fd, start, end, want_dos, omit_last_eol)
+        s.stream_write_range(start, end, want_dos, omit_last_eol, write_all)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn store(text: &[u8]) -> (File, LargeFileStore) {
         let dir = PrivateDir::create_in(&std::env::temp_dir()).expect("private directory");
@@ -2618,14 +2610,8 @@ mod tests {
             .write(true)
             .open(&path)
             .expect("open the source");
-        let idx = index_fd_streaming(
-            source.as_raw_fd(),
-            0,
-            text.len() as u64,
-            text.contains(&b'\r'),
-            true,
-        )
-        .expect("index the source");
+        let idx = index_fd_streaming(&source, 0, text.len() as u64, text.contains(&b'\r'), true)
+            .expect("index the source");
         (source, LargeFileStore::from_indexed(1, idx))
     }
 
@@ -2670,9 +2656,11 @@ mod tests {
         s.file = File::open("/dev/null").expect("open the null device");
         s.get_line(500);
         assert!(s.read_failed);
-        let out = File::open("/dev/null").expect("open the null device");
+        let mut out = File::open("/dev/null").expect("open the null device");
         assert_eq!(
-            s.stream_write_range(out.as_raw_fd(), 1, 1000, false, false),
+            s.stream_write_range(1, 1000, false, false, |chunk| out
+                .write_all(chunk)
+                .map_err(|_| ())),
             Some(Err(()))
         );
     }

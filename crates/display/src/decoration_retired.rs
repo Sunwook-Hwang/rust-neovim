@@ -43,10 +43,9 @@ pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
 }
 
 // C entry points of the retired `decoration.c`.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{$body}
+macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+ /// Retains the C entry point of the retired `decoration.c`.
+ #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)$(->$ret)?{$body}
 }}
-entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(LiveWindow::from_raw(wp).expect("live window"),row,check_cursor));
-entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::lines_concealed(LiveWindow::from_raw(wp).expect("live window")));
+safe_entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(LiveWindow::from_raw(wp).expect("live window"),row,check_cursor));
+safe_entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::lines_concealed(LiveWindow::from_raw(wp).expect("live window")));

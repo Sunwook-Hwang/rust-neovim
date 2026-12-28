@@ -73,8 +73,14 @@ pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
 
 /// Writes `bytes` to the descriptor `fd` and says how many of them went out.
 pub(super) fn write_all(fd: i32, bytes: &[u8]) -> usize {
-    let written = crate::filesystem::descriptors::reovim_os_write(fd, bytes, false);
-    written.max(0) as usize
+    let mut written = 0;
+    while written < bytes.len() {
+        match crate::runtime_rs::uv::fs::write(fd, &bytes[written..], -1) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => written += n,
+        }
+    }
+    written
 }
 
 pub(super) enum ChannelError<'a> {

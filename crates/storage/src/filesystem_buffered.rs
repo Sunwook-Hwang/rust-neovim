@@ -1,24 +1,28 @@
 //! Buffered reads and writes of files, and reads of lent bytes that behave like a file.
 #[cfg(unix)]
-use crate::filesystem_descriptors::reovim_os_readv;
-use crate::filesystem_descriptors::{
-    open_path, reovim_fs_io, reovim_os_close, reovim_os_open_stdin_fd, reovim_os_read,
-    reovim_os_write,
-};
+use crate::filesystem_descriptors::readv_file;
+use crate::filesystem_descriptors::{open_stdin, read_file, reovim_os_close, uv_error, write_file};
 use crate::upcalls::{
     reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
     reovim_upcall_l2_mf_os_fsync as reovim_os_fsync_fd,
 };
 use core::ffi::CStr;
+use std::fs::{File, OpenOptions};
 
 #[cfg(unix)]
 const UV_EINVAL: i32 = -22;
 #[cfg(windows)]
 const UV_EINVAL: i32 = -4071;
 
+#[cfg(unix)]
+const UV_EBADF: i32 = -9;
+#[cfg(windows)]
+const UV_EBADF: i32 = -4083;
+
 const READ: i32 = 1;
 const CREATE: i32 = 2;
 const WRITE: i32 = 4;
+const NO_SYMLINK: i32 = 8;
 const CREATE_ONLY: i32 = 16;
 const TRUNCATE: i32 = 32;
 const APPEND: i32 = 64;
@@ -27,7 +31,6 @@ const MKDIR: i32 = 256;
 const WRITING: i32 = CREATE | WRITE | CREATE_ONLY | TRUNCATE | APPEND;
 
 const BLOCK_SIZE: usize = 4096;
-const STDIN_FILENO: i32 = 0;
 
 #[cfg(target_os = "linux")]
 const UV_EROFS: i32 = -30;
@@ -64,8 +67,8 @@ enum Buffer<'a> {
 /// not gone to the file yet. A file that is dropped before [`BufferedFile::close`] is closed, and what
 /// closing it answers is lost.
 pub struct BufferedFile<'a> {
-    /// Negative when there is no file: a view, or a file that is closed.
-    fd: i32,
+    /// `None` when there is no file: a view, or a file that is closed.
+    file: Option<File>,
     buffer: Buffer<'a>,
     read: usize,
     write: usize,
@@ -96,32 +99,39 @@ pub extern "C" fn errno_ptr() -> *mut i32 {
 
 pub use reovim_base::errno::current_errno;
 
-/// Translates Neovim `kFile*` open flags into native OS `open(2)` flags.
-fn translate_open_flags(flags: i32, o_excl: i32, o_nofollow: i32) -> i32 {
-    let io = &reovim_fs_io;
-    let has_nofollow = o_nofollow != 0;
-    let modes = [
-        io.read_only,
-        io.create | io.write_only,
-        io.write_only,
-        o_nofollow,
-        io.create | o_excl | io.write_only,
-        io.truncate | io.write_only,
-        io.append | io.write_only,
-        0,
-        if has_nofollow {
-            io.create | io.write_only
-        } else {
-            0
-        },
-    ];
-    let mut native = 0;
-    for (bit, &flag) in modes.iter().enumerate() {
-        if flags & (1 << bit) != 0 {
-            native |= flag;
+/// Configures `OpenOptions` for Neovim `kFile*` open flags.
+fn configure_open_options(flags: i32, mode: i32, o_nofollow: i32) -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    let want_write = flags & WRITING != 0 || (flags & MKDIR != 0 && o_nofollow != 0);
+    if flags & READ != 0 || !want_write {
+        opts.read(true);
+    }
+    if want_write {
+        opts.write(true);
+    }
+    if flags & CREATE != 0 || (flags & MKDIR != 0 && o_nofollow != 0) {
+        opts.create(true);
+    }
+    if flags & CREATE_ONLY != 0 {
+        opts.create_new(true);
+    }
+    if flags & TRUNCATE != 0 {
+        opts.truncate(true);
+    }
+    if flags & APPEND != 0 {
+        opts.append(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode as u32);
+        if flags & NO_SYMLINK != 0 && o_nofollow != 0 {
+            opts.custom_flags(o_nofollow);
         }
     }
-    native
+    #[cfg(not(unix))]
+    let _ = mode;
+    opts
 }
 
 /// Returns `true` for `fsync` error codes that indicate an unsyncable descriptor (e.g. pipe/rofs).
@@ -153,12 +163,18 @@ fn plan_buffered_write(used: usize, block_size: usize, incoming: usize) -> Write
 
 /// Safe OS I/O backend abstraction enabling pure-Safe unit tests without L2 upcalls.
 trait BufferedIo {
-    fn write(&mut self, fd: i32, data: &[u8], nonblocking: bool) -> isize;
-    fn read(&mut self, fd: i32, eof: &mut bool, buf: &mut [u8], nonblocking: bool) -> isize;
+    fn write(&mut self, file: Option<&mut File>, data: &[u8], nonblocking: bool) -> isize;
+    fn read(
+        &mut self,
+        file: Option<&mut File>,
+        eof: &mut bool,
+        buf: &mut [u8],
+        nonblocking: bool,
+    ) -> isize;
     #[cfg(unix)]
     fn readv(
         &mut self,
-        fd: i32,
+        file: Option<&mut File>,
         eof: &mut bool,
         out: &mut [u8],
         tail: &mut [u8],
@@ -169,35 +185,48 @@ trait BufferedIo {
 struct OsIo;
 
 impl BufferedIo for OsIo {
-    fn write(&mut self, fd: i32, data: &[u8], nonblocking: bool) -> isize {
-        reovim_os_write(fd, data, nonblocking)
+    fn write(&mut self, file: Option<&mut File>, data: &[u8], nonblocking: bool) -> isize {
+        file.map_or(UV_EBADF as isize, |file| {
+            write_file(file, data, nonblocking)
+        })
     }
 
-    fn read(&mut self, fd: i32, eof: &mut bool, buf: &mut [u8], nonblocking: bool) -> isize {
-        reovim_os_read(fd, eof, buf, nonblocking)
+    fn read(
+        &mut self,
+        file: Option<&mut File>,
+        eof: &mut bool,
+        buf: &mut [u8],
+        nonblocking: bool,
+    ) -> isize {
+        file.map_or(UV_EBADF as isize, |file| {
+            read_file(file, eof, buf, nonblocking)
+        })
     }
 
     #[cfg(unix)]
     fn readv(
         &mut self,
-        fd: i32,
+        file: Option<&mut File>,
         eof: &mut bool,
         out: &mut [u8],
         tail: &mut [u8],
         nonblocking: bool,
     ) -> isize {
+        let Some(file) = file else {
+            return UV_EBADF as isize;
+        };
         let mut bufs = [out, tail];
-        reovim_os_readv(fd, eof, &mut bufs, nonblocking)
+        readv_file(file, eof, &mut bufs, nonblocking)
     }
 }
 
 impl<'a> BufferedFile<'a> {
-    fn new_fd(fd: i32, flags: i32) -> Self {
+    fn new_file(file: Option<File>, flags: i32) -> Self {
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
         Self {
-            fd,
+            file,
             buffer: Buffer::Block(vec![0; BLOCK_SIZE].into_boxed_slice()),
             read: 0,
             write: 0,
@@ -210,11 +239,9 @@ impl<'a> BufferedFile<'a> {
 
     /// Opens the file `path` with the `kFile*` bits of `flags`; the error is that of libuv.
     pub fn open(path: &CStr, flags: i32, mode: i32) -> Result<Self, i32> {
-        let o_excl = crate::memfile::flags()[1];
         let o_nofollow = crate::memfile::flags()[4];
         debug_assert!(flags & CREATE_ONLY == 0 || flags & (CREATE | TRUNCATE | APPEND) == 0);
         debug_assert!(flags & READ == 0 || flags & WRITING == 0);
-        let native = translate_open_flags(flags, o_excl, o_nofollow);
         if flags & MKDIR != 0 {
             debug_assert!(flags & CREATE_ONLY == 0 || o_nofollow == 0);
             let status = os_file_mkdir(path, 0o755);
@@ -222,24 +249,21 @@ impl<'a> BufferedFile<'a> {
                 return Err(status);
             }
         }
-        let fd = open_path(path, native, mode);
-        if fd < 0 {
-            Err(fd)
-        } else {
-            Ok(Self::new_fd(fd, flags))
-        }
+        let file = configure_open_options(flags, mode, o_nofollow)
+            .open(reovim_base::text_file::path_of(path))
+            .map_err(uv_error)?;
+        Ok(Self::new_file(Some(file), flags))
     }
 
     /// Stdin, or the descriptor that `stdin_fd` names, to read from without waiting for a full block.
     pub fn stdin() -> Self {
-        let fd = reovim_os_open_stdin_fd(reovim_base::editor_globals::stdin_fd(), STDIN_FILENO);
-        Self::new_fd(fd, READ | NONBLOCK)
+        Self::new_file(open_stdin().ok(), READ | NONBLOCK)
     }
 
     /// Reads `bytes` as if they were a file.
     pub fn lent(bytes: &'a [u8]) -> Self {
         Self {
-            fd: -1,
+            file: None,
             buffer: Buffer::Lent(bytes),
             read: 0,
             write: bytes.len(),
@@ -252,7 +276,15 @@ impl<'a> BufferedFile<'a> {
 
     /// The descriptor of the file; negative when there is none.
     pub fn descriptor(&self) -> i32 {
-        self.fd
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            self.file.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+        }
+        #[cfg(not(unix))]
+        {
+            -1
+        }
     }
 
     /// How many bytes were taken so far.
@@ -342,7 +374,13 @@ impl<'a> BufferedFile<'a> {
                 Buffer::Block(block) => &mut block[self.write..],
                 Buffer::Lent(_) => &mut [],
             };
-            let n = io.readv(self.fd, &mut self.eof, out, ahead, self.nonblocking);
+            let n = io.readv(
+                self.file.as_mut(),
+                &mut self.eof,
+                out,
+                ahead,
+                self.nonblocking,
+            );
             if n < 0 {
                 return Err(n);
             }
@@ -371,7 +409,7 @@ impl<'a> BufferedFile<'a> {
             Buffer::Block(block) if !direct => &mut block[self.write..],
             _ => &mut *out,
         };
-        let n = io.read(self.fd, &mut self.eof, target, self.nonblocking);
+        let n = io.read(self.file.as_mut(), &mut self.eof, target, self.nonblocking);
         if n < 0 {
             return Err(n);
         }
@@ -404,7 +442,7 @@ impl<'a> BufferedFile<'a> {
                 Buffer::Block(block) => block,
                 Buffer::Lent(_) => &mut [],
             };
-            let n = io.read(self.fd, &mut self.eof, whole, self.nonblocking);
+            let n = io.read(self.file.as_mut(), &mut self.eof, whole, self.nonblocking);
             if n < 0 {
                 return n;
             }
@@ -439,7 +477,7 @@ impl<'a> BufferedFile<'a> {
                 if status < 0 {
                     return status as isize;
                 }
-                return full_write(io, self.fd, data, self.nonblocking);
+                return full_write(io, self.file.as_mut(), data, self.nonblocking);
             }
             WriteStrategy::FlushThenBuffer => {
                 let status = self.flush_with(io);
@@ -461,10 +499,14 @@ impl<'a> BufferedFile<'a> {
     }
 
     fn flush_with(&mut self, io: &mut impl BufferedIo) -> i32 {
-        if !self.writing || self.unread().is_empty() {
+        if !self.writing || self.read == self.write {
             return 0;
         }
-        let written = full_write(io, self.fd, self.unread(), self.nonblocking);
+        let bytes: &[u8] = match &self.buffer {
+            Buffer::Block(block) => &block[self.read..self.write],
+            Buffer::Lent(bytes) => &bytes[self.read..self.write],
+        };
+        let written = full_write(io, self.file.as_mut(), bytes, self.nonblocking);
         self.reset();
         written.min(0) as i32
     }
@@ -477,7 +519,11 @@ impl<'a> BufferedFile<'a> {
         if flush != 0 {
             return flush;
         }
-        let status = reovim_os_fsync_fd(self.fd);
+        let fd = self.descriptor();
+        if fd < 0 {
+            return 0;
+        }
+        let status = reovim_os_fsync_fd(fd);
         if is_ignorable_fsync_error(status) {
             0
         } else {
@@ -488,12 +534,23 @@ impl<'a> BufferedFile<'a> {
     /// Writes what is left, on demand down to the disk, and closes the file. Answers 0 or the error of
     /// libuv, that of closing before that of writing. A second call does nothing.
     pub fn close(&mut self, do_fsync: bool) -> i32 {
-        if self.fd < 0 {
+        if self.file.is_none() {
             return 0;
         }
         let flushed = if do_fsync { self.fsync() } else { self.flush() };
-        let closed = reovim_os_close(self.fd);
-        self.fd = -1;
+        let Some(file) = self.file.take() else {
+            return flushed;
+        };
+        #[cfg(unix)]
+        let closed = {
+            use std::os::fd::IntoRawFd;
+            reovim_os_close(file.into_raw_fd())
+        };
+        #[cfg(not(unix))]
+        let closed = {
+            drop(file);
+            0
+        };
         if closed != 0 { closed } else { flushed }
     }
 }
@@ -504,8 +561,13 @@ impl Drop for BufferedFile<'_> {
     }
 }
 
-fn full_write(io: &mut impl BufferedIo, fd: i32, data: &[u8], nonblocking: bool) -> isize {
-    let written = io.write(fd, data, nonblocking);
+fn full_write(
+    io: &mut impl BufferedIo,
+    file: Option<&mut File>,
+    data: &[u8],
+    nonblocking: bool,
+) -> isize {
+    let written = io.write(file, data, nonblocking);
     if written >= 0 && written as usize != data.len() {
         UV_EIO as isize
     } else {
@@ -516,20 +578,6 @@ fn full_write(io: &mut impl BufferedIo, fd: i32, data: &[u8], nonblocking: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn translate_open_flags_maps_read_write_create_truncate() {
-        let io = &reovim_fs_io;
-        assert_eq!(translate_open_flags(READ, 0x800, 0), io.read_only);
-        assert_eq!(
-            translate_open_flags(CREATE | TRUNCATE, 0x800, 0),
-            io.create | io.truncate | io.write_only
-        );
-        assert_eq!(
-            translate_open_flags(CREATE_ONLY, 0x800, 0),
-            io.create | 0x800 | io.write_only
-        );
-    }
 
     #[test]
     fn is_ignorable_fsync_error_matches_expected_codes() {
@@ -560,20 +608,6 @@ mod tests {
             plan_buffered_write(100, 4096, 8192),
             WriteStrategy::FlushThenDirect
         );
-    }
-
-    #[test]
-    fn translate_open_flags_handles_append_and_nofollow() {
-        let io = &reovim_fs_io;
-        assert_eq!(
-            translate_open_flags(APPEND, 0x800, 0),
-            io.append | io.write_only
-        );
-        assert_eq!(
-            translate_open_flags(MKDIR, 0x800, 0x100),
-            io.create | io.write_only
-        );
-        assert_eq!(translate_open_flags(MKDIR, 0x800, 0), 0);
     }
 
     #[test]
@@ -616,7 +650,7 @@ mod tests {
     }
 
     impl BufferedIo for MockIo {
-        fn write(&mut self, _fd: i32, data: &[u8], _nonblocking: bool) -> isize {
+        fn write(&mut self, _file: Option<&mut File>, data: &[u8], _nonblocking: bool) -> isize {
             let count = self
                 .short_write_limit
                 .map_or(data.len(), |limit| data.len().min(limit));
@@ -624,7 +658,13 @@ mod tests {
             count as isize
         }
 
-        fn read(&mut self, _fd: i32, eof: &mut bool, buf: &mut [u8], _nonblocking: bool) -> isize {
+        fn read(
+            &mut self,
+            _file: Option<&mut File>,
+            eof: &mut bool,
+            buf: &mut [u8],
+            _nonblocking: bool,
+        ) -> isize {
             let avail = self.input.len().saturating_sub(self.cursor);
             let n = avail.min(buf.len());
             buf[..n].copy_from_slice(&self.input[self.cursor..self.cursor + n]);
@@ -636,7 +676,7 @@ mod tests {
         #[cfg(unix)]
         fn readv(
             &mut self,
-            _fd: i32,
+            _file: Option<&mut File>,
             eof: &mut bool,
             out: &mut [u8],
             tail: &mut [u8],
@@ -655,9 +695,9 @@ mod tests {
         }
     }
 
-    /// A file with a block but without a descriptor: nothing is closed when it goes.
+    /// A file with a block but without an OS handle: nothing is closed when it goes.
     fn block_file(writing: bool) -> BufferedFile<'static> {
-        BufferedFile::new_fd(-1, if writing { WRITE } else { READ })
+        BufferedFile::new_file(None, if writing { WRITE } else { READ })
     }
 
     #[test]
@@ -724,7 +764,7 @@ mod tests {
     fn a_short_write_is_an_error_and_empties_the_buffer() {
         let mut io = MockIo::new(Vec::new());
         io.short_write_limit = Some(3);
-        assert_eq!(full_write(&mut io, 1, b"abcdef", false), UV_EIO as isize);
+        assert_eq!(full_write(&mut io, None, b"abcdef", false), UV_EIO as isize);
         let mut file = block_file(true);
         assert_eq!(file.append_with(&mut io, b"abcdef"), 6);
         assert_eq!(file.flush_with(&mut io), UV_EIO);

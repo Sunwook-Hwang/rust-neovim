@@ -29,12 +29,12 @@ unsafe extern "Rust" {
         force: bool,
     ) -> std::ffi::CString;
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
-    /// The file with the text of `name` in UTF-8 that 'charconvert' made, opened as `fd`. Without
-    /// one `fd` is the file `name` again, or below 0.
+    /// The file with the text of `name` in UTF-8 that 'charconvert' made, opened into `file`.
+    /// Without one `file` is `name` again, or `None` if opening fails.
     pub safe fn reovim_upcall_l2_fileio_convert(
         name: &core::ffi::CStr,
         encoding: &core::ffi::CStr,
-        fd: &mut i32,
+        file: &mut Option<std::fs::File>,
     ) -> Option<std::ffi::CString>;
     /// Screen cells of the character at the start of `text` at column `column`.
     pub safe fn reovim_upcall_l5c_win_chartabsize(

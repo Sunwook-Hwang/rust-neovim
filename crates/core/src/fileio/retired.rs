@@ -25,11 +25,6 @@ pub(super) const K_UI_MESSAGES: i32 = 4;
 const UV_FS_COPYFILE_EXCL: i32 = 1;
 
 #[cfg(unix)]
-pub(super) const O_RDONLY: i32 = 0;
-#[cfg(windows)]
-pub(super) const O_RDONLY: i32 = 0;
-
-#[cfg(unix)]
 pub(super) const UV_ENOENT: i32 = -2;
 #[cfg(windows)]
 pub(super) const UV_ENOENT: i32 = -4058;

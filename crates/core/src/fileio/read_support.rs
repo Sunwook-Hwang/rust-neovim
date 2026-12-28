@@ -1,9 +1,7 @@
 //! Buffer renaming, character conversion fallback and line preservation during reads.
 use crate::{
     autocmd::{dispatch::reovim_autocmd_do, groups::reovim_autocmd_group_exists},
-    filesystem::{
-        descriptors::reovim_os_close as close, open_path, operations::os_remove, tempdir,
-    },
+    filesystem::{descriptors::open_to_read, operations::os_remove, tempdir},
     storage::memline::{append_current_line, line_text, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, setfname},
@@ -23,21 +21,23 @@ pub(super) const fn events() -> [i32; 4] {
     ]
 }
 
-/// `readfile_charconvert()`: the file that 'charconvert' made of `name`, opened as `fd`. After an
-/// error, which is only a message, `fd` is `name` again.
-pub(crate) fn convert(name: &CStr, encoding: &CStr, fd: &mut i32) -> Option<CString> {
-    let open = |file: &CStr| open_path(file, super::retired::O_RDONLY, 0);
+/// `readfile_charconvert()`: the file that 'charconvert' made of `name`, opened into `file`.
+/// After an error, which is only a message, `file` is `name` again.
+pub(crate) fn convert(
+    name: &CStr,
+    encoding: &CStr,
+    file: &mut Option<std::fs::File>,
+) -> Option<CString> {
     let mut temp = tempdir::next_name();
     let error = match &temp {
         None => Some(0),
         Some(temp) => {
-            close(*fd);
-            *fd = -1;
+            *file = None;
             if crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
                 encoding, c"utf-8", name, temp,
             ) {
-                *fd = open(temp);
-                (*fd < 0).then_some(2)
+                *file = open_to_read(temp).ok();
+                file.is_none().then_some(2)
             } else {
                 Some(1)
             }
@@ -49,8 +49,8 @@ pub(crate) fn convert(name: &CStr, encoding: &CStr, fd: &mut i32) -> Option<CStr
             os_remove(&temp);
         }
     }
-    if *fd < 0 {
-        *fd = open(name);
+    if file.is_none() {
+        *file = open_to_read(name).ok();
     }
     temp
 }

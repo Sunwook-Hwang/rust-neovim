@@ -67,10 +67,8 @@ pub extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
     );
 }
 
-/// # Safety
-/// Buffer is live and its selected fmark points to initialized Native position storage.
-pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
+/// Returns the saved cursor line for `b` from the current window's fmark table.
+pub extern "C" fn reovim_buffer_find_line(b: *mut c_void) -> i32 {
     let buffer = LiveBuffer::find(b);
     crate::value::window::frame::buflist_findfmark(buffer)
         .position

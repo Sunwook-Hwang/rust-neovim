@@ -301,13 +301,16 @@ pub(super) fn scan_buffer_readonly() {
 }
 
 pub(super) fn scan_api_info() {
+    use std::io::Write;
     let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
     let bytes = crate::script::api_value::string_bytes(&data);
-    let written = crate::filesystem::descriptors::reovim_os_write(1, bytes, false);
-    if written < 0 {
+    if let Err(err) = std::io::stdout().write_all(bytes) {
+        let code = err
+            .raw_os_error()
+            .map_or(UvError::INVALID, UvError::from_sys_error);
         crate::message::semsg_fmt(
             c"E5420: Failed to write to file: %s",
-            &[Some(UvError(written as c_int).text()).into()],
+            &[Some(code.text()).into()],
         );
     }
 }

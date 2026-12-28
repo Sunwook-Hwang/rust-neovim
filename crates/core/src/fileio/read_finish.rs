@@ -6,10 +6,7 @@ use super::{
 };
 use crate::{
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
-    filesystem::{
-        descriptors::{os_set_cloexec, reovim_os_close as close},
-        operations::os_remove,
-    },
+    filesystem::{descriptors::reovim_os_close as close, operations::os_remove},
     options::{GivenValue, set_direct},
     storage::{
         change::{change_save_format, reovim_change_line_marks},
@@ -73,14 +70,10 @@ impl Reader<'_> {
             );
         }
         s.iconv = None;
-        if !i.buffer() && !i.stdin() {
-            close(s.fd);
-        } else {
-            os_set_cloexec(s.fd);
-        }
+        s.file = None;
         s.text = Vec::new();
-        if i.stdin() {
-            close(s.fd);
+        if i.stdin() && super::retired::stdin_fd() <= 0 {
+            close(0);
             if super::retired::stdin_fd() < 0 {
                 super::retired::file_restore_stdin();
             }

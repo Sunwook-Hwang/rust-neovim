@@ -257,10 +257,16 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn() -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_ml_open_buffer;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut i32) -> Option<std::ffi::CString> =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
-    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut i32) -> Option<std::ffi::CString> =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_convert;
+    let _: fn(
+        &core::ffi::CStr,
+        &core::ffi::CStr,
+        &mut Option<std::fs::File>,
+    ) -> Option<std::ffi::CString> = reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
+    let _: fn(
+        &core::ffi::CStr,
+        &core::ffi::CStr,
+        &mut Option<std::fs::File>,
+    ) -> Option<std::ffi::CString> = crate::upcall_exports_l2::reovim_upcall_l2_fileio_convert;
     // PR A4k (`paths` core 9 modules)
     let _: fn(&core::ffi::CStr, bool) -> bool =
         reovim_storage::upcalls::reovim_upcall_l2_path_os_can_exe;
