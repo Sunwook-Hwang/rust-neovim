@@ -3,7 +3,7 @@
 use crate::{
     regex_engine::Program, spell_dictionary::partition_midword_bytes, spell_models::Language,
 };
-use core::{any::Any, ffi::c_void};
+use core::any::Any;
 use reovim_base::option_text::{OptionBytes, OptionText};
 use reovim_base::typed_refs::Link;
 use reovim_base::{
@@ -17,6 +17,12 @@ use std::rc::Rc;
 
 /// Spell state of one live syntax block.
 pub struct SpellBlock<'a>(LiveSynBlock<'a>);
+
+impl<'a> From<LiveSynBlock<'a>> for SpellBlock<'a> {
+    fn from(block: LiveSynBlock<'a>) -> Self {
+        Self(block)
+    }
+}
 
 /// Copies `items` into memory that C code frees with `xfree`.
 fn to_c_array<T: Copy>(items: &[T]) -> *mut T {
@@ -42,15 +48,6 @@ impl<'a> SpellBlock<'a> {
     /// The block `buffer` shares with all its windows that did not run `:ownsyntax`.
     pub fn of_buffer(buffer: LiveBuffer<'a>) -> Self {
         Self(buffer.sub_ref(buf::SYNBLOCK))
-    }
-
-    /// The block a C caller passes; `None` for null.
-    ///
-    /// # Safety
-    /// `block` is null or a live `synblock_T`.
-    pub unsafe fn from_raw(block: *mut c_void) -> Option<Self> {
-        // SAFETY: the caller guarantees it.
-        unsafe { LiveSynBlock::from_raw(block) }.map(Self)
     }
 
     fn write<T>(&mut self, field: FieldOffset<SynBlockTag, T>, value: T) {

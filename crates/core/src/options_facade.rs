@@ -121,7 +121,6 @@ pub use up::{
 
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
 pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
-pub use up::reovim_upcall_opt_vimrc_found as vimrc_found;
 
 pub mod lifecycle {
     use super::*;
@@ -173,7 +172,6 @@ pub mod retired {
     use super::*;
     pub static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
     pub use crate::autocmd::retired::set_context_in_autocmd;
-    pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
     pub use crate::options::option_retired::{
         c_csh_like_shell as csh_like_shell, c_get_option as get_option,
     };

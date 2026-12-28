@@ -550,58 +550,39 @@ fn getnext(apc: &mut ActiveCommand) -> Option<SourceLine> {
     }
     Some(result)
 }
-fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
-    // SAFETY: Main thread; `short` is a NUL-terminated path and `buf` is null or a live `buf_T`.
-    unsafe {
-        let tail = super::retired::path_tail(short);
-        let fname = super::retired::FullName_save(short, false);
-        if fname.is_null() {
-            return false;
-        }
-        // BACKSLASH_IN_FILENAME: forward_slash() on a copy of the short name and on fname.
-        #[cfg(windows)]
-        let short = {
-            let short = duplicate(super::groups::opt_cstr(short));
-            super::retired::forward_slash(short);
-            super::retired::forward_slash(fname);
-            short
-        };
-        let fname_cstr = super::groups::opt_cstr(fname);
-        let short_cstr = super::groups::opt_cstr(short);
-        let tail_cstr = super::groups::opt_cstr(tail);
-        let target_buf = LiveBuffer::from_raw(buf).map(LiveBuffer::number);
-        let result = registry::visit_live_commands_mut(
-            event,
-            0,
-            None,
-            |_, _, pat, pat_bytes| {
-                let matched = match pat.scope.buffer() {
-                    None => match_pattern(pat, pat_bytes, fname_cstr, short_cstr, tail_cstr),
-                    number => number == target_buf,
-                };
-                if matched {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(false)
-                }
-            },
-            |_| ControlFlow::Continue(()),
-        )
-        .is_some();
-        reovim_base::array_host::free(fname.cast());
-        #[cfg(windows)]
-        reovim_base::array_host::free(short.cast());
-        result
-    }
-}
-
-pub fn reovim_autocmd_has_match(
-    event: i32,
-    short: *mut u8,
-    buf: *mut c_void,
-    _h: *const c_void,
-) -> bool {
-    has(event, short, buf)
+/// `has_autocmd()`: whether an autocommand of `event` is for the file `short` or for `buffer`.
+pub fn has_match(event: i32, short: &CStr, buffer: Option<LiveBuffer<'_>>) -> bool {
+    let tail = crate::paths::native::path_tail_slice(short.to_bytes()).len();
+    let tail = &short[short.count_bytes() - tail..];
+    let full = crate::paths::native::full_name_text(short, false);
+    // BACKSLASH_IN_FILENAME: forward_slash() on a copy of the short name and on the full one.
+    #[cfg(windows)]
+    let [full, short] = [full.as_c_str(), short].map(|name| {
+        let mut name = name.to_bytes_with_nul().to_vec();
+        reovim_base::paths::forward_slash_bytes(&mut name);
+        std::ffi::CString::from_vec_with_nul(name).expect("one NUL ends the name")
+    });
+    #[cfg(windows)]
+    let short = short.as_c_str();
+    let target = buffer.map(LiveBuffer::number);
+    registry::visit_live_commands_mut(
+        event,
+        0,
+        None,
+        |_, _, pat, pat_bytes| {
+            let matched = match pat.scope.buffer() {
+                None => match_pattern(pat, pat_bytes, Some(&full), Some(short), Some(tail)),
+                number => number == target,
+            };
+            if matched {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(false)
+            }
+        },
+        |_| ControlFlow::Continue(()),
+    )
+    .is_some()
 }
 pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
     let mut pair = ApiPair {

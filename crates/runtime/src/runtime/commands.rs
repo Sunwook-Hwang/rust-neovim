@@ -53,30 +53,17 @@ pub(crate) fn reovim_cmd_source_buffer(e: &Exarg, lua: bool) {
     super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), lua, None);
 }
 
-pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
-    // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
-    unsafe {
-        let mut buffer = [0u8; 256];
-        if let Some(caller) = execution_stack::name() {
-            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-            format_source_str_name(
-                &mut buffer,
-                name_bytes,
-                caller.to_bytes(),
-                execution_stack::line(),
-            );
-            name = buffer.as_mut_ptr();
-        }
-        super::engine::reovim_do_source_ext(
-            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
-            false,
-            0,
-            None,
-            None,
-            false,
-            (!text.is_null()).then(|| CStr::from_ptr(text.cast())),
-        )
-    }
+/// Runs the lines of `text`, a script that messages call `name`.
+pub(crate) fn reovim_do_source_str(text: &CStr, name: &CStr) -> i32 {
+    let mut buffer = [0u8; 256];
+    let name = if let Some(caller) = execution_stack::name() {
+        let line = execution_stack::line();
+        format_source_str_name(&mut buffer, name.to_bytes(), caller.to_bytes(), line);
+        CStr::from_bytes_until_nul(&buffer).unwrap_or_default()
+    } else {
+        name
+    };
+    super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, Some(text))
 }
 
 fn reovim_cmd_source(name: &CStr, command: Option<&mut ExCommand<'_>>) {

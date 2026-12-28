@@ -34,7 +34,6 @@ direct_export!(reovim_spell_word_end_direct,(p:*mut u8,w:*mut c_void)->*mut u8,c
 pub extern "C-unwind" fn reovim_spell_option_direct() -> *const u8 {
     language::reovim_spell_language_option()
 }
-direct_export!(reovim_spell_compile_cap_direct,(s:*mut c_void)->*const u8,language::reovim_spell_language_compile(s));
 pub extern "C-unwind" fn reovim_spell_reload_direct() {
     dictionary::reovim_spell_dictionary_reload();
 }

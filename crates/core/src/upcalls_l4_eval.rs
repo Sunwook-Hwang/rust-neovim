@@ -32,9 +32,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_time_finish();
     pub safe fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> B;
     pub fn reovim_upcall_l4e_profile_setlimit(a: i64, b: Clock) -> u64;
-    pub fn reovim_upcall_l4e_time_init(a: U, b: U);
-    pub fn reovim_upcall_l4e_time_start(a: U);
-    pub fn reovim_upcall_l4e_runtimepath_default(a: B) -> *mut u8;
     pub safe fn reovim_upcall_l4e_runtime_init();
     pub safe fn reovim_upcall_l4e_load_plugins();
     pub safe fn reovim_upcall_l4e_list_version();
@@ -190,6 +187,12 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    /// Opens the report `path` of `--startuptime` for the process `process`.
+    pub safe fn reovim_upcall_l4e_time_init(path: &CStr, process: &CStr);
+    /// Starts the clock of that report.
+    pub safe fn reovim_upcall_l4e_time_start(message: &CStr);
+    /// The default of 'runtimepath', if it has an entry at all.
+    pub safe fn reovim_upcall_l4e_runtimepath_default(clean: B) -> Option<Vec<u8>>;
     /// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one
     /// place, and whether all of them are wanted. They may be sourced there: it runs user code.
     pub safe fn reovim_upcall_l4e_do_in_runtimepath(

@@ -813,18 +813,16 @@ pub fn reovim_keymap_init() -> *mut u8 {
         command(c"unlet! b:keymap_name");
         return ptr::null_mut();
     }
-    // SAFETY: Single-threaded editor runtime; `p_enc` is a live NUL-terminated option string.
-    unsafe {
-        let mut file = build_keymap_runtime_path(
-            &name_bytes,
-            Some(reovim_base::option_values::ENCODING.read().to_bytes()),
-        );
-        if retired::source_runtime(file.as_mut_ptr(), 0) == 0 {
-            let fallback_name = curbuf_live().read_cstr_bytes(buf::KEYMAP);
-            let mut fallback = build_keymap_runtime_path(&fallback_name, None);
-            if retired::source_runtime(fallback.as_mut_ptr(), 0) == 0 {
-                return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
-            }
+    let found = |file: Vec<u8>| {
+        retired::source_runtime(CStr::from_bytes_until_nul(&file).unwrap_or_default(), 0) != 0
+    };
+    let encoding = reovim_base::option_values::ENCODING.read();
+    let file = build_keymap_runtime_path(&name_bytes, Some(encoding.to_bytes()));
+    drop(encoding);
+    if !found(file) {
+        let fallback_name = curbuf_live().read_cstr_bytes(buf::KEYMAP);
+        if !found(build_keymap_runtime_path(&fallback_name, None)) {
+            return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
         }
     }
     ptr::null_mut()

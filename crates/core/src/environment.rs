@@ -15,7 +15,7 @@ pub use access::{reovim_os_env_exists, reovim_os_getenv};
 pub use expand::reovim_expand_env;
 pub use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;
-pub use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
+pub use runtime::{exepath_prefix, vim_getenv};
 pub use stdpaths::{appname_bytes, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var};
 
 use crate::allocation::{xfree, xmemdupz};

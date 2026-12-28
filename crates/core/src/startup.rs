@@ -108,8 +108,7 @@ unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
             } else {
                 c"Primary (or UI client)"
             };
-            let fname = (!pair[1].is_null()).then(|| core::ffi::CStr::from_ptr(pair[1]));
-            main_retired::time_init(fname, Some(role));
+            main_retired::time_init(core::ffi::CStr::from_ptr(pair[1]), role);
             main_retired::time_start(c"--- NVIM STARTING ---");
         }
     }

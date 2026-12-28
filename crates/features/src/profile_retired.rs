@@ -289,10 +289,6 @@ entry_safe!("script_line_exec", script_line_exec, () -> (),
 entry_safe!("script_line_end", script_line_end, () -> (),
     owner::reovim_profile_script_line_end());
 entry_safe!("time_pop", time_pop, (tp: u64) -> (), sub_g_prev_time(tp));
-entry_safe!("time_start", time_start, (message: *const u8) -> (),
-    startup::reovim_startup_start(message));
-entry_safe!("time_init", time_init, (fname: *const u8, proc_name: *const u8) -> (),
-    startup::reovim_startup_init(fname, proc_name));
 entry_safe!("time_finish", time_finish, () -> (), startup::reovim_startup_finish());
 
 #[cfg(test)]

@@ -17,26 +17,6 @@ thread_local! {
     static STARTUP_LOG: RefCell<Option<BufWriter<File>>> = const { RefCell::new(None) };
 }
 
-#[inline]
-fn time_fd_slot() -> *mut *mut c_void {
-    crate::startup::globals_retired::time_fd
-        .get()
-        .cast::<*mut c_void>()
-}
-
-/// Updates the global `time_fd` active sentinel. External callers only check `.is_null()`.
-fn set_time_fd_active(active: bool) {
-    let value = if active {
-        core::ptr::dangling_mut::<c_void>()
-    } else {
-        core::ptr::null_mut()
-    };
-    // SAFETY: `time_fd` is owned by the editor main thread; all external readers only check `.is_null()`.
-    unsafe {
-        *time_fd_slot() = value;
-    }
-}
-
 fn open_startup_file(path: &[u8]) -> std::io::Result<File> {
     #[cfg(unix)]
     let path = {
@@ -112,29 +92,7 @@ pub fn show_message(message: &CStr, start: Option<u64>) {
     write_startup_message(message.to_bytes(), start);
 }
 
-/// # Safety
-/// `message` is a valid NUL-terminated C string and `start` is null or readable.
-pub(crate) fn startup_message_internal(message: *const u8, start: *const u64) {
-    if STARTUP_LOG.with(|cell| cell.borrow().is_none()) {
-        return;
-    }
-    // SAFETY: `message` is a valid NUL-terminated C string and `start` is null or readable.
-    let (msg_bytes, src_start) = unsafe {
-        (
-            CStr::from_ptr(message.cast()).to_bytes(),
-            start.as_ref().copied(),
-        )
-    };
-    write_startup_message(msg_bytes, src_start);
-}
-
-/// # Safety
-/// `message` must be a valid NUL-terminated C string and `start` null or readable.
-pub unsafe fn reovim_startup_message(message: *const u8, start: *const u64) {
-    startup_message_internal(message, start)
-}
-
-pub(crate) fn reovim_startup_start(message: *const u8) {
+pub(crate) fn reovim_startup_start(message: &CStr) {
     let active = STARTUP_LOG.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(writer) = guard.as_mut() else {
@@ -147,28 +105,23 @@ pub(crate) fn reovim_startup_start(message: *const u8) {
         true
     });
     if active {
-        startup_message_internal(message, core::ptr::null());
+        show_message(message, None);
     }
 }
 
-pub(crate) fn reovim_startup_init(path: *const u8, process: *const u8) {
-    // SAFETY: `path` and `process` are valid NUL-terminated C strings on the editor thread.
-    let ok = unsafe {
-        let path_bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let process_bytes = CStr::from_ptr(process.cast()).to_bytes();
-        if init_startup_log(path_bytes, process_bytes) {
-            true
-        } else {
-            fprintf(
-                reovim_profile_stderr(),
-                reovim_text_gettext(reovim_base::errors::E_NOTOPEN.as_ptr().cast()),
-                path,
-            );
-            false
-        }
-    };
-    if ok {
-        set_time_fd_active(true);
+/// Opens the report `path` of the process `process`.
+pub(crate) fn reovim_startup_init(path: &CStr, process: &CStr) {
+    if init_startup_log(path.to_bytes(), process.to_bytes()) {
+        reovim_base::editor_globals::set_startup_is_timed(true);
+        return;
+    }
+    // SAFETY: the message is a NUL-terminated format for one text, and `path` is one.
+    unsafe {
+        fprintf(
+            reovim_profile_stderr(),
+            reovim_text_gettext(reovim_base::errors::E_NOTOPEN.as_ptr().cast()),
+            path.as_ptr(),
+        );
     }
 }
 
@@ -181,7 +134,7 @@ pub extern "C" fn reovim_startup_finish() {
     STARTUP_LOG.with(|cell| {
         cell.borrow_mut().take();
     });
-    set_time_fd_active(false);
+    reovim_base::editor_globals::set_startup_is_timed(false);
 }
 
 #[cfg(test)]

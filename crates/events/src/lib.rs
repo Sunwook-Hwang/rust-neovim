@@ -123,7 +123,14 @@ mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool {
         crate::autocmd::dispatch::is_blocked()
     }
-    ac_export!(reovim_upcall_ev_ac_has_autocmd, ar::has_autocmd, (event: i32, sfname: *mut u8, buf: *mut c_void) -> bool);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_has_autocmd(
+        event: i32,
+        short: &core::ffi::CStr,
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) -> bool {
+        crate::autocmd::execution::has_match(event, short, buffer)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_expand_get_augroup_name(
         xp: &reovim_base::expand::Expand,

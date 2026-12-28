@@ -1248,29 +1248,14 @@ fn check_can_index_val(ret: &Value, evaluate: bool, verbose: bool) -> i32 {
     }
     0
 }
-/// The value of the environment variable in `reference` (`$NAME`), null when it is not set.
-fn env_value(reference: &CStr) -> userfunc::OwnedXString {
-    // SAFETY: `reference` is NUL-terminated; the result is NULL or an owned C string.
-    let value = userfunc::OwnedXString::from_raw(unsafe {
-        eval_host::getenv(reference[1..].as_ptr().cast())
-    });
-    if value.as_cstr().is_some_and(|v| !v.is_empty()) {
-        return value;
+/// The value of the environment variable in `reference` (`$NAME`), `None` when it is not set.
+fn env_value(reference: &CStr) -> Option<Vec<u8>> {
+    if let Some(value) = crate::environment::vim_getenv(&reference[1..]).filter(|v| !v.is_empty()) {
+        return Some(value);
     }
-    // SAFETY: as above; expansion returns the reference itself when it finds nothing.
-    let expanded = userfunc::OwnedXString::from_raw(unsafe {
-        crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(
-            reference.as_ptr().cast(),
-        )
-    });
-    if expanded
-        .as_cstr()
-        .is_some_and(|v| v.to_bytes().starts_with(b"$"))
-    {
-        userfunc::OwnedXString::null()
-    } else {
-        expanded
-    }
+    // Expansion gives the reference itself when it finds nothing.
+    let expanded = crate::environment::expand::expand_env_owned(reference);
+    (!expanded.starts_with(b"$")).then_some(expanded)
 }
 /// `$NAME`.
 fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
@@ -1287,7 +1272,10 @@ fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> boo
     let Ok(reference) = CString::new(reference) else {
         return false;
     };
-    ValueMut::from_value(ret).set_owned_string(env_value(&reference).into_raw());
+    match env_value(&reference) {
+        Some(value) => ret.set_bytes(&value),
+        None => ret.set_payload(TypedPayload::Text(ptr::null_mut())),
+    }
     ret.lock = 0;
     true
 }
@@ -2929,13 +2917,8 @@ pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
                 if eval_host::environment_exists(name.as_ptr().cast(), false) {
                     1
                 } else {
-                    let expanded =
-                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(
-                            full.as_ptr().cast(),
-                        );
-                    let exists = !expanded.is_null() && *expanded != b'$';
-                    crate::allocation::xfree(expanded.cast());
-                    i32::from(exists)
+                    let expanded = crate::environment::expand::expand_env_owned(full);
+                    i32::from(expanded.first() != Some(&b'$'))
                 }
             }
             ExistsTarget::Option(opt) => {
@@ -4516,7 +4499,6 @@ pub mod eval_host {
     pub(crate) fn isalnum(a0: i32) -> i32 {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }
-    pub(crate) use crate::environment::reovim_vim_getenv as getenv;
     pub(crate) fn cursor_line() -> i32 {
         crate::value::window::host::curwin_live()
             .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)

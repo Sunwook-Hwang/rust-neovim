@@ -1,14 +1,15 @@
 //! Construct the ordered default runtimepath from the editor installation and XDG directories.
 use super::search::path_limit;
 use crate::{
-    allocation::{HeapText, xfree, xmemdupz, xstrdup},
+    allocation::HeapText,
     environment::{
-        appname_bytes, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
-        reovim_vim_getenv,
+        exepath_prefix,
+        stdpaths::{appname_bytes, stdpaths_get_xdg_var_bytes},
+        vim_getenv,
     },
     filesystem::os_isdir,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 
 /// The directory of the libraries that nvim ships; none when its name is too long.
 pub fn reovim_get_lib_dir() -> Option<HeapText> {
@@ -17,8 +18,8 @@ pub fn reovim_get_lib_dir() -> Option<HeapText> {
         return Some(HeapText::from(default_dir));
     }
     let mut path = vec![0; path_limit()];
-    // SAFETY: the exe prefix is written into a buffer of `path_limit()` bytes.
-    unsafe { reovim_vim_get_prefix_from_exepath(path.as_mut_ptr()) };
+    let prefix = exepath_prefix();
+    path[..prefix.len()].copy_from_slice(&prefix);
     crate::paths::native::append(&mut path, b"lib/nvim").then(|| HeapText::copy_until_nul(&path))
 }
 
@@ -77,55 +78,35 @@ impl RuntimePath<'_> {
     }
 }
 
-pub(crate) fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
-    // SAFETY: Main-thread construction of default runtimepath from XDG/env C strings.
-    unsafe {
-        let home = |key| {
-            if clean {
-                ptr::null_mut()
-            } else {
-                reovim_stdpaths_get_xdg_var(key)
-            }
-        };
-        let owned = [
-            home(1),
-            home(0),
-            reovim_vim_getenv(c"VIMRUNTIME".as_ptr().cast()),
-            HeapText::raw_or_null(reovim_get_lib_dir()),
-            reovim_stdpaths_get_xdg_var(6),
-            reovim_stdpaths_get_xdg_var(5),
-        ];
-        let [data_home, config_home, runtime, lib, data_dirs, config_dirs] = owned.map(|p| {
-            if p.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(p.cast()).to_bytes()
-            }
-        });
-        let appname = appname_bytes(false);
-        let mut out = RuntimePath {
-            bytes: Vec::new(),
-            app: &appname,
-            sep: crate::paths::native::separator_byte(),
-        };
-        out.home(config_home, false, &[]);
-        out.directories(config_dirs, &[], false);
-        out.home(data_home, true, &[b"site"]);
-        out.directories(data_dirs, &[b"site"], false);
-        out.directory(runtime, None, &[]);
-        out.directory(lib, None, &[]);
-        out.directories(data_dirs, &[b"site", b"after"], true);
-        out.home(data_home, true, &[b"site", b"after"]);
-        out.directories(config_dirs, &[b"after"], true);
-        out.home(config_home, false, &[b"after"]);
-        let value = if out.bytes.pop().is_some() {
-            xmemdupz(out.bytes.as_ptr().cast(), out.bytes.len())
-        } else {
-            ptr::null_mut()
-        };
-        for value in owned {
-            xfree(value.cast());
-        }
-        value
-    }
+/// The default of 'runtimepath', if it has an entry at all.
+pub(crate) fn reovim_runtimepath_default(clean: bool) -> Option<Vec<u8>> {
+    let home = |index| {
+        (!clean)
+            .then(|| stdpaths_get_xdg_var_bytes(index))
+            .flatten()
+    };
+    let data_home = home(1).unwrap_or_default();
+    let config_home = home(0).unwrap_or_default();
+    let runtime = vim_getenv(c"VIMRUNTIME").unwrap_or_default();
+    let lib = reovim_get_lib_dir();
+    let lib = lib.as_deref().map_or(&[][..], CStr::to_bytes);
+    let data_dirs = stdpaths_get_xdg_var_bytes(6).unwrap_or_default();
+    let config_dirs = stdpaths_get_xdg_var_bytes(5).unwrap_or_default();
+    let app = appname_bytes(false);
+    let mut out = RuntimePath {
+        bytes: Vec::new(),
+        app: &app,
+        sep: crate::paths::native::separator_byte(),
+    };
+    out.home(&config_home, false, &[]);
+    out.directories(&config_dirs, &[], false);
+    out.home(&data_home, true, &[b"site"]);
+    out.directories(&data_dirs, &[b"site"], false);
+    out.directory(&runtime, None, &[]);
+    out.directory(lib, None, &[]);
+    out.directories(&data_dirs, &[b"site", b"after"], true);
+    out.home(&data_home, true, &[b"site", b"after"]);
+    out.directories(&config_dirs, &[b"after"], true);
+    out.home(&config_home, false, &[b"after"]);
+    out.bytes.pop().map(|_| out.bytes)
 }

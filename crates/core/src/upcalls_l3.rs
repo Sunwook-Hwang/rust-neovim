@@ -50,7 +50,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_valid_language(p: *const u8) -> bool;
     pub safe fn reovim_upcall_l3_spell_option() -> *const u8;
     pub safe fn reovim_upcall_l3_spell_reload();
-    pub fn reovim_upcall_l3_spell_compile_cap(s: *mut c_void) -> *const u8;
     pub safe fn reovim_upcall_l3_spell_table_init();
     pub safe fn reovim_upcall_l3_spell_check_msm() -> i32;
     pub safe fn reovim_upcall_l3_spell_check_sps() -> i32;
@@ -75,4 +74,12 @@ unsafe extern "C-unwind" {
 
     // --- exit diagnostics ---
     pub safe fn reovim_upcall_l3_dump_exit_stats();
+}
+
+// A typed block is a Rust type, so the Rust ABI is used.
+unsafe extern "Rust" {
+    /// Compiles 'spellcapcheck' of `block`; the text of an error, or null.
+    pub safe fn reovim_upcall_l3_spell_compile_cap(
+        block: reovim_base::typed_refs::LiveSynBlock<'_>,
+    ) -> *const u8;
 }

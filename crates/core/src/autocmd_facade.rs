@@ -83,21 +83,6 @@ pub mod groups {
     }
 }
 
-pub mod execution {
-    use super::ue;
-    use core::ffi::c_void;
-
-    pub unsafe fn reovim_autocmd_has_match(
-        event: i32,
-        sfname: *mut u8,
-        buf: *mut c_void,
-        _host: *const c_void,
-    ) -> bool {
-        // SAFETY: Caller passes valid filename/buffer pointers on the main thread.
-        unsafe { ue::reovim_upcall_ev_ac_has_autocmd(event, sfname, buf) }
-    }
-}
-
 pub mod engine {
     use super::ue;
 

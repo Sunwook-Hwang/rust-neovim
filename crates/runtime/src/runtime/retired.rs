@@ -36,27 +36,6 @@ pub(super) const OPEN_FLAGS: i32 = 0x8080; // O_RDONLY | O_BINARY | O_NOINHERIT
 static LAST_CURRENT_SID_SEQ: AtomicI32 = AtomicI32::new(0);
 static RUNTIME_EXPAND_FLAGS: AtomicI32 = AtomicI32::new(0);
 
-#[inline(always)]
-fn read_global<T: Copy, const N: usize>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
-) -> T {
-    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
-    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively accessed on the main thread.
-    unsafe { *cell.get().cast::<T>() }
-}
-
-#[inline(always)]
-fn write_global<T: Copy, const N: usize>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
-    val: T,
-) {
-    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
-    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively mutated on the main thread.
-    unsafe {
-        *cell.get().cast::<T>() = val;
-    }
-}
-
 #[inline]
 pub(super) fn verbose_level() -> i64 {
     reovim_base::option_values::VERBOSE.get()
@@ -79,7 +58,7 @@ pub(super) fn load_plugins() -> bool {
 
 #[inline]
 pub(super) fn time_fd_active() -> bool {
-    !read_global::<*mut c_void, _>(&crate::startup::globals_retired::time_fd).is_null()
+    reovim_base::editor_globals::startup_is_timed()
 }
 
 #[inline]
@@ -137,10 +116,6 @@ pub(super) fn source_command_error(kind: i32, filename: Option<&CStr>) {
         }
         _ => {}
     }
-}
-
-pub(super) fn expand_script_name(name: &CStr) -> Vec<u8> {
-    crate::environment::expand::expand_env_owned(name)
 }
 
 pub(super) fn script_id_error(value: Option<&CStr>) {
@@ -277,18 +252,9 @@ pub(crate) fn expand_runtime_cmd(pattern: &CStr) -> Option<FoundNames> {
     complete::expand_runtime_cmd(pattern, RUNTIME_EXPAND_FLAGS.load(Ordering::Relaxed))
 }
 
-pub(crate) fn f_getscriptinfo(argvars: *const Value, rettv: *mut Value) {
-    // SAFETY: Builtin function entry point with valid `argvars` and `rettv`.
-    unsafe { script_info::reovim_f_getscriptinfo(&*argvars, &mut *rettv) }
-}
-
-#[unsafe(export_name = "f_getscriptinfo")]
-pub unsafe extern "C-unwind" fn c_f_getscriptinfo(
-    argvars: *const Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
-    f_getscriptinfo(argvars, rettv);
+/// `getscriptinfo()`.
+pub fn f_getscriptinfo(args: &[Value], ret: &mut Value) {
+    script_info::reovim_f_getscriptinfo(args, ret);
 }
 
 pub(crate) fn set_context_in_runtime_cmd(xp: &reovim_base::expand::Expand, argument: &CStr) {

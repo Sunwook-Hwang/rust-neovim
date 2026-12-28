@@ -941,8 +941,7 @@ pub(in crate::value::normal_mode) fn update_diffs() {
     reovim_display::diff::retired::update_diffs(false);
 }
 pub(in crate::value::normal_mode) fn finish_startup_timing() {
-    let has_timer = !read_global::<*mut c_void, _>(&globals::time_fd).is_null();
-    if has_timer {
+    if reovim_base::editor_globals::startup_is_timed() {
         // TIME_MSG("first screen update"); its own NULL check is already satisfied.
         crate::profile::startup::show_message(c"first screen update", None);
         time_finish();

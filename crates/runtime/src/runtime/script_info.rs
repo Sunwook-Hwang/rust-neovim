@@ -2,6 +2,7 @@
 use super::retired;
 use crate::value::function as functions;
 use crate::{
+    environment::expand::expand_env_owned,
     message,
     regex::{Match, Program},
     upcalls_l4_eval::reovim_upcall_l4e_do_exedit as reovim_do_exedit,
@@ -24,7 +25,7 @@ pub fn reovim_ex_scriptnames(e: &mut ExCommand<'_>) {
             let name = script.name.as_deref().unwrap_or_default();
             name.to_bytes_with_nul().to_vec()
         } else {
-            let mut name = retired::expand_script_name(e.arg_cstr());
+            let mut name = expand_env_owned(e.arg_cstr());
             name.push(0);
             name
         };
@@ -61,17 +62,18 @@ fn reovim_get_script_local_funcs(id: i32) -> &'static mut List {
     list
 }
 
-pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
+pub(super) fn reovim_f_getscriptinfo(args: &[Value], ret: &mut Value) {
     let Some(mut list) = ret.alloc_list(script_table::count() as isize) else {
         return;
     };
-    if !ArgType::Dict.check_optional(args, 0) {
+    let options = args.first();
+    if options.is_some_and(|options| !ArgType::Dict.check_optional(options, 0)) {
         return;
     }
     let mut id = -1i64;
     let mut filter = false;
     let mut matches = Match::new(None, retired::ignore_case_pattern());
-    if let Some(dict) = args.as_dict() {
+    if let Some(dict) = options.and_then(Value::as_dict) {
         let mut buffer = [0u8; 65];
         if let Some(val) = dict.find_value(b"sid") {
             let mut error = false;

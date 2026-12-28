@@ -251,4 +251,3 @@ pub fn reovim_upcall_opt_ret_get_fileformat_name(
     crate::options::retired::get_fileformat_name(context, index)
 }
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
-upcall_opt_host!(reovim_upcall_opt_vimrc_found, (filename: *mut u8, environment: *mut u8), crate::options::reovim_vimrc_found);

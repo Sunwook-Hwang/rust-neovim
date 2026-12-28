@@ -76,12 +76,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                 super::files::expand(tag.filename(), found.tags_file.to_bytes(), true);
             let mut filename = owned_filename.as_ptr().cast_mut().cast::<u8>();
             if !crate::filesystem::os_path_exists(&owned_filename)
-                && !crate::autocmd::execution::reovim_autocmd_has_match(
-                    BUFREAD_EVENT,
-                    filename,
-                    ptr::null_mut(),
-                    core::ptr::null(),
-                )
+                && !crate::autocmd::retired::has_autocmd(BUFREAD_EVENT, &owned_filename, None)
             {
                 ret = 99;
                 super::retired::set_nofile_fname(owned_filename.to_bytes());

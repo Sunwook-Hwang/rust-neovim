@@ -2669,18 +2669,14 @@ safe_export!(expand_pattern_in_buffer, (pattern:&CStr,direction:i32) -> Option<F
 safe_export!(expand_shell_command, (pattern:&CStr,flags:i32) -> FoundNames, {
     let mut flags = flags | 2 | 0x40 | 0x2000;
     let pattern_bytes = unescape_shellcmd_spaces(pattern.to_bytes());
-    let mut owned_path = false;
-    let path_ptr = if pattern_bytes.starts_with(b"./") || pattern_bytes.starts_with(b"../") {
-        c".".as_ptr().cast::<u8>()
+    let path = if pattern_bytes.starts_with(b"./") || pattern_bytes.starts_with(b"../") {
+        b".".to_vec()
+    } else if matches!(pattern_bytes.first(), Some(b'/' | b'~')) {
+        Vec::new()
     } else {
-        let p = if matches!(pattern_bytes.first(), Some(b'/' | b'~')) {
-            ptr::null_mut()
-        } else {
-            crate::options::retired::vim_getenv(c"PATH".as_ptr().cast())
-        };
-        if p.is_null() { c"".as_ptr().cast() } else { owned_path = true; p.cast_const() }
+        crate::environment::vim_getenv(c"PATH").unwrap_or_default()
     };
-    let path_bytes = bytes(path_ptr);
+    let path_bytes = path.as_slice();
     let mut names = FoundNames::default();
     let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
     let mut current_directory = false;
@@ -2713,7 +2709,6 @@ safe_export!(expand_shell_command, (pattern:&CStr,flags:i32) -> FoundNames, {
             }
         }
     }
-    if owned_path { crate::allocation::xfree(path_ptr.cast_mut().cast()); }
     names
 });
 

@@ -3,10 +3,7 @@ use super::access;
 #[cfg(not(windows))]
 use crate::allocation::xfree;
 use crate::value::window::reovim_maketitle;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 
 #[cfg(any(
     target_vendor = "apple",
@@ -182,17 +179,10 @@ fn numeric_c() {
 
 /// Initializes process locale per Neovim's `init_locale`.
 pub fn init_locale() {
-    // SAFETY: Applies process locale from environment and reads main-thread `time_fd`.
-    let has_time_fd = unsafe {
-        setlocale(LC_ALL, c"".as_ptr().cast());
-        !(*crate::startup::globals_retired::time_fd
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>())
-        .is_null()
-    };
+    // SAFETY: takes the locale of the process from the environment.
+    unsafe { setlocale(LC_ALL, c"".as_ptr().cast()) };
     numeric_c();
-    if has_time_fd {
+    if reovim_base::editor_globals::startup_is_timed() {
         time_msg(c"locale set", None);
     }
 }

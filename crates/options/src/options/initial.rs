@@ -61,26 +61,31 @@ option_cb!(reovim_set_init_default_shell,()->(),{
         crate::allocation::xfree(shell.cast());
     }
 });
-option_cb!(reovim_set_init_default_cdpath,()->(),{
-    let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
-    if value.is_null() {return;}
-    let source=bytes(value);
-    let mut text=Vec::with_capacity(source.len()+1);
+/// `set_init_default_cdpath()`: $CDPATH as the default of 'cdpath'.
+pub fn reovim_set_init_default_cdpath() {
+    let Some(source) = crate::environment::vim_getenv(c"CDPATH") else {
+        return;
+    };
+    let mut text = Vec::with_capacity(source.len() + 1);
     text.push(b',');
-    for &character in source {
-        if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {text.push(b',');}
-        else {if matches!(character,b' '|b',') {text.push(b'\\');}text.push(character);}
+    for &character in &source {
+        if crate::paths::reovim_path_list_separator(character as i32, PATH_FLAGS) {
+            text.push(b',');
+        } else {
+            if matches!(character, b' ' | b',') {
+                text.push(b'\\');
+            }
+            text.push(character);
+        }
     }
-    lifecycle::change_option_default(CDPATH_INDEX,DefaultValue::Text(OptionText::copy_of(&text)));
-    crate::allocation::xfree(value.cast());
-});
+    lifecycle::change_option_default(CDPATH_INDEX, DefaultValue::Text(OptionText::copy_of(&text)));
+}
 option_cb!(reovim_set_init_default_backupskip,()->(),{
     let mut output=vec![0u8];let mut item=Vec::new();
     for index in 0..4 {
         let temporary=index==0;
-        let value=if temporary {TEMPORARY.cast_mut()} else {crate::options::retired::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
-        if !value.is_null() && *value!=0 {
-            let source=bytes(value);
+        let value=if temporary {Some(bytes(TEMPORARY).to_vec())} else {crate::environment::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1])};
+        if let Some(source)=value.as_deref().filter(|value| !value.is_empty()) {
             let trailing=!temporary && crate::paths::ends_with_separator(source,PATH_FLAGS);
             item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
             if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
@@ -90,7 +95,6 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
         }
-        if !temporary {crate::allocation::xfree(value.cast());}
     }
     drop(item);
     if output.len()>1 {

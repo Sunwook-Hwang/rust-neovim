@@ -83,14 +83,7 @@ pub(crate) fn parse_setfiletype_fallback(arg: &[u8]) -> (bool, usize) {
 }
 
 fn source(i: usize) {
-    // SAFETY: `sn::file(i)` is a static NUL-terminated script name and `source_runtime_vim_lua`
-    // only reads it via `CStr::from_ptr`.
-    unsafe {
-        super::ex_docmd_retired::source_runtime_vim_lua(
-            sn::file(i).as_ptr().cast_mut().cast(),
-            sn::RUNTIME_FLAGS,
-        );
-    }
+    super::ex_docmd_retired::source_runtime_vim_lua(sn::file(i), sn::RUNTIME_FLAGS);
 }
 pub(crate) fn reovim_ex_filetype(e: &mut ExCommand<'_>) {
     match parse_filetype_arg(e.arg()) {

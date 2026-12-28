@@ -1363,7 +1363,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         crate::allocation::xfree(saved.cast());
                     }
                     let count = garray::string_len(directory);
-                    if crate::paths::native::fnamencmp(path, directory, count) == 0 {
+                    if crate::paths::native::fnamencmp(CStr::from_ptr(path.cast()), CStr::from_ptr(directory.cast()), count) == 0 {
                         path = path.add(count);
                         if crate::paths::is_pathsep(i32::from(*path)) {
                             while *path != 0 && crate::paths::is_pathsep(i32::from(*path)) {

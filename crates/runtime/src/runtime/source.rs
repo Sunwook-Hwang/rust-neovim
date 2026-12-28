@@ -226,23 +226,14 @@ pub(crate) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut
     done
 }
 
-fn do_in_runtimepath_raw(name: *mut u8, flags: i32, visit: &mut Visit<'_>) -> i32 {
-    // SAFETY: `name` is null or a valid NUL-terminated C string on the main thread.
-    let name_opt = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
-    do_in_runtimepath(name_opt, flags, visit)
-}
-
-pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
-    do_in_runtimepath_raw(name, flags, &mut |files, all| {
+/// `source_runtime()`.
+pub(crate) fn reovim_source_runtime(name: &CStr, flags: i32) -> i32 {
+    do_in_runtimepath(Some(name), flags, &mut |files, all| {
         source_all(files, all, None);
     })
 }
-pub(crate) fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
-    do_in_runtimepath_raw(name, flags, &mut |files, all| {
-        source_vim_lua(files, all, None);
-    })
-}
-pub(super) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
+/// `source_runtime_vim_lua()`.
+pub(crate) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
     do_in_runtimepath(Some(name), flags, &mut |files, all| {
         source_vim_lua(files, all, None);
     })

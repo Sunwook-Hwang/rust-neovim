@@ -3359,11 +3359,8 @@ pub fn ex_function(command: &mut ExCommand<'_>) {
                 let source = execution_stack::name();
                 let mut matches = false;
                 if let Some(source) = &source {
-                    let script = OwnedXString::from_raw(crate::runtime::reovim_autoload_name(
-                        key_bytes.as_ptr(),
-                        key_bytes.len(),
-                    ));
-                    let script_bytes = CStr::from_ptr(script.as_ptr().cast()).to_bytes();
+                    let script = crate::runtime::reovim_autoload_name(&key);
+                    let script_bytes = script.to_bytes();
                     let source_bytes = source.to_bytes();
                     if let Some((suffix, tail)) =
                         autoload_tail_candidate(source_bytes, script_bytes)

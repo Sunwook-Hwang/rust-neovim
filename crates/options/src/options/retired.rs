@@ -41,7 +41,6 @@ macro_rules! retired_shim {
     };
 }
 
-pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
@@ -51,7 +50,6 @@ pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
 }
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
-pub use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub use crate::options::option_retired::c_get_option as get_option;

@@ -118,7 +118,7 @@ pub(super) struct StartupStep {
 
 impl StartupStep {
     pub(super) fn is_timed() -> bool {
-        globals::time_fd.long(0) != 0
+        reovim_base::editor_globals::startup_is_timed()
     }
 
     pub(super) fn begin() -> Self {

@@ -38,7 +38,9 @@ pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 
         ptr::null()
     }
 }
-option_cb!(reovim_did_set_spellcapcheck,(args:&mut OptionSet<'_>)->*const u8,{super::retired::reovim_spell_compile_cap_direct(args.window.read(win::SYNTAX).as_ptr())});
+pub extern "C" fn reovim_did_set_spellcapcheck(args: &mut OptionSet<'_>) -> *const u8 {
+    super::compile_spell_cap(args.window.as_ref())
+}
 
 pub extern "C" fn reovim_did_set_concealcursor(args: &mut OptionSet<'_>) -> *const u8 {
     check_flags(args, b"nvic")

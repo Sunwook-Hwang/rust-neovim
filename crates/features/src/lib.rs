@@ -566,13 +566,6 @@ pub extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
 pub fn reovim_upcall_feat_prof_time_msg(message: &core::ffi::CStr, start: Option<u64>) {
     crate::profile::startup::show_message(message, start)
 }
-#[unsafe(export_name = "reovim_upcall_feat_prof_startup_message")]
-pub extern "C-unwind" fn reovim_upcall_feat_prof_startup_message(
-    mesg: *const u8,
-    start: *const core::ffi::c_void,
-) {
-    crate::profile::startup_message_internal(mesg, start.cast())
-}
 #[unsafe(export_name = "reovim_upcall_feat_prof_reset")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_reset() {
     crate::profile_retired::profile_reset()
@@ -621,13 +614,13 @@ pub extern "C-unwind" fn reovim_upcall_feat_prof_self(
 pub extern "C-unwind" fn reovim_upcall_feat_prof_time_pop(relative: u64) {
     crate::profile_retired::time_pop(relative)
 }
-#[unsafe(export_name = "reovim_upcall_l4e_time_init")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_init(a: *const u8, b: *const u8) {
-    crate::profile_retired::time_init(a, b);
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_time_init(path: &core::ffi::CStr, process: &core::ffi::CStr) {
+    crate::profile::startup::reovim_startup_init(path, process);
 }
-#[unsafe(export_name = "reovim_upcall_l4e_time_start")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_time_start(a: *const u8) {
-    crate::profile_retired::time_start(a);
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_time_start(message: &core::ffi::CStr) {
+    crate::profile::startup::reovim_startup_start(message);
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_push")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_time_push(relative: &mut u64, start: &mut u64) {

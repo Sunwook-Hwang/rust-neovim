@@ -104,13 +104,10 @@ pub fn reovim_f_environ(ret: &mut Value) {
 
 pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
     let mut buf = [0u8; 65];
-    let key = TypvalRef::from_ref(&args[0]).to_cstr_or_empty(&mut buf);
-    // SAFETY: `key` is a valid NUL-terminated C string pointer on the editor main thread.
-    let p = unsafe { crate::value::expression::evaluator::eval_host::getenv(key) };
-    if p.is_null() {
-        ret.set_payload(TypedPayload::Special(0));
-    } else {
-        crate::value::ValueMut::from_value(ret).set_owned_string(p);
+    let key = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or_default();
+    match crate::environment::vim_getenv(key) {
+        Some(value) => ret.set_bytes(&value),
+        None => ret.set_payload(TypedPayload::Special(0)),
     }
 }
 

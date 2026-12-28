@@ -1453,15 +1453,12 @@ pub(super) fn let_env(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>
     }
     lvalue::with_terminated(name, |name| {
         let previous = match op {
-            // SAFETY: `name` is NUL-terminated; the text returned is allocated for the caller.
-            LetStringOp::Concat => {
-                OwnedXString::from_raw(unsafe { eval_host::getenv(name.as_ptr().cast()) })
-            }
-            _ => OwnedXString::null(),
+            LetStringOp::Concat => crate::environment::vim_getenv(name),
+            _ => None,
         };
         let mut buffer = [0u8; 65];
         let mut scratch = Vec::new();
-        let previous = previous.as_cstr().map(CStr::to_bytes);
+        let previous = previous.as_deref();
         let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
             return false;
         };

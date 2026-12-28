@@ -92,7 +92,7 @@ check_upcall_l3!(
 check_upcall_l3!(reovim_upcall_l3_spell_reload, unsafe extern "C-unwind" fn());
 check_upcall_l3!(
     reovim_upcall_l3_spell_compile_cap,
-    unsafe extern "C-unwind" fn(*mut c_void) -> *const u8
+    fn(reovim_base::typed_refs::LiveSynBlock<'_>) -> *const u8
 );
 check_upcall_l3!(
     reovim_upcall_l3_spell_table_init,

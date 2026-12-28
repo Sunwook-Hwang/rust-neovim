@@ -161,12 +161,9 @@ pub(crate) fn copy_option_state(kind: i32, buffer: LiveBuffer<'_>) {
         2 => option_callbacks::use_global(number, CallbackUse::Omni),
         3 => option_callbacks::use_global(number, CallbackUse::Tag),
         _ => {
-            // SAFETY: the syntax block of the live buffer is a part of it.
-            unsafe {
-                crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(
-                    buffer.field_ptr(crate::typed_refs::buf::SYNBLOCK).cast(),
-                );
-            }
+            crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(
+                buffer.sub_ref(crate::typed_refs::buf::SYNBLOCK),
+            );
         }
     }
 }

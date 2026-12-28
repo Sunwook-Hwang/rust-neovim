@@ -5,7 +5,6 @@ use core::ffi::c_void;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
 macro_rules! cf {
@@ -68,7 +67,7 @@ rrt!(
     reovim_upcall_l4e_set_ctx_runtime_cmd,
     (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
-crt!(reovim_upcall_l4e_runtimepath_default, (B) -> *mut u8);
+rrt!(reovim_upcall_l4e_runtimepath_default, (B) -> Option<Vec<u8>>);
 rtx!(reovim_upcall_l4e_do_in_runtimepath, (&core::ffi::CStr, N, &mut dyn FnMut(&[&core::ffi::CStr], B)) -> N);
 crt!(reovim_upcall_l4e_runtime_init, ());
 crt!(reovim_upcall_l4e_load_plugins, ());
@@ -95,8 +94,11 @@ cfr!(reovim_upcall_l4e_profile_dump, ());
 cfr!(reovim_upcall_l4e_time_finish, ());
 cfr!(reovim_upcall_l4e_profile_passed_limit, (u64) -> B);
 cfr!(reovim_upcall_l4e_profile_setlimit, (i64, Clock) -> u64);
-cfr!(reovim_upcall_l4e_time_init, (U, U));
-cfr!(reovim_upcall_l4e_time_start, (U));
+rfr!(
+    reovim_upcall_l4e_time_init,
+    (&core::ffi::CStr, &core::ffi::CStr)
+);
+rfr!(reovim_upcall_l4e_time_start, (&core::ffi::CStr));
 
 /// Downcalls defined in `reovim-eval` (version, viml parser).
 macro_rules! cev {

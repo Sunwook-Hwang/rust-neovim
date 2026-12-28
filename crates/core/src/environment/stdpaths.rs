@@ -191,7 +191,7 @@ pub(crate) fn appname_is_valid() -> bool {
     )
 }
 
-pub(crate) fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
+pub fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
     let env_cstr = XDG_ENV_VARS[index];
     let mut value = access::getenv_bytes(env_cstr);
     if value.is_none() {

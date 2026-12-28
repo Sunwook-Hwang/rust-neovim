@@ -73,7 +73,12 @@ upcall_export!(reovim_upcall_l3_spell_valid_file, (p: *const u8) -> bool, crate:
 upcall_export!(reovim_upcall_l3_spell_valid_language, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_language_direct(p));
 upcall_export!(safe reovim_upcall_l3_spell_option, () -> *const u8, crate::spell::incoming::reovim_spell_option_direct());
 upcall_export!(safe reovim_upcall_l3_spell_reload, () -> (), crate::spell::incoming::reovim_spell_reload_direct());
-upcall_export!(reovim_upcall_l3_spell_compile_cap, (s: *mut c_void) -> *const u8, crate::spell::incoming::reovim_spell_compile_cap_direct(s));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_spell_compile_cap(
+    block: reovim_base::typed_refs::LiveSynBlock<'_>,
+) -> *const u8 {
+    crate::spell::language::reovim_spell_language_compile(block)
+}
 upcall_export!(
     safe reovim_upcall_l3_spell_table_init,
     (),

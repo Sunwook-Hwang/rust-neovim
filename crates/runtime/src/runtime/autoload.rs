@@ -1,9 +1,9 @@
 //! Resolve Vimscript autoload names and remember scripts already requested by the editor.
 use super::source::{START, do_in_runtimepath, source_all};
-use crate::allocation::xmemdupz;
-use core::{ffi::CStr, slice};
+use core::ffi::CStr;
 use std::{
     collections::HashSet,
+    ffi::CString,
     sync::{LazyLock, Mutex},
 };
 
@@ -32,12 +32,9 @@ pub(crate) fn autoload_path(name: &[u8]) -> Vec<u8> {
     path
 }
 
-pub(crate) fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
-    // SAFETY: `name` points to `len` valid bytes; returns an `xmemdupz`-allocated NUL-terminated path.
-    unsafe {
-        let path = autoload_path(slice::from_raw_parts(name, len));
-        xmemdupz(path.as_ptr().cast(), path.len()).cast()
-    }
+/// The script that `name` belongs to, as [`autoload_path`] says it.
+pub(crate) fn reovim_autoload_name(name: &CStr) -> CString {
+    CString::new(autoload_path(name.to_bytes())).expect("a name has no NUL")
 }
 
 pub(crate) fn reovim_script_autoload(name: &[u8], reload: bool) -> bool {

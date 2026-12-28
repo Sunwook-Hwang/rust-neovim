@@ -117,7 +117,6 @@ const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
 const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     defs::reovim_upcall_opt_ret_get_fileformat_name;
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
-check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
 
 macro_rules! check_rust_upcall_opt {
     ($name:ident, $($type:tt)+) => {

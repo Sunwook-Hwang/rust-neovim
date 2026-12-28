@@ -382,7 +382,6 @@ pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
     get_option(opt_idx).flags() & OPT_FLAG_FUNC != 0
 }
 
-pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;
 pub(crate) use crate::search::patterns::retired::entry_set_search_direction as reovim_evaluator_search_direction;
 
 pub mod eval_host_fns {

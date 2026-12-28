@@ -83,7 +83,8 @@ check_upcall_ev!(reovim_upcall_ev_ac_trigger_cursorhold, () -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_block_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_unblock_autocmds, ());
 check_upcall_ev!(reovim_upcall_ev_ac_is_autocmd_blocked, () -> bool);
-check_upcall_ev!(reovim_upcall_ev_ac_has_autocmd, (i32, *mut u8, *mut c_void) -> bool);
+const _: fn(i32, &core::ffi::CStr, Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_has_autocmd;
 const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     reovim_state::upcalls_events::reovim_upcall_ev_ac_expand_get_augroup_name;
 const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr, bool) -> Option<usize> =

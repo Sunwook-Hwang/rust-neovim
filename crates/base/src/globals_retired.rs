@@ -137,7 +137,6 @@ pub static starting: AtomicI32 = AtomicI32::new(2);
 pub static test_disable_char_avail: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
 pub static textlock: AtomicI32 = AtomicI32::new(0);
-pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static windowsVersion: Align8<22> = Align8([0; 22]);
 
 #[cfg(windows)]

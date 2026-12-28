@@ -18,9 +18,9 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
         lifecycle::change_option_default(indices[slot],DefaultValue::Text(OptionText::from_raw(value)));
     }
     let runtime=crate::upcalls_l4_eval::reovim_upcall_l4e_runtimepath_default(clean);
-    if !runtime.is_null() {
-        lifecycle::change_option_default(indices[5],DefaultValue::Text(OptionText::copy_of(bytes(runtime))));
-        lifecycle::change_option_default(indices[4],DefaultValue::Text(OptionText::from_raw(runtime)));
+    if let Some(runtime) = runtime {
+        lifecycle::change_option_default(indices[5],DefaultValue::Text(OptionText::copy_of(&runtime)));
+        lifecycle::change_option_default(indices[4],DefaultValue::Text(OptionText::copy_of(&runtime)));
     }
     reovim_set_options_default(0);
     let cur_buf = BufferRef::from_raw_unchecked(reovim_base::live_state::current_buffer_ptr());

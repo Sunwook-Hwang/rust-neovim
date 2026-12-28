@@ -255,7 +255,7 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
             },
         );
         reovim_base::editor_globals::set_ui_client_attached(true);
-        crate::profile::reovim_startup_message(c"nvim_ui_attach".as_ptr().cast(), ptr::null());
+        crate::profile::startup::show_message(c"nvim_ui_attach", None);
         let m = crate::api::incoming::reovim_api_direct_api_metadata();
         let Some(ApiValue::Dict(&version)) = ApiValue::decode(&m)
             .and_then(|metadata| match metadata {
@@ -303,10 +303,7 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
                 items: args.as_mut_ptr(),
             },
         );
-        crate::profile::reovim_startup_message(
-            c"nvim_set_client_info".as_ptr().cast(),
-            ptr::null(),
-        );
+        crate::profile::startup::show_message(c"nvim_set_client_info", None);
     }
 }
 /// # Safety

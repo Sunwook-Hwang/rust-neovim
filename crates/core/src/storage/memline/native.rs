@@ -35,7 +35,6 @@ use core::{
     ffi::{c_char, c_void},
     ptr,
 };
-use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
 use reovim_base::typed_refs::{LiveBuffer, buf};
 use std::ffi::CString;
 
@@ -463,14 +462,7 @@ pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
     std::fs::symlink_metadata(cstr_to_path(name)).is_ok()
 }
 pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> bool {
-    // SAFETY: `name` is NUL-terminated and `buffer` is a live `buf_T` on the main thread.
-    unsafe {
-        has_autocmd(
-            EVENT_SWAPEXISTS,
-            name.as_ptr().cast_mut().cast(),
-            buffer.as_ptr(),
-        )
-    }
+    has_autocmd(EVENT_SWAPEXISTS, name, Some(buffer))
 }
 pub(super) fn home_name(name: &core::ffi::CStr) -> CString {
     // SAFETY: `name` is NUL-terminated and the result an allocated NUL-terminated string that is ours.

@@ -27,7 +27,7 @@ use reovim_base::{
     option_values::FILEIGNORECASE,
     paths::{HOST_PATH_FLAGS, tail_bytes},
     text,
-    typed_refs::{LiveBuffer, LiveWindow, buf, win},
+    typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, win},
 };
 use std::ffi::CString;
 
@@ -619,11 +619,9 @@ pub use reovim_spell_language_parse as reovim_spell_language_parse_direct;
 pub extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
     message_ptr(option())
 }
-/// # Safety
-/// `s` is null or a live `synblock_T`; main thread only.
-pub unsafe extern "C-unwind" fn reovim_spell_language_compile(s: *mut c_void) -> *const u8 {
-    // SAFETY: the caller guarantees it.
-    message_ptr(unsafe { SpellBlock::from_raw(s) }.and_then(compile))
+/// Compiles 'spellcapcheck' of `block`; the text of an error, or null.
+pub fn reovim_spell_language_compile(block: LiveSynBlock<'_>) -> *const u8 {
+    message_ptr(compile(block.into()))
 }
 /// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
 /// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII

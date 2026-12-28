@@ -520,8 +520,6 @@ pub mod startup;
 
 pub use startup::reovim_startup_finish;
 pub use startup::reovim_startup_finish as time_finish;
-pub use startup::reovim_startup_message;
-pub(crate) use startup::startup_message_internal;
 
 /// Resets all script and function profiling counters and clears the profile output filename.
 pub extern "C" fn reovim_profile_reset() {

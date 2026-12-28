@@ -9,7 +9,7 @@
 
 #[cfg(all(feature = "nvim-main", not(test)))]
 use super::entry;
-use super::{diagnostics, early, globals_retired, params::StartupParams};
+use super::{diagnostics, early, params::StartupParams};
 use crate::event::lifecycle::{
     leave::{reovim_getout, reovim_preserve_exit},
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
@@ -105,17 +105,9 @@ pub(super) fn diffopt_horizontal() -> bool {
     crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal()
 }
 
-pub(super) fn time_init(fname: Option<&CStr>, proc_name: Option<&CStr>) {
-    let fname_ptr = fname.map_or(ptr::null(), |s| s.as_ptr().cast());
-    let proc_ptr = proc_name.map_or(ptr::null(), |s| s.as_ptr().cast());
-    // SAFETY: `fname_ptr` and `proc_ptr` are valid NUL-terminated C strings (or NULL) for `time_init`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_init(fname_ptr, proc_ptr) }
-}
-
-pub(super) fn time_start(mesg: &CStr) {
-    // SAFETY: `mesg` is a valid NUL-terminated C string for `time_start`.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.as_ptr().cast()) }
-}
+pub(super) use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_time_init as time_init, reovim_upcall_l4e_time_start as time_start,
+};
 
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffcharReadbuff;
 
@@ -217,16 +209,8 @@ fn exit_vimleave_event_id(pre: bool) -> c_int {
 }
 
 pub(super) fn startup_time_msg(message: &CStr) {
-    // SAFETY: Reading `time_fd` on main thread; `message` is a valid NUL-terminated C string.
-    unsafe {
-        if !(*globals_retired::time_fd
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>())
-        .is_null()
-        {
-            crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message, None);
-        }
+    if reovim_base::editor_globals::startup_is_timed() {
+        crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message, None);
     }
 }
 

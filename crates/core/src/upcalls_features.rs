@@ -310,10 +310,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_ex_discard_current_exception();
     pub safe fn reovim_upcall_feat_ex_aborted_in_try() -> bool;
     pub safe fn reovim_upcall_feat_ex_update_force_abort();
-    pub fn reovim_upcall_feat_prof_startup_message(
-        mesg: *const u8,
-        start: *const core::ffi::c_void,
-    );
     pub safe fn reovim_upcall_feat_prof_reset();
     pub safe fn reovim_upcall_feat_prof_script_line_start();
     pub safe fn reovim_upcall_feat_prof_script_line_end();

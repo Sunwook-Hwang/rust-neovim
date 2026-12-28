@@ -3271,8 +3271,7 @@ pub(crate) fn reovim_highlight_colors_autocmd(before: bool, name: &CStr) -> bool
 }
 
 pub(crate) fn reovim_highlight_source_colors(pattern: &CStr) -> i32 {
-    // SAFETY: The pattern is NUL-terminated and only read.
-    unsafe { c_source_runtime_vim_lua(pattern.as_ptr().cast_mut().cast(), DIP_START + DIP_OPT) }
+    c_source_runtime_vim_lua(pattern, DIP_START + DIP_OPT)
 }
 
 pub(crate) fn reovim_highlight_group_event(name: ApiString, attribute: i32) {

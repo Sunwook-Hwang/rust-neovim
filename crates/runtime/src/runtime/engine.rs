@@ -12,7 +12,6 @@ use crate::value::{
 use crate::{
     environment::expand::expand_env_owned,
     filesystem::os_isdir,
-    options::vimrc_found,
     upcalls::{reovim_lua_exec_file, reovim_lua_exec_lines},
 };
 use core::{ffi::CStr, ptr};
@@ -138,6 +137,15 @@ fn alternate_rc(name: &mut [u8]) -> bool {
     alternate_rc_tail(&mut name[tail..len])
 }
 
+/// Puts the full name of the user's configuration file in $MYVIMRC, unless that has a value.
+fn name_vimrc(name: &CStr) {
+    const VARIABLE: &CStr = c"MYVIMRC";
+    if crate::environment::vim_getenv(VARIABLE).is_none() {
+        let full = crate::paths::native::full_name_text(name, false);
+        crate::environment::access::os_setenv(VARIABLE, &full, true);
+    }
+}
+
 pub(crate) fn reovim_do_source_ext(
     fname: Option<&CStr>,
     check_other: bool,
@@ -182,14 +190,8 @@ pub(crate) fn reovim_do_source_ext(
         return 1;
     }
     if text.is_none() {
-        // SAFETY: the name ends in a NUL, and no buffer is given.
-        let replaced = unsafe {
-            crate::autocmd::retired::has_autocmd(
-                retired::EVENT_SOURCECMD,
-                name.as_mut_ptr(),
-                ptr::null_mut(),
-            )
-        };
+        let replaced =
+            crate::autocmd::retired::has_autocmd(retired::EVENT_SOURCECMD, name_cstr(&name), None);
         if replaced && autocmd(retired::EVENT_SOURCECMD, name_cstr(&name)) {
             let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
             if ok {
@@ -211,8 +213,7 @@ pub(crate) fn reovim_do_source_ext(
     };
     verbose(2, fname);
     if is_vimrc == 1 {
-        // SAFETY: both names end in a NUL.
-        unsafe { vimrc_found(name.as_mut_ptr(), c"MYVIMRC".as_ptr().cast_mut().cast()) };
+        name_vimrc(name_cstr(&name));
     }
     let timed = retired::time_fd_active();
     let (mut relative, mut start, mut wait) = (0, 0, 0);

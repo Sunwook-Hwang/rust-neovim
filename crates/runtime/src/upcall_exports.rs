@@ -54,7 +54,10 @@ pub fn reovim_upcall_l4e_expand_rt_dir(
 pub fn reovim_upcall_l4e_set_ctx_runtime_cmd(xp: &reovim_base::expand::Expand, argument: &CStr) {
     rtr::set_context_in_runtime_cmd(xp, argument);
 }
-e!(reovim_upcall_l4e_runtimepath_default, (a: bool) -> *mut u8, rt::defaults::reovim_runtimepath_default(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_runtimepath_default(clean: bool) -> Option<Vec<u8>> {
+    rt::defaults::reovim_runtimepath_default(clean)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_do_in_runtimepath(
     name: &CStr,
@@ -90,7 +93,10 @@ pub fn reovim_upcall_rt_do_finish(
 pub fn reovim_upcall_rt_do_source(name: &CStr, check_other: bool, is_vimrc: i32) -> i32 {
     rt::commands::reovim_do_source(name, check_other, is_vimrc)
 }
-e!(reovim_upcall_rt_do_source_str, (str_: *const u8, traceback_name: *mut u8) -> i32, rt::commands::reovim_do_source_str(str_, traceback_name));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_do_source_str(text: &CStr, name: &CStr) -> i32 {
+    rt::commands::reovim_do_source_str(text, name)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString> {
     rt::reovim_estack_sfile(which)
@@ -103,13 +109,22 @@ pub fn reovim_upcall_rt_get_lib_dir() -> Option<reovim_base::allocation::HeapTex
 pub fn reovim_upcall_rt_script_autoload(name: &[u8], reload: bool) -> bool {
     rt::autoload::reovim_script_autoload(name, reload)
 }
-e!(reovim_upcall_rt_source_runtime, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime(name, flags));
-e!(reovim_upcall_rt_source_runtime_vim_lua, (name: *mut u8, flags: i32) -> i32, rt::source::reovim_source_runtime_vim_lua(name, flags));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_source_runtime(name: &CStr, flags: i32) -> i32 {
+    rt::source::reovim_source_runtime(name, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
+    rt::source::source_runtime_vim_lua(name, flags)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList {
     rt::stacktrace()
 }
-e!(reovim_upcall_rt_autoload_name, (name: *const u8, len: usize) -> *mut u8, rt::reovim_autoload_name(name, len));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_rt_autoload_name(name: &CStr) -> std::ffi::CString {
+    rt::reovim_autoload_name(name)
+}
 e!(
     safe reovim_upcall_rt_free_autoload_scriptnames,
     (),
@@ -124,7 +139,7 @@ e!(safe reovim_upcall_rt_rtp_generation, () -> u64, rt::cache::rtp_generation())
 e!(safe reovim_upcall_rt_runtime_inspect, (arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_inspect(arena));
 e!(safe reovim_upcall_rt_runtime_get_named, (lua: bool, patterns: &Array, all: bool, arena: Option<&mut Arena>) -> Array, rt::named::reovim_runtime_get_named(lua, patterns, all, arena));
 e!(safe reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: &Array, all: bool) -> Array, rt::named::reovim_runtime_get_named_thread(lua, patterns, all));
-e!(reovim_upcall_rt_did_set_runtimepackpath, (_args: *mut c_void) -> *const u8, rt::cache::reovim_did_set_runtimepackpath());
+e!(safe reovim_upcall_rt_did_set_runtimepackpath, () -> *const u8, rt::cache::reovim_did_set_runtimepackpath());
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_rt_cmd_source_buffer(command: &Exarg, ex_lua: bool) {
     rt::commands::reovim_cmd_source_buffer(command, ex_lua);

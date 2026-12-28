@@ -44,7 +44,6 @@ unsafe extern "C" {
     fn f_getloclist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getmousepos(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_getqflist(args: *mut Value, ret: *mut Value, data: EvalFuncData);
-    fn f_getscriptinfo(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_glob(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_glob2regpat(args: *mut Value, ret: *mut Value, data: EvalFuncData);
     fn f_globpath(args: *mut Value, ret: *mut Value, data: EvalFuncData);
@@ -472,7 +471,7 @@ const fn body(function: Function) -> Body {
         F::Getloclist => Raw(f_getloclist),
         F::Getmousepos => Raw(f_getmousepos),
         F::Getqflist => Raw(f_getqflist),
-        F::Getscriptinfo => Raw(f_getscriptinfo),
+        F::Getscriptinfo => Reads(runtime::retired::f_getscriptinfo),
         F::Glob => Raw(f_glob),
         F::Glob2regpat => Raw(f_glob2regpat),
         F::Globpath => Raw(f_globpath),

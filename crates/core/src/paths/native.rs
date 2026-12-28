@@ -181,9 +181,9 @@ pub unsafe fn character_len(path: *const u8) -> usize {
     }
 }
 
-pub unsafe fn fnamencmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings.
-    unsafe { super::compare::reovim_path_fnamencmp(a, b, n, PLATFORM) }
+/// Compares at most `len` bytes of two file names, with the rules of this system.
+pub fn fnamencmp(a: &CStr, b: &CStr, len: usize) -> i32 {
+    super::compare::fnamencmp_cstr(a, b, len, PLATFORM)
 }
 
 pub unsafe fn concat_fnames(a: *const u8, b: *const u8) -> *mut u8 {

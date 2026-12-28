@@ -1,5 +1,4 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
-use crate::allocation::xfree;
 use crate::paths::is_pathsep;
 use crate::unicode::{CHARTAB, CharTable};
 use core::{cell::RefCell, ffi::CStr, ptr};
@@ -101,16 +100,8 @@ fn lookup(src: &[u8], dst: &mut [u8]) -> Option<(Vec<u8>, usize)> {
             return None;
         }
         dst[len] = 0;
-        // SAFETY: `dst[..=len]` is NUL-terminated; returned pointer (if non-null) is owned and freed below.
-        let bytes = unsafe {
-            let raw = super::runtime::reovim_vim_getenv(dst.as_ptr());
-            if raw.is_null() {
-                return None;
-            }
-            let bytes = CStr::from_ptr(raw.cast()).to_bytes().to_vec();
-            xfree(raw.cast());
-            bytes
-        };
+        let name = CStr::from_bytes_until_nul(dst).ok()?;
+        let bytes = super::runtime::vim_getenv(name)?;
         return Some((bytes, start + len + usize::from(brace)));
     }
     if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {

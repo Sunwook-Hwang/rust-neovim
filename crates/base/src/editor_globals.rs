@@ -2626,6 +2626,20 @@ pub fn set_did_emsg_syntax(value: bool) {
     DID_EMSG_SYNTAX.store(value, Ordering::Relaxed);
 }
 
+static STARTUP_IS_TIMED: AtomicBool = AtomicBool::new(false);
+
+/// Whether `--startuptime` is writing its report (`time_fd` is not null in C).
+#[inline]
+pub fn startup_is_timed() -> bool {
+    STARTUP_IS_TIMED.load(Ordering::Relaxed)
+}
+
+/// Set when the report of `--startuptime` begins and ends.
+#[inline]
+pub fn set_startup_is_timed(value: bool) {
+    STARTUP_IS_TIMED.store(value, Ordering::Relaxed);
+}
+
 /// Whether packages have been sourced (`did_source_packages`).
 #[inline]
 pub fn did_source_packages() -> bool {

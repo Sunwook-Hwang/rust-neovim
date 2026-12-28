@@ -276,7 +276,9 @@ pub fn home_replace_into(src: &[u8], dst: &mut [u8], one: bool) -> usize {
                 let mut b_z = Vec::with_capacity(b.len() + 1);
                 b_z.extend_from_slice(b);
                 b_z.push(0);
-                crate::paths::native::fnamencmp(a_z.as_ptr(), b_z.as_ptr(), b.len()) == 0
+                let [a_z, b_z] =
+                    [&a_z, &b_z].map(|name| CStr::from_bytes_until_nul(name).unwrap_or_default());
+                crate::paths::native::fnamencmp(a_z, b_z, b.len()) == 0
             },
         );
         if !modified_alloc.is_null() {

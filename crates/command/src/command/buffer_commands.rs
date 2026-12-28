@@ -536,10 +536,8 @@ pub(crate) fn reovim_ex_compiler(e: &mut ExCommand<'_>) {
     unlet(LOCAL);
     let mut path = vec![0u8; e.arg().len() + 14];
     format_compiler_path_slice(&mut path, e.arg());
-    // SAFETY: `path` is a writable NUL-terminated name.
-    let sourced = unsafe {
-        crate::command::ex_docmd_retired::source_runtime_vim_lua(path.as_mut_ptr(), id(16))
-    };
+    let script = CStr::from_bytes_until_nul(&path).unwrap_or_default();
+    let sourced = crate::command::ex_docmd_retired::source_runtime_vim_lua(script, id(16));
     if sourced == 0 {
         buffer_message(BufferMessage::CompilerNotSupported(e.arg()));
     }

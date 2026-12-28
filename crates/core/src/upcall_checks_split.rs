@@ -348,11 +348,6 @@ check_upcall_same!(
     reovim_features::reovim_upcall_feat_prof_start
 );
 check_upcall_same!(
-    reovim_upcall_feat_prof_startup_message,
-    reovim_state::upcalls_features::reovim_upcall_feat_prof_startup_message,
-    reovim_features::reovim_upcall_feat_prof_startup_message
-);
-check_upcall_same!(
     reovim_upcall_feat_prof_sub_wait,
     reovim_state::upcalls_features::reovim_upcall_feat_prof_sub_wait,
     reovim_features::reovim_upcall_feat_prof_sub_wait

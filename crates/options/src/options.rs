@@ -992,6 +992,13 @@ fn encoded_glyph(text: &CStr) -> (u32, usize) {
 fn duplicate_option_text(text: &[u8]) -> *mut u8 {
     OptionText::copy_of(text).into_raw()
 }
+/// Compiles 'spellcapcheck' of `window`; the text of an error, or null.
+fn compile_spell_cap(window: reovim_base::typed_refs::LiveWindow<'_>) -> *const u8 {
+    window.read_linked(win::SYNTAX).map_or(
+        ptr::null(),
+        crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap,
+    )
+}
 export!(reovim_optval_free, (value:OptionValue) -> (), {
     if value.kind==2 { free_option(value.data.string.data); }
 });
@@ -3126,8 +3133,8 @@ export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
     let name = reovim_base::typed_refs::LiveSynBlock::from_raw(syntax.as_ptr())
         .expect("live synblock")
         .text_ptr(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
-    if let Some(mut output) = format_spelllang_runtime_glob(bytes(name)) {
-        crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(output.as_mut_ptr(), 1);
+    if let Some(output) = format_spelllang_runtime_glob(bytes(name)) {
+        crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(CStr::from_bytes_until_nul(&output).unwrap_or_default(), 1);
     }
 });
 export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, old_global:OptionValue, old_local:OptionValue, new:OptionValue, error:*const u8) -> (), {
@@ -3506,17 +3513,6 @@ export!(reovim_copy_winopt, (from:*mut c_void, to:*mut c_void) -> (), {
         }
     }
     reovim_check_winopt(to);
-});
-export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), {
-    if filename.is_null() || environment.is_null() { return; }
-    let value = crate::options::retired::vim_getenv(environment);
-    if value.is_null() {
-        let name = crate::paths::retired::entry_full_name_save(filename,false);
-        if !name.is_null() {
-            crate::environment::reovim_os_setenv(environment,name,1);
-            crate::allocation::xfree(name.cast());
-        }
-    } else { crate::allocation::xfree(value.cast()); }
 });
 pub extern "C" fn reovim_did_set_xhistory(args: &mut OptionSet<'_>) -> *const u8 {
     let size = args.number().get() as i32;
@@ -4113,7 +4109,9 @@ export!(reovim_didset_options, () -> (), {
     reovim_didset_string_options();
     crate::upcalls_l3::reovim_upcall_l3_spell_check_msm();
     crate::upcalls_l3::reovim_upcall_l3_spell_check_sps();
-    crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(load(reovim_base::live_state::current_window_ptr(),crate::value::window::WIN_SYNTAX));
+    if let Some(window) = reovim_base::live_state::current_window() {
+        compile_spell_cap(window);
+    }
     crate::upcalls_l3::reovim_upcall_l3_spell_option();
     store_cedit_key();
     store_breakat();

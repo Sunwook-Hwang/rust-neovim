@@ -4,12 +4,12 @@ use super::{
     search::{path_limit, runtime_option},
 };
 use crate::{
-    allocation::xfree,
     filesystem::os_isdir,
     options::{GivenValue, set_value_or_report},
 };
 use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use std::ffi::CString;
 fn pack_root_prefix_len(path: &[u8]) -> usize {
     let head =
         reovim_base::paths::past_head_offset(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
@@ -25,14 +25,11 @@ fn pack_root_prefix_len(path: &[u8]) -> usize {
     (separators[0] + 1).min(path.len())
 }
 
-fn roots(fname: &CStr) -> *mut u8 {
-    let bytes = fname.to_bytes();
-    let keep = pack_root_prefix_len(bytes);
-    let mut buf = Vec::with_capacity(keep + 1);
-    buf.extend_from_slice(&bytes[..keep]);
-    buf.push(0);
-    // SAFETY: `buf` is an owned NUL-terminated copy of the pack root prefix of `fname`.
-    unsafe { crate::paths::native::fix_name(buf.as_mut_ptr()) }
+/// The full name of the directory that holds the package `fname`.
+fn roots(fname: &CStr) -> CString {
+    let keep = pack_root_prefix_len(fname.to_bytes());
+    let prefix = CString::new(&fname.to_bytes()[..keep]).expect("a part of a name has no NUL");
+    crate::paths::native::fix_name_text(&prefix)
 }
 // Match the first occurrence of "after" using package-insertion separator rules.
 fn after_component(buf: &[u8]) -> bool {
@@ -61,22 +58,11 @@ fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 return Some((insertion.unwrap_or(current), Some(current)));
             }
             if insertion.is_none() {
-                // SAFETY: `scratch` is a NUL-terminated buffer of `path_limit()` bytes and `root` is a valid `CStr`.
-                unsafe {
-                    crate::paths::native::add_pathsep(&mut scratch);
-                    let full = crate::paths::native::fix_name(scratch.as_ptr());
-                    if full.is_null() {
-                        return None;
-                    }
-                    if crate::paths::native::fnamencmp(
-                        full,
-                        root.as_ptr().cast(),
-                        root.count_bytes(),
-                    ) == 0
-                    {
-                        insertion = Some(offset);
-                    }
-                    xfree(full.cast());
+                crate::paths::native::add_pathsep(&mut scratch);
+                let entry = CStr::from_bytes_until_nul(&scratch).unwrap_or_default();
+                let full = crate::paths::native::fix_name_text(entry);
+                if crate::paths::native::fnamencmp(&full, root, root.count_bytes()) == 0 {
+                    insertion = Some(offset);
                 }
             }
         }
@@ -125,44 +111,34 @@ fn build_rtp_with_pack_dir(
 }
 
 pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
-    let root = roots(fname);
-    if root.is_null() {
+    let Some((keep, after_insert)) = positions(&roots(fname)) else {
         return 0;
+    };
+    let afterdir = crate::paths::native::join(fname, c"after");
+    let has_after = if is_pack {
+        reovim_pack_has_entries(&afterdir)
+    } else {
+        os_isdir(&afterdir)
+    };
+    let old_rtp = super::retired::rtp_cstring();
+    let file = fname.to_bytes();
+    let ad = afterdir.to_bytes();
+    let addlen = file.len() + 1;
+    let afterlen = if has_after { ad.len() + 1 } else { 0 };
+    let (new_rtp, first, after_pos) = build_rtp_with_pack_dir(
+        old_rtp.as_bytes(),
+        file,
+        has_after.then_some(ad),
+        keep,
+        after_insert,
+    );
+    let new_rtp = CStr::from_bytes_with_nul(&new_rtp).expect("one NUL ends the new value");
+    let valid = super::cache::is_valid();
+    set_value_or_report(runtime_option(), GivenValue::Text(new_rtp), 0);
+    if valid && !is_pack {
+        super::cache::splice_pack_dir(file, ad, first, after_pos, addlen, afterlen);
     }
-    // SAFETY: `root` and `afterdir` are NUL-terminated allocations and `p_rtp` is read on the main thread.
-    unsafe {
-        let insertion = positions(CStr::from_ptr(root.cast()));
-        xfree(root.cast());
-        let Some((keep, after_insert)) = insertion else {
-            return 0;
-        };
-        let afterdir = crate::paths::native::concat_fnames(
-            fname.as_ptr().cast_mut().cast(),
-            c"after".as_ptr().cast(),
-        );
-        let ad_cstr = CStr::from_ptr(afterdir.cast());
-        let has_after = if is_pack {
-            reovim_pack_has_entries(ad_cstr)
-        } else {
-            os_isdir(ad_cstr)
-        };
-        let old_rtp = super::retired::rtp_cstring();
-        let old = old_rtp.as_bytes();
-        let file = fname.to_bytes();
-        let ad = ad_cstr.to_bytes();
-        let addlen = file.len() + 1;
-        let afterlen = if has_after { ad.len() + 1 } else { 0 };
-        let (new_buf, first, after_pos) =
-            build_rtp_with_pack_dir(old, file, has_after.then_some(ad), keep, after_insert);
-        let valid = super::cache::is_valid();
-        let value = CStr::from_bytes_until_nul(&new_buf).unwrap_or(c"");
-        set_value_or_report(runtime_option(), GivenValue::Text(value), 0);
-        if valid && !is_pack {
-            super::cache::splice_pack_dir(file, ad, first, after_pos, addlen, afterlen);
-        }
-        xfree(afterdir.cast());
-        1
-    }
+    1
 }
 
 #[cfg(test)]

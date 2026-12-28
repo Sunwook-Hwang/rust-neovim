@@ -28,7 +28,7 @@ pub use reovim_state::autocmd_facade::retired::{
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
 
-// `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
+pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::message::{
     reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,
     reovim_msg_end as msg_end, reovim_msg_ext_set_kind as msg_ext_set_kind,
@@ -38,17 +38,6 @@ use crate::message::{
 pub(super) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
 };
-#[cfg(windows)]
-pub(super) fn forward_slash(name: *mut u8) {
-    // SAFETY: Caller passes a valid mutable NUL-terminated path pointer.
-    let slice = unsafe {
-        let len = reovim_base::text::length(name);
-        core::slice::from_raw_parts_mut(name, len)
-    };
-    reovim_base::paths::forward_slash_bytes(slice);
-}
-
-pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::os_time::entry_os_now as os_now;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
@@ -85,7 +74,6 @@ pub(super) use crate::value::window::retired::win_goto;
 pub(super) use crate::value::window::retired::win_init_empty;
 pub(super) use crate::value::window::retired::win_remove;
 
-pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 pub(super) use crate::paths::retired::entry_path_tail as path_tail;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_prof_child_enter as prof_child_enter;
@@ -108,7 +96,7 @@ pub(super) use reovim_expr::value::expression::evaluator::vars::{
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.
 pub(crate) const NUM_EVENTS: usize = 145;
-// VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
+// VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
@@ -662,10 +650,6 @@ entry_fn!(
         data: *mut ApiObject,
     ) -> (),
     context::reovim_autocmd_defer(event, fname, fname_io, group, buf, eap, data)
-);
-entry_fn!(
-    has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool,
-    execution::reovim_autocmd_has_match(event, sfname, buf, NO_HOST)
 );
 entry_fn!(
     autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32,

@@ -125,7 +125,6 @@ unsafe extern "C-unwind" {
         flags: i32,
     ) -> i32;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
-    pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
 }
 
 // The names that the generic completion asks for one at a time: the completion is lent, so the

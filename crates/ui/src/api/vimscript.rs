@@ -176,8 +176,9 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
     let mut result = ApiOwned::default();
     {
         let mut guard = ExecCaptureGuard::enter(id, o.output, &state, e, &mut result);
-        // SAFETY: `src.data` is a NUL-terminated caller string on the main thread.
-        unsafe { source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast()) };
+        // SAFETY: `src.data` is null for an empty text, or ends in a NUL.
+        let text = unsafe { (!src.data.is_null()).then(|| CStr::from_ptr(src.data.cast())) };
+        source_text(text.unwrap_or_default(), c"nvim_exec2()");
         guard.completed = true;
     }
     result

@@ -5,10 +5,9 @@ use super::{
     source::{AFTER, ALL, reovim_source_in_path_vim_lua, source_runtime_vim_lua},
 };
 use crate::{
-    allocation::xfree, upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
-    value::abi_types::Exarg,
+    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 const ALL_DIRS: i32 = ALL | 2;
 const NO_AFTER: i32 = 64;
@@ -33,24 +32,16 @@ fn source_files(dir: &CStr, suffix: &[u8]) {
         super::source::source_vim_lua(files, all, None);
     });
 }
-fn reovim_load_pack_plugin(opt: bool, fname: &CStr) -> i32 {
-    // SAFETY: `fname` is a valid `CStr` path and FFI calls run on the main thread.
-    unsafe {
-        let absolute = crate::paths::native::fix_name(fname.as_ptr().cast_mut().cast());
-        let dir = CStr::from_ptr(absolute.cast());
-        source_files(dir, b"/plugin/**/*");
-        if opt
-            && reovim_expr::value::expression::evaluator::eval_to_number(
-                c"g:did_load_filetypes",
-                false,
-            ) > 0
-        {
-            do_cmdline_cmd(c"augroup filetypedetect");
-            source_files(dir, b"/ftdetect/*");
-            do_cmdline_cmd(c"augroup END");
-        }
-        xfree(absolute.cast());
-        1
+fn reovim_load_pack_plugin(opt: bool, fname: &CStr) {
+    let dir = crate::paths::native::fix_name_text(fname);
+    source_files(&dir, b"/plugin/**/*");
+    if opt
+        && reovim_expr::value::expression::evaluator::eval_to_number(c"g:did_load_filetypes", false)
+            > 0
+    {
+        do_cmdline_cmd(c"augroup filetypedetect");
+        source_files(&dir, b"/ftdetect/*");
+        do_cmdline_cmd(c"augroup END");
     }
 }
 fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode) {
@@ -137,14 +128,8 @@ pub fn reovim_ex_packloadall(e: &Exarg) {
         reovim_load_start_packages();
     }
 }
-fn prof_startup_message(msg: &CStr) {
-    // SAFETY: `msg` is a static NUL-terminated profiling label on the main thread.
-    unsafe {
-        crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
-            msg.as_ptr().cast(),
-            ptr::null(),
-        );
-    }
+fn time_message(message: &CStr) {
+    crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message, None);
 }
 
 pub(crate) fn reovim_load_plugins() {
@@ -165,13 +150,13 @@ pub(crate) fn reovim_load_plugins() {
         super::retired::with_rtp(|rtp| reovim_source_in_path_vim_lua(rtp, pattern, ALL | NO_AFTER));
     }
     drop(rtp_snapshot);
-    prof_startup_message(c"loading rtp plugins");
+    time_message(c"loading rtp plugins");
     if !reovim_base::editor_globals::did_source_packages() {
         reovim_load_start_packages();
     }
-    prof_startup_message(c"loading packages");
+    time_message(c"loading packages");
     source_runtime_vim_lua(pattern, ALL | AFTER);
-    prof_startup_message(c"loading after plugins");
+    time_message(c"loading after plugins");
 }
 /// `:packadd`.
 pub fn reovim_ex_packadd(e: &Exarg) {
