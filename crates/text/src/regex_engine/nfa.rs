@@ -417,8 +417,9 @@ pub(super) fn nfa_regtry(prog: &NfaProgram, col: i32, time: *mut u64, timed_out:
         if prog.zgroups {
             cleanup_zsubexpr();
             let mut groups = ExtMatch::default();
-            for i in 1..subs.syntax.used as usize {
-                let Capture { start, end } = subs.syntax.positions[i];
+            let used = subs.syntax.used as usize;
+            let captures = subs.syntax.positions.iter().enumerate();
+            for (i, &Capture { start, end }) in captures.take(used).skip(1) {
                 if start.line >= 0 && start.line == end.line && end.col >= start.col {
                     let text = matched_line(start.line).offset(start.col as isize);
                     let len = (end.col - start.col) as usize;
