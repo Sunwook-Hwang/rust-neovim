@@ -1,5 +1,6 @@
 //! Evaluator builtin bodies use typed Native editor services.
 use super::*;
+use crate::event::server;
 use crate::value::expression::safe_tv;
 use builtin_funcs_retired as bfr;
 use core::ffi::CStr;
@@ -90,33 +91,17 @@ pub fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    let arg_address = args
-        .first()
-        .map(|arg0| crate::value::duplicate_bytes(safe_tv::get_string(arg0).to_bytes()));
-    // SAFETY: `ret` is a valid reference on the editor main thread; server RPC C FFI owns address strings.
-    unsafe {
-        let address = arg_address
-            .unwrap_or_else(|| crate::event::server::reovim_server_address_new(ptr::null()));
-        let result = crate::event::server::reovim_server_start(address);
-        crate::allocation::xfree(address.cast());
-        if result != 0 {
-            bfr::builtin_server_error(result);
-            return;
-        }
-        let mut count = 0;
-        let addresses = crate::event::server::reovim_server_address_list(&mut count);
-        let list = if count > 0 && !addresses.is_null() {
-            core::slice::from_raw_parts(addresses, count)
-        } else {
-            &[]
-        };
-        if let Some((&last, rest)) = list.split_last() {
-            ValueMut::from_value(ret).set_owned_string(last);
-            for &entry in rest {
-                crate::allocation::xfree(entry.cast());
-            }
-        }
-        crate::allocation::xfree(addresses.cast());
+    let address = args.first().map_or_else(
+        || server::new_address(None),
+        |arg0| safe_tv::get_string(arg0).to_owned(),
+    );
+    let result = server::start(Some(&address));
+    if result != 0 {
+        bfr::builtin_server_error(result);
+        return;
+    }
+    if let Some(address) = server::addresses().last() {
+        ValueMut::from_value(ret).set_bytes(address.to_bytes());
     }
 }
 
@@ -129,11 +114,10 @@ pub fn reovim_builtin_serverstop(args: &mut [Value], ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    let Some(addr) = TypvalRef::from_ref(&args[0]).as_str_ptr() else {
+    if TypvalRef::from_ref(&args[0]).as_str_ptr().is_none() {
         return;
-    };
-    // SAFETY: `addr` is a NUL-terminated server endpoint string on the editor main thread.
-    let stopped = unsafe { crate::event::server::reovim_server_stop(addr, false) };
+    }
+    let stopped = server::stop(safe_tv::get_string(&args[0]), false);
     safe_tv::set_number(ret, i64::from(stopped));
 }
 

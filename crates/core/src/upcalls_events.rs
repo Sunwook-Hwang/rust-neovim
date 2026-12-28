@@ -133,7 +133,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ch_incref_native(c: *mut c_void);
     pub fn reovim_upcall_ev_ch_decref_native(c: *mut c_void);
     pub fn reovim_upcall_ev_ch_close_native(id: u64, part: i32, error: *mut *const u8) -> bool;
-    pub fn reovim_upcall_ev_ch_from_connection_native(watcher: *mut c_void);
     pub fn reovim_upcall_ev_ch_reader_free_native(r: *mut Reader);
     pub fn reovim_upcall_ev_ch_create_event_native(c: *mut c_void, source: *const u8);
     pub fn reovim_upcall_ev_ch_terminal_alloc_native(buf: *mut c_void, c: *mut c_void);
@@ -367,7 +366,6 @@ mod test_stubs {
         reovim_upcall_ev_ch_incref_native(*mut c_void);
         reovim_upcall_ev_ch_decref_native(*mut c_void);
         reovim_upcall_ev_ch_close_native(u64, i32, *mut *const u8) -> bool;
-        reovim_upcall_ev_ch_from_connection_native(*mut c_void);
         reovim_upcall_ev_ch_reader_free_native(*mut Reader);
         reovim_upcall_ev_ch_create_event_native(*mut c_void, *const u8);
         reovim_upcall_ev_ch_terminal_alloc_native(*mut c_void, *mut c_void);

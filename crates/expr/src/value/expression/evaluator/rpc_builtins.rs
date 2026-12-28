@@ -209,40 +209,26 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
 
 pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
     let include_peers = should_include_peers(args);
-    let mut api_items: Vec<ApiObject> = Vec::new();
-    // SAFETY: `addresses`, `list`, and `server_peers` satisfy main-thread FFI contracts.
+    let addresses = crate::event::server::addresses();
+    let mut list = result.alloc_list(addresses.len() as isize);
+    if let Some(list) = list.as_mut() {
+        for address in &addresses {
+            list.append_bytes(address.to_bytes());
+        }
+    }
+    // SAFETY: the arguments point into `addresses`, which outlives the call that reads them, and the answer
+    // lives in `arena` until the end of the block.
     unsafe {
-        let mut count = 0;
-        let addresses = funcs_retired::native::server_address_list(&mut count);
-        let mut list = result.alloc_list(count as isize);
-        let address_slice = if addresses.is_null() || count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(addresses, count)
-        };
-        if include_peers {
-            api_items.reserve(address_slice.len());
-        }
-        for &address in address_slice {
-            if let Some(list_mut) = list.as_mut() {
-                list_mut.append_allocated_string(address);
-                if include_peers {
-                    let size = if address.is_null() {
-                        0
-                    } else {
-                        core::ffi::CStr::from_ptr(address.cast()).count_bytes()
-                    };
-                    api_items.push(api_object::string(ApiString {
-                        data: address,
-                        size,
-                    }));
-                }
-            } else {
-                allocation::xfree(address.cast());
-            }
-        }
-        allocation::xfree(addresses.cast());
         if include_peers && let Some(list_mut) = list.as_mut() {
+            let mut api_items: Vec<ApiObject> = addresses
+                .iter()
+                .map(|address| {
+                    api_object::string(ApiString {
+                        data: address.as_ptr().cast_mut().cast(),
+                        size: address.count_bytes(),
+                    })
+                })
+                .collect();
             let mut arg = ApiObject {
                 kind: API_OBJECT_ARRAY,
                 data: ApiData {

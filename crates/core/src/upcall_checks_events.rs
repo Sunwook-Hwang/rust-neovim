@@ -120,7 +120,6 @@ check_upcall_ev!(
 check_upcall_ev!(reovim_upcall_ev_ch_incref_native, (*mut c_void));
 check_upcall_ev!(reovim_upcall_ev_ch_decref_native, (*mut c_void));
 check_upcall_ev!(reovim_upcall_ev_ch_close_native, (u64, i32, *mut *const u8) -> bool);
-check_upcall_ev!(reovim_upcall_ev_ch_from_connection_native, (*mut c_void));
 check_upcall_ev!(reovim_upcall_ev_ch_reader_free_native, (*mut Reader));
 check_upcall_ev!(
     reovim_upcall_ev_ch_create_event_native,

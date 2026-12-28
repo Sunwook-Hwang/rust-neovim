@@ -154,6 +154,10 @@ impl StreamHandle {
         matches!(self.kind, HandleKind::Idle)
     }
 
+    pub const fn is_tcp(self) -> bool {
+        matches!(self.kind, HandleKind::Tcp)
+    }
+
     pub const fn is_tty(self) -> bool {
         matches!(self.kind, HandleKind::Tty)
     }
@@ -302,13 +306,70 @@ impl StreamHandle {
         ))
     }
 
-    /// The next client of `server` as a stream of its own.
-    ///
-    /// # Safety
-    /// `server` is a listening pipe or socket of the main loop, a socket when `tcp` is set.
-    pub unsafe fn accept(server: *mut c_void, tcp: bool) -> UvResult<Self> {
-        let client = if tcp { Self::tcp()? } else { Self::pipe()? };
-        // SAFETY: the caller has the server, and the client is a new handle of the same kind.
+    /// Gives a socket its address. The status of libuv, which tells of an address in use only at `listen`.
+    pub fn bind_tcp(self, address: SocketAddr) -> i32 {
+        match self.raw() {
+            Ok(socket) if self.is_tcp() => {
+                let address = SocketStorage::for_address(address);
+                // SAFETY: an active socket; libuv copies the address before it returns.
+                unsafe { ffi::uv_tcp_bind(socket, address.ptr(), 0) }
+            }
+            _ => INVALID.0,
+        }
+    }
+
+    /// Gives a pipe its name. One that is too long is refused and not cut.
+    pub fn bind_pipe(self, name: &CStr) -> i32 {
+        const NO_TRUNCATE: u32 = 1;
+        match self.raw() {
+            Ok(pipe) if self.kind == HandleKind::Pipe => {
+                let bytes = name.to_bytes();
+                // SAFETY: an active pipe; libuv copies the name before it returns.
+                unsafe { ffi::uv_pipe_bind2(pipe, bytes.as_ptr(), bytes.len(), NO_TRUNCATE) }
+            }
+            _ => INVALID.0,
+        }
+    }
+
+    /// Waits for clients of a pipe or socket that has its address. `clients` runs from the loop for each of
+    /// them with the status, and takes it with `accept`.
+    pub fn listen(self, backlog: i32, clients: impl Fn(i32) + 'static) -> i32 {
+        let Ok(server) = self.raw() else {
+            return INVALID.0;
+        };
+        if self.kind != HandleKind::Pipe && !self.is_tcp() {
+            return INVALID.0;
+        }
+        let clients: Rc<dyn Fn(i32)> = Rc::new(clients);
+        let previous = with_active(self.id, self.kind, |entry| entry.clients.replace(clients));
+        drop(previous);
+        // SAFETY: an active pipe or socket.
+        unsafe { ffi::uv_listen(server, backlog, connection) }
+    }
+
+    /// The port that a socket has, which the system chose when its address had none.
+    pub fn port(self) -> Option<u16> {
+        let socket = self.raw().ok().filter(|_| self.is_tcp())?;
+        SocketStorage::filled(|storage, len| {
+            // SAFETY: an active socket; libuv writes at most `len` bytes before it returns.
+            unsafe { ffi::uv_tcp_getsockname(socket, storage, len) }
+        })
+        .map(|address| address.port())
+    }
+
+    /// The next client of a listening server as a stream of its own.
+    pub fn accept(self) -> UvResult<Self> {
+        let server = with_active(self.id, self.kind, |entry| {
+            entry.clients.as_ref().map(|_| entry.raw.ptr())
+        })?
+        .ok_or(INVALID)?;
+        let client = if self.is_tcp() {
+            Self::tcp()?
+        } else {
+            Self::pipe()?
+        };
+        // SAFETY: a server that `listen` was called for and a new handle of the same kind. Without a
+        // client that waits the status is an error.
         let status = unsafe { ffi::uv_accept(server, client.raw()?) };
         if status != 0 {
             client.close(|| {});
@@ -355,6 +416,17 @@ unsafe extern "C" fn connected(request: *mut c_void, status: i32) {
         // SAFETY: libuv completes each request that a connect submitted exactly once.
         let connect = unsafe { Request::<Connect>::take(request) }.data;
         (connect.0)(status);
+    });
+}
+
+unsafe extern "C" fn connection(handle: *mut c_void, status: i32) {
+    run_trampoline(|| {
+        // SAFETY: libuv passes a handle of the registry that `listen` was called for.
+        let id = unsafe { handle_id(handle) };
+        let clients = MAIN.with_borrow_mut(|state| state.handles.get_mut(id?)?.clients.clone());
+        if let Some(clients) = clients {
+            clients(status);
+        }
     });
 }
 

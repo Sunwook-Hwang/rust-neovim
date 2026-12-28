@@ -225,7 +225,8 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
             }
             false
         } else {
-            !listen.is_null() && super::ex_docmd_retired::server_stop(listen, true)
+            !listen.is_null()
+                && super::ex_docmd_retired::server_stop(CStr::from_ptr(listen.cast()), true)
         };
         let environment = super::ex_docmd_retired::reovim_command_restart_environment();
         let variables = &mut *environment.cast::<crate::value::Dict>();
@@ -398,7 +399,9 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
                 restart_error(3, FormatArg::from_ptr(ptr::null()));
             }
         }
-        if stopped && super::ex_docmd_retired::server_start(listen) != 0 {
+        if stopped
+            && super::ex_docmd_retired::server_start(Some(CStr::from_ptr(listen.cast()))) != 0
+        {
             restart_error(4, FormatArg::from_ptr(listen));
         }
         if cfg!(windows) {

@@ -25,9 +25,6 @@ macro_rules! trampoline {
 
 trampoline!(process_closed(handle: *mut c_void) => crate::event::libuv_proc::handle_process_closed);
 trampoline!(process_exited(handle: *mut c_void, status: i64, signal: i32) => crate::event::libuv_proc::handle_process_exited);
-trampoline!(socket_connection(handle: *mut c_void, status: i32) => crate::event::socket::handle_socket_connection);
-trampoline!(socket_closed(handle: *mut c_void) => crate::event::socket::handle_socket_closed);
-trampoline!(socket_retry_closed(handle: *mut c_void) => crate::event::socket::handle_socket_retry_closed);
 
 #[cfg(windows)]
 trampoline!(win_pty_free_console(console: *mut c_void) => crate::os_win_conpty::reovim_os_conpty_free);

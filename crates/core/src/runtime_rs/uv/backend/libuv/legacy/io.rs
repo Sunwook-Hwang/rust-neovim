@@ -1,7 +1,7 @@
 //! Native stream buffers and request storage borrowed from editor streams and sockets.
 
 use super::super::{handles::stream::decode_sockaddr_bytes, raw_main_loop};
-use super::{ffi, lookup_native_addresses, run_loop, tcp_socket_name, write_native_buffers};
+use super::{ffi, lookup_native_addresses, run_loop, write_native_buffers};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -110,48 +110,39 @@ pub fn write_file(fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
     }
 }
 
-pub unsafe fn resolve_socket(
-    loop_: *mut c_void,
-    host: *const u8,
-    port: *const u8,
+/// The stream addresses of a host and port, in the order of the resolver. Without a port theirs is 0. A
+/// `numeric` port is not looked up by name.
+pub fn resolve_stream_addresses(
+    host: &CStr,
+    port: Option<&CStr>,
     numeric: bool,
-) -> Result<*mut c_void, i32> {
+) -> Result<Vec<SocketAddr>, i32> {
     let hints = AddrInfoHints::stream(numeric);
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
-    unsafe {
-        let mut req = [0u64; 20];
-        let status = lookup_native_addresses(
-            loop_,
+    let mut req = [0u64; 20];
+    // SAFETY: the main loop is initialized, the names are C strings, and without a callback libuv is done
+    // with the request when it returns.
+    let status = unsafe {
+        lookup_native_addresses(
+            raw_main_loop(),
             req.as_mut_ptr().cast(),
             ptr::null(),
-            host,
-            port,
-            (&raw const hints).cast(),
-        );
-        if status == 0 {
-            Ok(req
-                .as_ptr()
-                .cast::<u8>()
-                .add(UV_GETADDRINFO_ADDRINFO_OFFSET)
-                .cast::<*mut c_void>()
-                .read())
-        } else {
-            Err(status)
-        }
-    }
-}
-
-/// The addresses of a host and port to connect to, in the order of the resolver.
-pub fn resolve_stream_addresses(host: &CStr, port: &CStr) -> Result<Vec<SocketAddr>, i32> {
-    // SAFETY: the main loop is initialized and both names are C strings. The list of the resolver is read
-    // while it is live, each address with the length that it comes with, and freed once.
-    unsafe {
-        let head = resolve_socket(
-            raw_main_loop(),
             host.as_ptr().cast(),
-            port.as_ptr().cast(),
-            true,
-        )?;
+            port.map_or(ptr::null(), |port| port.as_ptr().cast()),
+            (&raw const hints).cast(),
+        )
+    };
+    if status != 0 {
+        return Err(status);
+    }
+    // SAFETY: the request succeeded, so it holds the list of the resolver. That is read while it is live,
+    // each address with the length that it comes with, and freed once.
+    unsafe {
+        let head = req
+            .as_ptr()
+            .cast::<u8>()
+            .add(UV_GETADDRINFO_ADDRINFO_OFFSET)
+            .cast::<*mut c_void>()
+            .read();
         let mut addresses = Vec::new();
         let mut node = head;
         while !node.is_null() {
@@ -165,17 +156,6 @@ pub fn resolve_stream_addresses(host: &CStr, port: &CStr) -> Result<Vec<SocketAd
         }
         ffi::uv_freeaddrinfo(head);
         Ok(addresses)
-    }
-}
-
-pub unsafe fn socket_port(tcp: *mut c_void) -> u16 {
-    // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
-    unsafe {
-        let mut sas = [0u8; 128];
-        let mut len = sas.len() as i32;
-        tcp_socket_name(tcp, sas.as_mut_ptr().cast(), &mut len);
-        // Both `sockaddr_in.sin_port` and `sockaddr_in6.sin6_port` sit at byte offset 2 (big-endian).
-        u16::from_be_bytes([sas[2], sas[3]])
     }
 }
 
@@ -206,42 +186,6 @@ pub unsafe fn flush_terminal_output(
     }
     // SAFETY: this is the terminal's private write loop and it cannot outlive this call.
     unsafe { run_loop(loop_, 0) };
-}
-
-/// Iterator over `ai_addr` pointers in a libuv `struct addrinfo` linked list.
-pub struct AddrInfoIter {
-    next: *mut c_void,
-}
-
-/// # Safety
-/// `head` must be null or a live `struct addrinfo` list returned by `resolve_socket`
-/// that outlives the returned iterator.
-pub unsafe fn iter_addresses(head: *mut c_void) -> AddrInfoIter {
-    AddrInfoIter { next: head }
-}
-
-impl Iterator for AddrInfoIter {
-    type Item = *mut c_void;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next.is_null() {
-            return None;
-        }
-        let current = self.next;
-        // SAFETY: `iter_addresses` guarantees every node in the list is a live `struct addrinfo`.
-        unsafe {
-            self.next = current
-                .byte_add(AI_NEXT_OFFSET)
-                .cast::<*mut c_void>()
-                .read();
-            Some(
-                current
-                    .byte_add(AI_ADDRESS_OFFSET)
-                    .cast::<*mut c_void>()
-                    .read(),
-            )
-        }
-    }
 }
 
 #[cfg(test)]

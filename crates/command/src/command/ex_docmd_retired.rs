@@ -535,8 +535,7 @@ extern "C-unwind" fn find_pattern_in_path(
     }
 }
 pub(super) use crate::event::channel::reovim_channel_close_native;
-pub(super) use crate::event::server::entry_server_start as server_start;
-pub(crate) use crate::event::server::entry_server_stop as server_stop;
+pub(super) use crate::event::server::{start as server_start, stop as server_stop};
 pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
 pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
 use crate::message::reovim_emsg_multiline as emsg_multiline;

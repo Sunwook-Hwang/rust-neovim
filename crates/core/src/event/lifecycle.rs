@@ -76,7 +76,7 @@ pub fn reovim_event_teardown() -> bool {
         events.run();
         loop_state::poll_main_loop(0);
         crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
-        server::teardown_native();
+        server::teardown();
         channel::reovim_channel_channel_teardown();
         proc::teardown();
         crate::runtime_rs::uv::discard_scheduled();

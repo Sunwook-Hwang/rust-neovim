@@ -17,6 +17,7 @@ use std::{
     io::Write as _,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
+    rc::Rc,
 };
 
 #[cfg(unix)]
@@ -112,6 +113,8 @@ struct Entry {
     waker: Option<wakeup::Waker>,
     /// Set for a byte stream of the editor.
     stream: Option<pipe::StreamPart>,
+    /// Hears of each client of a server.
+    clients: Option<Rc<dyn Fn(i32)>>,
 }
 
 struct MainRegistry {
@@ -221,6 +224,7 @@ pub(in crate::runtime_rs::uv) fn register_handle(
                     closed: None,
                     waker: None,
                     stream: None,
+                    clients: None,
                 })?;
                 let ptr = state.handles.get_mut(id)?.raw.ptr();
                 Some((id, ptr))

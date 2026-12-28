@@ -9,6 +9,7 @@ use super::{
     proc, proc_host, rpc_channel as rpc, server, socket,
     stream::{self, StreamId},
 };
+use crate::runtime_rs::uv::legacy::StreamHandle;
 use crate::script::api_build::{Slots, arena_bytes, pair};
 use crate::script::api_object::{
     ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
@@ -72,7 +73,6 @@ const PROCESS_OVERLAPPED: usize = 1442;
 const PROCESS_NOINHERIT: usize = 1444;
 const PTY_WIDTH: usize = 1488;
 const PTY_HEIGHT: usize = 1490;
-const WATCHER_ADDRESS: usize = 0;
 const LIST_LEN: isize = -3;
 const CHAN_OPEN: i32 = 24;
 const CHAN_INFO: i32 = 23;
@@ -886,6 +886,7 @@ pub(crate) fn teardown() {
     }
 }
 pub(crate) fn init() {
+    server::on_client(from_connection);
     alloc(StreamKind::Stderr as i32);
 }
 pub(crate) fn create_event(ch: Channel, _source: *const u8) {
@@ -1554,7 +1555,7 @@ pub(crate) fn connect(
     // SAFETY: Caller obeys the Neovim `channel_connect` C ABI.
     unsafe {
         let ch;
-        if !tcp && rpc_mode && server::reovim_server_owns_pipe_address(address) {
+        if !tcp && rpc_mode && server::owns(CStr::from_ptr(address.cast())) {
             ch = alloc(StreamKind::Internal as i32);
             (*ch.cast::<ChannelRepr>()).set_internal_cb(NO_REF);
             rpc::start(ch);
@@ -1586,12 +1587,13 @@ pub(crate) fn connect(
         (*ch.cast::<ChannelRepr>()).id
     }
 }
-pub(crate) fn from_connection(watcher: *mut c_void) {
-    // SAFETY: `watcher` is a live `SocketWatcher` ready to accept an incoming connection.
+/// Makes a channel of the client that waits at `server`.
+fn from_connection(server: StreamHandle) {
+    // SAFETY: a new channel of this thread, which nothing else has yet.
     unsafe {
         let ch = alloc(StreamKind::Socket as i32);
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let socket = match socket::accept(watcher) {
+        let socket = match socket::accept(server) {
             Ok(socket) => socket,
             Err(status) => {
                 retired::log_accept_error(status);
@@ -1601,7 +1603,7 @@ pub(crate) fn from_connection(watcher: *mut c_void) {
         };
         own_socket(live, socket);
         rpc::start(ch);
-        create_event(ch, watcher.byte_add(WATCHER_ADDRESS).cast());
+        create_event(ch, ptr::null());
     }
 }
 fn setup_stdio_fds() -> (i32, i32) {

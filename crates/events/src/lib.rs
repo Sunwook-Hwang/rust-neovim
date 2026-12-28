@@ -213,7 +213,6 @@ mod upcall_exports {
     safe_export!(reovim_upcall_ev_ch_incref_native, ch::incref, (c: *mut c_void));
     safe_export!(reovim_upcall_ev_ch_decref_native, ch::decref, (c: *mut c_void));
     safe_export!(reovim_upcall_ev_ch_close_native, ch::close, (id: u64, part: i32, error: *mut *const u8) -> bool);
-    safe_export!(reovim_upcall_ev_ch_from_connection_native, ch::from_connection, (watcher: *mut c_void));
     safe_export!(reovim_upcall_ev_ch_reader_free_native, ch::reader_free, (r: *mut Reader));
     safe_export!(reovim_upcall_ev_ch_create_event_native, ch::create_event, (c: *mut c_void, source: *const u8));
     safe_export!(reovim_upcall_ev_ch_terminal_alloc_native, ch::terminal_alloc, (buf: *mut c_void, c: *mut c_void));

@@ -20,13 +20,11 @@ pub use process::{process_slot, spawn, stdio};
 // Loop and wakeup.
 
 pub use ffi::{
-    uv_close as close_handle, uv_freeaddrinfo as free_addresses, uv_handle_get_data as handle_data,
-    uv_handle_get_type as handle_kind, uv_handle_set_data as set_handle_data,
-    uv_is_closing as handle_is_closing, uv_listen as listen_stream, uv_loop_close as close_loop,
-    uv_loop_init as init_loop, uv_pipe_bind2 as bind_pipe, uv_pipe_init as init_pipe,
+    uv_close as close_handle, uv_handle_get_data as handle_data, uv_handle_get_type as handle_kind,
+    uv_handle_set_data as set_handle_data, uv_is_closing as handle_is_closing,
+    uv_loop_close as close_loop, uv_loop_init as init_loop, uv_pipe_init as init_pipe,
     uv_pipe_open as open_pipe, uv_print_all_handles as print_all_handles, uv_run as run_loop,
-    uv_spawn as spawn_process, uv_tcp_bind as bind_tcp, uv_tcp_init as init_tcp,
-    uv_tcp_nodelay as set_tcp_nodelay, uv_tty_get_winsize as tty_size, uv_tty_init as init_tty,
+    uv_spawn as spawn_process, uv_tty_get_winsize as tty_size, uv_tty_init as init_tty,
     uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
 };
 
@@ -40,7 +38,7 @@ pub use crate::runtime_rs::uv::native::helpers::{
 
 use ffi::{
     uv_getaddrinfo as lookup_native_addresses, uv_stream_set_blocking as set_stream_blocking,
-    uv_tcp_getsockname as tcp_socket_name, uv_write as write_native_buffers,
+    uv_write as write_native_buffers,
 };
 
 fn loop_size() -> usize {
@@ -63,11 +61,6 @@ pub fn set_tty_vterm_state(state: i32) {
 /// The `uv_loop_t` of an editor Loop: its first field, so the same address.
 pub fn raw_loop(owner: *mut c_void) -> *mut c_void {
     owner
-}
-
-pub unsafe fn handle_loop(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: The caller provides an initialized `uv_handle_t` whose `loop` pointer follows `data`.
-    unsafe { handle.byte_add(8).cast::<*mut c_void>().read() }
 }
 
 fn scratch_words(bytes: usize) -> usize {

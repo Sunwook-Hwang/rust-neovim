@@ -11,7 +11,6 @@ pub mod proc_host;
 pub mod rstream;
 pub mod runtime;
 pub mod socket;
-pub mod socket_host;
 pub mod stream;
 pub mod wstream;
 

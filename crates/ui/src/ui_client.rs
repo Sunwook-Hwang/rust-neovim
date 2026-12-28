@@ -393,14 +393,17 @@ fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
         attrs
     }
 }
+/// `bytes` up to the NUL.
+fn text_of(bytes: &[u8]) -> &[u8] {
+    bytes.split(|&b| b == 0).next().unwrap_or_default()
+}
 /// Connects to the server at `address`, a text with its NUL.
 fn connect_event(mut address: Vec<u8>) {
+    let tcp = crate::event::socket::is_tcp_address(text_of(&address));
     let address = address.as_mut_ptr();
     // SAFETY: The text ends with a NUL and lives until the end of this function.
     unsafe {
         let mut err = c"".as_ptr().cast();
-        let tcp = !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
-            .is_null();
         let reader = empty_callback_reader();
         let channel = crate::event::channel::retired::channel_connect(
             tcp, address, true, reader, 50, &mut err,
@@ -427,10 +430,9 @@ fn restart() {
     };
     // SAFETY: `args` is a valid copied `ApiArray` owned by `UiClientState`, and channel services are live.
     unsafe {
-        if let Some(&ApiString { data: address, .. }) = leading_text(args.get()) {
-            let tcp =
-                !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
-                    .is_null();
+        if let Some(text) = leading_text(args.get()) {
+            let address = text.data;
+            let tcp = crate::event::socket::is_tcp_address(text_of(string_bytes(text)));
             let mut err = c"".as_ptr().cast();
             let reader = empty_callback_reader();
             let channel = crate::event::channel::retired::channel_connect(

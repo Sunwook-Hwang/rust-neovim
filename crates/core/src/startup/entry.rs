@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     environment::stdpaths::appname_is_valid,
-    event::server::server_init,
+    event::server,
     upcalls::{
         reovim_lua_exec_file, reovim_lua_init, reovim_lua_init_defaults, reovim_lua_run_script,
     },
@@ -261,7 +261,8 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> bool {
             ui_client_run();
         }
         debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
-        if !server_init(params.listen_addr.cast()) {
+        let listen = params.listen_addr;
+        if !server::init((!listen.is_null()).then(|| core::ffi::CStr::from_ptr(listen.cast()))) {
             host::entry_server_error();
         }
         host::startup_time_msg(c"expanding arguments");
