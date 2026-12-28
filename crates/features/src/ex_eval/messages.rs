@@ -1,6 +1,7 @@
 //! The errors that the running command gave, until they become an exception.
+use super::lifecycle::Exception;
 use core::{cell::Cell, ffi::CStr, mem::ManuallyDrop};
-use std::ffi::CString;
+use std::{ffi::CString, rc::Rc};
 
 struct Message {
     text: CString,
@@ -74,10 +75,94 @@ enum Collected {
     Errors(Box<ErrorMessages>),
 }
 
+/// What went wrong and is on its way to whoever takes it.
+struct InFlight {
+    /// The exception that is thrown now.
+    exception: Cell<Option<Rc<Exception>>>,
+    errors: Cell<Collected>,
+}
+
 thread_local! {
     /// The end of the thread drops nothing.
-    static COLLECTED: ManuallyDrop<Cell<Collected>> =
-        const { ManuallyDrop::new(Cell::new(Collected::Off)) };
+    static IN_FLIGHT: ManuallyDrop<InFlight> = const {
+        ManuallyDrop::new(InFlight {
+            exception: Cell::new(None),
+            errors: Cell::new(Collected::Off),
+        })
+    };
+}
+
+/// The exception that is thrown now.
+pub fn current_exception() -> Option<Rc<Exception>> {
+    IN_FLIGHT.with(|now| {
+        let exception = now.exception.take();
+        now.exception.set(exception.clone());
+        exception
+    })
+}
+
+/// Makes `exception` the one that is thrown now and gives the one from before.
+#[inline]
+pub fn replace_current_exception(exception: Option<Rc<Exception>>) -> Option<Rc<Exception>> {
+    IN_FLIGHT.with(|now| now.exception.replace(exception))
+}
+
+/// An API call starts with nothing in flight. What was is back at the end of this value.
+#[must_use]
+pub struct SetAside {
+    /// `None` once it is back.
+    before: Option<Before>,
+}
+
+struct Before {
+    exception: Option<Rc<Exception>>,
+    errors: Collected,
+}
+
+impl Before {
+    #[inline]
+    fn put_back(self, now: &InFlight) {
+        now.errors.set(self.errors);
+        now.exception.set(self.exception);
+    }
+}
+
+impl SetAside {
+    #[inline]
+    pub fn start() -> Self {
+        let before = IN_FLIGHT.with(|now| Before {
+            exception: now.exception.take(),
+            errors: now.errors.replace(Collected::Nothing),
+        });
+        Self {
+            before: Some(before),
+        }
+    }
+
+    /// Ends this unless an error was collected; whether it did.
+    #[inline]
+    pub fn end_without_error(&mut self) -> bool {
+        IN_FLIGHT.with(|now| {
+            let errors = now.errors.take();
+            if matches!(errors, Collected::Errors(_)) {
+                now.errors.set(errors);
+                return false;
+            }
+            if let Some(before) = self.before.take() {
+                before.put_back(now);
+            }
+            true
+        })
+    }
+}
+
+impl Drop for SetAside {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            IN_FLIGHT.with(|now| before.put_back(now));
+        }
+    }
 }
 
 /// The errors from now on are collected apart; the end of this value drops what is left of them and
@@ -91,7 +176,7 @@ impl Collecting {
     #[inline]
     pub fn start() -> Self {
         Self {
-            outer: COLLECTED.with(|list| list.replace(Collected::Nothing)),
+            outer: IN_FLIGHT.with(|now| now.errors.replace(Collected::Nothing)),
         }
     }
 }
@@ -99,17 +184,17 @@ impl Collecting {
 impl Drop for Collecting {
     #[inline]
     fn drop(&mut self) {
-        COLLECTED.with(|list| list.set(core::mem::take(&mut self.outer)));
+        IN_FLIGHT.with(|now| now.errors.set(core::mem::take(&mut self.outer)));
     }
 }
 
 /// The errors that were collected, which are no longer; `None` for no error.
 #[inline]
 pub fn take() -> Option<Box<ErrorMessages>> {
-    COLLECTED.with(|list| match list.replace(Collected::Nothing) {
+    IN_FLIGHT.with(|now| match now.errors.replace(Collected::Nothing) {
         Collected::Errors(errors) => Some(errors),
         none => {
-            list.set(none);
+            now.errors.set(none);
             None
         }
     })
@@ -124,8 +209,8 @@ pub(super) fn collect(
     severe: bool,
     place: impl FnOnce() -> (Option<CString>, i32),
 ) {
-    COLLECTED.with(|list| {
-        let mut errors = match list.take() {
+    IN_FLIGHT.with(|now| {
+        let mut errors = match now.errors.take() {
             Collected::Off => return,
             Collected::Nothing => Box::default(),
             Collected::Errors(errors) => errors,
@@ -144,7 +229,7 @@ pub(super) fn collect(
                 source_line,
             });
         }
-        list.set(Collected::Errors(errors));
+        now.errors.set(Collected::Errors(errors));
     });
 }
 
@@ -177,6 +262,24 @@ mod tests {
         drop(outer);
         collect(c"E4: lost", false, false, false);
         assert!(take().is_none());
+    }
+
+    #[test]
+    fn an_api_call_gives_back_what_it_set_aside() {
+        let _errors = Collecting::start();
+        collect(c"E1: before", false, false, false);
+        let mut call = super::SetAside::start();
+        assert!(take().is_none());
+        collect(c"E2: in the call", false, false, false);
+        assert!(!call.end_without_error());
+        assert_eq!(thrown().as_deref(), Some(&b"E2: in the call"[..]));
+        drop(call);
+        assert_eq!(thrown().as_deref(), Some(&b"E1: before"[..]));
+        collect(c"E3: before", false, false, false);
+        let mut call = super::SetAside::start();
+        assert!(call.end_without_error());
+        drop(call);
+        assert_eq!(thrown().as_deref(), Some(&b"E3: before"[..]));
     }
 
     #[test]

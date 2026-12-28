@@ -1,6 +1,5 @@
 //! Ex exception state and message ownership on Native storage.
 use crate::value::{Value, reovim_tv_free};
-use core::{cell::RefCell, mem::ManuallyDrop};
 use std::rc::Rc;
 /// The exception and error state of the commands that run.
 pub struct ExceptionState {
@@ -100,28 +99,11 @@ pub(crate) fn missing_end(open: &conditionals::Conditional) -> &'static core::ff
     }
 }
 
-thread_local! {
-    /// The exception that is thrown now. The end of the thread drops nothing.
-    static CURRENT: ManuallyDrop<RefCell<Option<Rc<lifecycle::Exception>>>> =
-        const { ManuallyDrop::new(RefCell::new(None)) };
-}
-
-/// The exception that is thrown now.
-pub fn current_exception() -> Option<Rc<lifecycle::Exception>> {
-    CURRENT.with(|current| current.borrow().clone())
-}
+pub use messages::{current_exception, replace_current_exception};
 
 #[inline]
 pub fn set_current_exception(exception: Option<Rc<lifecycle::Exception>>) {
     drop(replace_current_exception(exception));
-}
-
-/// Makes `exception` the one that is thrown now and gives the one from before.
-#[inline]
-pub fn replace_current_exception(
-    exception: Option<Rc<lifecycle::Exception>>,
-) -> Option<Rc<lifecycle::Exception>> {
-    CURRENT.with(|current| current.replace(exception))
 }
 
 /// Whether `text` starts with a command name that is no modifier, as most lines do. The other

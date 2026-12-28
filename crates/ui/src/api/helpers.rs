@@ -2,7 +2,7 @@
 pub const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
 pub(crate) const BUFFER_HANDLE: usize = reovim_base::typed_refs::buf::NUMBER.offset();
 use super::keyset::{KeyDict, KeySlot, KeyValue};
-use crate::ex_eval::messages::Collecting;
+use crate::ex_eval::messages::SetAside;
 use crate::value::script_table::is_lua as script_is_lua;
 use crate::{
     allocation::{self, Arena},
@@ -25,12 +25,9 @@ use core::{
 use reovim_base::arena::TabpageId;
 use reovim_base::{buffer_store, window_store};
 use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveRef, LiveWindow, WindowRef};
-use std::rc::Rc;
 /// What was on its way when an API call started to catch the errors of what it runs.
 pub(crate) struct TryState {
-    exception: Option<Rc<crate::ex_eval::lifecycle::Exception>>,
-    /// Goes on with the errors from before when it is dropped.
-    _messages: Collecting,
+    in_flight: SetAside,
     interrupted: bool,
     throwing: bool,
     rethrow: bool,
@@ -775,8 +772,7 @@ pub(crate) fn c_text(s: &String) -> std::ffi::CString {
 pub(crate) fn try_enter() -> TryState {
     use reovim_base::editor_globals as globals;
     let state = TryState {
-        exception: crate::ex_eval::replace_current_exception(None),
-        _messages: Collecting::start(),
+        in_flight: SetAside::start(),
         interrupted: globals::take_got_int(),
         throwing: globals::did_throw(),
         rethrow: globals::need_rethrow(),
@@ -794,29 +790,25 @@ pub(crate) fn try_leave(mut state: TryState, err: &mut Error) {
 /// collected are those from before when `state` is dropped.
 #[inline]
 fn end_try(state: &mut TryState, err: &mut Error) {
-    use crate::ex_eval::{messages, set_current_exception};
     use reovim_base::editor_globals as globals;
     assert!(globals::trylevel() > 0);
     globals::set_trylevel(globals::trylevel() - 1);
     globals::set_did_emsg(0);
     globals::set_force_abort(false);
-    let errors = if globals::got_int() {
-        None
-    } else {
-        messages::take()
-    };
-    if errors.is_some() || globals::got_int() || globals::did_throw() || globals::need_rethrow() {
-        report_caught(errors, err);
+    let interrupted = globals::got_int() || globals::did_throw() || globals::need_rethrow();
+    if interrupted || !state.in_flight.end_without_error() {
+        report_caught(err);
     }
-    set_current_exception(state.exception.take());
     globals::set_got_int(state.interrupted);
     globals::set_did_throw(state.throwing);
     globals::set_need_rethrow(state.rethrow);
     globals::set_did_emsg(state.emsg);
 }
 #[cold]
-fn report_caught(errors: Option<Box<crate::ex_eval::messages::ErrorMessages>>, err: &mut Error) {
-    use crate::ex_eval::{current_exception, lifecycle::reovim_discard_current_exception};
+fn report_caught(err: &mut Error) {
+    use crate::ex_eval::{
+        current_exception, lifecycle::reovim_discard_current_exception, messages,
+    };
     use reovim_base::editor_globals as globals;
     if globals::got_int() {
         if globals::did_throw() {
@@ -824,7 +816,7 @@ fn report_caught(errors: Option<Box<crate::ex_eval::messages::ErrorMessages>>, e
         }
         set_error(err, 0, b"Keyboard interrupt");
         globals::set_got_int(false);
-    } else if let Some(errors) = errors {
+    } else if let Some(errors) = messages::take() {
         set_error(err, 0, errors.exception_text(None).to_bytes());
     } else {
         if let Some(exception) = current_exception() {
