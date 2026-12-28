@@ -1309,7 +1309,7 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> CStr
     function.lua_ref.set(id);
     let function = FunctionRef::from(function);
     functions::list(&function);
-    let name = CString::from(function.name.clone());
+    let name = function.name.clone();
     function.into_raw();
     name
 }
