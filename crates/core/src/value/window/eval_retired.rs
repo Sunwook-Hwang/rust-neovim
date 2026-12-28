@@ -375,7 +375,6 @@ pub use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_re
 pub use crate::upcalls_l2::{
     reovim_upcall_l2_buf_check_timestamp as buf_check_timestamp,
     reovim_upcall_l2_shorten_fnames as shorten_fnames,
-    reovim_upcall_l2_time_differs as time_differs,
 };
 pub(crate) use crate::upcalls_l2::{
     reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff,

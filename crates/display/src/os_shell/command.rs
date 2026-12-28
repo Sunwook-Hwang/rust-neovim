@@ -54,7 +54,6 @@ fn read_temp_from_path(path: &Path) -> Result<Vec<u8>, ReadTempError> {
     Ok(buf)
 }
 
-pub(super) use crate::filesystem::tempdir::tempname as vim_tempname;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 
 pub use crate::os_shell::reovim_text_gettext;

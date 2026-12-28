@@ -315,7 +315,9 @@ unsafe extern "C-unwind" {
         bottom: i32,
     );
     pub safe fn reovim_upcall_feat_fold_open_cursor();
-    pub fn reovim_upcall_feat_fold_method_manual(win: *mut core::ffi::c_void) -> bool;
+    pub safe fn reovim_upcall_feat_fold_method_manual(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_feat_ex_aborting() -> bool;
     pub safe fn reovim_upcall_feat_ex_discard_current_exception();
     pub safe fn reovim_upcall_feat_ex_aborted_in_try() -> bool;
@@ -617,7 +619,7 @@ mod link_test_stubs_split {
         reovim_upcall_feat_fold_has_any_folding(reovim_base::typed_refs::LiveWindow<'_>) -> bool;
         reovim_upcall_feat_fold_has_folding(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>) -> bool;
         reovim_upcall_feat_fold_has_folding_win(reovim_base::typed_refs::LiveWindow<'_>, i32, Option<&mut i32>, Option<&mut i32>, bool) -> bool;
-        reovim_upcall_feat_fold_method_manual(*mut core::ffi::c_void) -> bool;
+        reovim_upcall_feat_fold_method_manual(reovim_base::typed_refs::LiveWindow<'_>) -> bool;
         reovim_upcall_feat_fold_update(reovim_base::typed_refs::LiveWindow<'_>, i32, i32);
     }
     crate::upcall_link_test_stubs! {

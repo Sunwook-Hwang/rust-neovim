@@ -155,17 +155,7 @@ pub mod host_fns {
     pub(crate) use crate::paths::native::same_name;
     #[inline]
     pub(crate) fn full_name(name: &CStr) -> Option<std::ffi::CString> {
-        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread;
-        // `full_name_save` returns null or an `xmalloc`-allocated NUL-terminated string.
-        unsafe {
-            let ptr = crate::paths::full_name_save(name.as_ptr().cast_mut().cast(), cfg!(unix));
-            if ptr.is_null() {
-                return None;
-            }
-            let owned = CStr::from_ptr(ptr.cast()).to_owned();
-            crate::allocation::xfree(ptr.cast());
-            Some(owned)
-        }
+        Some(crate::paths::native::full_name_text(name, cfg!(unix)))
     }
     #[inline]
     pub(crate) fn with_aucmd_buf<R>(

@@ -5,6 +5,7 @@ use super::*;
 
 use crate::environment::access::getenv_bytes;
 use core::ffi::CStr;
+use reovim_base::cstr_arg::CStrArg;
 pub(super) const MAXPATHL: usize = 4096;
 
 pub(super) const PLATFORM: u32 = HOST_PATH_FLAGS;
@@ -114,10 +115,25 @@ entry!("concat_fnames_realloc", entry_concat_fnames_realloc,
     directory::reovim_path_concat_realloc(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
 entry!("add_pathsep", entry_add_pathsep, (p: *mut u8) -> bool,
     native::add_pathsep(core::slice::from_raw_parts_mut(p, MAXPATHL)));
-entry!("FullName_save", entry_full_name_save, (fname: *const u8, force: bool) -> *mut u8,
-    resolve::reovim_path_save_full_name(fname, force, PLATFORM));
-entry!("save_abs_path", entry_save_abs_path, (name: *const u8) -> *mut u8,
-    resolve::reovim_path_save_absolute(name, PLATFORM));
+#[unsafe(export_name = "FullName_save")]
+pub extern "C" fn entry_full_name_save(fname: Option<CStrArg<'_>>, force: bool) -> *mut u8 {
+    let Some(fname) = fname else {
+        return core::ptr::null_mut();
+    };
+    let full = native::full_name_text(fname.text(), force);
+    crate::value::duplicate_bytes(full.to_bytes())
+}
+
+#[unsafe(export_name = "save_abs_path")]
+pub extern "C" fn entry_save_abs_path(name: CStrArg<'_>) -> *mut u8 {
+    let cstr = name.text();
+    if is_absolute_bytes(cstr.to_bytes(), PLATFORM) {
+        crate::value::duplicate_bytes(cstr.to_bytes())
+    } else {
+        let full = native::full_name_text(cstr, true);
+        crate::value::duplicate_bytes(full.to_bytes())
+    }
+}
 /// Whether `text` has a character that asks for the files that match.
 pub fn has_wildcard(text: &CStr) -> bool {
     wild_bytes(text.to_bytes(), PLATFORM, 0)
@@ -140,11 +156,39 @@ entry!("path_with_url", entry_path_with_url, (fname: *const u8) -> i32,
 entry!("path_with_extension", entry_path_with_extension,
     (path: *const u8, extension: *const u8) -> bool,
     compare::has_extension(CStr::from_ptr(path.cast()).to_bytes(), CStr::from_ptr(extension.cast()).to_bytes()));
-entry!("vim_FullName", entry_vim_full_name,
-    (fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32,
-    resolve::reovim_path_full_name(fname, buf, len, force, PLATFORM));
-entry!("fix_fname", entry_fix_fname, (fname: *const u8) -> *mut u8,
-    super::native::fix_name(fname));
+/// # Safety
+/// `fname` is null or NUL-terminated; `buf` is writable for `len` bytes.
+#[unsafe(export_name = "vim_FullName")]
+pub unsafe extern "C" fn entry_vim_full_name(
+    fname: *const u8,
+    buf: *mut u8,
+    len: usize,
+    force: bool,
+) -> i32 {
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: Caller passes writable `buf[..len]` and nullable NUL-terminated `fname`.
+    let (out, name) = unsafe {
+        let out = core::slice::from_raw_parts_mut(buf, len);
+        let name = (!fname.is_null()).then(|| CStr::from_ptr(fname.cast()));
+        (out, name)
+    };
+    out[0] = 0;
+    match name {
+        Some(name) => resolve::full_name_into(name, out, force, PLATFORM),
+        None => 0,
+    }
+}
+
+/// # Safety
+/// `fname` is a NUL-terminated path string.
+#[unsafe(export_name = "fix_fname")]
+pub unsafe extern "C" fn entry_fix_fname(fname: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated path string.
+    let name = unsafe { CStr::from_ptr(fname.cast()) };
+    crate::value::duplicate_bytes(native::fix_name_text(name).to_bytes())
+}
 entry!("path_fix_case", entry_path_fix_case, (name: *mut u8) -> (), {
     if let Some(fixed) = identity::fix_case(CStr::from_ptr(name.cast())) {
         core::ptr::copy_nonoverlapping(fixed.as_ptr().cast(), name, fixed.count_bytes());
@@ -173,9 +217,22 @@ if full_path.is_null() {
 } else {
     full_path.add(search::offset_in_current_directory(CStr::from_ptr(full_path.cast()), PLATFORM))
 });
-entry!("path_shorten_fname", entry_path_shorten_fname,
-    (full_path: *mut u8, dir_name: *mut u8) -> *mut u8,
-    native::name_in_directory(full_path, CStr::from_ptr(dir_name.cast())));
+/// # Safety
+/// `full_path` is null or NUL-terminated.
+#[unsafe(export_name = "path_shorten_fname")]
+pub unsafe extern "C" fn entry_path_shorten_fname(
+    full_path: *mut u8,
+    dir_name: CStrArg<'_>,
+) -> *mut u8 {
+    if full_path.is_null() {
+        return full_path;
+    }
+    // SAFETY: `full_path` is non-null and NUL-terminated; offset lies within it.
+    unsafe {
+        search::offset_in_directory(CStr::from_ptr(full_path.cast()), dir_name.text(), PLATFORM)
+            .map_or(core::ptr::null_mut(), |start| full_path.add(start))
+    }
+}
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     let su = reovim_base::option_values::SUFFIXES.read();
     compare::has_listed_suffix(CStr::from_ptr(fname.cast()).to_bytes(), su.to_bytes(), PLATFORM)

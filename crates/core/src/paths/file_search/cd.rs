@@ -1,7 +1,7 @@
 //! Change directories and publish the matching DirChanged event payload.
 use crate::filesystem::executable::os_chdir;
 #[cfg(windows)]
-use crate::paths::wildcard::reovim_path_adjust_slashes;
+use crate::paths::{wildcard::adjust_slashes_bytes, with_url_bytes};
 use crate::runtime_rs::uv::error::UvError;
 use crate::value::event::EventScope;
 use core::{
@@ -119,11 +119,11 @@ pub fn reovim_file_search_cd_event(dir: &CStr, scope: i32, cause: i32, pre: bool
     let mut adjusted = dir.to_bytes_with_nul().to_vec();
     #[cfg(windows)]
     let dir_cstr = {
-        reovim_path_adjust_slashes(
-            adjusted.as_mut_ptr(),
-            *super::psepc.get(),
-            *super::psepcN.get(),
-        );
+        let len = dir.count_bytes();
+        let has_url = with_url_bytes(&adjusted[..len]) != 0;
+        // SAFETY: `psepc`/`psepcN` are main-thread path separator globals.
+        let (normal, opposite) = unsafe { (*super::psepc.get() as u8, *super::psepcN.get() as u8) };
+        adjust_slashes_bytes(&mut adjusted[..len], normal, opposite, has_url);
         CStr::from_bytes_until_nul(&adjusted).expect("adjusted path is NUL-terminated")
     };
     #[cfg(not(windows))]

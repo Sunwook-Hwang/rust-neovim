@@ -1,6 +1,5 @@
 use super::command::*;
 use crate::{
-    allocation::xfree,
     filesystem::os_can_exe,
     message,
     os_time::reovim_os_delay,
@@ -417,56 +416,46 @@ pub fn os_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames>
     {
         return Some(patterns_as_names(patterns));
     }
-    // SAFETY: the temporary name is an allocated string that is freed once, and the command and its
-    // extra argument end with a NUL.
-    unsafe {
-        let pat_slices: Vec<&[u8]> = patterns.iter().map(|p| p.to_bytes()).collect();
-        let sandbox_val = reovim_base::editor_globals::sandbox();
-        let secure_val = reovim_base::editor_globals::secure();
-        if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure()
-        {
+    let pat_slices: Vec<&[u8]> = patterns.iter().map(|p| p.to_bytes()).collect();
+    let sandbox_val = reovim_base::editor_globals::sandbox();
+    let secure_val = reovim_base::editor_globals::secure();
+    if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure() {
+        return None;
+    }
+    let Some(name) = crate::filesystem::tempdir::next_name() else {
+        crate::message::emsg_cstr(reovim_base::errors::E_NOTMP);
+        return None;
+    };
+    let shell_option = reovim_base::option_values::SHELL.read();
+    let shell = shell_option.to_bytes();
+    let style = style(&pat_slices, shell);
+    let (cmd, background) = command(&pat_slices, style, name.to_bytes(), flags, shell);
+    let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
+        ShellExpandExtraArg::PrintNoGlob => Some(c"-G"),
+        ShellExpandExtraArg::GlobNoExpand => Some(c"-f"),
+        ShellExpandExtraArg::None => None,
+    };
+    let opts = shell_expand_opts(flags);
+    let code = reovim_call_shell(CStr::from_bytes_until_nul(&cmd).ok(), opts, extra);
+    if background {
+        reovim_os_delay(10, true);
+    }
+    if code != 0 {
+        let _ = fs::unlink(&name);
+        wild_error(true, flags);
+        if style == Style::Backtick {
             return None;
         }
-        let name = vim_tempname();
-        if name.is_null() {
-            crate::message::emsg_cstr(reovim_base::errors::E_NOTMP);
-            return None;
-        }
-        let shell_option = reovim_base::option_values::SHELL.read();
-        let shell = shell_option.to_bytes();
-        let name_cstr = CStr::from_ptr(name.cast());
-        let style = style(&pat_slices, shell);
-        let (cmd, background) = command(&pat_slices, style, name_cstr.to_bytes(), flags, shell);
-        let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
-            ShellExpandExtraArg::PrintNoGlob => Some(c"-G"),
-            ShellExpandExtraArg::GlobNoExpand => Some(c"-f"),
-            ShellExpandExtraArg::None => None,
-        };
-        let opts = shell_expand_opts(flags);
-        let code = reovim_call_shell(CStr::from_bytes_until_nul(&cmd).ok(), opts, extra);
-        if background {
-            reovim_os_delay(10, true);
-        }
-        if code != 0 {
-            let _ = fs::unlink(name_cstr);
-            xfree(name.cast());
-            wild_error(true, flags);
-            if style == Style::Backtick {
-                return None;
-            }
-        } else {
-            let result = read_output(name_cstr);
-            xfree(name.cast());
-            match result {
-                Ok(buf) => {
-                    let found = select_files(buf, style, flags);
-                    if !found.is_empty() {
-                        return Some(found);
-                    }
+    } else {
+        match read_output(&name) {
+            Ok(buf) => {
+                let found = select_files(buf, style, flags);
+                if !found.is_empty() {
+                    return Some(found);
                 }
-                Err(ReadError::NoFile) => wild_error(false, flags),
-                Err(ReadError::Read) => return None,
             }
+            Err(ReadError::NoFile) => wild_error(false, flags),
+            Err(ReadError::Read) => return None,
         }
     }
     (flags & NOTFOUND != 0).then(|| patterns_as_names(patterns))

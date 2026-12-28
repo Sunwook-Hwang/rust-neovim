@@ -484,9 +484,9 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_open_cursor() {
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_method_manual")]
 pub extern "C-unwind" fn reovim_upcall_feat_fold_method_manual(
-    win: *mut core::ffi::c_void,
+    win: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> bool {
-    crate::fold::reovim_fold_method_manual(win)
+    crate::fold::window_method(win, 3, b'u')
 }
 
 #[unsafe(export_name = "reovim_upcall_l4e_should_abort")]

@@ -15,15 +15,10 @@ pub fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
     crate::filesystem::block_size(fd)
 }
 
-/// # Safety
-/// Forwards `FullName_save` for `reovim-storage::memfile`.
+/// Forwards `full_name_text` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_full_name_save")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
-    fname: *const u8,
-    force: bool,
-) -> *mut u8 {
-    // SAFETY: caller guarantees NUL-terminated `fname`.
-    unsafe { crate::paths::retired::entry_full_name_save(fname, force) }
+pub fn reovim_upcall_l2_mf_full_name_save(fname: &CStr, force: bool) -> std::ffi::CString {
+    crate::paths::native::full_name_text(fname, force)
 }
 
 /// Forwards `filesystem::operations::os_file_mkdir` for `reovim-storage::filesystem_buffered`.

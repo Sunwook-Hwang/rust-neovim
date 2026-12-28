@@ -52,7 +52,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
         }
         let old_typed = reovim_base::editor_globals::key_typed();
         let preview = reovim_base::editor_globals::g_do_tagpreview();
-        let mut full = ptr::null_mut();
+        let mut full: Option<std::ffi::CString> = None;
         let mut ret = 0;
         'work: {
             let Some(tag) = TagLine::parse(found.line) else {
@@ -93,8 +93,12 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
                     crate::value::window::WIN_PREVIEW,
                 ) == 0
                 {
-                    full = crate::paths::full_name_save(filename, false);
-                    filename = full;
+                    let owned = crate::paths::native::full_name_text(
+                        core::ffi::CStr::from_ptr(filename.cast()),
+                        false,
+                    );
+                    filename = owned.as_ptr().cast_mut().cast();
+                    full = Some(owned);
                     crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
                 }
             }
@@ -337,7 +341,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             }
         }
         reovim_base::editor_globals::set_g_do_tagpreview(0);
-        crate::regex::free(full.cast());
+        drop(full);
         ret
     }
 }

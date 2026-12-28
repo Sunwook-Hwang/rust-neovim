@@ -5,10 +5,9 @@
 //! them. The functions that do run callbacks ([`sync`], [`close_file`], [`mf_release_all`]) take
 //! the buffer and borrow its file again after each one.
 use crate::{
-    memline::lines_mut,
+    memline::{lines_mut, with_buf_line},
     upcalls::{
         reovim_upcall_l2_mf_full_name_save as full_name_save,
-        reovim_upcall_l2s_ml_get_buf as ml_get_buf,
         reovim_upcall_l2s_storage_open_file as ml_open_file,
         reovim_upcall_l5i_os_breakcheck as os_breakcheck,
         reovim_upcall_l5i_os_char_avail as os_char_avail,
@@ -21,7 +20,6 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use reovim_base::{
-    allocation::reovim_xfree,
     buffer_store::BufferNumber,
     editor_globals::{did_swapwrite_msg, got_int, set_did_swapwrite_msg, set_got_int},
     typed_refs::{LiveBuffer, LiveBufferMut, buf},
@@ -384,16 +382,9 @@ pub struct SwapNames {
 }
 
 impl SwapNames {
-    /// Resolves the full path of `name`. This uses the editor's allocator, which may call
-    /// [`mf_release_all`]: no borrow of a [`MemFile`] may be live.
+    /// Resolves the full path of `name`.
     pub fn new(name: CString) -> Self {
-        // SAFETY: `name` is NUL-terminated; the result is null or an owned NUL-terminated string.
-        let full = unsafe {
-            let raw = full_name_save(name.as_ptr().cast(), false);
-            let full = (!raw.is_null()).then(|| CStr::from_ptr(raw.cast()).to_owned());
-            reovim_xfree(raw.cast());
-            full
-        };
+        let full = Some(full_name_save(&name, false));
         Self { name, full }
     }
 }
@@ -1081,14 +1072,7 @@ impl MemFile {
 
 /// Whether the main loop is already processing events.
 fn main_loop_is_recursive() -> bool {
-    let recursive = crate::startup::globals_retired::main_loop
-        .get()
-        .cast_const()
-        .cast::<u8>()
-        .wrapping_add(1920)
-        .cast::<i32>();
-    // SAFETY: `main_loop` is a static, and its `recursive` count is at this offset.
-    unsafe { *recursive != 0 }
+    crate::startup::globals_retired::main_loop.int(1920) != 0
 }
 
 /// Writes the changed blocks of `buf` to its swap file and returns whether that worked.
@@ -1157,8 +1141,7 @@ pub fn close_file(buf: &mut LiveBufferMut<'_>, getlines: bool) {
     }
     if getlines {
         for line in 1..=buf.read(buf::LINES) {
-            // SAFETY: `buf` is a live buffer; the returned text is not used.
-            unsafe { ml_get_buf(buf.as_ptr(), line) };
+            with_buf_line(buf.as_ref(), line, |_| {});
         }
     }
     let Some(file) = lines_mut(buf).file.as_deref_mut().filter(|f| f.is_open()) else {

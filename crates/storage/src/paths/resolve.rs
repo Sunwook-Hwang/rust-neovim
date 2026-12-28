@@ -1,8 +1,7 @@
 //! Resolve the directory part on the filesystem and preserve the filename part.
 use super::retired::{MAXPATHL, os_dirname, os_realpath};
 use super::{BACKSLASH, UNIX, WINDOWS, append_bytes, is_absolute_bytes, with_url_bytes};
-use core::{ffi::CStr, ptr, slice};
-use reovim_base::allocation::reovim_xstrdup;
+use core::ffi::CStr;
 use reovim_base::text::strlcpy_bytes;
 use std::ffi::CString;
 
@@ -99,7 +98,7 @@ pub fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i
     ok
 }
 
-/// Resolves `name` to a NUL-terminated owned byte buffer (`Vec<u8>`), matching `reovim_path_save_full_name`.
+/// Resolves `name` to a NUL-terminated owned byte buffer (`Vec<u8>`), matching `FullName_save`.
 pub fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
     let mut buf = [0u8; MAXPATHL];
     if full_name_into(name, &mut buf, force, flags) != 0 {
@@ -107,57 +106,6 @@ pub fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
         buf[..=len].to_vec()
     } else {
         name.to_bytes_with_nul().to_vec()
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_full_name(
-    name: *const u8,
-    buf: *mut u8,
-    cap: usize,
-    force: bool,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller provides nullable NUL-terminated `name` and writable `buf[..cap]`.
-    unsafe {
-        if cap == 0 {
-            return 0;
-        }
-        *buf = 0;
-        if name.is_null() {
-            return 0;
-        }
-        let name_cstr = CStr::from_ptr(name.cast());
-        full_name_into(name_cstr, slice::from_raw_parts_mut(buf, cap), force, flags)
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_save_full_name(
-    name: *const u8,
-    force: bool,
-    flags: u32,
-) -> *mut u8 {
-    // SAFETY: Caller provides a nullable NUL-terminated `name`.
-    unsafe {
-        if name.is_null() {
-            return ptr::null_mut();
-        }
-        // The name is kept for as long as a buffer or a script lives: it gets the room it needs, not
-        // that of the longest path.
-        let mut buf = [0u8; MAXPATHL];
-        let found = full_name_into(CStr::from_ptr(name.cast()), &mut buf, force, flags) != 0;
-        reovim_xstrdup(if found { buf.as_ptr() } else { name })
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
-    // SAFETY: Caller provides a valid NUL-terminated `name`.
-    unsafe {
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        if is_absolute_bytes(bytes, flags) {
-            reovim_xstrdup(name)
-        } else {
-            reovim_path_save_full_name(name, true, flags)
-        }
     }
 }
 

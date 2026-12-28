@@ -1,7 +1,7 @@
 //! Path byte operations (core primitives in `reovim-base`, path ops in `reovim-storage`) + editor path helpers.
 pub mod file_search;
 pub mod native;
-pub use native::{add_pathsep, full_name_save, is_pathsep, path_tail};
+pub use native::{add_pathsep, is_pathsep};
 pub mod retired;
 
 pub use reovim_base::paths::*;

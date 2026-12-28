@@ -13,13 +13,7 @@ unsafe extern "C-unwind" {
     // --- fileio ---
     pub safe fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
     pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
-    pub fn reovim_upcall_l2_time_differs(
-        file_info: *const c_void,
-        mtime: i64,
-        mtime_ns: i64,
-    ) -> bool;
     pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_buf_store_file_info(buf: *mut c_void, file_info: *const c_void);
 
     // --- diff ---
     pub safe fn reovim_upcall_l2_diff_mode_buf(

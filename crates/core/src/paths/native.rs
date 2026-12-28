@@ -5,8 +5,6 @@ use core::ffi::CStr;
 use reovim_base::found_names::FoundNames;
 use std::ffi::CString;
 
-pub use tail as path_tail;
-
 pub fn is_pathsep(c: i32) -> bool {
     super::separator(c, PLATFORM, false)
 }
@@ -19,8 +17,6 @@ pub fn is_pathsep_nocolon(c: i32) -> bool {
 pub fn add_pathsep(path: &mut [u8]) -> bool {
     super::directory::add_separator(path, PLATFORM, PATHSEP_BYTE)
 }
-
-pub use full_name as full_name_save;
 
 /// Whether the directory of the file `path` exists; true for a name without one.
 pub fn directory_exists(path: &CStr) -> bool {
@@ -55,21 +51,6 @@ pub fn shorten_dir_name(path: &mut [u8], trim: i32) -> usize {
     super::shorten_dir_name(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping())
 }
 
-/// The part of `full` after the directory `dir`; null when `full` is null or not in it.
-///
-/// # Safety
-/// `full` is null or NUL-terminated.
-pub unsafe fn name_in_directory(full: *mut u8, dir: &CStr) -> *mut u8 {
-    if full.is_null() {
-        return full;
-    }
-    // SAFETY: `full` is NUL-terminated, and the offset is one of its text.
-    unsafe {
-        super::search::offset_in_directory(CStr::from_ptr(full.cast()), dir, PLATFORM)
-            .map_or(core::ptr::null_mut(), |start| full.add(start))
-    }
-}
-
 /// The part of `full` after the directory `dir`, when it is in it.
 pub fn text_in_directory<'a>(full: &'a CStr, dir: &CStr) -> Option<&'a CStr> {
     let start = super::search::offset_in_directory(full, dir, PLATFORM)?;
@@ -84,11 +65,6 @@ pub fn backslash_filenames() -> bool {
     PLATFORM & super::BACKSLASH != 0
 }
 
-pub unsafe fn tail(path: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes null or a valid NUL-terminated path string.
-    unsafe { super::retired::entry_path_tail(path) }
-}
-
 pub fn separator_byte() -> u8 {
     PATHSEP_BYTE
 }
@@ -98,12 +74,6 @@ pub fn separator_byte() -> u8 {
 pub fn append(path: &mut [u8], tail: &[u8]) -> bool {
     let used = super::text_len(path);
     super::append_bytes(path, used, tail, PLATFORM, &[PATHSEP_BYTE]) != 0
-}
-
-pub unsafe fn fix_name(name: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    let name = unsafe { CStr::from_ptr(name.cast()) };
-    crate::value::duplicate_bytes(fix_name_text(name).to_bytes())
 }
 
 /// The name of the program in the command line `invocation`, without its directory and arguments.
@@ -142,11 +112,6 @@ pub fn expand_wildcards_eval(pattern: &CStr, flags: i32) -> Option<FoundNames> {
     super::expand::expand_eval(pattern, flags, PLATFORM)
 }
 
-pub unsafe fn full_name(name: *const u8, force: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::resolve::reovim_path_save_full_name(name, force, PLATFORM) }
-}
-
 /// How two file names compare, with the rules of this system for case and separators.
 pub fn compare_names(first: &[u8], second: &[u8]) -> i32 {
     super::compare::fnamecmp(first, second, PLATFORM)
@@ -178,14 +143,6 @@ pub fn is_separator(byte: u8) -> bool {
 
 pub fn is_separator_no_colon(byte: u8) -> bool {
     is_pathsep_nocolon(i32::from(byte))
-}
-
-pub unsafe fn character_len(path: *const u8) -> usize {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 path string on the main thread.
-    unsafe {
-        crate::grapheme::reovim_cluster_len(path, 0, false, crate::value::mbyte::arabic_shaping())
-            as usize
-    }
 }
 
 /// Compares at most `len` bytes of two file names, with the rules of this system.

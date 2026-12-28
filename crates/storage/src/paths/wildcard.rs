@@ -3,13 +3,9 @@ use super::retired::{
     K_SHELL_OPT_SILENT, PATHSEP_BYTE, get_cmd_output, os_can_exe, os_isdir, os_path_exists,
     path_link_exists,
 };
-use super::{separator, with_url_bytes};
-use core::{
-    ffi::{CStr, c_char},
-    slice,
-};
+use super::separator;
+use core::ffi::{CStr, c_char};
 use reovim_base::found_names::FoundNames;
-use reovim_base::text::length;
 use std::ffi::CString;
 
 const EW_DIR: i32 = 0x01;
@@ -36,20 +32,6 @@ pub fn adjust_slashes_bytes(bytes: &mut [u8], normal: u8, opposite: u8, has_url:
         if *b == opposite {
             *b = normal;
         }
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_adjust_slashes(
-    path: *mut u8,
-    normal: c_char,
-    opposite: c_char,
-) {
-    // SAFETY: Caller passes a valid writable NUL-terminated path string.
-    unsafe {
-        let len = length(path);
-        let bytes = slice::from_raw_parts_mut(path, len);
-        let has_url = with_url_bytes(bytes) != 0;
-        adjust_slashes_bytes(bytes, normal as u8, opposite as u8, has_url);
     }
 }
 

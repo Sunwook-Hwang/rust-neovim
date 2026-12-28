@@ -24,6 +24,11 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// `FullName_save` callback for `memfile`.
+    pub safe fn reovim_upcall_l2_mf_full_name_save(
+        fname: &core::ffi::CStr,
+        force: bool,
+    ) -> std::ffi::CString;
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
     /// The file with the text of `name` in UTF-8 that 'charconvert' made, opened as `fd`. Without
     /// one `fd` is the file `name` again, or below 0.
@@ -129,10 +134,6 @@ unsafe extern "C-unwind" {
     /// `os_breakcheck` callback for `memfile`.
     /// `os_char_avail` callback for `memfile`.
     pub safe fn reovim_upcall_l5i_os_char_avail() -> bool;
-    /// `FullName_save` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_full_name_save(fname: *const u8, force: bool) -> *mut u8;
-    /// `ml_get_buf` callback for `memfile`.
-    pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     /// `ml_open_file` callback for `memfile`.
     pub safe fn reovim_upcall_l2s_storage_open_file(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,

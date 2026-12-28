@@ -208,9 +208,9 @@ const _: () = {
         crate::upcall_exports_l2::reovim_upcall_l2_mf_os_fsync;
     let _: fn(i32) -> u64 = reovim_storage::upcalls::reovim_upcall_l2_mf_block_size;
     let _: fn(i32) -> u64 = crate::upcall_exports_l2::reovim_upcall_l2_mf_block_size;
-    let _: unsafe extern "C-unwind" fn(*const u8, bool) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, bool) -> std::ffi::CString =
         reovim_storage::upcalls::reovim_upcall_l2_mf_full_name_save;
-    let _: unsafe extern "C-unwind" fn(*const u8, bool) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, bool) -> std::ffi::CString =
         crate::upcall_exports_l2::reovim_upcall_l2_mf_full_name_save;
     let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> = reovim_base::upcalls::reovim_upcall_l0_getenv;
     let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> =

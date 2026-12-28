@@ -6,7 +6,7 @@ use super::{
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
 use crate::{
     message::emsg_cstr,
-    paths::{full_name_save, native::path_tail_slice, retired::has_wildcard},
+    paths::{native::path_tail_slice, retired::has_wildcard},
     value::{BOOL, Callback, LIST, List, STRING, TypedPayload, Value, owned::OwnedList},
 };
 use crate::{

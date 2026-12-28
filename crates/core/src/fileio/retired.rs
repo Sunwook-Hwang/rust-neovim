@@ -1,8 +1,7 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
 use super::{encoding, names, reload};
 use crate::{
-    filesystem::{Stat, operations::reovim_os_rename as os_rename},
-    startup::globals_retired,
+    filesystem::operations::reovim_os_rename as os_rename, startup::globals_retired,
     value::abi_types::Exarg,
 };
 use core::{
@@ -10,7 +9,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
-use reovim_base::typed_refs::{LiveBufferMut, buf};
+use reovim_base::typed_refs::buf;
 
 pub(crate) use reovim_base::paths::MAXPATHL;
 
@@ -585,19 +584,6 @@ fn copy_symlink_if_link(from: &CStr, to: &CStr) -> Option<i32> {
     ))
 }
 
-fn buf_store_file_info_live(buf: &mut LiveBufferMut<'_>, file_info: &Stat) {
-    let (sec, nsec) = file_info.modified_time();
-    super::store_buffer_metadata(buf, sec, nsec, file_info.size, file_info.mode);
-}
-
-pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
-    // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers on the main thread.
-    unsafe {
-        if let Some(mut live_buf) = LiveBufferMut::find(buf) {
-            buf_store_file_info_live(&mut live_buf, &*file_info);
-        }
-    }
-}
 pub use super::timestamps::check as c_check_timestamps;
 
 pub use encoding::reovim_fileio_set_options as c_set_file_options;
@@ -609,15 +595,6 @@ pub use names::shorten as c_shorten_buf_fname;
 pub extern "C-unwind" fn c_shorten_fnames(force: i32) {
     let mut dirname = vec![0u8; MAXPATHL];
     names::shorten_all(force, &mut dirname);
-}
-pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
-    // SAFETY: Caller passes a valid `Stat` pointer.
-    let (sec, nsec) = unsafe { (*file_info).modified_time() };
-    #[cfg(target_os = "linux")]
-    const SLOP: u64 = 1;
-    #[cfg(not(target_os = "linux"))]
-    const SLOP: u64 = 0;
-    super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
 }
 pub fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
     #[cfg(unix)]

@@ -183,188 +183,183 @@ fn warning(
 }
 pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     use reovim_base::typed_refs::{LiveBufferMut, buf};
-    // SAFETY: `b` is found among the buffers, and the name of a buffer is NUL-terminated.
-    unsafe {
-        let Some(mut live_b) = LiveBufferMut::find(b) else {
-            return 0;
-        };
-        let old_size = live_b.read(buf::ORIG_SIZE);
-        let old_mode = live_b.read(buf::ORIG_MODE);
-        // The address of the buffer that was found.
-        let b = live_b.as_ptr();
-        let saved = BufferNumber::of(live_b.as_ref());
-        let full = live_b.text_ptr(buf::FULL_NAME);
-        if live_b.read(buf::TERMINAL).is_some()
-            || full.is_null()
-            || live_b.read(buf::MEMFILE).is_null()
-            || !live_b
-                .as_ref()
-                .has_type(reovim_base::typed_refs::BufferTypeKind::Normal)
-            || live_b.read(buf::SAVING)
-            || BUSY.load(Ordering::Relaxed)
-        {
-            return 0;
+    let Some(mut live_b) = LiveBufferMut::find(b) else {
+        return 0;
+    };
+    let old_size = live_b.read(buf::ORIG_SIZE);
+    let old_mode = live_b.read(buf::ORIG_MODE);
+    // The address of the buffer that was found.
+    let b = live_b.as_ptr();
+    let saved = BufferNumber::of(live_b.as_ref());
+    let Some(full) = live_b.read_cstr(buf::FULL_NAME) else {
+        return 0;
+    };
+    if live_b.read(buf::TERMINAL).is_some()
+        || live_b.read(buf::MEMFILE).is_null()
+        || !live_b
+            .as_ref()
+            .has_type(reovim_base::typed_refs::BufferTypeKind::Normal)
+        || live_b.read(buf::SAVING)
+        || BUSY.load(Ordering::Relaxed)
+    {
+        return 0;
+    }
+    let prev = live_b.read(buf::MTIME);
+    let prev_ns = live_b.read(buf::MTIME_NS);
+    let bf_flags = live_b.read(buf::FLAGS);
+    let mut found = None;
+    let slop = u64::from(cfg!(any(target_os = "linux")));
+    let changed = bf_flags & retired::BF_NOTEDITED == 0 && prev != 0 && {
+        found = fileinfo(&full);
+        found.as_ref().is_none_or(|stat| {
+            let (time, nsec) = stat.modified_time();
+            reovim_fileio_time_differs(time, nsec, prev, prev_ns, slop)
+                || stat.mode as i32 != old_mode
+        })
+    };
+    let mut result = 0;
+    let mut reload_kind = Reload::None;
+    let mut warn = None;
+    if changed {
+        result = 1;
+        if let Some(stat) = &found {
+            let (time, nsec) = stat.modified_time();
+            store_buffer_metadata(&mut live_b, time, nsec, stat.size, stat.mode);
+        } else {
+            live_b.write(buf::MTIME, -1);
+            live_b.write(buf::ORIG_SIZE, 0);
+            live_b.write(buf::ORIG_MODE, 0);
         }
-        let sec = live_b.field_ptr(buf::MTIME);
-        let ns = live_b.field_ptr(buf::MTIME_NS);
-        let mode = live_b.field_ptr(buf::ORIG_MODE);
-        let size = live_b.field_ptr(buf::ORIG_SIZE);
-        let flags = live_b.field_ptr(buf::FLAGS);
-        let prev = *sec;
-        let mut found = None;
-        let slop = u64::from(cfg!(any(target_os = "linux")));
-        let changed = *flags & retired::BF_NOTEDITED == 0 && prev != 0 && {
-            found = fileinfo(CStr::from_ptr(full.cast()));
-            found.as_ref().is_none_or(|stat| {
-                let (time, nsec) = stat.modified_time();
-                reovim_fileio_time_differs(time, nsec, prev, *ns, slop)
-                    || stat.mode as i32 != old_mode
-            })
-        };
-        let mut result = 0;
-        let mut reload_kind = Reload::None;
-        let mut warn = None;
-        if changed {
-            result = 1;
-            if let Some(stat) = &found {
-                let (time, nsec) = stat.modified_time();
-                store_buffer_metadata(&mut live_b, time, nsec, stat.size, stat.mode);
+        let auto = live_b.read(buf::AUTOREAD);
+        let changed = || undo::reovim_undo_buffer_changed(b);
+        if !live_b
+            .read_cstr(buf::FNAME)
+            .is_some_and(|name| os_isdir(&name))
+        {
+            if (if auto >= 0 {
+                auto
             } else {
-                live_b.write(buf::MTIME, -1);
-                live_b.write(buf::ORIG_SIZE, 0);
-                live_b.write(buf::ORIG_MODE, 0);
-            }
-            let auto = live_b.read(buf::AUTOREAD);
-            let changed = || undo::reovim_undo_buffer_changed(b);
-            if !live_b
-                .read_cstr(buf::FNAME)
-                .is_some_and(|name| os_isdir(&name))
+                i32::from(reovim_base::option_values::AUTOREAD.get())
+            }) != 0
+                && !changed()
+                && found.is_some()
             {
-                if (if auto >= 0 {
-                    auto
-                } else {
-                    i32::from(reovim_base::option_values::AUTOREAD.get())
-                }) != 0
-                    && !changed()
-                    && found.is_some()
+                reload_kind = Reload::Normal;
+            } else {
+                let reason = if found.is_none() {
+                    Reason::Deleted
+                } else if changed() {
+                    Reason::Conflict
+                } else if old_size != live_b.read(buf::ORIG_SIZE)
+                    || window::buf_contents_changed(reovim_base::typed_refs::LiveBuffer::find(b))
                 {
-                    reload_kind = Reload::Normal;
+                    Reason::Changed
+                } else if old_mode != live_b.read(buf::ORIG_MODE) {
+                    Reason::Mode
                 } else {
-                    let reason = if found.is_none() {
-                        Reason::Deleted
-                    } else if changed() {
-                        Reason::Conflict
-                    } else if old_size != *size
-                        || window::buf_contents_changed(reovim_base::typed_refs::LiveBuffer::find(
-                            b,
-                        ))
-                    {
-                        Reason::Changed
-                    } else if old_mode != *mode {
-                        Reason::Mode
-                    } else {
-                        Reason::Time
-                    };
-                    let text = reason.text();
-                    BUSY.store(true, Ordering::Relaxed);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
-                        retired::VV_FCS_REASON,
-                        Some(text.to_bytes()),
-                    );
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
-                        retired::VV_FCS_CHOICE,
-                        Some(b""),
-                    );
-                    reovim_base::editor_globals::set_allbuf_lock(
-                        reovim_base::editor_globals::allbuf_lock() + 1,
-                    );
-                    let mut handled = crate::autocmd::fire(
-                        crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELL, saved)
-                            .named(crate::autocmd::AutoText::BufferName)
-                            .file(crate::autocmd::AutoText::BufferName),
-                    );
-                    reovim_base::editor_globals::set_allbuf_lock(
-                        reovim_base::editor_globals::allbuf_lock() - 1,
-                    );
-                    BUSY.store(false, Ordering::Relaxed);
-                    if handled {
-                        if !saved.is_live() {
-                            message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
-                        }
-                        match crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(
-                            retired::VV_FCS_CHOICE,
-                        )
-                        .to_bytes()
-                        {
-                            b"reload" if !matches!(reason, Reason::Deleted) => {
-                                reload_kind = Reload::Normal
-                            }
-                            b"edit" => reload_kind = Reload::Detect,
-                            b"ask" => handled = false,
-                            _ => return 2,
-                        }
+                    Reason::Time
+                };
+                let text = reason.text();
+                BUSY.store(true, Ordering::Relaxed);
+                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+                    retired::VV_FCS_REASON,
+                    Some(text.to_bytes()),
+                );
+                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+                    retired::VV_FCS_CHOICE,
+                    Some(b""),
+                );
+                reovim_base::editor_globals::set_allbuf_lock(
+                    reovim_base::editor_globals::allbuf_lock() + 1,
+                );
+                let mut handled = crate::autocmd::fire(
+                    crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELL, saved)
+                        .named(crate::autocmd::AutoText::BufferName)
+                        .file(crate::autocmd::AutoText::BufferName),
+                );
+                reovim_base::editor_globals::set_allbuf_lock(
+                    reovim_base::editor_globals::allbuf_lock() - 1,
+                );
+                BUSY.store(false, Ordering::Relaxed);
+                if handled {
+                    if !saved.is_live() {
+                        message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
                     }
-                    if !handled {
-                        use retired::TimestampMsg as TM;
-                        match reason {
-                            Reason::Deleted if prev != -1 => {
-                                warn = Some((TM::NoLongerAvailable, None, false));
-                            }
-                            Reason::Conflict => {
-                                warn = Some((TM::ChangedBoth, Some(TM::HelpW12), true))
-                            }
-                            Reason::Changed => {
-                                warn = Some((TM::ChangedFile, Some(TM::HelpW11), true))
-                            }
-                            Reason::Mode => warn = Some((TM::ChangedMode, Some(TM::HelpW16), true)),
-                            Reason::Time if saved.is_live() => {
-                                live_b.write(buf::MTIME_READ, *sec);
-                                live_b.write(buf::MTIME_READ_NS, *ns);
-                            }
-                            Reason::Time | Reason::Deleted => {}
+                    match crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(
+                        retired::VV_FCS_CHOICE,
+                    )
+                    .to_bytes()
+                    {
+                        b"reload" if !matches!(reason, Reason::Deleted) => {
+                            reload_kind = Reload::Normal
                         }
+                        b"edit" => reload_kind = Reload::Detect,
+                        b"ask" => handled = false,
+                        _ => return 2,
+                    }
+                }
+                if !handled {
+                    use retired::TimestampMsg as TM;
+                    match reason {
+                        Reason::Deleted if prev != -1 => {
+                            warn = Some((TM::NoLongerAvailable, None, false));
+                        }
+                        Reason::Conflict => warn = Some((TM::ChangedBoth, Some(TM::HelpW12), true)),
+                        Reason::Changed => warn = Some((TM::ChangedFile, Some(TM::HelpW11), true)),
+                        Reason::Mode => warn = Some((TM::ChangedMode, Some(TM::HelpW16), true)),
+                        Reason::Time => {
+                            if let Some(mut live) = saved.get_mut() {
+                                let sec = live.read(buf::MTIME);
+                                let ns = live.read(buf::MTIME_NS);
+                                live.write(buf::MTIME_READ, sec);
+                                live.write(buf::MTIME_READ_NS, ns);
+                            }
+                        }
+                        Reason::Deleted => {}
                     }
                 }
             }
-        } else if *flags & 0x10 != 0
-            && *flags & 0x20 == 0
-            && live_b
-                .read_cstr(buf::FULL_NAME)
-                .is_some_and(|name| os_path_exists(&name))
-        {
-            result = 1;
-            *flags |= 0x20;
-            warn = Some((retired::TimestampMsg::CreatedAfter, None, true));
         }
-        if let Some((id, help, ask)) = warn
-            && let Some(live) = saved.get()
-        {
-            let (choice, error) = warning(live, id, help, ask);
-            reload_kind = choice;
-            if error {
-                result = 2;
-            }
-        }
-        // The user or the autocommands may have wiped the buffer out meanwhile.
-        if reload_kind != Reload::None && saved.is_live() {
-            reload::reload(live_b.as_ref(), old_mode, reload_kind == Reload::Detect);
-            if saved.is_live()
-                && live_b.read(buf::UNDOFILE) != 0
-                && !live_b.text_ptr(buf::FULL_NAME).is_null()
-            {
-                let hash = text_hash(live_b.as_ref());
-                reovim_undo_write_file(None, false, live_b.as_ref(), &hash);
-            }
-        }
-        if saved.is_live() && result != 0 {
-            crate::autocmd::fire(
-                crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELLPOST, saved)
-                    .named(crate::autocmd::AutoText::BufferName)
-                    .file(crate::autocmd::AutoText::BufferName),
-            );
-        }
-        result
+    } else if bf_flags & 0x10 != 0
+        && bf_flags & 0x20 == 0
+        && live_b
+            .read_cstr(buf::FULL_NAME)
+            .is_some_and(|name| os_path_exists(&name))
+    {
+        result = 1;
+        live_b.write(buf::FLAGS, bf_flags | 0x20);
+        warn = Some((retired::TimestampMsg::CreatedAfter, None, true));
     }
+    if let Some((id, help, ask)) = warn
+        && let Some(live) = saved.get()
+    {
+        let (choice, error) = warning(live, id, help, ask);
+        reload_kind = choice;
+        if error {
+            result = 2;
+        }
+    }
+    // The user or the autocommands may have wiped the buffer out meanwhile.
+    if reload_kind != Reload::None
+        && let Some(live) = saved.get()
+    {
+        reload::reload(live, old_mode, reload_kind == Reload::Detect);
+        if let Some(live) = saved.get()
+            && live.read(buf::UNDOFILE) != 0
+            && live.has_text(buf::FULL_NAME)
+        {
+            let hash = text_hash(live);
+            reovim_undo_write_file(None, false, live, &hash);
+        }
+    }
+    if saved.is_live() && result != 0 {
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELLPOST, saved)
+                .named(crate::autocmd::AutoText::BufferName)
+                .file(crate::autocmd::AutoText::BufferName),
+        );
+    }
+    result
 }
 
 #[cfg(test)]

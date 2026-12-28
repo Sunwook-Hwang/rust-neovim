@@ -27,10 +27,6 @@ check_upcall_l2!(
     unsafe extern "C-unwind" fn(i32)
 );
 check_upcall_l2!(
-    reovim_upcall_l2_time_differs,
-    unsafe extern "C-unwind" fn(*const c_void, i64, i64) -> bool
-);
-check_upcall_l2!(
     reovim_upcall_l2_buf_check_timestamp,
     unsafe extern "C-unwind" fn(*mut c_void) -> i32
 );
@@ -72,10 +68,6 @@ check_upcall_l2!(
 );
 check_upcall_l2!(reovim_upcall_l2_need_conversion, fn(&CStr) -> bool);
 check_upcall_l2!(reovim_upcall_l2_get_fio_flags, fn(&CStr) -> i32);
-check_upcall_l2!(
-    reovim_upcall_l2_buf_store_file_info,
-    unsafe extern "C-unwind" fn(*mut c_void, *const c_void)
-);
 
 /// The same for the upcalls that `crate::storage::$module` answers.
 macro_rules! check_upcall_storage {
