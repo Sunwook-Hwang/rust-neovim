@@ -99,7 +99,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
     pub safe fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
-    pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
 }
 
@@ -458,6 +457,8 @@ unsafe extern "Rust" {
         line: &[u8],
         flags: N,
     ) -> Vec<(usize, usize, &'static CStr)>;
+    /// Whether this build meets the `nvim-MAJOR.MINOR.PATCH` version requirement.
+    pub safe fn reovim_upcall_l4e_has_nvim_version(version: &[u8]) -> bool;
     /// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
     pub safe fn reovim_upcall_l4e_alist_exp(
         text: &core::ffi::CStr,
@@ -539,6 +540,11 @@ mod link_test_stubs {
         _: N,
     ) -> Vec<(usize, usize, &'static CStr)> {
         Vec::new()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_has_nvim_version(_: &[u8]) -> bool {
+        false
     }
 
     #[unsafe(no_mangle)]

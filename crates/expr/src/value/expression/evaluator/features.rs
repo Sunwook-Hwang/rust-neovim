@@ -125,37 +125,34 @@ pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
         FeatureQuery::LookupTableOrProvider if has_static_feature_bytes(name_bytes) => true,
         query => {
             let alias = provider_feature_alias(name_bytes, UNIX);
-            // SAFETY: `name` and `alias` are valid NUL-terminated CStrs.
-            unsafe {
-                match query {
-                    FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
-                        funcs_retired::native::has_vim_patch(patch, version)
-                    }
-                    FeatureQuery::Patch(Some(PatchQuery::Legacy(patch))) => {
-                        funcs_retired::native::has_vim_patch(patch, 0)
-                    }
-                    FeatureQuery::NvimVersion => {
-                        funcs_retired::native::has_nvim_version(name.as_ptr().add(5).cast())
-                    }
-                    FeatureQuery::VimStarting => reovim_base::editor_globals::starting() != 0,
-                    FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
-                    FeatureQuery::SyntaxItems => crate::value::window::host::curwin_live()
-                        .is_some_and(funcs_retired::native::syntax_present),
-                    FeatureQuery::LookupTableOrProvider => {
-                        // Native get_vim_var_nr reads the union during Lua bootstrap, before
-                        // all builtin variable type tags have been initialized.
-                        let saved = vars::with_vim_value(SHELL_ERROR, Value::as_number).flatten();
-                        let feature = alias.unwrap_or(name);
-                        let provider_found = provider::provider_has(feature.to_bytes(), true);
-                        if let Some(status) = saved {
-                            vars::with_vim_value_mut(SHELL_ERROR, |value| {
-                                value.set_number(i64::from(status as i32));
-                            });
-                        }
-                        provider_found
-                    }
-                    _ => false,
+            match query {
+                FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
+                    funcs_retired::native::has_vim_patch(patch, version)
                 }
+                FeatureQuery::Patch(Some(PatchQuery::Legacy(patch))) => {
+                    funcs_retired::native::has_vim_patch(patch, 0)
+                }
+                FeatureQuery::NvimVersion => {
+                    funcs_retired::native::has_nvim_version(&name_bytes[5..])
+                }
+                FeatureQuery::VimStarting => reovim_base::editor_globals::starting() != 0,
+                FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
+                FeatureQuery::SyntaxItems => crate::value::window::host::curwin_live()
+                    .is_some_and(funcs_retired::native::syntax_present),
+                FeatureQuery::LookupTableOrProvider => {
+                    // Native get_vim_var_nr reads the union during Lua bootstrap, before
+                    // all builtin variable type tags have been initialized.
+                    let saved = vars::with_vim_value(SHELL_ERROR, Value::as_number).flatten();
+                    let feature = alias.unwrap_or(name);
+                    let provider_found = provider::provider_has(feature.to_bytes(), true);
+                    if let Some(status) = saved {
+                        vars::with_vim_value_mut(SHELL_ERROR, |value| {
+                            value.set_number(i64::from(status as i32));
+                        });
+                    }
+                    provider_found
+                }
+                _ => false,
             }
         }
     };

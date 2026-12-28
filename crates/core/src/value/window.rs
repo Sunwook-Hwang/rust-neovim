@@ -899,7 +899,7 @@ pub struct ExecuteContext {
     cwd: Vec<u8>,
     status: i32,
     acd: bool,
-    short_name: *mut u8,
+    short_name: Option<reovim_base::option_text::OptionText>,
     switch: SwitchWin,
 }
 
@@ -915,7 +915,7 @@ impl Default for ExecuteContext {
             cwd: Vec::new(),
             status: 0,
             acd: false,
-            short_name: ptr::null_mut(),
+            short_name: None,
             switch: SwitchWin::default(),
         }
     }
@@ -1019,7 +1019,7 @@ pub fn win_execute_before(
     ctx.position = target_win.read(win::CURSOR);
     ctx.status = 0;
     ctx.acd = false;
-    ctx.short_name = ptr::null_mut();
+    ctx.short_name = None;
     let cur_win = host::curwin_live().expect("live curwin");
     let cur_tab = reovim_base::live_state::current_tab().expect("live curtab");
     if cur_win != target_win
@@ -1036,7 +1036,9 @@ pub fn win_execute_before(
         let cur_buf = host::curbuf_live().expect("live curbuf");
         let short = cur_buf.text_ptr(buf::SFNAME);
         if !short.is_null() && cur_buf.text_ptr(buf::FNAME) == short {
-            ctx.short_name = duplicate_bytes(&cur_buf.read_cstr_bytes(buf::SFNAME));
+            ctx.short_name = Some(reovim_base::option_text::OptionText::copy_of(
+                &cur_buf.read_cstr_bytes(buf::SFNAME),
+            ));
         }
         host::autochdir();
         let mut autocwd = vec![0u8; ctx.cwd.len()];
@@ -1057,22 +1059,17 @@ pub fn win_execute_before(
 /// Safe kernel restoring state saved by `win_execute_before`.
 pub fn win_execute_after(ctx: &mut ExecuteContext) {
     restore_win_noblock(&mut ctx.switch, true);
-    let saved = ctx.short_name;
+    let saved = ctx.short_name.take();
     let cwd = core::mem::take(&mut ctx.cwd);
     if ctx.acd {
-        // SAFETY: `saved` is null or an owned `xmemdupz` copy from `win_execute_before`.
-        unsafe {
-            crate::allocation::xfree(saved.cast());
-        }
+        drop(saved);
         host::autochdir();
     } else if ctx.status == 1 {
         if let Ok(cwd) = core::ffi::CStr::from_bytes_until_nul(&cwd) {
             host::chdir(cwd);
         }
-        if !saved.is_null() {
+        if let Some(saved) = saved {
             let mut cur_buf = host::curbuf_live_mut().expect("live curbuf");
-            // SAFETY: `saved` is an owned `xmemdupz` copy from `win_execute_before`.
-            let saved = unsafe { reovim_base::option_text::OptionText::from_raw(saved) };
             cur_buf.set_text(buf::SFNAME, Some(saved));
             cur_buf.show_name(reovim_base::typed_refs::WhichName::Short);
         }
@@ -2249,18 +2246,18 @@ pub use frame::{
     displayed_buffer_name, expand_buffer_names, free_buf_options, free_tabpage, get_rel_pos,
     goto_tabpage_tp, goto_tabpage_win, otherfile_buf, read_buffer_into, reovim_buf_clear,
     reovim_buf_valid, reovim_buf_write, reovim_buflist_findnr, reovim_buflist_getfile,
-    reovim_calc_percentage, reovim_can_close_in_cmdwin, reovim_check_split_disallowed_err,
-    reovim_col_print, reovim_command_height, reovim_curbuf_reusable, reovim_do_buffer_ext,
-    reovim_do_modelines, reovim_fileinfo, reovim_getaltfname, reovim_goto_tabpage,
-    reovim_goto_tabpage_lastused, reovim_last_status, reovim_maketitle,
-    reovim_may_make_initial_scroll_size_snapshot, reovim_may_trigger_win_scrolled_resized,
-    reovim_set_winbar, reovim_tabpage_move, reovim_win_float_create_preview,
-    reovim_win_float_find_preview, reovim_win_float_update_statusline, reovim_win_new_screen_rows,
-    reovim_win_new_screensize, reovim_win_set_minimal_style, reovim_win_split, reovim_win_ui_flush,
-    reovim_win_valid_any_tab, reovim_window_layout_locked_err, scroll_to_fraction, set_winbar_win,
-    setfname, swbuf_goto_win_with_buf, win_append, win_check_anchored_floats, win_close,
-    win_comp_scroll, win_config_float, win_drag_status_line, win_drag_vsep_line, win_enter_ext,
-    win_equal, win_fdccol_count, win_float_find_altwin, win_goto, win_move_after, win_new_float,
+    reovim_calc_percentage, reovim_check_split_disallowed_err, reovim_col_print,
+    reovim_command_height, reovim_curbuf_reusable, reovim_do_buffer_ext, reovim_do_modelines,
+    reovim_fileinfo, reovim_getaltfname, reovim_goto_tabpage, reovim_goto_tabpage_lastused,
+    reovim_last_status, reovim_maketitle, reovim_may_make_initial_scroll_size_snapshot,
+    reovim_may_trigger_win_scrolled_resized, reovim_set_winbar, reovim_tabpage_move,
+    reovim_win_float_create_preview, reovim_win_float_find_preview,
+    reovim_win_float_update_statusline, reovim_win_new_screen_rows, reovim_win_new_screensize,
+    reovim_win_set_minimal_style, reovim_win_split, reovim_win_ui_flush, reovim_win_valid_any_tab,
+    reovim_window_layout_locked_err, scroll_to_fraction, set_winbar_win, setfname,
+    swbuf_goto_win_with_buf, win_append, win_check_anchored_floats, win_close, win_comp_scroll,
+    win_config_float, win_drag_status_line, win_drag_vsep_line, win_enter_ext, win_equal,
+    win_fdccol_count, win_float_find_altwin, win_goto, win_move_after, win_new_float,
     win_new_tabpage, win_place_float_again, win_remove, win_set_buf, win_set_inner_size,
     win_setheight_win, win_setwidth_win, win_size_restore, win_size_save, win_split_ins,
     winframe_find_altwin, winframe_remove, winframe_restore, wipe_buffer,
@@ -2615,7 +2612,7 @@ pub mod host {
 
     #[inline]
     pub fn command_flags_val() -> i32 {
-        read_global(super::COMMAND_FLAGS)
+        reovim_base::live_state::command_modifiers()
     }
 
     #[inline]

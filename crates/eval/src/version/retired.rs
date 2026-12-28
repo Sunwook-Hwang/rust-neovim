@@ -85,9 +85,7 @@ fn do_intro_line(row: i32, mesg: &CStr, colon: bool, is_logo: bool) {
     );
 }
 
-pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
-    // SAFETY: Caller guarantees `version_str` is a valid NUL-terminated C string.
-    let bytes = unsafe { CStr::from_ptr(version_str) }.to_bytes();
+pub fn has_nvim_version(bytes: &[u8]) -> bool {
     super::has_nvim_version(
         bytes,
         NVIM_VERSION_MAJOR,

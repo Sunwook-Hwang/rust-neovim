@@ -18,15 +18,12 @@ use reovim_base::win_info::WinInfo;
 use reovim_base::window_store::replace_config;
 use std::ffi::CString;
 
-/// Safe wrapper over `reovim_window_redraw_level` accepting an optional live window.
+/// Requests a redraw of `win`, or of all windows when `win` is `None`.
 #[inline]
 fn redraw_level_live(win: Option<LiveWindow<'_>>, level: i32) {
-    // SAFETY: `win` is `None` (redraw all) or a live `win_T` on the editor main thread.
-    unsafe {
-        crate::value::window::eval_retired::reovim_window_redraw_level(
-            win.map_or(ptr::null_mut(), LiveWindow::as_ptr),
-            level,
-        );
+    match win {
+        Some(win) => crate::value::window::eval_retired::redraw_later(win, level),
+        None => crate::value::window::eval_retired::redraw_all_later(level),
     }
 }
 
@@ -3582,31 +3579,6 @@ fn can_close_floating_windows(tab: Option<TabpageId>) -> bool {
         cur = w.prev();
     }
     true
-}
-fn can_close_in_cmdwin_live(window: *mut c_void, error: &mut ApiError) -> bool {
-    if reovim_base::editor_globals::cmdwin_type() != 0 {
-        if window == super::host::command_win_ptr() {
-            reovim_base::editor_globals::set_cmdwin_result(super::CTRL_C);
-            return false;
-        }
-        if window == super::host::cmdwin_old_win_ptr() {
-            super::host::layout_error_ref(error, 3);
-            return false;
-        }
-    }
-    true
-}
-
-/// # Safety
-/// `error` must be a valid writable `ApiError*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_can_close_in_cmdwin(
-    window: *mut c_void,
-    error: *mut c_void,
-) -> bool {
-    // SAFETY: Caller passes a valid writable `ApiError*` on the editor main thread.
-    let err = unsafe { &mut *error.cast::<ApiError>() };
-    can_close_in_cmdwin_live(window, err)
 }
 fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_last: bool) -> bool {
     use reovim_base::typed_refs::{BufferTag, LiveBuffer, buf, win};

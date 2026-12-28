@@ -111,7 +111,7 @@ macro_rules! cev {
 cev!(reovim_upcall_l4e_list_version, ());
 cev!(reovim_upcall_l4e_min_vim_version, () -> N);
 cev!(reovim_upcall_l4e_highest_patch, () -> i32);
-cev!(reovim_upcall_l4e_has_nvim_version, (*const core::ffi::c_char) -> bool);
+cev!("Rust" reovim_upcall_l4e_has_nvim_version, (&[u8]) -> bool);
 cev!(reovim_upcall_l4e_has_vim_patch, (i32, i32) -> bool);
 cev!("Rust" reovim_upcall_l4e_list_in_columns, (&[&core::ffi::CStr], i32));
 cev!(

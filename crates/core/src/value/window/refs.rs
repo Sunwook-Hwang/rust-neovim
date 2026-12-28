@@ -4,15 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `&cmdmod.cmod_flags`
-pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired::cmdmod
-    .get()
-    .cast_const()
-    .wrapping_byte_add(core::mem::offset_of!(
-        crate::value::window::eval_retired::CmdModHeader,
-        cmod_flags
-    ))
-    .cast();
 /// `HAVE_XATTR` (`true` when config.h defines it, else `false`)
 pub(crate) const HAS_FILE_XATTR: bool = crate::value::window::eval_retired::HAS_FILE_XATTR;
 /// `O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW`

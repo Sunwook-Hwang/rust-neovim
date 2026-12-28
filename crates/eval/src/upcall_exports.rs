@@ -41,11 +41,9 @@ pub extern "C-unwind" fn reovim_upcall_l4e_min_vim_version() -> N {
 pub extern "C-unwind" fn reovim_upcall_l4e_highest_patch() -> N {
     crate::version::reovim_highest_patch()
 }
-#[unsafe(export_name = "reovim_upcall_l4e_has_nvim_version")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_has_nvim_version(
-    version_str: *const core::ffi::c_char,
-) -> bool {
-    unsafe { crate::version::retired::has_nvim_version(version_str) }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_has_nvim_version(version: &[u8]) -> bool {
+    crate::version::retired::has_nvim_version(version)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_has_vim_patch")]
 pub extern "C-unwind" fn reovim_upcall_l4e_has_vim_patch(n: N, major_minor_version: N) -> bool {
