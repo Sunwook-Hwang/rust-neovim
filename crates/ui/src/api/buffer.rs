@@ -46,6 +46,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
+use std::borrow::Cow;
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use crate::extmark::Extent;
@@ -171,28 +172,17 @@ fn attach(c: u64, id: i32, send: bool, opts: Option<&mut AttachOptions>, e: &mut
         take_callbacks(opts, &mut cb);
     }
     let b = helpers::find_buffer_live(id, e);
-    // SAFETY: Update registration and callback cleanup run on the main thread.
-    unsafe {
-        let attached = b.is_some_and(|buf| {
-            updates::reovim_update_register(
-                buf.as_ptr(),
-                if local { LUA_BUF_ATTACH_CHANNEL } else { c },
-                cb,
-                send,
-            )
-        });
-        if !attached && local {
-            updates::reovim_update_free_callback(cb);
-        }
-        attached
+    let attached = b.is_some_and(|buf| updates::register_live(&mut buf.to_mut(), c, cb, send));
+    if !attached && local {
+        updates::reovim_update_free_callback(cb);
     }
+    attached
 }
 fn detach(c: u64, id: i32, e: &mut Error) -> bool {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return false;
     };
-    // SAFETY: `b` is a live buffer on the main thread.
-    unsafe { updates::reovim_update_unregister(b.as_ptr(), c) };
+    updates::unregister_live(&mut b.to_mut(), c);
     true
 }
 /// The table in which a script gets the lines that it asked for.
@@ -260,37 +250,98 @@ fn replace_nuls(text: &mut [u8]) {
         replace_bytes(&mut text[first..], 0, b'\n');
     }
 }
-/// The lines an API call puts into a buffer: `texts`, the first one behind `prefix` and the last one
-/// before `suffix`, which are parts of old lines.
+/// `text` as the memline keeps it, with a `\n` for each NUL: only a text with one is copied.
+fn stored_nuls(text: &[u8]) -> Cow<'_, [u8]> {
+    if memchr::memchr(0, text).is_none() {
+        return text.into();
+    }
+    let mut changed = text.to_vec();
+    replace_nuls(&mut changed);
+    changed.into()
+}
+/// The lines an API call puts into a buffer: `texts`, but `first` and `last` instead of the first and
+/// the last of them where these are joined with parts of old lines.
 struct NewLines<'a> {
     texts: &'a [&'a [u8]],
-    prefix: &'a [u8],
-    suffix: &'a [u8],
+    first: Option<Vec<u8>>,
+    last: Option<Vec<u8>>,
 }
 impl NewLines<'_> {
-    /// Writes line `index` with its closing NUL to `line`. A NUL in a text is a `\n` in memory.
-    fn write(&self, index: usize, line: &mut Vec<u8>) {
-        line.clear();
-        if index == 0 {
-            line.extend_from_slice(self.prefix);
+    fn text(&self, index: usize) -> Cow<'_, [u8]> {
+        match (&self.first, &self.last) {
+            (Some(first), _) if index == 0 => first.into(),
+            (_, Some(last)) if index + 1 == self.texts.len() => last.into(),
+            _ => stored_nuls(self.texts[index]),
         }
-        let start = line.len();
-        line.extend_from_slice(self.texts[index]);
-        replace_nuls(&mut line[start..]);
-        if index + 1 == self.texts.len() {
-            line.extend_from_slice(self.suffix);
-        }
-        if !(self.prefix.is_empty() && self.suffix.is_empty()) {
-            line.truncate(memline::line_text(line).len());
-        }
-        line.push(0);
     }
 }
 impl memline::TerminatedLines for NewLines<'_> {
     fn terminated<'b>(&'b self, index: usize, built: &'b mut memline::LineBuffer) -> &'b [u8] {
-        let line = built.empty();
-        self.write(index, line);
-        line
+        built.terminate(&self.text(index))
+    }
+}
+/// What `nvim_buf_set_text()` puts into the buffer.
+enum NewText<'a> {
+    /// Text for these columns of the one line that changes.
+    InLine {
+        columns: core::ops::Range<usize>,
+        text: Cow<'a, [u8]>,
+    },
+    Lines(NewLines<'a>),
+}
+impl<'a> NewText<'a> {
+    /// `texts`, at least one, for what stands between two places, each a line and a column of `b`.
+    fn between(
+        b: LiveBuffer<'_>,
+        [(start, start_col), (end, end_col)]: [(i64, usize); 2],
+        texts: &'a [&'a [u8]],
+    ) -> Self {
+        let whole = |line: &[u8]| memchr::memchr(0, line).is_none();
+        if start == end
+            && let &[text] = texts
+            // A line that was read with dropped bytes ends at its first NUL when it is replaced.
+            && memline::with_buf_line(b, start as i32, whole)
+        {
+            return Self::InLine {
+                columns: start_col..end_col,
+                text: stored_nuls(text),
+            };
+        }
+        let mut first = memline::with_buf_line(b, start as i32, |line| line[..start_col].to_vec());
+        first.extend_from_slice(&stored_nuls(texts[0]));
+        let mut last = match texts {
+            [_, .., last] => Some(stored_nuls(last).into_owned()),
+            _ => None,
+        };
+        memline::with_buf_line(b, end as i32, |line| {
+            let joined = last.as_mut().unwrap_or(&mut first);
+            joined.extend_from_slice(&line[end_col..]);
+        });
+        for line in [Some(&mut first), last.as_mut()].into_iter().flatten() {
+            line.truncate(memline::line_text(line).len());
+        }
+        Self::Lines(NewLines {
+            texts,
+            first: Some(first),
+            last,
+        })
+    }
+
+    /// Puts the text in place of the lines from `start` to before `end`. Returns how many lines `b` got
+    /// more, `None` after an error.
+    fn put(&self, b: BufferRef, start: i64, end: i64, e: &mut Error) -> Option<i32> {
+        match self {
+            Self::Lines(lines) => mutate_after_undo(b, start, end, lines, e),
+            Self::InLine { columns, text } => {
+                let replaced = b.live_mut().is_some_and(|mut buf| {
+                    memline::splice_line(&mut buf, start as i32, columns.clone(), text)
+                });
+                if !replaced {
+                    error(e, b"Failed to replace line");
+                }
+                replaced.then_some(0)
+            }
+        }
     }
 }
 
@@ -345,7 +396,7 @@ fn push_line<T: LineTable>(
 }
 
 fn collect_into<T: LineTable>(
-    b: BufferRef,
+    b: LiveBuffer<'_>,
     n: usize,
     start: i32,
     idx: i32,
@@ -353,47 +404,36 @@ fn collect_into<T: LineTable>(
     sink: &mut LineSink<'_, T>,
     mut arena: Option<&mut Arena>,
 ) {
-    let raw_b = b.as_ptr();
-    // SAFETY: `b` is a live buffer on the main thread; `sink`/`arena` match caller's destination.
-    unsafe {
-        let live = b.as_live();
-        if crate::storage::large_file::is_active(live) {
-            memline::ml_flush_live(&mut live.to_mut(), false);
-            if crate::storage::large_file::for_each_line_range(raw_b, start, n, |i, s, len| {
-                let line = core::slice::from_raw_parts(s, len);
-                push_line(sink, line, idx + i as i32, replace, arena.as_deref_mut());
-            }) {
-                return;
-            }
+    use crate::storage::large_file;
+    if large_file::is_active(b) {
+        memline::ml_flush_live(&mut b.to_mut(), false);
+        if large_file::for_each_line_range(b, start, n, |i, line| {
+            push_line(sink, line, idx + i as i32, replace, arena.as_deref_mut());
+        }) {
+            return;
         }
-        for i in 0..n {
-            memline::with_buf_line_cstr(live, start + i as i32, |line| {
-                push_line(
-                    sink,
-                    &line[..line.len() - 1],
-                    idx + i as i32,
-                    replace,
-                    arena.as_deref_mut(),
-                );
-            });
-        }
+    }
+    for i in 0..n as i32 {
+        memline::with_buf_line(b, start + i, |line| {
+            push_line(sink, line, idx + i, replace, arena.as_deref_mut());
+        });
     }
 }
 
 /// `n` lines of `b` from line `start` on, as strings in `arena`; a line break in a line is a NUL.
 pub fn collect(b: LiveBuffer<'_>, n: usize, start: i32, mut arena: Option<&mut Arena>) -> Array {
     let mut sink = LineSink::with_room(None::<&mut NoTable>, n, arena.as_deref_mut());
-    collect_into(b.raw(), n, start, 0, true, &mut sink, arena);
+    collect_into(b, n, start, 0, true, &mut sink, arena);
     sink.into_array()
 }
 #[inline]
-pub fn lines_range(
+pub fn lines_range<'a>(
     id: i32,
     start: i64,
     end: i64,
     strict: bool,
     e: &mut Error,
-) -> Option<(BufferRef, i32, usize)> {
+) -> Option<(LiveBuffer<'a>, i32, usize)> {
     let b = helpers::find_buffer_live(id, e)?;
     if !b.is_loaded() {
         return None;
@@ -408,7 +448,7 @@ pub fn lines_range(
     if start >= end {
         return None;
     }
-    Some((b.raw(), start as i32, (end - start) as usize))
+    Some((b, start as i32, (end - start) as usize))
 }
 pub(crate) fn get_lines<T: LineTable>(
     c: u64,
@@ -460,33 +500,21 @@ fn get_text<T: LineTable>(
     let replace = c != (1u64 << 63);
     let mut sink = LineSink::with_room(script, size, arena.as_deref_mut());
     if sr == er {
-        let line = helpers::text(b.raw(), sr, sc, ec, e);
-        if e.kind != -1 {
-            return helpers::empty_array();
-        }
-        push_line(&mut sink, helpers::string_bytes(&line), 0, replace, arena);
-        return sink.into_array();
+        let stored = helpers::with_text(b, sr, sc, ec, e, |line| {
+            push_line(&mut sink, line, 0, replace, arena);
+        });
+        return stored.map_or_else(helpers::empty_array, |()| sink.into_array());
     }
-    let first = helpers::text(
-        b.raw(),
-        sr,
-        sc,
-        crate::api::helpers::helpers_hf::max_column() - 1,
-        e,
-    );
-    if e.kind != -1 {
+    let to_end = crate::api::helpers::helpers_hf::max_column() - 1;
+    let first = helpers::with_text(b, sr, sc, to_end, e, |line| {
+        push_line(&mut sink, line, 0, replace, arena.as_deref_mut());
+    });
+    if first.is_none() {
         return helpers::empty_array();
     }
-    push_line(
-        &mut sink,
-        helpers::string_bytes(&first),
-        0,
-        replace,
-        arena.as_deref_mut(),
-    );
     if size > 2 {
         collect_into(
-            b.raw(),
+            b,
             size - 2,
             sr as i32 + 1,
             1,
@@ -495,18 +523,10 @@ fn get_text<T: LineTable>(
             arena.as_deref_mut(),
         );
     }
-    let last = helpers::text(b.raw(), er, 0, ec, e);
-    if e.kind != -1 {
-        return helpers::empty_array();
-    }
-    push_line(
-        &mut sink,
-        helpers::string_bytes(&last),
-        size as i32 - 1,
-        replace,
-        arena,
-    );
-    sink.into_array()
+    let last = helpers::with_text(b, er, 0, ec, e, |line| {
+        push_line(&mut sink, line, size as i32 - 1, replace, arena);
+    });
+    last.map_or_else(helpers::empty_array, |()| sink.into_array())
 }
 fn fix_cursor(win: &mut LiveWindowMut<'_>, lo: i32, hi: i32, extra: i32) {
     let mut pos = win.read(win_fields::CURSOR);
@@ -636,7 +656,7 @@ fn mutate_after_undo(
     lines: &NewLines<'_>,
     e: &mut Error,
 ) -> Option<i32> {
-    let mut line = Vec::new();
+    let mut built = memline::LineBuffer::new();
     let new_len = lines.texts.len();
     let old_len = (end - start) as usize;
     let to_delete = old_len.saturating_sub(new_len);
@@ -657,10 +677,9 @@ fn mutate_after_undo(
             invalid(e, b"Index out of bounds");
             return None;
         }
-        lines.write(i, &mut line);
-        let text = &line[..line.len() - 1];
+        let text = lines.text(i);
         if b.live_mut()
-            .is_none_or(|mut buf| !memline::store_line(&mut buf, n as i32, text))
+            .is_none_or(|mut buf| !memline::store_line(&mut buf, n as i32, &text))
         {
             error(e, b"Failed to replace line");
             return None;
@@ -683,9 +702,9 @@ fn mutate_after_undo(
             invalid(e, b"Index out of bounds");
             return None;
         }
-        lines.write(i, &mut line);
+        let line = built.terminate(&lines.text(i));
         if b.live_mut()
-            .is_none_or(|mut buf| !memline::append_terminated(&mut buf, n as i32, &line, false))
+            .is_none_or(|mut buf| !memline::append_terminated(&mut buf, n as i32, line, false))
         {
             error(e, b"Failed to insert line");
             return None;
@@ -704,6 +723,11 @@ fn with_try<R>(e: &mut Error, f: impl FnOnce(&mut Error) -> R) -> R {
 
 fn is_visual_active_on(b: LiveBuffer<'_>, visual_active: bool) -> bool {
     visual_active && crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw())
+}
+
+/// What `texts` need in the memline, with a line break behind each.
+fn stored_bytes(texts: &[&[u8]]) -> isize {
+    texts.iter().map(|text| text.len() as isize + 1).sum()
 }
 
 pub(crate) fn set_lines(
@@ -733,81 +757,64 @@ pub(crate) fn set_lines(
     if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
         return;
     }
-    let raw_b = b.as_ptr();
+    let texts: Vec<&[u8]> = helpers::string_contents(helpers::array_items(&replacement)).collect();
+    let lines = NewLines {
+        texts: &texts,
+        first: None,
+        last: None,
+    };
     with_try(e, |e| {
         if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
             return;
         }
         let mut mutated = None;
-        let n = replacement.size;
-        // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
-        unsafe {
-            let mut texts = Vec::with_capacity(n);
-            texts.extend(helpers::string_contents(helpers::array_items(&replacement)));
-            let inserted = texts
-                .iter()
-                .map(|text| text.len() as isize + 1)
-                .sum::<isize>();
-            let lines = NewLines {
-                texts: &texts,
-                prefix: &[],
-                suffix: &[],
-            };
-            if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
-                error(e, b"Failed to save undo information");
-            } else {
-                let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
-                if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
-                    value::marks::reovim_mark_adjust_buf(
-                        b,
-                        start as i32,
-                        end as i32 - 1,
-                        if end > start {
-                            crate::api::helpers::helpers_hf::max_line() as i32
-                        } else {
-                            0
-                        },
-                        extra,
-                        true,
-                        1i32,
-                        0i32,
-                    );
-                    if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
-                        let visual = &reovim_base::editor_globals::VISUAL;
-                        if visual.get().line >= start as i32 {
-                            if visual.get().line >= end as i32 {
-                                visual.update(|p| p.line += extra);
-                            }
-                            cursor::reovim_check_visual_pos();
+        if undo::reovim_undo_save(b.as_ptr(), start as i32 - 1, end as i32) == 0 {
+            error(e, b"Failed to save undo information");
+        } else {
+            let deleted = get_region_bytecount(b, start as i32, end as i32, 0, 0);
+            if let Some(extra) = mutate_after_undo(b.raw(), start, end, &lines, e) {
+                value::marks::reovim_mark_adjust_buf(
+                    b,
+                    start as i32,
+                    end as i32 - 1,
+                    if end > start {
+                        crate::api::helpers::helpers_hf::max_line() as i32
+                    } else {
+                        0
+                    },
+                    extra,
+                    true,
+                    1i32,
+                    0i32,
+                );
+                if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
+                    let visual = &reovim_base::editor_globals::VISUAL;
+                    if visual.get().line >= start as i32 {
+                        if visual.get().line >= end as i32 {
+                            visual.update(|p| p.line += extra);
                         }
+                        cursor::reovim_check_visual_pos();
                     }
-                    extmark::extmark_splice(
-                        &mut LiveBufferMut::from_raw(raw_b).expect("a live buffer"),
-                        start as i32 - 1,
-                        0,
-                        Extent {
-                            rows: (end - start) as i32,
-                            cols: 0,
-                            bytes: deleted as isize,
-                        },
-                        Extent {
-                            rows: n as i32,
-                            cols: 0,
-                            bytes: inserted,
-                        },
-                        1i32,
-                    );
-                    change::views::reovim_change_lines(
-                        raw_b,
-                        start as i32,
-                        0,
-                        end as i32,
-                        extra,
-                        true,
-                    );
-                    mutated = Some(extra);
                 }
+                extmark::extmark_splice(
+                    &mut b.to_mut(),
+                    start as i32 - 1,
+                    0,
+                    Extent {
+                        rows: (end - start) as i32,
+                        cols: 0,
+                        bytes: deleted as isize,
+                    },
+                    Extent {
+                        rows: texts.len() as i32,
+                        cols: 0,
+                        bytes: stored_bytes(&texts),
+                    },
+                    1i32,
+                );
+                change::views::lines_changed(b, start as i32, 0, end as i32, extra, true);
+                mutated = Some(extra);
             }
         }
         if let Some(extra) = mutated {
@@ -842,132 +849,96 @@ fn set_text(
         range(e, c"end_row");
         return;
     }
-    let raw_b = b.as_ptr();
-    let single_empty = [helpers::string(helpers::empty_string())];
-    let mut window_update: Option<(usize, i32, usize, usize, i32)> = None;
     let slen = memline::buf_line_len(b, sr as i32);
     let Some(sc) = normalize_col(sc, slen) else {
         range(e, c"start_col");
         return;
     };
-    let prefix = memline::with_buf_line(b, sr as i32, |line| line[..sc].to_vec());
     let Some(ec) = normalize_col(ec, memline::buf_line_len(b, er as i32)) else {
         range(e, c"end_col");
         return;
     };
-    let suffix = memline::with_buf_line(b, er as i32, |line| line[ec..].to_vec());
-    // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` is caller-owned.
-    unsafe {
-        if sr > er || (sr == er && sc > ec) {
-            invalid(e, b"'start' is higher than 'end'");
-            return;
+    if sr > er || (sr == er && sc > ec) {
+        invalid(e, b"'start' is higher than 'end'");
+        return;
+    }
+    if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
+        return;
+    }
+    let old_byte = if sr == er {
+        (ec - sc) as isize
+    } else {
+        let mut total = (slen as usize - sc) as isize + ec as isize + 1;
+        for i in 1..er - sr {
+            total += memline::buf_line_len(b, (sr + i) as i32) as isize + 1;
         }
-        if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
-            return;
-        }
-        let rep_items = if replacement.size == 0 || replacement.items.is_null() {
-            &single_empty[..]
-        } else {
-            core::slice::from_raw_parts(replacement.items, replacement.size)
-        };
-        let n = rep_items.len();
-        let old_byte = if sr == er {
-            (ec - sc) as isize
-        } else {
-            let mut total = (slen as usize - sc) as isize + ec as isize + 1;
-            for i in 1..er - sr {
-                total += memline::buf_line_len(b, (sr + i) as i32) as isize + 1;
-            }
-            total
-        };
-        let texts: Vec<&[u8]> = helpers::string_contents(rep_items).collect();
-        let new_byte = texts
-            .iter()
-            .map(|text| text.len() as isize + 1)
-            .sum::<isize>()
-            - 1;
-        let last_len = texts[n - 1].len() as i32;
-        let lines = NewLines {
-            texts: &texts,
-            prefix: &prefix,
-            suffix: &suffix,
-        };
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
+        total
+    };
+    let mut texts: Vec<&[u8]> =
+        helpers::string_contents(helpers::array_items(&replacement)).collect();
+    if texts.is_empty() {
+        texts.push(b"");
+    }
+    let n = texts.len();
+    let last_len = texts[n - 1].len() as i32;
+    let new_text = NewText::between(b, [(sr, sc), (er, ec)], &texts);
+    with_try(e, |e| {
         if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
-        } else if undo::reovim_undo_save(raw_b, sr as i32 - 1, er as i32 + 1) == 0 {
+            return;
+        }
+        if undo::reovim_undo_save(b.as_ptr(), sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
-        } else if let Some(extra) = mutate_after_undo(b.raw(), sr, er + 1, &lines, e) {
-            let extent = (ec - if er == sr { sc } else { 0 }) as i32;
-            value::marks::reovim_mark_adjust_buf(
-                b,
-                sr as i32,
-                er as i32 - 1,
-                crate::api::helpers::helpers_hf::max_line() as i32,
-                extra,
-                true,
-                1i32,
-                0i32,
-            );
-            if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
-                && reovim_base::editor_globals::visual_mode() != 22
-            {
-                let mut visual = reovim_base::editor_globals::VISUAL.get();
-                fix_position(
-                    b,
-                    &mut visual,
-                    sr as i32,
-                    sc as i32,
-                    er as i32,
-                    ec as i32,
-                    n as i32,
-                    last_len,
-                    1,
-                );
-                reovim_base::editor_globals::VISUAL.set(visual);
-                cursor::reovim_check_visual_pos();
+            return;
+        }
+        let Some(extra) = new_text.put(b.raw(), sr, er + 1, e) else {
+            return;
+        };
+        let [sr, sc, er, ec] = [sr as i32, sc as i32, er as i32, ec as i32];
+        value::marks::reovim_mark_adjust_buf(
+            b,
+            sr,
+            er - 1,
+            crate::api::helpers::helpers_hf::max_line() as i32,
+            extra,
+            true,
+            1i32,
+            0i32,
+        );
+        if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
+            && reovim_base::editor_globals::visual_mode() != 22
+        {
+            let mut visual = reovim_base::editor_globals::VISUAL.get();
+            fix_position(b, &mut visual, sr, sc, er, ec, n as i32, last_len, 1);
+            reovim_base::editor_globals::VISUAL.set(visual);
+            cursor::reovim_check_visual_pos();
+        }
+        extmark::extmark_splice(
+            &mut b.to_mut(),
+            sr - 1,
+            sc,
+            Extent {
+                rows: er - sr,
+                cols: ec - if er == sr { sc } else { 0 },
+                bytes: old_byte,
+            },
+            Extent {
+                rows: n as i32 - 1,
+                cols: last_len,
+                bytes: stored_bytes(&texts) - 1,
+            },
+            1i32,
+        );
+        change::views::lines_changed(b, sr, sc, er + 1, extra, true);
+        for_each_window_for_buf_mut(b, |win| {
+            let line = win.read(win_fields::CURSOR).line;
+            if line >= sr && line <= er {
+                fix_columns(win, sr, sc, er, ec, n as i32, last_len);
+            } else {
+                fix_cursor(win, sr, er, extra);
             }
-            extmark::extmark_splice(
-                &mut LiveBufferMut::from_raw(raw_b).expect("a live buffer"),
-                sr as i32 - 1,
-                sc as i32,
-                Extent {
-                    rows: (er - sr) as i32,
-                    cols: extent,
-                    bytes: old_byte,
-                },
-                Extent {
-                    rows: n as i32 - 1,
-                    cols: last_len,
-                    bytes: new_byte,
-                },
-                1i32,
-            );
-            change::views::reovim_change_lines(
-                raw_b,
-                sr as i32,
-                sc as i32,
-                er as i32 + 1,
-                extra,
-                true,
-            );
-            window_update = Some((sc, extra, ec, n, last_len));
-        }
-        if let Some((sc, extra, ec, n, last_cols)) = window_update {
-            for_each_window_for_buf_mut(b, |win| {
-                let pos = win.read(win_fields::CURSOR);
-                if pos.line >= sr as i32 && pos.line <= er as i32 {
-                    fix_columns(
-                        win, sr as i32, sc as i32, er as i32, ec as i32, n as i32, last_cols,
-                    );
-                } else {
-                    fix_cursor(win, sr as i32, er as i32, extra);
-                }
-            });
-        }
-        helpers::try_leave(&saved, e);
-    }
+        });
+    });
 }
 fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
     let Some(b) = helpers::find_buffer_live(id, e) else {
@@ -1127,23 +1098,19 @@ fn set_name(id: i32, name: String, e: &mut Error) {
     let is_current =
         crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw());
     let ret = with_try(e, |_e| {
-        // SAFETY: Temporary autocmd buffer switch, `acd`/`redrawing_disabled` state, and rename run on the main thread.
-        unsafe {
-            let acd = reovim_base::option_values::AUTOCHDIR.get();
-            if !is_current {
-                reovim_base::editor_globals::adjust_redrawing_disabled(1);
-                reovim_base::option_values::AUTOCHDIR.set(false);
-            }
-            aucmd_prepbuf(&mut scratch, b);
-            let ret =
-                write_commands::reovim_write_rename(core::ffi::CStr::from_ptr(name.data.cast()));
-            aucmd_restbuf(&mut scratch);
-            if !is_current {
-                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-                reovim_base::option_values::AUTOCHDIR.set(acd);
-            }
-            ret
+        let acd = reovim_base::option_values::AUTOCHDIR.get();
+        if !is_current {
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
+            reovim_base::option_values::AUTOCHDIR.set(false);
         }
+        aucmd_prepbuf(&mut scratch, b);
+        let ret = write_commands::reovim_write_rename(&helpers::c_text(&name));
+        aucmd_restbuf(&mut scratch);
+        if !is_current {
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+            reovim_base::option_values::AUTOCHDIR.set(acd);
+        }
+        ret
     });
     if e.kind != -1 {
         return;
@@ -1699,24 +1666,23 @@ mod buffer_newline_safe_tests {
     }
 
     #[test]
-    fn new_lines_join_the_old_parts_and_store_a_nul_as_newline() {
-        let mut line = b"longer than any line here".to_vec();
-        let mut lines = |texts: &[&[u8]], prefix: &[u8], suffix: &[u8]| {
-            let new = super::NewLines {
-                texts,
-                prefix,
-                suffix,
-            };
-            let mut all = Vec::new();
-            for index in 0..texts.len() {
-                new.write(index, &mut line);
-                all.extend_from_slice(&line);
-            }
-            all
+    fn new_lines_use_the_joined_ones_and_store_a_nul_as_newline() {
+        let lines = |texts: &[&[u8]], first: Option<&[u8]>, last: Option<&[u8]>| {
+            let [first, last] = [first, last].map(|line| line.map(<[u8]>::to_vec));
+            let new = super::NewLines { texts, first, last };
+            (0..texts.len())
+                .map(|index| new.text(index).into_owned())
+                .collect::<Vec<_>>()
         };
-        assert_eq!(lines(&[b""], b"", b""), b"\0");
-        assert_eq!(lines(&[b"x\0y"], b"pre", b"suf"), b"prex\nysuf\0");
-        assert_eq!(lines(&[b"a", b"b\0", b"c"], b"<", b">"), b"<a\0b\n\0c>\0");
+        assert_eq!(lines(&[b""], None, None), [b""]);
+        assert_eq!(lines(&[b"x\0y", b"z"], None, None), [&b"x\ny"[..], b"z"]);
+        assert_eq!(lines(&[b"a"], Some(b"<a>"), None), [b"<a>"]);
+        let three = lines(&[b"a", b"b\0", b"c"], Some(b"<a"), Some(b"c>"));
+        assert_eq!(three, [b"<a", b"b\n", b"c>"]);
+        assert!(matches!(
+            super::stored_nuls(b"abc"),
+            super::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

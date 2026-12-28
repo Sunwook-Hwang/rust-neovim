@@ -2181,24 +2181,29 @@ pub fn get_line(buf: LiveBuffer<'_>, lnum: i32) -> Option<(*mut u8, usize)> {
     })
 }
 
+/// The text of a line that stands at `start` in `data` with `len` bytes, its NUL included.
+fn stored_text(data: &[u8], start: u32, len: u32) -> &[u8] {
+    let start = start as usize;
+    &data[start..start + (len as usize).saturating_sub(1)]
+}
+
 /// Iterates `count` consecutive 1-based lines starting at `start_lnum` from `buf`'s
 /// `LargeFileStore` under a single `STORES` borrow (`WS-R1` batch `nvim_buf_get_lines`).
-/// Invokes `cb(offset, ptr, len_without_nul)` for each line.
+/// Gives `cb` the offset and the text of each line. False when `buf` is no large file.
 ///
-/// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
-pub fn for_each_line_range<F>(buf: *mut c_void, start_lnum: i32, count: usize, mut cb: F) -> bool
-where
-    F: FnMut(usize, *const u8, usize),
-{
+/// A dirty line has to be flushed before.
+pub fn for_each_line_range(
+    buffer: LiveBuffer<'_>,
+    start_lnum: i32,
+    count: usize,
+    mut cb: impl FnMut(usize, &[u8]),
+) -> bool {
     if !has_active() {
         return false;
     }
-    let Some(buffer) = LiveBuffer::find(buf) else {
-        return false;
-    };
     let fnum = buffer.number();
     STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
+        let Some(s) = reg.get_mut(buffer.as_ptr() as usize, fnum) else {
             return false;
         };
         let mut emitted = 0usize;
@@ -2207,8 +2212,7 @@ where
         }
         let Some((first, mut off)) = s.locate(start_lnum) else {
             for i in 0..count {
-                let (ptr, len_with_nul) = s.get_line(start_lnum + i as i32);
-                cb(i, ptr.cast_const(), len_with_nul.saturating_sub(1));
+                cb(i, &s.line_text(start_lnum + i as i32));
             }
             return true;
         };
@@ -2222,8 +2226,7 @@ where
                 &LineSpan::Owned { page, .. } => {
                     let page = s.pages.get(page);
                     for &(st, ln) in &page.lines[off..off + take] {
-                        let ptr = page.data[st as usize..].as_ptr();
-                        cb(emitted, ptr, (ln as usize).saturating_sub(1));
+                        cb(emitted, stored_text(&page.data, st, ln));
                         emitted += 1;
                     }
                 }
@@ -2266,14 +2269,13 @@ where
                                     if s.is_dos && end > pos && chunk[end - 1] == b'\r' {
                                         end -= 1;
                                     }
-                                    let ptr = chunk[pos..].as_ptr();
-                                    cb(emitted, ptr, end - pos);
+                                    cb(emitted, &chunk[pos..end]);
                                 } else {
                                     carry.extend_from_slice(&chunk[pos..nl]);
                                     if s.is_dos && carry.last() == Some(&b'\r') {
                                         carry.pop();
                                     }
-                                    cb(emitted, carry.as_ptr(), carry.len());
+                                    cb(emitted, &carry);
                                     carry.clear();
                                 }
                                 emitted += 1;
@@ -2288,7 +2290,7 @@ where
                         if !ok_bulk {
                             // External truncation mid-stream: fall back to safe block loop.
                             while rem > 0 {
-                                cb(emitted, s.empty_line.as_ptr(), 0);
+                                cb(emitted, b"");
                                 emitted += 1;
                                 rem -= 1;
                             }
@@ -2296,7 +2298,7 @@ where
                     }
                     while rem > 0 {
                         let Some((at, index)) = s.load(orig_cur) else {
-                            cb(emitted, s.empty_line.as_ptr(), 0);
+                            cb(emitted, b"");
                             emitted += 1;
                             orig_cur += 1;
                             rem -= 1;
@@ -2305,8 +2307,7 @@ where
                         let slot = &s.cache[at];
                         let here = (slot.lines.len() - index).min(rem);
                         for &(st, ln) in &slot.lines[index..index + here] {
-                            let ptr = slot.data[st as usize..].as_ptr();
-                            cb(emitted, ptr, (ln as usize).saturating_sub(1));
+                            cb(emitted, stored_text(&slot.data, st, ln));
                             emitted += 1;
                         }
                         orig_cur += here as u32;
@@ -2318,7 +2319,7 @@ where
             next = s.spans.next(&path);
         }
         while emitted < count {
-            cb(emitted, s.empty_line.as_ptr(), 0);
+            cb(emitted, b"");
             emitted += 1;
         }
         true

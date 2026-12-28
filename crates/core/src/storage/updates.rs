@@ -254,7 +254,8 @@ fn send_end_live(buf: LiveBuffer<'_>, channel: u64) {
     send_rpc_event(channel, c"nvim_buf_detach_event", &mut items);
 }
 
-fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
+/// Takes `channel` off the listeners of `buf`, and tells it that it is detached.
+pub fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
     if buf.read(buf::UPDATE_CHANNELS_SIZE) == 0 {
         return;
     }
@@ -266,15 +267,6 @@ fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
     .unwrap_or(0);
     if found != 0 {
         send_end_live(buf.as_ref(), channel);
-    }
-}
-
-/// # Safety
-/// Buffer owns update channels; duplicate matches are all removed before detach notification.
-pub unsafe extern "C-unwind" fn reovim_update_unregister(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` owning its channel vector.
-    if let Some(mut buf) = LiveBufferMut::find(b) {
-        unregister_live(&mut buf, channel);
     }
 }
 
@@ -295,7 +287,9 @@ fn single_tick_live(buf: LiveBuffer<'_>, channel: u64) {
     send_rpc_event(channel, c"nvim_buf_changedtick_event", &mut items);
 }
 
-fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send: bool) -> bool {
+/// Adds `cb`, for the native listener channel, or `channel` to the listeners of `buf`. False when `buf`
+/// is not loaded.
+pub fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send: bool) -> bool {
     if !buf.as_ref().is_loaded() {
         return false;
     }
@@ -338,17 +332,6 @@ fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send:
         single_tick_live(buf.as_ref(), channel);
     }
     true
-}
-
-/// # Safety
-/// Live loaded buffer owns callback/channel membership; event callbacks obey Native buffer lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_update_register(
-    b: *mut c_void,
-    channel: u64,
-    cb: Callbacks,
-    send: bool,
-) -> bool {
-    LiveBufferMut::find(b).is_some_and(|mut buf| register_live(&mut buf, channel, cb, send))
 }
 
 pub(crate) fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
@@ -648,9 +631,7 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
 }
 
 pub use reovim_update_free_callback as buffer_update_callbacks_free;
-pub use reovim_update_register as buf_updates_register;
 pub use reovim_update_tick as buf_updates_changedtick;
-pub use reovim_update_unregister as buf_updates_unregister;
 
 /// # Safety
 /// b is a live buffer.

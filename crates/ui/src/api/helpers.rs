@@ -544,25 +544,27 @@ pub(crate) fn normalize(buf: LiveBuffer<'_>, index: i64, end: bool, oob: &mut bo
     }
     lnum
 }
-pub(crate) fn text(buf: BufferRef, lnum: i64, start: i64, end: i64, err: &mut Error) -> String {
+/// Gives the bytes from column `start` to `end` of line `lnum` to `f`. `None`, with an error, when there
+/// are no such columns.
+pub(crate) fn with_text<R>(
+    buf: LiveBuffer<'_>,
+    lnum: i64,
+    start: i64,
+    end: i64,
+    err: &mut Error,
+    f: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
     if lnum >= helpers_hf::max_line() {
         set_error(err, 1, b"Invalid 'line index': out of range");
-        return empty_string();
+        return None;
     }
-    // SAFETY: `buf` is a live `buf_T` pointer and memline returns valid line data.
-    unsafe {
-        let buf = buf.as_live();
-        let p = crate::storage::memline::buf_line_ptr(buf, lnum as i32);
-        let n = i64::from(crate::storage::memline::buf_line_len(buf, lnum as i32));
-        let Some((offset, size)) = normalize_col_range(n, start, end) else {
+    crate::storage::memline::with_buf_line(buf, lnum as i32, |line| {
+        let Some((offset, size)) = normalize_col_range(line.len() as i64, start, end) else {
             set_error(err, 1, b"start_col must be less than or equal to end_col");
-            return empty_string();
+            return None;
         };
-        String {
-            data: p.add(offset),
-            size,
-        }
-    }
+        Some(f(&line[offset..offset + size]))
+    })
 }
 /// Neovim's `copy_object` entry point.
 pub extern "C" fn copy_object(o: Object, arena: Option<&mut Arena>) -> Object {
