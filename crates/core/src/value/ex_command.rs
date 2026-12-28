@@ -570,3 +570,13 @@ pub enum FileOption {
     /// `++bad`: the replacement, or a negative number for "keep" and "drop".
     Bad(i32),
 }
+
+/// Where the pattern of a `:vimgrep` or `:filter` is in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VimgrepPattern {
+    pub start: usize,
+    pub end: usize,
+    /// The first byte after the pattern, its delimiter and its flags.
+    pub next: usize,
+    pub flags: i32,
+}

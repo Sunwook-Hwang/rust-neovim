@@ -107,7 +107,10 @@ pub fn reovim_upcall_l4e_get_address(
 ) -> Result<(i32, usize), Option<&'static core::ffi::CStr>> {
     cp::reovim_get_address(text, request)
 }
-e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_append_redir(line: &mut [u8], opt: &[u8], name: &[u8]) {
+    csu::append_redir(line, opt, name);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_ex_file(command: &mut ExCommand<'_>) {
     cwr::reovim_ex_file(command);
@@ -209,9 +212,17 @@ pub fn reovim_upcall_l4e_do_ecmd(
 ) -> N {
     cfe::do_ecmd(number, name, None, None, line, flags, old_window)
 }
-e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
-e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
-e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_shell(command: &core::ffi::CStr, flags: N) {
+    csc::reovim_do_shell(command, flags);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_vimgrep_pattern(
+    text: &core::ffi::CStr,
+    terminate: B,
+) -> Option<crate::value::ex_command::VimgrepPattern> {
+    csu::find_vimgrep_pattern(text, terminate)
+}
 e_safe!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
 e_safe!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
 /// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0.
@@ -232,7 +243,6 @@ e_safe!(reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reov
 e_safe!(reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
 e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c));
 
-e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_cmd_get_arglist_name(a: &reovim_base::expand::Expand, b: N) -> *mut u8 {
     crate::arglist::retired::get_arglist_name(a, b)

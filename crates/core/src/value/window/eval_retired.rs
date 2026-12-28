@@ -9,7 +9,7 @@ pub use crate::maps::Map;
 use crate::script::api_object::ApiString;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_qf_copy_loclist_stack as copy_loclist_stack,
-    reovim_upcall_feat_qf_free_all as qf_free_all,
+    reovim_upcall_feat_qf_free_window as qf_free_window,
 };
 pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_external_pos as ui_call_win_external_pos,
@@ -172,7 +172,7 @@ pub extern "C" fn reovim_window_shorten_names() {
 }
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as reovim_window_virtual_active;
 pub(crate) use alist_unlink as reovim_window_unlink_alist;
-pub(crate) use qf_free_all as reovim_window_free_quickfix;
+pub(crate) use qf_free_window as reovim_window_free_quickfix;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
     let cmd_row = reovim_base::editor_globals::cmdline_row();
     let rows = super::host::rows_val();

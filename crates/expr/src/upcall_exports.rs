@@ -274,7 +274,11 @@ mod c6b {
         ev::heredoc(command, at, script)
     }
     e!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
-    e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::set_variable_text(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_internal_str(name: &CStr, text: &CStr) {
+        ev::set_variable_text(name, text);
+    }
+
     e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
     e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, match ev::spellword(a.as_ref()) {
         Some((word, score)) => {
@@ -314,7 +318,12 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_cb_free(callback: &mut Cb) {
         ex::callback_release(callback);
     }
-    e!(reovim_upcall_l4e_e_cb_put, (a: *mut Cb, b: *mut Tv), ex::callback_store(&*a, &mut *b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_cb_put(callback: &Cb) -> Tv {
+        let mut value = Tv::default();
+        ex::callback_store(callback, &mut value);
+        value
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_cb_call(callback: &Cb, args: &mut [Tv], ret: &mut Tv) -> bool {
         ee::callback_call(callback, args, ret)

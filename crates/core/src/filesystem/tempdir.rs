@@ -220,7 +220,7 @@ pub fn get() -> Option<CString> {
 }
 
 /// A fresh name inside the private temp directory.
-pub(crate) fn next_name() -> Option<CString> {
+pub fn next_name() -> Option<CString> {
     ensure();
     let name = TEMP_DIR.with(|cell| cell.borrow_mut().next_tempname_bytes())?;
     CString::new(name).ok()

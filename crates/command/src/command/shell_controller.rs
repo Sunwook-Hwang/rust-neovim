@@ -41,7 +41,7 @@ fn shell_error(kind: i32, text: crate::message::FormatArg<'_>) {
 use native::id;
 /// # Safety
 /// Shell callbacks retain command borrowing and live message/autocommand state.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32) {
+pub(crate) fn reovim_do_shell(cmd: &CStr, flags: i32) {
     unsafe {
         if reovim_write_secure() {
             crate::message::reovim_msg_end();
@@ -68,7 +68,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             reovim_base::editor_globals::msg_row(),
             reovim_base::editor_globals::msg_col(),
         );
-        crate::os_shell::reovim_call_shell(cmd, flags, ptr::null_mut());
+        crate::os_shell::reovim_call_shell(cmd.as_ptr().cast_mut().cast(), flags, ptr::null_mut());
         if reovim_base::editor_globals::msg_silent() == 0 {
             reovim_base::editor_globals::set_msg_didout(true);
         }
@@ -172,7 +172,7 @@ pub(crate) fn reovim_do_bang(
     } else {
         None
     };
-    let mut cmd_buf = if reovim_base::option_values::SHELLQUOTE.first_byte() != 0 {
+    let cmd_buf = if reovim_base::option_values::SHELLQUOTE.first_byte() != 0 {
         let quote = reovim_base::option_values::SHELLQUOTE.read();
         let quote = quote.to_bytes();
         sub::with_previous_command(|prev| {
@@ -185,41 +185,36 @@ pub(crate) fn reovim_do_bang(
     } else {
         vec![0]
     };
-    // SAFETY: `cmd_buf` is NUL-terminated; `bangredo_prev` (if any) is an owned CString; shell/filter globals are live.
-    unsafe {
-        if let Some(prev) = bangredo_prev {
-            let text = crate::text_unicode::escape_chars(
-                prev.to_bytes(),
-                b"%#",
-                b'\\',
-                reovim_base::live_state::arabic_shaping(),
-            );
-            reovim_base::key_input::change_redo(|redo| redo.append_literally(&text, true));
-            reovim_base::key_input::change_redo(|redo| redo.append(b"\n"));
-            reovim_base::editor_globals::set_bangredo(false);
-        }
-        if addresses == 0 {
-            crate::message::reovim_msg_start();
-            crate::message::reovim_msg_ext_set_kind(
-                reovim_base::message_kind::MessageKind::ShellCmd,
-            );
-            crate::message::msg_putchar(58);
-            crate::message::msg_putchar(33);
-            let cmd_bytes = CStr::from_bytes_until_nul(&cmd_buf)
-                .unwrap_or(c"")
-                .to_bytes();
-            crate::message::msg_outtrans_bytes(cmd_bytes, 0, false);
-            crate::message::reovim_msg_clr_eos();
-            super::ex_cmds_retired::ui_cursor_goto(
-                reovim_base::editor_globals::msg_row(),
-                reovim_base::editor_globals::msg_col(),
-            );
-            reovim_do_shell(cmd_buf.as_mut_ptr(), 0);
-        } else {
-            let cmd_cstr = CStr::from_bytes_until_nul(&cmd_buf).unwrap_or(c"");
-            reovim_do_filter(first, last, e, cmd_cstr, input, output);
-            crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(1)));
-        }
+    if let Some(prev) = bangredo_prev {
+        let text = crate::text_unicode::escape_chars(
+            prev.to_bytes(),
+            b"%#",
+            b'\\',
+            reovim_base::live_state::arabic_shaping(),
+        );
+        reovim_base::key_input::change_redo(|redo| redo.append_literally(&text, true));
+        reovim_base::key_input::change_redo(|redo| redo.append(b"\n"));
+        reovim_base::editor_globals::set_bangredo(false);
+    }
+    if addresses == 0 {
+        crate::message::reovim_msg_start();
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ShellCmd);
+        crate::message::msg_putchar(58);
+        crate::message::msg_putchar(33);
+        let cmd_bytes = CStr::from_bytes_until_nul(&cmd_buf)
+            .unwrap_or(c"")
+            .to_bytes();
+        crate::message::msg_outtrans_bytes(cmd_bytes, 0, false);
+        crate::message::reovim_msg_clr_eos();
+        super::ex_cmds_retired::ui_cursor_goto(
+            reovim_base::editor_globals::msg_row(),
+            reovim_base::editor_globals::msg_col(),
+        );
+        reovim_do_shell(CStr::from_bytes_until_nul(&cmd_buf).unwrap_or_default(), 0);
+    } else {
+        let cmd_cstr = CStr::from_bytes_until_nul(&cmd_buf).unwrap_or(c"");
+        reovim_do_filter(first, last, e, cmd_cstr, input, output);
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(1)));
     }
 }
 /// Runs a shell filter over `first..=last`, replacing or feeding lines according to `input`/`output`.

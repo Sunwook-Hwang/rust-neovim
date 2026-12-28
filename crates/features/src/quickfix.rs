@@ -24,7 +24,7 @@ pub mod vimgrep;
 pub mod window_state;
 use crate::value::{self, Callback, Value};
 use core::{
-    ffi::{CStr, c_void},
+    ffi::CStr,
     ops::{Deref, DerefMut},
     ptr,
     sync::atomic::Ordering,
@@ -41,6 +41,11 @@ impl HeldValue {
     /// A copy of `value`. One that is no value at all gives an error message, as in nvim.
     pub(super) fn copy_of(value: &Value) -> Self {
         Self(value.duplicate())
+    }
+
+    /// Takes over `value`.
+    pub(super) const fn owning(value: Value) -> Self {
+        Self(value)
     }
 }
 
@@ -292,17 +297,14 @@ pub(crate) fn reovim_qf_resize(stack: &Stack, n: i32) {
 }
 
 /// The window lets go of its location stacks.
-fn free_window(window: &mut LiveWindowMut<'_>) {
+pub(crate) fn free_window(window: &mut LiveWindowMut<'_>) {
     stacks::let_go(window, stacks::WIN_LLIST);
     stacks::let_go(window, win::LLIST_REF);
 }
 
-/// Frees the location stacks of `window`, or without one the lists of the global stack.
-pub(crate) fn reovim_qf_free_all(window: *mut c_void) {
-    // SAFETY: the caller gives null or a window that is not freed yet.
-    if let Some(mut window) = unsafe { LiveWindowMut::from_raw(window) } {
-        free_window(&mut window);
-    } else if let Some(stack) = stacks::global_if_made() {
+/// Frees the lists of the global stack.
+pub(crate) fn reovim_qf_free_global() {
+    if let Some(stack) = stacks::global_if_made() {
         stack.clear_lists();
     }
 }

@@ -2,6 +2,7 @@
 use super::ex_cmds_retired::substitution_native as native;
 use super::line_pattern::LastPattern;
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::value::ex_command::VimgrepPattern;
 use core::{
     cell::RefCell,
     ffi::{CStr, c_void},
@@ -124,7 +125,7 @@ pub(crate) fn has_percent_s(opt: &[u8]) -> bool {
 }
 
 /// Append a shell redirection (`opt` + `name`) onto the NUL-terminated string already in `buf`.
-pub(crate) fn append_redir_slice(buf: &mut [u8], opt: &[u8], name: &[u8]) {
+pub(crate) fn append_redir(buf: &mut [u8], opt: &[u8], name: &[u8]) {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     if end >= buf.len() {
         return;
@@ -433,15 +434,6 @@ pub(crate) fn reovim_sub_delimiter(c: i32) -> i32 {
         1
     }
 }
-/// Where the pattern of a `:vimgrep` or `:filter` is in a text.
-pub(crate) struct VimgrepPattern {
-    pub start: usize,
-    pub end: usize,
-    /// The first byte after the pattern, its delimiter and its flags.
-    pub next: usize,
-    pub flags: i32,
-}
-
 /// Finds the pattern at the start of `text`; `None` when its delimiter is missing. A caller that
 /// ends the pattern with a NUL says so with `terminate`.
 pub(crate) fn find_vimgrep_pattern(text: &CStr, terminate: bool) -> Option<VimgrepPattern> {
@@ -503,24 +495,6 @@ pub(crate) fn reovim_vimgrep_pattern(
         p.add(pattern.next)
     }
 }
-/// # Safety
-/// Shell redirection format satisfies the original printf contract; output has buflen capacity.
-pub(crate) fn reovim_filter_append_redir(
-    buf: *mut u8,
-    len: usize,
-    opt: *const u8,
-    name: *const u8,
-) {
-    // SAFETY: `buf` has `len` writable bytes; `opt` and `name` are NUL-terminated C strings.
-    unsafe {
-        let out = slice::from_raw_parts_mut(buf, len);
-        let opt_bytes = CStr::from_ptr(opt.cast()).to_bytes();
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        append_redir_slice(out, opt_bytes, name_bytes);
-    }
-}
-
-pub(crate) use reovim_filter_append_redir as append_redir;
 pub(crate) fn reovim_filter_has_previous() -> i32 {
     if native::has_previous_command() {
         1
@@ -626,12 +600,12 @@ mod tests {
     fn append_redir_uses_percent_s_or_pair_mode() {
         let mut buf = [0u8; 40];
         buf[..4].copy_from_slice(b"sort");
-        append_redir_slice(&mut buf, b"> %s 2>&1", b"out.log");
+        append_redir(&mut buf, b"> %s 2>&1", b"out.log");
         assert_eq!(cstr_prefix(&buf), b"sort > out.log 2>&1");
 
         let mut buf2 = [0u8; 40];
         buf2[..4].copy_from_slice(b"sort");
-        append_redir_slice(&mut buf2, b">", b"out.log");
+        append_redir(&mut buf2, b">", b"out.log");
         assert_eq!(cstr_prefix(&buf2), b"sort > out.log");
     }
 

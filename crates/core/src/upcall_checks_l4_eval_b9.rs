@@ -116,7 +116,10 @@ c!(reovim_upcall_l4e_v_get_var_value, (U) -> *mut u8);
 c!(reovim_upcall_l4e_v_reset_options, ());
 r!(reovim_upcall_l4e_v_heredoc, (&mut reovim_state::value::ex_command::ExCommand<'_>, usize, B) -> Option<crate::value::owned::OwnedList>);
 c!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle);
-c!(reovim_upcall_l4e_v_internal_str, (U, *mut u8));
+r!(
+    reovim_upcall_l4e_v_internal_str,
+    (&core::ffi::CStr, &core::ffi::CStr)
+);
 c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
 c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
@@ -126,7 +129,7 @@ r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
 r!(reovim_upcall_l4e_p_set_selfdict, (&mut Tv, &mut Dict));
 r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
 r!(reovim_upcall_l4e_e_cb_free, (&mut Cb));
-c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
+r!(reovim_upcall_l4e_e_cb_put, (&Cb) -> Tv);
 r!(reovim_upcall_l4e_e_cb_call, (&Cb, &mut [Tv], &mut Tv) -> bool);
 r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);

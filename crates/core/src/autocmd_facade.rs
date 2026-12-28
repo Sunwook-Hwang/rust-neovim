@@ -97,8 +97,6 @@ pub mod retired {
     #[cfg(windows)]
     pub use crate::startup::globals_retired::p_ssl;
     pub use crate::upcalls_events::{
-        reovim_upcall_ev_ac_au_event_disable as au_event_disable,
-        reovim_upcall_ev_ac_au_event_restore as au_event_restore,
         reovim_upcall_ev_ac_au_exists as au_exists,
         reovim_upcall_ev_ac_au_get_autocmds_for_event as au_get_autocmds_for_event,
         reovim_upcall_ev_ac_aubuflocal_remove as aubuflocal_remove,

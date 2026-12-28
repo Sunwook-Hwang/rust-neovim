@@ -125,7 +125,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_open,
-    unsafe extern "C-unwind" fn(*mut c_void) -> i32
+    extern "C-unwind" fn(&mut LiveBufferMut<'_>) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_forget_lines,

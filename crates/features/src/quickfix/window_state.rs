@@ -46,17 +46,17 @@ fn sync_reference(p: LiveWindow<'_>) {
         w.write(win::LHISTORY, p.read(win::LHISTORY));
     }
 }
-/// The buffer that shows the current list of `s`, null without one.
-pub(super) fn reovim_qf_find_buffer(s: &Stack) -> *mut c_void {
+/// The buffer that shows the current list of `s`.
+pub(super) fn reovim_qf_find_buffer<'a>(s: &Stack) -> Option<LiveBuffer<'a>> {
     if s.buffer.get() != 0 {
         if let Some(buffer) = BufferNumber::from(s.buffer.get()).get() {
-            return buffer.as_ptr();
+            return Some(buffer);
         }
         s.buffer.set(0);
     }
     retired::all_tab_windows()
         .find(|&w| properties::reovim_qf_is_window(w, s))
-        .map_or(ptr::null_mut(), retired::win_buffer)
+        .and_then(LiveWindow::buffer)
 }
 /// The number of the current entry in the list of a quickfix window.
 pub(crate) fn reovim_qf_current(w: Option<LiveWindow<'_>>) -> i32 {

@@ -5,19 +5,20 @@ use super::{ListHandle, Stack, buffer, command, flow, intake, jump, open, proper
 use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
+    filesystem::descriptors,
     garray::string_len,
     options::{self, PATH_CAPACITY},
     paths::native::is_after_pathsep_slice,
     regex::{self, Match},
 };
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::ffi::{CStr, c_char};
 use reovim_base::{help_subject::split_language, text::option_parts};
 use reovim_state::typed_refs::{BufferRef, BufferTypeKind, LiveBuffer, WindowRef, buf, win};
 use std::ffi::CString;
+use std::io::{BufRead, BufReader};
 use std::rc::Rc;
+/// How much of a line `:helpgrep` reads.
+const MAX_LINE: usize = 1024;
 const IDS: [i32; 2] = [178, 241];
 const FLAGS: [i32; 2] = [34, 3];
 const HELP_GLOB_SUFFIX: &[u8] = b"doc/*.\\(txt\\|??x\\)";
@@ -71,43 +72,43 @@ fn location(new: &mut bool) -> Rc<Stack> {
             stacks::new_location(1)
         })
 }
+/// Adds the lines of the help file `name` that `m` matches.
 fn file(list: &ListHandle, name: &CStr, m: &mut Match) {
-    // SAFETY: Caller supplies live `list` and NUL-terminated `name` on the editor main thread.
-    unsafe {
-        let fd = crate::filesystem::descriptors::reovim_os_fopen(
-            name.as_ptr().cast(),
-            c"r".as_ptr().cast(),
-        );
-        if fd.is_null() {
-            return;
+    let Ok(help) = descriptors::open_to_read(name) else {
+        return;
+    };
+    let mut help = BufReader::new(help);
+    let mut line = 1i32;
+    let mut text = Vec::new();
+    loop {
+        text.clear();
+        match help.read_until(b'\n', &mut text) {
+            Ok(1..) if !reovim_base::editor_globals::got_int() => {}
+            _ => break,
         }
-        let mut line = 1i32;
-        let mut text = [0; 1025];
-        while !crate::fileio::stdio::vim_fgets(text.as_mut_ptr(), 1025, fd)
-            && !reovim_base::editor_globals::got_int()
-        {
-            if m.is_match(CStr::from_bytes_until_nul(&text).unwrap_or_default()) {
-                let (start, end) = m.range(0).unwrap_or_default();
-                trim_trailing_signed_ws(&mut text);
-                let new = flow::NewEntry {
-                    name: Some(name),
-                    text: CStr::from_bytes_until_nul(&text)
-                        .unwrap_or_default()
-                        .to_owned()
-                        .into(),
-                    line,
-                    column: start as i32 + 1,
-                    end_column: end as i32 + 1,
-                    kind: 1,
-                    valid: true,
-                    ..flow::NewEntry::default()
-                };
-                flow::reovim_qf_add_entry(list, new);
-            }
-            line = line.wrapping_add(1);
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        // The rest of a longer line is not looked at.
+        text.truncate(MAX_LINE);
+        text.push(0);
+        if m.is_match(CStr::from_bytes_until_nul(&text).unwrap_or_default()) {
+            let (start, end) = m.range(0).unwrap_or_default();
+            trim_trailing_signed_ws(&mut text);
+            let new = flow::NewEntry {
+                name: Some(name),
+                text: CStr::from_bytes_until_nul(&text)
+                    .unwrap_or_default()
+                    .to_owned()
+                    .into(),
+                line,
+                column: start as i32 + 1,
+                end_column: end as i32 + 1,
+                kind: 1,
+                valid: true,
+                ..flow::NewEntry::default()
+            };
+            flow::reovim_qf_add_entry(list, new);
         }
-        crate::ffi::libc_ext::fclose(fd);
+        line = line.wrapping_add(1);
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
     }
 }
 fn directory(list: &ListHandle, dir: &[u8], m: &mut Match, lang: Option<&[u8]>) {
@@ -137,81 +138,75 @@ fn runtime(list: &ListHandle, m: &mut Match, lang: Option<&[u8]>) {
 }
 /// `:helpgrep` and `:lhelpgrep`.
 pub fn reovim_qf_help(e: &mut ExCommand<'_>) {
-    // SAFETY: The stack, its lists and the option texts are live on the editor main thread.
-    unsafe {
-        let mut s = stacks::global();
-        let name = if e.cmdidx == IDS[0] {
-            Some(c"helpgrep")
-        } else if e.cmdidx == IDS[1] {
-            Some(c"lhelpgrep")
-        } else {
-            None
-        };
-        let event = |post: bool| {
-            crate::autocmd::fire(
-                crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
-                    .named(name)
-                    .file(crate::autocmd::AutoText::BufferName)
-                    .forced(),
-            )
-        };
-        if name.is_some()
-            && event(false)
-            && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
-        {
+    let mut s = stacks::global();
+    let name = if e.cmdidx == IDS[0] {
+        Some(c"helpgrep")
+    } else if e.cmdidx == IDS[1] {
+        Some(c"lhelpgrep")
+    } else {
+        None
+    };
+    let event = |post: bool| {
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                .named(name)
+                .file(crate::autocmd::AutoText::BufferName)
+                .forced(),
+        )
+    };
+    if name.is_some() && event(false) && crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
+        return;
+    }
+    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    let mut new = false;
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
+        s = location(&mut new);
+    }
+    super::stacks::enter();
+    let (pattern, language) = split_language(e.arg());
+    let language = language.map(<[u8]>::to_vec);
+    if language.is_some() {
+        // The title is the command line up to the language.
+        e.split_arg_at(pattern.len());
+    }
+    let m = Match::compile(e.arg_cstr(), FLAGS[1]);
+    let updated = m.is_some();
+    if let Some(mut m) = m {
+        s.new_list(Some(&command::title_of(e.line())));
+        let list = s.current_place().unwrap_or_default();
+        runtime(&list, &mut m, language.as_deref());
+        list.with(|list| {
+            list.none_valid = false;
+            list.select_first();
+            list.bump_changed();
+        });
+    }
+    options::restore_cpoptions(blank_cpo);
+    if updated {
+        buffer::reovim_qf_buffer_update(&s, None);
+    }
+    if name.is_some() {
+        event(true);
+        if !new && s.kind == StackKind::Location && properties::find_file_window(&s).is_none() {
+            super::stacks::leave();
             return;
         }
-        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        let mut new = false;
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx) {
-            s = location(&mut new);
-        }
-        super::stacks::enter();
-        let (pattern, language) = split_language(e.arg());
-        let language = language.map(<[u8]>::to_vec);
-        if language.is_some() {
-            // The title is the command line up to the language.
-            e.split_arg_at(pattern.len());
-        }
-        let m = Match::compile(CStr::from_ptr(e.arg.cast()), FLAGS[1]);
-        let updated = m.is_some();
-        if let Some(mut m) = m {
-            s.new_list(Some(&command::title_of(e.line())));
-            let list = s.current_place().unwrap_or_default();
-            runtime(&list, &mut m, language.as_deref());
-            list.with(|list| {
-                list.none_valid = false;
-                list.select_first();
-                list.bump_changed();
-            });
-        }
-        options::restore_cpoptions(blank_cpo);
-        if updated {
-            buffer::reovim_qf_buffer_update(&s, None);
-        }
-        if name.is_some() {
-            event(true);
-            if !new && s.kind == StackKind::Location && properties::find_file_window(&s).is_none() {
-                super::stacks::leave();
-                return;
-            }
-        }
-        if !s.has_no_entries() {
-            jump::reovim_qf_jump(&s, 0, 0, 0);
-        } else {
-            crate::message::semsg_fmt(
-                c"E480: No match: %s",
-                &[crate::message::FormatArg::from_ptr(e.arg)],
-            );
-        }
-        super::stacks::leave();
-        if new && let Some(mut curwin) = crate::value::window::host::curwin_live_mut() {
-            let own = stacks::of_window(curwin.as_ref());
-            if !open::shows_help(&curwin.as_ref()) || own == s.number {
-                stacks::release(s.number);
-            } else if own == 0 {
-                curwin.write(stacks::WIN_LLIST, s.number);
-            }
+    }
+    if !s.has_no_entries() {
+        jump::reovim_qf_jump(&s, 0, 0, 0);
+    } else {
+        crate::message::semsg_fmt(
+            c"E480: No match: %s",
+            &[crate::message::FormatArg::Str(e.arg_cstr())],
+        );
+    }
+    super::stacks::leave();
+    if new && let Some(mut curwin) = crate::value::window::host::curwin_live_mut() {
+        let own = stacks::of_window(curwin.as_ref());
+        if !open::shows_help(&curwin.as_ref()) || own == s.number {
+            stacks::release(s.number);
+        } else if own == 0 {
+            curwin.write(stacks::WIN_LLIST, s.number);
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
-use super::{Entry, List, Stack, StackKind, control, input::Source, retired, stacks};
+use super::{Entry, HeldValue, List, Stack, StackKind, control, input::Source, retired, stacks};
 use crate::safe_facade::{DictRef, TypvalRef};
 use crate::value::{self, Dict, List as Values, window};
 use core::{
@@ -292,14 +292,10 @@ fn write_callback(l: &mut List, out: &mut Dict) -> i32 {
     if l.callback.is_none() {
         return i32::from(out.add_bytes(b"quickfixtextfunc", b""));
     }
-    // SAFETY: `l.callback` is active; `v` is initialized by `cb_put` before `add_tv`.
-    unsafe {
-        let mut v = retired::empty_value();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&raw mut l.callback, &raw mut v);
-        let ok = out.add_copy(b"quickfixtextfunc", &v);
-        v.clear();
-        i32::from(ok)
-    }
+    let callback = HeldValue::owning(crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(
+        &l.callback,
+    ));
+    i32::from(out.add_copy(b"quickfixtextfunc", &callback))
 }
 
 /// Queries quickfix/location-list properties requested in `what_ref` into `out`.

@@ -7,10 +7,8 @@ use crate::{
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
+use reovim_base::typed_refs::LiveBuffer;
 
 fn is_dev_fd_bytes(path: &[u8]) -> bool {
     path.strip_prefix(b"/dev/fd/").is_some_and(|fd| {
@@ -56,54 +54,44 @@ pub(super) fn reovim_fileio_is_dev_fd(name: &CStr) -> bool {
     is_dev_fd_bytes(name.to_bytes())
 }
 
-pub unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, force: i32) {
+/// Gives `buffer` the name that it has seen from the directory `dir`: a short one inside of it, else
+/// the full one. Without `force` only one that shows a full name.
+pub fn shorten(buffer: LiveBuffer<'_>, dir: &CStr, force: i32) {
     use reovim_base::option_text::OptionText;
-    use reovim_base::typed_refs::{LiveBufferMut, WhichName, buf as bf};
-    // SAFETY: Caller passes a valid `buf_T` pointer and NUL-terminated directory path `dir`.
-    unsafe {
-        let Some(mut live_buf) = LiveBufferMut::find(buf) else {
-            return;
-        };
-        let is_url = |name: &CStr| with_url_bytes(name.to_bytes()) != 0;
-        if live_buf
-            .read_cstr(bf::FNAME)
-            .is_none_or(|name| is_url(&name))
-            || bt_nofilename(Some(live_buf.as_ref()))
-            || (force == 0
-                && live_buf
-                    .read_cstr(bf::SFNAME)
-                    .is_some_and(|short| !is_absolute_bytes(short.to_bytes(), HOST_PATH_FLAGS)))
-        {
-            return;
-        }
-        live_buf.set_text(bf::SFNAME, None);
-        let full = live_buf.text_ptr(bf::FULL_NAME);
-        let suffix = crate::paths::native::name_in_directory(full, CStr::from_ptr(dir.cast()));
-        if suffix.is_null() {
-            live_buf.show_name(WhichName::Full);
-        } else {
-            let suffix = CStr::from_ptr(suffix.cast()).to_bytes();
-            live_buf.set_text(bf::SFNAME, Some(OptionText::copy_of(suffix)));
-            live_buf.show_name(WhichName::Short);
-        }
+    use reovim_base::typed_refs::{WhichName, buf as bf};
+    let is_url = |name: &CStr| with_url_bytes(name.to_bytes()) != 0;
+    if buffer.read_cstr(bf::FNAME).is_none_or(|name| is_url(&name))
+        || bt_nofilename(Some(buffer))
+        || (force == 0
+            && buffer
+                .read_cstr(bf::SFNAME)
+                .is_some_and(|short| !is_absolute_bytes(short.to_bytes(), HOST_PATH_FLAGS)))
+    {
+        return;
+    }
+    let mut buffer = buffer.to_mut();
+    buffer.set_text(bf::SFNAME, None);
+    let short = buffer.read_cstr(bf::FULL_NAME).and_then(|full| {
+        crate::paths::native::text_in_directory(&full, dir)
+            .map(|short| OptionText::copy_of(short.to_bytes()))
+    });
+    if short.is_none() {
+        buffer.show_name(WhichName::Full);
+    } else {
+        buffer.set_text(bf::SFNAME, short);
+        buffer.show_name(WhichName::Short);
     }
 }
 
 pub(super) fn shorten_all(force: i32, dir: &mut [u8]) {
-    use reovim_base::typed_refs::{LiveBufferMut, buf as bf};
     let dir = crate::runtime_rs::uv::os::current_dir(dir).unwrap_or_else(|why| why.text());
-    let mut cur = crate::value::window::host::firstbuf_live().map(|buffer| buffer.as_ptr());
-    // SAFETY: Iterates the live buffer list on the main thread with NUL-terminated `dir`.
-    unsafe {
-        while let Some(mut live_buf) = cur.and_then(|buffer| LiveBufferMut::find(buffer)) {
-            shorten(live_buf.as_ptr(), dir.as_ptr().cast_mut().cast(), force);
-            if let Some(file) = &mut lines_mut(&mut live_buf).file {
-                file.use_full_name();
-            }
-            cur = Some(live_buf.read(bf::NEXT).as_ptr());
+    for buffer in crate::value::window::host::buffers_live_iter() {
+        shorten(buffer, dir, force);
+        if let Some(file) = &mut lines_mut(&mut buffer.to_mut()).file {
+            file.use_full_name();
         }
-        reovim_upcall_l6s_status_redraw_all();
     }
+    reovim_upcall_l6s_status_redraw_all();
     reovim_base::editor_globals::set_redraw_tabline(true);
 }
 

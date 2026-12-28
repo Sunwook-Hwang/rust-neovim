@@ -3164,58 +3164,55 @@ fn win_init_live(new_win: &mut LiveWindowMut<'_>, old_win: LiveWindow<'_>, flags
     use reovim_base::typed_refs::{buf, win};
     let new = new_win.as_ptr();
     let old = old_win.as_ptr();
-    // SAFETY: `new_win` is a newly allocated `win_T` and `old_win` is a live `win_T` on the main thread.
-    unsafe {
-        let mut live_buf = old_win.buffer().expect("win buffer").to_mut();
-        new_win.set_buffer(Some(live_buf.raw()));
-        new_win.share_syntax();
-        live_buf.write(buf::WINDOWS, live_buf.read(buf::WINDOWS) + 1);
-        new_win.write(win::CURSOR, old_win.read(win::CURSOR));
-        new_win.write(win::VALID, 0);
-        for field_off in [
-            win::CURSWANT,
-            win::SET_CURSWANT,
-            win::TOPLINE,
-            win::TOPFILL,
-            win::LEFTCOL,
-            win::ALT_FNUM,
-            win::WROW,
-            win::FRACTION,
-            win::PREV_FRACTION_ROW,
-        ] {
-            new_win.write(field_off, old_win.read(field_off));
-        }
-        for pos_off in [win::PCMARK, win::PREV_PCMARK] {
-            new_win.write(pos_off, old_win.read(pos_off));
-        }
-        if flags & super::SPLIT_NEWLOC != 0 {
-            new_win.write(win::LLIST_REF, 0);
-        } else {
-            eval_retired::reovim_window_copy_loclist(old, new);
-        }
-        copy_live_string(new_win, old_win, win::LOCALDIR);
-        copy_live_string(new_win, old_win, win::PREVDIR);
-        if reovim_base::option_values::SPLITKEEP.first_byte() != b'c' {
-            if reovim_base::option_values::SPLITKEEP.first_byte() == b't' {
-                new_win.write(win::SKIPCOL, old_win.read(win::SKIPCOL));
-            }
-            new_win.write(win::BOTLINE, old_win.read(win::BOTLINE));
-            new_win.write(win::PREV_HEIGHT, old_win.read(win::HEIGHT));
-            new_win.write(win::PREV_ROW, old_win.read(win::ROW));
-        }
-        if let (Some(source), Some(target)) = (WindowId::from_ptr(old), WindowId::from_ptr(new)) {
-            let tags = source.with_tags(|tags| tags.for_split());
-            target.with_tags(|copy| *copy = tags);
-            let jumps = source.with_jumps(|jumps| jumps.clone());
-            target.with_jumps(|copy| *copy = jumps);
-        }
-        new_win.write(win::CHANGELIST_INDEX, old_win.read(win::CHANGELIST_INDEX));
-        new_win.write(win::FOLD_MANUAL, old_win.read(win::FOLD_MANUAL));
-        new_win.write(win::FOLDINVALID, old_win.read(win::FOLDINVALID));
-        super::host::copy_folds(old_win, new_win.as_ref());
-        win_init_some_live(new_win, old_win);
-        new_win.write(win::BAR_HEIGHT, old_win.read(win::BAR_HEIGHT));
+    let mut live_buf = old_win.buffer().expect("win buffer").to_mut();
+    new_win.set_buffer(Some(live_buf.raw()));
+    new_win.share_syntax();
+    live_buf.write(buf::WINDOWS, live_buf.read(buf::WINDOWS) + 1);
+    new_win.write(win::CURSOR, old_win.read(win::CURSOR));
+    new_win.write(win::VALID, 0);
+    for field_off in [
+        win::CURSWANT,
+        win::SET_CURSWANT,
+        win::TOPLINE,
+        win::TOPFILL,
+        win::LEFTCOL,
+        win::ALT_FNUM,
+        win::WROW,
+        win::FRACTION,
+        win::PREV_FRACTION_ROW,
+    ] {
+        new_win.write(field_off, old_win.read(field_off));
     }
+    for pos_off in [win::PCMARK, win::PREV_PCMARK] {
+        new_win.write(pos_off, old_win.read(pos_off));
+    }
+    if flags & super::SPLIT_NEWLOC != 0 {
+        new_win.write(win::LLIST_REF, 0);
+    } else {
+        eval_retired::reovim_window_copy_loclist(old_win, new_win);
+    }
+    copy_live_string(new_win, old_win, win::LOCALDIR);
+    copy_live_string(new_win, old_win, win::PREVDIR);
+    if reovim_base::option_values::SPLITKEEP.first_byte() != b'c' {
+        if reovim_base::option_values::SPLITKEEP.first_byte() == b't' {
+            new_win.write(win::SKIPCOL, old_win.read(win::SKIPCOL));
+        }
+        new_win.write(win::BOTLINE, old_win.read(win::BOTLINE));
+        new_win.write(win::PREV_HEIGHT, old_win.read(win::HEIGHT));
+        new_win.write(win::PREV_ROW, old_win.read(win::ROW));
+    }
+    if let (Some(source), Some(target)) = (WindowId::from_ptr(old), WindowId::from_ptr(new)) {
+        let tags = source.with_tags(|tags| tags.for_split());
+        target.with_tags(|copy| *copy = tags);
+        let jumps = source.with_jumps(|jumps| jumps.clone());
+        target.with_jumps(|copy| *copy = jumps);
+    }
+    new_win.write(win::CHANGELIST_INDEX, old_win.read(win::CHANGELIST_INDEX));
+    new_win.write(win::FOLD_MANUAL, old_win.read(win::FOLD_MANUAL));
+    new_win.write(win::FOLDINVALID, old_win.read(win::FOLDINVALID));
+    super::host::copy_folds(old_win, new_win.as_ref());
+    win_init_some_live(new_win, old_win);
+    new_win.write(win::BAR_HEIGHT, old_win.read(win::BAR_HEIGHT));
 }
 fn win_init(new_win: Option<LiveWindowMut<'_>>, old_win: Option<LiveWindow<'_>>, flags: i32) {
     if let (Some(mut new_win), Some(old_win)) = (new_win, old_win) {
@@ -4107,7 +4104,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             buffer = live_buf.into_linked_mut(buf::NEXT);
         }
         super::host::clear_matches(window);
-        eval_retired::reovim_window_free_quickfix(window);
+        eval_retired::reovim_window_free_quickfix(&mut live_win);
         drop(live_win.replace(win::COLORCOLUMNS, Default::default()));
         win_free_grid_live(&mut live_win, false);
         if let Some(id) = id {

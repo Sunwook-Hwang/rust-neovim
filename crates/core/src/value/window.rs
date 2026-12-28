@@ -2330,7 +2330,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn split_modifiers_val() -> i32 {
+    pub fn split_modifiers_val() -> i32 {
         read_global(split_modifiers())
     }
 

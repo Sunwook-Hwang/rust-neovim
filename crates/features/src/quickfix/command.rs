@@ -6,6 +6,7 @@ use super::{
     buffer, control,
     input::Source,
     lifecycle, properties, retired,
+    setters::SetAction,
 };
 use crate::{
     ex_command::ExCommand,
@@ -40,15 +41,6 @@ impl QfCommandError {
             Self::Recursive => c"E952: Autocommand caused recursive behavior",
             Self::StringRequired => c"E928: String required",
         }
-    }
-}
-
-/// Pure Safe Rust validator for `setqflist()` / `setloclist()` action strings (`"a"`, `"r"`, `"u"`, `" "`, `"f"`).
-#[inline]
-pub(crate) fn parse_qf_action(bytes: &[u8]) -> Option<u8> {
-    match bytes {
-        [b @ (b'a' | b'r' | b'u' | b' ' | b'f')] => Some(*b),
-        _ => None,
     }
 }
 
@@ -136,9 +128,8 @@ pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
 
 fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut Value) {
     let Some(what) = what else {
-        let list = ret.alloc_list(-3);
-        if (quick || w.is_some())
-            && let Some(mut list) = list
+        if let Some(mut list) = ret.alloc_list(-3)
+            && (quick || w.is_some())
             && let Some(stack) = properties::stack_for_window(w)
         {
             properties::reovim_qf_export_errors(&stack, -1, 0, &mut list);
@@ -151,20 +142,18 @@ fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut V
     }
     if TypvalRef::from_ref(what).kind() != TypvalKind::Dict {
         emit_error(QfCommandError::DictRequired);
-    } else if let Some(what) = what.as_dict()
+    } else if let Some(what) = what.share_dict()
         && let Some(mut out) = result
     {
-        properties::reovim_qf_query_properties(w, DictRef::from_ref(what), &mut out);
+        properties::reovim_qf_query_properties(w, DictRef::from_ref(&what), &mut out);
     }
 }
 
-/// `args` are the list, and maybe the action and the title or a dictionary of what to set.
+/// `setqflist({list} [, {action} [, {what}]])` on the location stack of `w` or on the global one.
 fn set(w: Option<WindowId>, args: &[Value], ret: &mut Value) {
     ret.set_number(-1);
-    let Some(items) = args
-        .first()
-        .filter(|items| TypvalRef::from_ref(items).kind() == TypvalKind::List)
-    else {
+    let args = |at: usize| args.get(at).map(TypvalRef::from_ref);
+    let Some(items) = args(0).filter(|items| items.kind() == TypvalKind::List) else {
         emit_error(QfCommandError::ListRequired);
         return;
     };
@@ -172,39 +161,39 @@ fn set(w: Option<WindowId>, args: &[Value], ret: &mut Value) {
         emit_error(QfCommandError::Recursive);
         return;
     }
-    let mut action = b' ';
+    let mut action = SetAction::New;
     let mut title = if w.is_none() {
         c":setqflist()"
     } else {
         c":setloclist()"
     };
     let mut what = None;
-    if let Some(given) = args.get(1) {
-        let Some(act_bytes) = TypvalRef::from_ref(given).as_str_bytes() else {
+    if let Some(given) = args(1) {
+        let Some(given) = given.as_str_bytes() else {
             emit_error(QfCommandError::StringRequired);
             return;
         };
-        if let Some(parsed) = parse_qf_action(act_bytes) {
-            action = parsed;
-        } else {
-            if let Some(msg) = format_invalid_action_msg(act_bytes) {
+        let Some(given) = SetAction::parse(given) else {
+            if let Some(msg) = format_invalid_action_msg(given) {
                 crate::message::emsg_cstr(&msg);
             }
             return;
-        }
-        if let Some(given) = args.get(2) {
-            if TypvalRef::from_ref(given).kind() == TypvalKind::String {
-                title = given.as_text().unwrap_or_default();
-            } else if let Some(dict) = given.as_dict() {
-                what = Some(DictRef::from_ref(dict));
+        };
+        action = given;
+        if let Some(given) = args(2) {
+            if given.kind() == TypvalKind::String {
+                title = given.as_raw().as_text().unwrap_or_default();
             } else {
-                emit_error(QfCommandError::DictRequired);
-                return;
+                what = given.as_raw().share_dict();
+                if what.is_none() {
+                    emit_error(QfCommandError::DictRequired);
+                    return;
+                }
             }
         }
     }
     let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
-    if lifecycle::reovim_qf_set_errors(w, items, i32::from(action), Some(title), what) == 1 {
+    if lifecycle::reovim_qf_set_errors(w, items.as_raw(), action, title, what.as_ref()) {
         ret.set_number(0);
     }
 }
@@ -225,7 +214,7 @@ pub fn f_setloclist(args: &[Value], ret: &mut Value) {
     ret.set_number(-1);
     let w = window::find_win_by_nr_or_id_live(args.first().map(ValueRef::from_value));
     if let Some(w) = w.and_then(LiveWindow::id) {
-        set(Some(w), &args[1..], ret);
+        set(Some(w), args.get(1..).unwrap_or_default(), ret);
     }
 }
 
@@ -316,7 +305,7 @@ pub fn reovim_qf_command_bottom(e: &mut ExCommand<'_>) {
     {
         let n = b.line_count();
         if w.read(win::CURSOR).line != n {
-            buffer::reovim_qf_buffer_goto(w.as_ptr(), n);
+            buffer::reovim_qf_buffer_goto(w, n);
         }
     }
 }
@@ -346,16 +335,6 @@ pub fn reovim_qf_command_window(e: &mut ExCommand<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_qf_action_accepts_only_valid_single_byte_actions() {
-        for &a in b"aru f" {
-            assert_eq!(parse_qf_action(&[a]), Some(a));
-        }
-        assert_eq!(parse_qf_action(b""), None);
-        assert_eq!(parse_qf_action(b"x"), None);
-        assert_eq!(parse_qf_action(b"ra"), None);
-    }
 
     #[test]
     fn title_prefixes_a_colon_and_fits_iosize() {

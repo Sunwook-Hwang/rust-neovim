@@ -61,8 +61,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8;
     pub fn reovim_upcall_ev_ac_event_ignored(event: i32, ei: *mut u8) -> bool;
     pub fn reovim_upcall_ev_ac_check_ei(ei: *mut u8) -> i32;
-    pub fn reovim_upcall_ev_ac_au_event_disable(what: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_ev_ac_au_event_restore(old_ei: *mut u8);
     pub fn reovim_upcall_ev_ac_do_all_autocmd_events(
         pat: *const u8,
         once: bool,
@@ -188,6 +186,11 @@ unsafe extern "C-unwind" {
 // The argument is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Adds `events`, that start with a comma, to 'eventignore'. Gives the old value for
+    /// [`reovim_upcall_ev_ac_au_event_restore`].
+    pub safe fn reovim_upcall_ev_ac_au_event_disable(events: &core::ffi::CStr)
+    -> std::ffi::CString;
+    pub safe fn reovim_upcall_ev_ac_au_event_restore(old: &core::ffi::CStr);
     /// The channel takes over `info`.
     pub safe fn reovim_upcall_ev_rpc_set_client_info(
         id: u64,
@@ -272,6 +275,12 @@ mod test_stubs {
         false
     }
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_event_disable(_: &core::ffi::CStr) -> std::ffi::CString {
+        std::ffi::CString::default()
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_event_restore(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
     pub fn reovim_autocmd_fire(_: AutoEvent<'_>) -> bool {
         false
@@ -372,8 +381,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
         reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
         reovim_upcall_ev_ac_check_ei(*mut u8) -> i32;
-        reovim_upcall_ev_ac_au_event_disable(*mut u8) -> *mut u8;
-        reovim_upcall_ev_ac_au_event_restore(*mut u8);
         reovim_upcall_ev_ac_do_all_autocmd_events(*const u8, bool, i32, *const u8, bool, i32);
         reovim_upcall_ev_ac_do_autocmd_event(i32, *const u8, bool, i32, *const u8, bool, i32) -> i32;
         reovim_upcall_ev_ac_autocmd_register(i64, i32, *const u8, i32, i32, bool, bool, *const u8, *const u8, *mut Callback) -> i32;

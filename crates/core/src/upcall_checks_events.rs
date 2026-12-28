@@ -49,8 +49,9 @@ check_upcall_ev!(reovim_upcall_ev_ac_event_name2nr_str, (ApiString) -> i32);
 check_upcall_ev!(reovim_upcall_ev_ac_event_nr2name, (i32) -> *const u8);
 check_upcall_ev!(reovim_upcall_ev_ac_event_ignored, (i32, *mut u8) -> bool);
 check_upcall_ev!(reovim_upcall_ev_ac_check_ei, (*mut u8) -> i32);
-check_upcall_ev!(reovim_upcall_ev_ac_au_event_disable, (*mut u8) -> *mut u8);
-check_upcall_ev!(reovim_upcall_ev_ac_au_event_restore, (*mut u8));
+const _: fn(&core::ffi::CStr) -> std::ffi::CString =
+    reovim_state::upcalls_events::reovim_upcall_ev_ac_au_event_disable;
+const _: fn(&core::ffi::CStr) = reovim_state::upcalls_events::reovim_upcall_ev_ac_au_event_restore;
 check_upcall_ev!(
     reovim_upcall_ev_ac_do_all_autocmd_events,
     (*const u8, bool, i32, *const u8, bool, i32)

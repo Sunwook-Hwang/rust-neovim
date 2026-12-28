@@ -43,16 +43,11 @@ fn full_command(command: &[u8], file: &CStr) -> Vec<u8> {
     let mut out = vec![0u8; len];
     format_quoted_command(&mut out, shq, command);
     if !shellpipe_bytes.is_empty() {
-        // SAFETY: `out` has `len` writable bytes containing a NUL-terminated command;
-        // `shellpipe` and `file` are valid NUL-terminated C strings on the main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_filter_append_redir(
-                out.as_mut_ptr(),
-                len,
-                shellpipe.as_ptr().cast(),
-                file.as_ptr().cast(),
-            );
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_append_redir(
+            &mut out,
+            shellpipe_bytes,
+            file.to_bytes(),
+        );
     }
     if reovim_base::editor_globals::msg_col() == 0 {
         reovim_base::editor_globals::set_msg_didout(false);
@@ -68,21 +63,11 @@ fn full_command(command: &[u8], file: &CStr) -> Vec<u8> {
 }
 fn errorfile() -> Option<CString> {
     if reovim_base::option_values::MAKEEF.first_byte() == 0 {
-        // SAFETY: `c_vim_tempname` returns null or an `xmalloc`-owned NUL-terminated path.
-        let p = unsafe {
-            let p = crate::fileio::retired::c_vim_tempname();
-            if p.is_null() {
-                None
-            } else {
-                let out = CStr::from_ptr(p.cast()).to_owned();
-                crate::allocation::xfree(p.cast());
-                Some(out)
-            }
-        };
-        if p.is_none() {
+        let name = crate::filesystem::tempdir::next_name();
+        if name.is_none() {
             crate::message::emsg_cstr(c"E483: Can't get temp file name");
         }
-        return p;
+        return name;
     }
     let template = reovim_base::option_values::MAKEEF.read();
     let template = template.to_bytes();
@@ -123,66 +108,65 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
 }
 /// `:make`, `:grep`, `:grepadd` and their `:l...` forms.
 pub fn reovim_qf_make(e: &mut ExCommand<'_>) {
-    // SAFETY: Caller invokes `:make`/`:grep` on the editor main thread with a live stack.
-    unsafe {
-        let encoding = intake::make_encoding();
-        if reovim_qf_make_internal(e.cmdidx) != 0 {
-            super::vimgrep::reovim_qf_vimgrep(e);
-            return;
-        }
-        let au = name(e.cmdidx);
-        let event = |post: bool| {
-            crate::autocmd::fire(
-                crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
-                    .named(au)
-                    .file(crate::autocmd::AutoText::BufferName)
-                    .forced(),
-            )
-        };
-        if au.is_some() && event(false) && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
-        {
-            return;
-        }
-        let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
-            .then(crate::value::window::host::curwin_id)
-            .flatten();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all();
-        let Some(file) = errorfile() else {
-            return;
-        };
-        crate::filesystem::operations::os_remove(&file);
-        let mut cmd = full_command(e.arg(), &file);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
-        super::stacks::enter();
-        let format = (!IDS[..2].contains(&e.cmdidx)).then(|| {
-            reovim_base::live_state::current_buffer()
-                .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::GREPFORMAT))
-                .filter(|local| !local.is_empty())
-                .unwrap_or_else(|| reovim_base::option_values::GREPFORMAT.read())
-        });
-        let result = command::reovim_qf_command_initialize(
-            win,
-            &file,
-            format.as_deref(),
-            !IDS[4..].contains(&e.cmdidx),
-            &command::title_of(e.line()),
-            &encoding,
-        );
-        if let Some(s) = command::filled_stack(win) {
-            if result >= 0 {
-                s.with_current(|l| l.bump_changed());
-            }
-            let id = s.current_id();
-            if au.is_some() {
-                event(true);
-            }
-            if result > 0 && e.forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
-                jump::reovim_qf_jump_first(&s, id, 0);
-            }
-        }
-        super::stacks::leave();
-        crate::filesystem::operations::os_remove(&file);
+    let encoding = intake::make_encoding();
+    if reovim_qf_make_internal(e.cmdidx) != 0 {
+        super::vimgrep::reovim_qf_vimgrep(e);
+        return;
     }
+    let au = name(e.cmdidx);
+    let event = |post: bool| {
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                .named(au)
+                .file(crate::autocmd::AutoText::BufferName)
+                .forced(),
+        )
+    };
+    if au.is_some() && event(false) && crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
+        return;
+    }
+    let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
+        .then(crate::value::window::host::curwin_id)
+        .flatten();
+    crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all();
+    let Some(file) = errorfile() else {
+        return;
+    };
+    crate::filesystem::operations::os_remove(&file);
+    let cmd = full_command(e.arg(), &file);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(
+        CStr::from_bytes_until_nul(&cmd).unwrap_or_default(),
+        0,
+    );
+    super::stacks::enter();
+    let format = (!IDS[..2].contains(&e.cmdidx)).then(|| {
+        reovim_base::live_state::current_buffer()
+            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::GREPFORMAT))
+            .filter(|local| !local.is_empty())
+            .unwrap_or_else(|| reovim_base::option_values::GREPFORMAT.read())
+    });
+    let result = command::reovim_qf_command_initialize(
+        win,
+        &file,
+        format.as_deref(),
+        !IDS[4..].contains(&e.cmdidx),
+        &command::title_of(e.line()),
+        &encoding,
+    );
+    if let Some(s) = command::filled_stack(win) {
+        if result >= 0 {
+            s.with_current(|l| l.bump_changed());
+        }
+        let id = s.current_id();
+        if au.is_some() {
+            event(true);
+        }
+        if result > 0 && e.forceit == 0 && window_state::reovim_qf_valid_id(win, id) {
+            jump::reovim_qf_jump_first(&s, id, 0);
+        }
+    }
+    super::stacks::leave();
+    crate::filesystem::operations::os_remove(&file);
 }
 /// The errorfile name of `template` with `digits` for the `##` at `marker`.
 fn errorfile_candidate(template: &[u8], marker: usize, digits: &str) -> CString {

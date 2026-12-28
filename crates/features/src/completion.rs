@@ -218,13 +218,7 @@ fn cstr_tail(text: &CStr, offset: usize) -> &CStr {
 
 /// Offset of the first byte after the `/pattern/flags` at the start of `text`, if it is complete.
 fn skip_vimgrep_pattern(text: &CStr) -> Option<usize> {
-    let start = text.as_ptr().cast::<u8>().cast_mut();
-    let none = ptr::null_mut();
-    // SAFETY: `text` is NUL-terminated and, without output pointers, only read.
-    let end = unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_skip_vimgrep_pat(start, none, ptr::null_mut())
-    };
-    (!end.is_null()).then(|| end.addr() - start.addr())
+    crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(text, false).map(|found| found.next)
 }
 
 /// Bytes in the first character of `text` with the characters that combine with it.

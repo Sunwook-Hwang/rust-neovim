@@ -43,7 +43,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_expand_sfile(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
     pub safe fn reovim_upcall_l4e_set_pressedreturn(a: B);
-    pub fn reovim_upcall_l4e_append_redir(a: *mut u8, b: usize, c: U, d: U);
     pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
     pub fn reovim_upcall_l4e_cmd_check_nextcmd(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
@@ -68,9 +67,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_is_loclist(a: N) -> B;
     pub safe fn reovim_upcall_l4e_cmd_can_abandon(a: LiveBuffer<'_>, b: B) -> B;
-    pub fn reovim_upcall_l4e_filter_append_redir(a: *mut u8, b: usize, c: U, d: U);
-    pub fn reovim_upcall_l4e_do_shell(a: *mut u8, b: N);
-    pub fn reovim_upcall_l4e_vimgrep_pattern(a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8;
     pub safe fn reovim_upcall_l4e_sub_message(a: B) -> B;
     pub safe fn reovim_upcall_l4e_prepare_tagpreview(a: B) -> B;
     pub safe fn reovim_upcall_l4e_filetype_maybe_enable();
@@ -107,9 +103,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
-    pub fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
         a: crate::value::DictHandle,
@@ -134,11 +128,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_invoke_all_defer();
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
-    pub fn reovim_upcall_l4e_cmd_skip_vimgrep_pat(
-        a: *mut u8,
-        b: *mut *mut u8,
-        c: *mut N,
-    ) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_handle_did_throw();
     pub fn reovim_upcall_l4e_cmd_changedir_func(a: *mut u8, b: N) -> B;
     pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(a: U, b: N) -> N;
@@ -170,6 +159,20 @@ unsafe extern "C-unwind" {
 unsafe extern "Rust" {
     /// Opens the report `path` of `--startuptime` for the process `process`.
     pub safe fn reovim_upcall_l4e_time_init(path: &CStr, process: &CStr);
+    /// Appends the redirection `opt` to the file `name` to the text in `line`, as far as it has room.
+    pub safe fn reovim_upcall_l4e_append_redir(line: &mut [u8], opt: &[u8], name: &[u8]);
+    /// Where the pattern of `:vimgrep` is at the start of `text`; `None` without its delimiter. A
+    /// caller that ends the pattern with a NUL says so with `terminate`.
+    pub safe fn reovim_upcall_l4e_vimgrep_pattern(
+        text: &CStr,
+        terminate: B,
+    ) -> Option<crate::value::ex_command::VimgrepPattern>;
+    /// Runs `command` in the shell, with a message about changed buffers before it.
+    pub safe fn reovim_upcall_l4e_do_shell(command: &CStr, flags: N);
+    /// `:let name = text`
+    pub safe fn reovim_upcall_l4e_v_internal_str(name: &CStr, text: &CStr);
+    /// The value that a script sees for `callback`. The caller clears it.
+    pub safe fn reovim_upcall_l4e_e_cb_put(callback: &Cb) -> Tv;
     /// Starts the clock of that report.
     pub safe fn reovim_upcall_l4e_time_start(message: &CStr);
     /// The default of 'runtimepath', if it has an entry at all.
@@ -631,6 +634,23 @@ mod link_test_stubs {
         Vec::new()
     }
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_append_redir(_: &mut [u8], _: &[u8], _: &[u8]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_vimgrep_pattern(
+        _: &core::ffi::CStr,
+        _: B,
+    ) -> Option<crate::value::ex_command::VimgrepPattern> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_do_shell(_: &core::ffi::CStr, _: N) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_internal_str(_: &core::ffi::CStr, _: &core::ffi::CStr) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_cb_put(_: &Cb) -> Tv {
+        Tv::default()
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_cb_copy(_: &Cb) -> Cb {
         Cb::None
     }
@@ -768,7 +788,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_diff(U, U, U);
         reovim_upcall_l4e_v_get_nr(N) -> i64;
         reovim_upcall_l4e_v_get_var_value(U) -> *mut u8;
-        reovim_upcall_l4e_v_internal_str(U, *mut u8);
         reovim_upcall_l4e_v_reset_options();
         reovim_upcall_l4e_v_set_nr(N, i64);
         reovim_upcall_l4e_v_set_type(N, N);
@@ -779,7 +798,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_get_copy_id() -> N;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_alist_unlink(V);
-        reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);
         reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
         reovim_upcall_l4e_cmd_body_end(V);
         reovim_upcall_l4e_cmd_body_enter_finally(V) -> V;
@@ -794,7 +812,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
         reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
-        reovim_upcall_l4e_cmd_skip_vimgrep_pat(*mut u8, *mut *mut u8, *mut N) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;

@@ -738,195 +738,192 @@ fn listdo_step_limit_reached(
 /// Iterator nodes are validated or replaced after commands that may close windows/buffers.
 pub(crate) fn reovim_ex_listdo(e: &mut ExCommand<'_>) {
     use crate::value::window::{WriteName, host};
-    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdo`/`:bufdo`/`:windo`/`:tabdo`/`:cdo`/`:ldo`.
-    unsafe {
+    if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
+        if (e.cmdidx == id(9) || e.cmdidx == id(11)) && e.forceit == 0 {
+            buffer_message(BufferMessage::Winfixbuf);
+            return;
+        }
+        if let Some(prev) = host::prevwin_live()
+            && crate::command::ex_docmd_retired::win_valid(prev.as_ptr())
+            && prev.read(win::FIXBUF) == 0
+        {
+            crate::command::ex_docmd_retired::win_goto(Some(prev));
+        }
         if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
-            if (e.cmdidx == id(9) || e.cmdidx == id(11)) && e.forceit == 0 {
+            crate::value::window::reovim_win_split(0, 0);
+            if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
                 buffer_message(BufferMessage::Winfixbuf);
                 return;
             }
-            if let Some(prev) = host::prevwin_live()
-                && crate::command::ex_docmd_retired::win_valid(prev.as_ptr())
-                && prev.read(win::FIXBUF) == 0
-            {
-                crate::command::ex_docmd_retired::win_goto(Some(prev));
-            }
-            if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
-                crate::value::window::reovim_win_split(0, 0);
-                if host::curwin_live().is_some_and(|w| w.read(win::FIXBUF) != 0) {
-                    buffer_message(BufferMessage::Winfixbuf);
-                    return;
-                }
+        }
+    }
+    let mut save_ei = None;
+    reovim_base::editor_globals::set_msg_listdo_overwrite(
+        reovim_base::editor_globals::msg_listdo_overwrite() + 1,
+    );
+    if e.cmdidx != id(4) && e.cmdidx != id(5) {
+        save_ei = Some(crate::autocmd::dispatch::reovim_autocmd_disable_event(
+            c",Syntax",
+        ));
+        for live_b in host::buffers_live_iter() {
+            let flags = live_b.read(buf::FLAGS);
+            if let Some(mut live_mut) = LiveBufferMut::find(live_b.as_ptr()) {
+                live_mut.write(buf::FLAGS, flags & !id(12));
             }
         }
-        let mut save_ei = ptr::null_mut();
-        reovim_base::editor_globals::set_msg_listdo_overwrite(
-            reovim_base::editor_globals::msg_listdo_overwrite() + 1,
-        );
-        if e.cmdidx != id(4) && e.cmdidx != id(5) {
-            save_ei = crate::autocmd::dispatch::reovim_autocmd_disable_event(
-                c",Syntax".as_ptr().cast_mut().cast(),
-            );
-            for live_b in host::buffers_live_iter() {
-                let flags = live_b.read(buf::FLAGS);
-                if let Some(mut live_mut) = LiveBufferMut::find(live_b.as_ptr()) {
-                    live_mut.write(buf::FLAGS, flags & !id(12));
+    }
+    if e.cmdidx == id(4)
+        || e.cmdidx == id(5)
+        || super::ex_cmds_retired::buf_hide(crate::value::window::host::curbuf_live())
+        || !reovim_cmd_check_changed(
+            super::ranges::live_buffer(),
+            1 | if e.forceit != 0 { 4 } else { 0 } | 16,
+        )
+    {
+        let mut next_number = 0;
+        let mut i = if e.cmdidx == id(4) || e.cmdidx == id(5) {
+            (e.line1 - 1).max(0)
+        } else if e.cmdidx == id(6) {
+            e.line1 - 1
+        } else {
+            0
+        };
+        let mut w = if e.cmdidx == id(4) {
+            nth_window_from(e.line1).map_or(ptr::null_mut(), LiveWindow::as_ptr)
+        } else {
+            host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
+        };
+        let mut t = if e.cmdidx == id(5) {
+            nth_tabpage_from(e.line1)
+        } else {
+            reovim_base::tabpage_store::first()
+        };
+        let mut has_target = !current().is_null();
+        let mut qf_size = 0;
+        if e.cmdidx == id(7) {
+            let found = find_first_listed_buf_in_range(e.line1, e.line2);
+            has_target = found.is_some();
+            if let Some(live_b) = found {
+                crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, live_b.number());
+            }
+        } else if is_quickfix(e.cmdidx) {
+            qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e.cmdidx);
+            assert!(e.line1 >= 0);
+            if qf_size == 0 || e.line1 as usize > qf_size {
+                has_target = false;
+            } else {
+                reovim_features::quickfix::navigation::reovim_qf_select(e);
+                has_target = !current().is_null();
+                i = e.line1 - 1;
+                if e.addr_count <= 0 {
+                    assert!(qf_size < i32::MAX as usize);
+                    e.set_line2(qf_size as i32);
                 }
             }
+        } else {
+            super::ex_cmds_retired::setpcmark();
         }
-        if e.cmdidx == id(4)
-            || e.cmdidx == id(5)
-            || super::ex_cmds_retired::buf_hide(crate::value::window::host::curbuf_live())
-            || !reovim_cmd_check_changed(
-                super::ranges::live_buffer(),
-                1 | if e.forceit != 0 { 4 } else { 0 } | 16,
-            )
-        {
-            let mut next_number = 0;
-            let mut i = if e.cmdidx == id(4) || e.cmdidx == id(5) {
-                (e.line1 - 1).max(0)
-            } else if e.cmdidx == id(6) {
-                e.line1 - 1
-            } else {
-                0
-            };
-            let mut w = if e.cmdidx == id(4) {
-                nth_window_from(e.line1).map_or(ptr::null_mut(), LiveWindow::as_ptr)
-            } else {
-                host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
-            };
-            let mut t = if e.cmdidx == id(5) {
-                nth_tabpage_from(e.line1)
-            } else {
-                reovim_base::tabpage_store::first()
-            };
-            let mut has_target = !current().is_null();
-            let mut qf_size = 0;
-            if e.cmdidx == id(7) {
-                let found = find_first_listed_buf_in_range(e.line1, e.line2);
-                has_target = found.is_some();
-                if let Some(live_b) = found {
-                    crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, live_b.number());
+        reovim_base::editor_globals::set_listcmd_busy(true);
+        while !reovim_base::editor_globals::got_int() && has_target {
+            let mut execute = true;
+            if e.cmdidx == id(6) {
+                if i == argument_count() {
+                    break;
                 }
-            } else if is_quickfix(e.cmdidx) {
-                qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e.cmdidx);
-                assert!(e.line1 >= 0);
-                if qf_size == 0 || e.line1 as usize > qf_size {
-                    has_target = false;
-                } else {
-                    reovim_features::quickfix::navigation::reovim_qf_select(e);
-                    has_target = !current().is_null();
-                    i = e.line1 - 1;
-                    if e.addr_count <= 0 {
-                        assert!(qf_size < i32::MAX as usize);
-                        e.set_line2(qf_size as i32);
-                    }
+                if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i)
+                    || !host::curwin_live().is_some_and(super::ex_cmds_retired::editing_arg_idx)
+                {
+                    super::ex_cmds_retired::do_argfile(e, i);
                 }
-            } else {
-                super::ex_cmds_retired::setpcmark();
-            }
-            reovim_base::editor_globals::set_listcmd_busy(true);
-            while !reovim_base::editor_globals::got_int() && has_target {
-                let mut execute = true;
-                if e.cmdidx == id(6) {
-                    if i == argument_count() {
-                        break;
-                    }
-                    if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i)
-                        || !host::curwin_live().is_some_and(super::ex_cmds_retired::editing_arg_idx)
-                    {
-                        super::ex_cmds_retired::do_argfile(e, i);
-                    }
-                    if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i) {
-                        break;
-                    }
-                } else if e.cmdidx == id(4) {
-                    if !crate::command::ex_docmd_retired::win_valid(w) {
-                        break;
-                    }
-                    let win_ref = LiveWindow::find(w).expect("valid win non-null");
-                    execute =
-                        !win_ref.is_floating() || (!win_ref.is_hidden() && win_ref.is_focusable());
-                    if execute {
-                        crate::command::ex_docmd_retired::win_goto(
-                            reovim_base::typed_refs::LiveWindow::find(w),
-                        );
-                        if window() != w {
-                            break;
-                        }
-                    }
-                    w = win_ref.next().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                } else if e.cmdidx == id(5) {
-                    let Some(tab) = t.and_then(TabpageId::listed_in_place) else {
-                        break;
-                    };
-                    crate::value::window::goto_tabpage_tp(Some(tab), true, true);
-                    t = tab.next();
-                } else if e.cmdidx == id(7) {
-                    next_number = host::curbuf_live().map_or(-1, find_next_listed_buf_nr);
+                if host::curwin_live().is_some_and(|cw| cw.read(win::ARG_INDEX) != i) {
+                    break;
                 }
-                i += 1;
+            } else if e.cmdidx == id(4) {
+                if !crate::command::ex_docmd_retired::win_valid(w) {
+                    break;
+                }
+                let win_ref = LiveWindow::find(w).expect("valid win non-null");
+                execute =
+                    !win_ref.is_floating() || (!win_ref.is_hidden() && win_ref.is_focusable());
                 if execute {
-                    super::commandline::run_lines(Some(e.arg_cstr()), e.source.get(), id(14));
-                }
-                if e.cmdidx == id(7) {
-                    if next_number < 0 || next_number > e.line2 || !has_buf_nr(next_number) {
-                        break;
-                    }
-                    crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, next_number);
-                    if host::curbuf_live().is_some_and(|cb| cb.number() != next_number) {
+                    crate::command::ex_docmd_retired::win_goto(
+                        reovim_base::typed_refs::LiveWindow::find(w),
+                    );
+                    if window() != w {
                         break;
                     }
                 }
-                if is_quickfix(e.cmdidx) {
-                    assert!(i >= 0);
-                    if i as usize >= qf_size || i >= e.line2 {
-                        break;
-                    }
-                    let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e.cmdidx);
-                    reovim_features::quickfix::navigation::reovim_qf_next(e);
-                    if crate::command::ex_docmd_retired::qf_get_cur_idx(e.cmdidx) == index {
-                        break;
-                    }
+                w = win_ref.next().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+            } else if e.cmdidx == id(5) {
+                let Some(tab) = t.and_then(TabpageId::listed_in_place) else {
+                    break;
+                };
+                crate::value::window::goto_tabpage_tp(Some(tab), true, true);
+                t = tab.next();
+            } else if e.cmdidx == id(7) {
+                next_number = host::curbuf_live().map_or(-1, find_next_listed_buf_nr);
+            }
+            i += 1;
+            if execute {
+                super::commandline::run_lines(Some(e.arg_cstr()), e.source.get(), id(14));
+            }
+            if e.cmdidx == id(7) {
+                if next_number < 0 || next_number > e.line2 || !has_buf_nr(next_number) {
+                    break;
                 }
-                if e.cmdidx == id(4) && execute {
-                    crate::command::ex_docmd_retired::validate_cursor(super::ranges::live_window());
-                    if host::curwin_live().is_some_and(|cw| cw.read(win::SCROLLBIND) != 0) {
-                        crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(true);
-                    }
-                }
-                if listdo_step_limit_reached(e.cmdidx, i, e.line2, id(4), id(5), id(6)) {
+                crate::value::window::frame::reovim_goto_buffer(e, id(13), 1, next_number);
+                if host::curbuf_live().is_some_and(|cb| cb.number() != next_number) {
                     break;
                 }
             }
-            reovim_base::editor_globals::set_listcmd_busy(false);
-        }
-        reovim_base::editor_globals::set_msg_listdo_overwrite(
-            reovim_base::editor_globals::msg_listdo_overwrite() - 1,
-        );
-        if !save_ei.is_null() {
-            crate::autocmd::dispatch::reovim_autocmd_restore_event(save_ei);
-            let mut cur = host::firstbuf_live();
-            while let Some(live_b) = cur {
-                let mut following = live_b.next();
-                if live_b.read(buf::WINDOWS) > 0 && live_b.read(buf::FLAGS) & id(12) != 0 {
-                    let b_ptr = live_b.as_ptr();
-                    let flags = live_b.read(buf::FLAGS);
-                    if let Some(mut live_mut) = LiveBufferMut::find(b_ptr) {
-                        live_mut.write(buf::FLAGS, flags & !id(12));
-                    }
-                    if Some(live_b.raw()) == host::curbuf_live().map(LiveBuffer::raw) {
-                        fire_syntax(live_b);
-                    } else {
-                        let mut aco = crate::value::abi_types::AutoCommandSave::default();
-                        crate::autocmd::context::reovim_autocmd_prepare(&mut aco, live_b);
-                        fire_syntax(live_b);
-                        crate::autocmd::context::reovim_autocmd_restore(&mut aco);
-                    }
-                    following = host::firstbuf_live();
+            if is_quickfix(e.cmdidx) {
+                assert!(i >= 0);
+                if i as usize >= qf_size || i >= e.line2 {
+                    break;
                 }
-                cur = following;
+                let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e.cmdidx);
+                reovim_features::quickfix::navigation::reovim_qf_next(e);
+                if crate::command::ex_docmd_retired::qf_get_cur_idx(e.cmdidx) == index {
+                    break;
+                }
             }
+            if e.cmdidx == id(4) && execute {
+                crate::command::ex_docmd_retired::validate_cursor(super::ranges::live_window());
+                if host::curwin_live().is_some_and(|cw| cw.read(win::SCROLLBIND) != 0) {
+                    crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(true);
+                }
+            }
+            if listdo_step_limit_reached(e.cmdidx, i, e.line2, id(4), id(5), id(6)) {
+                break;
+            }
+        }
+        reovim_base::editor_globals::set_listcmd_busy(false);
+    }
+    reovim_base::editor_globals::set_msg_listdo_overwrite(
+        reovim_base::editor_globals::msg_listdo_overwrite() - 1,
+    );
+    if let Some(save_ei) = save_ei {
+        crate::autocmd::dispatch::reovim_autocmd_restore_event(&save_ei);
+        let mut cur = host::firstbuf_live();
+        while let Some(live_b) = cur {
+            let mut following = live_b.next();
+            if live_b.read(buf::WINDOWS) > 0 && live_b.read(buf::FLAGS) & id(12) != 0 {
+                let b_ptr = live_b.as_ptr();
+                let flags = live_b.read(buf::FLAGS);
+                if let Some(mut live_mut) = LiveBufferMut::find(b_ptr) {
+                    live_mut.write(buf::FLAGS, flags & !id(12));
+                }
+                if Some(live_b.raw()) == host::curbuf_live().map(LiveBuffer::raw) {
+                    fire_syntax(live_b);
+                } else {
+                    let mut aco = crate::value::abi_types::AutoCommandSave::default();
+                    crate::autocmd::context::reovim_autocmd_prepare(&mut aco, live_b);
+                    fire_syntax(live_b);
+                    crate::autocmd::context::reovim_autocmd_restore(&mut aco);
+                }
+                following = host::firstbuf_live();
+            }
+            cur = following;
         }
     }
 }

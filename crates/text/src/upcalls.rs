@@ -111,7 +111,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_text_fname(c: i32) -> bool;
-    pub fn reovim_upcall_l2s_ml_open(b: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_l2s_ml_open(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    ) -> bool;
     pub safe fn reovim_upcall_l2s_storage_open_file(
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );

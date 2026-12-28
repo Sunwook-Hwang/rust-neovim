@@ -131,16 +131,18 @@ pub mod upcall_exports {
     pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
         qf::reovim_qf_stack_buffer()
     }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_copy_loclist_stack")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_copy_loclist_stack(
-        from: *mut c_void,
-        to: *mut c_void,
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_qf_copy_loclist_stack(
+        from: reovim_state::typed_refs::LiveWindow<'_>,
+        to: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
     ) {
         qf::control::reovim_qf_copy_stack(from, to);
     }
-    #[unsafe(export_name = "reovim_upcall_feat_qf_free_all")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_free_all(wp: *mut c_void) {
-        qf::reovim_qf_free_all(wp);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_qf_free_window(
+        window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+    ) {
+        qf::free_window(window);
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_view_result")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_view_result(split: bool) {

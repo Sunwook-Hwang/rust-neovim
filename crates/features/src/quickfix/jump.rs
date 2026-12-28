@@ -7,6 +7,7 @@ use crate::{
     fold, search::patterns, storage::buffer::reovim_buffer_current_no_write, value::window,
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::BufferNumber;
 use reovim_base::option_text::OverriddenOption;
 use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, buf, win};
 
@@ -187,10 +188,7 @@ const fn resolve_buffer_outcome(
 fn help_window(stack: &Stack, new: bool, opened: &mut bool) -> bool {
     let use_existing = window::host::tab_modifier_val() == 0 && !new;
     let existing_help = if use_existing {
-        let p = open::reovim_qf_open_find_help();
-        window::host::windows_live_iter()
-            .find(|w| w.as_ptr() == p)
-            .filter(|w| w.buffer().is_some_and(|b| b.read(buf::WINDOWS) > 0))
+        open::find_help_window().filter(|w| w.buffer().is_some_and(|b| b.read(buf::WINDOWS) > 0))
     } else {
         None
     };
@@ -198,15 +196,13 @@ fn help_window(stack: &Stack, new: bool, opened: &mut bool) -> bool {
     let columns = window::host::columns_val();
     let is_loclist_existing = stack.kind == StackKind::Location && !new;
 
-    // SAFETY: `existing_help` is a live `win_T*` if `Some`; split modifiers, `p_hh`, and
-    // window split/resize FFI operate on live main-thread editor state.
-    let split_win = unsafe {
+    let split_win = {
         if let Some(help_win) = existing_help {
             window::frame::win_enter_ext(Some(help_win), 1 | 8 | 16);
             None
         } else {
             let flags = help_split_flags(
-                *window::host::split_modifiers() != 0,
+                window::host::split_modifiers_val() != 0,
                 curwin_width,
                 columns,
                 is_loclist_existing,
@@ -246,7 +242,7 @@ fn usable_window(
     let selected = reference.as_deref().and_then(properties::find_file_window);
     let mut usable = selected.is_some();
     if !usable {
-        usable = !open::reovim_qf_open_find_normal().is_null();
+        usable = open::has_normal_window();
     }
     if !usable && window::host::switchbuf_flags_val() & crate::value::window::SWITCHBUF_USETAB != 0
     {
@@ -441,7 +437,7 @@ fn to_buffer(
     opts: JumpOptions,
     opened: &mut bool,
 ) -> JumpStepStatus {
-    let old_buf = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+    let old_buf = BufferNumber::of_opt(window::host::curbuf_live());
     let old_line = window::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line);
     if entry.buffer != 0 {
         let status = edit_buffer(stack, entry, opts.force, opts.previous_win_handle, opened);
@@ -449,8 +445,7 @@ fn to_buffer(
             return status;
         }
     }
-    let same_buf =
-        window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr) == old_buf;
+    let same_buf = BufferNumber::of_opt(window::host::curbuf_live()) == old_buf;
     if same_buf {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
     }
@@ -466,7 +461,7 @@ fn to_buffer(
         fold::reovim_fold_open_cursor();
     }
     if opts.print {
-        display::reovim_qf_display_jump(stack, index, &entry.key, old_buf.cast_const(), old_line);
+        display::reovim_qf_display_jump(stack, index, &entry.key, old_buf, old_line);
     }
     JumpStepStatus::Ok
 }

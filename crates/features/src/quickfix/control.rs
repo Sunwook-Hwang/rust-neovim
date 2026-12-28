@@ -9,7 +9,7 @@ use super::{
     retired, stacks,
 };
 use crate::value::TypedPayload;
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::option_values::OptionTextRef;
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, buf, win};
 
@@ -178,12 +178,7 @@ pub(crate) fn reovim_qf_copy_list(from: &List, to: &mut List) {
     }
 }
 /// Gives the window `to` a copy of the location stack of the window `from`.
-pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
-    // SAFETY: the caller gives two windows, each null or not freed yet.
-    let (from, to) = unsafe { (LiveWindow::from_raw(from), LiveWindowMut::from_raw(to)) };
-    let (Some(from), Some(mut to)) = (from, to) else {
-        return;
-    };
+pub(crate) fn reovim_qf_copy_stack(from: LiveWindow<'_>, to: &mut LiveWindowMut<'_>) {
     let Some(source) = super::properties::window_stack(from) else {
         return;
     };

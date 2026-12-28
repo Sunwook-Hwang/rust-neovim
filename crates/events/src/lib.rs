@@ -72,8 +72,14 @@ mod upcall_exports {
     }
     ac_export!(reovim_upcall_ev_ac_event_ignored, ar::event_ignored, (event: i32, ei: *mut u8) -> bool);
     ac_export!(reovim_upcall_ev_ac_check_ei, ar::check_ei, (ei: *mut u8) -> i32);
-    ac_export!(reovim_upcall_ev_ac_au_event_disable, ar::au_event_disable, (what: *mut u8) -> *mut u8);
-    ac_export!(reovim_upcall_ev_ac_au_event_restore, ar::au_event_restore, (old_ei: *mut u8));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_event_disable(events: &core::ffi::CStr) -> std::ffi::CString {
+        crate::autocmd::dispatch::disable_events(events)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ac_au_event_restore(old: &core::ffi::CStr) {
+        crate::autocmd::dispatch::restore_events(old);
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ac_do_autocmd(command: &mut crate::value::ex_command::ExCommand<'_>) {
         crate::autocmd::commands::reovim_autocmd_command(command);

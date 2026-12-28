@@ -4,6 +4,7 @@ use crate::script::api_object::{ApiObject, ApiString};
 use crate::value::abi_types::Exarg;
 use core::{ffi::CStr, ptr, sync::atomic::Ordering};
 use reovim_base::autocmd_event::AutoEvent;
+use std::ffi::CString;
 
 /// Selects `EVENT_CURSORHOLD` in `MODE_NORMAL_BUSY`, otherwise `EVENT_CURSORHOLDI`.
 #[inline]
@@ -129,15 +130,17 @@ pub fn reovim_autocmd_unblock() {
         super::execution::reovim_autocmd_termresponse(sequence, ptr::null());
     }
 }
-export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
- let ignored=reovim_base::option_values::EVENTIGNORE.read(); let ignored_bytes=ignored.to_bytes();
- let what_bytes=CStr::from_ptr(what.cast()).to_bytes();
- let saved=super::execution::duplicate_bytes(ignored_bytes);
- let new=build_disabled_eventignore(ignored_bytes,what_bytes);
- drop(ignored); super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
- saved
-});
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(Some(CStr::from_ptr(old.cast())));reovim_base::array_host::free(old.cast());}});
+/// Adds `events`, that start with a comma, to 'eventignore' and gives its old value.
+pub fn disable_events(events: &CStr) -> CString {
+    let old = reovim_base::option_values::EVENTIGNORE.read().to_owned();
+    let new = build_disabled_eventignore(old.to_bytes(), events.to_bytes());
+    super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
+    old
+}
+/// Gives 'eventignore' the value from before [`disable_events`].
+pub fn restore_events(old: &CStr) {
+    super::retired::reovim_autocmd_set_ignore(Some(old));
+}
 export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  let mut arg=start;let mut nothing=true;
  if !did.is_null(){*did=false;}

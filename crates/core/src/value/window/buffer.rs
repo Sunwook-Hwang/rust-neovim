@@ -2417,7 +2417,7 @@ pub fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer
         let mut different = true;
         let full_ptr = live_buf.text_ptr(buf::FULL_NAME);
         let fname_ptr = live_buf.text_ptr(buf::FNAME);
-        if eval_retired::reovim_buffer_open_memline(reovim_base::live_state::current_buffer_ptr()) == 1
+        if super::host::curbuf_live_mut().is_some_and(|mut buffer| eval_retired::reovim_buffer_open_memline(&mut buffer))
             && super::host::read_comparison_file(
                 (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
                 (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
@@ -2586,7 +2586,7 @@ pub fn open_buffer(
         {
             cur_buf.write(buf::READONLY, 1);
         }
-        if eval_retired::reovim_buffer_open_memline(reovim_base::live_state::current_buffer_ptr()) == 0 {
+        if !super::host::curbuf_live_mut().is_some_and(|mut buffer| eval_retired::reovim_buffer_open_memline(&mut buffer)) {
             close_buffer(None, super::host::curbuf_live_mut(), 0, false, false);
             reovim_base::live_state::set_current_buffer(super::host::buffers_live_iter()
                 .find(|b| b.is_loaded()));

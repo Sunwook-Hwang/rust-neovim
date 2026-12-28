@@ -269,14 +269,12 @@ pub(super) fn hl_line_id() -> i32 {
 }
 
 #[inline]
-pub(super) fn hl_id_ptrs() -> (*mut i32, *mut i32, *mut i32) {
+pub(super) fn set_highlights(file: i32, separator: i32, line: i32) {
     QF_STATE.with(|s| {
-        (
-            s.qf_file_hl_id.as_ptr(),
-            s.qf_sep_hl_id.as_ptr(),
-            s.qf_line_hl_id.as_ptr(),
-        )
-    })
+        s.qf_file_hl_id.set(file);
+        s.qf_sep_hl_id.set(separator);
+        s.qf_line_hl_id.set(line);
+    });
 }
 
 #[inline]

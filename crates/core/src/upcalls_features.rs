@@ -13,6 +13,15 @@ use core::ffi::c_void;
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Gives the window `to` a copy of the location lists of the window `from`.
+    pub safe fn reovim_upcall_feat_qf_copy_loclist_stack(
+        from: reovim_base::typed_refs::LiveWindow<'_>,
+        to: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    );
+    /// The window lets go of its location lists.
+    pub safe fn reovim_upcall_feat_qf_free_window(
+        window: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    );
     pub safe fn reovim_upcall_feat_prof_time_msg(message: &core::ffi::CStr, start: Option<u64>);
     /// The status and the child processes of `pid`: 0, 1 when there is no such process, 2 when the
     /// system cannot tell.
@@ -165,9 +174,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_copy_loclist_stack(from: *mut c_void, to: *mut c_void);
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_qf_free_all(wp: *mut c_void);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_qf_view_result(split: bool);
     #[cfg(not(test))]
@@ -526,12 +533,12 @@ mod test_stubs {
     pub extern "C-unwind" fn reovim_upcall_feat_qf_stack_get_bufnr() -> i32 {
         0
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_copy_loclist_stack(
-        _: *mut c_void,
-        _: *mut c_void,
+    pub fn reovim_upcall_feat_qf_copy_loclist_stack(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+        _: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
     ) {
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_free_all(_: *mut c_void) {}
+    pub fn reovim_upcall_feat_qf_free_window(_: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {}
     pub extern "C-unwind" fn reovim_upcall_feat_qf_view_result(_: bool) {}
     pub extern "C-unwind" fn reovim_upcall_feat_qf_get_cur_idx(_: i32) -> usize {
         0

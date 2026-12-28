@@ -360,7 +360,6 @@ pub(crate) use crate::command::printing::{
     reovim_set_swapcommand as retired_set_swapcommand,
 };
 pub(crate) use crate::command::shell_controller::reovim_do_bang as retired_do_bang;
-pub(crate) use crate::command::substitution::reovim_vimgrep_pattern as retired_skip_vimgrep_pat;
 pub use crate::command::substitution::{LastReplacement, last_replacement, restore_replacement};
 pub use crate::command::write_commands::reovim_write_secure as retired_check_secure;
 pub(crate) use crate::command::write_controller::reovim_do_write as retired_do_write;

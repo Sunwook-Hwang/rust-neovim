@@ -1,14 +1,15 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
-use super::{Stack, command, properties, setters, stacks};
-use crate::safe_facade::{DictRef, TypvalRef};
-use crate::value::{Callback, Dict, List as Values, Value};
+use super::{
+    Stack, command, properties,
+    setters::{self, SetAction},
+    stacks,
+};
+use crate::safe_facade::TypvalRef;
+use crate::value::{Value, owned::OwnedDict};
 use core::ffi::CStr;
-use core::ptr;
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{LiveWindow, win};
 use std::rc::Rc;
-
-const ACTION_FREE: i32 = b'f' as i32;
 
 /// The location stack of `window`; makes one when it has none.
 pub(crate) fn reovim_qf_location(window: WindowId) -> Rc<Stack> {
@@ -78,40 +79,41 @@ fn clear_stack(mut window: Option<WindowId>, s: &Stack) {
     }
 }
 
-/// Updates, replaces, or frees quickfix or location-list entries.
+/// `setqflist()` on the stack of `w` or on the global one: changes, replaces or frees lists. False
+/// after an error.
 pub(crate) fn reovim_qf_set_errors(
     w: Option<WindowId>,
     items: &Value,
-    action: i32,
-    title: Option<&CStr>,
-    what: Option<DictRef<'_>>,
-) -> i32 {
+    action: SetAction,
+    title: &CStr,
+    what: Option<&OwnedDict>,
+) -> bool {
     let s = command::stack_to_fill(w);
-    if action == ACTION_FREE {
-        super::stacks::enter();
+    if action == SetAction::Free {
+        stacks::enter();
         clear_stack(w, &s);
-        super::stacks::leave();
-        return 1;
+        stacks::leave();
+        return true;
     }
-    if what.is_some() && items.as_list().is_some_and(|items| !items.is_empty()) {
+    if what.is_some() && items.share_list().is_some_and(|items| !items.is_empty()) {
         crate::message::emsg_cstr(
             c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
         );
-        return 0;
+        return false;
     }
-    super::stacks::enter();
-    let result = if let Some(what) = what {
-        setters::reovim_qf_set_properties(&s, what, action, title)
-    } else {
-        let index = s.current.get();
-        let result = setters::reovim_qf_add_entries(&s, index, items, title, action);
-        if result == 1 && s.current.get() < s.count.get() {
-            s.with_current(|list| list.bump_changed());
+    stacks::enter();
+    let done = match what {
+        Some(what) => setters::reovim_qf_set_properties(&s, what, action, title),
+        None => {
+            setters::reovim_qf_add_entries(&s, s.current.get(), items, Some(title), action);
+            if s.current.get() < s.count.get() {
+                s.with_current(|list| list.bump_changed());
+            }
+            true
         }
-        result
     };
-    super::stacks::leave();
-    result
+    stacks::leave();
+    done
 }
 
 /// Marks what the lists of `s` hold; true when that has to stop.

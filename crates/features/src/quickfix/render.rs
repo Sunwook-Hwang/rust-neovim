@@ -1,5 +1,5 @@
 //! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
-use super::{Entry, ListHandle, retired};
+use super::{Entry, HeldValue, ListHandle, retired};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback};
 use core::ffi::CStr;
@@ -202,8 +202,8 @@ fn append_file_name(out: &mut Vec<u8>, entry: &Entry, directory: &mut [u8], firs
         if directory[0] == 0 {
             super::dummy::current_directory(directory);
         }
-        // SAFETY: the buffer is live, and `directory` is a NUL-terminated name.
-        unsafe { retired::shorten_buf_fname(b.as_ptr(), directory.as_mut_ptr(), 0) };
+        let directory = CStr::from_bytes_until_nul(directory).unwrap_or_default();
+        retired::shorten_buf_fname(b, directory, 0);
     }
     let name = entry.filename.as_deref();
     match name {
@@ -272,32 +272,22 @@ pub(super) fn reovim_qf_render_callback(
         return None;
     }
     let mut d = value::owned::OwnedDict::new();
-    // SAFETY: the main thread alone uses the lock, and the dictionary is live.
-    unsafe {
-        let (kind, id, last) = l.with(|l| (l.kind, l.id, l.count()));
-        d.lock = 2;
-        d.add_number(b"quickfix", i64::from(kind == 0));
-        d.add_number(b"winid", i64::from(win));
-        d.add_number(b"id", i64::from(id));
-        d.add_number(b"start_idx", i64::from(first));
-        d.add_number(b"end_idx", i64::from(last));
-        let mut result = None;
-        let mut ret = retired::empty_value();
-        let lock = reovim_base::live_state::TextLock::enter();
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            &held,
-            &mut [d.as_value(), retired::empty_value()],
-            &mut ret,
-        ) {
-            if ret.kind == 4 {
-                result = value::owned::OwnedList::from_raw(ret.list_ptr());
-                ret.forget_payload();
-            }
-            ret.clear();
-        }
-        drop(lock);
-        result
-    }
+    let (kind, id, last) = l.with(|l| (l.kind, l.id, l.count()));
+    d.lock = 2;
+    d.add_number(b"quickfix", i64::from(kind == 0));
+    d.add_number(b"winid", i64::from(win));
+    d.add_number(b"id", i64::from(id));
+    d.add_number(b"start_idx", i64::from(first));
+    d.add_number(b"end_idx", i64::from(last));
+    let mut ret = HeldValue::default();
+    let _lock = reovim_base::live_state::TextLock::enter();
+    let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+        &held,
+        &mut [d.as_value(), retired::empty_value()],
+        &mut ret,
+    );
+    // A list keeps its values through the reference that is shared here.
+    called.then(|| ret.share_list()).flatten()
 }
 
 #[cfg(test)]

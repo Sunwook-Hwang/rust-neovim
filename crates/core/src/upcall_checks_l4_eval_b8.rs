@@ -22,7 +22,6 @@ macro_rules! r {
     };
 }
 
-c!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (*mut u8, *mut *mut u8, *mut N) -> *mut u8);
 r!(reovim_upcall_l4e_cmd_get_arglist_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 r!(reovim_upcall_l4e_cmd_get_command_name, (&reovim_base::expand::Expand, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_handle_did_throw, ());
@@ -56,7 +55,7 @@ r!(
     (&core::ffi::CStr, &crate::value::ex_command::AddressRequest)
         -> Result<(i32, usize), Option<&'static core::ffi::CStr>>
 );
-c!(reovim_upcall_l4e_append_redir, (*mut u8, usize, U, U));
+r!(reovim_upcall_l4e_append_redir, (&mut [u8], &[u8], &[u8]));
 r!(
     reovim_upcall_l4e_ex_file,
     (&mut reovim_state::value::ex_command::ExCommand<'_>)
@@ -104,12 +103,8 @@ r!(
 );
 c!(reovim_upcall_l4e_cmd_can_abandon, (reovim_base::typed_refs::LiveBuffer<'_>, B) -> B);
 r!(reovim_upcall_l4e_do_ecmd, (N, Option<&core::ffi::CStr>, N, N, Option<reovim_base::typed_refs::LiveWindow<'_>>) -> N);
-c!(
-    reovim_upcall_l4e_filter_append_redir,
-    (*mut u8, usize, U, U)
-);
-c!(reovim_upcall_l4e_do_shell, (*mut u8, N));
-c!(reovim_upcall_l4e_vimgrep_pattern, (*mut u8, *mut *mut u8, *mut N) -> *mut u8);
+r!(reovim_upcall_l4e_do_shell, (&core::ffi::CStr, N));
+r!(reovim_upcall_l4e_vimgrep_pattern, (&core::ffi::CStr, B) -> Option<reovim_state::value::ex_command::VimgrepPattern>);
 c!(reovim_upcall_l4e_sub_message, (B) -> B);
 c!(reovim_upcall_l4e_prepare_tagpreview, (B) -> B);
 r!(reovim_upcall_l4e_getfile, (N, Option<&core::ffi::CStr>, B, N, B) -> N);

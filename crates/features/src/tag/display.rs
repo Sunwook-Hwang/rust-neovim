@@ -451,15 +451,15 @@ pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
         }
         list.append_dict(d);
     }
-    let mut title = row_text(TagDisplayRow::LocationTitle {
+    let title = row_text(TagDisplayRow::LocationTitle {
         name: tag.to_bytes(),
     });
-    title.push(0);
+    let title = CString::new(title).unwrap_or_default();
     crate::quickfix::lifecycle::reovim_qf_set_errors(
         crate::value::window::host::curwin_id(),
         &list.as_value(),
-        i32::from(b' '),
-        CStr::from_bytes_until_nul(&title).ok(),
+        crate::quickfix::setters::SetAction::New,
+        &title,
         None,
     );
 }

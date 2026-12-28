@@ -14,6 +14,7 @@ use core::{
     ptr,
 };
 use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::buffer_store::BufferNumber;
 use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, win};
 
 const USE_LAST: u32 = 32;
@@ -61,11 +62,7 @@ fn reset() {
     }
 }
 
-/// Finds the first visible, focusable help window in the current tabpage.
-pub fn reovim_qf_open_find_help() -> *mut c_void {
-    find_help_window().map_or(ptr::null_mut(), LiveWindow::as_ptr)
-}
-
+/// The first visible, focusable help window of the current tab page.
 pub(super) fn find_help_window<'a>() -> Option<LiveWindow<'a>> {
     host::windows_live_iter().find(|w| shows_help(w) && !w.is_hidden() && w.is_focusable())
 }
@@ -76,14 +73,12 @@ pub(super) fn shows_help(window: &LiveWindow<'_>) -> bool {
         .is_some_and(|b| b.has_type(BufferTypeKind::Help))
 }
 
-/// Finds the first normal-buffer window in the current tabpage.
-pub fn reovim_qf_open_find_normal() -> *mut c_void {
-    host::windows_live_iter()
-        .find(|w| {
-            w.buffer()
-                .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
-        })
-        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
+/// Whether a window of the current tab page shows a normal buffer.
+pub(super) fn has_normal_window() -> bool {
+    host::windows_live_iter().any(|w| {
+        w.buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+    })
 }
 
 fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
@@ -253,47 +248,49 @@ fn open_new(s: &Stack, height: i32) -> i32 {
     let old = host::curwin_live().and_then(LiveWindow::id);
     let tab = reovim_base::live_state::current_tab();
     let previous = old;
-    // SAFETY: Caller supplies a live `Stack*` and editor window/buffer/option globals are live on the main thread.
-    unsafe {
-        let b = window_state::reovim_qf_find_buffer(s);
-        let flags = qf_split_flags(*host::split_modifiers() != 0, s.kind == StackKind::Global);
-        if window::reovim_win_split(height, flags) == 0 {
-            return 0;
-        }
-        reset();
-        if s.kind == StackKind::Location
-            && let Some(mut curwin) = host::curwin_live_mut()
-        {
-            stacks::keep(&mut curwin, win::LLIST_REF, s);
-        }
-        let ecmd_win = host::curwin_live().filter(|window| window.id() == old);
-        let number = LiveBuffer::find(b).map_or(0, LiveBuffer::number);
-        let ecmd_flags = qf_ecmd_flags(!b.is_null());
-        if reovim_do_ecmd(number, None, 1, ecmd_flags, ecmd_win) == 0 {
-            return 0;
-        }
-        if b.is_null()
-            && let Some(curbuf) = host::curbuf_live()
-        {
-            s.buffer.set(curbuf.number());
-        }
-        if !host::curbuf_live().is_some_and(|cur| cur.has_type(BufferTypeKind::Quickfix)) {
-            set_options();
-        }
-        if let Some(curwin) = host::curwin_live()
-            && reovim_base::live_state::current_tab() == tab.and_then(TabpageId::in_place)
-            && curwin.width() == host::columns_val()
-        {
-            window::win_setheight_win(height, host::curwin_live_mut());
-        }
-        if let Some(mut curwin) = host::curwin_live_mut() {
-            curwin.write(win::FIXHEIGHT, 1);
-        }
-        if let Some(window) = host::windows_live_iter().find(|w| w.id() == previous) {
-            reovim_base::live_state::set_previous_window(window.id());
-        }
-        1
+    let shown = window_state::reovim_qf_find_buffer(s).map(BufferNumber::of);
+    let flags = qf_split_flags(
+        host::split_modifiers_val() != 0,
+        s.kind == StackKind::Global,
+    );
+    if window::reovim_win_split(height, flags) == 0 {
+        return 0;
     }
+    reset();
+    if s.kind == StackKind::Location
+        && let Some(mut curwin) = host::curwin_live_mut()
+    {
+        stacks::keep(&mut curwin, win::LLIST_REF, s);
+    }
+    let ecmd_win = host::curwin_live().filter(|window| window.id() == old);
+    let number = shown
+        .and_then(BufferNumber::get)
+        .map_or(0, LiveBuffer::number);
+    let ecmd_flags = qf_ecmd_flags(shown.is_some());
+    if reovim_do_ecmd(number, None, 1, ecmd_flags, ecmd_win) == 0 {
+        return 0;
+    }
+    if shown.is_none()
+        && let Some(curbuf) = host::curbuf_live()
+    {
+        s.buffer.set(curbuf.number());
+    }
+    if !host::curbuf_live().is_some_and(|cur| cur.has_type(BufferTypeKind::Quickfix)) {
+        set_options();
+    }
+    if let Some(curwin) = host::curwin_live()
+        && reovim_base::live_state::current_tab() == tab.and_then(TabpageId::in_place)
+        && curwin.width() == host::columns_val()
+    {
+        window::win_setheight_win(height, host::curwin_live_mut());
+    }
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        curwin.write(win::FIXHEIGHT, 1);
+    }
+    if let Some(window) = host::windows_live_iter().find(|w| w.id() == previous) {
+        reovim_base::live_state::set_previous_window(window.id());
+    }
+    1
 }
 
 /// `:copen` and `:lopen`.
@@ -302,36 +299,33 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
         return;
     };
     super::stacks::enter();
-    // SAFETY: `s` is a live `Stack*` on the editor main thread.
-    unsafe {
-        let has_addr = e.addr_count != 0;
-        let height = if has_addr { e.line2 } else { 10 };
-        crate::value::window::eval_retired::reset_VIsual_and_resel();
-        let mut status = 0;
-        if host::tab_modifier_val() == 0 {
-            status = goto_quickfix(&s, has_addr, height, *host::split_modifiers() & 2 != 0);
-        }
-        if status == 0 && open_new(&s, height) == 0 {
-            super::stacks::leave();
-            return;
-        }
-        let list = s.current_place();
-        buffer::reovim_qf_buffer_title(list.as_ref());
-        let line = s.with_current(|l| l.index).unwrap_or(0);
-        let buf_ptr = host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-        let win_handle = host::curwin_live().map_or(0, LiveWindow::handle);
-        buffer::reovim_qf_buffer_fill(list.as_ref(), buf_ptr, None, win_handle);
+    let has_addr = e.addr_count != 0;
+    let height = if has_addr { e.line2 } else { 10 };
+    crate::value::window::eval_retired::reset_VIsual_and_resel();
+    let mut status = 0;
+    if host::tab_modifier_val() == 0 {
+        status = goto_quickfix(&s, has_addr, height, host::split_modifiers_val() & 2 != 0);
+    }
+    if status == 0 && open_new(&s, height) == 0 {
         super::stacks::leave();
-        if let Some(mut curwin) = host::curwin_live_mut() {
-            let mut pos = curwin.as_ref().read(win::CURSOR);
-            pos.line = line;
-            pos.col = 0;
-            curwin.write(win::CURSOR, pos);
-        }
-        if let Some(curwin) = host::curwin_live() {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin);
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin);
-        }
+        return;
+    }
+    let list = s.current_place();
+    buffer::reovim_qf_buffer_title(list.as_ref());
+    let line = s.with_current(|l| l.index).unwrap_or(0);
+    let shown = BufferNumber::of_opt(host::curbuf_live());
+    let win_handle = host::curwin_live().map_or(0, LiveWindow::handle);
+    buffer::reovim_qf_buffer_fill(list.as_ref(), shown, None, win_handle);
+    super::stacks::leave();
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        let mut pos = curwin.as_ref().read(win::CURSOR);
+        pos.line = line;
+        pos.col = 0;
+        curwin.write(win::CURSOR, pos);
+    }
+    if let Some(curwin) = host::curwin_live() {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin);
     }
 }
 

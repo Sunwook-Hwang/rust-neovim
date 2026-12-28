@@ -4675,12 +4675,12 @@ pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
         );
         let new = syn_hf::get_var(c"b:current_syntax".as_ptr().cast());
         if !new.is_null() {
-            syn_hf::set_var(c"w:current_syntax".as_ptr().cast(), new);
+            syn_hf::set_var(c"w:current_syntax", core::ffi::CStr::from_ptr(new.cast()));
         }
         if old.is_null() {
             syn_hf::unlet_var(c"b:current_syntax");
         } else {
-            syn_hf::set_var(c"b:current_syntax".as_ptr().cast(), old);
+            syn_hf::set_var(c"b:current_syntax", core::ffi::CStr::from_ptr(old.cast()));
             crate::allocation::xfree(old.cast());
         }
     }

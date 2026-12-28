@@ -1196,7 +1196,7 @@ pub mod host_fns {
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent as in_indent;
     #[inline]
-    pub(crate) fn read_comparison_file(
+    pub fn read_comparison_file(
         full: Option<&CStr>,
         shortname: Option<&CStr>,
         args: Option<&crate::value::abi_types::Exarg>,

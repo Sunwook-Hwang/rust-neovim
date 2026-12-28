@@ -1,10 +1,9 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
 use super::{Entry, EntryKey, Stack, command, render, retired};
 use crate::{ex_command::ExCommand, message, text, value::window};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 const FALLBACK: [i32; 3] = [5, 12, 58];
-use crate::options::field;
 fn separator() {
     {
         crate::message::msg_puts_hl_bytes(b":", retired::hl_sep_id(), false);
@@ -221,132 +220,117 @@ fn list_entry(shown: &ShownEntry, text: &[u8], selected: bool) {
 
 /// `:clist` and `:llist`.
 pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
-    // SAFETY: The selected stack and the list it shows are live on the editor main thread.
-    unsafe {
-        let Some(s) = command::selected_stack(e.cmdidx, true) else {
-            return;
-        };
-        if s.has_no_entries() {
-            crate::message::emsg_cstr(c"E42: No Errors");
-            return;
-        }
-        let plus = e.arg().starts_with(b"+");
-        let numbers = &e.arg_cstr()[usize::from(plus)..];
-        let (range, end) = reovim_base::text::parse_list_range(numbers.to_bytes());
-        let Some(range) = range.filter(|_| numbers[end..].is_empty()) else {
-            crate::message::semsg_fmt(
-                c"E488: Trailing characters: %s",
-                &[crate::message::FormatArg::Str(&numbers[end..])],
-            );
-            return;
-        };
-        let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
-        let l = s.current_place().unwrap_or_default();
-        let (index, count, none_valid) = l.with(|l| (l.index, l.count(), l.none_valid));
-        let (first, last) = resolve_list_range(plus, first, last, index, count);
-        // The names of all buffers, but not those that are already short.
-        crate::fileio::retired::c_shorten_fnames(0);
-        let (file_hl, sep_hl, line_hl) = retired::hl_id_ptrs();
-        let highlights = [file_hl, sep_hl, line_hl];
-        for (i, name) in [c"qfFileName", c"qfSeparator", c"qfLineNr"]
-            .into_iter()
-            .enumerate()
-        {
-            let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(name);
-            *highlights[i] = if id == 0 {
-                FALLBACK[usize::from(i == 2)]
-            } else {
-                id
-            };
-        }
-        let all = e.forceit != 0 || none_valid;
-        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        let mut text = render::ScratchBuf::take();
-        // A user interface in Lua sees the messages and can change the list.
-        let start = l.with(|l| (l.id, l.freed));
-        let mut i = 1;
-        while !reovim_base::editor_globals::got_int()
-            && l.with(|l| i <= l.count() && (l.id, l.freed) == start)
-        {
-            let shown = l.with(|l| {
-                let e = &l.entries()[i as usize - 1];
-                if (e.valid || all) && first <= i && i <= last {
-                    shown_entry(e, i, &mut text).map(|shown| (shown, i == l.index))
-                } else {
-                    None
-                }
-            });
-            if let Some((shown, selected)) = shown {
-                list_entry(&shown, &text, selected);
-            }
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-            i += 1;
-        }
-        drop(text);
-        render::scratch_clear();
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    if s.has_no_entries() {
+        crate::message::emsg_cstr(c"E42: No Errors");
+        return;
     }
+    let plus = e.arg().starts_with(b"+");
+    let numbers = &e.arg_cstr()[usize::from(plus)..];
+    let (range, end) = reovim_base::text::parse_list_range(numbers.to_bytes());
+    let Some(range) = range.filter(|_| numbers[end..].is_empty()) else {
+        crate::message::semsg_fmt(
+            c"E488: Trailing characters: %s",
+            &[crate::message::FormatArg::Str(&numbers[end..])],
+        );
+        return;
+    };
+    let (first, last) = (range.first.unwrap_or(1), range.last.unwrap_or(-1));
+    let l = s.current_place().unwrap_or_default();
+    let (index, count, none_valid) = l.with(|l| (l.index, l.count(), l.none_valid));
+    let (first, last) = resolve_list_range(plus, first, last, index, count);
+    // The names of all buffers, but not those that are already short.
+    crate::fileio::retired::c_shorten_fnames(0);
+    let highlight = |name: &CStr, fallback: i32| {
+        let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(name);
+        if id == 0 { fallback } else { id }
+    };
+    retired::set_highlights(
+        highlight(c"qfFileName", FALLBACK[0]),
+        highlight(c"qfSeparator", FALLBACK[0]),
+        highlight(c"qfLineNr", FALLBACK[1]),
+    );
+    let all = e.forceit != 0 || none_valid;
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    let mut text = render::ScratchBuf::take();
+    // A user interface in Lua sees the messages and can change the list.
+    let start = l.with(|l| (l.id, l.freed));
+    let mut i = 1;
+    while !reovim_base::editor_globals::got_int()
+        && l.with(|l| i <= l.count() && (l.id, l.freed) == start)
+    {
+        let shown = l.with(|l| {
+            let e = &l.entries()[i as usize - 1];
+            if (e.valid || all) && first <= i && i <= last {
+                shown_entry(e, i, &mut text).map(|shown| (shown, i == l.index))
+            } else {
+                None
+            }
+        });
+        if let Some((shown, selected)) = shown {
+            list_entry(&shown, &text, selected);
+        }
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+        i += 1;
+    }
+    drop(text);
+    render::scratch_clear();
 }
 /// Prints the quickfix jump status line after jumping to entry `e` at 1-based `index`.
 pub(super) fn reovim_qf_display_jump(
     s: &Stack,
     index: i32,
     e: &EntryKey,
-    old: *const c_void,
+    old: BufferNumber,
     line: i32,
 ) {
-    // SAFETY: `e` strings, message state, and current window/buffer globals are live on the editor thread.
-    unsafe {
-        let mut buf = render::ScratchBuf::take();
-        if reovim_base::editor_globals::msg_scrolled() == 0 {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
-                crate::value::window::host::curwin(),
-            );
-            if reovim_base::editor_globals::must_redraw() != 0 {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-            }
-        }
-        let count = s.with_current(|l| l.count()).unwrap_or(0);
-        // The redraw evaluates expressions of the user, which can free the entry.
-        let there = e.with(|e| {
-            let mut header = [0u8; retired::IOSIZE];
-            let mut type_buf = [0u8; 32];
-            let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
-            let length =
-                format_qf_jump_header(&mut header, index, count, e.cleared, &type_buf[..type_len]);
-            buf.extend_from_slice(&header[..length]);
-            render::append_collapsed_qf_text(&mut buf, render::skip_blanks(e.text.to_bytes()));
-            buf.push(0);
-        });
-        if there.is_none() {
-            return;
-        }
-        let scroll = reovim_base::editor_globals::msg_scroll();
-        if (reovim_base::live_state::current_buffer_ptr()).cast_const() == old
-            && (*field::<crate::value::mbyte::Position>(
-                reovim_base::live_state::current_window_ptr(),
-                crate::value::window::host::win_cursor(),
-            ))
-            .line
-                == line
-        {
-            reovim_base::editor_globals::set_msg_scroll(1);
-        } else if (reovim_base::editor_globals::msg_scrolled() == 0
-            || (reovim_base::option_values::CMDHEIGHT.get() == 0
-                && reovim_base::editor_globals::msg_scrolled() == 1))
-            && reovim_base::option_values::shortmess(b'O')
-        {
-            reovim_base::editor_globals::set_msg_scroll(0);
-        }
-        message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Quickfix);
-        crate::message::msg_keep_cstr(
-            core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c""),
-            0,
-            true,
-            false,
+    let mut buf = render::ScratchBuf::take();
+    if reovim_base::editor_globals::msg_scrolled() == 0 {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
+            crate::value::window::host::curwin(),
         );
-        reovim_base::editor_globals::set_msg_scroll(scroll);
-        render::scratch_clear();
+        if reovim_base::editor_globals::must_redraw() != 0 {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
+        }
     }
+    let count = s.with_current(|l| l.count()).unwrap_or(0);
+    // The redraw evaluates expressions of the user, which can free the entry.
+    let there = e.with(|e| {
+        let mut header = [0u8; retired::IOSIZE];
+        let mut type_buf = [0u8; 32];
+        let type_len = render::format_qf_type_label(i32::from(e.kind), e.number, &mut type_buf);
+        let length =
+            format_qf_jump_header(&mut header, index, count, e.cleared, &type_buf[..type_len]);
+        buf.extend_from_slice(&header[..length]);
+        render::append_collapsed_qf_text(&mut buf, render::skip_blanks(e.text.to_bytes()));
+        buf.push(0);
+    });
+    if there.is_none() {
+        return;
+    }
+    let scroll = reovim_base::editor_globals::msg_scroll();
+    if BufferNumber::of_opt(window::host::curbuf_live()) == old
+        && reovim_base::window_cursor::cursor().line == line
+    {
+        reovim_base::editor_globals::set_msg_scroll(1);
+    } else if (reovim_base::editor_globals::msg_scrolled() == 0
+        || (reovim_base::option_values::CMDHEIGHT.get() == 0
+            && reovim_base::editor_globals::msg_scrolled() == 1))
+        && reovim_base::option_values::shortmess(b'O')
+    {
+        reovim_base::editor_globals::set_msg_scroll(0);
+    }
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Quickfix);
+    crate::message::msg_keep_cstr(
+        core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c""),
+        0,
+        true,
+        false,
+    );
+    reovim_base::editor_globals::set_msg_scroll(scroll);
+    render::scratch_clear();
 }
 
 #[cfg(test)]

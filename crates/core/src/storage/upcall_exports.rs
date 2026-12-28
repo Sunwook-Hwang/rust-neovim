@@ -141,7 +141,10 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_loads_again(buf: &mut LiveB
     super::memline::ml_loads_again(buf);
 }
 
-upcall_export!(reovim_upcall_l2s_ml_open, (buf: *mut c_void) -> i32, super::memline::native::ml_open(buf));
+#[unsafe(export_name = "reovim_upcall_l2s_ml_open")]
+pub(crate) extern "C-unwind" fn reovim_upcall_l2s_ml_open(buf: &mut LiveBufferMut<'_>) -> bool {
+    super::memline::lifecycle::open(buf)
+}
 #[unsafe(no_mangle)]
 pub(crate) fn reovim_upcall_l2s_append_line_bytes(
     buffer: LiveBuffer<'_>,

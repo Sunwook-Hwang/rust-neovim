@@ -63,11 +63,12 @@ check_upcall_feat!(
 );
 check_upcall_feat!(reovim_upcall_feat_qf_jump, (i32, i32, i32));
 check_upcall_feat!(reovim_upcall_feat_qf_stack_get_bufnr, () -> i32);
-check_upcall_feat!(
-    reovim_upcall_feat_qf_copy_loclist_stack,
-    (*mut c_void, *mut c_void)
-);
-check_upcall_feat!(reovim_upcall_feat_qf_free_all, (*mut c_void));
+const _: fn(
+    reovim_state::typed_refs::LiveWindow<'_>,
+    &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+) = reovim_state::upcalls_features::reovim_upcall_feat_qf_copy_loclist_stack;
+const _: fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>) =
+    reovim_state::upcalls_features::reovim_upcall_feat_qf_free_window;
 check_upcall_feat!(reovim_upcall_feat_qf_view_result, (bool));
 check_upcall_feat!(reovim_upcall_feat_qf_get_cur_idx, (i32) -> usize);
 check_upcall_feat!(reovim_upcall_feat_qf_get_cur_valid_idx, (i32) -> i32);
