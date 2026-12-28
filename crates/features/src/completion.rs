@@ -3459,29 +3459,28 @@ safe_export!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:
             if *character == delimiter || (*character >= 0 && *character <= 255 && special.contains(&(*character as u8))) {
                 crate::options::host::stuff_character(*character); *character = b'\\' as i32;
             }
-            let cursor_cluster_len = || -> i32 {
-                crate::value::window::host::curwin_live()
-                    .zip(crate::value::window::host::curbuf_live())
-                    .map_or(0, |(win, buf)| {
-                        let pos = win.read(win::CURSOR);
-                        crate::storage::memline::with_buf_text(buf, pos.line, |line| {
-                            let col = usize::try_from(pos.col).unwrap_or(usize::MAX);
-                            line.get(col..).map_or(0, reovim_base::mbyte::cluster_len) as i32
-                        })
-                    })
+            // The composing characters behind the first one are typed too. A broken character may be
+            // longer than what the line has left: the end of the line ends this.
+            let cluster_at_cursor = || -> Option<i32> {
+                let (win, buf) = crate::value::window::host::curwin_live()
+                    .zip(crate::value::window::host::curbuf_live())?;
+                let pos = win.read(win::CURSOR);
+                crate::storage::memline::with_buf_text(buf, pos.line, |line| {
+                    let rest = line.get(usize::try_from(pos.col).ok()?..)?;
+                    (!rest.is_empty()).then(|| reovim_base::mbyte::cluster_len(rest) as i32)
+                })
             };
-            if crate::text_unicode::reovim_text_charlen(*character) != cursor_cluster_len() {
-                let saved = *character;
-                while crate::text_unicode::reovim_text_charlen(*character) != cursor_cluster_len() {
-                    let mut win = curwin_live_mut().expect("curwin is non-null");
-                    let mut cursor = win.read(win::CURSOR);
-                    cursor.col += crate::text_unicode::reovim_text_charlen(*character);
-                    win.write(win::CURSOR, cursor);
-                    *character = crate::options::host::search_cursor_character();
-                    crate::options::host::stuff_character(*character);
-                }
-                *character = saved;
+            let saved = *character;
+            while cluster_at_cursor().is_some_and(|length| length != crate::text_unicode::reovim_text_charlen(*character)) {
+                let mut win = curwin_live_mut().expect("curwin is non-null");
+                let mut cursor = win.read(win::CURSOR);
+                cursor.col += crate::text_unicode::reovim_text_charlen(*character);
+                win.write(win::CURSOR, cursor);
+                if cluster_at_cursor().is_none() { break; }
+                *character = crate::options::host::search_cursor_character();
+                crate::options::host::stuff_character(*character);
             }
+            *character = saved;
             return 0;
         }
     }
