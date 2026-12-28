@@ -67,7 +67,12 @@ pub struct SubOptions {
 /// The match the engine state points at, whose groups a replacement quotes.
 enum Quoted<'m> {
     Text(TextMatch<'m>),
-    Lines(&'m MultiMatch),
+    /// In the current buffer of `count` lines, searched from line `first`.
+    Lines {
+        found: &'m MultiMatch,
+        first: i32,
+        count: i32,
+    },
 }
 
 /// A match and the text it is in.
@@ -138,17 +143,6 @@ impl Writer<'_> {
     }
 }
 
-/// Runs `f` on line `n` of the match, counted from the line where the search began.
-fn with_line<R>(n: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-    let text = line(n);
-    if text.is_null() {
-        return f(b"");
-    }
-    // SAFETY: The line is `line_len(n)` bytes long and stays until the next line is asked for,
-    // which `f` can not do: it only copies.
-    f(unsafe { core::slice::from_raw_parts(text, line_len(n).max(0) as usize) })
-}
-
 impl Quoted<'_> {
     /// Appends group `n`. The lines of a match in a buffer are joined with CR.
     fn append(&self, n: usize, writer: &mut Writer<'_>) -> Result<(), Damaged> {
@@ -168,7 +162,11 @@ impl Quoted<'_> {
                 };
                 writer.group(text, len)
             }
-            Self::Lines(m) => {
+            Self::Lines {
+                found: m,
+                first,
+                count,
+            } => {
                 let (start, end) = (m.start[n], m.end[n]);
                 if start.line < 0 || end.line < 0 {
                     return Ok(());
@@ -176,7 +174,7 @@ impl Quoted<'_> {
                 let mut from = start.col as usize;
                 for number in start.line.. {
                     let last = number == end.line;
-                    with_line(number, |text| {
+                    let mut append = |text: &[u8]| {
                         let text = text.get(from..).unwrap_or_default();
                         let len = if last {
                             group_len(from, end.col as usize, || usize::MAX)
@@ -184,7 +182,17 @@ impl Quoted<'_> {
                             text.len()
                         };
                         writer.group(text, len)
-                    })?;
+                    };
+                    match reovim_base::live_state::current_buffer() {
+                        Some(buffer) if (1..=*count).contains(&(first + number)) => {
+                            let mut done = Ok(());
+                            super::with_buffer_line(buffer, first + number, |text| {
+                                done = append(text);
+                            });
+                            done?;
+                        }
+                        _ => append(b"")?,
+                    }
                     if last {
                         break;
                     }
@@ -292,18 +300,16 @@ fn append_template(
 }
 
 /// Appends what `evaluate` returns: an allocated text that is freed here, or null for nothing.
-/// `submatch()` reads the match of the engine state meanwhile.
-fn append_evaluated(evaluate: impl FnOnce() -> *mut u8, escape: bool, out: &mut Vec<u8>) {
+/// `submatch()` reads the match of `submatch` meanwhile.
+fn append_evaluated(
+    submatch: super::SubMatch,
+    evaluate: impl FnOnce() -> *mut u8,
+    escape: bool,
+    out: &mut Vec<u8>,
+) {
     let _submatch_guard = super::SubMatchGuard::enter();
-    let state = super::rex_get();
-    let linebreak = state.linebreak;
-    super::rsm_set(super::SubMatch {
-        single: state.single,
-        multi: state.multi,
-        first: state.first,
-        maxline: state.maxline,
-        linebreak: i32::from(linebreak),
-    });
+    let linebreak = submatch.linebreak != 0;
+    super::rsm_set(submatch);
     let raw = {
         let _nesting_guard = super::SubNestingGuard::enter();
         evaluate()
@@ -323,7 +329,7 @@ fn append_evaluated(evaluate: impl FnOnce() -> *mut u8, escape: bool, out: &mut 
     }
 }
 
-/// Whether a replacement can be made in the engine state that is set up. Reports why not.
+/// Whether a replacement can be made now. Reports why not.
 fn may_substitute() -> bool {
     if super::sub_nesting_get() == 4 {
         super::semsg_str("E1290: substitute nesting too deep");
@@ -373,14 +379,10 @@ pub fn append_replacement(
     options: SubOptions,
     out: &mut Vec<u8>,
 ) -> bool {
-    let _rex_guard = super::RexGuard::enter();
-    let state = super::Rex {
-        single: ptr::null_mut(),
-        multi: ptr::null_mut(),
-        buf: reovim_base::live_state::current_buffer_ptr(),
-        ..super::rex_get()
-    };
-    let quoted = match matched {
+    // An expression can compile patterns in another buffer, or make a replacement itself.
+    let _submatch_buffer = super::SubmatchBufferGuard::enter();
+    super::submatch_in_current_buffer();
+    let (submatch, quoted) = match matched {
         Matched::Text(found, text) => {
             let length = text.count_bytes();
             let inside = |n| {
@@ -391,27 +393,30 @@ pub fn append_replacement(
             if !(0..10).all(inside) {
                 return false;
             }
-            super::rex_set(super::Rex {
+            let submatch = super::SubMatch {
                 single: found,
-                maxline: 0,
-                linebreak: true,
-                ..state
-            });
-            Quoted::Text(TextMatch { found, text })
+                linebreak: 1,
+                ..Default::default()
+            };
+            (submatch, Quoted::Text(TextMatch { found, text }))
         }
         Matched::Lines {
             found,
             first,
             count,
         } => {
-            super::rex_set(super::Rex {
+            let submatch = super::SubMatch {
                 multi: found,
                 first,
                 maxline: count - first,
-                linebreak: false,
-                ..state
-            });
-            Quoted::Lines(found)
+                ..Default::default()
+            };
+            let lines = Quoted::Lines {
+                found,
+                first,
+                count,
+            };
+            (submatch, lines)
         }
     };
     if !may_substitute() {
@@ -419,6 +424,7 @@ pub fn append_replacement(
     }
     match replacement {
         Replacement::Source(source) if source.to_bytes().starts_with(b"\\=") => append_evaluated(
+            submatch,
             // SAFETY: The expression after `\=` is NUL-terminated and only read.
             || unsafe {
                 crate::upcalls::reovim_upcall_l4e_setting_eval(
@@ -436,10 +442,11 @@ pub fn append_replacement(
             }
         }
         Replacement::Callback(Callback(value, _)) => append_evaluated(
+            submatch,
             || {
                 let found = match &quoted {
                     Quoted::Text(found) => ptr::from_ref(found).cast(),
-                    Quoted::Lines(_) => return ptr::null_mut(),
+                    Quoted::Lines { .. } => return ptr::null_mut(),
                 };
                 // SAFETY: the callback is live, and `found` is a `TextMatch`.
                 unsafe { crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(value, found) }

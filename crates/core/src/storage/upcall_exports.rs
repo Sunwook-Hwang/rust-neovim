@@ -84,6 +84,16 @@ upcall_export!(safe reovim_upcall_l2s_ml_delete_current, (n: i32, flags: i32) ->
 upcall_export!(reovim_upcall_l2s_ml_increment_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_increment_skip(&mut *p));
 upcall_export!(reovim_upcall_l2s_ml_decrement_skip, (p: *mut Position) -> i32, super::memline::reovim_ml_decrement_skip(&mut *p));
 
+/// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_ml_with_line(
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    lnum: i32,
+    read: &mut dyn FnMut(&[u8]),
+) {
+    super::memline::with_buf_line(buf, lnum, read);
+}
+
 /// Adds `line` below line `n` of the current buffer; false when that is not possible.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool {

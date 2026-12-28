@@ -6,17 +6,17 @@ const CONT: i32 = 2;
 const BREAK: i32 = 3;
 const MATCHED: i32 = 4;
 const NO: i32 = 5;
-fn save_capture(item: &mut RegItem, z: bool, end: bool, n: usize) {
-    // SAFETY: `n` is an in-bounds capture index and `rex()` holds editor-thread pointers.
-    unsafe {
-        let r = super::super::rex();
-        item.saved.pos = if z {
-            super::super::zsub_swap_pos(end, n, (*r).here())
-        } else {
-            let base = if end { (*r).endpos } else { (*r).startpos };
-            core::mem::replace(&mut *base.add(n), (*r).here())
-        };
-    }
+fn save_capture(rex: &mut Rex<'_>, item: &mut RegItem, z: bool, end: bool, n: usize) {
+    let here = rex.here();
+    item.saved.pos = if z {
+        super::super::zsub_swap_pos(end, n, here)
+    } else {
+        core::mem::replace(&mut captures(rex, end)[n], here)
+    };
+}
+/// The starts or the ends of the groups.
+fn captures<'r>(rex: &'r mut Rex<'_>, end: bool) -> &'r mut [Pos; 10] {
+    if end { rex.end } else { rex.start }
 }
 /// Reports a stack that outgrew 'maxmempattern'; `pushed` tells whether the item still fitted.
 fn pushed_or_error(pushed: bool) -> bool {
@@ -32,30 +32,29 @@ fn push_item(stack: &mut RegStack, item: RegItem) -> bool {
 fn limit(bytes: &[u8]) -> i64 {
     i64::from(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
-pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i32 {
-    // SAFETY: `scan` points into a live BT bytecode program and `rex()` holds active match state.
+pub(super) fn step(
+    rex: &mut Rex<'_>,
+    stack: &mut RegStack,
+    scan: *mut u8,
+    next: *mut *mut u8,
+) -> i32 {
+    // SAFETY: `scan` points into a live BT bytecode program and `rex` holds active match state.
     unsafe {
-        let r = super::super::rex();
-        let multi = (*r).single.is_null();
+        let multi = rex.multi;
         // The end of the line is the character NUL, which the bytes C0 80 are too: only a byte that
         // starts a longer character has to be decoded.
-        let current = || match *(*r).input {
+        let current = || match *rex.input {
             byte @ ..0xc0 => i32::from(byte),
-            _ => utf8::reovim_utf_ptr2char((*r).input),
+            _ => utf8::reovim_utf_ptr2char(rex.input),
         };
         let raw = i32::from(*scan);
         let newline = (50..=78).contains(&raw);
-        if !(*r).linebreak
-            && newline
-            && multi
-            && *(*r).input == 0
-            && (*r).line_number <= (*r).maxline
-        {
-            reg_nextline();
+        if !rex.linebreak && newline && multi && *rex.input == 0 && rex.line_number <= rex.maxline {
+            reg_nextline(rex);
             return CONT;
         }
-        if (*r).linebreak && newline && *(*r).input == 10 {
-            (*r).input = (*r).input.add(cluster((*r).input));
+        if rex.linebreak && newline && *rex.input == 10 {
+            rex.input = rex.input.add(cluster(rex.input));
             return CONT;
         }
         let op = if newline { raw - 30 } else { raw };
@@ -63,7 +62,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
         let mut status = CONT;
         match op {
             1 => {
-                if (*r).input != (*r).line {
+                if rex.input != rex.line {
                     status = NO;
                 }
             }
@@ -73,51 +72,50 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             201 => {
-                if (*r).line_number != 0 || (*r).input != (*r).line || (multi && (*r).first > 1) {
+                if rex.line_number != 0 || rex.input != rex.line || (multi && rex.first > 1) {
                     status = NO;
                 }
             }
             202 => {
-                if (*r).line_number != (*r).maxline || current() != 0 {
+                if rex.line_number != rex.maxline || current() != 0 {
                     status = NO;
                 }
             }
             203 => {
-                if (*r).win.is_null() {
-                    status = NO;
-                } else {
-                    let p = ptr::read(
-                        (*r).win
+                let cursor = rex.win.map(|win| {
+                    ptr::read(
+                        win.as_ptr()
                             .cast::<u8>()
                             .add(super::super::window_cursor())
                             .cast::<crate::regex_engine::Position>(),
-                    );
-                    if p.line != (*r).line_number + (*r).first || p.col != (*r).column() {
-                        status = NO;
-                    }
+                    )
+                });
+                let here = (rex.line_number + rex.first, rex.column());
+                if cursor.is_none_or(|p| (p.line, p.col) != here) {
+                    status = NO;
                 }
             }
             207 => {
                 let col = if multi {
-                    (*r).input.offset_from((*r).line)
+                    rex.input.offset_from(rex.line)
                 } else {
                     0
                 };
-                let p = super::super::mark_position(i32::from(*operand));
+                let p = super::super::mark_position(rex, i32::from(*operand));
                 if multi {
-                    (*r).line = line((*r).line_number);
-                    (*r).input = (*r).line.offset(col);
+                    rex.line = line(rex, rex.line_number);
+                    rex.input = rex.line.offset(col);
                 }
                 if let Some(p) = p.filter(|p| p.line > 0) {
-                    let lnum = (*r).line_number + (*r).first;
+                    let lnum = rex.line_number + rex.first;
                     let mark_col = if p.line == lnum && p.col == i32::MAX {
-                        line_len(p.line - (*r).first)
+                        line_len(rex, p.line - rex.first)
                     } else {
                         p.col
                     };
                     let cmp = *operand.add(1);
                     let ordering = if p.line == lnum {
-                        mark_col.cmp(&(*r).column())
+                        mark_col.cmp(&rex.column())
                     } else {
                         p.line.cmp(&lnum)
                     };
@@ -133,30 +131,26 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             208 => {
-                if !reg_match_visual() {
+                if !reg_match_visual(rex) {
                     status = NO;
                 }
             }
             204 => {
                 let bytes = core::slice::from_raw_parts(scan, 8);
-                if !multi || re_num_cmp(((*r).line_number + (*r).first) as u32, bytes) == 0 {
+                if !multi || re_num_cmp((rex.line_number + rex.first) as u32, bytes) == 0 {
                     status = NO;
                 }
             }
             205 => {
                 let bytes = core::slice::from_raw_parts(scan, 8);
-                if re_num_cmp((*r).input.offset_from((*r).line) as u32 + 1, bytes) == 0 {
+                if re_num_cmp(rex.input.offset_from(rex.line) as u32 + 1, bytes) == 0 {
                     status = NO;
                 }
             }
             206 => {
-                let win = if (*r).win.is_null() {
-                    reovim_base::live_state::current_window_ptr()
-                } else {
-                    (*r).win
-                };
+                let win = rex.window();
                 let mut n = if multi {
-                    (*r).first + (*r).line_number
+                    rex.first + rex.line_number
                 } else {
                     1
                 };
@@ -175,12 +169,8 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 {
                     n = 1;
                 }
-                let v = crate::regex_engine::reovim_regex_virtual_width(
-                    win,
-                    n,
-                    (*r).line,
-                    (*r).column(),
-                );
+                let v =
+                    crate::regex_engine::reovim_regex_virtual_width(win, n, rex.line, rex.column());
                 let bytes = core::slice::from_raw_parts(scan, 8);
                 if re_num_cmp(v as u32 + 1, bytes) == 0 {
                     status = NO;
@@ -188,15 +178,15 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
             }
             15 => {
                 let empty = current() == 0;
-                let class = crate::regex_engine::reovim_regex_class((*r).input, (*r).buf);
-                if empty || class <= 1 || reg_prev_class() == class {
+                let class = crate::regex_engine::reovim_regex_class(rex.input, rex.buffer_ptr());
+                if empty || class <= 1 || reg_prev_class(rex) == class {
                     status = NO;
                 }
             }
             16 => {
-                let prev = reg_prev_class();
-                if (*r).input == (*r).line
-                    || crate::regex_engine::reovim_regex_class((*r).input, (*r).buf) == prev
+                let prev = reg_prev_class(rex);
+                if rex.input == rex.line
+                    || crate::regex_engine::reovim_regex_class(rex.input, rex.buffer_ptr()) == prev
                     || prev == 0
                     || prev == 1
                 {
@@ -204,22 +194,22 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             20 | 23..=48 => {
-                let c = utf8::reovim_utf_ptr2char((*r).input);
+                let c = utf8::reovim_utf_ptr2char(rex.input);
                 let accepted = match op {
                     20 => c != 0,
                     23 | 24 => {
-                        super::super::is_ident(c) && (op == 23 || !(*(*r).input).is_ascii_digit())
+                        super::super::is_ident(c) && (op == 23 || !(*rex.input).is_ascii_digit())
                     }
                     25 | 26 => {
-                        super::super::word_text((*r).input, (*r).buf)
-                            && (op == 25 || !(*(*r).input).is_ascii_digit())
+                        super::super::word_text(rex.input, rex.buffer_ptr())
+                            && (op == 25 || !(*rex.input).is_ascii_digit())
                     }
                     27 | 28 => {
                         crate::regex_engine::reovim_regex_is_file(c)
-                            && (op == 27 || !(*(*r).input).is_ascii_digit())
+                            && (op == 27 || !(*rex.input).is_ascii_digit())
                     }
                     29 | 30 => {
-                        super::super::is_print(c) && (op == 29 || !(*(*r).input).is_ascii_digit())
+                        super::super::is_print(c) && (op == 29 || !(*rex.input).is_ascii_digit())
                     }
                     31 => matches!(c, 9 | 32),
                     32 => c != 0 && !matches!(c, 9 | 32),
@@ -234,54 +224,52 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     }
                 };
                 if accepted {
-                    (*r).input = (*r).input.add(cluster((*r).input));
+                    rex.input = rex.input.add(cluster(rex.input));
                 } else {
                     status = NO;
                 }
             }
             5 => {
-                if *operand != *(*r).input && !(*r).ic {
+                if *operand != *rex.input && !rex.ic {
                     status = NO;
                 } else if *operand != 0 {
-                    let mut n = if *operand.add(1) == 0 && !(*r).ic {
+                    let mut n = if *operand.add(1) == 0 && !rex.ic {
                         1
                     } else {
                         garray::string_len(operand) as i32
                     };
-                    if !(*operand.add(1) == 0 && !(*r).ic)
-                        && cstrncmp(operand, (*r).input, &mut n) != 0
+                    if !(*operand.add(1) == 0 && !rex.ic)
+                        && cstrncmp(rex, operand, rex.input, &mut n) != 0
                     {
                         status = NO;
                     }
                     if status != NO
-                        && compose((*r).input, (*r).input.offset(n as isize), &mut 0)
-                        && !(*r).icombine
+                        && compose(rex.input, rex.input.offset(n as isize), &mut 0)
+                        && !rex.icombine
                         && **next != 209
                     {
                         status = NO;
                     }
                     if status != NO {
-                        (*r).input = (*r).input.offset(n as isize);
+                        rex.input = rex.input.offset(n as isize);
                     }
                 }
             }
             21 | 22 => {
-                let c = utf8::reovim_utf_ptr2char((*r).input);
-                if c == 0 || cstrchr(operand, c).is_null() == (op == 21) {
+                let c = utf8::reovim_utf_ptr2char(rex.input);
+                if c == 0 || cstrchr(rex, operand, c).is_null() == (op == 21) {
                     status = NO;
                 } else {
                     let n = cluster(operand) - utf8::reovim_utf_ptr2len(operand) as usize;
                     let q = operand.add(utf8::reovim_utf_ptr2len(operand) as usize);
-                    (*r).input = (*r)
-                        .input
-                        .add(utf8::reovim_utf_ptr2len((*r).input) as usize);
+                    rex.input = rex.input.add(utf8::reovim_utf_ptr2len(rex.input) as usize);
                     for i in 0..n {
-                        if *q.add(i) != *(*r).input.add(i) {
+                        if *q.add(i) != *rex.input.add(i) {
                             status = NO;
                             break;
                         }
                     }
-                    (*r).input = (*r).input.add(n);
+                    rex.input = rex.input.add(n);
                 }
             }
             200 => {
@@ -293,42 +281,40 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 if legacy_composing(ch) {
                     status = NO;
                     let mut i = 0usize;
-                    while *(*r).input.add(i) != 0 {
-                        let input = utf8::reovim_utf_ptr2char((*r).input.add(i));
+                    while *rex.input.add(i) != 0 {
+                        let input = utf8::reovim_utf_ptr2char(rex.input.add(i));
                         if !legacy_composing(input) {
                             if i > 0 {
                                 break;
                             }
                         } else if ch == input {
-                            n = (i + cluster((*r).input.add(i))) as i32;
+                            n = (i + cluster(rex.input.add(i))) as i32;
                             status = MATCHED;
                             break;
                         }
-                        i += utf8::reovim_utf_ptr2len((*r).input.add(i)) as usize;
+                        i += utf8::reovim_utf_ptr2len(rex.input.add(i)) as usize;
                     }
-                } else if cstrncmp(operand, (*r).input, &mut n) != 0 {
+                } else if cstrncmp(rex, operand, rex.input, &mut n) != 0 {
                     return NO;
                 }
-                (*r).input = (*r).input.offset(n as isize);
+                rex.input = rex.input.offset(n as isize);
             }
             209 => {
-                while legacy_composing(utf8::reovim_utf_ptr2char((*r).input)) {
-                    (*r).input = (*r)
-                        .input
-                        .add(utf8::reovim_utf_ptr2len((*r).input) as usize);
+                while legacy_composing(utf8::reovim_utf_ptr2char(rex.input)) {
+                    rex.input = rex.input.add(utf8::reovim_utf_ptr2len(rex.input) as usize);
                 }
             }
             NOTHING => {}
             BACK => {
                 let existing = super::super::backpos_find_saved(scan);
                 if let Some((_, ref prev_saved)) = existing
-                    && reg_save_equal(prev_saved)
+                    && reg_save_equal(rex, prev_saved)
                 {
                     status = NO;
                 }
                 if status != NO {
                     let mut saved = Saved::zeroed();
-                    reg_save(&mut saved);
+                    reg_save(rex, &mut saved);
                     super::super::backpos_set_or_push(existing.map(|(i, _)| i), scan, saved);
                 }
             }
@@ -343,9 +329,9 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     80
                 };
                 if z {
-                    cleanup_zsubexpr();
+                    cleanup_zsubexpr(rex);
                 } else {
-                    cleanup_subexpr();
+                    cleanup_subexpr(rex);
                 }
                 let mut item = RegItem::new(
                     if z {
@@ -358,7 +344,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                     scan,
                 );
                 item.no = (op - base) as i16;
-                save_capture(&mut item, z, end, (op - base) as usize);
+                save_capture(rex, &mut item, z, end, (op - base) as usize);
                 if !push_item(stack, item) {
                     status = FAIL;
                 }
@@ -369,36 +355,37 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             101..=109 => {
-                cleanup_subexpr();
+                cleanup_subexpr(rex);
                 let n = (op - 100) as usize;
                 let mut bytes = 0;
-                let a = *(*r).startpos.add(n);
-                let b = *(*r).endpos.add(n);
+                let a = rex.start[n];
+                let b = rex.end[n];
                 if a.line >= 0 && b.line >= 0 {
-                    if a.line == (*r).line_number && b.line == (*r).line_number {
+                    if a.line == rex.line_number && b.line == rex.line_number {
                         bytes = b.col - a.col;
-                        let text = (*r).line.offset(a.col as isize);
-                        if cstrncmp(text, (*r).input, &mut bytes) != 0 {
+                        let text = rex.line.offset(a.col as isize);
+                        if cstrncmp(rex, text, rex.input, &mut bytes) != 0 {
                             status = NO;
                         }
                     } else {
-                        let result = match_with_backref(a.line, a.col, b.line, b.col, &mut bytes);
+                        let result =
+                            match_with_backref(rex, a.line, a.col, b.line, b.col, &mut bytes);
                         if result != MATCHED {
                             status = result;
                         }
                     }
                 }
-                (*r).input = (*r).input.offset(bytes as isize);
+                rex.input = rex.input.offset(bytes as isize);
             }
             131..=139 => {
-                cleanup_zsubexpr();
+                cleanup_zsubexpr(rex);
                 let groups = super::super::ext_in();
                 if let Some(text) = groups.as_deref().and_then(|g| g.group((op - 130) as usize)) {
                     let mut n = text.count_bytes() as i32;
-                    if cstrncmp(text.as_ptr().cast_mut().cast(), (*r).input, &mut n) != 0 {
+                    if cstrncmp(rex, text.as_ptr().cast_mut().cast(), rex.input, &mut n) != 0 {
                         status = NO;
                     } else {
-                        (*r).input = (*r).input.offset(n as isize);
+                        rex.input = rex.input.offset(n as isize);
                     }
                 }
             }
@@ -452,7 +439,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                         item.no = i as i16;
                         *next = operand;
                     }
-                    reg_save(&mut item.saved);
+                    reg_save(rex, &mut item.saved);
                     if !push_item(stack, item) {
                         status = FAIL;
                     }
@@ -460,7 +447,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
             }
             BRACE_SIMPLE | STAR | PLUS => {
                 let first = if **next == 5 { *(*next).add(3) } else { 0 };
-                let folded = if **next == 5 && (*r).ic {
+                let folded = if **next == 5 && rex.ic {
                     if super::super::is_upper(i32::from(first)) {
                         super::super::case_lower(i32::from(first))
                     } else {
@@ -481,7 +468,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
                 } else {
                     32767i64 << 16
                 };
-                let count = i64::from(regrepeat(operand, max));
+                let count = i64::from(regrepeat(rex, operand, max));
                 if reovim_base::editor_globals::got_int() {
                     return FAIL;
                 }
@@ -507,7 +494,7 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
             NOMATCH | MATCH | SUBPAT => {
                 let mut item = RegItem::new(9, scan);
                 item.no = op as i16;
-                reg_save(&mut item.saved);
+                reg_save(rex, &mut item.saved);
                 if !push_item(stack, item) {
                     status = FAIL;
                 } else {
@@ -516,10 +503,10 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
             }
             BEHIND | NOBEHIND => {
                 let mut behind = Behind::zeroed();
-                save_subexpr(&mut behind);
+                save_subexpr(rex, &mut behind);
                 let mut item = RegItem::new(10, scan);
                 item.no = op as i16;
-                reg_save(&mut item.saved);
+                reg_save(rex, &mut item.saved);
                 let maxmem = super::super::maxmem_value();
                 if !pushed_or_error(stack.push_behind(item, behind, maxmem)) {
                     status = FAIL;
@@ -527,20 +514,20 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
             }
             BHPOS => {
                 let behind = super::super::behind_pos_get();
-                if !reg_save_equal(&behind) {
+                if !reg_save_equal(rex, &behind) {
                     status = NO;
                 }
             }
             18 => {
                 let c = current();
-                if (c != 0 || !multi || (*r).line_number > (*r).maxline || (*r).linebreak)
-                    && (c != 10 || !(*r).linebreak)
+                if (c != 0 || !multi || rex.line_number > rex.maxline || rex.linebreak)
+                    && (c != 10 || !rex.linebreak)
                 {
                     status = NO;
-                } else if (*r).linebreak {
-                    (*r).input = (*r).input.add(cluster((*r).input));
+                } else if rex.linebreak {
+                    rex.input = rex.input.add(cluster(rex.input));
                 } else {
-                    reg_nextline();
+                    reg_nextline(rex);
                 }
             }
             END => status = MATCHED,
@@ -552,61 +539,50 @@ pub(super) fn step(stack: &mut RegStack, scan: *mut u8, next: *mut *mut u8) -> i
         status
     }
 }
-fn restore_capture(item: &RegItem) {
-    // SAFETY: Caller passes a valid `RegItem` captured during `save_capture`.
-    unsafe {
-        let state = item.state;
-        let z = matches!(state, 3 | 4);
-        let end = matches!(state, 2 | 4);
-        let n = item.no as usize;
-        let r = super::super::rex();
-        if z {
-            super::super::zsub_set_pos(end, n, item.saved.pos);
-        } else {
-            let base = if end { (*r).endpos } else { (*r).startpos };
-            *base.add(n) = item.saved.pos;
-        }
+fn restore_capture(rex: &mut Rex<'_>, item: &RegItem) {
+    let (z, end) = (matches!(item.state, 3 | 4), matches!(item.state, 2 | 4));
+    let n = item.no as usize;
+    if z {
+        super::super::zsub_set_pos(end, n, item.saved.pos);
+    } else {
+        captures(rex, end)[n] = item.saved.pos;
     }
 }
-fn back_char(p: *mut u8) -> *mut u8 {
+fn back_char(rex: &mut Rex<'_>, p: *mut u8) -> *mut u8 {
     // SAFETY: `p` points past the start of the active NUL-terminated `rex().line`.
     unsafe {
         let q = p.sub(1);
-        q.sub(crate::regex_engine::reovim_regex_head_off((*super::super::rex()).line, q) as usize)
+        q.sub(crate::regex_engine::reovim_regex_head_off(rex.line, q) as usize)
     }
 }
-pub(super) fn regmatch(scan: *mut u8, time: *const u64, timed_out: *mut i32) -> bool {
-    super::super::with_regstack(|stack| run(stack, scan, time, timed_out))
+pub(super) fn regmatch(rex: &mut Rex<'_>, scan: *mut u8) -> bool {
+    super::super::with_regstack(|stack| run(rex, stack, scan))
 }
-fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mut i32) -> bool {
-    // SAFETY: `scan` points into a live BT program and `time`/`timed_out` are valid optional timeout pointers.
+fn run(rex: &mut Rex<'_>, stack: &mut RegStack, mut scan: *mut u8) -> bool {
+    // SAFETY: `scan` points into a live BT program.
     unsafe {
-        let r = super::super::rex();
         super::super::backpos_reset();
         let mut time_count = 0;
         loop {
-            reg_breakcheck();
+            reg_breakcheck(rex);
             let mut status;
             loop {
                 if reovim_base::editor_globals::got_int() || scan.is_null() {
                     status = FAIL;
                     break;
                 }
-                if !time.is_null() {
+                if rex.deadline.is_some() {
                     time_count += 1;
                     if time_count == 100 {
                         time_count = 0;
-                        if crate::upcalls::reovim_upcall_l4e_profile_passed_limit(*time) {
-                            if !timed_out.is_null() {
-                                *timed_out = 1;
-                            }
+                        if super::super::did_time_out(rex) {
                             status = FAIL;
                             break;
                         }
                     }
                 }
                 let mut next = regnext(scan);
-                status = step(stack, scan, &mut next);
+                status = step(rex, stack, scan, &mut next);
                 if status != CONT {
                     break;
                 }
@@ -622,7 +598,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                     }
                     1..=4 => {
                         if status == NO {
-                            restore_capture(&item);
+                            restore_capture(rex, &item);
                         }
                         scan = item.scan;
                     }
@@ -631,7 +607,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                             scan = item.scan;
                         } else {
                             if status != BREAK {
-                                reg_restore(&item.saved);
+                                reg_restore(rex, &item.saved);
                                 scan = item.scan;
                             }
                             if scan.is_null() || i32::from(*scan) != BRANCH {
@@ -639,7 +615,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                 scan = item.scan;
                             } else {
                                 item.scan = regnext(scan);
-                                reg_save(&mut item.saved);
+                                reg_save(rex, &mut item.saved);
                                 scan = scan.add(3);
                                 keep = true;
                             }
@@ -648,7 +624,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                     6 | 7 => {
                         let state = item.state;
                         if status == NO {
-                            reg_restore(&item.saved);
+                            reg_restore(rex, &item.saved);
                             super::super::COMPLEX_BRACES.dec(item.no as usize);
                             if state == 7 {
                                 status = CONT;
@@ -661,7 +637,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                     }
                     8 => {
                         if status == NO {
-                            reg_restore(&item.saved);
+                            reg_restore(rex, &item.saved);
                         }
                         scan = item.scan;
                         if status == NO {
@@ -681,7 +657,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                         } else {
                             status = CONT;
                             if i32::from(item.no) != SUBPAT {
-                                reg_restore(&item.saved);
+                                reg_restore(rex, &item.saved);
                             }
                         }
                         scan = item.scan;
@@ -693,11 +669,11 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                         if status == NO {
                             scan = item.scan;
                         } else if let Some(behind) = stack.top_behind() {
-                            reg_save(&mut behind.after);
+                            reg_save(rex, &mut behind.after);
                             behind.behind = super::super::behind_pos_get();
                             super::super::behind_pos_set(item.saved);
                             item.state = 11;
-                            reg_restore(&item.saved);
+                            reg_restore(rex, &item.saved);
                             scan = item.scan.add(7);
                             keep = true;
                         }
@@ -708,23 +684,23 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                             return false;
                         };
                         let cur_behind = super::super::behind_pos_get();
-                        if status == MATCHED && reg_save_equal(&cur_behind) {
+                        if status == MATCHED && reg_save_equal(rex, &cur_behind) {
                             super::super::behind_pos_set(behind.behind);
                             if i32::from(item.no) == BEHIND {
-                                reg_restore(&behind.after);
+                                reg_restore(rex, &behind.after);
                             } else {
                                 status = NO;
-                                restore_subexpr(behind);
+                                restore_subexpr(rex, behind);
                             }
                             scan = item.scan;
                         } else {
                             let limit = limit(core::slice::from_raw_parts(item.scan.add(3), 4));
                             let mut advance = true;
-                            if (*r).single.is_null() {
+                            if rex.multi {
                                 let mut p = item.saved.pos;
                                 let target = cur_behind.pos;
                                 let distance = (if p.line < target.line {
-                                    garray::string_len((*r).line) as i32
+                                    garray::string_len(rex.line) as i32
                                 } else {
                                     target.col
                                 }) - p.col;
@@ -736,15 +712,15 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                     } else {
                                         p.line -= 1;
                                         item.saved.pos = p;
-                                        if line(p.line).is_null() {
+                                        if line(rex, p.line).is_null() {
                                             advance = false;
                                         } else {
-                                            reg_restore(&item.saved);
-                                            p.col = garray::string_len((*r).line) as i32;
+                                            reg_restore(rex, &item.saved);
+                                            p.col = garray::string_len(rex.line) as i32;
                                         }
                                     }
                                 } else {
-                                    let text = line(p.line);
+                                    let text = line(rex, p.line);
                                     let q = text.offset(p.col as isize - 1);
                                     p.col -=
                                         crate::regex_engine::reovim_regex_head_off(text, q) + 1;
@@ -755,8 +731,8 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                 if col == 0 {
                                     advance = false;
                                 } else {
-                                    let q = back_char((*r).line.offset(col as isize));
-                                    item.saved.pos.col = text_distance((*r).line, q);
+                                    let q = back_char(rex, rex.line.offset(col as isize));
+                                    item.saved.pos.col = text_distance(rex.line, q);
                                     if limit > 0
                                         && i64::from(cur_behind.pos.col - item.saved.pos.col)
                                             > limit
@@ -766,21 +742,21 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                 }
                             }
                             if advance {
-                                reg_restore(&item.saved);
+                                reg_restore(rex, &item.saved);
                                 scan = item.scan.add(7);
                                 if status == MATCHED {
                                     status = NO;
-                                    restore_subexpr(behind);
+                                    restore_subexpr(rex, behind);
                                 }
                                 keep = true;
                             } else {
                                 super::super::behind_pos_set(behind.behind);
                                 if i32::from(item.no) == NOBEHIND {
-                                    reg_restore(&behind.after);
+                                    reg_restore(rex, &behind.after);
                                     status = MATCHED;
                                 } else if status == MATCHED {
                                     status = NO;
-                                    restore_subexpr(behind);
+                                    restore_subexpr(rex, behind);
                                 }
                                 scan = item.scan;
                             }
@@ -795,7 +771,7 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                             scan = item.scan;
                         } else {
                             if status != BREAK {
-                                reg_restore(&item.saved);
+                                reg_restore(rex, &item.saved);
                             }
                             loop {
                                 if status != BREAK {
@@ -804,25 +780,26 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                         if star.count < star.min {
                                             break;
                                         }
-                                        if (*r).input == (*r).line {
-                                            if (*r).line_number == 0 {
+                                        if rex.input == rex.line {
+                                            if rex.line_number == 0 {
                                                 status = NO;
                                                 break;
                                             }
-                                            (*r).line_number -= 1;
-                                            (*r).line = line((*r).line_number);
-                                            if (*r).line.is_null() {
+                                            rex.line_number -= 1;
+                                            rex.line = line(rex, rex.line_number);
+                                            if rex.line.is_null() {
                                                 break;
                                             }
-                                            (*r).input =
-                                                (*r).line.add(line_len((*r).line_number) as usize);
-                                            reg_breakcheck();
+                                            rex.input = rex
+                                                .line
+                                                .add(line_len(rex, rex.line_number) as usize);
+                                            reg_breakcheck(rex);
                                         } else {
-                                            (*r).input = back_char((*r).input);
+                                            rex.input = back_char(rex, rex.input);
                                         }
                                     } else {
                                         if star.count == star.min
-                                            || regrepeat(item.scan.add(3), 1) == 0
+                                            || regrepeat(rex, item.scan.add(3), 1) == 0
                                         {
                                             break;
                                         }
@@ -835,10 +812,10 @@ fn run(stack: &mut RegStack, mut scan: *mut u8, time: *const u64, timed_out: *mu
                                     status = NO;
                                 }
                                 if star.next == 0
-                                    || i32::from(*(*r).input) == star.next
-                                    || i32::from(*(*r).input) == star.folded
+                                    || i32::from(*rex.input) == star.next
+                                    || i32::from(*rex.input) == star.folded
                                 {
-                                    reg_save(&mut item.saved);
+                                    reg_save(rex, &mut item.saved);
                                     scan = regnext(item.scan);
                                     status = CONT;
                                     break;

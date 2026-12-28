@@ -15,6 +15,12 @@ pub enum VisualWord {
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
+    pub safe fn reovim_upcall_l2s_ml_with_line(
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
+        lnum: i32,
+        read: &mut dyn FnMut(&[u8]),
+    );
     pub safe fn reovim_upcall_l6u_syn_present(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;

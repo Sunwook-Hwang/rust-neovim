@@ -51,10 +51,8 @@ impl Match {
         col: usize,
         newlines: bool,
     ) -> bool {
-        let line = text.as_ptr().cast();
-        // SAFETY: the text ends with a NUL, and `col` is in it.
         col <= text.count_bytes()
-            && unsafe { vim_regexec_string(self, prog, line, super::int_length(col), newlines) }
+            && vim_regexec_string(self, prog, text, super::int_length(col), newlines)
     }
 
     fn find_in(&mut self, text: &CStr, col: usize, newlines: bool) -> bool {
@@ -91,17 +89,14 @@ impl Match {
         }
     }
 
-    /// [`Self::is_match`] in the text at `line` without measuring it first: a word condition reads
-    /// a few bytes of what can be a very long line.
+    /// [`Self::is_match`] in the text at `line` which is measured only when its first
+    /// byte can start a match: a word condition reads a few bytes of what can be a very long line.
     ///
     /// # Safety
     /// `line` is NUL-terminated.
     pub(crate) unsafe fn is_match_at(&mut self, line: *const u8) -> bool {
-        let mut prog = self.prog.take();
         // SAFETY: the caller passes a NUL-terminated text.
-        let found = unsafe { vim_regexec_string(self, &mut prog, line, 0, false) };
-        self.prog = prog;
-        found
+        unsafe { !self.excludes_start(*line) && self.is_match(CStr::from_ptr(line.cast())) }
     }
 
     /// Vim's `do_string_sub()`: `text` with the first match, or every match when `all`, replaced by

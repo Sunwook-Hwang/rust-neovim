@@ -387,28 +387,27 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
     }
 }
 
-fn regtry(prog: &BtProgram, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 {
-    // SAFETY: `prog` is a live `BtProg` and `rex()` holds active match state for `col`.
+fn regtry(rex: &mut Rex<'_>, prog: &BtProgram, col: i32) -> i32 {
+    // SAFETY: `prog` is a live `BtProg` and `rex` holds active match state for `col`.
     unsafe {
-        let r = super::rex();
-        (*r).input = (*r).line.offset(col as isize);
-        (*r).clear = 1;
-        (*r).clear_z = i32::from(prog.zgroups);
-        if !execution::regmatch(prog.code.as_ptr().add(1).cast_mut(), tm, timed_out) {
+        rex.input = rex.line.offset(col as isize);
+        rex.clear = 1;
+        rex.clear_z = i32::from(prog.zgroups);
+        if !execution::regmatch(rex, prog.code.as_ptr().add(1).cast_mut()) {
             return 0;
         }
-        cleanup_subexpr();
-        if (*(*r).startpos).line < 0 {
-            *(*r).startpos = Pos { line: 0, col };
+        cleanup_subexpr(rex);
+        if rex.start[0].line < 0 {
+            rex.start[0] = Pos { line: 0, col };
         }
-        if (*(*r).endpos).line < 0 {
-            *(*r).endpos = (*r).here();
+        if rex.end[0].line < 0 {
+            rex.end[0] = rex.here();
         } else {
-            (*r).line_number = (*(*r).endpos).line;
+            rex.line_number = rex.end[0].line;
         }
         super::set_ext_out(None);
         if prog.zgroups {
-            cleanup_zsubexpr();
+            cleanup_zsubexpr(rex);
             let mut groups = super::ExtMatch::default();
             for i in 0..10 {
                 let a = super::zsub_get_pos(false, i);
@@ -416,120 +415,94 @@ fn regtry(prog: &BtProgram, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32 
                 if a.line < 0 || b.line != a.line || b.col < a.col {
                     continue;
                 }
-                let start = super::matched_line(a.line).offset(a.col as isize);
+                let start = super::matched_line(rex, a.line).offset(a.col as isize);
                 let len = (b.col - a.col) as usize;
                 groups.set_group(i, core::slice::from_raw_parts(start, len));
             }
             super::set_ext_out(Some(std::rc::Rc::new(groups)));
         }
-        1 + (*r).line_number
+        1 + rex.line_number
     }
 }
 
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
-pub(super) fn bt_regexec_both(
-    program: &Compiled,
-    prog: &BtProgram,
-    mut text: *mut u8,
-    mut col: i32,
-    tm: *mut u64,
-    timed_out: *mut i32,
-) -> i32 {
-    // SAFETY: `rex()` holds active single/multi match state and `text`/`tm`/`timed_out` follow the BT exec contract.
+pub(super) fn bt_regexec_both(rex: &mut Rex<'_>, prog: &BtProgram, mut col: i32) -> i32 {
+    // SAFETY: `rex` holds active single/multi match state and the line of `rex` ends with a NUL.
     unsafe {
-        let r = super::rex();
-        if (*r).single.is_null() {
-            text = line(0);
-            (*r).startpos = ptr::addr_of_mut!((*(*r).multi).start).cast();
-            (*r).endpos = ptr::addr_of_mut!((*(*r).multi).end).cast();
-        } else {
-            (*r).startpos = ptr::addr_of_mut!((*(*r).single).start).cast();
-            (*r).endpos = ptr::addr_of_mut!((*(*r).single).end).cast();
-        }
+        let text = rex.line;
         let mut result = 0;
         'execute: {
             if text.is_null() {
                 super::siemsg_str("E38: Null argument");
                 break 'execute;
             }
-            if (*r).maxcol > 0 && col >= (*r).maxcol {
+            if rex.maxcol > 0 && col >= rex.maxcol {
                 break 'execute;
-            }
-            if program.flags & 1 != 0 {
-                (*r).ic = true;
-            } else if program.flags & 2 != 0 {
-                (*r).ic = false;
-            }
-            if program.flags & 8 != 0 {
-                (*r).icombine = true;
             }
             if let Some(must) = prog.must {
                 let must = prog.code.as_ptr().add(must).cast_mut();
                 let c = utf8::reovim_utf_ptr2char(must);
                 let mut s = text.offset(col as isize);
                 loop {
-                    s = cstrchr(s, c);
+                    s = cstrchr(rex, s, c);
                     if s.is_null() {
                         break 'execute;
                     }
-                    if cstrncmp(s, must, prog.must_length.as_ptr()) == 0 {
+                    if cstrncmp(rex, s, must, prog.must_length.as_ptr()) == 0 {
                         break;
                     }
                     s = s.add(cluster(s));
                 }
             }
-            (*r).line = text;
-            (*r).line_number = 0;
+            rex.line = text;
+            rex.line_number = 0;
             super::reg_toolong_set(0);
             if prog.anchored {
                 let c = utf8::reovim_utf_ptr2char(text.offset(col as isize));
                 let start = prog.start;
                 if start == 0
                     || start == c
-                    || ((*r).ic
+                    || (rex.ic
                         && (super::fold(start) == super::fold(c)
                             || (c < 255
                                 && start < 255
                                 && super::case_lower(start) == super::case_lower(c))))
                 {
-                    result = regtry(prog, col, tm, timed_out);
+                    result = regtry(rex, prog, col);
                 }
             } else {
                 let mut time_count = 0;
                 while !reovim_base::editor_globals::got_int() {
                     if prog.start != 0 {
-                        let s = cstrchr((*r).line.offset(col as isize), prog.start);
+                        let s = cstrchr(rex, rex.line.offset(col as isize), prog.start);
                         if s.is_null() {
                             result = 0;
                             break;
                         }
-                        col = text_distance((*r).line, s);
+                        col = text_distance(rex.line, s);
                     }
-                    if (*r).maxcol > 0 && col >= (*r).maxcol {
+                    if rex.maxcol > 0 && col >= rex.maxcol {
                         result = 0;
                         break;
                     }
-                    result = regtry(prog, col, tm, timed_out);
+                    result = regtry(rex, prog, col);
                     if result > 0 {
                         break;
                     }
-                    if (*r).line_number != 0 {
-                        (*r).line_number = 0;
-                        (*r).line = line(0);
+                    if rex.line_number != 0 {
+                        rex.line_number = 0;
+                        rex.line = line(rex, 0);
                     }
-                    if *(*r).line.offset(col as isize) == 0 {
+                    if *rex.line.offset(col as isize) == 0 {
                         break;
                     }
-                    col = int_length(col as usize + cluster((*r).line.offset(col as isize)));
-                    if !tm.is_null() {
+                    col = int_length(col as usize + cluster(rex.line.offset(col as isize)));
+                    if rex.deadline.is_some() {
                         time_count += 1;
                         if time_count == 20 {
                             time_count = 0;
-                            if crate::upcalls::reovim_upcall_l4e_profile_passed_limit(*tm) {
-                                if !timed_out.is_null() {
-                                    *timed_out = 1;
-                                }
+                            if super::did_time_out(rex) {
                                 break;
                             }
                         }
@@ -541,25 +514,20 @@ pub(super) fn bt_regexec_both(
         super::regstack_trim();
         super::backpos_trim();
         if result > 0 {
-            let (start, end) = (*(*r).startpos, *(*r).endpos);
+            let (start, end) = (rex.start[0], rex.end[0]);
             if end.line < start.line || (end.line == start.line && end.col < start.col) {
-                *(*r).endpos = start;
+                rex.end[0] = start;
             }
-            if (*r).single.is_null() {
-                (*(*r).multi).col = col;
-            } else {
-                (*(*r).single).col = col;
-            }
+            *rex.match_col = col;
         }
         result
     }
 }
 
-fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
+fn repeat_any<const BULK: bool>(rex: &mut Rex<'_>, maxcount: i64, with_newline: bool) -> i32 {
     // SAFETY: Active `rex` input and line pointers point to live NUL-terminated buffer text.
     unsafe {
-        let r = super::rex();
-        let mut scan = (*r).input;
+        let mut scan = rex.input;
         let mut end: *mut u8 = ptr::null_mut();
         let mut count = 0i64;
         while count < maxcount {
@@ -586,23 +554,23 @@ fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
                 count += 1;
                 scan = scan.add(cluster(scan));
             }
-            if !(*r).single.is_null()
+            if !rex.multi
                 || !with_newline
-                || (*r).line_number > (*r).maxline
-                || (*r).linebreak
+                || rex.line_number > rex.maxline
+                || rex.linebreak
                 || count == maxcount
             {
                 break;
             }
             count += 1;
-            reg_nextline();
-            scan = (*r).input;
+            reg_nextline(rex);
+            scan = rex.input;
             end = ptr::null_mut();
             if reovim_base::editor_globals::got_int() {
                 break;
             }
         }
-        (*r).input = scan;
+        rex.input = scan;
         count as i32
     }
 }
@@ -631,6 +599,7 @@ impl AsciiBitset {
 }
 
 fn repeat_set<const BITSET: bool>(
+    rex: &mut Rex<'_>,
     operand: *mut u8,
     maxcount: i64,
     with_newline: bool,
@@ -638,8 +607,7 @@ fn repeat_set<const BITSET: bool>(
 ) -> i32 {
     // SAFETY: `operand` is a NUL-terminated character-class operand inside a live BT program.
     unsafe {
-        let r = super::rex();
-        let mut scan = (*r).input;
+        let mut scan = rex.input;
         let mut count = 0i64;
         let mut ascii_set: Option<AsciiBitset> = None;
         while count < maxcount {
@@ -648,19 +616,15 @@ fn repeat_set<const BITSET: bool>(
                 ascii_set = AsciiBitset::from_ascii_bytes(bytes);
             }
             if *scan == 0 {
-                if !(*r).single.is_null()
-                    || !with_newline
-                    || (*r).line_number > (*r).maxline
-                    || (*r).linebreak
-                {
+                if !rex.multi || !with_newline || rex.line_number > rex.maxline || rex.linebreak {
                     break;
                 }
-                reg_nextline();
-                scan = (*r).input;
+                reg_nextline(rex);
+                scan = rex.input;
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
-            } else if (*r).linebreak && *scan == 10 && with_newline {
+            } else if rex.linebreak && *scan == 10 && with_newline {
                 scan = scan.add(1);
             } else {
                 let len = cluster(scan);
@@ -673,10 +637,10 @@ fn repeat_set<const BITSET: bool>(
                     if let Some(bits) = ascii_set {
                         bits.contains_codepoint(c)
                     } else {
-                        !cstrchr(operand, c).is_null()
+                        !cstrchr(rex, operand, c).is_null()
                     }
                 } else {
-                    !cstrchr(operand, c).is_null()
+                    !cstrchr(rex, operand, c).is_null()
                 };
                 if included != positive {
                     break;
@@ -685,16 +649,15 @@ fn repeat_set<const BITSET: bool>(
             }
             count += 1;
         }
-        (*r).input = scan;
+        rex.input = scan;
         count as i32
     }
 }
 
-fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
-    // SAFETY: `program` points to a live BT bytecode instruction and `rex()` holds active match state.
+fn regrepeat(rex: &mut Rex<'_>, program: *mut u8, maxcount: i64) -> i32 {
+    // SAFETY: `program` points to a live BT bytecode instruction and `rex` holds active match state.
     unsafe {
-        let r = super::rex();
-        let mut scan = (*r).input;
+        let mut scan = rex.input;
         let operand = program.add(3);
         let raw = i32::from(*program);
         let with_newline = (50..=78).contains(&raw);
@@ -703,9 +666,9 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
         match op {
             20 => {
                 return if *scan != 0 && *scan < 128 && *scan.add(1) < 128 {
-                    repeat_any::<true>(maxcount, with_newline)
+                    repeat_any::<true>(rex, maxcount, with_newline)
                 } else {
-                    repeat_any::<false>(maxcount, with_newline)
+                    repeat_any::<false>(rex, maxcount, with_newline)
                 };
             }
             23..=30 => {
@@ -717,7 +680,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         let c = utf8::reovim_utf_ptr2char(scan);
                         let property = match op {
                             23 | 24 => super::is_ident(c),
-                            25 | 26 => super::word_text(scan, (*r).buf),
+                            25 | 26 => super::word_text(scan, rex.buffer_ptr()),
                             27 | 28 => super::reovim_regex_is_file(c),
                             _ => super::is_print(c),
                         };
@@ -726,19 +689,19 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                     if accepted {
                         scan = scan.add(cluster(scan));
                     } else if *scan == 0 {
-                        if !(*r).single.is_null()
+                        if !rex.multi
                             || !with_newline
-                            || (*r).line_number > (*r).maxline
-                            || (*r).linebreak
+                            || rex.line_number > rex.maxline
+                            || rex.linebreak
                         {
                             break;
                         }
-                        reg_nextline();
-                        scan = (*r).input;
+                        reg_nextline(rex);
+                        scan = rex.input;
                         if reovim_base::editor_globals::got_int() {
                             break;
                         }
-                    } else if (*r).linebreak && *scan == 10 && with_newline {
+                    } else if rex.linebreak && *scan == 10 && with_newline {
                         scan = scan.add(1);
                     } else {
                         break;
@@ -751,15 +714,15 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                 let expected = if op % 2 == 1 { mask } else { 0 };
                 while count < maxcount {
                     if *scan == 0 {
-                        if !(*r).single.is_null()
+                        if !rex.multi
                             || !with_newline
-                            || (*r).line_number > (*r).maxline
-                            || (*r).linebreak
+                            || rex.line_number > rex.maxline
+                            || rex.linebreak
                         {
                             break;
                         }
-                        reg_nextline();
-                        scan = (*r).input;
+                        reg_nextline(rex);
+                        scan = rex.input;
                         if reovim_base::editor_globals::got_int() {
                             break;
                         }
@@ -771,7 +734,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                             }
                             scan = scan.add(len);
                         } else if i32::from(super::class_tab_at(*scan)) & mask == expected
-                            || ((*r).linebreak && *scan == 10 && with_newline)
+                            || (rex.linebreak && *scan == 10 && with_newline)
                         {
                             scan = scan.add(1);
                         } else {
@@ -783,8 +746,8 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
             }
             5 => {
                 let c = i32::from(*operand);
-                let upper = if (*r).ic { super::case_upper(c) } else { c };
-                let lower = if (*r).ic { super::case_lower(c) } else { c };
+                let upper = if rex.ic { super::case_upper(c) } else { c };
+                let lower = if rex.ic { super::case_lower(c) } else { c };
                 while count < maxcount && (i32::from(*scan) == upper || i32::from(*scan) == lower) {
                     count += 1;
                     scan = scan.add(1);
@@ -793,7 +756,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
             200 => {
                 let len = cluster(operand);
                 if len > 1 {
-                    let folded = if (*r).ic {
+                    let folded = if rex.ic {
                         super::fold(utf8::reovim_utf_ptr2char(operand))
                     } else {
                         0
@@ -801,7 +764,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                     while count < maxcount && cluster(scan) >= len {
                         let equal = (0..len).all(|i| *operand.add(i) == *scan.add(i));
                         if !equal
-                            && (!(*r).ic || super::fold(utf8::reovim_utf_ptr2char(scan)) != folded)
+                            && (!rex.ic || super::fold(utf8::reovim_utf_ptr2char(scan)) != folded)
                         {
                             break;
                         }
@@ -811,27 +774,27 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                 }
             }
             21 | 22 => {
-                return if !(*r).ic && maxcount > 8 {
-                    repeat_set::<true>(operand, maxcount, with_newline, op == 21)
+                return if !rex.ic && maxcount > 8 {
+                    repeat_set::<true>(rex, operand, maxcount, with_newline, op == 21)
                 } else {
-                    repeat_set::<false>(operand, maxcount, with_newline, op == 21)
+                    repeat_set::<false>(rex, operand, maxcount, with_newline, op == 21)
                 };
             }
             18 => {
                 while count < maxcount
                     && ((*scan == 0
-                        && (*r).line_number <= (*r).maxline
-                        && !(*r).linebreak
-                        && (*r).single.is_null())
-                        || (*scan == 10 && (*r).linebreak))
+                        && rex.line_number <= rex.maxline
+                        && !rex.linebreak
+                        && rex.multi)
+                        || (*scan == 10 && rex.linebreak))
                 {
                     count += 1;
-                    if (*r).linebreak {
-                        (*r).input = (*r).input.add(cluster((*r).input));
+                    if rex.linebreak {
+                        rex.input = rex.input.add(cluster(rex.input));
                     } else {
-                        reg_nextline();
+                        reg_nextline(rex);
                     }
-                    scan = (*r).input;
+                    scan = rex.input;
                     if reovim_base::editor_globals::got_int() {
                         break;
                     }
@@ -841,7 +804,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                 super::internal_message(c"E44: Corrupted regexp program");
             }
         }
-        (*r).input = scan;
+        rex.input = scan;
         count as i32
     }
 }

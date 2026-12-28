@@ -27,9 +27,7 @@ use core::{
     ffi::{CStr, c_void},
     mem::size_of,
     ptr,
-    sync::atomic::{
-        AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU16, AtomicU32, AtomicU64, Ordering,
-    },
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation::{self, exit_out_of_memory, int_length},
@@ -38,7 +36,7 @@ use reovim_base::{
     text::stored_text,
     text_scan::LiteralScan,
     text_unicode,
-    typed_refs::{LiveBuffer, LiveWindow},
+    typed_refs::{BufferRef, LiveBuffer, LiveWindow},
     unicode, utf8,
 };
 use std::{borrow::Cow, ffi::CString, rc::Rc};
@@ -199,23 +197,19 @@ pub fn sub_too_long() {
     emsg_cstr(c"E1240: Resulting text too long");
 }
 #[inline]
-pub fn mark_position(name: i32) -> Option<Pos> {
-    let buf = rex_get().buf;
-    // SAFETY: `rex().buf` and the global window pointer are valid on the editor thread.
+fn mark_position(rex: &Rex<'_>, name: i32) -> Option<Pos> {
+    let mut pos = Pos { line: 0, col: 0 };
+    // SAFETY: the buffer of the match and the current window are live.
     unsafe {
-        let mut line = 0;
-        let mut col = 0;
-        if !regex_mark_position(
-            buf,
+        regex_mark_position(
+            rex.buffer_ptr(),
             reovim_base::live_state::current_window_ptr(),
             name,
-            &mut line,
-            &mut col,
-        ) {
-            return None;
-        }
-        Some(Pos { line, col })
+            &mut pos.line,
+            &mut pos.col,
+        )
     }
+    .then_some(pos)
 }
 
 /// A place in the text of a match: a line counted from the first one, always 0 in a string, and
@@ -400,15 +394,17 @@ impl ExtMatch {
         self.matches[index] = CString::new(&bytes[..end]).ok();
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Rex {
-    pub single: *mut Match,
-    pub multi: *mut MultiMatch,
-    pub startpos: *mut Pos,
-    pub endpos: *mut Pos,
-    pub win: *mut c_void,
-    pub buf: *mut c_void,
+/// One execution of a pattern: what is matched, and how far the match is.
+pub(crate) struct Rex<'a> {
+    /// The groups and the column of the match that is made.
+    pub start: &'a mut [Pos; 10],
+    pub end: &'a mut [Pos; 10],
+    pub match_col: &'a mut i32,
+    /// Whether the text is in the lines of `buf`, not a string.
+    pub multi: bool,
+    /// The window that a pattern can ask for the cursor and the Visual area.
+    pub win: Option<LiveWindow<'a>>,
+    pub buf: Option<LiveBuffer<'a>>,
     pub first: i32,
     pub maxline: i32,
     pub linebreak: bool,
@@ -423,14 +419,17 @@ pub struct Rex {
     pub maxcol: i32,
     pub zend: i32,
     pub backref: i32,
-    pub groups: i32,
     pub listid: i32,
     pub alt_listid: i32,
     pub zgroups: i32,
+    /// When matching ends without a result, whether it did, and how often that was not looked at.
+    pub deadline: Option<u64>,
+    pub timed_out: bool,
+    pub time_count: i32,
     /// The column up to which `line` is known to have no overlong encoding, in this execution.
     pub clean: usize,
-    /// The length of the first line of this execution; `UNMEASURED` before it is asked for and
-    /// less for a long text without a known length.
+    /// The length of the first line of this execution, or of the string; `UNMEASURED` before it is
+    /// asked for.
     pub first_length: i32,
 }
 /// The number of bytes from `from` up to `to` in one text. nvim counts them with an `int`.
@@ -440,7 +439,7 @@ fn text_distance(from: *const u8, to: *const u8) -> i32 {
     i32::try_from(distance).unwrap_or_else(|_| exit_out_of_memory())
 }
 
-impl Rex {
+impl Rex<'_> {
     /// The column of the input in its line.
     #[inline(always)]
     fn column(&self) -> i32 {
@@ -454,15 +453,63 @@ impl Rex {
             col: self.column(),
         }
     }
+}
+impl<'a> Rex<'a> {
     const UNMEASURED: i32 = -1;
-    const fn zeroed() -> Self {
+
+    /// An execution in the string at `line`.
+    fn in_string(program: &Compiled, m: &'a mut Match, line: &CStr, linebreak: bool) -> Self {
         Self {
-            single: ptr::null_mut(),
-            multi: ptr::null_mut(),
-            startpos: ptr::null_mut(),
-            endpos: ptr::null_mut(),
-            win: ptr::null_mut(),
-            buf: ptr::null_mut(),
+            linebreak,
+            line: line.as_ptr().cast_mut().cast(),
+            first_length: int_length(line.count_bytes()),
+            ..Self::new(
+                program.flags,
+                program.re_flags,
+                m.ic,
+                &mut m.start,
+                &mut m.end,
+                &mut m.col,
+            )
+        }
+    }
+
+    /// An execution in the lines of a buffer.
+    fn in_lines(program: &Compiled, m: &'a mut MultiMatch, place: Place<'a>) -> Self {
+        Self {
+            multi: true,
+            buf: Some(place.buf),
+            win: place.win,
+            first: place.line,
+            maxline: place.buf.line_count().wrapping_sub(place.line),
+            maxcol: m.maxcol,
+            ..Self::new(
+                program.flags,
+                program.re_flags,
+                m.ic != 0,
+                &mut m.start,
+                &mut m.end,
+                &mut m.col,
+            )
+        }
+    }
+
+    /// The start of an execution. `ic` holds unless the pattern itself says otherwise.
+    fn new(
+        flags: u32,
+        re_flags: i32,
+        ic: bool,
+        start: &'a mut [Pos; 10],
+        end: &'a mut [Pos; 10],
+        match_col: &'a mut i32,
+    ) -> Self {
+        Self {
+            start,
+            end,
+            match_col,
+            multi: false,
+            win: None,
+            buf: reovim_base::live_state::current_buffer(),
             first: 0,
             maxline: 0,
             linebreak: false,
@@ -471,24 +518,37 @@ impl Rex {
             input: ptr::null_mut(),
             clear: 0,
             clear_z: 0,
-            ic: false,
-            icombine: false,
-            nobreak: false,
+            ic: match flags & 3 {
+                0 => ic,
+                own => own & 1 != 0,
+            },
+            icombine: flags & 8 != 0,
+            nobreak: re_flags & 16 != 0,
             maxcol: 0,
             zend: 0,
             backref: 0,
-            groups: 0,
             listid: 0,
             alt_listid: 0,
             zgroups: 0,
+            deadline: None,
+            timed_out: false,
+            time_count: 0,
             clean: 0,
             first_length: Self::UNMEASURED,
         }
     }
-}
-impl Default for Rex {
-    fn default() -> Self {
-        Self::zeroed()
+
+    /// The address of the buffer whose options hold, for the calls that take one.
+    fn buffer_ptr(&self) -> *mut c_void {
+        self.buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr)
+    }
+
+    /// The window of the match, or else the current one.
+    fn window(&self) -> *mut c_void {
+        self.win.map_or_else(
+            reovim_base::live_state::current_window_ptr,
+            LiveWindow::as_ptr,
+        )
     }
 }
 #[repr(C)]
@@ -588,13 +648,13 @@ impl Subs {
 
     /// Takes the captures of the thread that these stand for while its states are added. With
     /// `ends_matter` that includes the ends it has for groups that it does not use yet.
-    fn follow(&mut self, thread: &Self, ends_matter: bool) {
+    fn follow(&mut self, thread: &Self, ends_matter: bool, syntax_groups: bool) {
         if ends_matter {
             self.normal = thread.normal;
         } else {
             copy_sub(&mut self.normal, &thread.normal);
         }
-        if rex_get().zgroups != 0 {
+        if syntax_groups {
             copy_sub(&mut self.syntax, &thread.syntax);
         }
     }
@@ -1244,37 +1304,14 @@ pub(crate) fn regflags_set(v: u32) {
 pub(crate) fn regflags_or(bits: u32) {
     REGFLAGS.fetch_or(bits, Ordering::Relaxed);
 }
-#[inline(always)]
-pub(crate) fn rex() -> *mut Rex {
-    REX.with(core::cell::Cell::as_ptr)
-}
-#[inline(always)]
-pub(crate) fn rex_get() -> Rex {
-    REX.with(core::cell::Cell::get)
-}
-#[inline(always)]
-pub(crate) fn rex_set(v: Rex) {
-    REX.with(|c| c.set(v));
-}
+/// What the pattern that is parsed has: back-references, and `\ze`.
 #[inline(always)]
 pub(crate) fn rex_set_backref() {
-    REX.with(|c| {
-        let mut r = c.get();
-        r.backref = 1;
-        c.set(r);
-    });
+    PATTERN_BACKREF.store(1, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn rex_set_zend() {
-    REX.with(|c| {
-        let mut r = c.get();
-        r.zend = 1;
-        c.set(r);
-    });
-}
-#[inline(always)]
-pub(crate) fn rsm() -> *mut SubMatch {
-    RSM.with(core::cell::Cell::as_ptr)
+    PATTERN_ZEND.store(1, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn rsm_get() -> SubMatch {
@@ -1629,22 +1666,6 @@ pub(crate) fn clear_previous_sub() {
 }
 
 #[inline(always)]
-pub(crate) fn time_limit_get() -> *mut u64 {
-    NFA_TIME_LIMIT.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn time_limit_set(p: *mut u64) {
-    NFA_TIME_LIMIT.store(p, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn timed_out_get() -> *mut i32 {
-    NFA_TIMED_OUT.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn timed_out_set(p: *mut i32) {
-    NFA_TIMED_OUT.store(p, Ordering::Relaxed);
-}
-#[inline(always)]
 pub fn meta_flags() -> *const u8 {
     META_FLAGS.as_ptr()
 }
@@ -1682,20 +1703,6 @@ fn ext_in() -> Option<Rc<ExtMatch>> {
     RE_EXTMATCH_IN.with(|slot| slot.borrow().clone())
 }
 #[inline(always)]
-pub(crate) fn time_count_reset() {
-    NFA_TIME_COUNT.store(0, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn time_count_tick() -> bool {
-    let next = step(&NFA_TIME_COUNT, 1);
-    if next == 20 {
-        NFA_TIME_COUNT.store(0, Ordering::Relaxed);
-        true
-    } else {
-        false
-    }
-}
-#[inline(always)]
 pub(crate) fn matched_get() -> i32 {
     REOVIM_NFA_MATCH.load(Ordering::Relaxed)
 }
@@ -1711,14 +1718,6 @@ pub(crate) fn compiler_engine_get() -> i32 {
 #[inline(always)]
 pub(crate) fn compiler_engine_set(v: i32) {
     REGEXP_ENGINE.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn rex_in_use_get() -> bool {
-    REX_IN_USE.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn rex_in_use_set(v: bool) {
-    REX_IN_USE.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn extmatch_flags_get() -> i32 {
@@ -1763,29 +1762,25 @@ impl Drop for SubNestingGuard {
         REOVIM_SUB_NESTING.fetch_sub(1, Ordering::Relaxed);
     }
 }
-/// RAII guard that snapshots the active `Rex` state on nested regex entry and
-/// restores both `REX_IN_USE` and `REX` on drop.
-pub(crate) struct RexGuard {
-    saved: Option<Rex>,
-}
-impl RexGuard {
+/// Takes the buffer whose lines `submatch()` gives, which a pattern that is compiled sets, and puts
+/// it back on drop.
+pub(crate) struct SubmatchBufferGuard(Option<BufferRef>);
+impl SubmatchBufferGuard {
     #[inline]
     pub(crate) fn enter() -> Self {
-        let saved = rex_in_use_get().then(rex_get);
-        rex_in_use_set(true);
-        Self { saved }
+        Self(SUBMATCH_BUFFER.get())
     }
 }
-impl Drop for RexGuard {
+impl Drop for SubmatchBufferGuard {
     #[inline]
     fn drop(&mut self) {
-        if let Some(prev) = self.saved {
-            rex_set(prev);
-            rex_in_use_set(true);
-        } else {
-            rex_in_use_set(false);
-        }
+        SUBMATCH_BUFFER.set(self.0);
     }
+}
+/// Makes the current buffer the one whose lines `submatch()` gives.
+#[inline]
+pub(crate) fn submatch_in_current_buffer() {
+    SUBMATCH_BUFFER.set(reovim_base::live_state::current_buffer().map(LiveBuffer::raw));
 }
 /// RAII guard that snapshots the active `SubMatch` state on nested substitute
 /// evaluation entry and restores both `CAN_F_SUBMATCH` and `RSM` on drop.
@@ -2032,8 +2027,8 @@ fn advance_breakcheck(count: &mut i32) -> bool {
 }
 
 #[inline]
-fn reg_breakcheck() {
-    if !rex_get().nobreak && advance_breakcheck_atomic() {
+fn reg_breakcheck(rex: &Rex<'_>) {
+    if !rex.nobreak && advance_breakcheck_atomic() {
         poll_breakcheck();
     }
 }
@@ -2537,124 +2532,100 @@ fn read_limits(min: &mut i32, max: &mut i32) -> i32 {
     skipchr();
     1
 }
+/// Line `n` of the match, null before the start of the buffer.
 #[inline]
-fn getline_target(n: i32, submatch: bool) -> (i32, i32, *mut c_void) {
-    let r = rex_get();
-    let (first, max) = if submatch {
-        let sm = rsm_get();
-        (sm.first + n, sm.maxline)
-    } else {
-        (r.first + n, r.maxline)
-    };
-    (first, max, r.buf)
-}
-#[inline]
-fn getline_ptr(n: i32, submatch: bool) -> *mut u8 {
-    let (first, max, buf) = getline_target(n, submatch);
-    if first < 1 {
+fn line(rex: &Rex<'_>, n: i32) -> *mut u8 {
+    if rex.first + n < 1 {
         return ptr::null_mut();
     }
-    if n > max {
+    if n > rex.maxline {
         return c"".as_ptr().cast_mut().cast();
     }
-    // SAFETY: Caller upholds active `rex` buffer contract for line lookup.
-    unsafe { get_line(buf, first) }
+    // SAFETY: the buffer of the match is live.
+    unsafe { get_line(rex.buffer_ptr(), rex.first + n) }
 }
 #[inline]
-fn getline_len(n: i32, submatch: bool) -> i32 {
-    let (first, max, buf) = getline_target(n, submatch);
-    if first < 1 || n > max {
-        return 0;
+fn line_len(rex: &Rex<'_>, n: i32) -> i32 {
+    match rex.buf {
+        Some(buf) if rex.first + n >= 1 && n <= rex.maxline => {
+            with_buffer_line(buf, rex.first + n, |line| line.len() as i32)
+        }
+        _ => 0,
     }
-    // SAFETY: Caller upholds active `rex` buffer contract for line length lookup.
-    unsafe { reovim_regex_line_len(buf, first) }
-}
-#[inline]
-fn line(n: i32) -> *mut u8 {
-    getline_ptr(n, false)
-}
-#[inline]
-fn line_len(n: i32) -> i32 {
-    getline_len(n, false)
 }
 /// Line `n` of the text that is matched, which is the only one in a string.
-fn matched_line(n: i32) -> *mut u8 {
-    let r = rex_get();
-    if r.single.is_null() { line(n) } else { r.line }
+fn matched_line(rex: &Rex<'_>, n: i32) -> *mut u8 {
+    if rex.multi { line(rex, n) } else { rex.line }
 }
 /// The length of the line of the buffer that is matched now.
 #[inline]
-fn current_line_len() -> i32 {
-    // SAFETY: `rex()` is the live match state of this thread.
-    let (line, first) = unsafe { ((*rex()).line_number, (*rex()).first_length) };
-    if line == 0 && first >= 0 {
-        first
+fn current_line_len(rex: &Rex<'_>) -> i32 {
+    if rex.line_number == 0 && rex.first_length >= 0 {
+        rex.first_length
     } else {
-        line_len(line)
+        line_len(rex, rex.line_number)
     }
 }
-safe_kernel!(reg_prev_class,()->i32, {
-    let r = &*rex();
-    if r.input > r.line {
-        let p = r.input.sub(1);
-        reovim_regex_class(p.sub(reovim_regex_head_off(r.line, p) as usize), r.buf)
-    } else {
-        -1
+fn reg_prev_class(rex: &Rex<'_>) -> i32 {
+    if rex.input <= rex.line {
+        return -1;
     }
-});
-safe_kernel!(cleanup_subexpr,()->(), {
-    let r = rex();
-    if (*r).clear == 0 {
-        return;
+    // SAFETY: the byte before the input is in the line of the match.
+    unsafe {
+        let p = rex.input.sub(1);
+        reovim_regex_class(
+            p.sub(reovim_regex_head_off(rex.line, p) as usize),
+            rex.buffer_ptr(),
+        )
     }
-    (*r).startpos.cast::<[Pos; 10]>().write([Pos::UNSET; 10]);
-    (*r).endpos.cast::<[Pos; 10]>().write([Pos::UNSET; 10]);
-    (*r).clear = 0;
-});
-fn cleanup_zsubexpr() {
-    let mut r = rex_get();
-    if r.clear_z == 0 {
-        return;
-    }
-    zsub_clear();
-    r.clear_z = 0;
-    rex_set(r);
 }
-safe_kernel!(reg_nextline,()->(), {
-    (*rex()).line_number += 1;
-    (*rex()).line = line((*rex()).line_number);
-    (*rex()).input = (*rex()).line;
-    reg_breakcheck();
-});
-safe_kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_col:i32,bytes:&mut i32)->i32, {
+fn cleanup_subexpr(rex: &mut Rex<'_>) {
+    if rex.clear != 0 {
+        *rex.start = [Pos::UNSET; 10];
+        *rex.end = [Pos::UNSET; 10];
+        rex.clear = 0;
+    }
+}
+fn cleanup_zsubexpr(rex: &mut Rex<'_>) {
+    if rex.clear_z != 0 {
+        zsub_clear();
+        rex.clear_z = 0;
+    }
+}
+fn reg_nextline(rex: &mut Rex<'_>) {
+    rex.line_number += 1;
+    rex.line = line(rex, rex.line_number);
+    rex.input = rex.line;
+    reg_breakcheck(rex);
+}
+safe_kernel!(match_with_backref,(rex:&mut Rex<'_>,start_line:i32,start_col:i32,end_line:i32,end_col:i32,bytes:&mut i32)->i32, {
     let mut n = start_line;
     let mut col = start_col;
     *bytes = 0;
     loop {
-        let r = rex();
         let mut line_buf = LINE_COPY_BUF.lock().unwrap_or_else(|e| e.into_inner());
-        if !line_buf.is_current_ptr((*r).line) {
-            let len = garray::string_len((*r).line);
-            let offset = (*r).input.offset_from((*r).line);
-            let copied = line_buf.copy_nul_terminated(core::slice::from_raw_parts((*r).line, len));
-            (*r).line = copied;
-            (*r).input = copied.offset(offset);
+        if !line_buf.is_current_ptr(rex.line) {
+            let len = garray::string_len(rex.line);
+            let offset = rex.input.offset_from(rex.line);
+            let copied = line_buf.copy_nul_terminated(core::slice::from_raw_parts(rex.line, len));
+            rex.line = copied;
+            rex.input = copied.offset(offset);
         }
         drop(line_buf);
-        let p = line(n);
+        let p = line(rex, n);
         debug_assert!(!p.is_null());
         let mut len = if n == end_line {
             end_col - col
         } else {
-            line_len(n) - col
+            line_len(rex, n) - col
         };
         let p_off = p.offset(col as isize);
-        if (!(*r).ic && cstrncmp(p_off, (*r).input, &mut len) != 0)
-            || ((*r).ic && {
+        if (!rex.ic && cstrncmp(rex, p_off, rex.input, &mut len) != 0)
+            || (rex.ic && {
                 let p_slice = core::slice::from_raw_parts(p_off, strnlen(p_off.cast(), len as usize));
                 let in_slice = core::slice::from_raw_parts(
-                    (*r).input,
-                    strnlen((*r).input.cast(), len as usize),
+                    rex.input,
+                    strnlen(rex.input.cast(), len as usize),
                 );
                 strnicmp(p_slice, in_slice) != 0
             })
@@ -2665,10 +2636,10 @@ safe_kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_c
         if n == end_line {
             break;
         }
-        if (*r).line_number >= (*r).maxline {
+        if rex.line_number >= rex.maxline {
             return 5;
         }
-        reg_nextline();
+        reg_nextline(rex);
         *bytes = 0;
         n += 1;
         col = 0;
@@ -2698,10 +2669,9 @@ fn mb_decompose(c: i32) -> [i32; 3] {
         [c, 0, 0]
     }
 }
-kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
-    let r = rex();
+kernel!(cstrncmp,(rex:&Rex<'_>,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
     let mut result;
-    if !(*r).ic {
+    if !rex.ic {
         let len = *n as usize;
         result = cstr_strncmp_bytes(terminated::prefix(a, len), terminated::prefix(b, len), len)
     } else {
@@ -2732,7 +2702,7 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
             *n = bytes
         }
     }
-    if result != 0 && (*r).icombine {
+    if result != 0 && rex.icombine {
         let mut p = a;
         let mut q = b;
         let (mut c1, mut c2) = (0, 0);
@@ -2741,10 +2711,10 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
             p = p.add(cluster(p));
             c2 = utf8::reovim_utf_ptr2char(q);
             q = q.add(cluster(q));
-            if c1 != c2 && (!(*r).ic || fold(c1) != fold(c2)) {
+            if c1 != c2 && (!rex.ic || fold(c1) != fold(c2)) {
                 c1 = mb_decompose(c1)[0];
                 c2 = mb_decompose(c2)[0];
-                if c1 != c2 && (!(*r).ic || fold(c1) != fold(c2)) {
+                if c1 != c2 && (!rex.ic || fold(c1) != fold(c2)) {
                     break;
                 }
             }
@@ -2956,18 +2926,8 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
     None
 }
 
-fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
-    let ic = rex_get().ic;
-    // SAFETY: Caller guarantees `s` points to a readable slice of `len` bytes.
-    unsafe {
-        let slice = core::slice::from_raw_parts(s, len);
-        find_char_known_len_slice(slice, ic, c, arabic_enabled())
-            .map_or(ptr::null_mut(), |idx| s.add(idx).cast_mut())
-    }
-}
-
-kernel!(cstrchr,(s:*const u8,c:i32)->*mut u8, {
-    let ic = (*rex()).ic;
+kernel!(cstrchr,(rex:&Rex<'_>,s:*const u8,c:i32)->*mut u8, {
+    let ic = rex.ic;
     if !ic && is_single_byte_ascii_codepoint(c) {
         return strchr(s, c);
     }
@@ -2976,35 +2936,6 @@ kernel!(cstrchr,(s:*const u8,c:i32)->*mut u8, {
         find_char_known_len_slice(text, ic, c, arabic).map(|idx| (idx, idx))
     })
     .map_or(ptr::null_mut(), |idx| s.add(idx).cast_mut())
-});
-safe_kernel!(init_regexec_string,(program:&Compiled,m:&mut Match,linebreak:bool)->(), {
-    let r = rex();
-    (*r).single = m;
-    (*r).multi = ptr::null_mut();
-    (*r).first_length = Rex::UNMEASURED;
-    (*r).maxline = 0;
-    (*r).linebreak = linebreak;
-    (*r).buf = reovim_base::live_state::current_buffer_ptr();
-    (*r).win = ptr::null_mut();
-    (*r).ic = m.ic;
-    (*r).icombine = false;
-    (*r).nobreak = program.re_flags & 16 != 0;
-    (*r).maxcol = 0;
-});
-safe_kernel!(init_regexec_multi,(program:&Compiled,m:&mut MultiMatch,place:Place<'_>)->(), {
-    let r = rex();
-    (*r).single = ptr::null_mut();
-    (*r).multi = m;
-    (*r).first_length = Rex::UNMEASURED;
-    (*r).buf = place.buf.as_ptr();
-    (*r).win = place.win.map_or(ptr::null_mut(), LiveWindow::as_ptr);
-    (*r).first = place.line;
-    (*r).maxline = place.buf.line_count().wrapping_sub(place.line);
-    (*r).linebreak = false;
-    (*r).ic = m.ic != 0;
-    (*r).icombine = false;
-    (*r).nobreak = program.re_flags & 16 != 0;
-    (*r).maxcol = m.maxcol;
 });
 pub(crate) fn regcomp_start_bytes(s: &[u8], flags: i32) {
     initchr(s);
@@ -3173,40 +3104,35 @@ fn coll_get_char() -> i32 {
     }
     n.min(i64::from(i32::MAX)) as i32
 }
-fn reg_save(s: &mut Saved) {
-    s.pos = rex_get().here();
+fn reg_save(rex: &Rex<'_>, s: &mut Saved) {
+    s.pos = rex.here();
     s.len = backpos_len();
 }
-safe_kernel!(reg_restore,(s:&Saved)->(), {
-    let r = rex();
-    if (*r).line_number != s.pos.line {
-        (*r).line_number = s.pos.line;
-        (*r).line = line((*r).line_number);
+safe_kernel!(reg_restore,(rex:&mut Rex<'_>,s:&Saved)->(), {
+    if rex.line_number != s.pos.line {
+        rex.line_number = s.pos.line;
+        rex.line = line(rex, rex.line_number);
     }
-    (*r).input = (*r).line.offset(s.pos.col as isize);
+    rex.input = rex.line.offset(s.pos.col as isize);
     backpos_truncate(s.len);
 });
-fn reg_save_equal(s: &Saved) -> bool {
-    rex_get().here() == s.pos
+fn reg_save_equal(rex: &Rex<'_>, s: &Saved) -> bool {
+    rex.here() == s.pos
 }
-safe_kernel!(save_subexpr,(s:&mut Behind)->(), {
-    let r = rex();
-    s.need_clear = (*r).clear;
-    if (*r).clear != 0 {
-        return;
+fn save_subexpr(rex: &Rex<'_>, s: &mut Behind) {
+    s.need_clear = rex.clear;
+    if rex.clear == 0 {
+        s.start = *rex.start;
+        s.end = *rex.end;
     }
-    s.start = (*r).startpos.cast::<[Pos; 10]>().read();
-    s.end = (*r).endpos.cast::<[Pos; 10]>().read();
-});
-safe_kernel!(restore_subexpr,(s:&Behind)->(), {
-    let r = rex();
-    (*r).clear = s.need_clear;
-    if (*r).clear != 0 {
-        return;
+}
+fn restore_subexpr(rex: &mut Rex<'_>, s: &Behind) {
+    rex.clear = s.need_clear;
+    if rex.clear == 0 {
+        *rex.start = s.start;
+        *rex.end = s.end;
     }
-    (*r).startpos.cast::<[Pos; 10]>().write(s.start);
-    (*r).endpos.cast::<[Pos; 10]>().write(s.end);
-});
+}
 #[inline]
 fn re_num_cmp(value: u32, p: &[u8]) -> i32 {
     let n = u32::from_be_bytes([p[3], p[4], p[5], p[6]]);
@@ -3313,10 +3239,8 @@ fn nfa_regcomp_start(s: &[u8], flags: i32) {
     let n = (s.len() + 1) * 25 + 1000;
     postfix_init(n);
     wants_nfa_set(false);
-    let mut r = rex_get();
-    r.zend = 0;
-    r.backref = 0;
-    rex_set(r);
+    PATTERN_ZEND.store(0, Ordering::Relaxed);
+    PATTERN_BACKREF.store(0, Ordering::Relaxed);
     regcomp_start_bytes(s, flags);
 }
 #[inline]
@@ -3399,11 +3323,11 @@ fn nfa_get_match_text(start: StateRef<'_>) -> Option<CString> {
     }
     CString::new(&text[first_length..]).ok()
 }
-fn copy_pim(to: &mut Pim, from: &Pim) {
+fn copy_pim(rex: &Rex<'_>, to: &mut Pim, from: &Pim) {
     to.result = from.result;
     to.state = from.state;
     copy_sub(&mut to.subs.normal, &from.subs.normal);
-    if rex_get().zgroups != 0 {
+    if rex.zgroups != 0 {
         copy_sub(&mut to.subs.syntax, &from.subs.syntax);
     }
     to.end = from.end;
@@ -3438,8 +3362,8 @@ fn copy_sub_off(to: &mut Sub, from: &Sub) {
         to.positions[others.clone()].copy_from_slice(&from.positions[others]);
     }
 }
-fn copy_ze_off(to: &mut Sub, from: &Sub) {
-    if rex_get().zend != 0 && from.positions[0].end.line != Pos::UNSET.line {
+fn copy_ze_off(rex: &Rex<'_>, to: &mut Sub, from: &Sub) {
+    if rex.zend != 0 && from.positions[0].end.line != Pos::UNSET.line {
         to.positions[0].end = from.positions[0].end;
     }
 }
@@ -3449,15 +3373,21 @@ fn pim_equal(a: Option<&Pim>, b: Option<&Pim>) -> bool {
     };
     b.is_some_and(|b| b.result != 0 && a.state == b.state && a.end == b.end)
 }
-fn has_state_with_pos(l: &StateList, state: StateId, subs: &Subs, pim: Option<&Pim>) -> bool {
+fn has_state_with_pos(
+    rex: &Rex<'_>,
+    l: &StateList,
+    state: StateId,
+    subs: &Subs,
+    pim: Option<&Pim>,
+) -> bool {
     // Empty lists must not dereference the optional query state or captures.
     if l.threads.is_empty() {
         return false;
     }
     let same_captures = |i: usize, t: &Thread| {
         l.current == Some(i)
-            || nfa::sub_equal(&t.subs.normal, &subs.normal)
-                && (rex_get().zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
+            || nfa::sub_equal(rex, &t.subs.normal, &subs.normal)
+                && (rex.zgroups == 0 || nfa::sub_equal(rex, &t.subs.syntax, &subs.syntax))
     };
     // An active query rejects inactive or different Pim before copying through
     // capture slots. Keep the original order for the common inactive query.
@@ -3476,9 +3406,9 @@ fn has_state_with_pos(l: &StateList, state: StateId, subs: &Subs, pim: Option<&P
     }
     false
 }
-fn state_in_list(l: &StateList, state: StateRef<'_>, subs: &Subs) -> bool {
+fn state_in_list(rex: &Rex<'_>, l: &StateList, state: StateRef<'_>, subs: &Subs) -> bool {
     state.last[nfa_ll_index_get() as usize].get() == l.id
-        && (rex_get().backref == 0 || has_state_with_pos(l, state.id(), subs, None))
+        && (rex.backref == 0 || has_state_with_pos(rex, l, state.id(), subs, None))
 }
 fn nfa_save_listids(p: &NfaProgram, list: &mut Vec<i32>) {
     list.clear();
@@ -3497,18 +3427,15 @@ fn nfa_re_num_cmp(value: u64, op: i32, pos: u64) -> bool {
         _ => value == pos,
     }
 }
-safe_kernel!(nfa_did_time_out,()->i32, {
-    let limit = time_limit_get();
-    if !limit.is_null() && crate::upcalls::reovim_upcall_l4e_profile_passed_limit(*limit) {
-        let timed_out = timed_out_get();
-        if !timed_out.is_null() {
-            *timed_out = 1;
-        }
-        1
-    } else {
-        0
-    }
-});
+/// Whether the clock passed the deadline of the match.
+#[inline]
+fn did_time_out(rex: &mut Rex<'_>) -> bool {
+    let passed = rex
+        .deadline
+        .is_some_and(|at| crate::upcalls::reovim_upcall_l4e_profile_passed_limit(at));
+    rex.timed_out |= passed;
+    passed
+}
 #[inline]
 fn achar(c: i32) -> Option<&'static AChar> {
     let key = c as u32;
@@ -4295,7 +4222,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Saved, pos), 0);
         assert_eq!(offset_of!(RegItem, state), 0);
         assert_eq!(offset_of!(Behind, after), 0);
-        assert_eq!(offset_of!(Rex, single), 0);
         assert_eq!(offset_of!(SubMatch, single), 0);
         assert_eq!(offset_of!(Capture, start), 0);
         assert_eq!(offset_of!(Sub, used), 0);
@@ -4305,27 +4231,25 @@ mod layout_tests {
         assert_eq!(offset_of!(AChar, c), 0);
     }
 }
-safe_kernel!(skip_to_start,(c:i32,col:&mut i32)->i32, {
-    let r = rex();
-    let p = if (*r).single.is_null() {
-        let total_len = current_line_len();
-        if *col >= total_len {
-            ptr::null_mut()
-        } else {
-            let from = (*r).line.offset(*col as isize);
-            let text = stored_text(core::slice::from_raw_parts(from, (total_len - *col) as usize));
-            cstrchr_known_len(from, text.len(), c)
+/// The text of the line that is matched from `col` on, `None` past its end.
+#[inline]
+fn text_from<'r>(rex: &'r Rex<'_>, col: i32) -> Option<&'r [u8]> {
+    let len = usize::try_from(current_line_len(rex) - col).ok()?;
+    // SAFETY: the line of the match has this length, and stays until the engine reads the next one.
+    let text = unsafe { core::slice::from_raw_parts(rex.line.offset(col as isize), len) };
+    Some(if rex.multi { stored_text(text) } else { text })
+}
+fn skip_to_start(rex: &Rex<'_>, c: i32, col: &mut i32) -> i32 {
+    let found = text_from(rex, *col)
+        .and_then(|text| find_char_known_len_slice(text, rex.ic, c, arabic_enabled()));
+    match found {
+        Some(at) => {
+            *col = int_length(*col as usize + at);
+            1
         }
-    } else {
-        cstrchr((*r).line.offset(*col as isize), c)
-    };
-    if p.is_null() {
-        0
-    } else {
-        *col = text_distance((*r).line, p);
-        1
+        None => 0,
     }
-});
+}
 #[inline(always)]
 fn literal_fold(c: i32) -> i32 {
     fold(c)
@@ -4492,44 +4416,35 @@ fn cluster_len(input: *const u8, char_len: usize, current: i32) -> usize {
     }
 }
 
-safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
-    let r = rex();
-    let from_text = (*r).line.offset(from as isize);
-    let mut clean = (*r).clean.saturating_sub(from as usize);
-    if (*r).first_length == Rex::UNMEASURED {
-        (*r).first_length = if (*r).single.is_null() {
-            line_len(0)
-        } else {
-            // The length of a long text would take a walk to its end for every match in it.
-            const MOST: usize = 256;
-            let seen = terminated::prefix(from_text, MOST).len();
-            if seen < MOST { int_length(from as usize + seen) } else { Rex::UNMEASURED - 1 }
-        };
+/// The first column from `from` on where a match can start.
+fn next_start(rex: &mut Rex<'_>, set: &nfa::FirstBytes, from: i32) -> Option<i32> {
+    if rex.first_length == Rex::UNMEASURED {
+        rex.first_length = line_len(rex, 0);
     }
-    let found = if let Ok(len) = usize::try_from((*r).first_length - from) {
-        let text = core::slice::from_raw_parts(from_text, len);
-        set.find(if (*r).single.is_null() { stored_text(text) } else { text }, (*r).ic, &mut clean)
-    } else if (*r).single.is_null() {
-        return None;
-    } else {
-        terminated::settle(from_text, |text| set.find(text, (*r).ic, &mut clean).map(|at| (at, at)))
-    };
-    (*r).clean = from as usize + clean;
-    let mut found = found?;
-    let step = |at: usize| {
-        let (len, c) = utf8::decode_with_length(from_text.add(at));
-        cluster_len(from_text.add(at), len, c)
-    };
-    if found > 0 && *from_text.add(found) >= 128 && step(found - 1) > 1 {
+    let mut clean = rex.clean.saturating_sub(from as usize);
+    let text = text_from(rex, from)?;
+    let start = set
+        .find(text, rex.ic, &mut clean)
+        .and_then(|found| allowed_start(text, found, rex.maxcol, from));
+    rex.clean = from as usize + clean;
+    start.map(|start| int_length(from as usize + start))
+}
+/// Where a match starts when a byte that can start one is at `found` of `text`, which begins at
+/// column `from`. `None` when that is after `maxcol`.
+fn allowed_start(text: &[u8], mut found: usize, maxcol: i32, from: i32) -> Option<usize> {
+    let arabic = arabic_enabled();
+    let step = |at: usize| cluster_slice(&text[at..], arabic);
+    let continues = |at: usize| text.get(at).is_some_and(|&byte| byte >= 128);
+    if found > 0 && continues(found) && step(found - 1) > 1 {
         // It is combined with the character before it, so a match starts there or after it.
         found -= 1;
     }
-    if (*r).maxcol > 0 {
+    if maxcol > 0 {
         // The last start is where the character that reaches the column ends.
-        let limit = usize::try_from((*r).maxcol - from).unwrap_or(0);
+        let limit = usize::try_from(maxcol - from).unwrap_or(0);
         if found > limit {
             let mut last = limit;
-            while last > 0 && *from_text.add(last) >= 128 {
+            while last > 0 && continues(last) {
                 last -= 1;
             }
             while last < limit {
@@ -4540,38 +4455,30 @@ safe_kernel!(next_start,(set:&nfa::FirstBytes,from:i32)->Option<i32>, {
             }
         }
     }
-    Some(int_length(from as usize + found))
-});
-safe_kernel!(find_match_text,(start:&mut i32,p:&NfaProgram,text:&core::ffi::CStr)->i32, {
-    let r = rex();
-    let ic = (*r).ic;
-    let arabic = arabic_enabled();
-    let from = (*r).line.offset(*start as isize);
-    let find = |line: &[u8]| find_literal(line, p.first, text.to_bytes(), ic, arabic);
-    let found = if (*r).single.is_null() {
-        let Ok(len) = usize::try_from(current_line_len() - *start) else {
-            return 0;
-        };
-        let line = stored_text(core::slice::from_raw_parts(from, len));
-        match p.ascii_literal() {
-            Some(whole) if !ic && line.is_ascii() => {
-                whole.find(line).map(|at| (at, at + whole.needle().len()))
-            }
-            _ => find(line),
+    Some(found)
+}
+fn find_match_text(rex: &mut Rex<'_>, start: &mut i32, p: &NfaProgram, text: &CStr) -> i32 {
+    let ic = rex.ic;
+    let found = text_from(rex, *start).and_then(|line| match p.ascii_literal() {
+        Some(whole) if !ic && line.is_ascii() => {
+            whole.find(line).map(|at| (at, at + whole.needle().len()))
         }
-    } else {
-        terminated::settle(from, |line| find(line).map(|(start, end)| (end, (start, end))))
-    };
+        _ => find_literal(line, p.first, text.to_bytes(), ic, arabic_enabled()),
+    });
     let Some((match_start, match_end)) = found else {
         return 0;
     };
-    cleanup_subexpr();
-    let line = (*r).line_number;
-    *(*r).startpos = Pos { line, col: int_length(*start as usize + match_start) };
-    *(*r).endpos = Pos { line, col: int_length(*start as usize + match_end) };
-    *start = int_length(*start as usize + match_start);
+    cleanup_subexpr(rex);
+    let line = rex.line_number;
+    let place = |at| Pos {
+        line,
+        col: int_length(*start as usize + at),
+    };
+    rex.start[0] = place(match_start);
+    rex.end[0] = place(match_end);
+    *start = rex.start[0].col;
     1
-});
+}
 static NFA_REGTRY_NO_FIRST_COUNT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -4586,59 +4493,35 @@ pub fn dump_nfa_prefilter_stats() {
     }
 }
 
-kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i32)->i32, {
-    let r = rex();
+fn nfa_regexec_both(rex: &mut Rex<'_>, p: &NfaProgram, start: i32) -> i32 {
     let mut col = start;
-    let input = if (*r).single.is_null() {
-        let m = (*r).multi;
-        (*r).startpos = (&raw mut (*m).start).cast::<Pos>();
-        (*r).endpos = (&raw mut (*m).end).cast::<Pos>();
-        line(0)
-    } else {
-        let m = (*r).single;
-        (*r).startpos = (&raw mut (*m).start).cast::<Pos>();
-        (*r).endpos = (&raw mut (*m).end).cast::<Pos>();
-        input
-    };
-    if input.is_null() {
+    if rex.line.is_null() {
         internal_message(c"E38: Null argument");
         return 0;
     }
-    if program.flags & 1 != 0 {
-        (*r).ic = true
-    } else if program.flags & 2 != 0 {
-        (*r).ic = false
-    }
-    if program.flags & 8 != 0 {
-        (*r).icombine = true
-    }
-    (*r).line = input;
-    (*r).line_number = 0;
-    (*r).clean = 0;
-    (*r).zend = p.zend;
-    (*r).backref = p.backref;
-    (*r).groups = p.groups;
+    rex.zend = p.zend;
+    rex.backref = p.backref;
     if p.anchored && col > 0 {
         return 0;
     }
-    (*r).clear = 1;
-    (*r).zgroups = i32::from(p.zgroups);
-    (*r).clear_z = (*r).zgroups;
-    let past_maxcol = |col| (*r).maxcol > 0 && col >= (*r).maxcol;
+    rex.clear = 1;
+    rex.zgroups = i32::from(p.zgroups);
+    rex.clear_z = rex.zgroups;
+    let maxcol = rex.maxcol;
+    let past_maxcol = |col| maxcol > 0 && col >= maxcol;
     if p.first != 0 {
-        let text = p.text.as_deref().filter(|text| !text.is_empty() && !(*r).icombine);
+        let text = p
+            .text
+            .as_deref()
+            .filter(|text| !text.is_empty() && !rex.icombine);
         // The search for the text of a buffer line looks for its first character itself.
-        let searched = text.is_some() && (*r).single.is_null();
-        if !searched && skip_to_start(p.first, &mut col) == 0 {
+        let searched = text.is_some() && rex.multi;
+        if !searched && skip_to_start(rex, p.first, &mut col) == 0 {
             return 0;
         }
         if let Some(text) = text {
-            let result = find_match_text(&mut col, p, text);
-            if (*r).single.is_null() {
-                (*(*r).multi).col = col
-            } else {
-                (*(*r).single).col = col
-            }
+            let result = find_match_text(rex, &mut col, p, text);
+            *rex.match_col = col;
             return result;
         }
         if past_maxcol(col) {
@@ -4646,12 +4529,13 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
         }
     } else if past_maxcol(col) {
         return 0;
-    } else if !(*r).icombine && p.first_bytes.known() {
+    } else if !rex.icombine && p.first_bytes.known() {
         let first = if p.anchored {
-            let byte = *(*r).line.offset(col as isize);
-            p.first_bytes.contains(byte, (*r).ic).then_some(col)
+            // SAFETY: `col` is in the line of the match, which ends with a NUL.
+            let byte = unsafe { *rex.line.offset(col as isize) };
+            p.first_bytes.contains(byte, rex.ic).then_some(col)
         } else {
-            next_start(&p.first_bytes, col)
+            next_start(rex, &p.first_bytes, col)
         };
         match first {
             Some(first) => col = first,
@@ -4666,29 +4550,29 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
         }
         p.used_lists.set(0);
     }
-    (*r).listid = p.used_lists.get() + 1;
-    (*r).alt_listid = p.used_lists.get() + 2;
+    rex.listid = p.used_lists.get() + 1;
+    rex.alt_listid = p.used_lists.get() + 2;
     if p.first == 0 {
         NFA_REGTRY_NO_FIRST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let result = nfa::nfa_regtry(p, col, time, timed_out);
+    let result = nfa::nfa_regtry(rex, p, col);
     p.used_lists.set(if result == -1 {
         // Given up inside a look-around: marks of its lists may be left.
         i32::MAX
     } else {
-        (*r).listid.max((*r).alt_listid) + 1
+        rex.listid.max(rex.alt_listid) + 1
     });
     if result > 0 {
-        let (a, b) = (*(*r).startpos, *(*r).endpos);
+        let (a, b) = (rex.start[0], rex.end[0]);
         if b.line < a.line || (b.line == a.line && b.col < a.col) {
-            *(*r).endpos = a
+            rex.end[0] = a
         }
-        if !(*r).single.is_null() {
-            (*(*r).single).col = col
+        if !rex.multi {
+            *rex.match_col = col;
         }
     }
     result
-});
+}
 #[inline]
 fn peekchr() -> i32 {
     peekchr_inner(false)
@@ -4799,22 +4683,17 @@ fn peekchr_inner(after_slash: bool) -> i32 {
     }
     regparse_with_tail(|bytes| peekchr_in_slice(bytes, after_slash))
 }
-fn reg_match_visual() -> bool {
+fn reg_match_visual(rex: &mut Rex<'_>) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         type Position = super::regex_engine::Position;
-        let rex = rex();
-        if (*rex).buf != reovim_base::live_state::current_buffer_ptr()
+        if rex.buffer_ptr() != reovim_base::live_state::current_buffer_ptr()
             || reovim_base::editor_globals::VISUAL.get().line == 0
-            || !(*rex).single.is_null()
+            || !rex.multi
         {
             return false;
         }
-        let win = if (*rex).win.is_null() {
-            reovim_base::live_state::current_window_ptr()
-        } else {
-            (*rex).win
-        };
+        let win = rex.window();
         let mut top: Position;
         let mut bottom: Position;
         let mode;
@@ -4843,11 +4722,11 @@ fn reg_match_visual() -> bool {
             );
             bottom.line = bottom.line.min(lines);
         }
-        let line = (*rex).line_number + (*rex).first;
+        let line = rex.line_number + rex.first;
         if line < top.line || line > bottom.line {
             return false;
         }
-        let col = (*rex).column();
+        let col = rex.column();
         if mode == 118 {
             if line == top.line && col < top.col
                 || line == bottom.line
@@ -4881,14 +4760,9 @@ fn reg_match_visual() -> bool {
             if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {
                 end = i32::MAX;
             }
-            (*rex).line = get_line((*rex).buf, (*rex).line_number + (*rex).first);
-            (*rex).input = (*rex).line.add(col as usize);
-            let width = reovim_regex_virtual_width(
-                win,
-                (*rex).first + (*rex).line_number,
-                (*rex).line,
-                col,
-            );
+            rex.line = get_line(rex.buffer_ptr(), rex.line_number + rex.first);
+            rex.input = rex.line.add(col as usize);
+            let width = reovim_regex_virtual_width(win, rex.first + rex.line_number, rex.line, col);
             if width < start
                 || width
                     > end - i32::from(reovim_base::option_values::SELECTION.first_byte() == b'e')
@@ -4948,10 +4822,10 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
     unsafe {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
         // produces the exact same observable side effects as a cold `vim_regcomp()` miss
-        // (including `(*rex()).buf = reovim_base::live_state::current_buffer_ptr()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
+        // (including the buffer of `submatch()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
         let sync_warm_hit =
             |prog: &Compiled, flags: i32, options: RegexCompileKey, had_eol_val: i32| {
-                (*rex()).buf = reovim_base::live_state::current_buffer_ptr();
+                submatch_in_current_buffer();
                 compiler_engine_set(prog.engine_number);
                 had_eol_set(had_eol_val);
                 reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
@@ -4961,10 +4835,6 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
                 re_has_z_set(0);
                 set_regex_program_embeds_state(false);
                 regflags_set(prog.flags);
-                if let Code::Nfa(nfa) = &prog.code {
-                    (*rex()).zend = nfa.zend;
-                    (*rex()).backref = nfa.backref;
-                }
             };
         let mut expr = pattern.as_ptr().cast::<u8>();
         let pat_bytes = pattern.to_bytes();
@@ -4988,7 +4858,7 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
                 compiler_engine_set(0);
             }
         }
-        (*rex()).buf = reovim_base::live_state::current_buffer_ptr();
+        submatch_in_current_buffer();
         let errors = reovim_base::editor_globals::called_emsg();
         REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
         let mut code = if compiler_engine_get() != 1 {
@@ -5029,14 +4899,12 @@ fn pattern_to_retry(prog: &Compiled, result: i32) -> Option<&CString> {
         _ => None,
     }
 }
-/// `prog` is another program afterwards when the match went over to the other engine.
-///
-/// # Safety
-/// `line` is NUL-terminated and `col` is in it.
-unsafe fn vim_regexec_string(
+/// `prog` is another program afterwards when the match went over to the other engine. `col` is in
+/// `line`.
+fn vim_regexec_string(
     m: &mut Match,
     prog: &mut Option<Program>,
-    line: *const u8,
+    line: &CStr,
     col: i32,
     nl: bool,
 ) -> bool {
@@ -5047,46 +4915,36 @@ unsafe fn vim_regexec_string(
         recursive_error();
         return false;
     }
-    let _rex_guard = RexGuard::enter();
-    m.text = line;
-    let mut result = execute_string(compiled, m, line, col, nl);
+    m.text = line.as_ptr().cast();
+    let mut result = execute(Rex::in_string(compiled, m, line, nl), compiled, col).lines;
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result) {
+        let _submatch_buffer = SubmatchBufferGuard::enter();
         let option = reovim_base::option_values::REGEXPENGINE.get();
         reovim_base::option_values::REGEXPENGINE.set(1);
         report_re_switch(Some(pattern));
         let retry = vim_regcomp(pattern, compiled.re_flags);
         if let Some(retry) = &retry {
-            retry.compiled().in_use.set(true);
-            result = execute_string(retry.compiled(), m, line, col, nl);
-            retry.compiled().in_use.set(false);
+            let retry = retry.compiled();
+            retry.in_use.set(true);
+            result = execute(Rex::in_string(retry, m, line, nl), retry, col).lines;
+            retry.in_use.set(false);
         }
         *prog = retry;
         reovim_base::option_values::REGEXPENGINE.set(option);
     }
     result > 0
 }
+/// Runs the engine of `prog` on the match that `rex` is set up for.
 #[inline]
-fn execute_string(prog: &Compiled, m: &mut Match, line: *const u8, col: i32, nl: bool) -> i32 {
-    init_regexec_string(prog, m, nl);
-    execute(prog, line.cast_mut(), col, None).lines
-}
-/// Runs the engine of `prog` on the match that `rex()` is set up for.
-#[inline]
-fn execute(prog: &Compiled, input: *mut u8, col: i32, deadline: Option<u64>) -> Found {
-    let mut deadline = deadline;
-    let mut timed_out = 0;
-    let time = deadline.as_mut().map_or(ptr::null_mut(), ptr::from_mut);
+fn execute(mut rex: Rex<'_>, prog: &Compiled, col: i32) -> Found {
     let lines = match &prog.code {
-        // SAFETY: `rex()` holds the match, and `input` is its text or null for a buffer.
-        Code::Nfa(nfa) => unsafe {
-            nfa_regexec_both(prog, nfa, input, col, time, &raw mut timed_out)
-        },
-        Code::Bt(bt) => bt::bt_regexec_both(prog, bt, input, col, time, &raw mut timed_out),
+        Code::Nfa(nfa) => nfa_regexec_both(&mut rex, nfa, col),
+        Code::Bt(bt) => bt::bt_regexec_both(&mut rex, bt, col),
     };
     Found {
         lines,
-        timed_out: timed_out != 0,
+        timed_out: rex.timed_out,
     }
 }
 #[inline]
@@ -5096,16 +4954,17 @@ fn execute_multi(
     place: Place<'_>,
     deadline: Option<u64>,
 ) -> Found {
-    init_regexec_multi(prog, m, place);
+    let mut rex = Rex::in_lines(prog, m, place);
+    rex.deadline = deadline;
     if place.col > 0 {
-        let len = line_len(0);
+        let len = line_len(&rex, 0);
         if place.col > len {
             return Found::default();
         }
-        // SAFETY: `rex()` is the live match state of this thread.
-        unsafe { (*rex()).first_length = len };
+        rex.first_length = len;
     }
-    execute(prog, ptr::null_mut(), place.col.max(0), deadline)
+    rex.line = line(&rex, 0);
+    execute(rex, prog, place.col.max(0))
 }
 fn vim_regexec_multi(
     m: &mut MultiMatch,
@@ -5120,10 +4979,10 @@ fn vim_regexec_multi(
         recursive_error();
         return Found::default();
     }
-    let _rex_guard = RexGuard::enter();
     let mut result = execute_multi(compiled, m, place, deadline);
     compiled.in_use.set(false);
     if let Some(pattern) = pattern_to_retry(compiled, result.lines) {
+        let _submatch_buffer = SubmatchBufferGuard::enter();
         let option = reovim_base::option_values::REGEXPENGINE.get();
         reovim_base::option_values::REGEXPENGINE.set(1);
         report_re_switch(Some(pattern));
@@ -5141,116 +5000,154 @@ fn vim_regexec_multi(
     result.lines = result.lines.max(0);
     result
 }
-fn submatch_line(n: i32) -> *mut u8 {
-    getline_ptr(n, true)
+/// Lends line `n` of `buf` to `read`. The line is valid until the next one is read, which `read` may
+/// not do.
+fn with_buffer_line<R: Default>(
+    buf: LiveBuffer<'_>,
+    n: i32,
+    mut read: impl FnMut(&[u8]) -> R,
+) -> R {
+    let mut result = R::default();
+    crate::upcalls::reovim_upcall_l2s_ml_with_line(buf, n, &mut |line| result = read(line));
+    result
+}
+/// Runs `read` on line `n` of the match that `submatch()` asks for, which is empty when there is no
+/// such line now. A callback can leave another buffer there than that of the match, as in nvim.
+fn with_submatch_line<R: Default>(rsm: &SubMatch, n: i32, mut read: impl FnMut(&[u8]) -> R) -> R {
+    let buf = SUBMATCH_BUFFER.get().and_then(BufferRef::live);
+    match buf {
+        Some(buf) if rsm.first + n >= 1 && n <= rsm.maxline => {
+            with_buffer_line(buf, rsm.first + n, |line| read(stored_text(line)))
+        }
+        _ => read(b""),
+    }
+}
+/// The text from `start` of a line up to `end`, or up to the end of the line when that is before
+/// `start`.
+fn part_of_line(line: &[u8], start: i32, end: i32) -> &[u8] {
+    let text = line.get(start as usize..).unwrap_or_default();
+    let len = group_len(start as usize, end as usize, || text.len());
+    &text[..len.min(text.len())]
+}
+/// Runs `read` on the text of a group that is in one line. When the callback left a buffer with a
+/// shorter line, the start can lie past its end. nvim then reads on in the block of the file, where
+/// line `n - 1` is stored behind line `n`.
+fn with_group_in_line<R: Default>(
+    rsm: &SubMatch,
+    start: Pos,
+    end: i32,
+    mut read: impl FnMut(&[u8]) -> R,
+) -> R {
+    let Pos { mut line, mut col } = start;
+    let mut end = end;
+    while rsm.first + line >= 1 {
+        let mut stored = 0;
+        let result = with_submatch_line(rsm, line, |text| {
+            stored = text.len() as i32 + 1;
+            (col < stored).then(|| read(part_of_line(text, col, end)))
+        });
+        if let Some(result) = result {
+            return result;
+        }
+        line -= 1;
+        col -= stored;
+        end -= stored;
+    }
+    read(b"")
 }
 fn reg_submatch(no: i32) -> *mut u8 {
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        if !can_submatch_get() || no < 0 {
-            return ptr::null_mut();
-        }
-        let n = no as usize;
-        let rsm = rsm();
-        if !(*rsm).single.is_null() {
-            let m = (*rsm).single;
-            return match (*m).range(n) {
-                Some((start, end)) => {
-                    let s = (*m).text.add(start);
-                    let len = group_len(start, end, || garray::string_len(s));
-                    duplicate(core::slice::from_raw_parts(s, len))
-                }
-                None => ptr::null_mut(),
-            };
-        }
-        let m = (*rsm).multi;
-        let start = (*m).start[n];
-        let end = (*m).end[n];
-        if start.line < 0 || end.line < 0 {
-            return ptr::null_mut();
-        }
-        let first = submatch_line(start.line);
-        if first.is_null() {
-            return ptr::null_mut();
-        }
-        if start.line == end.line {
-            // A callback can leave `rex().buf` at another buffer, so the columns may lie past the
-            // end of this line. As in nvim the text then comes from the memory after it.
-            let s = first.add(start.col as usize);
-            let len = group_len(start.col as usize, end.col as usize, || {
-                garray::string_len(s)
-            });
-            return duplicate(core::slice::from_raw_parts(s, len));
-        }
-        duplicate(&submatch_lines(start, end))
+    if !can_submatch_get() || no < 0 {
+        return ptr::null_mut();
     }
+    let n = no as usize;
+    let rsm = rsm_get();
+    if !rsm.single.is_null() {
+        // SAFETY: the match and its text are kept while the replacement is evaluated, and the
+        // groups are in the text.
+        return unsafe {
+            let m = &*rsm.single;
+            m.range(n).map_or(ptr::null_mut(), |(start, end)| {
+                let s = m.text.add(start);
+                let len = group_len(start, end, || garray::string_len(s));
+                duplicate(core::slice::from_raw_parts(s, len))
+            })
+        };
+    }
+    // SAFETY: the match is kept while the replacement is evaluated.
+    let (start, end) = unsafe { ((*rsm.multi).start[n], (*rsm.multi).end[n]) };
+    if start.line < 0 || end.line < 0 || rsm.first + start.line < 1 {
+        return ptr::null_mut();
+    }
+    if start.line != end.line {
+        return duplicate(&submatch_lines(&rsm, start, end));
+    }
+    let mut copy = ptr::null_mut();
+    with_group_in_line(&rsm, start, end.col, |text| copy = duplicate(text));
+    copy
 }
 /// Text between match positions in two different lines, joined by NL. A group that ends in an
 /// earlier line takes the line after its start as the last one, as in nvim.
-fn submatch_lines(start: Pos, end: Pos) -> Vec<u8> {
+fn submatch_lines(rsm: &SubMatch, start: Pos, end: Pos) -> Vec<u8> {
     let last = end.line.max(start.line + 1);
     let mut text = Vec::new();
-    for line in start.line..=last {
-        let ptr = submatch_line(line);
-        if !ptr.is_null() {
-            // SAFETY: `getline_ptr` returned a NUL-terminated buffer line that stays valid until
-            // the next line fetch, and the bytes are copied before that.
-            let bytes = unsafe { core::ffi::CStr::from_ptr(ptr.cast()) }.to_bytes();
-            let from = if line == start.line {
+    for number in start.line..=last {
+        with_submatch_line(rsm, number, |line| {
+            let from = if number == start.line {
                 start.col as usize
             } else {
                 0
             };
-            let to = if line == last {
-                bytes.len().min(end.col as usize)
+            let to = if number == last {
+                line.len().min(end.col as usize)
             } else {
-                bytes.len()
+                line.len()
             };
-            text.extend_from_slice(bytes.get(from..to).unwrap_or(&[]));
-        }
-        if line < last {
+            text.extend_from_slice(line.get(from..to).unwrap_or_default());
+        });
+        if number < last {
             text.push(b'\n');
         }
     }
     text
 }
 fn reg_submatch_list(no: i32) -> *mut c_void {
-    // SAFETY: caller upholds active submatch state contract.
-    unsafe {
-        if !can_submatch_get() || no < 0 {
-            return ptr::null_mut();
-        }
-        let n = no as usize;
-        let rsm = rsm();
-        let list;
-        if (*rsm).single.is_null() {
-            let m = (*rsm).multi;
-            let start = (*m).start[n];
-            let end = (*m).end[n];
-            if start.line < 0 || end.line < 0 {
-                return ptr::null_mut();
-            }
-            list = regex_tv_list_alloc(i64::from(end.line - start.line + 1));
-            let s = submatch_line(start.line).add(start.col as usize);
-            if start.line == end.line {
-                regex_tv_list_append_string(list, s, (end.col - start.col) as isize);
-            } else {
-                regex_tv_list_append_string(list, s, -1);
-                for line in start.line + 1..end.line {
-                    regex_tv_list_append_string(list, submatch_line(line), -1);
-                }
-                regex_tv_list_append_string(list, submatch_line(end.line), end.col as isize);
-            }
+    if !can_submatch_get() || no < 0 {
+        return ptr::null_mut();
+    }
+    let n = no as usize;
+    let rsm = rsm_get();
+    // SAFETY: the match is kept while the replacement is evaluated.
+    let (start, end) = unsafe {
+        if rsm.single.is_null() {
+            ((*rsm.multi).start[n], (*rsm.multi).end[n])
         } else {
-            let m = (*rsm).single;
-            let start = (*m).start[n];
-            let end = (*m).end[n];
-            if start.line < 0 || end.line < 0 {
-                return ptr::null_mut();
-            }
-            list = regex_tv_list_alloc(1);
-            let s = (*m).text.add(start.col as usize).cast_mut();
+            ((*rsm.single).start[n], (*rsm.single).end[n])
+        }
+    };
+    if start.line < 0 || end.line < 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: the list is new, and each text is valid for its length.
+    unsafe {
+        let list = regex_tv_list_alloc(i64::from(end.line - start.line + 1));
+        let append = |text: &[u8]| {
+            regex_tv_list_append_string(list, text.as_ptr(), text.len() as isize);
+        };
+        if !rsm.single.is_null() {
+            let s = (*rsm.single).text.add(start.col as usize);
             regex_tv_list_append_string(list, s, (end.col - start.col) as isize);
+        } else if start.line == end.line {
+            with_group_in_line(&rsm, start, end.col, append);
+        } else {
+            with_submatch_line(&rsm, start.line, |line| {
+                append(line.get(start.col as usize..).unwrap_or_default());
+            });
+            for number in start.line + 1..end.line {
+                with_submatch_line(&rsm, number, append);
+            }
+            with_submatch_line(&rsm, end.line, |line| {
+                append(&line[..line.len().min(end.col as usize)]);
+            });
         }
         list
     }
@@ -5473,16 +5370,14 @@ static REG_TOOLONG: AtomicI32 = AtomicI32::new(0);
 static NFA_LL_INDEX: AtomicI32 = AtomicI32::new(0);
 static WANTS_NFA: AtomicBool = AtomicBool::new(false);
 static REG_CPO_LIT: AtomicI32 = AtomicI32::new(0);
+static PATTERN_BACKREF: AtomicI32 = AtomicI32::new(0);
+static PATTERN_ZEND: AtomicI32 = AtomicI32::new(0);
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
 static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
-static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
-static NFA_TIMED_OUT: AtomicPtr<i32> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
-static NFA_TIME_COUNT: AtomicI32 = AtomicI32::new(0);
-static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
-static REX_IN_USE: AtomicBool = AtomicBool::new(false);
+static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
@@ -5493,7 +5388,8 @@ static BL_MAXVAL: AtomicI64 = AtomicI64::new(0);
 thread_local! {
     static HAD_EOL: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
     static RC_DID_EMSG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
-    static REX: core::cell::Cell<Rex> = const { core::cell::Cell::new(Rex::zeroed()) };
+    /// The buffer whose lines `submatch()` gives.
+    static SUBMATCH_BUFFER: Cell<Option<BufferRef>> = const { Cell::new(None) };
     static RSM: core::cell::Cell<SubMatch> = const { core::cell::Cell::new(SubMatch::zeroed()) };
     static RE_EXTMATCH_IN: core::cell::RefCell<Option<Rc<ExtMatch>>> =
         const { core::cell::RefCell::new(None) };
@@ -6319,28 +6215,11 @@ mod posix_char_class_tests {
         assert!(sl.threads.is_empty());
         assert_eq!((sl.len, sl.id, sl.has_pim), (0, 0, 0));
 
-        let rex_def = super::Rex::default();
-        assert!(rex_def.single.is_null());
-        assert!(rex_def.multi.is_null());
-        assert!(!rex_def.linebreak);
-
         let sm_def = super::SubMatch::default();
         assert!(sm_def.single.is_null());
         assert_eq!((sm_def.first, sm_def.maxline, sm_def.linebreak), (0, 0, 0));
 
-        // Nested RexGuard / SubMatchGuard restore in-use flags on drop.
-        assert!(!super::rex_in_use_get());
-        {
-            let _outer = super::RexGuard::enter();
-            assert!(super::rex_in_use_get());
-            {
-                let _inner = super::RexGuard::enter();
-                assert!(super::rex_in_use_get());
-            }
-            assert!(super::rex_in_use_get());
-        }
-        assert!(!super::rex_in_use_get());
-
+        // Nested SubMatchGuards restore the in-use flag on drop.
         assert!(!super::can_submatch_get());
         {
             let _outer = super::SubMatchGuard::enter();
@@ -6431,15 +6310,6 @@ mod posix_char_class_tests {
         super::PARSER_CURSOR.reset();
         super::reg_magic_set(0);
 
-        let r = super::Rex {
-            clear_z: 1,
-            ..Default::default()
-        };
-        super::rex_set(r);
-        super::cleanup_zsubexpr();
-        assert_eq!(super::rex_get().clear_z, 0);
-        super::rex_set(super::Rex::default());
-
         assert_eq!(super::cluster_slice(b"", false), 0);
         assert_eq!(super::cluster_slice(b"abc", false), 1);
         assert_eq!(super::cluster_slice(b"\0abc", false), 0);
@@ -6458,7 +6328,14 @@ mod posix_char_class_tests {
             current: None,
         };
         let subs = super::Subs::default();
-        assert!(super::state_in_list(&sl, st, &subs));
+        let (mut start, mut end) = ([super::Pos::UNSET; 10], [super::Pos::UNSET; 10]);
+        let mut col = 0;
+        let mut rex = super::Rex::new(0, 0, false, &mut start, &mut end, &mut col);
+        assert!(super::state_in_list(&rex, &sl, st, &subs));
+
+        rex.clear_z = 1;
+        super::cleanup_zsubexpr(&mut rex);
+        assert_eq!(rex.clear_z, 0);
     }
 }
 

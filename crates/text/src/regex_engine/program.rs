@@ -37,7 +37,6 @@ pub(crate) struct NfaProgram {
     pub backref: i32,
     pub zgroups: bool,
     pub pattern: CString,
-    pub groups: i32,
     /// Whether an execution that gets too expensive is given up for the other engine.
     pub automatic: bool,
     /// Every list id a state was marked with in earlier executions is at most this.
