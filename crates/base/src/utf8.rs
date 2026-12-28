@@ -228,26 +228,41 @@ pub unsafe fn reovim_utf_ptr2char(p: *const u8) -> c_int {
 /// Returns `-1` if `len` is out of range, `bytes.len() < len`, or any continuation byte is invalid.
 #[inline]
 pub fn decode_slice(bytes: &[u8], len: usize) -> i32 {
-    const CORRECTIONS: [u32; 7] = [
-        1 << 31,
-        1 << 31,
-        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
-    ];
-    if !(2..=6).contains(&len) || bytes.len() < len {
-        return -1;
+    match len {
+        2 => decode_sequence::<2>(bytes),
+        3 => decode_sequence::<3>(bytes),
+        4 => decode_sequence::<4>(bytes),
+        5 => decode_sequence::<5>(bytes),
+        6 => decode_sequence::<6>(bytes),
+        _ => -1,
     }
-    let mut code = u32::from(bytes[0]);
-    for &byte in &bytes[1..len] {
+}
+
+/// Decodes a sequence of `N` bytes. The length is fixed, so there is one check of the bounds and no
+/// loop.
+#[inline(always)]
+fn decode_sequence<const N: usize>(bytes: &[u8]) -> i32 {
+    // What the marks of the lead byte and of the continuation bytes add up to.
+    let marks = const {
+        let mut marks = [0_u64, 0, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc][N];
+        let mut at = 1;
+        while at < N {
+            marks = (marks << 6) + 0x80;
+            at += 1;
+        }
+        marks as u32
+    };
+    let Some(sequence) = bytes.first_chunk::<N>() else {
+        return -1;
+    };
+    let mut code = u32::from(sequence[0]);
+    for &byte in &sequence[1..] {
         if byte & 0xc0 != 0x80 {
             return -1;
         }
         code = (code << 6).wrapping_add(u32::from(byte));
     }
-    code.wrapping_add(CORRECTIONS[len]) as i32
+    code.wrapping_sub(marks) as i32
 }
 
 #[inline(always)]
@@ -363,6 +378,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_sequence_of_each_length_is_decoded_or_refused() {
+        for c in ('\u{80}'..=char::MAX).step_by(61) {
+            let mut text = [0; 6];
+            let len = c.encode_utf8(&mut text).len();
+            assert_eq!(decode_slice(&text, len), c as i32);
+            assert_eq!(decode_slice(&text[..len - 1], len), -1);
+            for at in 1..len {
+                let mut broken = text;
+                broken[at] ^= 0x80;
+                assert_eq!(decode_slice(&broken, len), -1);
+            }
+        }
+        assert_eq!(decode_slice(b"\xf8\x88\x80\x80\x80", 5), 0x20_0000);
+        assert_eq!(decode_slice(b"\xfd\xbf\xbf\xbf\xbf\xbf", 6), i32::MAX);
+        assert_eq!(decode_slice(b"a", 1), -1);
     }
 
     #[test]

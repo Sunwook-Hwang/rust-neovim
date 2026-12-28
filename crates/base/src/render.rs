@@ -297,10 +297,25 @@ pub struct LineChar {
 }
 
 impl LineChar {
-    #[inline]
+    /// The character at byte `at` of `line`. ASCII is decoded in the loop of the caller.
+    #[inline(always)]
     pub fn decode(line: &[u8], at: usize) -> Self {
-        let (len, value) = char_info_slice(line.get(at..).unwrap_or(&[]));
-        Self { at, value, len }
+        match line.get(at) {
+            None => Self {
+                at,
+                value: 0,
+                len: 0,
+            },
+            Some(&byte) if byte.is_ascii() => Self {
+                at,
+                value: i32::from(byte),
+                len: 1,
+            },
+            Some(_) => {
+                let (len, value) = char_info_slice(&line[at..]);
+                Self { at, value, len }
+            }
+        }
     }
 
     /// The character after this one of `line` and its composing characters.

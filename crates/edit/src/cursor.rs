@@ -536,6 +536,20 @@ impl LineWalker<'_> {
     pub(crate) fn advance(&mut self) {
         self.at = plines::next(self.bytes_with_nul, self.at);
     }
+
+    /// Passes at most `most` printable ASCII characters, which take one cell each on a line where no
+    /// character takes more than its own cells, and returns their number.
+    #[inline]
+    fn skip_printable(&mut self, most: usize) -> usize {
+        let from = self.offset();
+        let most = most.min(self.bytes_with_nul.len() - 1 - from);
+        let bytes = &self.bytes_with_nul[from..=from + most];
+        let skipped = crate::render::scan_long_printable_ascii::<false>(bytes, most);
+        if skipped > 0 {
+            self.move_to(from + skipped);
+        }
+        skipped
+    }
 }
 
 #[inline]
@@ -693,6 +707,12 @@ fn coladvance2(
         let virt = crate::input::state::reovim_virtual_active(w);
         let ve_outcome = with_line_walker(b, pos.line, |mut walker| {
             let typ = plines::init(context, pos.line);
+            if typ && let Ok(most) = usize::try_from(i64::from(wcol) + 1) {
+                let skipped = walker.skip_printable(most) as i32;
+                if skipped > 0 {
+                    (col, csize) = (skipped, 1);
+                }
+            }
             while col <= wcol && !walker.is_nul() {
                 let size = walker.char_size(context, typ, col);
                 csize = size.width;
