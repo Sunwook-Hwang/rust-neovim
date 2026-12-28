@@ -102,9 +102,20 @@ pub unsafe extern "C-unwind" fn eval_call_provider(
     arguments: *mut List,
     discard: bool,
 ) -> Value {
-    let host = &raw const hosts::reovim_provider_host;
-    // SAFETY: the caller keeps the contract above; the host table is a constant.
-    unsafe { super::provider::reovim_provider_call(host.cast(), key, method, arguments, discard) }
+    if key.is_null() {
+        return Value::from_scalar(crate::value::ScalarSnapshot::Number(0), 0);
+    }
+    // SAFETY: the caller keeps the contract above.
+    let (key, method, arguments) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(key.cast()),
+            (!method.is_null()).then(|| core::ffi::CStr::from_ptr(method.cast())),
+            arguments
+                .as_mut()
+                .map(crate::value::owned::OwnedList::share),
+        )
+    };
+    super::provider::provider_call(key, method, arguments.as_ref(), discard)
 }
 /// `eval_has_provider()` of the retired `eval.c`.
 ///
@@ -112,9 +123,12 @@ pub unsafe extern "C-unwind" fn eval_call_provider(
 /// `feature` is a terminated text.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
-    let host = &raw const hosts::reovim_provider_host;
-    // SAFETY: the caller keeps the contract above; the host table is a constant.
-    unsafe { super::provider::reovim_provider_has(host.cast(), feature, throw_fast) }
+    // SAFETY: the caller keeps the contract above.
+    !feature.is_null()
+        && super::provider::provider_has(
+            unsafe { core::ffi::CStr::from_ptr(feature.cast()) }.to_bytes(),
+            throw_fast,
+        )
 }
 
 use crate::value::abi_types::EvalFuncData as Data;

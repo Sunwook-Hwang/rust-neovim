@@ -10,7 +10,7 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     highlight::core::abi::direct::hl_add_url,
     screen::status_redraw_buf,
-    value::expression::evaluator::{provider::direct::eval_call_provider, vars::set_vim_string},
+    value::expression::evaluator::{provider, vars::set_vim_string},
 };
 use core::{cell::RefCell, ffi::CStr};
 use reovim_base::{
@@ -281,15 +281,8 @@ fn set_clipboard(mask: i32, text: &[u8]) {
     args.append_list(lines);
     args.append_bytes(b"v");
     args.append_bytes(&[reg]);
-    // SAFETY: both names are literals, and the call takes the list over.
-    unsafe {
-        eval_call_provider(
-            c"clipboard".as_ptr().cast_mut().cast(),
-            c"set".as_ptr().cast_mut().cast(),
-            args,
-            true,
-        );
-    }
+    let args = crate::value::owned::OwnedList::share(args);
+    provider::provider_call(c"clipboard", Some(c"set"), Some(&args), true);
 }
 pub(super) fn reovim_term_selection_set(
     mask: i32,

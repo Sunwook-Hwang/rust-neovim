@@ -49,7 +49,12 @@ fn clipboard_message(kind: ClipboardMessage) {
 
 fn clipboard_provider(setting: bool, args: &mut List) -> Value {
     let method = if setting { c"set" } else { c"get" };
-    provider::provider_call(c"clipboard", Some(method), Some(args.into()), setting)
+    provider::provider_call(
+        c"clipboard",
+        Some(method),
+        Some(&crate::value::owned::OwnedList::share(args)),
+        setting,
+    )
 }
 
 #[allow(non_upper_case_globals)]

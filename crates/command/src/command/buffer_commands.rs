@@ -592,11 +592,12 @@ fn script_host_invoke(name: &CStr, e: &mut ExCommand<'_>, op: ScriptHostOp) {
                 (c"do_range", args)
             }
         };
-        crate::value::expression::evaluator::provider::reovim_provider_call(
-            crate::host_tables::provider(),
-            name.as_ptr().cast_mut().cast(),
-            method.0.as_ptr().cast_mut().cast(),
-            method.1,
+        let args = crate::value::owned::OwnedList::share(method.1);
+        let method = method.0;
+        crate::value::expression::evaluator::provider::provider_call(
+            name,
+            Some(method),
+            Some(&args),
             true,
         );
     }

@@ -372,7 +372,7 @@ mod c6b {
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_eval_has_provider(feature: &core::ffi::CStr, throw_fast: B) -> B {
-        ee::provider::direct::eval_has_provider(feature, throw_fast)
+        ee::provider::provider_has(feature.to_bytes(), throw_fast)
     }
     e!(
         safe reovim_upcall_l4e_e_eval_init,

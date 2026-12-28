@@ -290,47 +290,6 @@ pub(crate) fn reovim_system_shell_error(status: i64) {
 pub static reovim_system_host: u8 = 0;
 
 // --- reovim_provider_host ---------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
-    code: i32,
-    name: *const u8,
-    function: *const u8,
-) {
-    // SAFETY: Caller supplies valid NUL-terminated `name` and `function` strings on the main thread.
-    unsafe {
-        use crate::message::{FormatArg, semsg_fmt};
-        match code {
-            0 => {
-                _ = semsg_fmt(
-                    reovim_base::errors::E_FAST_API_DISABLED,
-                    &[FormatArg::Str(c"Vimscript function")],
-                )
-            }
-            1 => {
-                _ = semsg_fmt(
-                    c"provider: %s: missing required variable g:loaded_%s_provider",
-                    &[FormatArg::from_ptr(name), FormatArg::from_ptr(name)],
-                )
-            }
-            2 => {
-                _ = semsg_fmt(
-                    c"provider: %s: g:loaded_%s_provider=2 but %s is not defined",
-                    &[
-                        FormatArg::from_ptr(name),
-                        FormatArg::from_ptr(name),
-                        FormatArg::from_ptr(function),
-                    ],
-                )
-            }
-            3 => {
-                _ = semsg_fmt(
-                    c"E319: No \"%s\" provider found. Run \":checkhealth vim.provider\"",
-                    &[FormatArg::from_ptr(name)],
-                )
-            }
-            _ => {}
-        }
-    }
-}
 
 pub static reovim_provider_host: u8 = 0;
 

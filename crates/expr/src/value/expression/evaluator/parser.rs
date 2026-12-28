@@ -269,12 +269,6 @@ fn fresh_frame() -> EvaluatorFrame {
     }
 }
 
-macro_rules! parser {
-    ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(unused_variables)]
-        pub(super) unsafe fn $name($e: &EvaluatorFrame, $($arg: $ty),*) -> $ret $body
-    };
-}
 /// Pure Safe Rust scanner skipping unary `!`, `-`, `+` prefix operators and trailing
 /// horizontal ASCII whitespace (`' '` / `'\t'`) in an expression slice.
 #[inline]
