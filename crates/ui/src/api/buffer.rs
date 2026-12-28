@@ -295,7 +295,11 @@ impl<'a> NewText<'a> {
         texts: &'a [&'a [u8]],
     ) -> Self {
         let whole = |line: &[u8]| memchr::memchr(0, line).is_none();
+        // FileChangedRO runs before the text changes. What stands around the place is what it was
+        // before that event, whatever the event did to the line.
+        let warns = b.read(buf_fields::READONLY) != 0 && !b.read(buf_fields::WARNED);
         if start == end
+            && !warns
             && let &[text] = texts
             // A line that was read with dropped bytes ends at its first NUL when it is replaced.
             && memline::with_buf_line(b, start as i32, whole)
