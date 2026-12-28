@@ -937,68 +937,146 @@ impl Deref for OwnedTsCursor {
     }
 }
 
+/// Storage for a [`BoundQueryMatch`]'s captures: inline for 0–1 captures, or a shared
+/// `Rc<[Capture]>` allocated once per match id and reused across all `next_capture_owned()` steps.
+enum MatchCaptures {
+    Empty,
+    Single(Capture),
+    Shared(std::rc::Rc<[Capture]>),
+}
+
+impl MatchCaptures {
+    fn from_live_once(live: &[LiveCapture<'_>]) -> Self {
+        match live {
+            [] => Self::Empty,
+            [only] => Self::Single(Capture {
+                node: only.node.into_raw(),
+                index: only.index,
+            }),
+            many => Self::Shared(
+                many.iter()
+                    .map(|c| Capture {
+                        node: c.node.into_raw(),
+                        index: c.index,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[Capture] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(capture) => core::slice::from_ref(capture),
+            Self::Shared(shared) => shared,
+        }
+    }
+}
+
 /// Owned snapshot of a Tree-sitter query match paired with its `OwnedTsTree` so the match
 /// stays valid after the cursor advances or the Lua tree userdata is finalized.
 pub struct BoundQueryMatch {
     pub id: u32,
     pub pattern: u16,
-    inline: [Capture; 4],
-    inline_len: u8,
-    overflow: Vec<Capture>,
+    captures: MatchCaptures,
     _tree: std::rc::Rc<OwnedTsTree>,
 }
 
 impl BoundQueryMatch {
-    fn from_live(
+    fn from_captures(
         id: u32,
         pattern: u16,
-        live: &[LiveCapture<'_>],
+        captures: MatchCaptures,
         tree: std::rc::Rc<OwnedTsTree>,
     ) -> Self {
-        const EMPTY_CAPTURE: Capture = Capture {
-            node: Node {
-                context: [0; 4],
-                id: ptr::null(),
-                tree: ptr::null(),
-            },
-            index: 0,
-        };
-        let mut inline = [EMPTY_CAPTURE; 4];
-        let (inline_len, overflow) = if live.len() <= 4 {
-            for (slot, c) in inline.iter_mut().zip(live.iter()) {
-                *slot = Capture {
-                    node: c.node.into_raw(),
-                    index: c.index,
-                };
-            }
-            (live.len() as u8, Vec::new())
-        } else {
-            let overflow = live
-                .iter()
-                .map(|c| Capture {
-                    node: c.node.into_raw(),
-                    index: c.index,
-                })
-                .collect();
-            (0, overflow)
-        };
         Self {
             id,
             pattern,
-            inline,
-            inline_len,
-            overflow,
+            captures,
             _tree: tree,
         }
     }
 
     #[inline]
     pub fn captures(&self) -> &[Capture] {
-        if self.overflow.is_empty() {
-            &self.inline[..usize::from(self.inline_len)]
-        } else {
-            &self.overflow
+        self.captures.as_slice()
+    }
+}
+
+/// Per-cursor cache sharing a match's `Rc<[Capture]>` across all `next_capture_owned()` yields
+/// for the same `match.id` so quantified captures stay O(N) instead of O(N²).
+#[derive(Default)]
+struct MatchCaptureCache {
+    last: Option<(u32, std::rc::Rc<[Capture]>)>,
+    overflow: std::collections::HashMap<u32, std::rc::Rc<[Capture]>>,
+}
+
+impl MatchCaptureCache {
+    fn clear(&mut self) {
+        self.last = None;
+        self.overflow.clear();
+    }
+
+    fn remove(&mut self, id: u32) {
+        if self.last.as_ref().is_some_and(|(k, _)| *k == id) {
+            self.last = None;
         }
+        self.overflow.remove(&id);
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        id: u32,
+        len: usize,
+        is_last_capture: bool,
+        build: impl FnOnce() -> std::rc::Rc<[Capture]>,
+    ) -> std::rc::Rc<[Capture]> {
+        if let Some((last_id, shared)) = self.last.as_ref()
+            && *last_id == id
+            && shared.len() == len
+        {
+            let cloned = std::rc::Rc::clone(shared);
+            if is_last_capture {
+                self.last = None;
+            }
+            return cloned;
+        }
+        if let Some(shared) = self.overflow.get(&id)
+            && shared.len() == len
+        {
+            let cloned = std::rc::Rc::clone(shared);
+            if is_last_capture {
+                self.overflow.remove(&id);
+            }
+            return cloned;
+        }
+        let shared = build();
+        if !is_last_capture {
+            self.overflow.remove(&id);
+            if let Some(prev) = self.last.replace((id, std::rc::Rc::clone(&shared)))
+                && prev.0 != id
+            {
+                self.overflow.insert(prev.0, prev.1);
+            }
+        }
+        shared
+    }
+
+    fn get_or_insert(
+        &mut self,
+        id: u32,
+        live: &[LiveCapture<'_>],
+        is_last_capture: bool,
+    ) -> std::rc::Rc<[Capture]> {
+        self.get_or_insert_with(id, live.len(), is_last_capture, || {
+            live.iter()
+                .map(|c| Capture {
+                    node: c.node.into_raw(),
+                    index: c.index,
+                })
+                .collect()
+        })
     }
 }
 
@@ -1007,6 +1085,7 @@ impl BoundQueryMatch {
 pub struct BoundTsCursor {
     cursor: OwnedTsCursor,
     bound: Option<(std::rc::Rc<OwnedTsQuery>, std::rc::Rc<OwnedTsTree>)>,
+    match_cache: MatchCaptureCache,
 }
 
 impl BoundTsCursor {
@@ -1014,16 +1093,23 @@ impl BoundTsCursor {
         Some(Self::from_cursor(OwnedTsCursor::new()?))
     }
 
-    pub const fn from_cursor(cursor: OwnedTsCursor) -> Self {
+    pub fn from_cursor(cursor: OwnedTsCursor) -> Self {
         Self {
             cursor,
             bound: None,
+            match_cache: MatchCaptureCache::default(),
         }
     }
 
     /// Drops the active query/tree bindings and returns the underlying cursor for pooling.
     pub fn into_cursor(self) -> OwnedTsCursor {
         self.cursor
+    }
+
+    /// Removes match `id` from the cursor and evicts any cached capture slice for it.
+    pub fn remove_match(&mut self, id: u32) {
+        self.match_cache.remove(id);
+        self.cursor.remove_match(id);
     }
 
     /// Binds `query` and `tree` and starts executing on `node` (which must belong to `tree`).
@@ -1040,23 +1126,25 @@ impl BoundTsCursor {
             ptr::eq(node.tree(), live_tree),
             "BoundTsCursor::exec node does not belong to bound tree"
         );
+        self.match_cache.clear();
         // SAFETY: `self.bound` retains `query` and `tree` until the next `exec` or drop.
         unsafe { ts_query_cursor_exec(&self.cursor, &query, node) };
         self.bound = Some((query, tree));
     }
 
-    /// Advances to the next capture, returning `(match_id, pattern, capture_index, captures)`.
-    pub fn next_capture(&mut self) -> Option<(u32, u16, u32, &[LiveCapture<'_>])> {
-        let _ = self.bound.as_ref()?;
+    fn step_capture<'a>(
+        cursor: &'a TsQueryCursor,
+        _bound: &'a (std::rc::Rc<OwnedTsQuery>, std::rc::Rc<OwnedTsTree>),
+    ) -> Option<(u32, u16, u32, &'a [LiveCapture<'a>])> {
         let mut matched = QueryMatch::empty();
         let mut cap_idx = 0u32;
-        // SAFETY: `self.bound` guarantees both the executed `TsQuery` and `TsTree` stay alive,
-        // and borrowing `&mut self` prevents stepping the cursor while `captures` is live.
+        // SAFETY: `_bound` guarantees both the executed `TsQuery` and `TsTree` stay alive,
+        // and the caller holds `&mut BoundTsCursor` so the cursor cannot step while the slice lives.
         unsafe {
-            if !ts_query_cursor_next_capture(&self.cursor, &mut matched, &mut cap_idx) {
+            if !ts_query_cursor_next_capture(cursor, &mut matched, &mut cap_idx) {
                 return None;
             }
-            let ptr = matched.captures.cast::<LiveCapture<'_>>();
+            let ptr = matched.captures.cast::<LiveCapture<'a>>();
             let captures = if matched.count == 0 || ptr.is_null() {
                 &[]
             } else {
@@ -1066,12 +1154,29 @@ impl BoundTsCursor {
         }
     }
 
+    /// Advances to the next capture, returning `(match_id, pattern, capture_index, captures)`.
+    pub fn next_capture(&mut self) -> Option<(u32, u16, u32, &[LiveCapture<'_>])> {
+        Self::step_capture(&self.cursor, self.bound.as_ref()?)
+    }
+
     /// Advances to the next capture, returning `(capture_id, node, owned_match)`.
     pub fn next_capture_owned(&mut self) -> Option<(u32, Node, BoundQueryMatch)> {
-        let tree = std::rc::Rc::clone(&self.bound.as_ref()?.1);
-        let (id, pattern, cap_idx, live) = self.next_capture()?;
+        let bound = self.bound.as_ref()?;
+        let (id, pattern, cap_idx, live) = Self::step_capture(&self.cursor, bound)?;
         let capture = *live.get(cap_idx as usize)?;
-        let owned = BoundQueryMatch::from_live(id, pattern, live, tree);
+        let captures = match live {
+            [] => MatchCaptures::Empty,
+            [only] => MatchCaptures::Single(Capture {
+                node: only.node.into_raw(),
+                index: only.index,
+            }),
+            many => {
+                let is_last = (cap_idx as usize).saturating_add(1) >= many.len();
+                MatchCaptures::Shared(self.match_cache.get_or_insert(id, many, is_last))
+            }
+        };
+        let tree = std::rc::Rc::clone(&bound.1);
+        let owned = BoundQueryMatch::from_captures(id, pattern, captures, tree);
         Some((capture.index, capture.node.into_raw(), owned))
     }
 
@@ -1099,7 +1204,8 @@ impl BoundTsCursor {
     pub fn next_match_owned(&mut self) -> Option<BoundQueryMatch> {
         let tree = std::rc::Rc::clone(&self.bound.as_ref()?.1);
         let (id, pattern, live) = self.next_match_slice()?;
-        Some(BoundQueryMatch::from_live(id, pattern, live, tree))
+        let captures = MatchCaptures::from_live_once(live);
+        Some(BoundQueryMatch::from_captures(id, pattern, captures, tree))
     }
 }
 
@@ -1325,5 +1431,53 @@ mod tests {
             &mut out,
         );
         assert_eq!(&out[..n_eol], b"alpha\nbeta\n");
+    }
+
+    #[test]
+    fn match_capture_cache_shares_rc_across_captures_and_evicts_on_last() {
+        let dummy = |index: u32| Capture {
+            node: Node {
+                context: [index, 0, 0, 0],
+                id: ptr::null(),
+                tree: ptr::null(),
+            },
+            index,
+        };
+        let mut cache = MatchCaptureCache::default();
+        let a_items: Vec<Capture> = (0..8).map(dummy).collect();
+        let b_items: Vec<Capture> = (10..15).map(dummy).collect();
+
+        let mut builds_a = 0usize;
+        let a0 = cache.get_or_insert_with(1, a_items.len(), false, || {
+            builds_a += 1;
+            std::rc::Rc::from(a_items.as_slice())
+        });
+        let a1 = cache.get_or_insert_with(1, a_items.len(), false, || {
+            builds_a += 1;
+            std::rc::Rc::from(a_items.as_slice())
+        });
+        assert!(std::rc::Rc::ptr_eq(&a0, &a1));
+        assert_eq!(builds_a, 1);
+
+        // Interleaved match B spills A to overflow without forcing reallocation on either match.
+        let mut builds_b = 0usize;
+        let b0 = cache.get_or_insert_with(2, b_items.len(), false, || {
+            builds_b += 1;
+            std::rc::Rc::from(b_items.as_slice())
+        });
+        let a_last = cache.get_or_insert_with(1, a_items.len(), true, || {
+            builds_a += 1;
+            std::rc::Rc::from(a_items.as_slice())
+        });
+        let b_last = cache.get_or_insert_with(2, b_items.len(), true, || {
+            builds_b += 1;
+            std::rc::Rc::from(b_items.as_slice())
+        });
+        assert!(std::rc::Rc::ptr_eq(&a0, &a_last));
+        assert!(std::rc::Rc::ptr_eq(&b0, &b_last));
+        assert_eq!(builds_a, 1);
+        assert_eq!(builds_b, 1);
+        assert!(cache.last.is_none());
+        assert!(cache.overflow.is_empty());
     }
 }

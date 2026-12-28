@@ -920,7 +920,7 @@ pub extern "C-unwind" fn reovim_ts_querycursor_gc(lua: LuaStack) -> i32 {
 pub extern "C-unwind" fn reovim_ts_querycursor_remove_match(lua: LuaStack) -> i32 {
     with_cursor(lua, 1, |_| ());
     let id = lua.check_integer(2) as u32;
-    with_cursor(lua, 1, |c| c.remove_match(id));
+    with_cursor_mut(lua, 1, |c| c.remove_match(id));
     0
 }
 
