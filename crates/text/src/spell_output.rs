@@ -3,8 +3,9 @@ use crate::spell_window::SpellBlock;
 use crate::{
     regex_types::Position,
     spell_affix::{FormatArg, semsg_fmt},
-    spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
-    spell_models::Slang,
+    spell_characters as characters, spell_dictionary as dictionary,
+    spell_files::SpellFile,
+    spell_language as language,
     spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes},
     upcalls::{
         reovim_upcall_l2_undo_msg_end as msg_end,
@@ -171,7 +172,7 @@ fn format_tagged_word(p_bytes: &[u8], flags: i32, keep: bool, tagged: &mut [u8; 
 
 #[allow(clippy::too_many_arguments)]
 fn word_safe(
-    lang: &Slang,
+    file: SpellFile,
     input: &[u8],
     pattern: Option<&[u8]>,
     direction: Option<&mut i32>,
@@ -227,7 +228,7 @@ fn word_safe(
 
     let mut formatted = [0u8; IOSIZE];
     if dumpflags & COUNT != 0
-        && let Some(count) = lang.wordcount(untagged)
+        && let Some(count) = file.try_read(|lang| lang.wordcount(untagged)).flatten()
     {
         let mut digits = [0u8; 6];
         let mut at = 5;
@@ -249,9 +250,16 @@ fn word_safe(
     }
 }
 
+enum PrefixStep {
+    Done,
+    Word { count: i32, lower: i32, upper: i32 },
+    Descend { byte: u8, next_idx: i32 },
+    Skip,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prefixes_safe(
-    lang: &Slang,
+    file: SpellFile,
     input: &[u8],
     pattern: Option<&[u8]>,
     mut direction: Option<&mut i32>,
@@ -271,21 +279,24 @@ fn prefixes_safe(
     if has_upper {
         characters::one_cap_bytes(input, &mut upper, characters::capital);
     }
-    if lang.sl_ptrie.is_empty() {
+    if file
+        .try_read(|lang| lang.sl_ptrie.is_empty())
+        .unwrap_or(true)
+    {
         return n;
     }
     let mut depth: i32 = 0;
     current[0] = 1;
     while depth >= 0 && !reovim_base::editor_globals::got_int() {
         let d = depth as usize;
-        let mut node = indices[d];
-        let length = i32::from(lang.sl_ptrie.byte(node as usize));
-        if current[d] > length {
-            depth -= 1;
-            check_interrupt();
-        } else {
-            node += current[d];
-            current[d] += 1;
+        let cur = current[d];
+        let base_node = indices[d];
+        let Some(step) = file.try_read(|lang| {
+            let length = i32::from(lang.sl_ptrie.byte(base_node as usize));
+            if cur > length {
+                return PrefixStep::Done;
+            }
+            let node = base_node + cur;
             let byte = lang.sl_ptrie.byte(node as usize);
             if byte == 0 {
                 let mut count = 1;
@@ -295,59 +306,92 @@ fn prefixes_safe(
                     }
                     count += 1;
                 }
-                current[d] += count - 1;
-                if let Ok(input_cstr) = CStr::from_bytes_until_nul(&input_z) {
-                    let accepted =
-                        dictionary::prefix(count, node, flags, input_cstr.to_bytes(), lang, false);
-                    if accepted != 0 {
-                        copy_cstr_buf(&mut prefix[d..], input);
-                        word_safe(
-                            lang,
-                            cstr_bytes(&prefix),
-                            pattern,
-                            direction.as_deref_mut(),
-                            dumpflags,
-                            if accepted & 0x01000000 != 0 {
-                                flags | 8
-                            } else {
-                                flags
-                            },
-                            n,
-                        );
-                        if n != 0 {
-                            n += 1;
-                        }
-                    }
-                }
-                if has_upper && let Ok(upper_cstr) = CStr::from_bytes_until_nul(&upper) {
-                    let accepted =
-                        dictionary::prefix(count, node, flags, upper_cstr.to_bytes(), lang, true);
-                    if accepted != 0 {
-                        copy_cstr_buf(&mut prefix[d..], cstr_bytes(&upper));
-                        word_safe(
-                            lang,
-                            cstr_bytes(&prefix),
-                            pattern,
-                            direction.as_deref_mut(),
-                            dumpflags,
-                            if accepted & 0x01000000 != 0 {
-                                flags | 8
-                            } else {
-                                flags
-                            },
-                            n,
-                        );
-                        if n != 0 {
-                            n += 1;
-                        }
-                    }
+                let lower = CStr::from_bytes_until_nul(&input_z).map_or(0, |input_cstr| {
+                    dictionary::prefix(count, node, flags, input_cstr.to_bytes(), lang, false)
+                });
+                let upper_acc = if has_upper {
+                    CStr::from_bytes_until_nul(&upper).map_or(0, |upper_cstr| {
+                        dictionary::prefix(count, node, flags, upper_cstr.to_bytes(), lang, true)
+                    })
+                } else {
+                    0
+                };
+                PrefixStep::Word {
+                    count,
+                    lower,
+                    upper: upper_acc,
                 }
             } else if d + 1 < indices.len() {
+                PrefixStep::Descend {
+                    byte,
+                    next_idx: lang.sl_ptrie.index(node as usize),
+                }
+            } else {
+                PrefixStep::Skip
+            }
+        }) else {
+            return n;
+        };
+        match step {
+            PrefixStep::Done => {
+                depth -= 1;
+                check_interrupt();
+            }
+            PrefixStep::Word {
+                count,
+                lower,
+                upper: upper_acc,
+            } => {
+                current[d] += count;
+                if lower != 0 {
+                    copy_cstr_buf(&mut prefix[d..], input);
+                    word_safe(
+                        file,
+                        cstr_bytes(&prefix),
+                        pattern,
+                        direction.as_deref_mut(),
+                        dumpflags,
+                        if lower & 0x01000000 != 0 {
+                            flags | 8
+                        } else {
+                            flags
+                        },
+                        n,
+                    );
+                    if n != 0 {
+                        n += 1;
+                    }
+                }
+                if upper_acc != 0 {
+                    copy_cstr_buf(&mut prefix[d..], cstr_bytes(&upper));
+                    word_safe(
+                        file,
+                        cstr_bytes(&prefix),
+                        pattern,
+                        direction.as_deref_mut(),
+                        dumpflags,
+                        if upper_acc & 0x01000000 != 0 {
+                            flags | 8
+                        } else {
+                            flags
+                        },
+                        n,
+                    );
+                    if n != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            PrefixStep::Descend { byte, next_idx } => {
+                current[d] += 1;
                 // Deeper than any word a spell file may hold: a node of a damaged file below itself.
                 prefix[d] = byte;
                 depth += 1;
-                indices[depth as usize] = lang.sl_ptrie.index(node as usize);
+                indices[depth as usize] = next_idx;
                 current[depth as usize] = 1;
+            }
+            PrefixStep::Skip => {
+                current[d] += 1;
             }
         }
     }
@@ -404,113 +448,133 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
         do_region = false;
     }
     for lp in langs.iter() {
-        lp.lp_slang.read(|slang| {
-            if slang.sl_ftrie.is_empty() {
-                return;
+        let file = lp.lp_slang;
+        let Some((ftrie_empty, fname, ptrie_empty)) = file.try_read(|slang| {
+            (
+                slang.sl_ftrie.is_empty(),
+                pattern.is_none().then(|| slang.fname_bytes().to_vec()),
+                slang.sl_ptrie.is_empty(),
+            )
+        }) else {
+            continue;
+        };
+        if ftrie_empty {
+            continue;
+        }
+        if let Some(fname) = fname {
+            append_formatted(n, &mut formatted, &[b"# file: ", &fname]);
+            n += 1;
+        }
+        let patlen = match pattern {
+            Some(pat) if ptrie_empty => pat.len() as i32,
+            _ => -1,
+        };
+        'rounds: for round in 1..=2 {
+            if round == 1 {
+                flags &= !KEEP;
+            } else {
+                flags |= KEEP;
             }
-            if pattern.is_none() {
-                append_formatted(n, &mut formatted, &[b"# file: ", slang.fname_bytes()]);
-                n += 1;
-            }
-            let patlen = match pattern {
-                Some(pat) if slang.sl_ptrie.is_empty() => pat.len() as i32,
-                _ => -1,
-            };
-            for round in 1..=2 {
-                let is_empty = if round == 1 {
-                    flags &= !KEEP;
+            let Some(is_empty) = file.try_read(|slang| {
+                if round == 1 {
                     slang.sl_ftrie.is_empty()
                 } else {
-                    flags |= KEEP;
                     slang.sl_ktrie.is_empty()
-                };
-                if is_empty {
-                    continue;
                 }
-                let mut depth: i32 = 0;
-                indices[0] = 0;
-                current[0] = 1;
-                while depth >= 0
-                    && !reovim_base::editor_globals::got_int()
-                    && (pattern.is_none() || !is_compl_interrupted())
-                {
-                    let d = depth as usize;
-                    let (limit, node_idx, code, next_val) = {
-                        let trie = if round == 1 {
-                            &slang.sl_ftrie
-                        } else {
-                            &slang.sl_ktrie
-                        };
-                        let limit = i32::from(trie.byte(indices[d] as usize));
-                        let node_idx = indices[d] + current[d];
-                        let (code, next_val) = if current[d] <= limit {
-                            (trie.byte(node_idx as usize), trie.index(node_idx as usize))
-                        } else {
-                            (0, 0)
-                        };
-                        (limit, node_idx, code, next_val)
-                    };
-                    let _ = node_idx;
-                    if current[d] > limit {
-                        depth -= 1;
-                        check_interrupt();
-                        check_compl_keys();
+            }) else {
+                break 'rounds;
+            };
+            if is_empty {
+                continue;
+            }
+            let mut depth: i32 = 0;
+            indices[0] = 0;
+            current[0] = 1;
+            while depth >= 0
+                && !reovim_base::editor_globals::got_int()
+                && (pattern.is_none() || !is_compl_interrupted())
+            {
+                let d = depth as usize;
+                let base = indices[d];
+                let cur = current[d];
+                // Short borrow per trie node step: never hold `STORE` over `check_compl_keys`,
+                // `check_interrupt`, completion callbacks, or buffer appends.
+                let Some((limit, code, next_val)) = file.try_read(|slang| {
+                    let trie = if round == 1 {
+                        &slang.sl_ftrie
                     } else {
-                        current[d] += 1;
-                        if code == 0 || depth >= 253 {
-                            let mut wordflags = next_val;
-                            if (round == 2 || wordflags & 0x80 == 0)
-                                && wordflags & 0x200 == 0
-                                && (do_region
-                                    || wordflags & 1 == 0
-                                    || (wordflags as u32 >> 16) & lp.lp_region as u32 != 0)
-                            {
-                                if !do_region {
-                                    wordflags &= !1;
-                                }
-                                let prefix = (wordflags as u32 >> 24) as i32;
-                                if prefix == 0 || current[d] == 2 {
-                                    word_safe(
-                                        slang,
-                                        &input[..d],
-                                        pattern,
-                                        direction.as_deref_mut(),
-                                        flags,
-                                        wordflags,
-                                        n,
-                                    );
-                                    if pattern.is_none() {
-                                        n += 1;
-                                    }
-                                }
-                                if prefix != 0 {
-                                    n = prefixes_safe(
-                                        slang,
-                                        &input[..d],
-                                        pattern,
-                                        direction.as_deref_mut(),
-                                        flags,
-                                        wordflags,
-                                        n,
-                                    );
+                        &slang.sl_ktrie
+                    };
+                    let limit = i32::from(trie.byte(base as usize));
+                    let node_idx = base + cur;
+                    let (code, next_val) = if cur <= limit {
+                        (trie.byte(node_idx as usize), trie.index(node_idx as usize))
+                    } else {
+                        (0, 0)
+                    };
+                    (limit, code, next_val)
+                }) else {
+                    break 'rounds;
+                };
+                if cur > limit {
+                    depth -= 1;
+                    check_interrupt();
+                    check_compl_keys();
+                } else {
+                    current[d] += 1;
+                    if code == 0 || depth >= 253 {
+                        let mut wordflags = next_val;
+                        if (round == 2 || wordflags & 0x80 == 0)
+                            && wordflags & 0x200 == 0
+                            && (do_region
+                                || wordflags & 1 == 0
+                                || (wordflags as u32 >> 16) & lp.lp_region as u32 != 0)
+                        {
+                            if !do_region {
+                                wordflags &= !1;
+                            }
+                            let prefix = (wordflags as u32 >> 24) as i32;
+                            if prefix == 0 || current[d] == 2 {
+                                word_safe(
+                                    file,
+                                    &input[..d],
+                                    pattern,
+                                    direction.as_deref_mut(),
+                                    flags,
+                                    wordflags,
+                                    n,
+                                );
+                                if pattern.is_none() {
+                                    n += 1;
                                 }
                             }
-                        } else {
-                            input[d] = code;
-                            depth += 1;
-                            indices[depth as usize] = next_val;
-                            current[depth as usize] = 1;
-                            if let Some(pat) = pattern
-                                && depth <= patlen
-                                && !case_equal(&input[..d + 1], pat, depth as usize)
-                            {
-                                depth -= 1;
+                            if prefix != 0 {
+                                n = prefixes_safe(
+                                    file,
+                                    &input[..d],
+                                    pattern,
+                                    direction.as_deref_mut(),
+                                    flags,
+                                    wordflags,
+                                    n,
+                                );
                             }
+                        }
+                    } else {
+                        input[d] = code;
+                        depth += 1;
+                        indices[depth as usize] = next_val;
+                        current[depth as usize] = 1;
+                        if let Some(pat) = pattern
+                            && depth <= patlen
+                            && !case_equal(&input[..d + 1], pat, depth as usize)
+                        {
+                            depth -= 1;
                         }
                     }
                 }
             }
-        });
+        }
     }
 }
 

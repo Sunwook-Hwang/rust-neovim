@@ -217,6 +217,14 @@ impl Default for Slang {
     }
 }
 
+impl Drop for Slang {
+    fn drop(&mut self) {
+        if let Some(buf) = self.sl_sugbuf.take() {
+            crate::spell_dictionary::close_buffer(buf);
+        }
+    }
+}
+
 impl Slang {
     pub fn new() -> Self {
         Self {

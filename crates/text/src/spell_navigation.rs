@@ -162,11 +162,12 @@ fn find_bad_word(
         }
         let mut bad = None;
         let mut at = skip;
+        let checker = lookup::LineChecker::new(w);
         while at < end {
             if dir == -1 && n == cursor.line && !wrapped && at as i32 >= cursor.col {
                 break;
             }
-            let checked = lookup::check(w, &data[at..], Some(&mut capcol), false);
+            let checked = checker.check(&data[at..], Some(&mut capcol), false);
             let length = checked.len;
             bad = checked.bad;
             if let Some(kind) = bad

@@ -195,7 +195,7 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     let loaded = SpellFile::find(|slang| is_from(slang, wfname));
     // The words are taken out meanwhile: making the .sug file gives messages.
     let slang = match loaded {
-        Some(file) => file.change(core::mem::take).map(Box::new),
+        Some(file) => file.take_for_edit(),
         None => {
             say(spin, c"Reading back spell file...");
             file_read::read(wfname, None, false)
@@ -239,7 +239,7 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
 
     match loaded {
         Some(file) => {
-            file.change(|listed| *listed = *slang);
+            file.put_back(slang);
         }
         None => dictionary::clear(&mut slang),
     }

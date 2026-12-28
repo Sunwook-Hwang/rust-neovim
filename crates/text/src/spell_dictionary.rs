@@ -497,8 +497,10 @@ pub(crate) fn free_all() {
     for window in live_state::all_windows() {
         SpellBlock::of_window(window).clear_languages();
     }
-    for mut slang in spell_files::take_all() {
-        clear(&mut slang);
+    for slang in spell_files::take_all() {
+        if let Ok(mut slang) = std::rc::Rc::try_unwrap(slang) {
+            clear(&mut slang);
+        }
     }
     delete_wordlist();
     clear_repl_pair();

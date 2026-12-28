@@ -11,6 +11,7 @@ use crate::{
 use core::ffi::CStr;
 use reovim_base::arena::{SlotArena, SlotId, stale_message};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 #[cfg(not(test))]
 use reovim_base::upcalls::siemsg;
@@ -24,14 +25,18 @@ struct SpellFileTag;
 pub struct SpellFile(SlotId<SpellFileTag>);
 
 pub(crate) struct Store {
-    arena: SlotArena<SpellFileTag, Box<Slang>>,
+    arena: SlotArena<SpellFileTag, Rc<Slang>>,
     /// In the order of loading.
     files: Vec<SpellFile>,
 }
 
 impl Store {
     pub(crate) fn get(&self, file: SpellFile) -> Option<&Slang> {
-        self.arena.get(file.0).map(Box::as_ref)
+        self.arena.get(file.0).map(Rc::as_ref)
+    }
+
+    pub(crate) fn get_rc(&self, file: SpellFile) -> Option<Rc<Slang>> {
+        self.arena.get(file.0).cloned()
     }
 
     fn last_of(&self, files: &[SpellFile], wanted: impl Fn(&Slang) -> bool) -> Option<SpellFile> {
@@ -75,7 +80,7 @@ pub(crate) fn with_store<R>(read: impl FnOnce(&Store) -> R) -> R {
 
 /// Takes all spell files out; every [`SpellFile`] is stale from here on. The caller has cleared the
 /// [`Language`] entries that point at them.
-pub(crate) fn take_all() -> impl Iterator<Item = Box<Slang>> {
+pub(crate) fn take_all() -> impl Iterator<Item = Rc<Slang>> {
     let removed: Vec<_> = STORE.with_borrow_mut(|store| {
         let files = core::mem::take(&mut store.files);
         let remove = |file: SpellFile| store.arena.remove(file.0);
@@ -87,7 +92,7 @@ pub(crate) fn take_all() -> impl Iterator<Item = Box<Slang>> {
 impl SpellFile {
     fn insert(slang: Box<Slang>) -> Self {
         STORE.with_borrow_mut(|store| {
-            let file = Self(store.arena.insert(slang));
+            let file = Self(store.arena.insert(Rc::new(*slang)));
             store.files.push(file);
             file
         })
@@ -116,6 +121,17 @@ impl SpellFile {
         STORE.with_borrow(|store| store.arena.contains(self.0))
     }
 
+    /// Returns a reference-counted snapshot of the spell file, `None` when it was freed.
+    /// Does not report a stale error when a script freed spell files meanwhile.
+    pub(crate) fn snapshot(self) -> Option<Rc<Slang>> {
+        STORE.with_borrow(|store| store.get_rc(self))
+    }
+
+    /// Calls `read` with the spell file; `None` when it was freed (without reporting `E685`).
+    pub(crate) fn try_read<R>(self, read: impl FnOnce(&Slang) -> R) -> Option<R> {
+        STORE.with_borrow(|store| store.get(self).map(read))
+    }
+
     /// Calls `read` with the spell file; `None` when it was freed. `read` cannot load or free files.
     #[track_caller]
     pub(crate) fn read<R>(self, read: impl FnOnce(&Slang) -> R) -> Option<R> {
@@ -129,30 +145,68 @@ impl SpellFile {
     /// Calls `change` with the spell file; does nothing when it was freed.
     #[track_caller]
     pub(crate) fn change<R>(self, change: impl FnOnce(&mut Slang) -> R) -> Option<R> {
-        let result = STORE.with_borrow_mut(|store| {
-            store
-                .arena
-                .get_mut(self.0)
-                .map(|slang| change(slang.as_mut()))
+        let (live, result) = STORE.with_borrow_mut(|store| {
+            let Some(slot) = store.arena.get_mut(self.0) else {
+                return (false, None);
+            };
+            (true, Rc::get_mut(slot).map(change))
         });
-        if result.is_none() {
+        if !live {
             report_stale("spell file changed", self);
         }
         result
+    }
+
+    /// Takes the spell file out for an out-of-borrow rebuild (`reload`, `:mkspell`), leaving an
+    /// empty placeholder in its slot meanwhile.
+    pub(crate) fn take_for_edit(self) -> Option<Box<Slang>> {
+        let old = STORE.with_borrow_mut(|store| {
+            let slot = store.arena.get_mut(self.0)?;
+            Some(core::mem::replace(slot, Rc::new(Slang::new())))
+        });
+        let Some(old) = old else {
+            report_stale("spell file changed", self);
+            return None;
+        };
+        match Rc::try_unwrap(old) {
+            Ok(slang) => Some(Box::new(slang)),
+            Err(shared) => {
+                // Another snapshot still holds the old dictionaries; start a fresh Slang keeping
+                // the identity metadata that `clear` preserves.
+                let mut fresh = Box::new(Slang::new());
+                fresh.sl_name = shared.sl_name.clone();
+                fresh.sl_fname = shared.sl_fname.clone();
+                fresh.sl_add = shared.sl_add;
+                fresh.sl_nobreak = shared.sl_nobreak;
+                Some(fresh)
+            }
+        }
+    }
+
+    /// Places a rebuilt spell file back into its slot (if it was not freed meanwhile).
+    pub(crate) fn put_back(self, slang: Box<Slang>) {
+        let replaced = STORE.with_borrow_mut(|store| {
+            let slot = store.arena.get_mut(self.0)?;
+            *slot = Rc::new(*slang);
+            Some(())
+        });
+        if replaced.is_none() {
+            report_stale("spell file changed", self);
+        }
     }
 
     /// Reads the words of the file again from `path`; leaves it empty when that fails.
     #[track_caller]
     pub(crate) fn reload(self, path: &CStr) {
         // Reading gives messages. The store is not borrowed then, and has an empty file meanwhile.
-        let Some(mut slang) = self.change(core::mem::take) else {
+        let Some(mut slang) = self.take_for_edit() else {
             return;
         };
         clear(&mut slang);
         if !spell_file_read::read_into(path, &mut slang, false) {
             clear(&mut slang);
         }
-        self.change(|listed| *listed = slang);
+        self.put_back(slang);
     }
 }
 

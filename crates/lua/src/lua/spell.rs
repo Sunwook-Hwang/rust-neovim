@@ -51,29 +51,31 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
     let mut capital_column = -1i32;
     let mut output = 0;
     lua.create_table(0, 0);
-    while position < bytes.len() {
-        let rest = &text.to_bytes_with_nul()[position..];
-        let checked =
-            crate::spell::lookup::check(cur_win.as_ref(), rest, Some(&mut capital_column), false);
-        if let Some(attribute) = checked.bad {
-            lua.create_table(3, 0);
-            lua.push_bytes(&rest[..checked.len]);
-            lua.raw_seti(-2, 1);
-            let result = spell_attr_name(attribute);
-            debug_assert!(result.is_some());
-            if let Some(tag) = result {
-                lua.push_cstr(tag);
-            } else {
-                lua.push_nil();
+    {
+        let checker = crate::spell::lookup::LineChecker::new(cur_win.as_ref());
+        while position < bytes.len() {
+            let rest = &text.to_bytes_with_nul()[position..];
+            let checked = checker.check(rest, Some(&mut capital_column), false);
+            if let Some(attribute) = checked.bad {
+                lua.create_table(3, 0);
+                lua.push_bytes(&rest[..checked.len]);
+                lua.raw_seti(-2, 1);
+                let result = spell_attr_name(attribute);
+                debug_assert!(result.is_some());
+                if let Some(tag) = result {
+                    lua.push_cstr(tag);
+                } else {
+                    lua.push_nil();
+                }
+                lua.raw_seti(-2, 2);
+                lua.push_integer(position as isize + 1);
+                lua.raw_seti(-2, 3);
+                output += 1;
+                lua.raw_seti(-2, output);
             }
-            lua.raw_seti(-2, 2);
-            lua.push_integer(position as isize + 1);
-            lua.raw_seti(-2, 3);
-            output += 1;
-            lua.raw_seti(-2, output);
+            position += checked.len;
+            capital_column = capital_column.wrapping_sub(checked.len as i32);
         }
-        position += checked.len;
-        capital_column = capital_column.wrapping_sub(checked.len as i32);
     }
     cur_win.write(win::SPELL, saved);
     1

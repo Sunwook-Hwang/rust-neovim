@@ -293,7 +293,11 @@ pub fn lookup_ftrie_word_by_nr(
 /// and add them as suggestions.
 pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &Language) {
     let slang_file = lp.lp_slang;
-    slang_file.read(|slang| {
+    let Some(slang_rc) = slang_file.snapshot() else {
+        return;
+    };
+    let slang = slang_rc.as_ref();
+    {
         if !slang.record_sounddone(good_bytes, score as i16) {
             return;
         }
@@ -422,7 +426,7 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
                 }
             }
         }
-    });
+    }
 }
 
 #[cfg(test)]

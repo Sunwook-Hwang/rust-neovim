@@ -1,13 +1,15 @@
 //! Word/prefix/compound trees share one Rust lookup state and dictionary owner.
 use crate::{
+    regex_engine::Program,
     spell_characters::{self as characters},
     spell_dictionary::{self as dictionary},
-    spell_files::{self, Store},
+    spell_files,
     spell_models::{Language, Slang, byte_at, child_at, index_at},
     spell_window::SpellBlock,
 };
 use reovim_base::upcalls::emsg_cstr;
 use reovim_base::{mbyte::head_off, typed_refs::LiveWindow};
+use std::rc::Rc;
 
 const OPT_SPO_FLAG_CAMEL: u32 = 1;
 const HLF_SPB: i32 = 37;
@@ -30,10 +32,241 @@ impl Checked {
     }
 }
 
+/// One resolved language entry (`Language` metadata + reference-counted `Slang` dictionary).
+struct ResolvedLanguage {
+    lang: Language,
+    slang: Rc<Slang>,
+}
+
+/// Resolved languages for one checked line, stored inline for up to 3 languages so redrawing
+/// a spell-checked line does no heap allocation and no per-word `STORE` / `Rc` lookup.
+enum ResolvedLanguages {
+    Empty,
+    One([ResolvedLanguage; 1]),
+    Two([ResolvedLanguage; 2]),
+    Three([ResolvedLanguage; 3]),
+    Many(Vec<ResolvedLanguage>),
+}
+
+impl ResolvedLanguages {
+    fn resolve(languages: &[Language]) -> Self {
+        if languages.is_empty() {
+            return Self::Empty;
+        }
+        spell_files::with_store(|store| {
+            let mut iter = languages.iter().filter_map(|&lang| {
+                store
+                    .get_rc(lang.lp_slang)
+                    .map(|slang| ResolvedLanguage { lang, slang })
+            });
+            let Some(first) = iter.next() else {
+                return Self::Empty;
+            };
+            let Some(second) = iter.next() else {
+                return Self::One([first]);
+            };
+            let Some(third) = iter.next() else {
+                return Self::Two([first, second]);
+            };
+            let Some(fourth) = iter.next() else {
+                return Self::Three([first, second, third]);
+            };
+            let mut vec = Vec::with_capacity(languages.len());
+            vec.push(first);
+            vec.push(second);
+            vec.push(third);
+            vec.push(fourth);
+            vec.extend(iter);
+            Self::Many(vec)
+        })
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[ResolvedLanguage] {
+        match self {
+            Self::Empty => &[],
+            Self::One(a) => a,
+            Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Many(v) => v,
+        }
+    }
+}
+
+/// Per-line spell checker that resolves a window's spell block, languages, `'spelloptions'`,
+/// and `'spellcapcheck'` program once per line instead of per word.
+///
+/// Holds no `RefCell` borrow of the spell file store; drop before invoking user scripts or
+/// decoration providers.
+pub struct LineChecker<'a> {
+    window: LiveWindow<'a>,
+    block_options: u32,
+    cap_program: Option<Program>,
+    languages: ResolvedLanguages,
+}
+
+impl<'a> LineChecker<'a> {
+    /// Resolves the active languages and options of `window` once for checking words on a line.
+    pub fn new(window: LiveWindow<'a>) -> Self {
+        let block = SpellBlock::of_window(window);
+        let langs = block.languages();
+        let languages = ResolvedLanguages::resolve(&langs);
+        let block_options = block.options();
+        let cap_program = block.cap_program();
+        Self {
+            window,
+            block_options,
+            cap_program,
+            languages,
+        }
+    }
+
+    /// Checks the word that `text` starts with using the languages resolved for this line.
+    pub fn check(&self, text: &[u8], mut cap: Option<&mut i32>, mut count: bool) -> Checked {
+        let arabic = characters::arabic_shaping();
+        let first = text.first().copied().unwrap_or(0);
+        if first <= 32 {
+            return Checked::good(1);
+        }
+        let languages = self.languages.as_slice();
+        let Some(mut state) = MatchInfo::new(self.window, languages, text) else {
+            return Checked::good(1);
+        };
+        let m = &mut state;
+        let mut number = 0usize;
+        let mut wrong_caps = 0usize;
+        let mut is_camel = false;
+        if first.is_ascii_digit() {
+            let digits = |from: usize, is_digit: fn(&u8) -> bool| {
+                from + text[from..]
+                    .iter()
+                    .take_while(|&byte| is_digit(byte))
+                    .count()
+            };
+            number = match text {
+                [b'0', b'b' | b'B', ..] => digits(2, |byte| matches!(byte, b'0' | b'1')),
+                [b'0', b'x' | b'X', ..] => digits(2, u8::is_ascii_hexdigit),
+                _ => digits(0, u8::is_ascii_digit),
+            };
+        }
+        if characters::starts_word(self.window, text) {
+            if self.block_options & OPT_SPO_FLAG_CAMEL != 0 {
+                let block = SpellBlock::of_window(self.window);
+                (m.mi_fend, is_camel) = characters::camel_split(text, &block);
+            } else {
+                loop {
+                    m.mi_fend = advance(text, m.mi_fend, arabic);
+                    if m.byte(m.mi_fend) == 0
+                        || !characters::starts_word(self.window, &text[m.mi_fend..])
+                    {
+                        break;
+                    }
+                }
+            }
+            if cap.as_deref() == Some(&0)
+                && self.cap_program.is_some()
+                && !characters::upper(characters::decode_first_char(text).1)
+            {
+                wrong_caps = m.mi_fend;
+            }
+        }
+        if let Some(cap) = cap.as_deref_mut() {
+            *cap = -1;
+        }
+        m.mi_end = m.mi_fend;
+        if m.byte(m.mi_fend) != 0 {
+            m.mi_fend = advance(text, m.mi_fend, arabic);
+        }
+        characters::casefold_window(self.window, &text[..m.mi_fend], &mut m.mi_fword);
+        m.mi_fwordlen = characters::cstr_slice(&m.mi_fword).len() as i32;
+        if is_camel && m.mi_fwordlen > 0 {
+            m.mi_fword[m.mi_fwordlen as usize - 1] = 32;
+        }
+        m.mi_result = BAD;
+        m.mi_result2 = BAD;
+        for entry in m.languages {
+            m.mi_lp = &entry.lang;
+            let p = entry.slang.as_ref();
+            if p.sl_ftrie.is_empty() {
+                continue;
+            }
+            find(m, p, FOLD);
+            find(m, p, KEEP);
+            prefix(m, p, FOLD);
+            if p.sl_nobreak && m.mi_result == BAD && m.mi_result2 != BAD {
+                m.mi_result = m.mi_result2;
+                m.mi_end = m.mi_end2;
+            }
+            if count && m.mi_result == OK {
+                if m.mi_end < 254 {
+                    p.record_wordcount(&text[..m.mi_end], 1);
+                }
+                count = false;
+            }
+        }
+        let mut bad = None;
+        if m.mi_result != OK {
+            if number > 0 {
+                if m.mi_result == BAD || m.mi_result == BANNED {
+                    return Checked::good(number);
+                }
+            } else if !characters::starts_plain_word(self.window, text) {
+                if let Some(cap) = cap
+                    && let Some(program) = self.cap_program.clone()
+                {
+                    let mut matched = crate::regex_types::Match::new(Some(program), false);
+                    if matched.is_match_start(text)
+                        && let Some((_, end)) = matched.range(0)
+                    {
+                        *cap = end as i32;
+                    }
+                }
+                return Checked::good(advance(text, 0, arabic));
+            } else if m.mi_end == 0 {
+                m.mi_end = advance(text, 0, arabic);
+            } else if m.mi_result == BAD {
+                let first_lang = m.languages[0].slang.as_ref();
+                if first_lang.sl_nobreak && !first_lang.sl_ftrie.is_empty() {
+                    let saved = m.mi_result;
+                    m.mi_lp = &m.languages[0].lang;
+                    let mut at = 0;
+                    let mut folded = 0;
+                    loop {
+                        at = advance(text, at, arabic);
+                        folded = advance(&m.mi_fword, folded, arabic);
+                        if at >= m.mi_end {
+                            break;
+                        }
+                        m.mi_compoff = folded as i32;
+                        find(m, first_lang, COMPOUND);
+                        if m.mi_result != BAD {
+                            m.mi_end = at;
+                            break;
+                        }
+                    }
+                    m.mi_result = saved;
+                }
+            }
+            bad = Some(match m.mi_result {
+                BAD | BANNED => HLF_SPB,
+                RARE => HLF_SPR,
+                _ => HLF_SPL,
+            });
+        }
+        if wrong_caps > 0 && (m.mi_result == OK || m.mi_result == RARE) {
+            return Checked {
+                len: wrong_caps,
+                bad: Some(HLF_SPC),
+            };
+        }
+        Checked { len: m.mi_end, bad }
+    }
+}
+
 /// The word that is looked for. Its places (`mi_end` and the like) are offsets in `text`.
 struct MatchInfo<'a> {
     /// The languages of `mi_win`, and the one that is tried now.
-    languages: &'a [Language],
+    languages: &'a [ResolvedLanguage],
     mi_lp: &'a Language,
     /// The text from the word on, which ends at its first NUL or where the slice ends.
     text: &'a [u8],
@@ -62,10 +295,14 @@ struct MatchInfo<'a> {
 
 impl<'a> MatchInfo<'a> {
     /// `None` when `window` has no languages.
-    fn new(window: LiveWindow<'a>, languages: &'a [Language], text: &'a [u8]) -> Option<Self> {
+    fn new(
+        window: LiveWindow<'a>,
+        languages: &'a [ResolvedLanguage],
+        text: &'a [u8],
+    ) -> Option<Self> {
         Some(Self {
             languages,
-            mi_lp: languages.first()?,
+            mi_lp: &languages.first()?.lang,
             text,
             word: characters::cstr_slice(&text[..text.len().min(WORD_TEXT_LEN)]),
             mi_end: 0,
@@ -185,7 +422,7 @@ fn more(m: &mut MatchInfo<'_>) -> i32 {
     m.mi_fwordlen += len;
     len
 }
-fn prefix(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
+fn prefix(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
     let bytes = p.sl_ptrie.byts.as_slice();
     if bytes.is_empty() {
         return;
@@ -222,7 +459,7 @@ fn prefix(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
                 m.word,
                 characters::arabic_shaping(),
             ) as i32;
-            find(m, store, p, PREFIX);
+            find(m, p, PREFIX);
             if count == 0 {
                 break;
             }
@@ -254,7 +491,7 @@ fn clusters_between(text: &[u8], from: i32, to: i32, arabic: bool) -> i32 {
     count
 }
 
-fn find(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
+fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
     let arabic = characters::arabic_shaping();
     // The trees of words that keep their case see the text itself, the others the folded word.
     let kept = mode == KEEP || mode == KEEP_COMPOUND;
@@ -491,13 +728,10 @@ fn find(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
                 }
                 let languages = m.languages;
                 let mut language_index = 0;
-                while let Some(language) = languages.get(language_index) {
+                while let Some(entry) = languages.get(language_index) {
                     let next_p = if p.sl_nobreak {
-                        m.mi_lp = language;
-                        let Some(lang) = store.get(language.lp_slang) else {
-                            language_index += 1;
-                            continue;
-                        };
+                        m.mi_lp = &entry.lang;
+                        let lang = entry.slang.as_ref();
                         if lang.sl_ftrie.is_empty() || !lang.sl_nobreak {
                             language_index += 1;
                             continue;
@@ -506,10 +740,10 @@ fn find(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
                     } else {
                         p
                     };
-                    find(m, store, next_p, COMPOUND);
+                    find(m, next_p, COMPOUND);
                     if !p.sl_nobreak || m.mi_result == BAD {
                         m.mi_compoff = length;
-                        find(m, store, next_p, KEEP_COMPOUND);
+                        find(m, next_p, KEEP_COMPOUND);
                     }
                     if !p.sl_nobreak {
                         break;
@@ -573,155 +807,8 @@ fn find(m: &mut MatchInfo<'_>, store: &Store, p: &Slang, mode: i32) {
 /// can belong to it. `cap` is the column of a word that needs a capital: 0 when it is this one. It is
 /// -1 afterwards, or where 'spellcapcheck' matches behind the end of a sentence. The word is counted
 /// for `count`.
-pub fn check(
-    window: LiveWindow<'_>,
-    text: &[u8],
-    mut cap: Option<&mut i32>,
-    mut count: bool,
-) -> Checked {
-    let arabic = characters::arabic_shaping();
-    let first = text.first().copied().unwrap_or(0);
-    if first <= 32 {
-        return Checked::good(1);
-    }
-    let block = SpellBlock::of_window(window);
-    let langs = block.languages();
-    let Some(mut state) = MatchInfo::new(window, &langs, text) else {
-        return Checked::good(1);
-    };
-    let m = &mut state;
-    let mut number = 0usize;
-    let mut wrong_caps = 0usize;
-    let mut is_camel = false;
-    if first.is_ascii_digit() {
-        let digits = |from: usize, is_digit: fn(&u8) -> bool| {
-            from + text[from..]
-                .iter()
-                .take_while(|&byte| is_digit(byte))
-                .count()
-        };
-        number = match text {
-            [b'0', b'b' | b'B', ..] => digits(2, |byte| matches!(byte, b'0' | b'1')),
-            [b'0', b'x' | b'X', ..] => digits(2, u8::is_ascii_hexdigit),
-            _ => digits(0, u8::is_ascii_digit),
-        };
-    }
-    if characters::starts_word(window, text) {
-        if block.options() & OPT_SPO_FLAG_CAMEL != 0 {
-            (m.mi_fend, is_camel) = characters::camel_split(text, &block);
-        } else {
-            loop {
-                m.mi_fend = advance(text, m.mi_fend, arabic);
-                if m.byte(m.mi_fend) == 0 || !characters::starts_word(window, &text[m.mi_fend..]) {
-                    break;
-                }
-            }
-        }
-        if cap.as_deref() == Some(&0)
-            && block.cap_program().is_some()
-            && !characters::upper(characters::decode_first_char(text).1)
-        {
-            wrong_caps = m.mi_fend;
-        }
-    }
-    if let Some(cap) = cap.as_deref_mut() {
-        *cap = -1;
-    }
-    m.mi_end = m.mi_fend;
-    if m.byte(m.mi_fend) != 0 {
-        m.mi_fend = advance(text, m.mi_fend, arabic);
-    }
-    characters::casefold_window(window, &text[..m.mi_fend], &mut m.mi_fword);
-    m.mi_fwordlen = characters::cstr_slice(&m.mi_fword).len() as i32;
-    if is_camel && m.mi_fwordlen > 0 {
-        m.mi_fword[m.mi_fwordlen as usize - 1] = 32;
-    }
-    m.mi_result = BAD;
-    m.mi_result2 = BAD;
-    spell_files::with_store(|store| {
-        for language in m.languages {
-            m.mi_lp = language;
-            let Some(p) = store.get(language.lp_slang) else {
-                continue;
-            };
-            if p.sl_ftrie.is_empty() {
-                continue;
-            }
-            find(m, store, p, FOLD);
-            find(m, store, p, KEEP);
-            prefix(m, store, p, FOLD);
-            if p.sl_nobreak && m.mi_result == BAD && m.mi_result2 != BAD {
-                m.mi_result = m.mi_result2;
-                m.mi_end = m.mi_end2;
-            }
-            if count && m.mi_result == OK {
-                if m.mi_end < 254 {
-                    p.record_wordcount(&text[..m.mi_end], 1);
-                }
-                count = false;
-            }
-        }
-    });
-    let mut bad = None;
-    if m.mi_result != OK {
-        if number > 0 {
-            if m.mi_result == BAD || m.mi_result == BANNED {
-                return Checked::good(number);
-            }
-        } else if !characters::starts_plain_word(window, text) {
-            if let Some(cap) = cap
-                && let Some(program) = block.cap_program()
-            {
-                let mut matched = crate::regex_types::Match::new(Some(program), false);
-                if matched.is_match_start(text)
-                    && let Some((_, end)) = matched.range(0)
-                {
-                    *cap = end as i32;
-                }
-            }
-            return Checked::good(advance(text, 0, arabic));
-        } else if m.mi_end == 0 {
-            m.mi_end = advance(text, 0, arabic);
-        } else if m.mi_result == BAD {
-            spell_files::with_store(|store| {
-                let Some(first_lang) = store.get(m.languages[0].lp_slang) else {
-                    return;
-                };
-                if first_lang.sl_nobreak && !first_lang.sl_ftrie.is_empty() {
-                    let saved = m.mi_result;
-                    m.mi_lp = &m.languages[0];
-                    let mut at = 0;
-                    let mut folded = 0;
-                    loop {
-                        at = advance(text, at, arabic);
-                        folded = advance(&m.mi_fword, folded, arabic);
-                        if at >= m.mi_end {
-                            break;
-                        }
-                        m.mi_compoff = folded as i32;
-                        find(m, store, first_lang, COMPOUND);
-                        if m.mi_result != BAD {
-                            m.mi_end = at;
-                            break;
-                        }
-                    }
-                    m.mi_result = saved;
-                }
-            });
-        }
-        bad = Some(match m.mi_result {
-            BAD | BANNED => HLF_SPB,
-            RARE => HLF_SPR,
-            _ => HLF_SPL,
-        });
-    }
-    if wrong_caps > 0 && (m.mi_result == OK || m.mi_result == RARE) {
-        return Checked {
-            len: wrong_caps,
-            bad: Some(HLF_SPC),
-        };
-    }
-    Checked { len: m.mi_end, bad }
+pub fn check(window: LiveWindow<'_>, text: &[u8], cap: Option<&mut i32>, count: bool) -> Checked {
+    LineChecker::new(window).check(text, cap, count)
 }
 
 #[cfg(test)]

@@ -324,13 +324,22 @@ pub(crate) fn reovim_win_line<'w>(
     let mut last_column = false;
     let mut eol_pending = true;
     let mut fold_virtual = Vec::new();
+    let mut spell_checker = shared
+        .spell
+        .has_spell
+        .then(|| crate::spell::lookup::LineChecker::new(w));
     loop {
         text.hold(position);
         let mut match_conceal = 0;
         let mut decoration_conceal = 0;
         let mut decremented = false;
         if preparation.providers && position >= provider_end {
+            // Release any `Rc<Slang>` snapshot before invoking Lua decoration providers.
+            spell_checker = None;
             provider_end = crate::drawline::reovim_invoke_range_next(w, n, position, 100);
+            if shared.spell.has_spell {
+                spell_checker = Some(crate::spell::lookup::LineChecker::new(w));
+            }
             if !has_decor && crate::decoration::decor_has_more_decorations(n - 1) {
                 has_decor = true;
                 preparation.extra = true;
@@ -667,6 +676,7 @@ pub(crate) fn reovim_win_line<'w>(
                         &mut *line,
                         &text,
                         &mut shared.spell,
+                        spell_checker.as_ref(),
                         has_decor,
                         area.extmark,
                         next_line,

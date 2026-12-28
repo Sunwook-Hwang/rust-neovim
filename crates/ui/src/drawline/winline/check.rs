@@ -113,6 +113,7 @@ pub(super) fn kernel_check<'w>(
     line: &mut LineVars,
     text: &LineText<'_>,
     spell: &mut crate::screen::SpellVars,
+    spell_checker: Option<&crate::spell::lookup::LineChecker<'w>>,
     has_decor: bool,
     extmark: i32,
     next_line: &[u8],
@@ -187,12 +188,17 @@ pub(super) fn kernel_check<'w>(
                 None => text.tail(previous_column),
             };
             spell.capital_column -= previous_column;
-            let checked = crate::spell::lookup::check(
-                w,
-                word,
-                Some(&mut spell.capital_column),
-                spell.unchanged,
-            );
+            let checked = match spell_checker {
+                Some(checker) => {
+                    checker.check(word, Some(&mut spell.capital_column), spell.unchanged)
+                }
+                None => crate::spell::lookup::check(
+                    w,
+                    word,
+                    Some(&mut spell.capital_column),
+                    spell.unchanged,
+                ),
+            };
             let (length, mut kind) = (checked.len, checked.bad.unwrap_or(SPELL_COUNT));
             debug_assert!(length <= i32::MAX as usize);
             let length = length as i32;

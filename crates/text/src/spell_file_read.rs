@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{ffi::CStr, mem};
 use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
-use reovim_base::{grapheme, text_file::LineReader, unicode, utf8, utf8proc, uv_native};
+use reovim_base::{grapheme, text_file::LineReader, unicode, utf8, utf8proc};
 use std::{cell::RefCell, io::Read as _};
 
 const TRUNC: i32 = -1;
@@ -862,6 +862,16 @@ pub fn spell_file_read_error_message(code: i32) -> Option<&'static core::ffi::CS
     }
 }
 
+/// Error detail for `E5042`: nvim passes `ferror(fd)` (1 on a read error, not `errno`) to
+/// `strerror()`, producing OS error 1's message (`"Operation not permitted"` on POSIX).
+fn spell_file_read_other_error_text() -> String {
+    let formatted = std::io::Error::from_raw_os_error(1).to_string();
+    formatted
+        .strip_suffix(" (os error 1)")
+        .unwrap_or(&formatted)
+        .to_owned()
+}
+
 fn error_result(r: i32) -> bool {
     if let Some(msg) = spell_file_read_error_message(r) {
         semsg_fmt(msg.to_bytes(), &[]);
@@ -875,25 +885,12 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
             return false;
         }
         OTHER => {
-            let fallback;
-            let err_bytes = match r.error.as_ref().and_then(std::io::Error::raw_os_error) {
-                Some(code) => {
-                    uv_native::error::strerror(uv_native::error::uv_translate_sys_error(code))
-                        .to_bytes()
-                }
-                None => {
-                    fallback = r
-                        .error
-                        .as_ref()
-                        .map_or_else(String::new, ToString::to_string);
-                    fallback.as_bytes()
-                }
-            };
+            let err_text = spell_file_read_other_error_text();
             semsg_fmt(
                 b"E5042: Failed to read spell file %s: %s",
                 &[
                     FormatArg::Bytes(name.to_bytes()),
-                    FormatArg::Bytes(err_bytes),
+                    FormatArg::Bytes(err_text.as_bytes()),
                 ],
             );
             return false;
@@ -1282,6 +1279,12 @@ mod spell_file_read_safe_tests {
         assert_eq!(
             super::parse_compound_section(&mut short_r, &mut slang, 1),
             Err(FORM)
+        );
+
+        #[cfg(unix)]
+        assert_eq!(
+            super::spell_file_read_other_error_text(),
+            "Operation not permitted"
         );
     }
 }

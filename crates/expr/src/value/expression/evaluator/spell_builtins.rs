@@ -72,9 +72,10 @@ pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
             let bytes = text.to_bytes();
             let mut offset = 0usize;
             let mut capital = -1;
+            let checker = spell_lookup::LineChecker::new(cw.as_ref());
             while offset < bytes.len() {
                 let rest = &text.to_bytes_with_nul()[offset..];
-                let checked = spell_lookup::check(cw.as_ref(), rest, Some(&mut capital), false);
+                let checked = checker.check(rest, Some(&mut capital), false);
                 if let Some(kind) = checked.bad {
                     attr = kind;
                     bad_word = &bytes[offset..(offset + checked.len).min(bytes.len())];

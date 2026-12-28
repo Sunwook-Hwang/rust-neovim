@@ -227,6 +227,19 @@ fn at(byts: &[u8], i: i32) -> i32 {
 ///      banned words
 ///      word flags (rare, region, compounding)
 ///      word splitting for now
+/// Byte length of the leading UTF-8 character in `bytes`, matching C `utf_ptr2len()` on a
+/// NUL-terminated string: returns 0 for empty/NUL and 1 when a multi-byte lead is cut off by
+/// the end of the slice (where C reads the NUL byte).
+#[inline]
+fn utf_ptr2len(bytes: &[u8]) -> usize {
+    if bytes.is_empty() || bytes[0] == 0 {
+        0
+    } else {
+        let len = utf8::byte_length_slice(bytes);
+        if len > bytes.len() { 1 } else { len }
+    }
+}
+
 ///      "similar_chars()"
 ///      use "slang->sl_repsal" instead of "lp->lp_replang->sl_rep"
 fn trie_walk(
@@ -236,11 +249,20 @@ fn trie_walk(
     soundfold: bool,
     mut record_state: impl FnMut(i32),
 ) {
-    spell_files::with_store(|store| {
-        let Some(slang) = store.get(lp.lp_slang) else {
-            return;
-        };
-        let replang = lp.lp_replang.and_then(|file| store.get(file));
+    // Snapshot `Rc<Slang>` handles and drop the `STORE` borrow before walking, so
+    // `os_breakcheck()` / `add_sound_suggest()` never run while `STORE` is borrowed.
+    let (slang, replang) = spell_files::with_store(|store| {
+        (
+            store.get_rc(lp.lp_slang),
+            lp.lp_replang.and_then(|file| store.get_rc(file)),
+        )
+    });
+    let Some(slang) = slang else {
+        return;
+    };
+    let slang = slang.as_ref();
+    let replang = replang.as_deref();
+    {
         let arabic = characters::arabic_shaping();
         let window = reovim_base::live_state::current_window().expect("curwin is set");
         fn text_at(buf: &[u8], off: usize) -> &[u8] {
@@ -251,13 +273,6 @@ fn trie_walk(
                 0
             } else {
                 utf8::decode_with_length_slice(bytes).1
-            }
-        };
-        let utf_ptr2len = |bytes: &[u8]| -> usize {
-            if bytes.is_empty() || bytes[0] == 0 {
-                0
-            } else {
-                utf8::byte_length_slice(bytes)
             }
         };
         let utfc_ptr2len = |bytes: &[u8]| characters::cluster_len_spell(bytes, arabic);
@@ -1584,7 +1599,7 @@ fn trie_walk(
                 break;
             }
         }
-    });
+    }
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
@@ -1650,7 +1665,19 @@ impl SuggestProfile {
 
 #[cfg(test)]
 mod spell_suggest_walk_safe_tests {
-    use super::{last_word_offset, replace_cstr_prefix_in_place, skip_whitespace_len};
+    use super::{last_word_offset, replace_cstr_prefix_in_place, skip_whitespace_len, utf_ptr2len};
+
+    #[test]
+    fn utf_ptr2len_clamps_truncated_sequences_at_slice_end() {
+        assert_eq!(utf_ptr2len(b""), 0);
+        assert_eq!(utf_ptr2len(b"\0abc"), 0);
+        assert_eq!(utf_ptr2len(b"a"), 1);
+        assert_eq!(utf_ptr2len("ä".as_bytes()), 2);
+        // Truncated 2-byte / 3-byte lead sequences cut at NUL must return 1, matching C.
+        assert_eq!(utf_ptr2len(&[0xc3]), 1);
+        assert_eq!(utf_ptr2len(&[0xe2, 0x82]), 1);
+        assert_eq!(utf_ptr2len(&[0xf0, 0x9f, 0x98]), 1);
+    }
 
     #[test]
     fn skip_whitespace_and_last_word_offset_handle_spaces_and_tabs() {
