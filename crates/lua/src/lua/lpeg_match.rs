@@ -168,6 +168,9 @@ impl Stack for LuaStack<'_> {
 
 /// Pushes the library table and enters it as the global `lpeg`.
 pub(super) fn open(lua: LuaStack) {
+    if let Some(floor) = reovim_base::main_stack::floor() {
+        reovim_lpeg::set_stack_floor(floor);
+    }
     let library = lua.get_top() + 1;
     let metatable = library + 1;
     lua.create_table(0, 24);

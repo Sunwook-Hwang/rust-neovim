@@ -26,12 +26,20 @@ pub(crate) enum LpErr {
 thread_local! {
     /// Stack address at the outermost library call on this thread.
     static STACK_BASE: Cell<usize> = const { Cell::new(0) };
+    /// How far down the stack of this thread may go, 0 when nobody has said it.
+    static STACK_FLOOR: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Stack space the recursive algorithms (analyses, code generation,
 /// capture evaluation) may use, measured from the outermost library call.
-/// Deeper patterns raise "pattern too complex" instead of overflowing.
+/// Deeper patterns raise "pattern too complex" instead of overflowing. It is for
+/// threads without a [`set_stack_floor`]: a script can choose how small their stack is.
 const STACK_BUDGET: usize = 1 << 20;
+
+/// Lets the library use the stack of this thread down to the address `floor`.
+pub fn set_stack_floor(floor: usize) {
+    STACK_FLOOR.set(floor);
+}
 
 fn stack_addr() -> usize {
     let marker = 0u8;
@@ -43,7 +51,9 @@ pub(crate) fn stack_ok() -> bool {
     let here = stack_addr();
     STACK_BASE.with(|b| {
         let base = b.get();
-        base == 0 || base.abs_diff(here) < STACK_BUDGET
+        base == 0
+            || base.abs_diff(here) < STACK_BUDGET
+            || STACK_FLOOR.get() != 0 && here > STACK_FLOOR.get()
     })
 }
 

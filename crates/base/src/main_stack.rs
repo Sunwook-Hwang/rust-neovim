@@ -5,6 +5,7 @@
 //! the stack is large enough for every counted limit, and [`is_exhausted`] ends what no count does.
 
 use crate::libc_ext::{self, Limit};
+use core::cell::Cell;
 use core::hint::black_box;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::OnceLock;
@@ -19,6 +20,10 @@ const RLIMIT_STACK: i32 = 3;
 static FLOOR: AtomicUsize = AtomicUsize::new(0);
 /// The limit this process was started with, once `begin` has raised it.
 static INHERITED: OnceLock<Limit> = OnceLock::new();
+
+thread_local! {
+    static IS_MAIN: Cell<bool> = const { Cell::new(false) };
+}
 
 fn stack_pointer() -> usize {
     let mark = 0u8;
@@ -60,6 +65,7 @@ fn grow() -> u64 {
 
 /// Call once, first thing in `main`.
 pub fn begin() {
+    IS_MAIN.set(true);
     let size = if cfg!(target_os = "macos") {
         WANTED
     } else if cfg!(target_os = "linux") {
@@ -71,6 +77,12 @@ pub fn begin() {
     if usable != 0 {
         FLOOR.store(stack_pointer().saturating_sub(usable), Relaxed);
     }
+}
+
+/// The address down to which the stack may be used, `None` on other threads than the main one.
+pub fn floor() -> Option<usize> {
+    let floor = FLOOR.load(Relaxed);
+    (IS_MAIN.get() && floor != 0).then_some(floor)
 }
 
 /// Whether the main thread is too close to the end of its stack to evaluate anything nested.
