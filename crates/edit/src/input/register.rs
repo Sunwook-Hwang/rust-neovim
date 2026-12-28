@@ -7,7 +7,6 @@ use crate::input::buffer::OperatorArguments;
 use crate::value::List;
 pub use crate::value::abi_types::YankRegister;
 use crate::value::event::EventScope;
-use crate::value::operators::xmalloc_cstr;
 use core::{
     array,
     cell::{Cell, RefCell},
@@ -846,7 +845,9 @@ pub(super) fn register_contents(name: i32, flags: i32) -> *mut c_void {
         return ptr::from_mut(controller::list_of_lines(&register)).cast();
     }
     let lines = register.lines().iter().map(RegisterLine::as_bytes);
-    xmalloc_cstr(&joined_register_lines(lines, register.motion == 1)).cast()
+    reovim_base::heap_text::HeapText::concat(&joined_register_lines(lines, register.motion == 1))
+        .into_raw()
+        .cast()
 }
 
 fn put_reedit_in_typebuf(silent: bool) {

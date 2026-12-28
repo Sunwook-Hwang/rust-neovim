@@ -55,15 +55,7 @@ callback!(reovim_api_indirect_reovim_metadata_dictionary,safe,(arena:Option<&mut
 callback!(reovim_api_indirect_reovim_metadata_string,safe,(arena:Option<&mut Arena>,text:String)->String,{helpers::arena_string(arena,text)});
 callback!(reovim_api_indirect_reovim_ui_namespace_name,safe,(ns:u32)->*const u8,{extmark::describe(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
 
-fn format_bounded_c_prefix(prefix: &[u8], text: &[u8]) -> Vec<u8> {
-    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-    let mut out = Vec::with_capacity(prefix.len() + end);
-    out.extend_from_slice(prefix);
-    out.extend_from_slice(&text[..end]);
-    out
-}
-
-callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{reovim_base::errors::E_CMDWIN.as_ptr().cast()};helpers::set_error(&mut *error,0,helpers::bytes(text))});
+callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{b"Cannot change last window into float".as_slice()}else{reovim_base::errors::E_CMDWIN.to_bytes()};helpers::set_error(&mut *error,0,text)});
 callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
 callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
 callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::set_invalid_num(&mut *error,c"window handle",handle)});
@@ -73,8 +65,6 @@ callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,
 callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),highlight,check,history,&mut *clear)});
 
 callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*const u8,value:i64,error:*mut Error)->(),{let key=String{data:name.cast_mut(),size:core::ffi::CStr::from_ptr(name.cast()).to_bytes().len()};let object=Object{kind:2,data:ApiData{integer:value}};if let Some(mut variables)=crate::value::owned::OwnedDict::share_raw(dict).map(Variables::from){variables.set(&key,object,false,None,&mut *error);}});
-callback!(reovim_api_indirect_reovim_xdiff_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&mut *error,kind,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_xdiff_hunk_error,(error:*mut Error,text:*const u8)->(),{let msg=format_bounded_c_prefix(b"on_hunk: ",helpers::bytes(text));helpers::set_error(&mut *error,0,&msg)});
 callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,safe,()->(),{extmark::free_all()});
 callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->(),{ui::free_all()});
 
@@ -82,18 +72,3 @@ callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut
 callback!(reovim_api_direct_nvim__chan_set_detach,(id:u64,detach:bool,error:*mut Error)->(),{vim::channel_detach(id,detach,&mut *error)});
 callback!(reovim_api_direct_nvim_command,(command:String,error:*mut Error)->(),{vimscript::command(command,&mut *error)});
 callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),0,true,false,&mut *clear)});
-
-#[cfg(test)]
-mod incoming_safe_tests {
-    use super::format_bounded_c_prefix;
-
-    #[test]
-    fn bounded_prefix_stops_at_nul() {
-        assert_eq!(format_bounded_c_prefix(b"Lua: ", b"boom"), b"Lua: boom");
-        assert_eq!(
-            format_bounded_c_prefix(b"invalid key: ", b"foo\0bar"),
-            b"invalid key: foo"
-        );
-        assert_eq!(format_bounded_c_prefix(b"on_hunk: ", b""), b"on_hunk: ");
-    }
-}

@@ -23,10 +23,6 @@ pub(crate) use crate::completion::user::{
 use crate::completion::user::{
     reovim_get_user_cmd_complete, reovim_get_user_cmd_flags, reovim_get_user_cmd_nargs,
 };
-pub use crate::completion::user::{
-    reovim_uc_nargs_upper_bound as uc_nargs_upper_bound,
-    reovim_uc_split_args_iter as uc_split_args_iter,
-};
 pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;

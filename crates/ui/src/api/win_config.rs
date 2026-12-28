@@ -85,14 +85,6 @@ use reovim_state::typed_refs::{
     FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
-fn cstr_bytes<'a>(p: *const u8) -> &'a [u8] {
-    if p.is_null() {
-        return &[];
-    }
-    // SAFETY: Caller supplies a valid NUL-terminated string pointer when it is non-null.
-    unsafe { helpers::bytes(p) }
-}
-
 pub(super) fn borrowed_cstrn(bytes: &[u8]) -> String {
     let size = helpers::truncate_at_nul(bytes).len();
     String {
@@ -790,9 +782,7 @@ fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
             let border_items: [Object; 8] = core::array::from_fn(|i| {
                 // The window keeps the bytes after `cfg` is gone.
                 let s = borrowed_cstrn(&border.chars[i]);
-                let name = cstr_bytes(crate::highlight_group::boundary::reovim_group_syn_id2name(
-                    border.hl_ids[i],
-                ));
+                let name = crate::highlight_group::group_name(border.hl_ids[i]).to_bytes();
                 if name.is_empty() {
                     return string_object(s);
                 }

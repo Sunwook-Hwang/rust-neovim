@@ -133,39 +133,4 @@ pub mod retired {
         reovim_upcall_ev_ac_trigger_cursorhold as trigger_cursorhold,
         reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,
     };
-
-    pub unsafe extern "C-unwind" fn aucmd_span_pattern(
-        pat: *const u8,
-        start: *mut *const u8,
-    ) -> usize {
-        // SAFETY: `pat` is a NUL-terminated C string and `start` is a valid out-pointer.
-        unsafe {
-            let bytes = core::ffi::CStr::from_ptr(pat.cast()).to_bytes();
-            let (offset, len) = reovim_base::text::autocmd_pattern_span_bytes(bytes);
-            start.write(pat.add(offset));
-            len
-        }
-    }
-
-    pub unsafe extern "C-unwind" fn check_nomodeline(argp: *mut *mut u8) -> bool {
-        // SAFETY: `*argp` is a valid NUL-terminated C string.
-        unsafe {
-            let bytes = core::ffi::CStr::from_ptr((*argp).cast()).to_bytes();
-            if let Some(offset) = reovim_base::text::strip_nomodeline_prefix(bytes) {
-                *argp = (*argp).add(offset);
-                false
-            } else {
-                true
-            }
-        }
-    }
-
-    pub unsafe extern "C-unwind" fn aupat_is_buflocal(pat: *const u8, patlen: i32) -> bool {
-        if pat.is_null() || patlen < 0 {
-            return false;
-        }
-        // SAFETY: Caller guarantees `pat` is readable for `patlen` bytes.
-        let slice = unsafe { core::slice::from_raw_parts(pat, patlen as usize) };
-        reovim_base::text::is_buflocal_pattern(slice)
-    }
 }

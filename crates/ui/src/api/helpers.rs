@@ -476,22 +476,6 @@ pub extern "C" fn arena_dict(arena: Option<&mut Arena>, n: usize) -> Dict {
 pub extern "C" fn arena_string(arena: Option<&mut Arena>, s: String) -> String {
     arena_bytes(arena, string_bytes(&s))
 }
-fn cbuf_slice(bytes: &[u8]) -> String {
-    String {
-        data: alloc_nul_bytes(bytes),
-        size: bytes.len(),
-    }
-}
-/// # Safety
-/// Retains Neovim's `cstr_to_string` C entry point contract (`p` is null or a valid NUL-terminated string pointer).
-pub unsafe extern "C" fn cstr(p: *const u8) -> String {
-    if p.is_null() {
-        empty_string()
-    } else {
-        // SAFETY: Caller passes a valid NUL-terminated string pointer.
-        cbuf_slice(unsafe { bytes(p) })
-    }
-}
 /// A NUL-terminated heap copy of `s` up to its first NUL (`string_to_cstr`).
 pub(crate) fn string_cstr(s: &String) -> *mut u8 {
     alloc_nul_bytes(text_bytes(s))

@@ -719,18 +719,6 @@ pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
-    pos: *mut Position,
-    start: *mut i32,
-    end: *mut i32,
-) {
-    let win = super::curwin_live();
-    // SAFETY: Caller supplies a valid `Position` pointer and optional mutable `start`/`end` pointers.
-    unsafe {
-        crate::cursor::plines::vvcol(win, &mut *pos, start.as_mut(), None, end.as_mut());
-    }
-}
-
 pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
 
 pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {

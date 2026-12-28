@@ -31,7 +31,6 @@ pub(super) use crate::completion::ex_getln_retired::{
     c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append,
 };
 pub(super) use crate::completion::user_context::usercmd_retired::uc_mods;
-pub(super) use crate::completion::user_context::usercmd_retired::uc_split_args_iter;
 pub(super) use crate::event::rpc_channel::retired::{rpc_send_call, rpc_send_event};
 pub(super) use crate::input::buffer::retired::vgetc;
 pub(super) use crate::lua::converter::treesitter::retired::nlua_treesitter_init;
@@ -180,21 +179,18 @@ pub(super) fn ask_debug_command() -> Option<std::ffi::CString> {
 
 /// The words of the argument of a user command, as `<f-args>` splits them.
 pub(super) fn split_command_words(argument: &core::ffi::CStr) -> Vec<Vec<u8>> {
-    let length = argument.count_bytes();
-    let (mut end, mut size) = (0, 0);
-    let mut word = vec![0; length];
+    let input = argument.to_bytes();
+    if input.is_empty() {
+        return Vec::new();
+    }
+    let mut end = 0;
+    let mut word = vec![0; input.len()];
     let mut words = Vec::new();
     loop {
-        // SAFETY: `argument` has `length` bytes, and no word is longer.
-        let done = unsafe {
-            uc_split_args_iter(
-                argument.as_ptr().cast(),
-                length,
-                &mut end,
-                word.as_mut_ptr(),
-                &mut size,
-            )
-        };
+        let (next_end, size, done) = reovim_base::text::split_user_cmd_arg(input, end, &mut word);
+        if !done {
+            end = next_end;
+        }
         if size > 0 {
             words.push(word[..size].to_vec());
         }

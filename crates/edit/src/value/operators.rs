@@ -378,27 +378,6 @@ impl XmallocLineBuf {
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
-
-    /// Allocates a NUL-terminated `xmalloc` buffer containing the assembled bytes for `ml_replace`.
-    pub(crate) fn into_xmalloc_cstr(self) -> *mut u8 {
-        xmalloc_cstr(&[&self.0])
-    }
-}
-
-/// Allocates a NUL-terminated `xmalloc` buffer with `parts` one after the other, each copied once.
-pub(crate) fn xmalloc_cstr(parts: &[&[u8]]) -> *mut u8 {
-    let len = parts.iter().map(|part| part.len()).sum::<usize>();
-    // SAFETY: `xmalloc` returns a new writable buffer of `len + 1` bytes, and the parts together have `len`.
-    unsafe {
-        let start = crate::foundations::memory_retired::xmalloc(len + 1).cast::<u8>();
-        let mut end = start;
-        for part in parts {
-            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
-            end = end.add(part.len());
-        }
-        *end = 0;
-        start
-    }
 }
 
 /// Pure Safe Rust builder for right-shifted block lines in `shift_block`.

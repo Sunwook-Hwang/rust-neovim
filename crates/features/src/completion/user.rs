@@ -4,10 +4,7 @@ use super::*;
 pub use reovim_base::text::{
     split_user_cmd_arg, uc_nargs_upper_bound_bytes, validate_user_cmd_name,
 };
-pub use reovim_state::completion_facade::user::{
-    reovim_ends_excmd, reovim_uc_nargs_upper_bound, reovim_uc_split_args_iter,
-    reovim_uc_validate_name,
-};
+pub use reovim_state::completion_facade::user::reovim_ends_excmd;
 fn choice(names: &[&core::ffi::CStr], index: i32) -> *mut u8 {
     names
         .get(index as usize)

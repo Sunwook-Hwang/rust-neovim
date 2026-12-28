@@ -319,7 +319,6 @@ pub(super) use crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck as line
 
 pub(super) use crate::ffi::libc_ext::fclose;
 
-pub(super) use crate::autocmd::retired::check_nomodeline;
 pub(super) use crate::filesystem::operations::os_mkdir;
 pub(super) use crate::message::reovim_msg_start as msg_start;
 pub(crate) use crate::message::reovim_redirecting as redirecting;

@@ -63,6 +63,7 @@ impl ApiObjectKind {
     }
 }
 /// Item view of an API `Array` received from a C/Lua/RPC caller.
+#[inline]
 pub fn array_items(arr: &ApiArray) -> &[ApiObject] {
     if arr.size == 0 || arr.items.is_null() {
         return &[];
@@ -71,6 +72,7 @@ pub fn array_items(arr: &ApiArray) -> &[ApiObject] {
     unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
 }
 /// Byte view of an API `String` received from a C/Lua/RPC caller.
+#[inline]
 pub fn string_bytes(s: &ApiString) -> &[u8] {
     if s.size == 0 || s.data.is_null() {
         return &[];
@@ -79,6 +81,7 @@ pub fn string_bytes(s: &ApiString) -> &[u8] {
     unsafe { core::slice::from_raw_parts(s.data, s.size) }
 }
 /// Pair view of an API `Dict` received from a C/Lua/RPC caller.
+#[inline]
 pub fn dict_pairs(d: &ApiDict) -> &[ApiPair] {
     if d.size == 0 || d.items.is_null() {
         return &[];
@@ -130,6 +133,7 @@ pub enum ApiValue<'a> {
 
 impl<'a> ApiValue<'a> {
     /// The value of `object`, or `None` when its `kind` is unknown.
+    #[inline]
     pub fn decode(object: &'a ApiObject) -> Option<Self> {
         let kind = ApiObjectKind::from_raw(object.kind)?;
         let data = &object.data;
@@ -154,6 +158,7 @@ impl<'a> ApiValue<'a> {
 }
 
 /// Moves the Lua reference out of `object`, which keeps `LUA_NOREF`, so that the caller owns it.
+#[inline]
 pub fn take_lua_ref(object: &mut ApiObject) -> Option<i32> {
     let Some(ApiValue::LuaRef(reference)) = ApiValue::decode(object) else {
         return None;
@@ -170,6 +175,7 @@ pub enum ContentMut<'a> {
     Scalar(&'a mut ApiObject),
 }
 
+#[inline]
 pub fn content_mut(object: &mut ApiObject) -> ContentMut<'_> {
     let value = ApiValue::decode(object);
     // SAFETY: a container holds `size` live elements, which belong to `object`, and `object` stays

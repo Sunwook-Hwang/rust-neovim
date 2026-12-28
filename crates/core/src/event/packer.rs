@@ -1,6 +1,7 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
-use crate::script::api_object::{
-    ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair, ApiString as String,
+use crate::script::api_object::{ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair};
+use crate::script::api_value::{
+    ApiValue, ContentMut, array_items, content_mut, dict_pairs, string_bytes, take_lua_ref,
 };
 
 /// Where packed bytes go: a buffer that is sent when it has no more room.
@@ -288,16 +289,6 @@ impl<S: Sink> PackWriter<'_, S> {
     }
 }
 
-#[inline]
-fn api_string_bytes<'a>(value: String) -> &'a [u8] {
-    if value.size == 0 || value.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Valid `ApiString` carries a readable `data[..size]` slice for `'a`.
-        unsafe { core::slice::from_raw_parts(value.data, value.size) }
-    }
-}
-
 enum ObjectView<'a> {
     Nil,
     Boolean(bool),
@@ -319,91 +310,78 @@ enum ObjectViewMut<'a> {
     Array(&'a mut [Object]),
     Dict(&'a mut [KeyValuePair]),
     Handle { kind: i32, value: i32 },
-    LuaRef(&'a mut i32),
+    LuaRef(&'a mut Object),
     ScriptRef(&'a mut Object),
     Other,
 }
 
 #[inline]
 fn view_object(value: &Object) -> ObjectView<'_> {
-    // SAFETY: `value.kind` identifies the active union arm of `value.data`, and array/dict pointers are valid for `size` elements.
-    unsafe {
-        match value.kind {
-            0 => ObjectView::Nil,
-            1 => ObjectView::Boolean(value.data.boolean),
-            2 => ObjectView::Integer(value.data.integer),
-            3 => ObjectView::Float(value.data.floating),
-            4 => ObjectView::String(api_string_bytes(value.data.string)),
-            5 => {
-                let array = value.data.array;
-                let items = if array.size == 0 || array.items.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(array.items, array.size)
-                };
-                ObjectView::Array(items)
-            }
-            6 => {
-                let dict = value.data.dict;
-                let pairs = if dict.size == 0 || dict.items.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(dict.items, dict.size)
-                };
-                ObjectView::Dict(pairs)
-            }
-            8..=10 => ObjectView::Handle {
-                kind: value.kind,
-                value: value.data.integer as i32,
-            },
-            _ => ObjectView::Other,
-        }
+    match ApiValue::decode(value) {
+        Some(ApiValue::Nil) => ObjectView::Nil,
+        Some(ApiValue::Boolean(b)) => ObjectView::Boolean(b),
+        Some(ApiValue::Integer(i)) => ObjectView::Integer(i),
+        Some(ApiValue::Float(f)) => ObjectView::Float(f),
+        Some(ApiValue::String(s)) => ObjectView::String(string_bytes(s)),
+        Some(ApiValue::Array(a)) => ObjectView::Array(array_items(a)),
+        Some(ApiValue::Dict(d)) => ObjectView::Dict(dict_pairs(d)),
+        Some(ApiValue::Buffer(n)) => ObjectView::Handle {
+            kind: 8,
+            value: n as i32,
+        },
+        Some(ApiValue::Window(n)) => ObjectView::Handle {
+            kind: 9,
+            value: n as i32,
+        },
+        Some(ApiValue::Tabpage(n)) => ObjectView::Handle {
+            kind: 10,
+            value: n as i32,
+        },
+        _ => ObjectView::Other,
     }
 }
 
 #[inline]
 fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
-    // SAFETY: `value.kind` identifies the active union arm of `value.data`, and array/dict pointers are valid for `size` elements.
-    unsafe {
-        match value.kind {
-            0 => ObjectViewMut::Nil,
-            1 => ObjectViewMut::Boolean(value.data.boolean),
-            2 => ObjectViewMut::Integer(value.data.integer),
-            3 => ObjectViewMut::Float(value.data.floating),
-            4 => ObjectViewMut::String(api_string_bytes(value.data.string)),
-            5 => {
-                let array = value.data.array;
-                let items = if array.size == 0 || array.items.is_null() {
-                    &mut []
-                } else {
-                    core::slice::from_raw_parts_mut(array.items, array.size)
-                };
-                ObjectViewMut::Array(items)
+    match content_mut(value) {
+        ContentMut::Elements(items) => ObjectViewMut::Array(items),
+        ContentMut::Pairs(pairs) => ObjectViewMut::Dict(pairs),
+        ContentMut::Scalar(obj) => {
+            if obj.kind == 7 {
+                return ObjectViewMut::LuaRef(obj);
             }
-            6 => {
-                let dict = value.data.dict;
-                let pairs = if dict.size == 0 || dict.items.is_null() {
-                    &mut []
-                } else {
-                    core::slice::from_raw_parts_mut(dict.items, dict.size)
-                };
-                ObjectViewMut::Dict(pairs)
+            if obj.kind == crate::script::api_object::SCRIPT_REF {
+                return ObjectViewMut::ScriptRef(obj);
             }
-            7 => ObjectViewMut::LuaRef(&mut value.data.lua_ref),
-            8..=10 => ObjectViewMut::Handle {
-                kind: value.kind,
-                value: value.data.integer as i32,
-            },
-            crate::script::api_object::SCRIPT_REF => ObjectViewMut::ScriptRef(value),
-            _ => ObjectViewMut::Other,
+            match ApiValue::decode(obj) {
+                Some(ApiValue::Nil) => ObjectViewMut::Nil,
+                Some(ApiValue::Boolean(b)) => ObjectViewMut::Boolean(b),
+                Some(ApiValue::Integer(i)) => ObjectViewMut::Integer(i),
+                Some(ApiValue::Float(f)) => ObjectViewMut::Float(f),
+                Some(ApiValue::String(s)) => ObjectViewMut::String(string_bytes(s)),
+                Some(ApiValue::Buffer(n)) => ObjectViewMut::Handle {
+                    kind: 8,
+                    value: n as i32,
+                },
+                Some(ApiValue::Window(n)) => ObjectViewMut::Handle {
+                    kind: 9,
+                    value: n as i32,
+                },
+                Some(ApiValue::Tabpage(n)) => ObjectViewMut::Handle {
+                    kind: 10,
+                    value: n as i32,
+                },
+                _ => ObjectViewMut::Other,
+            }
         }
     }
 }
 
 #[inline]
-fn consume_lua_ref(lua_ref: &mut i32) {
-    crate::upcalls::reovim_lua_free_ref(*lua_ref);
-    *lua_ref = super::packer_retired::LUA_NOREF;
+fn consume_lua_ref(value: &mut Object) {
+    if let Some(lua_ref) = take_lua_ref(value) {
+        crate::upcalls::reovim_lua_free_ref(lua_ref);
+    }
 }
 
 #[inline]
@@ -583,7 +561,7 @@ fn pack_object_inner<'a, S: Sink>(
                         active = Some(Frame::Dict(rest));
                     }
                     writer.ensure_room();
-                    writer.write_str(api_string_bytes(first.key));
+                    writer.write_str(string_bytes(&first.key));
                     next = Some(&mut first.value);
                 }
             }
@@ -736,7 +714,7 @@ fn pack_dict_prefix<S: Sink>(pairs: &[KeyValuePair], writer: &mut PackWriter<'_,
     while index < pairs.len() {
         let pair = &pairs[index];
         let room = writer.room();
-        let key = api_string_bytes(pair.key);
+        let key = string_bytes(&pair.key);
         // Header <= 5 bytes, primitive <= 9; both key/value checks stay ready.
         if room < 23 || key.len() > room - 23 || !matches!(pair.value.kind, 0..=3) {
             break;
@@ -752,7 +730,7 @@ fn pack_dict_prefix<S: Sink>(pairs: &[KeyValuePair], writer: &mut PackWriter<'_,
 fn pack_dict_remainder<S: Sink>(mut pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_, S>) {
     while let Some((pair, rest)) = pairs.split_first_mut() {
         let room = writer.room();
-        let key = api_string_bytes(pair.key);
+        let key = string_bytes(&pair.key);
         if room < 23 || key.len() > room - 23 || !leaf_fits(&pair.value, room - 5 - key.len()) {
             writer.ensure_room();
             writer.write_str(key);

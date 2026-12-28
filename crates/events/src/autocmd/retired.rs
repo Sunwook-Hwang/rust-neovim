@@ -23,9 +23,6 @@ use core::{
     ptr,
 };
 use reovim_base::{buffer_store::BufferNumber, cstr_arg::CStrArg, typed_refs::LiveBuffer};
-pub use reovim_state::autocmd_facade::retired::{
-    aucmd_span_pattern, aupat_is_buflocal, check_nomodeline,
-};
 
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
