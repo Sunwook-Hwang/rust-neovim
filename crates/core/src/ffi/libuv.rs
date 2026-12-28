@@ -25,7 +25,9 @@ const RUN_DEFAULT: i32 = 0;
 struct Align16(UnsafeCell<[u8; 16]>);
 
 /// Heap-pinned, 16-byte aligned zeroed storage for a native libuv object.
-pub(crate) struct Storage(Box<[Align16]>);
+///
+/// It stays on its thread: libuv reads and writes handles, loops and requests without a lock.
+pub(crate) struct Storage(Box<[Align16]>, PhantomData<*mut c_void>);
 
 impl Storage {
     pub(crate) fn new(len: usize) -> Self {
@@ -34,7 +36,7 @@ impl Storage {
         let blocks = len.div_ceil(16);
         let mut storage = Vec::with_capacity(blocks);
         storage.resize_with(blocks, || Align16(UnsafeCell::new([0; 16])));
-        Self(storage.into_boxed_slice())
+        Self(storage.into_boxed_slice(), PhantomData)
     }
 
     #[inline]
@@ -656,7 +658,7 @@ struct ReqEnvelope<T, Cb> {
     data: T,
 }
 
-fn submit_envelope<K, T, Cb: DoneFn<T>>(
+fn submit_envelope<K, T: 'static, Cb: DoneFn<T>>(
     kind: i32,
     data: T,
     on_done: Cb,
@@ -700,7 +702,7 @@ extern "C" fn on_dns_done<T>(req: DoneReq<'_>, status: i32, addresses: *mut c_vo
     (boxed.on_done)(boxed.data, status, addresses);
 }
 
-pub(crate) fn submit_tcp_connect<T>(
+pub(crate) fn submit_tcp_connect<T: 'static>(
     socket: Open<'_, Tcp>,
     address: &SocketStorage,
     data: T,
@@ -711,7 +713,7 @@ pub(crate) fn submit_tcp_connect<T>(
     })
 }
 
-pub(crate) fn submit_pipe_connect<T>(
+pub(crate) fn submit_pipe_connect<T: 'static>(
     pipe: Open<'_, Pipe>,
     name: CStrArg<'_>,
     data: T,
@@ -723,7 +725,7 @@ pub(crate) fn submit_pipe_connect<T>(
     });
 }
 
-pub(crate) fn submit_getaddrinfo<T>(
+pub(crate) fn submit_getaddrinfo<T: 'static>(
     loop_: Loop<'_>,
     node: Option<CStrArg<'_>>,
     service: Option<CStrArg<'_>>,
@@ -754,7 +756,7 @@ fn finish_write<T>(payload: WritePayload<T>, status: i32) {
 
 /// Submits an asynchronous `uv_write` of `&bytes[from..]`, holding `bytes` alive until completion
 /// and dropping `bytes` before invoking `on_done`.
-pub(crate) fn submit_write<T>(
+pub(crate) fn submit_write<T: 'static>(
     stream: Native<'_, Stream>,
     bytes: Rc<Vec<u8>>,
     from: usize,
