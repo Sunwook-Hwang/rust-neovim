@@ -387,11 +387,6 @@ pub(super) fn reovim_terminal_refresh_terminal(term: &TermData) {
     let Some(mut buffer) = number.get_mut() else {
         return;
     };
-    if emulator::busy(term) {
-        // Reached from editor code run by an emulator callback: retry later.
-        reovim_terminal_invalidate_terminal(term, -1, -1);
-        return;
-    }
     let n = buffer.as_ref().line_count();
     let resized = reovim_terminal_refresh_size(term);
     reovim_terminal_refresh_scrollback(term, &mut buffer);

@@ -3,6 +3,7 @@ use super::*;
 use super::{
     record::{TermData, TermRetainGuard},
     retired::{AUGROUP_ALL, EVENT_TERMREQUEST, VTERM_SELECTION_PRIMARY, VV_TERMREQUEST},
+    vterm::parser::StringFragment,
 };
 use crate::{
     api::{helpers::clear_error, variables::Variables},
@@ -319,19 +320,21 @@ pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, 
     clear_error(&mut err);
     status_redraw_buf(buffer.raw());
 }
-fn set_title(term: &TermData, title: &[u8]) {
+pub(super) fn set_title(term: &TermData, title: &[u8]) {
     if let Some(buffer) = BufferNumber::from(term.buf_handle.get()).get_mut() {
         reovim_terminal_buf_set_term_title(buffer, title);
     }
 }
-pub(super) fn reovim_term_settermprop(
-    prop: i32,
-    value: i32,
-    data: &[u8],
-    first: bool,
-    last: bool,
-    term: &TermData,
-) -> i32 {
+/// Adds a piece of a title. Returns the title when it is complete.
+pub(super) fn collect_title(term: &TermData, frag: &StringFragment<'_>) -> Option<Vec<u8>> {
+    let mut title = term.title.borrow_mut();
+    if frag.initial {
+        title.clear();
+    }
+    title.extend_from_slice(frag.bytes);
+    frag.final_.then(|| core::mem::take(&mut *title))
+}
+pub(super) fn reovim_term_settermprop(prop: i32, value: i32, term: &TermData) -> i32 {
     let on = value != 0;
     let invalidate = || refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
     match prop {
@@ -345,22 +348,6 @@ pub(super) fn reovim_term_settermprop(
             invalidate();
         }
         3 => term.in_altscreen.set(on),
-        4 => {
-            if first && last {
-                set_title(term, data);
-                return 1;
-            }
-            {
-                let mut title = term.title.borrow_mut();
-                if first {
-                    title.clear();
-                }
-                title.extend_from_slice(data);
-            }
-            if last {
-                set_title(term, &term.title.take());
-            }
-        }
         7 => {
             term.update_cursor(|cursor| cursor.shape = value);
             term.pending_cursor.set(true);

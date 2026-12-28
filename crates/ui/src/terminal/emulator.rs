@@ -1,18 +1,12 @@
 //! The emulator behind one `:terminal` and the host that receives its callbacks.
 //!
-//! Callbacks run while [`Vterm::input_write`] holds the emulator mutably, and
-//! some of them run arbitrary editor code (buffer-variable watchers on the
-//! title, the channel writer behind `output`). That code can reach the
-//! terminal again. While the emulator is in use:
+//! Callbacks run while the emulator is borrowed mutably, so none of them runs editor code. What
+//! has to run some (the channel writer behind `output`, watchers of `b:term_title`) is kept as an
+//! [`Effect`], and [`with`] carries it out when the borrow has ended. [`input`] stops at the end of
+//! each sequence that left an effect. Editor code thus finds the emulator free: it can write to
+//! it, resize it and read its cells, as a callback of nvim can.
 //!
-//! - Input ([`input`]) is queued and written right after the current call,
-//!   followed by one damage flush. A nested receive therefore skips its own
-//!   synchronized-output check; the outer receive still makes it.
-//! - Every other access is skipped, because [`with`] and [`get`] return `None`:
-//!   keys, mouse events, paste brackets, focus reports and palette updates are
-//!   dropped; the size check on resize and cell fetches are skipped (a fetch
-//!   reports failure); a refresh reschedules itself.
-//! - Destroying the terminal only ends its name; the caller of [`with`] still holds the state.
+//! Destroying the terminal only ends its name; the caller of [`with`] still holds the state.
 use super::{
     cells,
     record::TermData,
@@ -23,20 +17,20 @@ use super::{
         state::{Pos, Prop, PropValue, Rect, State},
     },
 };
-use core::{
-    cell::{Cell, RefCell},
-    mem,
-};
+use core::cell::RefCell;
 
 /// Size of the OSC 52 decode buffer.
 const SELECTION_BUFLEN: usize = 1024;
 
 pub(super) struct Emulator {
     vt: RefCell<Vterm>,
-    /// The emulator is borrowed by [`with`].
-    busy: Cell<bool>,
-    /// Input received while busy.
-    deferred: RefCell<Vec<u8>>,
+}
+
+/// What a callback leaves for the time after the borrow of the emulator: it can run editor code.
+enum Effect {
+    /// Bytes for the job.
+    Output(Vec<u8>),
+    Title(Vec<u8>),
 }
 
 /// Receives the emulator's callbacks for `term`.
@@ -44,6 +38,7 @@ pub(super) struct TermCallbacks<'a> {
     term: &'a TermData,
     /// URI an OSC 8 sequence set, applied to the pen by the state.
     uri: Option<i32>,
+    effects: Vec<Effect>,
 }
 
 impl Emulator {
@@ -54,8 +49,6 @@ impl Emulator {
         state.set_selection_callbacks(SELECTION_BUFLEN);
         Self {
             vt: RefCell::new(Vterm::with_state(state)),
-            busy: Cell::new(false),
-            deferred: RefCell::new(Vec::new()),
         }
     }
 }
@@ -70,67 +63,38 @@ pub(super) fn setup(term: &TermData) {
     });
 }
 
-struct BusyGuard<'a>(&'a Cell<bool>);
-
-impl Drop for BusyGuard<'_> {
-    fn drop(&mut self) {
-        self.0.set(false);
-    }
-}
-
-/// Runs `f` on the emulator of `term` with its host, then any input that
-/// arrived meanwhile. `None` if the emulator is already in use.
+/// Runs `f` on the emulator of `term` with its host, then what the callbacks left to do. `None`
+/// if a callback of the emulator asks.
 pub(super) fn with<R>(
     term: &TermData,
     f: impl FnOnce(&mut Vterm, &mut TermCallbacks<'_>) -> R,
 ) -> Option<R> {
-    let slot = &term.emulator;
-    if slot.busy.replace(true) {
-        return None;
-    }
-    let _guard = BusyGuard(&slot.busy);
-    let mut vt = slot.vt.borrow_mut();
-    let mut host = TermCallbacks { term, uri: None };
-    let r = f(&mut vt, &mut host);
-    if !slot.deferred.borrow().is_empty() {
-        loop {
-            let mut bytes = mem::take(&mut *slot.deferred.borrow_mut());
-            if bytes.is_empty() {
-                break;
-            }
-            vt.input_write(&bytes, &mut host);
-            let mut def = slot.deferred.borrow_mut();
-            if def.is_empty() {
-                bytes.clear();
-                *def = bytes;
-                break;
-            }
+    let mut host = TermCallbacks {
+        term,
+        uri: None,
+        effects: Vec::new(),
+    };
+    let r = f(&mut *term.emulator.vt.try_borrow_mut().ok()?, &mut host);
+    for effect in host.effects {
+        match effect {
+            Effect::Output(bytes) => reovim_terminal_send(term, &bytes),
+            Effect::Title(title) => requests::set_title(term, &title),
         }
-        // The queued input skipped the flush its own receive would do.
-        vt.screen.flush_damage(&mut host);
     }
     Some(r)
 }
 
-/// Reads the emulator of `term`. `None` while it is in use.
+/// Reads the emulator of `term`. `None` if a callback of the emulator asks.
 pub(super) fn get<R>(term: &TermData, f: impl FnOnce(&Vterm) -> R) -> Option<R> {
-    let slot = &term.emulator;
-    (!slot.busy.get()).then(|| f(&slot.vt.borrow()))
+    Some(f(&*term.emulator.vt.try_borrow().ok()?))
 }
 
-/// True while the emulator of `term` is in use.
-pub(super) fn busy(term: &TermData) -> bool {
-    term.emulator.busy.get()
-}
-
-/// `vterm_input_write`. Input that arrives while the emulator is in use runs
-/// after the current write; returns false in that case.
-pub(super) fn input(term: &TermData, bytes: &[u8]) -> bool {
-    if busy(term) {
-        term.emulator.deferred.borrow_mut().extend_from_slice(bytes);
-        return false;
+/// `vterm_input_write`.
+pub(super) fn input(term: &TermData, mut bytes: &[u8]) {
+    while let Some(Some(consumed)) = with(term, |vt, host| vt.input_write(bytes, host)) {
+        with(term, |vt, _| vt.state.end_sequence());
+        bytes = &bytes[consumed..];
     }
-    with(term, |vt, host| vt.input_write(bytes, host)).is_some()
 }
 
 /// `vterm_get_size`: (rows, cols).
@@ -161,11 +125,12 @@ impl ScreenCallbacks for TermCallbacks<'_> {
         refresh::reovim_term_movecursor(self.term, pos.row, pos.col);
     }
     fn settermprop(&mut self, prop: Prop, val: &PropValue<'_>) -> bool {
-        let (value, bytes, first, last) = match *val {
-            PropValue::Str(f) if prop == Prop::Title => (0, f.bytes, f.initial, f.final_),
-            _ => (val.int(), &[][..], false, false),
-        };
-        requests::reovim_term_settermprop(prop as i32, value, bytes, first, last, self.term) != 0
+        if let (Prop::Title, PropValue::Str(frag)) = (prop, val) {
+            let title = requests::collect_title(self.term, frag);
+            self.effects.extend(title.map(Effect::Title));
+            return true;
+        }
+        requests::reovim_term_settermprop(prop as i32, val.int(), self.term) != 0
     }
     fn bell(&mut self) {
         crate::ui::vim_beep(super::retired::K_OPT_BO_FLAG_TERM);
@@ -226,7 +191,10 @@ impl ScreenCallbacks for TermCallbacks<'_> {
         );
     }
     fn output(&mut self, bytes: &[u8]) {
-        reovim_terminal_send(self.term, bytes)
+        self.effects.push(Effect::Output(bytes.to_vec()));
+    }
+    fn pause(&self) -> bool {
+        !self.effects.is_empty()
     }
     fn take_pen_uri(&mut self) -> Option<i32> {
         self.uri.take()

@@ -172,9 +172,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
 }
 fn receive(term: &TermData, bytes: &[u8]) {
     let input = normalize_crlf(bytes, term.force_crlf());
-    if !emulator::input(term, &input) {
-        return;
-    }
+    emulator::input(term, &input);
     emulator::with(term, |vt, host| vt.screen.flush_damage(host));
     if term.sync_flush_pending.replace(false) {
         let height = emulator::size(term).map_or(0, |(rows, _)| rows);
