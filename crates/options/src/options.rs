@@ -3138,7 +3138,6 @@ fn do_syntax_autocmd(mut buffer: LiveBufferMut<'_>, changed: bool) {
     buffer.write(buf::FLAGS, flags | SYN_SET_FLAG);
     let name = buffer.read_cstr(buf::SYNTAX_OPTION).map(|t| t.to_owned());
     let buf_num = reovim_base::buffer_store::BufferNumber::of(buffer.as_ref());
-    drop(buffer);
     let mut event = crate::autocmd::AutoEvent::new(SYNTAX_EVENT, buf_num)
         .named(name.as_deref())
         .file(crate::autocmd::AutoText::BufferName);

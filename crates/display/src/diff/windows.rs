@@ -144,7 +144,6 @@ pub fn diff_win_options(window: LiveWindow<'_>, add_buffer: bool) {
     drop(kept);
     // Both of these run the OptionSet autocommands, which can close the window.
     let id = win.as_ref().id();
-    drop(win);
     horizontal_scroll(true);
     let Some(window) = open_window(id) else {
         return;

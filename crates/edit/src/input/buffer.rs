@@ -849,7 +849,7 @@ pub fn reovim_paste_repeat(count: i32) {
     }
     drop(keys_as_typed);
     if !aborted && count > 0 {
-        host::paste_lines(&mut line, count);
+        host::paste_lines(&line, count);
     }
 }
 /// Drain pending raw input bytes after an interrupt until input empties or a bare Ctrl-C arrives.
