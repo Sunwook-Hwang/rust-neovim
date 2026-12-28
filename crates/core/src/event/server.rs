@@ -287,14 +287,11 @@ pub fn stop(endpoint: &CStr, keep: bool) -> bool {
 macro_rules! export {
     ($c_name:literal, $entry:ident, |$endpoint:ident $(, $arg:ident: $ty:ty)*| -> $ret:ty $body:block) => {
         /// The C name of nvim. Nothing here calls it.
-        ///
-        /// # Safety
-        /// `endpoint` is null or a C string.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry(endpoint: *const u8 $(, $arg: $ty)*) -> $ret {
-            // SAFETY: as above.
-            let $endpoint =
-                (!endpoint.is_null()).then(|| unsafe { CStr::from_ptr(endpoint.cast()) });
+        pub extern "C" fn $entry(
+            endpoint: Option<reovim_base::cstr_arg::CStrArg<'_>> $(, $arg: $ty)*
+        ) -> $ret {
+            let $endpoint = endpoint.map(reovim_base::cstr_arg::CStrArg::text);
             $body
         }
     };

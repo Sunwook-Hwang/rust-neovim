@@ -415,22 +415,6 @@ pub(crate) mod os_hf {
     pub(crate) use crate::runtime_rs::uv::os::hrtime_ns as clock;
 }
 
-macro_rules! export {
-    (safe $name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
-        pub fn $name($($arg:$ty),*)->$ret {
-            // SAFETY: Single-threaded editor runtime; input loop, streams, and globals are live.
-            unsafe {$body}
-        }
-    };
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
-        /// # Safety
-        /// Storage, streams and arguments obey the pinned native input contract.
-        pub unsafe fn $name($($arg:$ty),*)->$ret {
-            // SAFETY: Caller upholds the enclosing unsafe fn and native input contract.
-            unsafe {$body}
-        }
-    };
-}
 pub fn reovim_input_start() {
     if !stream::is_closed(os_hf::STDIN.get()) {
         return;
@@ -517,26 +501,43 @@ pub fn reovim_veryfast_breakcheck() {
 pub fn enqueue_raw(keys: &[u8]) {
     OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(keys));
 }
-export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->usize,h,{
-    reovim_base::editor_globals::set_current_ui(channel);let mut text=keys.data.cast_const();let end=text.add(keys.size);
-    let key_bytes=os_hf::key_bytes();
-    while reovim_input_space()>=19 && text<end {
-        let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),INPUT_FLAGS,true,ptr::null_mut());
-        if size>0 {size=reovim_handle_mouse_event(&mut text,bytes.as_mut_ptr(),size);if size>0 {enqueue_raw(&bytes[..size as usize]);}continue;}
-        if *text == b'<' {
-            let remaining = core::slice::from_raw_parts(text, end.offset_from(text) as usize);
-            match skip_unrecognized_angle_token(remaining) {
+pub fn reovim_input_enqueue(channel: u64, keys: &[u8]) -> usize {
+    reovim_base::editor_globals::set_current_ui(channel);
+    let mut pos = 0usize;
+    let key_bytes = os_hf::key_bytes();
+    while reovim_input_space() >= 19 && pos < keys.len() {
+        let mut bytes = [0u8; 19];
+        if let Some((consumed, mut size)) =
+            crate::keycodes::trans_special_slice(&keys[pos..], INPUT_FLAGS, true, &mut bytes)
+        {
+            pos += consumed;
+            let (advance, new_size) = handle_mouse_event(&keys[pos..], &mut bytes, size);
+            pos += advance;
+            size = new_size;
+            if size > 0 {
+                enqueue_raw(&bytes[..size]);
+            }
+            continue;
+        }
+        if keys[pos] == b'<' {
+            match skip_unrecognized_angle_token(&keys[pos..]) {
                 Some(consumed) => {
-                    text = text.add(consumed);
+                    pos += consumed;
                     continue;
                 }
                 None => break,
             }
         }
-        if *text==key_bytes[0] {enqueue_raw(&[key_bytes[0],key_bytes[3],key_bytes[4]]);} else {enqueue_raw(&[*text]);}text=text.add(1);
+        if keys[pos] == key_bytes[0] {
+            enqueue_raw(&[key_bytes[0], key_bytes[3], key_bytes[4]]);
+        } else {
+            enqueue_raw(&[keys[pos]]);
+        }
+        pos += 1;
     }
-    let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c();consumed
-});
+    reovim_process_ctrl_c();
+    pos
+}
 fn check_multiclick(code: i32, grid: i32, row: i32, column: i32, skip: &mut bool) -> u8 {
     let (mask, should_skip) = MOUSE_CLICKS_STATE.with_borrow_mut(|clicks| {
         clicks.record_click(
@@ -553,19 +554,22 @@ fn check_multiclick(code: i32, grid: i32, row: i32, column: i32, skip: &mut bool
     }
     mask
 }
-export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->u32,h,{
-    let size_usize = size as usize;
-    let Some((code, kind)) = classify_mouse_event_header(core::slice::from_raw_parts(bytes, size_usize)) else {
-        return size;
+fn handle_mouse_event(remaining: &[u8], bytes: &mut [u8], size: usize) -> (usize, usize) {
+    let Some((code, kind)) = classify_mouse_event_header(&bytes[..size]) else {
+        return (0, size);
     };
     let key_bytes = os_hf::key_bytes();
     if kind != key_bytes[2]
-        || !(os_hf::mouse_ranges().iter().any(|range| code >= range[0] && code <= range[1])
+        || !(os_hf::mouse_ranges()
+            .iter()
+            .any(|range| code >= range[0] && code <= range[1])
             || code == MOUSE_MOVE)
     {
-        return size;
+        return (0, size);
     }
-    if let Some((mut column, mut row, advance)) = parse_mouse_coordinates(CStr::from_ptr((*text).cast()).to_bytes()) {
+    let mut advance = 0;
+    let until_nul = &remaining[..memchr::memchr(0, remaining).unwrap_or(remaining.len())];
+    if let Some((mut column, mut row, consumed)) = parse_mouse_coordinates(until_nul) {
         if column >= 0 && row >= 0 {
             column = column.min(reovim_base::live_state::screen_columns() - 1);
             row = row.min(reovim_base::live_state::screen_rows() - 1);
@@ -573,7 +577,7 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
             reovim_base::editor_globals::set_mouse_row(row);
             reovim_base::editor_globals::set_mouse_col(column);
         }
-        *text = (*text).add(advance);
+        advance = consumed;
     }
     let mut skip = false;
     let modifiers = check_multiclick(
@@ -584,17 +588,17 @@ export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->
         &mut skip,
     );
     if skip {
-        return 0;
+        return (advance, 0);
     }
     if modifiers != 0 {
         let mut buf = [0u8; 6];
-        buf[..size_usize].copy_from_slice(core::slice::from_raw_parts(bytes, size_usize));
-        let new_size = apply_mouse_modifiers(&mut buf, size_usize, modifiers, key_bytes);
-        core::slice::from_raw_parts_mut(bytes, new_size).copy_from_slice(&buf[..new_size]);
-        return new_size as u32;
+        buf[..size].copy_from_slice(&bytes[..size]);
+        let new_size = apply_mouse_modifiers(&mut buf, size, modifiers, key_bytes);
+        bytes[..new_size].copy_from_slice(&buf[..new_size]);
+        return (advance, new_size);
     }
-    size
-});
+    (advance, size)
+}
 pub fn reovim_input_enqueue_mouse(code: i32, modifier: u8, grid: i32, row: i32, column: i32) {
     let mut skip = false;
     let modifier = modifier | check_multiclick(code, grid, row, column, &mut skip);
@@ -683,11 +687,13 @@ pub fn reovim_process_ctrl_c() {
         reovim_base::editor_globals::set_got_int(true);
     }
 }
-export!(safe reovim_read_error_exit,()->!,_h,{
-    if reovim_base::editor_globals::silent_mode() {retired::getout(0);}
+pub fn reovim_read_error_exit() -> ! {
+    if reovim_base::editor_globals::silent_mode() {
+        retired::getout(0);
+    }
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-    crate::event::lifecycle::leave::reovim_preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
-});
+    crate::event::lifecycle::leave::preserve_exit(Some(c"Nvim: Error reading input, exiting...\n"))
+}
 fn try_read(dst: &mut [u8], change: i32) -> Option<i32> {
     if dst.is_empty() || OS_INPUT_BUF.with_borrow(OsInputBuffer::available) == 0 {
         return None;

@@ -33,8 +33,6 @@ use crate::startup::main_retired::{
     exit_set_quit_reason, exit_set_status, exit_shada_enabled, exit_stderr, exit_vimleave, os_exit,
 };
 
-use crate::ffi::libc_ext::exit;
-
 use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
 use reovim_wait_return as wait_return;
@@ -146,52 +144,57 @@ pub fn reovim_getout(mut status: i32) -> i32 {
 
 static PRESERVING: AtomicBool = AtomicBool::new(false);
 
+/// Editor fatal-exit path preserving swap files before shutting down.
+pub fn preserve_exit(message: Option<&CStr>) -> ! {
+    if PRESERVING.swap(true, Ordering::Relaxed) {
+        if super::used_stdin() {
+            // SAFETY: stdin fd 0 is the open descriptor that the input stream reads.
+            unsafe { stream::set_blocking(0, true) };
+        }
+        reovim_base::output_files::flush_all();
+        std::process::exit(2);
+    }
+    signal_reject_deadly();
+    if super::ui_client_channel_id() != 0 {
+        super::ui_client_stop();
+    }
+    if let Some(msg_cstr) = message {
+        let bytes = msg_cstr.to_bytes();
+        if !bytes.is_empty() {
+            exit_stderr(msg_cstr);
+            if bytes.last() != Some(&b'\n') {
+                exit_stderr(c"\n");
+            }
+        }
+    }
+    if super::ui_client_channel_id() != 0 {
+        os_exit(1);
+    }
+    reovim_upcall_l2s_ml_close_notmod();
+    let mut buf_ptr =
+        crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
+        if exit_buffer_has_swap(buf_ref) {
+            if message.is_some() {
+                exit_stderr(c"Nvim: preserving files...\n");
+            }
+            // SAFETY: Fatal-exit path on the main thread with live memline storage.
+            unsafe { reovim_upcall_l2s_ml_sync_all(0, 0, true) };
+            break;
+        }
+        buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
+    }
+    reovim_upcall_l2s_ml_close_all(false);
+    if message.is_some() {
+        exit_stderr(c"Nvim: Finished.\n");
+    }
+    getout(1)
+}
+
 /// # Safety
 /// The optional message is NUL-terminated. This is the editor's fatal-exit path.
 pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
-    // SAFETY: Fatal-exit path on the main thread; `message` is NULL or a valid NUL-terminated C string.
-    unsafe {
-        if PRESERVING.swap(true, Ordering::Relaxed) {
-            if super::used_stdin() {
-                stream::set_blocking(0, true);
-            }
-            reovim_base::output_files::flush_all();
-            exit(2);
-        }
-        signal_reject_deadly();
-        if super::ui_client_channel_id() != 0 {
-            super::ui_client_stop();
-        }
-        if !message.is_null() {
-            let msg_cstr = CStr::from_ptr(message);
-            let bytes = msg_cstr.to_bytes();
-            if !bytes.is_empty() {
-                exit_stderr(msg_cstr);
-                if bytes.last() != Some(&b'\n') {
-                    exit_stderr(c"\n");
-                }
-            }
-        }
-        if super::ui_client_channel_id() != 0 {
-            os_exit(1);
-        }
-        reovim_upcall_l2s_ml_close_notmod();
-        let mut buf_ptr =
-            crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-        while let Some(buf_ref) = LiveBuffer::from_raw(buf_ptr) {
-            if exit_buffer_has_swap(buf_ref) {
-                if !message.is_null() {
-                    exit_stderr(c"Nvim: preserving files...\n");
-                }
-                reovim_upcall_l2s_ml_sync_all(0, 0, true);
-                break;
-            }
-            buf_ptr = buf_ref.read(buf::NEXT).as_ptr();
-        }
-        reovim_upcall_l2s_ml_close_all(false);
-        if !message.is_null() {
-            exit_stderr(c"Nvim: Finished.\n");
-        }
-        getout(1)
-    }
+    // SAFETY: Caller passes NULL or a valid NUL-terminated C string.
+    let msg = (!message.is_null()).then(|| unsafe { CStr::from_ptr(message) });
+    preserve_exit(msg)
 }

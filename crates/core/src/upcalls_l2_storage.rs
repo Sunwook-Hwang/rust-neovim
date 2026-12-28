@@ -66,7 +66,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;
     pub safe fn reovim_upcall_l2s_update_unload(b: &mut LiveBufferMut<'_>, reload: bool);
     pub safe fn reovim_upcall_l2s_update_free(b: &mut LiveBufferMut<'_>);
-    pub fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;
+    pub safe fn reovim_upcall_l2s_attach_listener(buf: i32, cb: UpdateCallbacks) -> bool;
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 unsafe extern "Rust" {

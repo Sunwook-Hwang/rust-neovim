@@ -11,15 +11,9 @@ use crate::runtime_rs::uv::{
 };
 use core::{
     cell::{Cell, RefCell},
-    ffi::c_void,
     marker::PhantomData,
-    ptr,
 };
 use std::collections::VecDeque;
-pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
-    // SAFETY: Caller guarantees `base` is valid and `offset` holds a writable `T`.
-    unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
-}
 
 /// What the main loop has besides its libuv part. The loop is there from `loop_init` to `loop_close`, in the thread
 /// of the editor.

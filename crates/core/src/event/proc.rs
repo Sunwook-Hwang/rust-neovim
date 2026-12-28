@@ -16,7 +16,6 @@ use core::{
     cell::{Cell, RefCell},
     ffi::CStr,
     num::{NonZeroI32, NonZeroU64},
-    ptr,
 };
 use std::{
     collections::BTreeMap,
@@ -717,8 +716,7 @@ fn exit_now_or_delayed(status: i32) {
             crate::startup::main_retired::os_exit(status);
         } else {
             assert!(status == 0);
-            // SAFETY: Without a message there is no text to keep.
-            unsafe { crate::startup::main_retired::preserve_exit(ptr::null()) };
+            crate::event::lifecycle::leave::preserve_exit(None);
         }
     }
 }

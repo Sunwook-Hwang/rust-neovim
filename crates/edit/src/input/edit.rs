@@ -269,22 +269,6 @@ impl Drop for ComplBusyGuard {
     }
 }
 
-macro_rules! export {
-    (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        pub fn $name($($arg:$typ),*)->$ret{
-            // SAFETY: Single-threaded editor runtime; insert state and buffer/window globals are live.
-            unsafe{$body}
-        }
-    };
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Input state, buffer offsets and ownership obey the Native insert-mode contract.
-        pub unsafe fn $name($($arg:$typ),*)->$ret{
-            // SAFETY: Caller upholds the enclosing unsafe fn and Native insert-mode contract.
-            unsafe{$body}
-        }
-    };
-}
 use reovim_base::window_cursor::{
     self, cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -446,15 +430,12 @@ pub fn reovim_replace_pop_if_nul() -> i32 {
 pub fn reovim_replace_join(offset: i32) {
     REPLACE_STACK.with_borrow_mut(|stack| stack.join(offset));
 }
-export!(safe reovim_mb_replace_pop_ins,()->(),h,{
+pub fn reovim_mb_replace_pop_ins() {
     let popped = REPLACE_STACK.with_borrow_mut(|stack| {
-        stack.pop_last_cluster(|buf| {
-            crate::value::mbyte::reovim_utf_head_off(buf.as_ptr(), buf.as_ptr().add(buf.len() - 1))
-                as usize
-        })
+        stack.pop_last_cluster(|buf| reovim_base::mbyte::head_off(buf, buf.len() - 1))
     });
     crate::storage::change::insert_bytes(&popped);
-});
+}
 pub fn reovim_replace_pop_ins() {
     let old = reovim_base::live_state::replace_mode_state(1);
     while reovim_replace_pop_if_nul() > 0 {
@@ -483,7 +464,7 @@ pub(crate) fn last_insert_text() -> Option<RegisterLine> {
 pub fn reovim_get_last_insert_save() -> *mut u8 {
     last_insert_text().map_or(ptr::null_mut(), RegisterLine::into_raw)
 }
-export!(safe reovim_set_last_insert, (character: i32) -> (), h, {
+pub fn reovim_set_last_insert(character: i32) {
     let mut stack = [0u8; BYTE_LIMIT * 3 + 5];
     let mut len = 0usize;
     if character < 32 || character == 127 {
@@ -495,20 +476,18 @@ export!(safe reovim_set_last_insert, (character: i32) -> (), h, {
         stack[len] = character as u8;
         len += 1;
     } else {
-        let start = stack.as_mut_ptr().add(len);
-        let end = crate::text_unicode::reovim_text_add_keychar(
+        len += crate::text_unicode::add_keychar_into(
             character,
-            start,
-            keycodes[0],
-            keycodes[1],
-            keycodes[2],
+            &mut stack[len..],
+            keycodes[0] as u8,
+            keycodes[1] as u8,
+            keycodes[2] as u8,
         );
-        len += end.offset_from(start) as usize;
     }
     stack[len] = 27;
     len += 1;
     with_edit_state(|s| s.last_insert.set_bytes(&stack[..len], 0));
-});
+}
 pub fn reovim_get_can_cindent() -> bool {
     with_edit_state(|s| s.can_cindent)
 }
@@ -518,14 +497,37 @@ pub fn reovim_set_can_cindent(value: bool) {
 pub fn reovim_ins_need_undo_get() -> bool {
     with_edit_state(|s| s.ins_need_undo)
 }
-export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).as_live().text_ptr(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
+pub fn reovim_buf_prompt_text(buf: *const c_void) -> *mut u8 {
+    let text = reovim_state::typed_refs::LiveBuffer::from_raw(buf.cast_mut())
+        .map_or(ptr::null_mut(), |b| {
+            b.text_ptr(reovim_state::typed_refs::buf::PROMPT_TEXT)
+        });
+    if text.is_null() {
+        c"% ".as_ptr().cast_mut().cast()
+    } else {
+        text
+    }
+}
 /// Whether the cursor of a prompt buffer is in the text that can be edited.
 pub fn reovim_prompt_curpos_editable() -> bool {
     let start = text::prompt_start();
     let cursor = cursor();
     (cursor.line, cursor.col) >= (start.line, start.col)
 }
-export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if reovim_base::live_state::mode_state()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
+/// # Safety
+/// `text` must point to at least `length + 1` writable bytes.
+pub unsafe fn reovim_truncate_spaces(text: *mut u8, length: usize) {
+    // SAFETY: Caller supplies `text` with at least `length + 1` writable bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(text, length + 1) };
+    let mut end = length;
+    while end > 0 && matches!(buf[end - 1], b' ' | b'\t') {
+        if reovim_base::live_state::mode_state() & 0x100 != 0 {
+            reovim_replace_join(0);
+        }
+        end -= 1;
+    }
+    buf[end] = 0;
+}
 /// Adds a character typed with CTRL-V to the redo buffer; a digit is written as its number.
 pub fn reovim_redo_literal(character: i32) {
     if (48..=57).contains(&character) {

@@ -81,7 +81,7 @@ entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,safe machine
 entry!("ins_need_undo_get",entry_ins_need_undo_get,()->bool,safe super::reovim_ins_need_undo_get());
 entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),safe redraw::reovim_ins_redraw(ready));
 entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),safe ui::reovim_edit_putchar(c,highlight));
-entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
+entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,safe super::reovim_buf_prompt_text(buf));
 entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,safe super::reovim_prompt_curpos_editable());
 entry!("edit_unputchar",entry_edit_unputchar,()->(),safe ui::reovim_edit_unputchar());
 entry!("display_dollar",entry_display_dollar,(col:i32)->(),safe ui::reovim_display_dollar(col));

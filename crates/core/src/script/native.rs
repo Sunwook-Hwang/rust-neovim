@@ -248,6 +248,5 @@ pub fn buf_attach_native(buf: i32, opts: NativeAttach, f: NativeRef) -> bool {
         engine: super::ScriptEngine::Native,
     };
     free(f);
-    // SAFETY: `cb` is a valid `UpdateCallbacks` value passed to the link-time storage upcall.
-    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_attach_listener(buf, cb) }
+    crate::upcalls_l2_storage::reovim_upcall_l2s_attach_listener(buf, cb)
 }

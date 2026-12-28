@@ -250,19 +250,18 @@ pub fn line_has_eol(
     number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
 }
 
-/// Packs consecutive buffer lines into `output[..capacity]`, translating embedded `\n` to `\0`.
-///
-/// Pack buffer lines into `output` starting at `(row, col)`, translating embedded `\n` to NUL.
-pub fn pack_lines_into_chunk<'a, F, E>(
+/// Pack buffer lines into `output` starting at `(row, col)`, translating embedded `\n` to NUL,
+/// without letting line slices escape their reader closure.
+pub fn pack_lines_into_chunk_with<F, E>(
     mut row: i32,
     mut col: usize,
     count: i32,
-    mut get_line: F,
+    mut with_line: F,
     has_eol: E,
     output: &mut [u8],
 ) -> usize
 where
-    F: FnMut(i32) -> &'a [u8],
+    F: FnMut(i32, &mut dyn FnMut(&[u8]) -> bool),
     E: Fn(i32) -> bool,
 {
     if row >= count {
@@ -272,24 +271,28 @@ where
     let mut written = 0usize;
     while row < count && written < capacity {
         let number = row.wrapping_add(1);
-        let text = get_line(number);
-        let length = text.len();
-        if col > length {
-            break;
-        }
-        let avail = length - col;
-        let copy = avail.min(capacity - written);
-        if copy > 0 {
-            let dst = &mut output[written..written + copy];
-            dst.copy_from_slice(&text[col..col + copy]);
-            let mut offset = 0;
-            while let Some(pos) = memchr::memchr(b'\n', &dst[offset..]) {
-                dst[offset + pos] = 0;
-                offset += pos + 1;
+        let mut keep_going = false;
+        with_line(number, &mut |text| {
+            let length = text.len();
+            if col > length {
+                return false;
             }
-            written += copy;
-        }
-        if copy < avail {
+            let avail = length - col;
+            let copy = avail.min(capacity - written);
+            if copy > 0 {
+                let dst = &mut output[written..written + copy];
+                dst.copy_from_slice(&text[col..col + copy]);
+                let mut offset = 0;
+                while let Some(pos) = memchr::memchr(b'\n', &dst[offset..]) {
+                    dst[offset + pos] = 0;
+                    offset += pos + 1;
+                }
+                written += copy;
+            }
+            keep_going = copy == avail;
+            keep_going
+        });
+        if !keep_going {
             break;
         }
         if has_eol(number) {
@@ -306,53 +309,62 @@ where
     written
 }
 
-/// # Safety
-/// Buffer and `capacity`-byte output belong to Native; offsets are verified against `buf_T`.
-pub unsafe fn reovim_ts_input_chunk(
-    buffer: *mut c_void,
-    position: Point,
-    bytes_read: *mut u32,
-    output: *mut u8,
-    capacity: usize,
-) -> *const u8 {
-    use reovim_base::typed_refs::{LiveBuffer, buf};
-    // SAFETY: `buffer` is a live `buf_T *` on the main thread; `bytes_read` and `output` are writable.
-    unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
-            *bytes_read = 0;
-            return c"".as_ptr().cast();
-        };
-        let count = live_buf.read(buf::LINES);
-        if position.row as i32 >= count {
-            *bytes_read = 0;
-            return c"".as_ptr().cast();
-        }
-        let binary = live_buf.read(buf::BINARY);
-        let fixed = live_buf.read(buf::FIXEOL);
-        let eol = live_buf.read(buf::EOL);
-        let no_eol = live_buf.read(buf::NOEOL_LINE);
+/// Packs consecutive buffer lines into `output[..capacity]`, translating embedded `\n` to `\0`.
+pub fn pack_lines_into_chunk<'a, F, E>(
+    row: i32,
+    col: usize,
+    count: i32,
+    mut get_line: F,
+    has_eol: E,
+    output: &mut [u8],
+) -> usize
+where
+    F: FnMut(i32) -> &'a [u8],
+    E: Fn(i32) -> bool,
+{
+    pack_lines_into_chunk_with(
+        row,
+        col,
+        count,
+        |number, f| {
+            let _ = f(get_line(number));
+        },
+        has_eol,
+        output,
+    )
+}
 
-        let written = pack_lines_into_chunk(
-            position.row as i32,
-            position.column as usize,
-            count,
-            |number| {
-                // The slice is copied to the output before the next line is read.
-                let line = crate::storage::memline::with_buf_line(live_buf, number, |line| {
-                    core::ptr::from_ref(line)
-                });
-                &*line
-            },
-            |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
-            core::slice::from_raw_parts_mut(output, capacity),
-        );
-        *bytes_read = written as u32;
-        if written == 0 {
-            c"".as_ptr().cast()
-        } else {
-            output
-        }
+/// Packs buffer lines for Tree-sitter's `TSInput::read` callback into `output`, returning bytes written.
+pub fn reovim_ts_input_chunk(
+    buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    position: Point,
+    output: &mut [u8],
+) -> usize {
+    use reovim_base::typed_refs::buf;
+    let Some(live_buf) = buffer else {
+        return 0;
+    };
+    let count = live_buf.read(buf::LINES);
+    if position.row as i32 >= count {
+        return 0;
     }
+    let binary = live_buf.read(buf::BINARY);
+    let fixed = live_buf.read(buf::FIXEOL);
+    let eol = live_buf.read(buf::EOL);
+    let no_eol = live_buf.read(buf::NOEOL_LINE);
+
+    pack_lines_into_chunk_with(
+        position.row as i32,
+        position.column as usize,
+        count,
+        |number, copy| {
+            crate::storage::memline::with_buf_line(live_buf, number, |line| {
+                copy(line);
+            });
+        },
+        |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
+        output,
+    )
 }
 
 /// Shared Tree-sitter `TSInput::read` callback reading directly from a `buf_T *`.
@@ -365,15 +377,21 @@ pub unsafe extern "C" fn input_cb(
     position: Point,
     bytes_read: *mut u32,
 ) -> *const u8 {
-    // SAFETY: synchronous main-thread parse; `INPUT_BUFFER` is exclusive to this callback.
+    // SAFETY: synchronous main-thread parse; `INPUT_BUFFER` is exclusive to this callback
+    // and `bytes_read` is writable.
     unsafe {
-        reovim_ts_input_chunk(
-            payload,
+        let output = &mut *INPUT_BUFFER.get();
+        let written = reovim_ts_input_chunk(
+            reovim_base::typed_refs::LiveBuffer::from_raw(payload),
             position,
-            bytes_read,
-            INPUT_BUFFER.get().cast(),
-            INPUT_BUFFER_SIZE,
-        )
+            output,
+        );
+        *bytes_read = written as u32;
+        if written == 0 {
+            c"".as_ptr().cast()
+        } else {
+            output.as_ptr()
+        }
     }
 }
 

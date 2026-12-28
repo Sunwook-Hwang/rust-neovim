@@ -419,28 +419,34 @@ use helpers::{copy_array as identity_array, copy_dict as identity_dict, copy_obj
 fn identity_float(f: f64) -> f64 {
     f
 }
+const _: () = {
+    assert!(core::mem::offset_of!(Stats, fsync) == 0);
+    assert!(core::mem::offset_of!(Stats, redraw) == 8);
+    assert!(core::mem::offset_of!(Stats, log_skip) == 16);
+};
+
 fn stats(arena: Option<&mut Arena>) -> Dict {
-    // SAFETY: Global stats struct and `arena` are live on the main thread.
-    unsafe {
-        let pairs = [
-            helpers::pair(c"fsync", integer((*vim_hf::stats()).fsync)),
-            helpers::pair(c"log_skip", integer((*vim_hf::stats()).log_skip as i64)),
-            helpers::pair(
-                c"lua_refcount",
-                integer(executor::reovim_lua_ref_count() as i64),
-            ),
-            helpers::pair(c"redraw", integer((*vim_hf::stats()).redraw)),
-            helpers::pair(
-                c"arena_alloc_count",
-                integer(reovim_base::editor_globals::arena_alloc_count() as i64),
-            ),
-            helpers::pair(
-                c"ts_query_parse_count",
-                integer(reovim_base::editor_globals::tslua_query_parse_count() as i64),
-            ),
-        ];
-        helpers::arena_dict_of(arena, 6, &pairs)
-    }
+    let g_stats = &crate::startup::globals_retired::g_stats;
+    let log_skip_bytes = g_stats.int(16).to_ne_bytes();
+    let log_skip = i16::from_ne_bytes([log_skip_bytes[0], log_skip_bytes[1]]);
+    let pairs = [
+        helpers::pair(c"fsync", integer(g_stats.long(0))),
+        helpers::pair(c"log_skip", integer(i64::from(log_skip))),
+        helpers::pair(
+            c"lua_refcount",
+            integer(executor::reovim_lua_ref_count() as i64),
+        ),
+        helpers::pair(c"redraw", integer(g_stats.long(8))),
+        helpers::pair(
+            c"arena_alloc_count",
+            integer(reovim_base::editor_globals::arena_alloc_count() as i64),
+        ),
+        helpers::pair(
+            c"ts_query_parse_count",
+            integer(reovim_base::editor_globals::tslua_query_parse_count() as i64),
+        ),
+    ];
+    helpers::arena_dict_of(arena, 6, &pairs)
 }
 fn color(name: String) -> i64 {
     highlight_group::color_by_name(helpers::text_bytes(&name))
@@ -703,8 +709,7 @@ pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
 fn input(id: u64, keys: String) -> i64 {
     crate::key_trace::on_enqueue();
     crate::api::ui::may_trigger_vim_suspend_resume(false);
-    // SAFETY: `keys` is the string of the caller, which lives until this returns.
-    unsafe { os::reovim_input_enqueue(id, keys) as i64 }
+    os::reovim_input_enqueue(id, helpers::string_bytes(&keys)) as i64
 }
 fn parse_mouse_modifiers(mod_bytes: &[u8]) -> Result<u8, u8> {
     let mut modmask = 0;
@@ -1709,34 +1714,30 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
     id as i64
 }
 
-unsafe fn statusline_highlight(
+fn statusline_highlight(
     mut arena: Option<&mut Arena>,
     start: i64,
-    group: *const u8,
-    combine: *const u8,
-    include_combine: bool,
+    group: String,
+    combine: Option<String>,
 ) -> Object {
-    // SAFETY: `arena` is null or valid writable; `group` and `combine` are NUL-terminated.
-    unsafe {
-        let group_items = if include_combine {
-            vec![string(borrowed(combine)), string(borrowed(group))]
-        } else {
-            vec![string(borrowed(group))]
-        };
-        let groups = helpers::arena_array_of(arena.as_deref_mut(), &group_items);
-        let pairs = [
-            helpers::pair(c"start", integer(start)),
-            helpers::pair(c"group", string(borrowed(group))),
-            helpers::pair(
-                c"groups",
-                Object {
-                    kind: 5,
-                    data: ApiData { array: groups },
-                },
-            ),
-        ];
-        dictionary(helpers::arena_dict_of(arena, 3, &pairs))
-    }
+    let group_items = if let Some(combine) = combine {
+        vec![string(combine), string(group)]
+    } else {
+        vec![string(group)]
+    };
+    let groups = helpers::arena_array_of(arena.as_deref_mut(), &group_items);
+    let pairs = [
+        helpers::pair(c"start", integer(start)),
+        helpers::pair(c"group", string(group)),
+        helpers::pair(
+            c"groups",
+            Object {
+                kind: 5,
+                data: ApiData { array: groups },
+            },
+        ),
+    ];
+    dictionary(helpers::arena_dict_of(arena, 3, &pairs))
 }
 fn resolve_statuscol_hl_ids(
     use_cursorline_hl: bool,
@@ -1773,205 +1774,197 @@ fn eval_statusline(
     mut arena: Option<&mut Arena>,
     err: &mut Error,
 ) -> Dict {
-    // SAFETY: Statusline evaluation, window/buffer lookup, and arena allocation run on main thread.
-    unsafe {
-        let text_bytes = helpers::string_bytes(&text);
-        if !text_bytes.starts_with(b"%!") {
-            // The format is drawn as a C string: what follows a NUL is not looked at.
-            let end = memchr::memchr(0, text_bytes).unwrap_or(text_bytes.len());
-            if let Some(error) = crate::options::check_stl_option(&text_bytes[..end]) {
-                validation(err, error.to_bytes());
-                return helpers::empty_dict();
-            }
-        }
-        let mut fill = 0;
-        if opts.present & vim_hf::statusline_bits()[0] != 0 {
-            if *opts.fillchar.data == 0
-                || crate::grapheme::reovim_utfc_ptr2len(opts.fillchar.data) as usize
-                    != opts.fillchar.size
-            {
-                helpers::set_expected_bytes(err, b"fillchar", b"single character", None);
-                return helpers::empty_dict();
-            }
-            fill = crate::grid::controller::api_schar_bytes(core::slice::from_raw_parts(
-                opts.fillchar.data,
-                opts.fillchar.size,
-            ))
-            .0;
-        }
-        let mut bools = i32::from(opts.use_winbar) + i32::from(opts.use_tabline);
-        let win_live = if opts.use_tabline {
-            crate::value::window::host::curwin_live()
-        } else {
-            helpers::find_window_live(opts.winid, err)
-        };
-        let Some(win_live) = win_live else {
-            helpers::set_error(err, 0, format!("unknown winid {}", opts.winid).as_bytes());
-            return helpers::empty_dict();
-        };
-        let win = win_live.as_ptr();
-        let Some(buf_live) = win_live.read_linked::<BufferTag>(win::BUFFER) else {
-            return helpers::empty_dict();
-        };
-        let mut line = 0;
-        if opts.present & vim_hf::statusline_bits()[1] != 0 {
-            line = opts.use_statuscol_lnum as i32;
-            if line <= 0 || line > buf_live.line_count() {
-                helpers::set_out_of_range(err, c"use_statuscol_lnum");
-                return helpers::empty_dict();
-            }
-            bools += 1;
-        }
-        if bools > 1 {
-            validation(
-                err,
-                b"Can only use one of 'use_winbar', 'use_tabline' and 'use_statuscol_lnum'",
-            );
+    let text_bytes = helpers::string_bytes(&text);
+    let text_end = memchr::memchr(0, text_bytes).unwrap_or(text_bytes.len());
+    if !text_bytes.starts_with(b"%!") {
+        // The format is drawn as a C string: what follows a NUL is not looked at.
+        if let Some(error) = crate::options::check_stl_option(&text_bytes[..text_end]) {
+            validation(err, error.to_bytes());
             return helpers::empty_dict();
         }
-        let (mut stc_id, mut scl_id) = (0, 0);
-        let mut column = crate::statusline::StatusColumn::default();
-        if line != 0 {
-            let (mut line_id, mut cursor_id, mut number_id) = (0, 0, 0);
-            crate::decoration::decor_redraw_signs(
-                win_live,
-                buf_live,
-                line - 1,
-                &mut column.signs,
-                Some(&mut line_id),
-                Some(&mut cursor_id),
-                Some(&mut number_id),
-            );
-            column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
-            let mut fold = crate::screen::FoldInfo::default();
-            screen::reovim_win_update_cursorline(win_live.raw(), &mut fold);
-            let use_cursorline_hl =
-                crate::drawline::reovim_use_cursor_line_highlight(win_live, line);
-            column.sign_cursorline = if use_cursorline_hl { cursor_id } else { 0 };
-            (scl_id, stc_id) = resolve_statuscol_hl_ids(
-                use_cursorline_hl,
-                number_id,
-                win_live.read(win::RELATIVENUMBER),
-                line,
-                win_live.read(win::CURSOR).line,
-                &vim_hf::statusline_groups(),
-            );
-            crate::value::expression::evaluator::vars::set_vim_number(
-                crate::statusline::status_hf::line_variable(),
-                line as i64,
-            );
-            crate::value::expression::evaluator::vars::set_vim_number(
-                crate::statusline::status_hf::relative_line_variable(),
-                (crate::cursor::get_cursor_rel_lnum(win_live, line) as i64).abs(),
-            );
-            crate::value::expression::evaluator::vars::set_vim_number(
-                crate::statusline::status_hf::virtual_line_variable(),
-                0,
-            );
-        } else if fill == 0 && !opts.use_tabline {
-            if opts.use_winbar {
-                fill = win_live.read(win::FILL_WBR);
-            } else {
-                let mut group = 0;
-                fill = crate::statusline::reovim_fillchar_status(&mut group, win_live);
-            }
+    }
+    let mut fill = 0;
+    if opts.present & vim_hf::statusline_bits()[0] != 0 {
+        let fillchar = helpers::string_bytes(&opts.fillchar);
+        if fillchar.first().copied().unwrap_or(0) == 0
+            || reovim_base::mbyte::cluster_len(fillchar) != fillchar.len()
+        {
+            helpers::set_expected_bytes(err, b"fillchar", b"single character", None);
+            return helpers::empty_dict();
         }
-        let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {
-            opts.maxwidth as i32
-        } else if line != 0 {
-            crate::cursor::viewport::col_off(win_live)
-        } else if opts.use_tabline || (!opts.use_winbar && window::reovim_global_stl_height() > 0) {
-            crate::value::window::host::columns_val()
-        } else {
-            win_live.read(win::WIDTH)
-        };
-        let mut pairs = Vec::with_capacity(3);
-        let mut scratch = [0u8; MAX_PATH_SCRATCH];
-        let mut records = Vec::new();
-        let mut win_mut = win_live.raw().as_live_mut();
-        let saved = win_mut.read(win::CURSORBIND);
-        win_mut.write(win::CURSORBIND, 0);
-        let source = crate::statusline::LineFormat {
-            format: core::ffi::CStr::from_ptr(text.data.cast()),
-            option: -1,
-            scope: 0,
-            fill,
-            maximum,
-        };
-        let marks = crate::statusline::LineMarks {
-            highlights: opts.highlights.then_some(&mut records),
-            clicks: None,
-        };
-        let width = crate::statusline::build_line(
-            win_live,
-            &mut scratch,
-            &source,
-            marks,
-            (line != 0).then_some(&mut column),
+        fill = crate::grid::controller::api_schar_bytes(fillchar).0;
+    }
+    let mut bools = i32::from(opts.use_winbar) + i32::from(opts.use_tabline);
+    let win_live = if opts.use_tabline {
+        crate::value::window::host::curwin_live()
+    } else {
+        helpers::find_window_live(opts.winid, err)
+    };
+    let Some(win_live) = win_live else {
+        helpers::set_error(err, 0, format!("unknown winid {}", opts.winid).as_bytes());
+        return helpers::empty_dict();
+    };
+    let Some(buf_live) = win_live.read_linked::<BufferTag>(win::BUFFER) else {
+        return helpers::empty_dict();
+    };
+    let mut line = 0;
+    if opts.present & vim_hf::statusline_bits()[1] != 0 {
+        line = opts.use_statuscol_lnum as i32;
+        if line <= 0 || line > buf_live.line_count() {
+            helpers::set_out_of_range(err, c"use_statuscol_lnum");
+            return helpers::empty_dict();
+        }
+        bools += 1;
+    }
+    if bools > 1 {
+        validation(
+            err,
+            b"Can only use one of 'use_winbar', 'use_tabline' and 'use_statuscol_lnum'",
         );
-        pairs.push(helpers::pair(c"width", integer(width as i64)));
-        win_mut.write(win::CURSORBIND, saved);
-        if opts.highlights {
-            let mut values = Vec::with_capacity(records.len() + 1);
-            let default_window = (!opts.use_tabline).then_some(win_live.raw());
-            let default = helpers::stl(default_window, opts.use_winbar, stc_id);
-            if records.first().is_none_or(|first| first.start != 0) {
-                values.push(statusline_highlight(
-                    arena.as_deref_mut(),
-                    0,
-                    default,
-                    default,
-                    false,
-                ));
-            }
-            for r in &records {
-                let group = if r.user_highlight == 0 {
-                    helpers::stl(default_window, opts.use_winbar, stc_id)
-                } else if r.user_highlight < 0 {
-                    crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
-                } else {
-                    let name = format!("User{}", r.user_highlight);
-                    helpers::arena_bytes(arena.as_deref_mut(), name.as_bytes())
-                        .data
-                        .cast_const()
-                };
-                let combine = if r.item == b's' as i32 {
-                    crate::highlight_group::boundary::reovim_group_syn_id2name(scl_id)
-                } else if r.item == b'C' as i32 {
-                    group
-                } else {
-                    default
-                };
-                values.push(statusline_highlight(
-                    arena.as_deref_mut(),
-                    r.start as i64,
-                    group,
-                    combine,
-                    combine != group,
-                ));
-            }
-            pairs.push(helpers::pair(
-                c"highlights",
-                Object {
-                    kind: 5,
-                    data: ApiData {
-                        array: helpers::arena_array_of(arena.as_deref_mut(), &values),
-                    },
-                },
+        return helpers::empty_dict();
+    }
+    let (mut stc_id, mut scl_id) = (0, 0);
+    let mut column = crate::statusline::StatusColumn::default();
+    if line != 0 {
+        let (mut line_id, mut cursor_id, mut number_id) = (0, 0, 0);
+        crate::decoration::decor_redraw_signs(
+            win_live,
+            buf_live,
+            line - 1,
+            &mut column.signs,
+            Some(&mut line_id),
+            Some(&mut cursor_id),
+            Some(&mut number_id),
+        );
+        column.fold = crate::screen::FoldInfo::from(crate::fold::info(win_live, line));
+        let mut fold = crate::screen::FoldInfo::default();
+        screen::reovim_win_update_cursorline(win_live.raw(), &mut fold);
+        let use_cursorline_hl = crate::drawline::reovim_use_cursor_line_highlight(win_live, line);
+        column.sign_cursorline = if use_cursorline_hl { cursor_id } else { 0 };
+        (scl_id, stc_id) = resolve_statuscol_hl_ids(
+            use_cursorline_hl,
+            number_id,
+            win_live.read(win::RELATIVENUMBER),
+            line,
+            win_live.read(win::CURSOR).line,
+            &vim_hf::statusline_groups(),
+        );
+        crate::value::expression::evaluator::vars::set_vim_number(
+            crate::statusline::status_hf::line_variable(),
+            line as i64,
+        );
+        crate::value::expression::evaluator::vars::set_vim_number(
+            crate::statusline::status_hf::relative_line_variable(),
+            (crate::cursor::get_cursor_rel_lnum(win_live, line) as i64).abs(),
+        );
+        crate::value::expression::evaluator::vars::set_vim_number(
+            crate::statusline::status_hf::virtual_line_variable(),
+            0,
+        );
+    } else if fill == 0 && !opts.use_tabline {
+        if opts.use_winbar {
+            fill = win_live.read(win::FILL_WBR);
+        } else {
+            let mut group = 0;
+            fill = crate::statusline::reovim_fillchar_status(&mut group, win_live);
+        }
+    }
+    let maximum = if opts.present & vim_hf::statusline_bits()[2] != 0 {
+        opts.maxwidth as i32
+    } else if line != 0 {
+        crate::cursor::viewport::col_off(win_live)
+    } else if opts.use_tabline || (!opts.use_winbar && window::reovim_global_stl_height() > 0) {
+        crate::value::window::host::columns_val()
+    } else {
+        win_live.read(win::WIDTH)
+    };
+    let mut pairs = Vec::with_capacity(3);
+    let mut scratch = [0u8; MAX_PATH_SCRATCH];
+    let mut records = Vec::new();
+    let mut win_mut = win_live.raw().as_live_mut();
+    let saved = win_mut.read(win::CURSORBIND);
+    win_mut.write(win::CURSORBIND, 0);
+    let format_cstr = std::ffi::CString::new(&text_bytes[..text_end]).expect("no interior NUL");
+    let source = crate::statusline::LineFormat {
+        format: format_cstr.as_c_str(),
+        option: -1,
+        scope: 0,
+        fill,
+        maximum,
+    };
+    let marks = crate::statusline::LineMarks {
+        highlights: opts.highlights.then_some(&mut records),
+        clicks: None,
+    };
+    let width = crate::statusline::build_line(
+        win_live,
+        &mut scratch,
+        &source,
+        marks,
+        (line != 0).then_some(&mut column),
+    );
+    pairs.push(helpers::pair(c"width", integer(width as i64)));
+    win_mut.write(win::CURSORBIND, saved);
+    if opts.highlights {
+        let mut values = Vec::with_capacity(records.len() + 1);
+        let default_window = (!opts.use_tabline).then_some(win_live.raw());
+        let default = helpers::stl(default_window, opts.use_winbar, stc_id);
+        let default_str = helpers::lent(default.to_bytes());
+        if records.first().is_none_or(|first| first.start != 0) {
+            values.push(statusline_highlight(
+                arena.as_deref_mut(),
+                0,
+                default_str,
+                None,
             ));
         }
-        let rendered = crate::statusline::line_text(&scratch);
+        for r in &records {
+            let group_str = if r.user_highlight == 0 {
+                default_str
+            } else if r.user_highlight < 0 {
+                helpers::lent(crate::highlight_group::group_name(-r.user_highlight).to_bytes())
+            } else {
+                let name = format!("User{}", r.user_highlight);
+                helpers::arena_bytes(arena.as_deref_mut(), name.as_bytes())
+            };
+            let combine = if r.item == b's' as i32 {
+                let name = crate::highlight_group::group_name(scl_id);
+                let combine_str = helpers::lent(name.to_bytes());
+                (helpers::string_bytes(&combine_str) != helpers::string_bytes(&group_str))
+                    .then_some(combine_str)
+            } else if r.item == b'C' as i32 {
+                None
+            } else {
+                (helpers::string_bytes(&default_str) != helpers::string_bytes(&group_str))
+                    .then_some(default_str)
+            };
+            values.push(statusline_highlight(
+                arena.as_deref_mut(),
+                r.start as i64,
+                group_str,
+                combine,
+            ));
+        }
         pairs.push(helpers::pair(
-            c"str",
-            string(helpers::arena_bytes(arena.as_deref_mut(), rendered)),
+            c"highlights",
+            Object {
+                kind: 5,
+                data: ApiData {
+                    array: helpers::arena_array_of(arena.as_deref_mut(), &values),
+                },
+            },
         ));
-        helpers::arena_dict_of(arena, 3, &pairs)
     }
+    let rendered = crate::statusline::line_text(&scratch);
+    pairs.push(helpers::pair(
+        c"str",
+        string(helpers::arena_bytes(arena.as_deref_mut(), rendered)),
+    ));
+    helpers::arena_dict_of(arena, 3, &pairs)
 }
 
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
-use crate::fold::retired::entry_fold_info as fold_info;
 use crate::os_proc::os_proc_children;
 #[cfg(windows)]
 use crate::os_proc::os_proc_info;

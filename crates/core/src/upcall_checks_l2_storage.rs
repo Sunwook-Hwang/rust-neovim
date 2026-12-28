@@ -207,7 +207,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_attach_listener,
-    unsafe extern "C-unwind" fn(i32, UpdateCallbacks) -> bool
+    extern "C-unwind" fn(i32, UpdateCallbacks) -> bool
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_buffer_last_title,

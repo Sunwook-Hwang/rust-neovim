@@ -1006,15 +1006,13 @@ fn next_script_context(
     current
 }
 
-pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> *const u8 {
+pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> &'static CStr {
     if win.is_some() && !bar && id > 0 {
-        return crate::highlight_group::boundary::reovim_group_syn_id2name(id);
+        return crate::highlight_group::group_name(id);
     }
     let is_current = win.is_some()
         && crate::value::window::host::curwin_live().is_some_and(|cw| Some(cw.raw()) == win);
     default_statusline_hl_name(win.is_some(), is_current, bar)
-        .as_ptr()
-        .cast()
 }
 pub(crate) fn sctx(id: u64) -> ScriptContext {
     let old = reovim_base::editor_globals::CURRENT_SCRIPT.get();
