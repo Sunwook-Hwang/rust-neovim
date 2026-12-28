@@ -1,6 +1,8 @@
 //! Backtracking compiler paths share parser state and bytecode emission in Rust.
 use super::*;
 mod execution;
+use execution::Need;
+pub(super) use execution::bt_regexec_both;
 const END: i32 = 0;
 const BRANCH: i32 = 3;
 const BACK: i32 = 4;
@@ -308,271 +310,124 @@ fn reg(paren: i32, flagp: &mut i32) -> Option<usize> {
     }
     Some(ret)
 }
-pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
-    // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
-    unsafe {
-        if expr.is_null() {
-            let _ = error(8, false, 0);
-            return None;
+pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Code)> {
+    regcomp_start_bytes(expr.to_bytes(), flags);
+    regc(0o234);
+    let mut compiled = 0;
+    if reg(0, &mut compiled).is_none() || super::reg_toolong_get() != 0 {
+        if super::reg_toolong_get() != 0 {
+            super::emsg_cstr(c"E339: Pattern too long");
         }
-        let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
-        regcomp_start_bytes(expr_bytes, flags);
-        regc(0o234);
-        let mut compiled = 0;
-        if reg(0, &mut compiled).is_none() || super::reg_toolong_get() != 0 {
-            if super::reg_toolong_get() != 0 {
-                super::emsg_cstr(c"E339: Pattern too long");
+        return None;
+    }
+    let (start, anchored, longest_off, longest_len) = super::bt_code_with(|code| {
+        let mut start = 0i32;
+        let mut anchored = false;
+        let mut longest_off = None;
+        let mut longest_len = 0usize;
+        let mut scan = 1usize;
+        if let Some(end_pos) = super::bt_code_next(code, scan)
+            && i32::from(code[end_pos]) == END
+        {
+            scan += 3;
+            if matches!(code[scan], 1 | 201) {
+                anchored = true;
+                if let Some(n) = super::bt_code_next(code, scan) {
+                    scan = n;
+                }
             }
-            return None;
-        }
-        let (start, anchored, longest_off, longest_len) = super::bt_code_with(|code| {
-            let mut start = 0i32;
-            let mut anchored = false;
-            let mut longest_off = None;
-            let mut longest_len = 0usize;
-            let mut scan = 1usize;
-            if let Some(end_pos) = super::bt_code_next(code, scan)
-                && i32::from(code[end_pos]) == END
+            if code[scan] == 5 {
+                start = utf8::decode_with_length_slice(&code[scan + 3..]).1;
+            } else if matches!(code[scan], 15 | 16 | 6 | 80 | 150 | 90 | 151)
+                && let Some(next) = super::bt_code_next(code, scan)
+                && code[next] == 5
             {
-                scan += 3;
-                if matches!(code[scan], 1 | 201) {
-                    anchored = true;
-                    if let Some(n) = super::bt_code_next(code, scan) {
-                        scan = n;
-                    }
-                }
-                if code[scan] == 5 {
-                    start = utf8::decode_with_length_slice(&code[scan + 3..]).1;
-                } else if matches!(code[scan], 15 | 16 | 6 | 80 | 150 | 90 | 151)
-                    && let Some(next) = super::bt_code_next(code, scan)
-                    && code[next] == 5
-                {
-                    start = utf8::decode_with_length_slice(&code[next + 3..]).1;
-                }
-                if (compiled & SPSTART != 0 || matches!(code[scan], 15 | 16))
-                    && compiled & HASNL == 0
-                {
-                    let mut cur = Some(scan);
-                    while let Some(s) = cur {
-                        if code[s] == 5 {
-                            let tail = &code[s + 3..];
-                            let scanlen = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-                            if scanlen >= longest_len {
-                                longest_off = Some(s + 3);
-                                longest_len = scanlen;
-                            }
+                start = utf8::decode_with_length_slice(&code[next + 3..]).1;
+            }
+            if (compiled & SPSTART != 0 || matches!(code[scan], 15 | 16)) && compiled & HASNL == 0 {
+                let mut cur = Some(scan);
+                while let Some(s) = cur {
+                    if code[s] == 5 {
+                        let tail = &code[s + 3..];
+                        let scanlen = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+                        if scanlen >= longest_len {
+                            longest_off = Some(s + 3);
+                            longest_len = scanlen;
                         }
-                        cur = super::bt_code_next(code, s);
                     }
+                    cur = super::bt_code_next(code, s);
                 }
             }
-            (start, anchored, longest_off, longest_len)
-        });
-        let mut prog_flags = super::regflags_get();
-        if compiled & HASNL != 0 {
-            prog_flags |= 4;
         }
-        if compiled & HASLOOKBH != 0 {
-            prog_flags |= 16;
-        }
-        let program = BtProgram {
-            code: super::bt_code_with(|code| Box::from(code)),
-            start,
-            anchored,
-            must: longest_off,
-            must_length: Cell::new(longest_len as i32),
-            zgroups: super::re_has_z_get() == 1,
+        (start, anchored, longest_off, longest_len)
+    });
+    let mut prog_flags = super::regflags_get();
+    if compiled & HASNL != 0 {
+        prog_flags |= 4;
+    }
+    if compiled & HASLOOKBH != 0 {
+        prog_flags |= 16;
+    }
+    let program = BtProgram {
+        code: super::bt_code_with(|code| Box::from(code)),
+        start,
+        anchored,
+        must: longest_off,
+        must_length: Cell::new(longest_len as i32),
+        zgroups: super::re_has_z_get() == 1,
+    };
+    Some((prog_flags, Code::Bt(program)))
+}
+
+/// Whether the end of the line can be taken for a line break here.
+#[inline(always)]
+fn takes_line_end(rex: &Rex<'_>) -> bool {
+    rex.multi && rex.line_number <= rex.maxline && !rex.linebreak
+}
+/// The text that is stored in the program at `at`, up to its NUL.
+#[inline]
+fn literal(code: &[u8], at: usize) -> &[u8] {
+    let text = &code[at..];
+    &text[..text
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(text.len())]
+}
+// The repeats start with `count` matches, which are in the lines before this one, and end with
+// `most` at the latest. They give the number of matches and leave the input behind them, or need
+// the next line to go on.
+
+fn repeat_any(
+    rex: &mut Rex<'_>,
+    line: &[u8],
+    mut count: i32,
+    most: i32,
+    with_newline: bool,
+) -> Result<i32, Need> {
+    while count < most {
+        let text = text_at(line, rex.col);
+        let Some(&first) = text.first() else {
+            if with_newline && takes_line_end(rex) {
+                return Err(Need::Repeat(count + 1));
+            }
+            break;
         };
-        Some((prog_flags, Code::Bt(program)))
-    }
-}
-
-fn regtry(rex: &mut Rex<'_>, prog: &BtProgram, col: i32) -> i32 {
-    // SAFETY: `prog` is a live `BtProg` and `rex` holds active match state for `col`.
-    unsafe {
-        rex.input = rex.line.offset(col as isize);
-        rex.clear = 1;
-        rex.clear_z = i32::from(prog.zgroups);
-        if !execution::regmatch(rex, prog.code.as_ptr().add(1).cast_mut()) {
-            return 0;
-        }
-        cleanup_subexpr(rex);
-        if rex.start[0].line < 0 {
-            rex.start[0] = Pos { line: 0, col };
-        }
-        if rex.end[0].line < 0 {
-            rex.end[0] = rex.here();
+        if first < 128 && text.get(1).is_none_or(|&byte| byte < 128) {
+            // A lazy repeat of one item looks at that many bytes only, so it stays linear on long
+            // lines.
+            let part = &text[..text.len().min((most - count) as usize)];
+            let mut n = reovim_base::text_unicode::ascii_run_bytes(part);
+            if n > 1 && text.get(n).is_some_and(|&byte| byte >= 128) {
+                n -= 1;
+            }
+            rex.col += n as i32;
+            count += n as i32;
         } else {
-            rex.line_number = rex.end[0].line;
-        }
-        super::set_ext_out(None);
-        if prog.zgroups {
-            cleanup_zsubexpr(rex);
-            let mut groups = super::ExtMatch::default();
-            for i in 0..10 {
-                let a = super::zsub_get_pos(false, i);
-                let b = super::zsub_get_pos(true, i);
-                if a.line < 0 || b.line != a.line || b.col < a.col {
-                    continue;
-                }
-                let start = super::matched_line(rex, a.line).offset(a.col as isize);
-                let len = (b.col - a.col) as usize;
-                groups.set_group(i, core::slice::from_raw_parts(start, len));
-            }
-            super::set_ext_out(Some(std::rc::Rc::new(groups)));
-        }
-        1 + rex.line_number
-    }
-}
-
-// C breakcheck services may update the interrupt flag through the host pointer.
-#[allow(clippy::while_immutable_condition)]
-pub(super) fn bt_regexec_both(rex: &mut Rex<'_>, prog: &BtProgram, mut col: i32) -> i32 {
-    // SAFETY: `rex` holds active single/multi match state and the line of `rex` ends with a NUL.
-    unsafe {
-        let text = rex.line;
-        let mut result = 0;
-        'execute: {
-            if text.is_null() {
-                super::siemsg_str("E38: Null argument");
-                break 'execute;
-            }
-            if rex.maxcol > 0 && col >= rex.maxcol {
-                break 'execute;
-            }
-            if let Some(must) = prog.must {
-                let must = prog.code.as_ptr().add(must).cast_mut();
-                let c = utf8::reovim_utf_ptr2char(must);
-                let mut s = text.offset(col as isize);
-                loop {
-                    s = cstrchr(rex, s, c);
-                    if s.is_null() {
-                        break 'execute;
-                    }
-                    if cstrncmp(rex, s, must, prog.must_length.as_ptr()) == 0 {
-                        break;
-                    }
-                    s = s.add(cluster(s));
-                }
-            }
-            rex.line = text;
-            rex.line_number = 0;
-            super::reg_toolong_set(0);
-            if prog.anchored {
-                let c = utf8::reovim_utf_ptr2char(text.offset(col as isize));
-                let start = prog.start;
-                if start == 0
-                    || start == c
-                    || (rex.ic
-                        && (super::fold(start) == super::fold(c)
-                            || (c < 255
-                                && start < 255
-                                && super::case_lower(start) == super::case_lower(c))))
-                {
-                    result = regtry(rex, prog, col);
-                }
-            } else {
-                let mut time_count = 0;
-                while !reovim_base::editor_globals::got_int() {
-                    if prog.start != 0 {
-                        let s = cstrchr(rex, rex.line.offset(col as isize), prog.start);
-                        if s.is_null() {
-                            result = 0;
-                            break;
-                        }
-                        col = text_distance(rex.line, s);
-                    }
-                    if rex.maxcol > 0 && col >= rex.maxcol {
-                        result = 0;
-                        break;
-                    }
-                    result = regtry(rex, prog, col);
-                    if result > 0 {
-                        break;
-                    }
-                    if rex.line_number != 0 {
-                        rex.line_number = 0;
-                        rex.line = line(rex, 0);
-                    }
-                    if *rex.line.offset(col as isize) == 0 {
-                        break;
-                    }
-                    col = int_length(col as usize + cluster(rex.line.offset(col as isize)));
-                    if rex.deadline.is_some() {
-                        time_count += 1;
-                        if time_count == 20 {
-                            time_count = 0;
-                            if super::did_time_out(rex) {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        super::trim_line_copy_buf();
-        super::regstack_trim();
-        super::backpos_trim();
-        if result > 0 {
-            let (start, end) = (rex.start[0], rex.end[0]);
-            if end.line < start.line || (end.line == start.line && end.col < start.col) {
-                rex.end[0] = start;
-            }
-            *rex.match_col = col;
-        }
-        result
-    }
-}
-
-fn repeat_any<const BULK: bool>(rex: &mut Rex<'_>, maxcount: i64, with_newline: bool) -> i32 {
-    // SAFETY: Active `rex` input and line pointers point to live NUL-terminated buffer text.
-    unsafe {
-        let mut scan = rex.input;
-        let mut end: *mut u8 = ptr::null_mut();
-        let mut count = 0i64;
-        while count < maxcount {
-            while *scan != 0 && count < maxcount {
-                if BULK && *scan < 128 && *scan.add(1) < 128 {
-                    // Scan only one byte past the remaining count, so lazy
-                    // repeats of one item stay linear on long lines.
-                    let want = (maxcount - count) as usize;
-                    if end.is_null() || (*end != 0 && end.offset_from(scan) <= want as isize) {
-                        end = scan.add(strnlen(scan.cast(), want.saturating_add(1)));
-                    }
-                    let available = end.offset_from(scan) as usize;
-                    let cap = available.min((maxcount - count) as usize);
-                    let mut n = reovim_base::text_unicode::ascii_run(scan, cap);
-                    if n < available && *scan.add(n) >= 128 && n != 0 {
-                        n -= 1;
-                    }
-                    if n != 0 {
-                        scan = scan.add(n);
-                        count += n as i64;
-                        continue;
-                    }
-                }
-                count += 1;
-                scan = scan.add(cluster(scan));
-            }
-            if !rex.multi
-                || !with_newline
-                || rex.line_number > rex.maxline
-                || rex.linebreak
-                || count == maxcount
-            {
-                break;
-            }
+            rex.col += first_cluster(text) as i32;
             count += 1;
-            reg_nextline(rex);
-            scan = rex.input;
-            end = ptr::null_mut();
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
         }
-        rex.input = scan;
-        count as i32
     }
+    Ok(count)
 }
 
 /// 128-bit ASCII membership bitset used by backtracking `repeat_set` fast paths.
@@ -598,215 +453,167 @@ impl AsciiBitset {
     }
 }
 
-fn repeat_set<const BITSET: bool>(
+/// Repeats a character of `set`, or one that is not in it unless `positive`.
+fn repeat_set(
     rex: &mut Rex<'_>,
-    operand: *mut u8,
-    maxcount: i64,
+    line: &[u8],
+    set: &[u8],
+    mut count: i32,
+    most: i32,
     with_newline: bool,
     positive: bool,
-) -> i32 {
-    // SAFETY: `operand` is a NUL-terminated character-class operand inside a live BT program.
-    unsafe {
-        let mut scan = rex.input;
-        let mut count = 0i64;
-        let mut ascii_set: Option<AsciiBitset> = None;
-        while count < maxcount {
-            if BITSET && count == 8 {
-                let bytes = core::ffi::CStr::from_ptr(operand.cast()).to_bytes();
-                ascii_set = AsciiBitset::from_ascii_bytes(bytes);
-            }
-            if *scan == 0 {
-                if !rex.multi || !with_newline || rex.line_number > rex.maxline || rex.linebreak {
-                    break;
-                }
-                reg_nextline(rex);
-                scan = rex.input;
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-            } else if rex.linebreak && *scan == 10 && with_newline {
-                scan = scan.add(1);
-            } else {
-                let len = cluster(scan);
-                let c = if len > 1 {
-                    utf8::reovim_utf_ptr2char(scan)
-                } else {
-                    i32::from(*scan)
-                };
-                let included = if BITSET {
-                    if let Some(bits) = ascii_set {
-                        bits.contains_codepoint(c)
-                    } else {
-                        !cstrchr(rex, operand, c).is_null()
-                    }
-                } else {
-                    !cstrchr(rex, operand, c).is_null()
-                };
-                if included != positive {
-                    break;
-                }
-                scan = scan.add(len);
-            }
-            count += 1;
+) -> Result<i32, Need> {
+    let arabic = arabic_enabled();
+    let mut bits = None;
+    // A repeat that gets long is worth a table of the set.
+    let mut want_bits = !rex.ic && most > 8;
+    while count < most {
+        if want_bits && count >= 8 {
+            want_bits = false;
+            bits = AsciiBitset::from_ascii_bytes(set);
         }
-        rex.input = scan;
-        count as i32
+        let text = text_at(line, rex.col);
+        let Some(&first) = text.first() else {
+            if with_newline && takes_line_end(rex) {
+                return Err(Need::Repeat(count + 1));
+            }
+            break;
+        };
+        if rex.linebreak && first == b'\n' && with_newline {
+            rex.col += 1;
+        } else {
+            let len = first_cluster(text);
+            let c = if len > 1 {
+                utf8::decode_with_length_slice(text).1
+            } else {
+                i32::from(first)
+            };
+            let included = match bits {
+                Some(bits) => bits.contains_codepoint(c),
+                None => find_char_known_len_slice(set, rex.ic, c, arabic).is_some(),
+            };
+            if included != positive {
+                break;
+            }
+            rex.col += len as i32;
+        }
+        count += 1;
     }
+    Ok(count)
 }
 
-fn regrepeat(rex: &mut Rex<'_>, program: *mut u8, maxcount: i64) -> i32 {
-    // SAFETY: `program` points to a live BT bytecode instruction and `rex` holds active match state.
-    unsafe {
-        let mut scan = rex.input;
-        let operand = program.add(3);
-        let raw = i32::from(*program);
-        let with_newline = (50..=78).contains(&raw);
-        let op = if with_newline { raw - 30 } else { raw };
-        let mut count = 0i64;
-        match op {
-            20 => {
-                return if *scan != 0 && *scan < 128 && *scan.add(1) < 128 {
-                    repeat_any::<true>(rex, maxcount, with_newline)
-                } else {
-                    repeat_any::<false>(rex, maxcount, with_newline)
+/// Repeats the node that `node` starts with.
+fn regrepeat(
+    rex: &mut Rex<'_>,
+    line: &[u8],
+    node: &[u8],
+    mut count: i32,
+    most: i32,
+) -> Result<i32, Need> {
+    let raw = i32::from(node[0]);
+    let with_newline = (50..=78).contains(&raw);
+    let op = if with_newline { raw - 30 } else { raw };
+    match op {
+        20 => return repeat_any(rex, line, count, most, with_newline),
+        21 | 22 => {
+            let set = literal(node, 3);
+            return repeat_set(rex, line, set, count, most, with_newline, op == 21);
+        }
+        23..=48 => {
+            let include_digit = op % 2 == 1;
+            let mask = [0x100, 1, 2, 4, 8, 16, 32, 64, 128][((op - 31).max(0) / 2) as usize];
+            let expected = if include_digit { mask } else { 0 };
+            while count < most {
+                let text = text_at(line, rex.col);
+                let Some(&first) = text.first() else {
+                    if with_newline && takes_line_end(rex) {
+                        return Err(Need::Repeat(count + 1));
+                    }
+                    break;
                 };
-            }
-            23..=30 => {
-                let include_digit = op % 2 == 1;
-                while count < maxcount {
-                    let accepted = if op >= 29 && *scan == 0 {
-                        false
-                    } else {
-                        let c = utf8::reovim_utf_ptr2char(scan);
-                        let property = match op {
-                            23 | 24 => super::is_ident(c),
-                            25 | 26 => super::word_text(scan, rex.buffer_ptr()),
-                            27 | 28 => super::reovim_regex_is_file(c),
-                            _ => super::is_print(c),
-                        };
-                        property && (include_digit || !(*scan).is_ascii_digit())
+                let line_break = rex.linebreak && first == b'\n' && with_newline;
+                let len = if op <= 30 {
+                    let (len, c) = utf8::decode_with_length_slice(text);
+                    let property = match op {
+                        23 | 24 => super::is_ident(c),
+                        25 | 26 => rex.is_keyword(c),
+                        27 | 28 => super::reovim_regex_is_file(c),
+                        _ => super::is_print(c),
                     };
-                    if accepted {
-                        scan = scan.add(cluster(scan));
-                    } else if *scan == 0 {
-                        if !rex.multi
-                            || !with_newline
-                            || rex.line_number > rex.maxline
-                            || rex.linebreak
-                        {
-                            break;
-                        }
-                        reg_nextline(rex);
-                        scan = rex.input;
-                        if reovim_base::editor_globals::got_int() {
-                            break;
-                        }
-                    } else if rex.linebreak && *scan == 10 && with_newline {
-                        scan = scan.add(1);
+                    if property && (include_digit || !first.is_ascii_digit()) {
+                        cluster_len(text, (len, c))
+                    } else if line_break {
+                        1
                     } else {
                         break;
                     }
-                    count += 1;
-                }
-            }
-            31..=48 => {
-                let mask = [0x100, 1, 2, 4, 8, 16, 32, 64, 128][((op - 31) / 2) as usize];
-                let expected = if op % 2 == 1 { mask } else { 0 };
-                while count < maxcount {
-                    if *scan == 0 {
-                        if !rex.multi
-                            || !with_newline
-                            || rex.line_number > rex.maxline
-                            || rex.linebreak
-                        {
-                            break;
-                        }
-                        reg_nextline(rex);
-                        scan = rex.input;
-                        if reovim_base::editor_globals::got_int() {
-                            break;
-                        }
-                    } else {
-                        let len = cluster(scan);
-                        if len > 1 {
-                            if expected != 0 {
-                                break;
-                            }
-                            scan = scan.add(len);
-                        } else if i32::from(super::class_tab_at(*scan)) & mask == expected
-                            || (rex.linebreak && *scan == 10 && with_newline)
-                        {
-                            scan = scan.add(1);
-                        } else {
-                            break;
-                        }
-                    }
-                    count += 1;
-                }
-            }
-            5 => {
-                let c = i32::from(*operand);
-                let upper = if rex.ic { super::case_upper(c) } else { c };
-                let lower = if rex.ic { super::case_lower(c) } else { c };
-                while count < maxcount && (i32::from(*scan) == upper || i32::from(*scan) == lower) {
-                    count += 1;
-                    scan = scan.add(1);
-                }
-            }
-            200 => {
-                let len = cluster(operand);
-                if len > 1 {
-                    let folded = if rex.ic {
-                        super::fold(utf8::reovim_utf_ptr2char(operand))
-                    } else {
-                        0
-                    };
-                    while count < maxcount && cluster(scan) >= len {
-                        let equal = (0..len).all(|i| *operand.add(i) == *scan.add(i));
-                        if !equal
-                            && (!rex.ic || super::fold(utf8::reovim_utf_ptr2char(scan)) != folded)
-                        {
-                            break;
-                        }
-                        scan = scan.add(len);
-                        count += 1;
-                    }
-                }
-            }
-            21 | 22 => {
-                return if !rex.ic && maxcount > 8 {
-                    repeat_set::<true>(rex, operand, maxcount, with_newline, op == 21)
                 } else {
-                    repeat_set::<false>(rex, operand, maxcount, with_newline, op == 21)
-                };
-            }
-            18 => {
-                while count < maxcount
-                    && ((*scan == 0
-                        && rex.line_number <= rex.maxline
-                        && !rex.linebreak
-                        && rex.multi)
-                        || (*scan == 10 && rex.linebreak))
-                {
-                    count += 1;
-                    if rex.linebreak {
-                        rex.input = rex.input.add(cluster(rex.input));
+                    let len = first_cluster(text);
+                    let matches = if len > 1 {
+                        expected == 0
                     } else {
-                        reg_nextline(rex);
-                    }
-                    scan = rex.input;
-                    if reovim_base::editor_globals::got_int() {
+                        i32::from(super::class_tab_at(first)) & mask == expected || line_break
+                    };
+                    if !matches {
                         break;
                     }
-                }
-            }
-            _ => {
-                super::internal_message(c"E44: Corrupted regexp program");
+                    len
+                };
+                rex.col += len as i32;
+                count += 1;
             }
         }
-        rex.input = scan;
-        count as i32
+        5 => {
+            let c = i32::from(node[3]);
+            let (upper, lower) = if rex.ic {
+                (super::case_upper(c), super::case_lower(c))
+            } else {
+                (c, c)
+            };
+            let text = text_at(line, rex.col).iter().take((most - count) as usize);
+            let n = text
+                .take_while(|&&byte| i32::from(byte) == upper || i32::from(byte) == lower)
+                .count() as i32;
+            rex.col += n;
+            count += n;
+        }
+        200 => {
+            let wanted = literal(node, 3);
+            let len = first_cluster(wanted);
+            if len > 1 {
+                let folded = super::fold(utf8::decode_with_length_slice(wanted).1);
+                while count < most {
+                    let text = text_at(line, rex.col);
+                    if first_cluster(text) < len {
+                        break;
+                    }
+                    if !text.starts_with(&wanted[..len])
+                        && (!rex.ic
+                            || super::fold(utf8::decode_with_length_slice(text).1) != folded)
+                    {
+                        break;
+                    }
+                    rex.col += len as i32;
+                    count += 1;
+                }
+            }
+        }
+        18 => {
+            while count < most {
+                let text = text_at(line, rex.col);
+                if text.is_empty() && takes_line_end(rex) {
+                    return Err(Need::Repeat(count + 1));
+                }
+                if !rex.linebreak || text.first() != Some(&b'\n') {
+                    break;
+                }
+                rex.col += first_cluster(text) as i32;
+                count += 1;
+            }
+        }
+        _ => return Err(Need::Damaged(c"E44: Corrupted regexp program")),
     }
+    Ok(count)
 }
 
 #[cold]

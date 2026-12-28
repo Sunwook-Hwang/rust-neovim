@@ -339,118 +339,75 @@ fn place_after(rex: &Rex, off: i32) -> Pos {
         }
     }
 }
-/// What [`match_group_text`] gives when the text differs. A length can be less than 0: in a string an
-/// open group has the end from before its start.
-const OTHER_TEXT: i32 = i32::MIN;
-/// Compares the group of the back-reference `state` with the text at the input: its length, or
-/// [`OTHER_TEXT`]. The comparison has addresses, and a group of several lines moves the input.
-fn match_group_text(rex: &mut Rex<'_>, state: i32, sub: &Sub) -> i32 {
-    rex.line = matched_line(rex, rex.line_number);
-    rex.input = rex.line.wrapping_offset(rex.col as isize);
-    let mut length = 0;
-    let same = if state <= NFA_BACKREF9 {
-        match_backref(rex, sub, state - NFA_BACKREF1 + 1, &mut length)
-    } else {
-        match_zref(rex, state - NFA_ZREF1 + 1, &mut length)
-    };
-    rex.col = rex.column();
-    if same != 0 { length } else { OTHER_TEXT }
-}
-fn match_backref(rex: &mut Rex<'_>, sub: &Sub, idx: i32, length: &mut i32) -> i32 {
-    // SAFETY: `rex` and `sub` capture positions refer to live editor-thread buffer lines.
-    unsafe {
-        if sub.used <= idx {
-            *length = 0;
-            return 1;
-        }
-        let idx = idx as usize;
-        let Capture { start, end } = sub.positions[idx];
-        if start.line < 0 || end.line == Pos::UNSET.line {
-            *length = 0;
-            return 1;
-        }
+/// The length of the text at the input that the back-reference `atom` matches, or [`OTHER_TEXT`].
+/// `None` when its group is not only in `line`, that of the match.
+fn match_group(rex: &mut Rex<'_>, atom: i32, sub: &Sub, line: &[u8]) -> Option<i32> {
+    let text = text_at(line, rex.col);
+    let length = if atom <= NFA_BACKREF9 {
+        let Some(Capture { start, end }) = captured(sub, atom) else {
+            return Some(0);
+        };
         if end == Capture::NOT_ENDED {
-            return 0;
-        }
-        if start.line != rex.line_number || end.line != rex.line_number {
-            let result = match_with_backref(rex, start.line, start.col, end.line, end.col, length);
-            return i32::from(result == 4);
-        }
-        let mut len = end.col - start.col;
-        let start = rex.line.offset(start.col as isize);
-        if cstrncmp(rex, start, rex.input, &mut len) == 0 {
-            *length = len;
-            1
+            None
+        } else if start.line != rex.line_number || end.line != rex.line_number {
+            return None;
         } else {
-            0
+            same_text(rex, text_at(line, start.col), text, end.col - start.col)
         }
-    }
-}
-fn match_zref(rex: &mut Rex<'_>, idx: i32, length: &mut i32) -> i32 {
-    cleanup_zsubexpr(rex);
-    let groups = ext_in();
-    let Some(text) = groups.as_deref().and_then(|g| g.group(idx as usize)) else {
-        *length = 0;
-        return 1;
+    } else {
+        cleanup_zsubexpr(rex);
+        let groups = ext_in();
+        let index = (atom - NFA_ZREF1 + 1) as usize;
+        let Some(group) = groups.as_deref().and_then(|g| g.group(index)) else {
+            return Some(0);
+        };
+        let group = group.to_bytes();
+        same_text(rex, group, text, group.len() as i32)
     };
-    let mut len = text.count_bytes() as i32;
-    // SAFETY: `rex().input` points into the live line being matched.
-    unsafe {
-        if cstrncmp(rex, text.as_ptr().cast_mut().cast(), rex.input, &mut len) == 0 {
-            *length = len;
-            1
-        } else {
-            0
-        }
-    }
+    Some(length.unwrap_or(OTHER_TEXT))
+}
+/// The group of the back-reference `atom`, `None` when it matches nothing at all.
+fn captured(sub: &Sub, atom: i32) -> Option<Capture> {
+    let index = (atom - NFA_BACKREF1 + 1) as usize;
+    let group = sub.positions[..sub.used as usize].get(index)?;
+    (group.start.line >= 0 && group.end.line != Pos::UNSET.line).then_some(*group)
 }
 
 pub(super) fn nfa_regtry(rex: &mut Rex<'_>, prog: &NfaProgram, col: i32) -> i32 {
-    // SAFETY: `prog` is a live `NfaProg` and `rex` holds active match state for `col`.
-    unsafe {
-        rex.col = col;
-        rex.time_count = 0;
-        let mut subs = Subs::default();
-        let mut m = Subs::default();
-        let result = execution::nfa_regmatch(rex, prog, prog.start, &mut subs, &mut m);
-        if result == 0 || result == -1 {
-            return result;
-        }
-        cleanup_subexpr(rex);
-        let used = subs.normal.used as usize;
-        for (i, group) in subs.normal.positions[..used].iter().enumerate() {
-            rex.start[i] = group.start;
-            let ended = group.end != Capture::NOT_ENDED;
-            rex.end[i] = if ended { group.end } else { Pos::UNSET };
-        }
-        if rex.multi {
-            *rex.match_col = subs.normal.original_col;
-        }
-        if rex.start[0].line < 0 {
-            rex.start[0] = Pos { line: 0, col };
-        }
-        if rex.end[0].line < 0 {
-            rex.end[0] = rex.place();
-        } else {
-            rex.line_number = rex.end[0].line;
-        }
-        set_ext_out(None);
-        if prog.zgroups {
-            cleanup_zsubexpr(rex);
-            let mut groups = ExtMatch::default();
-            let used = subs.syntax.used as usize;
-            let captures = subs.syntax.positions.iter().enumerate();
-            for (i, &Capture { start, end }) in captures.take(used).skip(1) {
-                if start.line >= 0 && start.line == end.line && end.col >= start.col {
-                    let text = matched_line(rex, start.line).offset(start.col as isize);
-                    let len = (end.col - start.col) as usize;
-                    groups.set_group(i, core::slice::from_raw_parts(text, len));
-                }
-            }
-            set_ext_out(Some(std::rc::Rc::new(groups)));
-        }
-        1 + rex.line_number
+    rex.col = col;
+    rex.time_count = 0;
+    let mut subs = Subs::default();
+    let mut m = Subs::default();
+    let result = execution::nfa_regmatch(rex, prog, prog.start, &mut subs, &mut m);
+    if result == 0 || result == -1 {
+        return result;
     }
+    cleanup_subexpr(rex);
+    let used = subs.normal.used as usize;
+    for (i, group) in subs.normal.positions[..used].iter().enumerate() {
+        rex.start[i] = group.start;
+        let ended = group.end != Capture::NOT_ENDED;
+        rex.end[i] = if ended { group.end } else { Pos::UNSET };
+    }
+    if rex.multi {
+        *rex.match_col = subs.normal.original_col;
+    }
+    if rex.start[0].line < 0 {
+        rex.start[0] = Pos { line: 0, col };
+    }
+    if rex.end[0].line < 0 {
+        rex.end[0] = rex.place();
+    } else {
+        rex.line_number = rex.end[0].line;
+    }
+    set_ext_out(None);
+    if prog.zgroups {
+        cleanup_zsubexpr(rex);
+        let groups = subs.syntax.positions.iter().enumerate();
+        let used = groups.take(subs.syntax.used as usize).skip(1);
+        keep_syntax_groups(rex, used.map(|(i, group)| (i, group.start, group.end)));
+    }
+    1 + rex.line_number
 }
 /// Executes the look-around at `state`, which was put off at `from`, or else at the input. The
 /// place of the match is the same afterwards. No line is lent here.
@@ -1064,63 +1021,56 @@ pub(super) fn re2post() -> bool {
     emit(NFA_MOPEN);
     true
 }
-pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
-    // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
-    unsafe {
-        if expr.is_null() {
-            return None;
-        }
-        nfa_flags_set(flags);
-        let expr_bytes = core::ffi::CStr::from_ptr(expr.cast());
-        nfa_regcomp_start(expr_bytes.to_bytes(), flags);
-        if !re2post() {
-            super::postfix_return(Vec::new());
-            return None;
-        }
-        let postfix = super::postfix_take();
-        let built = post2nfa(&postfix);
-        super::postfix_return(postfix);
-        let (mut states, start) = built?;
-        let (prog_flags, zend, backref) = (
-            regflags_get(),
-            PATTERN_ZEND.load(Ordering::Relaxed),
-            PATTERN_BACKREF.load(Ordering::Relaxed),
-        );
-        for id in states.ids() {
-            if states.get(id).is_some_and(matched_directly) {
-                states[id].c += 1;
-            }
-        }
-        let first_state = states.get(start);
-        let first = nfa_get_regstart(first_state, 0);
-        let anchored = nfa_get_reganch(first_state, 0) != 0;
-        let text = first_state.and_then(nfa_get_match_text);
-        let first_bytes = if first == 0 {
-            FirstBytes::of(first_state)
-        } else {
-            FirstBytes::default()
-        };
-        let program = NfaProgram {
-            start,
-            anchored,
-            first,
-            text,
-            whole: OnceCell::new(),
-            zend,
-            backref,
-            zgroups: re_has_z_get() == 1,
-            pattern: expr_bytes.into(),
-            automatic: flags & 8 != 0,
-            used_lists: Cell::new(0),
-            first_bytes,
-            independent: backref == 0
-                && !states
-                    .iter()
-                    .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c)),
-            states,
-        };
-        Some((prog_flags, Code::Nfa(program)))
+pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
+    nfa_flags_set(flags);
+    nfa_regcomp_start(expr.to_bytes(), flags);
+    if !re2post() {
+        super::postfix_return(Vec::new());
+        return None;
     }
+    let postfix = super::postfix_take();
+    let built = post2nfa(&postfix);
+    super::postfix_return(postfix);
+    let (mut states, start) = built?;
+    let (prog_flags, zend, backref) = (
+        regflags_get(),
+        PATTERN_ZEND.load(Ordering::Relaxed),
+        PATTERN_BACKREF.load(Ordering::Relaxed),
+    );
+    for id in states.ids() {
+        if states.get(id).is_some_and(matched_directly) {
+            states[id].c += 1;
+        }
+    }
+    let first_state = states.get(start);
+    let first = nfa_get_regstart(first_state, 0);
+    let anchored = nfa_get_reganch(first_state, 0) != 0;
+    let text = first_state.and_then(nfa_get_match_text);
+    let first_bytes = if first == 0 {
+        FirstBytes::of(first_state)
+    } else {
+        FirstBytes::default()
+    };
+    let program = NfaProgram {
+        start,
+        anchored,
+        first,
+        text,
+        whole: OnceCell::new(),
+        zend,
+        backref,
+        zgroups: re_has_z_get() == 1,
+        pattern: expr.into(),
+        automatic: flags & 8 != 0,
+        used_lists: Cell::new(0),
+        first_bytes,
+        independent: backref == 0
+            && !states
+                .iter()
+                .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c)),
+        states,
+    };
+    Some((prog_flags, Code::Nfa(program)))
 }
 /// Pure Safe Rust size pass for `post2nfa`: counts the exact number of NFA states needed
 /// for a compiled postfix opcode stream (including the terminating match state).

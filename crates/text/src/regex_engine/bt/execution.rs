@@ -1,218 +1,518 @@
-//! Sequential BT instructions share decoding and capture bookkeeping in Rust.
+//! The backtracking engine walks the program by position and a lent line by column.
 use super::super::RegStack;
 use super::*;
+use reovim_base::{editor_globals::got_int, typed_refs::win};
+
+// What became of a node or of what a node on the stack waited for.
 const FAIL: i32 = 1;
 const CONT: i32 = 2;
 const BREAK: i32 = 3;
 const MATCHED: i32 = 4;
 const NO: i32 = 5;
+/// The node took the end of the line: the one behind it goes on in the next line.
+const NEXT_LINE: i32 = 6;
+
+/// What `run` can not do while the line is lent to it, because it reads another line, runs code of
+/// the user or shows a message. The caller does it and runs on.
+#[derive(Default)]
+pub(super) enum Need {
+    /// Nothing: the execution is over.
+    #[default]
+    Nothing,
+    /// The line that the match has gone to.
+    Line,
+    /// The line behind this one.
+    NextLine,
+    /// The line that the match has gone to, at its end.
+    LineEnd,
+    /// The line that the match has gone to, one character before its place there.
+    CharacterBefore,
+    /// A look at what the user does.
+    Poll,
+    /// The next line for a repeat, which has matched this often.
+    Repeat(i32),
+    /// The length of the text at the input that the back-reference matches, whose group is not only
+    /// in this line, or `OTHER_TEXT`.
+    BackReference,
+    /// Whether the input is where the node wants it to a mark.
+    Mark,
+    /// Whether the input is in the Visual block.
+    Visual,
+    /// The message of a program that can not be right. This try has failed.
+    Damaged(&'static core::ffi::CStr),
+    /// The message of a stack that outgrew 'maxmempattern'. This try has failed.
+    TooMuchMemory,
+}
+
+/// Where `run` goes on.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// With what is known of the program.
+    Begin,
+    /// With a try at the start column, or the next one where a match can start.
+    Try,
+    /// After a try.
+    Tried { matched: bool },
+    /// With a look at what the user does before the next node.
+    Look,
+    /// At the node.
+    Node,
+    /// At the node, which has its answer.
+    Answered,
+    /// With the topmost item of the stack.
+    Unwind,
+    /// With the repeat on top of the stack, `moved` when it has taken one step already.
+    Star { moved: bool },
+    /// With the look-behind on top of the stack, which is tried from the input on.
+    Behind,
+}
+
+/// An execution of a program.
+struct Frame<'p> {
+    prog: &'p BtProgram,
+    stack: RegStack,
+    /// The column that the match is tried from.
+    start: i32,
+    /// The node, 0 for none: a program starts with its magic number.
+    scan: usize,
+    status: i32,
+    phase: Phase,
+    /// The answer to what `run` needed last.
+    answer: Option<i32>,
+    /// How many nodes and tries there were since the last look at the deadline.
+    nodes: i32,
+    tries: i32,
+}
+
+/// Executes `prog` from column `col` on: the number of lines of the match, 0 for none.
+pub(in crate::regex_engine) fn bt_regexec_both(
+    rex: &mut Rex<'_>,
+    prog: &BtProgram,
+    col: i32,
+) -> i32 {
+    if rex.multi && rex.first < 1 {
+        super::super::siemsg_str("E38: Null argument");
+        return 0;
+    }
+    let mut frame = Frame {
+        prog,
+        stack: super::super::take_regstack(),
+        start: col,
+        scan: 0,
+        status: NO,
+        phase: Phase::Begin,
+        answer: None,
+        nodes: 0,
+        tries: 0,
+    };
+    loop {
+        match with_line(rex, |rex, line| frame.run(rex, line)) {
+            Need::Nothing => break,
+            Need::Line => {}
+            Need::NextLine => to_next_line(rex),
+            Need::LineEnd => {
+                rex.col = line_len(rex, rex.line_number);
+                reg_breakcheck(rex);
+            }
+            Need::CharacterBefore => with_line(rex, |rex, line| {
+                rex.col = reovim_base::mbyte::previous_start(line, rex.col as usize) as i32;
+            }),
+            Need::Poll => super::super::poll_breakcheck(),
+            Need::Repeat(count) => {
+                to_next_line(rex);
+                frame.answer = Some(count);
+            }
+            Need::BackReference => {
+                let group = usize::from(prog.code[frame.scan] - 100);
+                let (start, end) = (rex.start[group], rex.end[group]);
+                frame.answer = Some(match_over_lines(rex, start, end).unwrap_or(OTHER_TEXT));
+            }
+            Need::Mark => {
+                let name = i32::from(prog.code[frame.scan + 3]);
+                let wanted = match prog.code[frame.scan + 4] {
+                    b'<' => core::cmp::Ordering::Greater,
+                    b'>' => core::cmp::Ordering::Less,
+                    _ => core::cmp::Ordering::Equal,
+                };
+                frame.answer = Some(i32::from(mark_order(rex, name) == Some(wanted)));
+            }
+            Need::Visual => {
+                let col = rex.col;
+                frame.answer = Some(i32::from(match visual_place(rex, col) {
+                    VisualPlace::Outside => false,
+                    VisualPlace::Inside => true,
+                    VisualPlace::Block(block) => in_visual_block(rex, col, &block),
+                }));
+            }
+            Need::Damaged(message) => super::super::internal_message(message),
+            Need::TooMuchMemory => {
+                super::super::emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
+            }
+        }
+    }
+    let (col, matched) = (
+        frame.start,
+        matches!(frame.phase, Phase::Tried { matched: true }),
+    );
+    super::super::keep_regstack(frame.stack);
+    super::super::backpos_trim();
+    if !matched {
+        return 0;
+    }
+    cleanup_subexpr(rex);
+    if rex.start[0].line < 0 {
+        rex.start[0] = Pos { line: 0, col };
+    }
+    if rex.end[0].line < 0 {
+        rex.end[0] = rex.place();
+    } else {
+        rex.line_number = rex.end[0].line;
+    }
+    super::super::set_ext_out(None);
+    if prog.zgroups {
+        cleanup_zsubexpr(rex);
+        let places = (0..10).map(|i| {
+            let place = |end| super::super::zsub_get_pos(end, i);
+            (i, place(false), place(true))
+        });
+        super::super::keep_syntax_groups(rex, places);
+    }
+    let lines = 1 + rex.line_number;
+    let (start, end) = (rex.start[0], rex.end[0]);
+    if end.line < start.line || (end.line == start.line && end.col < start.col) {
+        rex.end[0] = start;
+    }
+    *rex.match_col = col;
+    lines
+}
+
+/// The starts or the ends of the groups.
+fn captures<'r>(rex: &'r mut Rex<'_>, end: bool) -> &'r mut [Pos; 10] {
+    if end { rex.end } else { rex.start }
+}
 fn save_capture(rex: &mut Rex<'_>, item: &mut RegItem, z: bool, end: bool, n: usize) {
-    let here = rex.here();
+    let here = rex.place();
     item.saved.pos = if z {
         super::super::zsub_swap_pos(end, n, here)
     } else {
         core::mem::replace(&mut captures(rex, end)[n], here)
     };
 }
-/// The starts or the ends of the groups.
-fn captures<'r>(rex: &'r mut Rex<'_>, end: bool) -> &'r mut [Pos; 10] {
-    if end { rex.end } else { rex.start }
-}
-/// Reports a stack that outgrew 'maxmempattern'; `pushed` tells whether the item still fitted.
-fn pushed_or_error(pushed: bool) -> bool {
-    if !pushed {
-        super::super::emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
+fn restore_capture(rex: &mut Rex<'_>, item: &RegItem) {
+    let (z, end) = (matches!(item.state, 3 | 4), matches!(item.state, 2 | 4));
+    let n = item.no as usize;
+    if z {
+        super::super::zsub_set_pos(end, n, item.saved.pos);
+    } else {
+        captures(rex, end)[n] = item.saved.pos;
     }
-    pushed
 }
-fn push_item(stack: &mut RegStack, item: RegItem) -> bool {
-    pushed_or_error(stack.push(item, super::super::maxmem_value()))
-}
+/// The number that is stored at `at`.
 #[inline]
-fn limit(bytes: &[u8]) -> i64 {
-    i64::from(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+fn limit(code: &[u8], at: usize) -> i64 {
+    i64::from(u32::from_be_bytes([
+        code[at],
+        code[at + 1],
+        code[at + 2],
+        code[at + 3],
+    ]))
 }
-pub(super) fn step(
-    rex: &mut Rex<'_>,
-    stack: &mut RegStack,
-    scan: *mut u8,
-    next: *mut *mut u8,
-) -> i32 {
-    // SAFETY: `scan` points into a live BT bytecode program and `rex` holds active match state.
-    unsafe {
+/// The node behind the one at `scan`, 0 for none.
+#[inline]
+fn next_node(code: &[u8], scan: usize) -> usize {
+    super::super::bt_code_next(code, scan).unwrap_or(0)
+}
+
+impl Frame<'_> {
+    /// Matches in `line`, which is that of `rex`, until something else is needed or the execution is
+    /// over. The match may go to another line, but nothing looks at the text of that before it is
+    /// lent.
+    fn run(&mut self, rex: &mut Rex<'_>, line: &[u8]) -> Need {
+        let code = &*self.prog.code;
+        let lent = rex.line_number;
+        loop {
+            match self.phase {
+                Phase::Begin => {
+                    if !self.may_match(rex, line) {
+                        return Need::Nothing;
+                    }
+                    super::super::reg_toolong_set(0);
+                    self.phase = Phase::Try;
+                }
+                Phase::Try => {
+                    if !self.go_to_start(rex, line) {
+                        return Need::Nothing;
+                    }
+                    rex.col = self.start;
+                    rex.clear = 1;
+                    rex.clear_z = i32::from(self.prog.zgroups);
+                    self.stack.reset();
+                    super::super::backpos_reset();
+                    self.scan = 1;
+                    self.nodes = 0;
+                    self.phase = Phase::Look;
+                }
+                Phase::Tried { matched } => {
+                    if matched || self.prog.anchored {
+                        return Need::Nothing;
+                    }
+                    if lent != 0 || rex.line_number != 0 {
+                        rex.line_number = 0;
+                        return Need::Line;
+                    }
+                    let text = text_at(line, self.start);
+                    if text.is_empty() {
+                        return Need::Nothing;
+                    }
+                    self.start = int_length(self.start as usize + first_cluster(text));
+                    if rex.deadline.is_some() {
+                        self.tries += 1;
+                        if self.tries == 20 {
+                            self.tries = 0;
+                            if super::super::did_time_out(rex) {
+                                return Need::Nothing;
+                            }
+                        }
+                    }
+                    self.phase = Phase::Try;
+                }
+                Phase::Look => {
+                    self.phase = Phase::Node;
+                    if poll_due(rex) {
+                        return Need::Poll;
+                    }
+                }
+                _ if rex.line_number != lent => return Need::Line,
+                Phase::Node | Phase::Answered => {
+                    let mut answered = matches!(self.phase, Phase::Answered);
+                    self.status = loop {
+                        if got_int() || self.scan == 0 {
+                            break FAIL;
+                        }
+                        if rex.deadline.is_some() && !answered {
+                            self.nodes += 1;
+                            if self.nodes == 100 {
+                                self.nodes = 0;
+                                if super::super::did_time_out(rex) {
+                                    break FAIL;
+                                }
+                            }
+                        }
+                        answered = false;
+                        let mut next = next_node(code, self.scan);
+                        match self.step(rex, line, &mut next) {
+                            Ok(CONT) => self.scan = next,
+                            Ok(NEXT_LINE) => {
+                                self.scan = next;
+                                self.phase = Phase::Node;
+                                return Need::NextLine;
+                            }
+                            Ok(status) => break status,
+                            Err(need) => return self.leave(need, Phase::Answered),
+                        }
+                    };
+                    self.answer = None;
+                    self.phase = Phase::Unwind;
+                }
+                Phase::Unwind | Phase::Star { .. } | Phase::Behind => {
+                    let item = if self.status == FAIL {
+                        None
+                    } else {
+                        self.stack.top()
+                    };
+                    let Some(mut item) = item else {
+                        let matched = self.status == MATCHED;
+                        self.phase = Phase::Tried { matched };
+                        if self.scan == 0 {
+                            return Need::Damaged(c"E44: Corrupted regexp program");
+                        }
+                        continue;
+                    };
+                    match self.unwind(rex, line, &mut item) {
+                        // The item stays for what is matched next.
+                        Ok(true) => {
+                            self.stack.set_top(item);
+                            self.phase = Phase::Look;
+                        }
+                        Ok(false) => {
+                            self.stack.pop();
+                            self.phase = if self.status == CONT {
+                                Phase::Look
+                            } else {
+                                Phase::Unwind
+                            };
+                        }
+                        Err(need) => {
+                            let phase = self.phase;
+                            return self.leave(need, phase);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Leaves the line for what is needed, to go on with `phase`.
+    fn leave(&mut self, need: Need, phase: Phase) -> Need {
+        self.phase = match need {
+            Need::Damaged(_) | Need::TooMuchMemory => Phase::Tried { matched: false },
+            _ => phase,
+        };
+        need
+    }
+
+    /// Whether the line can have a match as far as a look at the program tells.
+    fn may_match(&self, rex: &Rex<'_>, line: &[u8]) -> bool {
+        let prog = self.prog;
+        if rex.maxcol > 0 && self.start >= rex.maxcol {
+            return false;
+        }
+        if let Some(must) = prog.must {
+            let must = literal(&prog.code, must);
+            let c = utf8::decode_with_length_slice(must).1;
+            let mut from = self.start;
+            loop {
+                let Some(at) = find_start(rex, line, c, from) else {
+                    return false;
+                };
+                let text = text_at(line, at);
+                if let Some(length) = same_text(rex, text, must, prog.must_length.get()) {
+                    prog.must_length.set(length);
+                    break;
+                }
+                from = at + first_cluster(text) as i32;
+            }
+        }
+        if !prog.anchored {
+            return true;
+        }
+        let c = utf8::decode_with_length_slice(text_at(line, self.start)).1;
+        let start = prog.start;
+        start == 0
+            || start == c
+            || (rex.ic
+                && (super::super::fold(start) == super::super::fold(c)
+                    || (c < 255
+                        && start < 255
+                        && super::super::case_lower(start) == super::super::case_lower(c))))
+    }
+
+    /// Goes to the next column where a match can start.
+    fn go_to_start(&mut self, rex: &Rex<'_>, line: &[u8]) -> bool {
+        if self.prog.anchored {
+            return true;
+        }
+        if got_int() {
+            return false;
+        }
+        if self.prog.start != 0 {
+            let Some(at) = find_start(rex, line, self.prog.start, self.start) else {
+                return false;
+            };
+            self.start = at;
+        }
+        rex.maxcol <= 0 || self.start < rex.maxcol
+    }
+
+    fn push(&mut self, item: RegItem) -> Result<(), Need> {
+        if self.stack.push(item, super::super::maxmem_value()) {
+            Ok(())
+        } else {
+            Err(Need::TooMuchMemory)
+        }
+    }
+
+    /// Matches the node at `self.scan`. `next` is the node that follows it.
+    fn step(&mut self, rex: &mut Rex<'_>, line: &[u8], next: &mut usize) -> Result<i32, Need> {
+        let code = &*self.prog.code;
+        let scan = self.scan;
+        let operand = scan + 3;
         let multi = rex.multi;
+        let text = text_at(line, rex.col);
         // The end of the line is the character NUL, which the bytes C0 80 are too: only a byte that
         // starts a longer character has to be decoded.
-        let current = || match *rex.input {
-            byte @ ..0xc0 => i32::from(byte),
-            _ => utf8::reovim_utf_ptr2char(rex.input),
+        let current = || match text.first() {
+            None => 0,
+            Some(&byte @ ..0xc0) => i32::from(byte),
+            _ => utf8::decode_with_length_slice(text).1,
         };
-        let raw = i32::from(*scan);
+        let raw = i32::from(code[scan]);
         let newline = (50..=78).contains(&raw);
-        if !rex.linebreak && newline && multi && *rex.input == 0 && rex.line_number <= rex.maxline {
-            reg_nextline(rex);
-            return CONT;
+        if newline && takes_line_end(rex) && text.is_empty() {
+            return Ok(NEXT_LINE);
         }
-        if rex.linebreak && newline && *rex.input == 10 {
-            rex.input = rex.input.add(cluster(rex.input));
-            return CONT;
+        if rex.linebreak && newline && text.first() == Some(&b'\n') {
+            rex.col += first_cluster(text) as i32;
+            return Ok(CONT);
         }
         let op = if newline { raw - 30 } else { raw };
-        let operand = scan.add(3);
-        let mut status = CONT;
+        let continue_if = |holds: bool| Ok(if holds { CONT } else { NO });
         match op {
-            1 => {
-                if rex.input != rex.line {
-                    status = NO;
-                }
-            }
-            2 => {
-                if current() != 0 {
-                    status = NO;
-                }
-            }
+            1 => return continue_if(rex.col == 0),
+            2 => return continue_if(current() == 0),
             201 => {
-                if rex.line_number != 0 || rex.input != rex.line || (multi && rex.first > 1) {
-                    status = NO;
-                }
+                return continue_if(
+                    rex.line_number == 0 && rex.col == 0 && (!multi || rex.first <= 1),
+                );
             }
-            202 => {
-                if rex.line_number != rex.maxline || current() != 0 {
-                    status = NO;
-                }
-            }
+            202 => return continue_if(rex.line_number == rex.maxline && current() == 0),
             203 => {
-                let cursor = rex.win.map(|win| {
-                    ptr::read(
-                        win.as_ptr()
-                            .cast::<u8>()
-                            .add(super::super::window_cursor())
-                            .cast::<crate::regex_engine::Position>(),
-                    )
-                });
-                let here = (rex.line_number + rex.first, rex.column());
-                if cursor.is_none_or(|p| (p.line, p.col) != here) {
-                    status = NO;
-                }
+                let here = (rex.line_number + rex.first, rex.col);
+                let cursor = rex.win.map(|window| window.read(win::CURSOR));
+                return continue_if(cursor.is_some_and(|p| (p.line, p.col) == here));
             }
             207 => {
-                let col = if multi {
-                    rex.input.offset_from(rex.line)
-                } else {
-                    0
+                let Some(there) = self.answer.take() else {
+                    return Err(Need::Mark);
                 };
-                let p = super::super::mark_position(rex, i32::from(*operand));
-                if multi {
-                    rex.line = line(rex, rex.line_number);
-                    rex.input = rex.line.offset(col);
-                }
-                if let Some(p) = p.filter(|p| p.line > 0) {
-                    let lnum = rex.line_number + rex.first;
-                    let mark_col = if p.line == lnum && p.col == i32::MAX {
-                        line_len(rex, p.line - rex.first)
-                    } else {
-                        p.col
-                    };
-                    let cmp = *operand.add(1);
-                    let ordering = if p.line == lnum {
-                        mark_col.cmp(&rex.column())
-                    } else {
-                        p.line.cmp(&lnum)
-                    };
-                    if match ordering {
-                        core::cmp::Ordering::Equal => matches!(cmp, b'<' | b'>'),
-                        core::cmp::Ordering::Less => cmp != b'>',
-                        core::cmp::Ordering::Greater => cmp != b'<',
-                    } {
-                        status = NO;
-                    }
-                } else {
-                    status = NO;
-                }
+                return continue_if(there != 0);
             }
             208 => {
-                if !reg_match_visual(rex) {
-                    status = NO;
-                }
+                let inside = match self.answer.take() {
+                    Some(inside) => inside != 0,
+                    None => match visual_place(rex, rex.col) {
+                        VisualPlace::Outside => false,
+                        VisualPlace::Inside => true,
+                        VisualPlace::Block(_) => return Err(Need::Visual),
+                    },
+                };
+                return continue_if(inside);
             }
             204 => {
-                let bytes = core::slice::from_raw_parts(scan, 8);
-                if !multi || re_num_cmp((rex.line_number + rex.first) as u32, bytes) == 0 {
-                    status = NO;
-                }
+                let number = (rex.line_number + rex.first) as u32;
+                return continue_if(multi && re_num_cmp(number, &code[scan..]) != 0);
             }
-            205 => {
-                let bytes = core::slice::from_raw_parts(scan, 8);
-                if re_num_cmp(rex.input.offset_from(rex.line) as u32 + 1, bytes) == 0 {
-                    status = NO;
-                }
-            }
+            205 => return continue_if(re_num_cmp(rex.col as u32 + 1, &code[scan..]) != 0),
             206 => {
-                let win = rex.window();
-                let mut n = if multi {
-                    rex.first + rex.line_number
-                } else {
-                    1
-                };
-                let buf = ptr::read(
-                    win.cast::<u8>()
-                        .add(super::super::window_buffer())
-                        .cast::<*mut c_void>(),
-                );
-                if multi
-                    && (n <= 0
-                        || n > ptr::read(
-                            buf.cast::<u8>()
-                                .add(super::super::buffer_line_count())
-                                .cast::<i32>(),
-                        ))
-                {
-                    n = 1;
-                }
-                let text = CStr::from_ptr(rex.line.cast()).to_bytes();
-                let v = rex.live_window().map_or(0, |win| {
-                    crate::upcalls::reovim_upcall_l5c_text_cells(win, n, text, rex.column())
-                });
-                let bytes = core::slice::from_raw_parts(scan, 8);
-                if re_num_cmp(v as u32 + 1, bytes) == 0 {
-                    status = NO;
-                }
+                let cells = rex
+                    .live_window()
+                    .and_then(|window| Some((window, window.buffer()?)))
+                    .map_or(0, |(window, buffer)| {
+                        cells_before(rex, window, buffer, line)
+                    });
+                return continue_if(re_num_cmp(cells as u32 + 1, &code[scan..]) != 0);
             }
             15 => {
-                let empty = current() == 0;
-                let class = crate::regex_engine::reovim_regex_class(rex.input, rex.buffer_ptr());
-                if empty || class <= 1 || reg_prev_class(rex) == class {
-                    status = NO;
-                }
+                let class = rex.class(text);
+                return continue_if(
+                    current() != 0 && class > 1 && previous_class(rex, line) != class,
+                );
             }
             16 => {
-                let prev = reg_prev_class(rex);
-                if rex.input == rex.line
-                    || crate::regex_engine::reovim_regex_class(rex.input, rex.buffer_ptr()) == prev
-                    || prev == 0
-                    || prev == 1
-                {
-                    status = NO;
-                }
+                let previous = previous_class(rex, line);
+                return continue_if(
+                    rex.col > 0 && !matches!(previous, 0 | 1) && rex.class(text) != previous,
+                );
             }
             20 | 23..=48 => {
-                let c = utf8::reovim_utf_ptr2char(rex.input);
+                let (len, c) = utf8::decode_with_length_slice(text);
+                let digit = text.first().is_some_and(u8::is_ascii_digit);
                 let accepted = match op {
                     20 => c != 0,
-                    23 | 24 => {
-                        super::super::is_ident(c) && (op == 23 || !(*rex.input).is_ascii_digit())
-                    }
-                    25 | 26 => {
-                        super::super::word_text(rex.input, rex.buffer_ptr())
-                            && (op == 25 || !(*rex.input).is_ascii_digit())
-                    }
-                    27 | 28 => {
-                        crate::regex_engine::reovim_regex_is_file(c)
-                            && (op == 27 || !(*rex.input).is_ascii_digit())
-                    }
-                    29 | 30 => {
-                        super::super::is_print(c) && (op == 29 || !(*rex.input).is_ascii_digit())
-                    }
+                    23 | 24 => super::super::is_ident(c) && (op == 23 || !digit),
+                    25 | 26 => rex.is_keyword(c) && (op == 25 || !digit),
+                    27 | 28 => crate::regex_engine::reovim_regex_is_file(c) && (op == 27 || !digit),
+                    29 | 30 => super::super::is_print(c) && (op == 29 || !digit),
                     31 => matches!(c, 9 | 32),
                     32 => c != 0 && !matches!(c, 9 | 32),
                     _ => {
@@ -226,201 +526,161 @@ pub(super) fn step(
                     }
                 };
                 if accepted {
-                    rex.input = rex.input.add(cluster(rex.input));
-                } else {
-                    status = NO;
+                    rex.col += cluster_len(text, (len, c)) as i32;
                 }
+                return continue_if(accepted);
             }
             5 => {
-                if *operand != *rex.input && !rex.ic {
-                    status = NO;
-                } else if *operand != 0 {
-                    let mut n = if *operand.add(1) == 0 && !rex.ic {
-                        1
+                let first = code[operand];
+                if first != text.first().copied().unwrap_or(0) && !rex.ic {
+                    return Ok(NO);
+                }
+                if first != 0 {
+                    let length = if code[operand + 1] == 0 && !rex.ic {
+                        Some(1)
                     } else {
-                        garray::string_len(operand) as i32
+                        let wanted = literal(code, operand);
+                        same_text(rex, wanted, text, wanted.len() as i32)
                     };
-                    if !(*operand.add(1) == 0 && !rex.ic)
-                        && cstrncmp(rex, operand, rex.input, &mut n) != 0
-                    {
-                        status = NO;
-                    }
-                    if status != NO
-                        && compose(rex.input, rex.input.offset(n as isize), &mut 0)
+                    let Some(length) = length else {
+                        return Ok(NO);
+                    };
+                    if compose_slice(text, text_at(text, length), &mut 0, arabic_enabled())
                         && !rex.icombine
-                        && **next != 209
+                        && code[*next] != 209
                     {
-                        status = NO;
+                        return Ok(NO);
                     }
-                    if status != NO {
-                        rex.input = rex.input.offset(n as isize);
-                    }
+                    rex.col += length;
                 }
             }
             21 | 22 => {
-                let c = utf8::reovim_utf_ptr2char(rex.input);
-                if c == 0 || cstrchr(rex, operand, c).is_null() == (op == 21) {
-                    status = NO;
-                } else {
-                    let n = cluster(operand) - utf8::reovim_utf_ptr2len(operand) as usize;
-                    let q = operand.add(utf8::reovim_utf_ptr2len(operand) as usize);
-                    rex.input = rex.input.add(utf8::reovim_utf_ptr2len(rex.input) as usize);
-                    for i in 0..n {
-                        if *q.add(i) != *rex.input.add(i) {
-                            status = NO;
-                            break;
-                        }
-                    }
-                    rex.input = rex.input.add(n);
+                let set = literal(code, operand);
+                let (len, c) = utf8::decode_with_length_slice(text);
+                let found = || find_char_known_len_slice(set, rex.ic, c, arabic_enabled());
+                if c == 0 || found().is_none() == (op == 21) {
+                    return Ok(NO);
                 }
+                // The composing characters behind the first one of the set.
+                let base = utf8::decode_with_length_slice(set).0;
+                let composing = &set[base..first_cluster(set).max(base)];
+                if !text_at(text, len as i32).starts_with(composing) {
+                    return Ok(NO);
+                }
+                rex.col += (len + composing.len()) as i32;
             }
             200 => {
-                let mut n = cluster(operand) as i32;
-                if n < 2 {
-                    return NO;
+                let wanted = literal(code, operand);
+                let length = first_cluster(wanted);
+                if length < 2 {
+                    return Ok(NO);
                 }
-                let ch = utf8::reovim_utf_ptr2char(operand);
+                let ch = utf8::decode_with_length_slice(wanted).1;
                 if legacy_composing(ch) {
-                    status = NO;
-                    let mut i = 0usize;
-                    while *rex.input.add(i) != 0 {
-                        let input = utf8::reovim_utf_ptr2char(rex.input.add(i));
+                    let mut at = 0;
+                    while at < text.len() {
+                        let rest = &text[at..];
+                        let (len, input) = utf8::decode_with_length_slice(rest);
                         if !legacy_composing(input) {
-                            if i > 0 {
+                            if at > 0 {
                                 break;
                             }
                         } else if ch == input {
-                            n = (i + cluster(rex.input.add(i))) as i32;
-                            status = MATCHED;
-                            break;
+                            rex.col += (at + first_cluster(rest)) as i32;
+                            return Ok(MATCHED);
                         }
-                        i += utf8::reovim_utf_ptr2len(rex.input.add(i)) as usize;
+                        at += len;
                     }
-                } else if cstrncmp(rex, operand, rex.input, &mut n) != 0 {
-                    return NO;
+                    return Ok(NO);
                 }
-                rex.input = rex.input.offset(n as isize);
+                let Some(length) = same_text(rex, wanted, text, length as i32) else {
+                    return Ok(NO);
+                };
+                rex.col += length;
             }
             209 => {
-                while legacy_composing(utf8::reovim_utf_ptr2char(rex.input)) {
-                    rex.input = rex.input.add(utf8::reovim_utf_ptr2len(rex.input) as usize);
+                let mut at = 0;
+                loop {
+                    let (len, c) = utf8::decode_with_length_slice(&text[at..]);
+                    if !legacy_composing(c) {
+                        break;
+                    }
+                    at += len;
                 }
+                rex.col += at as i32;
             }
             NOTHING => {}
             BACK => {
                 let existing = super::super::backpos_find_saved(scan);
-                if let Some((_, ref prev_saved)) = existing
-                    && reg_save_equal(rex, prev_saved)
-                {
-                    status = NO;
+                if existing.is_some_and(|(_, saved)| reg_save_equal(rex, &saved)) {
+                    return Ok(NO);
                 }
-                if status != NO {
-                    let mut saved = Saved::zeroed();
-                    reg_save(rex, &mut saved);
-                    super::super::backpos_set_or_push(existing.map(|(i, _)| i), scan, saved);
-                }
+                let mut saved = Saved::zeroed();
+                reg_save(rex, &mut saved);
+                super::super::backpos_set_or_push(existing.map(|(i, _)| i), scan, saved);
             }
             80..=99 | 111..=119 | 121..=129 => {
                 let z = op >= 110;
                 let end = if z { op >= 120 } else { op >= 90 };
-                let base = if z {
-                    if end { 120 } else { 110 }
-                } else if end {
-                    90
-                } else {
-                    80
-                };
+                let group = (op % 10) as usize;
                 if z {
                     cleanup_zsubexpr(rex);
                 } else {
                     cleanup_subexpr(rex);
                 }
-                let mut item = RegItem::new(
-                    if z {
-                        if end { 4 } else { 3 }
-                    } else if end {
-                        2
-                    } else {
-                        1
-                    },
-                    scan,
-                );
-                item.no = (op - base) as i16;
-                save_capture(rex, &mut item, z, end, (op - base) as usize);
-                if !push_item(stack, item) {
-                    status = FAIL;
-                }
+                let state = 1 + i32::from(end) + 2 * i32::from(z);
+                let mut item = RegItem::new(state, scan);
+                item.no = group as i16;
+                save_capture(rex, &mut item, z, end, group);
+                self.push(item)?;
             }
-            NOPEN | NCLOSE => {
-                if !push_item(stack, RegItem::new(0, scan)) {
-                    status = FAIL;
-                }
-            }
+            NOPEN | NCLOSE => self.push(RegItem::new(0, scan))?,
             101..=109 => {
                 cleanup_subexpr(rex);
-                let n = (op - 100) as usize;
-                let mut bytes = 0;
-                let a = rex.start[n];
-                let b = rex.end[n];
-                if a.line >= 0 && b.line >= 0 {
-                    if a.line == rex.line_number && b.line == rex.line_number {
-                        bytes = b.col - a.col;
-                        let text = rex.line.offset(a.col as isize);
-                        if cstrncmp(rex, text, rex.input, &mut bytes) != 0 {
-                            status = NO;
-                        }
-                    } else {
-                        let result =
-                            match_with_backref(rex, a.line, a.col, b.line, b.col, &mut bytes);
-                        if result != MATCHED {
-                            status = result;
-                        }
+                let group = (op - 100) as usize;
+                let (start, end) = (rex.start[group], rex.end[group]);
+                let length = match self.answer.take() {
+                    Some(length) => (length != OTHER_TEXT).then_some(length),
+                    None if start.line < 0 || end.line < 0 => Some(0),
+                    None if start.line == rex.line_number && end.line == rex.line_number => {
+                        same_text(rex, text_at(line, start.col), text, end.col - start.col)
                     }
-                }
-                rex.input = rex.input.offset(bytes as isize);
+                    None => return Err(Need::BackReference),
+                };
+                let Some(length) = length else {
+                    return Ok(NO);
+                };
+                rex.col += length;
             }
             131..=139 => {
                 cleanup_zsubexpr(rex);
                 let groups = super::super::ext_in();
-                if let Some(text) = groups.as_deref().and_then(|g| g.group((op - 130) as usize)) {
-                    let mut n = text.count_bytes() as i32;
-                    if cstrncmp(rex, text.as_ptr().cast_mut().cast(), rex.input, &mut n) != 0 {
-                        status = NO;
-                    } else {
-                        rex.input = rex.input.offset(n as isize);
-                    }
+                let group = groups.as_deref().and_then(|g| g.group((op - 130) as usize));
+                if let Some(wanted) = group {
+                    let wanted = wanted.to_bytes();
+                    let Some(length) = same_text(rex, wanted, text, wanted.len() as i32) else {
+                        return Ok(NO);
+                    };
+                    rex.col += length;
                 }
             }
             BRANCH => {
-                if i32::from(**next) != BRANCH {
-                    *next = operand;
-                } else if !push_item(stack, RegItem::new(5, scan)) {
-                    status = FAIL;
-                } else {
-                    status = BREAK;
+                if i32::from(code[*next]) == BRANCH {
+                    self.push(RegItem::new(5, scan))?;
+                    return Ok(BREAK);
                 }
+                *next = operand;
             }
             BRACE_LIMITS => {
-                let n = i32::from(**next);
+                let (min, max) = (limit(code, operand), limit(code, operand + 4));
+                let n = i32::from(code[*next]);
                 if n == BRACE_SIMPLE {
-                    super::super::brace_simple_min_set(limit(core::slice::from_raw_parts(
-                        scan.add(3),
-                        4,
-                    )));
-                    super::super::brace_simple_max_set(limit(core::slice::from_raw_parts(
-                        scan.add(7),
-                        4,
-                    )));
+                    super::super::brace_simple_min_set(min);
+                    super::super::brace_simple_max_set(max);
                 } else if (140..150).contains(&n) {
-                    let i = (n - 140) as usize;
-                    super::super::COMPLEX_BRACES.init(
-                        i,
-                        limit(core::slice::from_raw_parts(scan.add(3), 4)),
-                        limit(core::slice::from_raw_parts(scan.add(7), 4)),
-                    );
+                    super::super::COMPLEX_BRACES.init((n - 140) as usize, min, max);
                 } else {
-                    super::super::internal_message(c"BRACE_LIMITS");
-                    status = FAIL;
+                    return Err(Need::Damaged(c"BRACE_LIMITS"));
                 }
             }
             140..=149 => {
@@ -442,66 +702,62 @@ pub(super) fn step(
                         *next = operand;
                     }
                     reg_save(rex, &mut item.saved);
-                    if !push_item(stack, item) {
-                        status = FAIL;
-                    }
+                    self.push(item)?;
                 }
             }
             BRACE_SIMPLE | STAR | PLUS => {
-                let first = if **next == 5 { *(*next).add(3) } else { 0 };
-                let folded = if **next == 5 && rex.ic {
-                    if super::super::is_upper(i32::from(first)) {
-                        super::super::case_lower(i32::from(first))
+                let literal_next = i32::from(code[*next]) == 5;
+                let first = if literal_next {
+                    i32::from(code[*next + 3])
+                } else {
+                    0
+                };
+                let folded = if literal_next && rex.ic {
+                    if super::super::is_upper(first) {
+                        super::super::case_lower(first)
                     } else {
-                        super::super::case_upper(i32::from(first))
+                        super::super::case_upper(first)
                     }
                 } else {
-                    i32::from(first)
+                    first
                 };
-                let min = if op == BRACE_SIMPLE {
-                    super::super::brace_simple_min_get()
-                } else if op == STAR {
-                    0
-                } else {
-                    1
+                let (min, max) = match op {
+                    BRACE_SIMPLE => (
+                        super::super::brace_simple_min_get(),
+                        super::super::brace_simple_max_get(),
+                    ),
+                    STAR => (0, 32767i64 << 16),
+                    _ => (1, 32767i64 << 16),
                 };
-                let max = if op == BRACE_SIMPLE {
-                    super::super::brace_simple_max_get()
-                } else {
-                    32767i64 << 16
-                };
-                let count = i64::from(regrepeat(rex, operand, max));
-                if reovim_base::editor_globals::got_int() {
-                    return FAIL;
+                let done = self.answer.take().unwrap_or(0);
+                let most = i32::try_from(max).unwrap_or(i32::MAX);
+                let count = i64::from(regrepeat(rex, line, &code[operand..], done, most)?);
+                if got_int() {
+                    return Ok(FAIL);
                 }
                 if count < min.min(max) {
-                    status = NO;
-                } else {
-                    let star = super::super::Star {
-                        next: i32::from(first),
-                        folded,
-                        count,
-                        min,
-                        max,
-                    };
-                    let item = RegItem::new(if min <= max { 12 } else { 13 }, scan);
-                    let maxmem = super::super::maxmem_value();
-                    if !pushed_or_error(stack.push_star(item, star, maxmem)) {
-                        status = FAIL;
-                    } else {
-                        status = BREAK;
-                    }
+                    return Ok(NO);
                 }
+                let star = super::super::Star {
+                    next: first,
+                    folded,
+                    count,
+                    min,
+                    max,
+                };
+                let item = RegItem::new(if min <= max { 12 } else { 13 }, scan);
+                let maxmem = super::super::maxmem_value();
+                if !self.stack.push_star(item, star, maxmem) {
+                    return Err(Need::TooMuchMemory);
+                }
+                return Ok(BREAK);
             }
             NOMATCH | MATCH | SUBPAT => {
                 let mut item = RegItem::new(9, scan);
                 item.no = op as i16;
                 reg_save(rex, &mut item.saved);
-                if !push_item(stack, item) {
-                    status = FAIL;
-                } else {
-                    *next = operand;
-                }
+                self.push(item)?;
+                *next = operand;
             }
             BEHIND | NOBEHIND => {
                 let mut behind = Behind::zeroed();
@@ -510,350 +766,292 @@ pub(super) fn step(
                 item.no = op as i16;
                 reg_save(rex, &mut item.saved);
                 let maxmem = super::super::maxmem_value();
-                if !pushed_or_error(stack.push_behind(item, behind, maxmem)) {
-                    status = FAIL;
+                if !self.stack.push_behind(item, behind, maxmem) {
+                    return Err(Need::TooMuchMemory);
                 }
             }
             BHPOS => {
-                let behind = super::super::behind_pos_get();
-                if !reg_save_equal(rex, &behind) {
-                    status = NO;
-                }
+                return continue_if(reg_save_equal(rex, &super::super::behind_pos_get()));
             }
             18 => {
                 let c = current();
-                if (c != 0 || !multi || rex.line_number > rex.maxline || rex.linebreak)
-                    && (c != 10 || !rex.linebreak)
-                {
-                    status = NO;
-                } else if rex.linebreak {
-                    rex.input = rex.input.add(cluster(rex.input));
-                } else {
-                    reg_nextline(rex);
+                if c == 0 && takes_line_end(rex) {
+                    return Ok(NEXT_LINE);
+                }
+                if c != 10 || !rex.linebreak {
+                    return Ok(NO);
+                }
+                rex.col += first_cluster(text) as i32;
+            }
+            END => return Ok(MATCHED),
+            _ => return Err(Need::Damaged(c"E44: Corrupted regexp program")),
+        }
+        Ok(CONT)
+    }
+
+    /// Goes on with `item`, the topmost one of the stack, after what it waited for ended with
+    /// `self.status`. Whether the item stays there; it waits for what is at `self.scan` then.
+    fn unwind(&mut self, rex: &mut Rex<'_>, line: &[u8], item: &mut RegItem) -> Result<bool, Need> {
+        let code = &*self.prog.code;
+        let status = self.status;
+        match item.state {
+            0 => self.scan = item.scan,
+            1..=4 => {
+                if status == NO {
+                    restore_capture(rex, item);
+                }
+                self.scan = item.scan;
+            }
+            5 => {
+                if status == MATCHED {
+                    self.scan = item.scan;
+                    return Ok(false);
+                }
+                if status != BREAK {
+                    reg_restore(rex, &item.saved);
+                    self.scan = item.scan;
+                }
+                if self.scan != 0 && i32::from(code[self.scan]) == BRANCH {
+                    item.scan = next_node(code, self.scan);
+                    reg_save(rex, &mut item.saved);
+                    self.scan += 3;
+                    return Ok(true);
+                }
+                self.status = NO;
+                self.scan = item.scan;
+            }
+            6 | 7 => {
+                self.scan = item.scan;
+                if status == NO {
+                    reg_restore(rex, &item.saved);
+                    super::super::COMPLEX_BRACES.dec(item.no as usize);
+                    if item.state == 7 {
+                        self.status = CONT;
+                    }
+                }
+                if self.status == CONT && item.state == 7 {
+                    self.scan = next_node(code, self.scan);
                 }
             }
-            END => status = MATCHED,
-            _ => {
-                super::super::internal_message(c"E44: Corrupted regexp program");
-                status = FAIL;
+            8 => {
+                self.scan = item.scan;
+                if status == NO {
+                    reg_restore(rex, &item.saved);
+                    self.scan += 3;
+                    self.status = CONT;
+                }
+            }
+            9 => {
+                let unwanted = if i32::from(item.no) == NOMATCH {
+                    MATCHED
+                } else {
+                    NO
+                };
+                self.scan = item.scan;
+                if status == unwanted {
+                    self.status = NO;
+                } else {
+                    self.status = CONT;
+                    if i32::from(item.no) != SUBPAT {
+                        reg_restore(rex, &item.saved);
+                    }
+                    self.scan = next_node(code, self.scan);
+                }
+            }
+            10 => {
+                if status == NO {
+                    self.scan = item.scan;
+                } else if let Some(behind) = self.stack.top_behind() {
+                    reg_save(rex, &mut behind.after);
+                    behind.behind = super::super::behind_pos_get();
+                    super::super::behind_pos_set(item.saved);
+                    item.state = 11;
+                    reg_restore(rex, &item.saved);
+                    self.scan = item.scan + 7;
+                    return Ok(true);
+                }
+            }
+            11 => return self.look_behind(rex, line, item),
+            12 | 13 => return self.repeat_differently(rex, line, item),
+            _ => return Err(Need::Damaged(c"E44: Corrupted regexp program")),
+        }
+        Ok(false)
+    }
+
+    /// Tries a look-behind from one character further back, unless it matched up to where it was
+    /// needed.
+    fn look_behind(
+        &mut self,
+        rex: &mut Rex<'_>,
+        line: &[u8],
+        item: &mut RegItem,
+    ) -> Result<bool, Need> {
+        let target = super::super::behind_pos_get();
+        let place = if matches!(self.phase, Phase::Behind) {
+            Some(rex.place())
+        } else if self.status == MATCHED && reg_save_equal(rex, &target) {
+            let Some(behind) = self.stack.top_behind() else {
+                return Err(Need::Damaged(c"E44: Corrupted regexp program"));
+            };
+            super::super::behind_pos_set(behind.behind);
+            if i32::from(item.no) == BEHIND {
+                reg_restore(rex, &behind.after);
+            } else {
+                self.status = NO;
+                restore_subexpr(rex, behind);
+            }
+            self.scan = item.scan;
+            return Ok(false);
+        } else {
+            let limit = limit(&self.prog.code, item.scan + 3);
+            match place_before(rex, line, item.saved.pos, target.pos, limit) {
+                Ok(place) => place,
+                Err(need) => {
+                    self.phase = Phase::Behind;
+                    return Err(need);
+                }
+            }
+        };
+        let Some(behind) = self.stack.top_behind() else {
+            return Err(Need::Damaged(c"E44: Corrupted regexp program"));
+        };
+        if let Some(place) = place {
+            item.saved.pos = place;
+            reg_restore(rex, &item.saved);
+            self.scan = item.scan + 7;
+            if self.status == MATCHED {
+                self.status = NO;
+                restore_subexpr(rex, behind);
+            }
+            return Ok(true);
+        }
+        super::super::behind_pos_set(behind.behind);
+        if i32::from(item.no) == NOBEHIND {
+            reg_restore(rex, &behind.after);
+            self.status = MATCHED;
+        } else if self.status == MATCHED {
+            self.status = NO;
+            restore_subexpr(rex, behind);
+        }
+        self.scan = item.scan;
+        Ok(false)
+    }
+
+    /// Lets a repeat match once less, or once more when it takes as few as it can, until what
+    /// follows it can match.
+    fn repeat_differently(
+        &mut self,
+        rex: &mut Rex<'_>,
+        line: &[u8],
+        item: &mut RegItem,
+    ) -> Result<bool, Need> {
+        let code = &*self.prog.code;
+        self.scan = item.scan;
+        if self.status == MATCHED {
+            return Ok(false);
+        }
+        let Some(star) = self.stack.top_star() else {
+            return Err(Need::Damaged(c"E44: Corrupted regexp program"));
+        };
+        let mut moved = matches!(self.phase, Phase::Star { moved: true });
+        if matches!(self.phase, Phase::Unwind) && self.status != BREAK {
+            let lent = rex.line_number;
+            reg_restore(rex, &item.saved);
+            if rex.line_number != lent {
+                self.phase = Phase::Star { moved: false };
+                return Err(Need::Line);
             }
         }
-        status
-    }
-}
-fn restore_capture(rex: &mut Rex<'_>, item: &RegItem) {
-    let (z, end) = (matches!(item.state, 3 | 4), matches!(item.state, 2 | 4));
-    let n = item.no as usize;
-    if z {
-        super::super::zsub_set_pos(end, n, item.saved.pos);
-    } else {
-        captures(rex, end)[n] = item.saved.pos;
-    }
-}
-fn back_char(rex: &mut Rex<'_>, p: *mut u8) -> *mut u8 {
-    // SAFETY: `p` points past the start of the active NUL-terminated `rex().line`.
-    unsafe {
-        let q = p.sub(1);
-        q.sub(crate::regex_engine::reovim_regex_head_off(rex.line, q) as usize)
-    }
-}
-pub(super) fn regmatch(rex: &mut Rex<'_>, scan: *mut u8) -> bool {
-    super::super::with_regstack(|stack| run(rex, stack, scan))
-}
-fn run(rex: &mut Rex<'_>, stack: &mut RegStack, mut scan: *mut u8) -> bool {
-    // SAFETY: `scan` points into a live BT program.
-    unsafe {
-        super::super::backpos_reset();
-        let mut time_count = 0;
         loop {
-            reg_breakcheck(rex);
-            let mut status;
-            loop {
-                if reovim_base::editor_globals::got_int() || scan.is_null() {
-                    status = FAIL;
-                    break;
-                }
-                if rex.deadline.is_some() {
-                    time_count += 1;
-                    if time_count == 100 {
-                        time_count = 0;
-                        if super::super::did_time_out(rex) {
-                            status = FAIL;
+            if self.status == BREAK {
+                self.status = NO;
+            } else {
+                if moved {
+                    moved = false;
+                } else if item.state == 12 {
+                    star.count -= 1;
+                    if star.count < star.min {
+                        break;
+                    }
+                    if rex.col <= 0 {
+                        if rex.line_number == 0 {
                             break;
                         }
+                        rex.line_number -= 1;
+                        self.phase = Phase::Star { moved: true };
+                        return Err(Need::LineEnd);
+                    }
+                    rex.col = reovim_base::mbyte::previous_start(line, rex.col as usize) as i32;
+                } else {
+                    if star.count == star.min {
+                        break;
+                    }
+                    let done = self.answer.take().unwrap_or(0);
+                    match regrepeat(rex, line, &code[item.scan + 3..], done, 1) {
+                        Ok(0) => break,
+                        Ok(_) => star.count += 1,
+                        Err(need) => {
+                            self.phase = Phase::Star { moved: false };
+                            return Err(need);
+                        }
                     }
                 }
-                let mut next = regnext(scan);
-                status = step(rex, stack, scan, &mut next);
-                if status != CONT {
-                    break;
-                }
-                scan = next;
-            }
-            while status != FAIL
-                && let Some(mut item) = stack.top()
-            {
-                let mut keep = false;
-                match item.state {
-                    0 => {
-                        scan = item.scan;
-                    }
-                    1..=4 => {
-                        if status == NO {
-                            restore_capture(rex, &item);
-                        }
-                        scan = item.scan;
-                    }
-                    5 => {
-                        if status == MATCHED {
-                            scan = item.scan;
-                        } else {
-                            if status != BREAK {
-                                reg_restore(rex, &item.saved);
-                                scan = item.scan;
-                            }
-                            if scan.is_null() || i32::from(*scan) != BRANCH {
-                                status = NO;
-                                scan = item.scan;
-                            } else {
-                                item.scan = regnext(scan);
-                                reg_save(rex, &mut item.saved);
-                                scan = scan.add(3);
-                                keep = true;
-                            }
-                        }
-                    }
-                    6 | 7 => {
-                        let state = item.state;
-                        if status == NO {
-                            reg_restore(rex, &item.saved);
-                            super::super::COMPLEX_BRACES.dec(item.no as usize);
-                            if state == 7 {
-                                status = CONT;
-                            }
-                        }
-                        scan = item.scan;
-                        if status == CONT && state == 7 {
-                            scan = regnext(scan);
-                        }
-                    }
-                    8 => {
-                        if status == NO {
-                            reg_restore(rex, &item.saved);
-                        }
-                        scan = item.scan;
-                        if status == NO {
-                            scan = scan.add(3);
-                            status = CONT;
-                        }
-                    }
-                    9 => {
-                        if status
-                            == if i32::from(item.no) == NOMATCH {
-                                MATCHED
-                            } else {
-                                NO
-                            }
-                        {
-                            status = NO;
-                        } else {
-                            status = CONT;
-                            if i32::from(item.no) != SUBPAT {
-                                reg_restore(rex, &item.saved);
-                            }
-                        }
-                        scan = item.scan;
-                        if status == CONT {
-                            scan = regnext(scan);
-                        }
-                    }
-                    10 => {
-                        if status == NO {
-                            scan = item.scan;
-                        } else if let Some(behind) = stack.top_behind() {
-                            reg_save(rex, &mut behind.after);
-                            behind.behind = super::super::behind_pos_get();
-                            super::super::behind_pos_set(item.saved);
-                            item.state = 11;
-                            reg_restore(rex, &item.saved);
-                            scan = item.scan.add(7);
-                            keep = true;
-                        }
-                    }
-                    11 => {
-                        let Some(behind) = stack.top_behind() else {
-                            super::super::internal_message(c"E44: Corrupted regexp program");
-                            return false;
-                        };
-                        let cur_behind = super::super::behind_pos_get();
-                        if status == MATCHED && reg_save_equal(rex, &cur_behind) {
-                            super::super::behind_pos_set(behind.behind);
-                            if i32::from(item.no) == BEHIND {
-                                reg_restore(rex, &behind.after);
-                            } else {
-                                status = NO;
-                                restore_subexpr(rex, behind);
-                            }
-                            scan = item.scan;
-                        } else {
-                            let limit = limit(core::slice::from_raw_parts(item.scan.add(3), 4));
-                            let mut advance = true;
-                            if rex.multi {
-                                let mut p = item.saved.pos;
-                                let target = cur_behind.pos;
-                                let distance = (if p.line < target.line {
-                                    garray::string_len(rex.line) as i32
-                                } else {
-                                    target.col
-                                }) - p.col;
-                                if limit > 0 && i64::from(distance) >= limit {
-                                    advance = false;
-                                } else if p.col == 0 {
-                                    if p.line < target.line {
-                                        advance = false;
-                                    } else {
-                                        p.line -= 1;
-                                        item.saved.pos = p;
-                                        if line(rex, p.line).is_null() {
-                                            advance = false;
-                                        } else {
-                                            reg_restore(rex, &item.saved);
-                                            p.col = garray::string_len(rex.line) as i32;
-                                        }
-                                    }
-                                } else {
-                                    let text = line(rex, p.line);
-                                    let q = text.offset(p.col as isize - 1);
-                                    p.col -=
-                                        crate::regex_engine::reovim_regex_head_off(text, q) + 1;
-                                }
-                                item.saved.pos = p;
-                            } else {
-                                let col = item.saved.pos.col;
-                                if col == 0 {
-                                    advance = false;
-                                } else {
-                                    let q = back_char(rex, rex.line.offset(col as isize));
-                                    item.saved.pos.col = text_distance(rex.line, q);
-                                    if limit > 0
-                                        && i64::from(cur_behind.pos.col - item.saved.pos.col)
-                                            > limit
-                                    {
-                                        advance = false;
-                                    }
-                                }
-                            }
-                            if advance {
-                                reg_restore(rex, &item.saved);
-                                scan = item.scan.add(7);
-                                if status == MATCHED {
-                                    status = NO;
-                                    restore_subexpr(rex, behind);
-                                }
-                                keep = true;
-                            } else {
-                                super::super::behind_pos_set(behind.behind);
-                                if i32::from(item.no) == NOBEHIND {
-                                    reg_restore(rex, &behind.after);
-                                    status = MATCHED;
-                                } else if status == MATCHED {
-                                    status = NO;
-                                    restore_subexpr(rex, behind);
-                                }
-                                scan = item.scan;
-                            }
-                        }
-                    }
-                    12 | 13 => {
-                        let Some(star) = stack.top_star() else {
-                            super::super::internal_message(c"E44: Corrupted regexp program");
-                            return false;
-                        };
-                        if status == MATCHED {
-                            scan = item.scan;
-                        } else {
-                            if status != BREAK {
-                                reg_restore(rex, &item.saved);
-                            }
-                            loop {
-                                if status != BREAK {
-                                    if item.state == 12 {
-                                        star.count -= 1;
-                                        if star.count < star.min {
-                                            break;
-                                        }
-                                        if rex.input == rex.line {
-                                            if rex.line_number == 0 {
-                                                status = NO;
-                                                break;
-                                            }
-                                            rex.line_number -= 1;
-                                            rex.line = line(rex, rex.line_number);
-                                            if rex.line.is_null() {
-                                                break;
-                                            }
-                                            rex.input = rex
-                                                .line
-                                                .add(line_len(rex, rex.line_number) as usize);
-                                            reg_breakcheck(rex);
-                                        } else {
-                                            rex.input = back_char(rex, rex.input);
-                                        }
-                                    } else {
-                                        if star.count == star.min
-                                            || regrepeat(rex, item.scan.add(3), 1) == 0
-                                        {
-                                            break;
-                                        }
-                                        star.count += 1;
-                                    }
-                                    if reovim_base::editor_globals::got_int() {
-                                        break;
-                                    }
-                                } else {
-                                    status = NO;
-                                }
-                                if star.next == 0
-                                    || i32::from(*rex.input) == star.next
-                                    || i32::from(*rex.input) == star.folded
-                                {
-                                    reg_save(rex, &mut item.saved);
-                                    scan = regnext(item.scan);
-                                    status = CONT;
-                                    break;
-                                }
-                            }
-                            if status != CONT {
-                                scan = item.scan;
-                                status = NO;
-                            } else {
-                                keep = true;
-                            }
-                        }
-                    }
-                    _ => {
-                        super::super::internal_message(c"E44: Corrupted regexp program");
-                        return false;
-                    }
-                }
-                if keep {
-                    stack.set_top(item);
-                    break;
-                }
-                stack.pop();
-                if status == CONT {
+                if got_int() {
                     break;
                 }
             }
-            if status == CONT {
-                continue;
-            }
-            if stack.is_empty() || status == FAIL {
-                if scan.is_null() {
-                    super::super::internal_message(c"E44: Corrupted regexp program");
-                }
-                return status == MATCHED;
+            let first = i32::from(byte_at(line, rex.col));
+            if star.next == 0 || first == star.next || first == star.folded {
+                reg_save(rex, &mut item.saved);
+                self.scan = next_node(code, item.scan);
+                self.status = CONT;
+                return Ok(true);
             }
         }
+        self.status = NO;
+        Ok(false)
     }
+}
+
+/// The place one character before `from`, for a look-behind that has to end at `target` and may
+/// start `limit` bytes before it at most when that is not 0. In another line only a caller that has
+/// no line finds it.
+fn place_before(
+    rex: &mut Rex<'_>,
+    line: &[u8],
+    from: Pos,
+    target: Pos,
+    limit: i64,
+) -> Result<Option<Pos>, Need> {
+    if !rex.multi {
+        if from.col <= 0 {
+            return Ok(None);
+        }
+        let col = reovim_base::mbyte::previous_start(line, from.col as usize) as i32;
+        let near = limit <= 0 || i64::from(target.col - col) <= limit;
+        return Ok(near.then_some(Pos { col, ..from }));
+    }
+    // nvim takes the length of the line where the last try ended.
+    let end = if from.line < target.line {
+        line.len() as i32
+    } else {
+        target.col
+    };
+    if limit > 0 && i64::from(end - from.col) >= limit {
+        return Ok(None);
+    }
+    if from.col <= 0 {
+        if from.line < target.line || rex.first + from.line <= 1 {
+            return Ok(None);
+        }
+        rex.line_number = from.line - 1;
+        return Err(Need::LineEnd);
+    }
+    if from.line != rex.line_number {
+        rex.line_number = from.line;
+        rex.col = from.col;
+        return Err(Need::CharacterBefore);
+    }
+    let col = reovim_base::mbyte::previous_start(line, from.col as usize) as i32;
+    Ok(Some(Pos { col, ..from }))
 }

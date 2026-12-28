@@ -122,11 +122,6 @@ pub(super) fn ends_at(state: &State, at: i32, ignore_case: bool) -> bool {
 fn ascii_or_unknown(byte: u8) -> i32 {
     if byte < 128 { i32::from(byte) } else { -1 }
 }
-/// Whether it is time to look at what the user does, which `run` leaves to its caller.
-#[inline(always)]
-fn poll_due(rex: &Rex<'_>) -> bool {
-    !rex.nobreak && advance_breakcheck_atomic()
-}
 /// Whether the user interrupted the match or its time is over.
 #[inline(always)]
 fn given_up(rex: &mut Rex<'_>) -> bool {
@@ -267,8 +262,8 @@ enum Need {
     NextLine,
     /// The result of the look-around at this state, which was put off at `from`.
     Around { state: StateId, from: Option<Pos> },
-    /// The length of the text at the input that the back-reference at this state matches, or -1.
-    /// The group can be in other lines.
+    /// The length of the text at the input that the back-reference at this state matches, or
+    /// `OTHER_TEXT`. Its group is not only in this line.
     BackReference(StateId),
     /// Whether the input is where the state wants it to a mark.
     Mark(StateId),
@@ -384,7 +379,9 @@ pub(super) fn nfa_regmatch(
             Need::BackReference(state) => {
                 let group = prog.states[state].c;
                 frame.answer = frame.thread().map_or(OTHER_TEXT, |thread| {
-                    match_group_text(rex, group, &thread.subs.normal)
+                    captured(&thread.subs.normal, group)
+                        .and_then(|group| match_over_lines(rex, group.start, group.end))
+                        .unwrap_or(OTHER_TEXT)
                 });
             }
             Need::Mark(state) => frame.answer = i32::from(at_mark(rex, &prog.states[state])),
@@ -400,27 +397,12 @@ pub(super) fn nfa_regmatch(
 
 /// Whether the input is at, before or behind the mark, as the state wants it. Can read lines.
 fn at_mark(rex: &Rex<'_>, node: &State) -> bool {
-    let Some(pos) = mark_position(rex, node.val).filter(|pos| pos.line > 0) else {
-        return false;
+    let order = match node.c {
+        NFA_MARK_GT => core::cmp::Ordering::Less,
+        NFA_MARK_LT => core::cmp::Ordering::Greater,
+        _ => core::cmp::Ordering::Equal,
     };
-    let line = rex.line_number + rex.first;
-    let expected = if pos.line == line {
-        let col = if pos.col == i32::MAX {
-            line_len(rex, pos.line - rex.first)
-        } else {
-            pos.col
-        };
-        match col.cmp(&rex.col) {
-            core::cmp::Ordering::Equal => NFA_MARK,
-            core::cmp::Ordering::Less => NFA_MARK_GT,
-            core::cmp::Ordering::Greater => NFA_MARK_LT,
-        }
-    } else if pos.line < line {
-        NFA_MARK_GT
-    } else {
-        NFA_MARK_LT
-    };
-    node.c == expected
+    mark_order(rex, node.val) == Some(order)
 }
 
 /// Whether the input is at, before or behind the column of the screen that the state has.
@@ -443,17 +425,7 @@ fn at_screen_column(rex: &Rex<'_>, node: &State, line: &[u8]) -> bool {
             return true;
         }
     }
-    let number = if rex.multi {
-        rex.first + rex.line_number
-    } else {
-        1
-    };
-    let number = if rex.multi && (number <= 0 || number > buffer.line_count()) {
-        1
-    } else {
-        number
-    };
-    let cells = crate::upcalls::reovim_upcall_l5c_text_cells(window, number, line, col);
+    let cells = cells_before(rex, window, buffer, line);
     nfa_re_num_cmp(node.val as u64, op, cells as u64 + 1)
 }
 
@@ -860,10 +832,18 @@ fn run(
                     }
                 }
                 NFA_BACKREF1..=NFA_ZREF9 => {
-                    if !matches!(seen, Seen::Answered { .. }) {
-                        ask!(Seen::Answered { used: 0 }, Need::BackReference(state));
-                    }
-                    match answer {
+                    let length = if matches!(seen, Seen::Answered { .. }) {
+                        answer
+                    } else {
+                        let subs = &this.threads[idx as usize].subs;
+                        match match_group(rex, c, &subs.normal, line) {
+                            Some(length) => length,
+                            None => {
+                                ask!(Seen::Answered { used: 0 }, Need::BackReference(state))
+                            }
+                        }
+                    };
+                    match length {
                         OTHER_TEXT => {}
                         0 => {
                             *here = true;
