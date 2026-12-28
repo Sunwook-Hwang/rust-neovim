@@ -7,6 +7,8 @@ use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
+use reovim_base::option_text::StringOption;
+use reovim_state::typed_refs::{LiveWindow, win};
 pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
@@ -1109,13 +1111,6 @@ pub fn check_luafunc_name_bytes(source: &[u8], paren: bool) -> i32 {
     if ok { n as i32 } else { 0 }
 }
 
-/// # Safety
-/// `source` is a valid NUL-terminated C string per caller contract.
-pub unsafe extern "C-unwind" fn reovim_check_luafunc_name(source: *const u8, paren: bool) -> i32 {
-    // SAFETY: `source` is a valid NUL-terminated C string per caller contract.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    check_luafunc_name_bytes(bytes, paren)
-}
 /// Pure Safe Rust variable flavour classification matching Vim's `var_flavour`:
 /// - `1` (`VAR_FLAVOUR_DEFAULT`): does not start with an ASCII uppercase letter
 /// - `2` (`VAR_FLAVOUR_SESSION`): starts with uppercase and contains at least one lowercase letter
@@ -1135,7 +1130,6 @@ pub fn classify_variable_bytes(source: &[u8]) -> i32 {
     }
 }
 
-/// # Safety
 /// `source` is a valid NUL-terminated C string per the caller contract.
 pub unsafe extern "C-unwind" fn classify_variable(source: *const u8) -> i32 {
     // SAFETY: `source` is a valid NUL-terminated C string per the caller contract.
@@ -1228,24 +1222,18 @@ pub unsafe extern "C-unwind" fn reovim_buf_charidx_to_byteidx(
         })
     })
 }
-/// Pure Safe Rust formatter for `typval_tostring` when `tv` is already borrowed.
-#[inline]
-pub(super) fn typval_to_string_owned(tv: Option<&mut Value>, quotes: bool) -> *mut u8 {
-    let Some(tv) = tv else {
-        return crate::value::duplicate_bytes(b"(does not exist)");
+/// `typval_tostring()`: the text of `value`, or what stands for one that is not there. A String is in
+/// quotes with `quotes`.
+pub(crate) fn typval_text(value: Option<&Value>, quotes: bool) -> CString {
+    let Some(value) = value else {
+        return c"(does not exist)".to_owned();
     };
-    if !quotes && let Some(bytes) = TypvalRef::from_ref(tv).as_str_bytes() {
-        crate::value::duplicate_bytes(bytes)
-    } else {
-        crate::value::duplicate_bytes(&encode::string(tv))
+    if !quotes && value.kind == STRING {
+        return value.as_text().unwrap_or_default().to_owned();
     }
-}
-
-/// # Safety
-/// `tv` is NULL or a live `Value`.
-pub unsafe extern "C-unwind" fn reovim_typval_tostring(tv: *mut Value, quotes: bool) -> *mut u8 {
-    // SAFETY: `tv` is NULL or a live `Value`.
-    typval_to_string_owned(unsafe { tv.as_mut() }, quotes)
+    let text = encode::string(value);
+    let end = text.iter().position(|&byte| byte == 0);
+    CString::new(&text[..end.unwrap_or(text.len())]).unwrap_or_default()
 }
 /// `var_set_global()`: gives the global variable `name` the value, which is moved out.
 pub fn set_global(name: &CStr, value: &mut Value) {
@@ -1755,26 +1743,22 @@ impl TranslatedName {
         (text, error.unwrap_or(FuncCallError::Ok))
     }
 }
-parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32, {
-    // SAFETY: `name` is a NUL-terminated function name; output pointers are writable.
-    unsafe {
-        let builtin = find(CStr::from_ptr(name.cast()).to_bytes());
-        let (min, opt, has_varargs) = if let Some(place) = builtin {
-            let definition = &DEFINITIONS[place];
-            let min = i32::from(definition.min);
-            (min, i32::from(definition.max) - min, false)
-        } else {
-            let Some(f) = userfunc::find_translated(CStr::from_ptr(name.cast())) else {
-                return 0;
-            };
-            compute_func_arity(f.args.len() as i32, f.defaults.len() as i32, i32::from(f.varargs))
-        };
-        *required = min;
-        *optional = opt;
-        *varargs = has_varargs;
-        1
+/// `get_func_arity()`: how many arguments the function `name` needs and how many more it takes, and
+/// whether there can be any number of them.
+pub(super) fn func_arity(name: &CStr) -> Option<(i32, i32, bool)> {
+    if let Some(place) = find(name.to_bytes()) {
+        let definition = &DEFINITIONS[place];
+        let min = i32::from(definition.min);
+        return Some((min, i32::from(definition.max) - min, false));
     }
-});
+    let function = userfunc::find_translated(name)?;
+    let (args, defaults) = (function.args.len(), function.defaults.len());
+    Some(compute_func_arity(
+        args as i32,
+        defaults as i32,
+        i32::from(function.varargs),
+    ))
+}
 /// What a name in front of a `(` leads to.
 #[derive(Default)]
 pub(super) struct CalledName {
@@ -1953,39 +1937,44 @@ fn resolve_foldexpr_value(tv: &Value) -> (i32, i32) {
 
 /// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
 use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
-parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
-    // SAFETY: `window` is a live `win_T*` and `prefix` is a writable `i32` out-pointer.
-    unsafe {
-        let sandbox =
-            crate::options::was_set_insecurely(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()), K_OPT_FOLDEXPR, 2);
-        let source =
-            whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
-        let next_sctx = super::retired::hosts::reovim_parser_window_context(window);
-        let _lock = EvalLockGuard::enter(sandbox, true, Some(next_sctx));
-        let _drawn = reovim_base::live_state::DrawnExpression::enter(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()));
-        let mut tv = OwnedValue::empty();
-        let source = CStr::from_ptr(source.cast());
-        let evaluated = with_evaluate_context(|context| {
-            eval0_simple(e, source, tv.as_mut(), Some(context))
-        });
-        let (level, parsed_prefix) = if !evaluated {
-            (0, 0)
-        } else {
-            resolve_foldexpr_value(tv.as_value())
-        };
-        *prefix = parsed_prefix;
-        level
+/// `eval_foldexpr()`: the number and the character in front of it that 'foldexpr' of `window` gives.
+pub fn eval_foldexpr(window: LiveWindow<'_>) -> (i32, i32) {
+    let sandbox = crate::options::was_set_insecurely(Some(window), K_OPT_FOLDEXPR, 2);
+    // The expression can change the option.
+    let source = window.text(win::FOLDEXPR).map(StringOption::read);
+    let mut source = Cursor::new(source.as_deref().unwrap_or_default());
+    source.skip_white();
+    let _lock = EvalLockGuard::enter(sandbox, true, Some(window.read(win::FOLDEXPR_CONTEXT)));
+    let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
+    let mut value = OwnedValue::empty();
+    let evaluated = with_evaluate_context(|context| {
+        let frame = EvaluatorFrame::new();
+        eval0_simple(&frame, source.rest(), value.as_mut(), Some(context))
+    });
+    if !evaluated {
+        return (0, 0);
     }
-});
-parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
+    resolve_foldexpr_value(value.as_value())
+}
+/// `eval_foldtext()`: writes the Object that 'foldtext' of `window` gives to `output`.
+///
+/// # Safety
+/// `window` is a live window, and `output` has room for an Object.
+pub unsafe fn reovim_eval_foldtext(window: *const c_void, output: *mut c_void) {
+    let e = &EvaluatorFrame::new();
     // SAFETY: `window` is a live `win_T*` and `output` is a writable `Object*`.
     unsafe {
-        let sandbox =
-            crate::options::was_set_insecurely(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()), K_OPT_FOLDTEXT, 2);
-        let source = super::retired::hosts::reovim_parser_window_expression(window, true);
+        let sandbox = crate::options::was_set_insecurely(
+            reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()),
+            K_OPT_FOLDTEXT,
+            2,
+        );
+        let source = super::retired::hosts::reovim_parser_window_expression(window);
         with_saved_funccal(|| {
             let _lock = EvalLockGuard::enter(sandbox, false, None);
-            let _drawn = reovim_base::live_state::DrawnExpression::enter(reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()));
+            let _drawn = reovim_base::live_state::DrawnExpression::enter(
+                reovim_base::typed_refs::LiveWindow::from_raw(window.cast_mut()),
+            );
             let mut tv = OwnedValue::empty();
             let source = CStr::from_ptr(source.cast());
             let evaluated = with_evaluate_context(|context| {
@@ -2012,7 +2001,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
             }
         });
     }
-});
+}
 /// Pure Safe Rust parser for `foldexpr` string results (`[prefix]<signed-int>`).
 pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
     match bytes.first().copied() {
@@ -2023,30 +2012,6 @@ pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
     }
 }
 
-macro_rules! parser_export {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// C-owned storage and arguments obey the original function's contract.
-        pub unsafe extern "C-unwind" fn $export($($arg:$ty),*) -> $ret {
-            // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
-            unsafe {
-                let frame=EvaluatorFrame { expression: ExpressionFrame { variables: [std::cell::Cell::new(ptr::null_mut()), std::cell::Cell::new(ptr::null_mut())] } };
-                $name(&frame,$($arg),*)
-            }
-        }
-    };
-}
-/// [`unlet_variable`] for the command crate.
-///
-/// # Safety
-/// `name` is a C string.
-pub unsafe fn reovim_do_unlet(name: *const u8, _len: usize, force: bool) -> i32 {
-    // SAFETY: the caller's contract.
-    i32::from(unlet_variable(
-        unsafe { CStr::from_ptr(name.cast()) },
-        force,
-    ))
-}
 pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);
 }
@@ -2065,8 +2030,6 @@ pub(crate) fn var_redir_append(text: &[u8]) {
 pub extern "C-unwind" fn reovim_var_redir_stop() {
     redirection::stop();
 }
-parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
-parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
 
 /// `string()`.
 pub fn reovim_f_string(args: &mut [Value], ret: &mut Value) {

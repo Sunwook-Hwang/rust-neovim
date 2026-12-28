@@ -295,7 +295,6 @@ mod c6b {
     pub fn reovim_upcall_l4e_p_var_redir_str(text: &[u8]) {
         ep2::var_redir_append(text);
     }
-    e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(a, b));
     use crate::value::expression::{self as ex, evaluator as ee};
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&crate::value::Value>) -> Vec<u8> {
@@ -309,6 +308,16 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool {
         ee::gc::mark_callback(callback, copy_id);
         false
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_p_tv_tostring(value: &Tv, quotes: bool) -> std::ffi::CString {
+        ep2::typval_text(Some(value), quotes)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eval_foldexpr(
+        window: reovim_state::typed_refs::LiveWindow<'_>,
+    ) -> (i32, i32) {
+        ep2::eval_foldexpr(window)
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_gc_item(value: &Tv, copy_id: i32) {
@@ -332,7 +341,6 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb> {
         ee::callback_of_value(value)
     }
-    e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: &Tv) -> B {
         ex::check_str_or_nr_val(a)
@@ -361,7 +369,6 @@ mod c6b {
         ee::set_vim_var(index, value);
     }
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
-    e!(reovim_upcall_l4e_e_eval_foldexpr, (a: CV, b: V) -> N, ep2::reovim_eval_foldexpr(a, b.cast()));
     e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_eval_has_provider(feature: &core::ffi::CStr, throw_fast: B) -> B {

@@ -63,7 +63,7 @@ pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
 }
 
 /// Safe Rust environment variable existence check.
-pub(crate) fn env_exists(name: &CStr, nonempty: bool) -> bool {
+pub fn env_exists(name: &CStr, nonempty: bool) -> bool {
     if name.to_bytes().is_empty() {
         return false;
     }

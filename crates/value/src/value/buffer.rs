@@ -100,20 +100,6 @@ impl Drop for OtherBufferGuard {
     }
 }
 
-#[inline]
-fn eval_value_to_cstring(val: ValueRef<'_>) -> Option<std::ffi::CString> {
-    // SAFETY: `val` is a live `Value` on the editor main thread; `tv_tostring` returns null or an `xmalloc`-owned C string.
-    unsafe {
-        let raw = crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(val.as_ptr(), false);
-        if raw.is_null() {
-            return None;
-        }
-        let owned = core::ffi::CStr::from_ptr(raw.cast()).to_owned();
-        crate::allocation::xfree(raw.cast());
-        Some(owned)
-    }
-}
-
 pub fn f_bufload(args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     let Some(arg) = args.get(0) else {
         return;
@@ -475,15 +461,13 @@ fn set_buffer_lines(
     let mut walk = lines.walk_list();
     let mut single = (lines.kind() != LIST).then_some(lines);
     let mut succeeded = false;
+    let text = |line: &Value| crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(line, false);
     while let Some(line_cstr) = match &mut walk {
-        Some(walk) => walk.step(|line| eval_value_to_cstring(ValueRef::from_value(line))),
-        None => single.take().map(|line| eval_value_to_cstring(line)),
+        Some(walk) => walk.step(text),
+        None => single.take().map(|line| text(line.value())),
     } {
         result.set_number(1);
         succeeded = false;
-        let Some(line_cstr) = line_cstr else {
-            break;
-        };
         if line_number > curbuf_lines().wrapping_add(1) {
             break;
         }

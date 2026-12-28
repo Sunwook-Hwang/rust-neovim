@@ -72,7 +72,12 @@ pub unsafe extern "C-unwind" fn skip_expr(arg: *mut *mut u8, context: *mut EvalA
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn eval_foldexpr(window: *const c_void, prefix: *mut i32) -> i32 {
     // SAFETY: the caller keeps the contract above.
-    unsafe { super::parser::reovim_eval_foldexpr(window, prefix) }
+    unsafe {
+        let window = reovim_state::typed_refs::LiveWindow::from_raw(window.cast_mut());
+        let (level, character) = window.map_or((0, 0), super::parser::eval_foldexpr);
+        *prefix = character;
+        level
+    }
 }
 /// `:echo` and `:echon`.
 pub fn ex_echo(command: &mut crate::value::ex_command::ExCommand<'_>) {

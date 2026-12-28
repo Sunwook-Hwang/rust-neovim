@@ -92,7 +92,7 @@ fn key_text(key: &String) -> &[u8] {
     until_nul(string_bytes(key))
 }
 
-fn until_nul(name: &[u8]) -> &[u8] {
+pub(super) fn until_nul(name: &[u8]) -> &[u8] {
     name.split(|&b| b == 0).next().unwrap_or(name)
 }
 

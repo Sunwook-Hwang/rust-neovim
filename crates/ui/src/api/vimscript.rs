@@ -23,6 +23,7 @@ use crate::{
 };
 use core::{cell::Cell, ffi::CStr, ptr};
 use reovim_features::safe_facade::TypvalRef;
+use std::ffi::CString;
 
 pub use reovim_state::script::keyset::KeyDict_exec_opts as ExecOptions;
 
@@ -245,32 +246,30 @@ impl Drop for OwnedValue {
     }
 }
 
-/// Evaluates the expression `expr` into an owned `Value` via `reovim_eval0`.
+/// Evaluates the expression `expr` into an owned `Value`.
 fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
     let mut owned = OwnedValue::new(true);
     let s = begin();
-    // SAFETY: an API string is NUL-terminated and `EVALARG_EVALUATE` is live on the main editor thread.
-    let ok = unsafe {
-        evaluator::reovim_eval0(
-            expr.data,
-            &mut owned.value,
-            ptr::null_mut(),
-            crate::startup::globals_retired::EVALARG_EVALUATE
-                .get()
-                .cast::<EvalArg>(),
-        )
+    let text =
+        CString::new(super::variables::until_nul(helpers::text_bytes(expr))).unwrap_or_default();
+    let ok = match evaluator::text_value(&text) {
+        Some(value) => {
+            owned.value = value;
+            true
+        }
+        None => false,
     };
     end(s, e);
     if e.kind != -1 {
         return None;
     }
-    if ok == 0 {
+    if !ok {
         if format_error {
             let mut message = [0u8; EVAL_ERROR_BUF_LEN];
             let message_len = format_eval_error(helpers::text_bytes(expr), &mut message);
             helpers::set_error(e, 0, &message[..message_len]);
         } else {
-            assert!(ok != 0);
+            unreachable!("an error without a message");
         }
         return None;
     }

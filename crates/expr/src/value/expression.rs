@@ -228,31 +228,6 @@ fn filter_map_labels(mode: i32) -> (&'static core::ffi::CStr, &'static core::ffi
     }
 }
 
-macro_rules! expression {
-    ($name:ident, $export:ident, ($host:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($host: &ExpressionFrame, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// All arguments satisfy the existing C contract.
-        pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
-            let frame = ExpressionFrame::new();
-            // SAFETY: host services are separate from mutable argument/container storage.
-            unsafe { $name(&frame, $($arg),*) }
-        }
-    };
-    (entry $c_name:literal, $entry:ident, $name:ident, ($host:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($host: &ExpressionFrame, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// Retains Neovim's C expression entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            let frame = ExpressionFrame::new();
-            // SAFETY: static host services are separate from mutable argument/container storage.
-            unsafe { $name(&frame, $($arg),*) }
-        }
-    };
-}
 pub mod executor;
 pub(crate) use crate::value::arg_check::ArgType;
 #[inline]
@@ -557,13 +532,6 @@ pub fn scan_literal_key_bytes(source: &[u8]) -> Option<(usize, usize)> {
         .count();
     Some((key_len, key_len + ws_len))
 }
-expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: bool) -> *const u8, {
-    // SAFETY: `arg` is a valid NUL-terminated C string per caller contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        arg.add(scan_name_end_bytes(bytes, namespaces))
-    }
-});
 /// Blob `a + b`: replaces `a` with a freshly allocated concatenation of both blobs.
 pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
     let both = [a.blob_bytes(), b.blob_bytes()].concat();
@@ -635,14 +603,6 @@ pub(crate) fn read_float(text: &CStr) -> (f64, usize) {
     }
     crate::text::leading_float(text)
 }
-expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
-    // SAFETY: `s` is NUL-terminated and `output` is writable.
-    unsafe {
-        let (value, used) = read_float(CStr::from_ptr(s.cast()));
-        *output = value;
-        used
-    }
-});
 #[inline]
 fn vim_abs_i64(n: i64, error: bool) -> i64 {
     if error {

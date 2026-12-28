@@ -74,8 +74,8 @@ pub(super) enum DebugMsg<'a> {
 
 thread_local! {
     static DEBUG_GREEDY: Cell<bool> = const { Cell::new(false) };
-    static DEBUG_OLDVAL: RefCell<Option<OwnedCStr>> = const { RefCell::new(None) };
-    static DEBUG_NEWVAL: RefCell<Option<OwnedCStr>> = const { RefCell::new(None) };
+    static DEBUG_OLDVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static DEBUG_NEWVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
     static DEBUG_BREAKPOINT_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static DEBUG_BREAKPOINT_LNUM: Cell<i32> = const { Cell::new(0) };
     static DEBUG_SKIPPED: Cell<bool> = const { Cell::new(false) };
@@ -115,19 +115,19 @@ pub(super) fn debug_greedy_set(v: bool) {
     DEBUG_GREEDY.set(v);
 }
 #[inline]
-pub(super) fn set_debug_oldval(val: Option<OwnedCStr>) {
+pub(super) fn set_debug_oldval(val: Option<CString>) {
     DEBUG_OLDVAL.with(|cell| *cell.borrow_mut() = val);
 }
 #[inline]
-pub(super) fn take_debug_oldval() -> Option<OwnedCStr> {
+pub(super) fn take_debug_oldval() -> Option<CString> {
     DEBUG_OLDVAL.with(|cell| cell.borrow_mut().take())
 }
 #[inline]
-pub(super) fn set_debug_newval(val: Option<OwnedCStr>) {
+pub(super) fn set_debug_newval(val: Option<CString>) {
     DEBUG_NEWVAL.with(|cell| *cell.borrow_mut() = val);
 }
 #[inline]
-pub(super) fn take_debug_newval() -> Option<OwnedCStr> {
+pub(super) fn take_debug_newval() -> Option<CString> {
     DEBUG_NEWVAL.with(|cell| cell.borrow_mut().take())
 }
 #[inline]

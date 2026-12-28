@@ -1730,8 +1730,6 @@ fn add_description(
                         ScriptEngine::Lua,
                         crate::upcalls::reovim_lua_copy_ref(reference),
                     );
-                    // SAFETY: `name` is the NUL-terminated name of the function that was registered.
-                    let name = unsafe { CStr::from_ptr(name.cast()) };
                     let name = crate::value::duplicate_text(name.to_bytes());
                     dict.insert_value(key, Value::new(TypedPayload::Func(name)));
                 }

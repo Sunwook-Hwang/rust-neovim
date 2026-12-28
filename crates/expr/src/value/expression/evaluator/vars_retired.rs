@@ -7,7 +7,7 @@ use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::script::{Call, Keep};
 use crate::startup::globals_retired;
-use crate::value::expression::evaluator::{MpackParser, RandomState};
+use crate::value::expression::evaluator::MpackParser;
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
@@ -53,12 +53,6 @@ thread_local! {
         const { core::cell::UnsafeCell::new(Dict::empty()) };
     static VIMVARDICT: core::cell::UnsafeCell<Dict> =
         const { core::cell::UnsafeCell::new(Dict::empty()) };
-    static REOVIM_RANDOM_STATE: core::cell::UnsafeCell<RandomState> = const {
-        core::cell::UnsafeCell::new(RandomState {
-            words: [0; 4],
-            initialized: false,
-        })
-    };
     static REOVIM_VARS_COMPLETION: core::cell::Cell<VarCompletion> =
         core::cell::Cell::new(VarCompletion::default());
     /// The last name that [`prefixed_name`] made.
@@ -456,10 +450,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn unknown_func() -> *const u8 {
         c"E117: Unknown function: %s".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn random() -> *mut RandomState {
-        REOVIM_RANDOM_STATE.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
     pub(crate) fn unknown_option() -> *const u8 {

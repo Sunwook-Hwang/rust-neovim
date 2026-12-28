@@ -1291,10 +1291,6 @@ pub(super) fn function_exists(name: &CStr) -> bool {
     matches!(rest.first(), None | Some(b'('))
         && function.is_some_and(|name| translated_function_exists(name.to_bytes()))
 }
-function!(register_luafunc,reovim_user_register_luafunc,(lua:i32)->*mut u8,{
-    register_script_ref(crate::script::ScriptEngine::Lua, lua)
-});
-
 /// A function with the next `<lambda>{N}` name.
 fn next_lambda() -> Function {
     let mut name_buf = [0u8; 32];
@@ -1303,7 +1299,7 @@ fn next_lambda() -> Function {
 }
 
 /// Adds a function that calls the script function `id`, which it owns then. Its name has the reference.
-pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut u8 {
+pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> CString {
     let mut function = next_lambda();
     function.varargs = true;
     function.flags.set(match engine {
@@ -1313,7 +1309,7 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut
     function.lua_ref.set(id);
     let function = FunctionRef::from(function);
     functions::list(&function);
-    let name = function.name.as_ptr().cast_mut().cast();
+    let name = CString::from(function.name.clone());
     function.into_raw();
     name
 }

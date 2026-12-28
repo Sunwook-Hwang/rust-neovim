@@ -47,70 +47,66 @@ pub(super) fn expr_level(info: &mut FoldLine) {
     let Some(window) = info.window.live() else {
         return;
     };
-    // SAFETY: Runs on the main thread, and `window` is live.
-    unsafe {
-        let previous = reovim_base::live_state::current_window().and_then(LiveWindow::id);
-        reovim_base::live_state::set_current_window(Some(window));
-        reovim_base::live_state::set_current_buffer(window.buffer());
-        retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
-        info.start = 0;
-        info.previous_end = info.end;
-        info.end = 21;
-        if line <= 1 {
-            info.level = 0;
-        }
-        let key = reovim_base::editor_globals::key_typed();
-        let mut character = 0;
-        let number = retired::eval_foldexpr(window.as_ptr(), (&raw mut character).cast());
-        reovim_base::editor_globals::set_key_typed(key);
-        match character as u8 {
-            b'a' => {
-                if info.level >= 0 {
-                    info.level += number;
-                    info.next_level = info.level;
-                }
-                info.start = number;
-            }
-            b's' => {
-                if info.level >= 0 {
-                    info.next_level = if number > info.level {
-                        0
-                    } else {
-                        info.level - number
-                    };
-                    info.end = info.next_level + 1;
-                }
-            }
-            b'>' => {
-                info.level = number;
-                info.next_level = number;
-                info.start = 1;
-            }
-            b'<' => {
-                info.next_level = info.level.min(number - 1);
-                info.end = number;
-            }
-            b'=' => {
+    let previous = reovim_base::live_state::current_window().and_then(LiveWindow::id);
+    reovim_base::live_state::set_current_window(Some(window));
+    reovim_base::live_state::set_current_buffer(window.buffer());
+    retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
+    info.start = 0;
+    info.previous_end = info.end;
+    info.end = 21;
+    if line <= 1 {
+        info.level = 0;
+    }
+    let key = reovim_base::editor_globals::key_typed();
+    let (number, character) = retired::eval_foldexpr(window);
+    reovim_base::editor_globals::set_key_typed(key);
+    match character as u8 {
+        b'a' => {
+            if info.level >= 0 {
+                info.level += number;
                 info.next_level = info.level;
             }
-            _ => {
-                info.next_level = if number < 0 { info.level } else { number };
-                info.level = number;
+            info.start = number;
+        }
+        b's' => {
+            if info.level >= 0 {
+                info.next_level = if number > info.level {
+                    0
+                } else {
+                    info.level - number
+                };
+                info.end = info.next_level + 1;
             }
         }
-        if info.level < 0 {
-            if line <= 1 {
-                info.level = 0;
-                info.next_level = 0;
-            }
-            if crate::value::window::host::curbuf_live().is_some_and(|b| line == b.line_count()) {
-                info.next_level = 0;
-            }
+        b'>' => {
+            info.level = number;
+            info.next_level = number;
+            info.start = 1;
         }
-        let previous = previous.and_then(WindowId::live);
-        reovim_base::live_state::set_current_window(previous);
-        reovim_base::live_state::set_current_buffer(previous.and_then(LiveWindow::buffer));
+        b'<' => {
+            info.next_level = info.level.min(number - 1);
+            info.end = number;
+        }
+        b'=' => {
+            info.next_level = info.level;
+        }
+        _ => {
+            info.next_level = if number < 0 { info.level } else { number };
+            info.level = number;
+        }
     }
+    if info.level < 0 {
+        if line <= 1 {
+            info.level = 0;
+            info.next_level = 0;
+        }
+        if crate::value::window::host::curbuf_live().is_some_and(|b| line == b.line_count()) {
+            info.next_level = 0;
+        }
+    }
+    let previous = previous.and_then(WindowId::live);
+    reovim_base::live_state::set_current_window(previous);
+    reovim_base::live_state::set_current_buffer(previous.and_then(LiveWindow::buffer));
 }
 pub(super) fn syntax_level(info: &mut FoldLine) {
     let line = info.line + info.offset;

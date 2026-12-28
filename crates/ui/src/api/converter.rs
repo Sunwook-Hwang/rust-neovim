@@ -289,7 +289,7 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
             };
             let reference = taken
                 .unwrap_or_else(|| crate::script::copy_ref(crate::script::ScriptEngine::Lua, held));
-            *tv = funcref(userfunc::register_script_ref(
+            *tv = funcref(&userfunc::register_script_ref(
                 crate::script::ScriptEngine::Lua,
                 reference,
             ));
@@ -302,7 +302,7 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
             } else {
                 crate::script::copy_ref(engine, held)
             };
-            *tv = funcref(userfunc::register_script_ref(engine, reference));
+            *tv = funcref(&userfunc::register_script_ref(engine, reference));
             return;
         }
         Some(ApiValue::ScriptRef(None)) | None => {
@@ -340,11 +340,11 @@ fn container_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
 }
 
 /// A funcref to the function called `name`.
-fn funcref(name: *const u8) -> Value {
+fn funcref(name: &CStr) -> Value {
     let mut value = Value::unknown();
-    // SAFETY: `name` is the NUL-terminated name of a function that was just registered.
-    value.set_owned_string(unsafe { allocation::reovim_xstrdup(name) });
-    value.kind = 3;
+    value.set_payload(crate::value::TypedPayload::Func(
+        crate::value::duplicate_bytes(name.to_bytes()),
+    ));
     value
 }
 

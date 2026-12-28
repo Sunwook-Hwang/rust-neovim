@@ -124,7 +124,7 @@ c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::Lis
 c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
 r!(reovim_upcall_l4e_p_var_redir_str, (&[u8]));
-c!(reovim_upcall_l4e_p_tv_tostring, (*mut crate::value::Value, B) -> *mut u8);
+r!(reovim_upcall_l4e_p_tv_tostring, (&Tv, bool) -> std::ffi::CString);
 r!(reovim_upcall_l4e_v_event, () -> crate::value::owned::OwnedDict);
 r!(reovim_upcall_l4e_p_set_selfdict, (&mut Tv, &mut Dict));
 r!(reovim_upcall_l4e_e_cb_copy, (&Cb) -> Cb);
@@ -133,7 +133,6 @@ r!(reovim_upcall_l4e_e_cb_put, (&Cb) -> Tv);
 r!(reovim_upcall_l4e_e_cb_call, (&Cb, &mut [Tv], &mut Tv) -> bool);
 r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);
-c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
 r!(reovim_upcall_l4e_e_tv_check_str_or_nr, (&Tv) -> B);
 c!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
@@ -147,7 +146,7 @@ c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
-c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
+r!(reovim_upcall_l4e_e_eval_foldexpr, (crate::typed_refs::LiveWindow<'_>) -> (i32, i32));
 c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
 r!(reovim_upcall_l4e_e_eval_has_provider, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_e_eval_init, ());

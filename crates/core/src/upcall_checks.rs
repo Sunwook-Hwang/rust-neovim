@@ -35,7 +35,7 @@ check_upcall!(
 check_upcall!(
     reovim_lua_table_callable,
     executor::reovim_lua_table_callable,
-    fn(&Value) -> *mut u8
+    fn(&Value) -> Option<std::ffi::CString>
 );
 check_upcall!(
     reovim_lua_typval_eval,

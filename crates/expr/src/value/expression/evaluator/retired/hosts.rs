@@ -200,29 +200,12 @@ pub(crate) unsafe extern "C" fn tv_get_float_chk(
 }
 
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
-pub(crate) unsafe extern "C" fn reovim_parser_window_context(
-    window: *const c_void,
-) -> crate::value::expression::evaluator::parser::ScriptContext {
+pub(crate) unsafe extern "C" fn reovim_parser_window_expression(window: *const c_void) -> *mut u8 {
     // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
     unsafe {
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())
-            .read(win::FOLDEXPR_CONTEXT)
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
-    window: *const c_void,
-    text: bool,
-) -> *mut u8 {
-    // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
-    unsafe {
-        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut());
-        if text {
-            win_ref
-                .as_live()
-                .text_ptr(reovim_state::typed_refs::win::FOLDTEXT)
-        } else {
-            win_ref.as_live().text_ptr(win::FOLDEXPR)
-        }
+            .as_live()
+            .text_ptr(win::FOLDTEXT)
     }
 }
 pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {

@@ -103,8 +103,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
-    pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
-    pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
         a: crate::value::DictHandle,
         b: U,
@@ -115,7 +113,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
-    pub fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
     pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
     pub safe fn reovim_upcall_l4e_e_eval_init();
     pub fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
@@ -368,6 +365,12 @@ unsafe extern "Rust" {
     /// Marks what `callback` refers to for the garbage collection with `copy_id`. Gives whether to
     /// stop that.
     pub safe fn reovim_upcall_l4e_e_cb_mark(callback: &Cb, copy_id: i32) -> bool;
+    /// The text of `value`; a String is in quotes with `quotes`.
+    pub safe fn reovim_upcall_l4e_p_tv_tostring(value: &Tv, quotes: bool) -> std::ffi::CString;
+    /// The number that 'foldexpr' of `window` gives, and the character in front of it.
+    pub safe fn reovim_upcall_l4e_e_eval_foldexpr(
+        window: crate::typed_refs::LiveWindow<'_>,
+    ) -> (i32, i32);
     /// Marks what `value` leads to.
     pub safe fn reovim_upcall_l4e_e_gc_item(value: &Tv, copy_id: i32);
     /// Calls `callback` with all of `args` but the last, which has no value.
@@ -770,7 +773,6 @@ mod link_test_stubs {
     }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_dump_userfunc_stats();
-        reovim_upcall_l4e_e_eval_foldexpr(CV, V) -> N;
         reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
         reovim_upcall_l4e_e_gc_collect(B) -> B;
         reovim_upcall_l4e_e_invoke_all_defer();

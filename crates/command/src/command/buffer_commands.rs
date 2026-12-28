@@ -503,14 +503,7 @@ fn set_variable_text(name: &CStr, value: &CStr) {
 }
 
 fn unlet(name: &CStr) {
-    // SAFETY: `name` is readable for its length.
-    unsafe {
-        crate::value::expression::evaluator::parser::reovim_do_unlet(
-            name.as_ptr().cast(),
-            name.count_bytes(),
-            true,
-        );
-    }
+    crate::value::expression::evaluator::parser::unlet_variable(name, true);
 }
 
 /// `:compiler`: lists the compiler scripts, or sources those of one compiler. The scripts run any

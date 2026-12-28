@@ -1112,8 +1112,9 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                     }
                     FUNCTION => {
                         let reference = lua.global_ref_of_top();
-                        let name = userfunc::reovim_user_register_luafunc(reference);
-                        let copy = crate::allocation::reovim_xstrdup(name);
+                        let engine = crate::script::ScriptEngine::Lua;
+                        let name = userfunc::register_script_ref(engine, reference);
+                        let copy = crate::value::duplicate_bytes(name.to_bytes());
                         (*current.value).set_payload(TypedPayload::Func(copy));
                     }
                     USERDATA => {

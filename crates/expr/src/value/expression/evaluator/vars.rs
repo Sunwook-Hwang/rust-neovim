@@ -1563,7 +1563,7 @@ pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
         let frame = EvaluatorFrame::new();
         let mut cursor = Cursor::new(expression);
         cursor.skip_white();
-        super::simple_func_call(&frame, cursor.rest(), &mut result).unwrap_or_else(|| {
+        super::simple_func_call(cursor.rest(), &mut result).unwrap_or_else(|| {
             super::with_evaluate_context(|context| {
                 super::eval1(&frame, &mut cursor, &mut result, Some(context))
             })

@@ -241,9 +241,8 @@ fn eval_debug_expr(expr: &CStr) -> Option<OwnedTv> {
     value.map(OwnedTv)
 }
 
-fn tv_to_owned_cstr(tv: Option<&mut OwnedTv>) -> Option<OwnedCStr> {
-    let value = tv.map(|tv| &mut tv.0);
-    OwnedCStr::from_raw(parser::typval_to_string_owned(value, true))
+fn shown_value(value: Option<&OwnedTv>) -> Option<CString> {
+    Some(parser::typval_text(value.map(|value| &value.0), true))
 }
 
 pub(crate) fn reovim_debug_breakpoint(name: &CStr, line: i32) {
@@ -411,9 +410,9 @@ fn find_in_table(
                         return EvalOutcome::Unchanged;
                     };
                     match (current, entry.value.as_mut()) {
-                        (Some(mut curr), None) => {
-                            retired::set_debug_oldval(tv_to_owned_cstr(None));
-                            retired::set_debug_newval(tv_to_owned_cstr(Some(&mut curr)));
+                        (Some(curr), None) => {
+                            retired::set_debug_oldval(shown_value(None));
+                            retired::set_debug_newval(shown_value(Some(&curr)));
                             entry.value = Some(curr);
                             EvalOutcome::Changed
                         }
@@ -422,15 +421,15 @@ fn find_in_table(
                             let compared = super::compare_values(&mut curr.0, &prev.0, op, false);
                             let differs = compared && curr.0.as_number() == Some(0);
                             if differs {
-                                retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
+                                retired::set_debug_oldval(shown_value(Some(prev)));
                                 EvalOutcome::NeedsReeval
                             } else {
                                 EvalOutcome::Unchanged
                             }
                         }
                         (None, Some(prev)) => {
-                            retired::set_debug_oldval(tv_to_owned_cstr(Some(prev)));
-                            retired::set_debug_newval(tv_to_owned_cstr(None));
+                            retired::set_debug_oldval(shown_value(Some(prev)));
+                            retired::set_debug_newval(shown_value(None));
                             entry.value = None;
                             EvalOutcome::Changed
                         }
@@ -443,8 +442,8 @@ fn find_in_table(
                     EvalOutcome::Changed => true,
                     EvalOutcome::NeedsReeval => {
                         // Comparison consumed `curr`'s payload; re-evaluate outside table borrow.
-                        let mut replacement = eval_debug_expr(&expr);
-                        retired::set_debug_newval(tv_to_owned_cstr(replacement.as_mut()));
+                        let replacement = eval_debug_expr(&expr);
+                        retired::set_debug_newval(shown_value(replacement.as_ref()));
                         retired::with_table_mut(table, |entries| {
                             if let Some(entry) = find_entry_mut(entries, index, number) {
                                 entry.value = replacement;
@@ -952,10 +951,10 @@ pub fn reovim_debug_loop(cmd_cstr: &CStr) {
         retired::emit_message(DebugMsg::EnteringDebug);
     }
     if let Some(oldval) = retired::take_debug_oldval() {
-        retired::emit_message(DebugMsg::OldVal(oldval.as_cstr()));
+        retired::emit_message(DebugMsg::OldVal(&oldval));
     }
     if let Some(newval) = retired::take_debug_newval() {
-        retired::emit_message(DebugMsg::NewVal(newval.as_cstr()));
+        retired::emit_message(DebugMsg::NewVal(&newval));
     }
     if let Some(name) = retired::stack_name() {
         retired::emit_message(DebugMsg::Plain(&name));

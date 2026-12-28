@@ -23,7 +23,7 @@ unsafe extern "Rust" {
     /// Whether `value` was made from a Lua table.
     pub safe fn reovim_lua_is_table(value: &Value) -> bool;
     /// The name of a new function that calls the Lua table of `value`; null if it cannot be called.
-    pub safe fn reovim_lua_table_callable(value: &Value) -> *mut u8;
+    pub safe fn reovim_lua_table_callable(value: &Value) -> Option<std::ffi::CString>;
     /// `luaeval()`; `result` keeps its value after an error.
     pub safe fn reovim_lua_typval_eval(text: &[u8], arg: &mut Value, result: &mut Value);
     /// Calls what `v:lua` names; `result` keeps its value after an error.
@@ -121,7 +121,7 @@ mod test_stubs {
     pub fn reovim_lua_is_table(value: &Value) -> bool {
         unreachable!("reovim_lua_is_table is not linked in reovim-state --lib unit tests")
     }
-    pub fn reovim_lua_table_callable(value: &Value) -> *mut u8 {
+    pub fn reovim_lua_table_callable(value: &Value) -> Option<std::ffi::CString> {
         unreachable!("reovim_lua_table_callable is not linked in reovim-state --lib unit tests")
     }
     pub fn reovim_lua_typval_eval(text: &[u8], arg: &mut Value, result: &mut Value) {

@@ -454,11 +454,11 @@ fn lua_table_ref(value: &Value) -> Option<i32> {
 pub extern "Rust" fn reovim_lua_is_table(value: &Value) -> bool {
     lua_table_ref(value).is_some()
 }
-/// The name of a new function that calls the Lua table of `value`; null if it cannot be called.
+/// The name of a new function that calls the Lua table of `value`; none if it cannot be called.
 #[unsafe(no_mangle)]
-pub extern "Rust" fn reovim_lua_table_callable(value: &Value) -> *mut u8 {
+pub extern "Rust" fn reovim_lua_table_callable(value: &Value) -> Option<std::ffi::CString> {
     let (Some(table), Some(lua)) = (lua_table_ref(value), global_lua_stack()) else {
-        return ptr::null_mut();
+        return None;
     };
     lua.push_ref(table);
     let callable = lua.get_metatable(-1) && {
@@ -467,12 +467,9 @@ pub extern "Rust" fn reovim_lua_table_callable(value: &Value) -> *mut u8 {
         lua.pop(2);
         callable
     };
-    let name = if callable {
-        // SAFETY: The new function owns the reference.
-        unsafe { userfunc::reovim_user_register_luafunc(hold(lua, -1)) }
-    } else {
-        ptr::null_mut()
-    };
+    // The new function owns the reference.
+    let name = callable
+        .then(|| userfunc::register_script_ref(crate::script::ScriptEngine::Lua, hold(lua, -1)));
     lua.pop(1);
     name
 }

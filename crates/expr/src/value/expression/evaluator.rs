@@ -85,20 +85,6 @@ impl EvaluatorFrame {
         }
     }
 }
-macro_rules! evaluation {
-    ($name:ident, $export:ident, ($host:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, non_snake_case, unused_variables)]
-        unsafe fn $name($host: &EvaluatorFrame, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// Borrowed tables and arguments satisfy the original C function contract.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C-unwind" fn $export($($arg: $ty),*) -> $ret {
-            let frame = EvaluatorFrame::new();
-            // SAFETY: tables are immutable and disjoint from all mutable argument values.
-            unsafe { $name(&frame, $($arg),*) }
-        }
-    };
-}
 #[inline]
 fn skip_ascii_whitespace_bytes(bytes: &[u8]) -> usize {
     bytes
@@ -618,7 +604,7 @@ fn eval0_simple(
     ret: &mut Value,
     context: Option<&mut EvalArg>,
 ) -> bool {
-    simple_func_call(e, text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
+    simple_func_call(text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
 }
 /// The text after the bar or line break that ends a command at the start of `rest`, if one does.
 fn next_command(rest: &CStr) -> Option<&CStr> {
@@ -727,23 +713,6 @@ pub fn text_value(text: &CStr) -> Option<Value> {
 fn text_condition(text: &CStr) -> Option<bool> {
     text_value(text).and_then(take_condition)
 }
-/// [`text_value`] for the ui crate.
-///
-/// # Safety
-/// `arg` is a C string and `ret` a value without a payload.
-pub unsafe extern "C-unwind" fn reovim_eval0(
-    arg: *mut u8,
-    ret: *mut Value,
-    _command: *mut c_void,
-    _context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: the caller's contract.
-    let (text, ret) = unsafe { (CStr::from_ptr(arg.cast()), &mut *ret) };
-    text_value(text).map_or(0, |value| {
-        *ret = value;
-        1
-    })
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SimpleFuncCallKind {
     Lua {
@@ -787,7 +756,7 @@ fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
 }
 
 /// Calls the function when `text` is just `name()`; `None` when it has to be parsed.
-fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<bool> {
+fn simple_func_call(text: &CStr, ret: &mut Value) -> Option<bool> {
     let bytes = text.to_bytes();
     match classify_simple_func_call(bytes)? {
         SimpleFuncCallKind::Lua {
@@ -806,12 +775,8 @@ fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<
             scan_start,
             parens_off,
         } => {
-            let start = text.as_ptr().cast::<u8>();
-            // SAFETY: both offsets lie inside the NUL-terminated `text`.
-            let is_name = unsafe {
-                to_name_end(&e.expression, start.add(scan_start), true) == start.add(parens_off)
-            };
-            if !is_name {
+            let name_end = scan_start + scan_name_end_bytes(&bytes[scan_start..], true);
+            if name_end != parens_off {
                 return None;
             }
             userfunc::call_simple_func(&bytes[..parens_off], ret)
@@ -1826,7 +1791,7 @@ pub fn eval_to_number(text: &CStr, simple: bool) -> i64 {
     let mut ret = empty_value();
     let _emsg_off = EmsgOffGuard::enter();
     let called = if simple {
-        simple_func_call(e, text, &mut ret)
+        simple_func_call(text, &mut ret)
     } else {
         None
     };
@@ -2061,10 +2026,6 @@ pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
         || ptr::eq(dict, userfunc::reovim_user_get_funccal_local_dict());
     in_scope && wrong_func_name(name, true)
 }
-evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (_e, name: *const u8, new_var: bool) -> bool, {
-    // SAFETY: `name` is NUL-terminated.
-    wrong_func_name(unsafe { CStr::from_ptr(name.cast()) }, new_var)
-});
 /// Removes the values from `first` to `last`, or to the end.
 fn tv_list_unlet_range(items: &mut ListItems, first: usize, last: Option<usize>) {
     let end = last.map_or(items.len(), |last| items.len().min(last + 1));
@@ -2234,17 +2195,6 @@ fn find_name_end_bytes(bytes_with_nul: &[u8], flags: i32) -> NameEndSpan {
     span
 }
 
-evaluation!(find_name_end, reovim_find_name_end, (_e, arg: *const u8, expr_start: *mut *const u8, expr_end: *mut *const u8, flags: i32) -> *const u8, {
-    // SAFETY: `arg` is a valid NUL-terminated C string; optional output pointers are valid when non-null.
-    unsafe {
-        let span = find_name_end_bytes(CStr::from_ptr(arg.cast()).to_bytes_with_nul(), flags);
-        if !expr_start.is_null() {
-            *expr_start = span.expr_start.map_or(ptr::null(), |off| arg.add(off));
-            *expr_end = span.expr_end.map_or(ptr::null(), |off| arg.add(off));
-        }
-        arg.add(span.end)
-    }
-});
 /// Safe Rust fast-path scanner for plain ASCII Vim variable names (`v:val`, `v:key`,
 /// `g:foo`, `foo_bar#baz`). Returns `None` when Unicode or `{curly}` expansion requires
 /// the full parser.
@@ -2472,21 +2422,14 @@ fn callback_of_name(arg: &Value) -> Option<Callback> {
 }
 /// The callback `arg` stands for, with a reference of its own; `None` after the error E921.
 pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
-    // SAFETY: the kind tells the active member; the partial and the Lua table of a live value are live.
-    let found = unsafe {
-        match arg.kind {
-            PARTIAL => OwnedPartial::share_raw(arg.partial_ptr())
-                .map(|partial| Callback::Partial(ManuallyDrop::new(partial))),
-            FUNC | STRING => callback_of_name(arg),
-            SPECIAL => Some(Callback::None),
-            NUMBER if arg.as_number() == Some(0) => Some(Callback::None),
-            _ if vars::retired::reovim_evaluator_lua_table(arg) => {
-                let name = vars::retired::reovim_evaluator_lua_register_table(arg);
-                (!name.is_null())
-                    .then(|| Callback::Func(FuncName::new(CStr::from_ptr(name.cast()))))
-            }
-            _ => None,
-        }
+    let found = match arg.kind {
+        PARTIAL => arg
+            .share_partial()
+            .map(|partial| Callback::Partial(ManuallyDrop::new(partial))),
+        FUNC | STRING => callback_of_name(arg),
+        SPECIAL => Some(Callback::None),
+        NUMBER if arg.as_number() == Some(0) => Some(Callback::None),
+        _ => lua_table_function(arg).map(|name| Callback::Func(FuncName::new(&name))),
     };
     if found.is_none() {
         safe_tv::emit_error(c"E921: Invalid callback argument");
@@ -2788,12 +2731,10 @@ pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut buf = [0u8; 65];
     let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
-    let (negative, offset) = str2float_prefix(s.to_bytes());
-    let mut val = 0.0f64;
-    // SAFETY: `s.as_ptr().add(offset)` is within the NUL-terminated CStr `s`.
-    unsafe {
-        super::reovim_string2float(s.as_ptr().cast::<u8>().add(offset), &mut val);
-    }
+    let mut number = Cursor::new(s);
+    let (negative, offset) = str2float_prefix(number.bytes());
+    number.advance(offset);
+    let (mut val, _) = super::read_float(number.rest());
     if negative {
         val *= -1.0;
     }
@@ -2914,7 +2855,7 @@ pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
     let n = unsafe {
         match target {
             ExistsTarget::Env { full, name } => {
-                if eval_host::environment_exists(name.as_ptr().cast(), false) {
+                if crate::environment::access::env_exists(name, false) {
                     1
                 } else {
                     let expanded = crate::environment::expand::expand_env_owned(full);
@@ -3048,11 +2989,7 @@ fn lua_table_function(value: &Value) -> Option<CString> {
     if !vars::retired::reovim_evaluator_lua_table(value) {
         return None;
     }
-    // SAFETY: the name is null or that of the function that was just listed.
-    unsafe {
-        let name = vars::retired::reovim_evaluator_lua_register_table(value);
-        (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned())
-    }
+    vars::retired::reovim_evaluator_lua_register_table(value)
 }
 
 pub fn reovim_f_luaeval(args: &mut [Value], ret: &mut Value) {
@@ -3183,11 +3120,6 @@ pub fn reovim_get_expr_name(expand: &reovim_base::expand::Expand, index: i32) ->
     VARIABLE_INDEX.set(next);
     vars::variable_completion(expand, next)
 }
-#[repr(C)]
-pub struct RandomState {
-    words: [u32; 4],
-    initialized: bool,
-}
 #[inline]
 fn is_valid_rand_seed(arg: &Value) -> bool {
     safe_tv::list_ref(arg).is_some_and(|l| {
@@ -3205,22 +3137,22 @@ fn is_valid_rand_seed(arg: &Value) -> bool {
     })
 }
 
+thread_local! {
+    /// The state of the generator that `rand()` without a seed uses, once it did.
+    static RANDOM: core::cell::Cell<Option<[u32; 4]>> = const { core::cell::Cell::new(None) };
+}
+
 pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
     let seed_arg = args.first().filter(|v| v.kind != UNKNOWN);
     let result = match seed_arg {
         None => {
-            // SAFETY: RNG state belongs to the single-threaded editor runtime.
-            unsafe {
-                let state = eval_host::random();
-                if !(*state).initialized {
-                    let mut seed = safe_tv::random_seed_u32();
-                    for word in &mut (*state).words {
-                        *word = super::splitmix32_step(&mut seed);
-                    }
-                    (*state).initialized = true;
-                }
-                super::xoshiro128starstar_step(&mut (*state).words)
-            }
+            let mut words = RANDOM.get().unwrap_or_else(|| {
+                let mut seed = safe_tv::random_seed_u32();
+                core::array::from_fn(|_| super::splitmix32_step(&mut seed))
+            });
+            let next = super::xoshiro128starstar_step(&mut words);
+            RANDOM.set(Some(words));
+            next
         }
         Some(arg) => {
             let stepped = if is_valid_rand_seed(arg) {
@@ -3718,7 +3650,6 @@ impl PartialQuery {
 }
 
 pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
-    let frame = EvaluatorFrame::new();
     let mut source: Option<&Value> = None;
     let mut found = false;
     match args[0].kind {
@@ -3756,79 +3687,60 @@ pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
             let what_cstr = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
             let query = PartialQuery::from_bytes(what_cstr.to_bytes());
             let partial = args[0].as_partial();
-            // SAFETY: `args[0]` is `FUNC` or `PARTIAL`; partial and dict/func refs stay valid through `ret` assignment.
-            let (handled, is_dict) = unsafe {
-                if args[0].kind == PARTIAL && partial.is_none() {
-                    (false, false)
-                } else {
-                    let called = partial.map_or(args[0].text_ptr().cast_const(), |partial| {
-                        partial.name().as_ptr().cast()
-                    });
-                    let mut is_dict = false;
-                    match query {
-                        Some(PartialQuery::Func | PartialQuery::Name) => {
-                            let name = partial.map(Partial::name).or_else(|| args[0].as_text());
-                            let name = name.unwrap_or(c"");
-                            ret.set_payload(if query == Some(PartialQuery::Func) {
-                                TypedPayload::Func(FunctionName::new(name).into_raw())
-                            } else {
-                                let shown = match partial.map(|partial| &partial.function) {
-                                    Some(PartialFunction::Bound(function)) => {
-                                        function.display_name()
-                                    }
-                                    _ => name,
-                                };
-                                TypedPayload::Text(duplicate_bytes(shown.to_bytes()))
-                            });
-                        }
-                        Some(PartialQuery::Dict) => {
-                            if let Some(dict) = partial.and_then(|partial| partial.dict.clone()) {
-                                *ret = dict.into();
-                            } else {
-                                is_dict = true;
-                            }
-                        }
-                        Some(PartialQuery::Args) => {
-                            let bound = partial.map_or(&[][..], |partial| &partial.args);
-                            if let Some(mut list) =
-                                ValueMut::from_value(ret).alloc_list(bound.len() as isize)
-                            {
-                                for arg in bound {
-                                    list.append_clone(arg);
-                                }
-                            }
-                        }
-                        Some(PartialQuery::Arity) => {
-                            let mut required = 0i32;
-                            let mut optional = 0i32;
-                            let mut varargs = false;
-                            parser::get_func_arity(
-                                &frame,
-                                called.cast_mut(),
-                                &mut required,
-                                &mut optional,
-                                &mut varargs,
-                            );
-                            let (required, optional) = adjust_partial_arity(
-                                required,
-                                optional,
-                                partial.map_or(0, |partial| partial.args.len() as i32),
-                            );
-                            if let Some(mut dict) = ValueMut::from_value(ret).alloc_dict() {
-                                dict.add_number(b"required", i64::from(required));
-                                dict.add_number(b"optional", i64::from(optional));
-                                dict.add_bool(b"varargs", varargs);
-                            }
-                        }
-                        None => {
-                            safe_tv::emit_string_error(c"E475: Invalid argument: %s", what_cstr);
+            let name = partial.map(Partial::name).or_else(|| args[0].as_text());
+            // A partial that is null has nothing to tell.
+            let of_function = args[0].kind == FUNC || partial.is_some();
+            if of_function {
+                let name = name.unwrap_or(c"");
+                match query {
+                    Some(PartialQuery::Func) => {
+                        ret.set_payload(TypedPayload::Func(FunctionName::new(name).into_raw()));
+                    }
+                    Some(PartialQuery::Name) => {
+                        let shown = match partial.map(|partial| &partial.function) {
+                            Some(PartialFunction::Bound(function)) => function.display_name(),
+                            _ => name,
+                        };
+                        ret.set_payload(TypedPayload::Text(duplicate_bytes(shown.to_bytes())));
+                    }
+                    Some(PartialQuery::Dict) => {
+                        if let Some(dict) = partial.and_then(|partial| partial.dict.clone()) {
+                            *ret = dict.into();
                         }
                     }
-                    (true, is_dict)
+                    Some(PartialQuery::Args) => {
+                        let bound = partial.map_or(&[][..], |partial| &partial.args);
+                        if let Some(mut list) =
+                            ValueMut::from_value(ret).alloc_list(bound.len() as isize)
+                        {
+                            for arg in bound {
+                                list.append_clone(arg);
+                            }
+                        }
+                    }
+                    Some(PartialQuery::Arity) => {
+                        let (required, optional, varargs) =
+                            parser::func_arity(name).unwrap_or_default();
+                        let (required, optional) = adjust_partial_arity(
+                            required,
+                            optional,
+                            partial.map_or(0, |partial| partial.args.len() as i32),
+                        );
+                        if let Some(mut dict) = ValueMut::from_value(ret).alloc_dict() {
+                            dict.add_number(b"required", i64::from(required));
+                            dict.add_number(b"optional", i64::from(optional));
+                            dict.add_bool(b"varargs", varargs);
+                        }
+                    }
+                    None => {
+                        safe_tv::emit_string_error(c"E475: Invalid argument: %s", what_cstr);
+                    }
                 }
-            };
-            if handled && !is_dict {
-                return;
+                // Without a dictionary to give, the default counts.
+                let no_dict = partial.is_none_or(|partial| partial.dict.is_none());
+                if query != Some(PartialQuery::Dict) || !no_dict {
+                    return;
+                }
             }
         }
         _ => {
@@ -3904,116 +3816,101 @@ fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, Commo
 }
 
 fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
-    // SAFETY: partials acquire independent copied argument, dict and function references; `OwnedXString` balances owned names.
-    unsafe {
-        let arg_partial = args[0].as_partial();
-        let mut string = false;
-        let mut buf = [0u8; 65];
-        let mut name = match (args[0].kind, arg_partial) {
-            (FUNC, _) => args[0].text_ptr(),
-            (_, Some(bound)) => bound.name().as_ptr().cast::<u8>().cast_mut(),
-            _ => {
-                string = true;
-                safe_tv::get_string_buf(&args[0], &mut buf)
-                    .unwrap_or(c"")
-                    .as_ptr()
-                    .cast::<u8>()
-                    .cast_mut()
+    let arg_partial = args[0].as_partial();
+    let mut buf = [0u8; 65];
+    let of_function = match arg_partial {
+        Some(bound) => Some(bound.name()),
+        None => args[0].as_text().filter(|_| args[0].kind == FUNC),
+    };
+    let string = args[0].kind != FUNC && arg_partial.is_none();
+    let given = match of_function {
+        None if string => safe_tv::get_string_buf(&args[0], &mut buf).or(Some(c"")),
+        name => name,
+    };
+    let mut name = given;
+    let mut translated = None;
+    if let Some(text) = given
+        && ((string && !text.to_bytes().contains(&b'#')) || funcref)
+    {
+        let (found, whole) = userfunc::whole_function_name(text);
+        translated = found;
+        if !whole {
+            name = None;
+        }
+    }
+    let usable = name.filter(|name| {
+        let first = name.to_bytes().first();
+        first.is_some_and(|first| !string || !first.is_ascii_digit())
+            && (!funcref || translated.is_some())
+    });
+    let Some(name) = usable else {
+        let detail = if string { given } else { name };
+        safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, detail.unwrap_or(c"[NULL]"));
+        return;
+    };
+    if translated.as_ref().is_some_and(|name| {
+        if funcref {
+            !crate::value::function::exists(name.to_bytes())
+        } else {
+            !userfunc::translated_function_exists(name.to_bytes())
+        }
+    }) {
+        safe_tv::emit_string_error(c"E700: Unknown function: %s", name);
+    } else {
+        let script_local = userfunc::scriptlocal_function_name(name);
+        let written = script_local.as_deref().unwrap_or(name);
+        let plan = match plan_common_function_args(args) {
+            Ok(plan) => Some(plan),
+            Err(CommonFuncArgError::InvalidDict) => None,
+            Err(CommonFuncArgError::NotListOrDict) => {
+                safe_tv::emit_error(
+                    c"E923: Second argument of function() must be a list or a dict",
+                );
+                None
+            }
+            Err(CommonFuncArgError::TooManyArgs) => {
+                userfunc::emit_funcname_error(c"E118: Too many arguments for function: %s", name);
+                None
             }
         };
-        let mut translated = None;
-        if (string && !CStr::from_ptr(name.cast()).to_bytes().contains(&b'#')) || funcref {
-            let (found, whole) = userfunc::whole_function_name(CStr::from_ptr(name.cast()));
-            translated = found;
-            if !whole {
-                name = ptr::null_mut();
-            }
-        }
-        if name.is_null()
-            || *name == 0
-            || (string && (*name).is_ascii_digit())
-            || (funcref && translated.is_none())
-        {
-            let detail = if string {
-                safe_tv::get_string_buf(&args[0], &mut buf)
-                    .unwrap_or(c"")
-                    .as_ptr()
-                    .cast()
-            } else {
-                name
-            };
-            (crate::value::typval_retired::reovim_value_string_error)(eval_host::invarg(), detail);
-        } else if translated.as_ref().is_some_and(|name| {
-            if funcref {
-                !crate::value::function::exists(name.to_bytes())
-            } else {
-                !userfunc::translated_function_exists(name.to_bytes())
-            }
-        }) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E700: Unknown function: %s".as_ptr().cast(),
-                name,
-            );
-        } else {
-            let written = CStr::from_ptr(name.cast());
-            let script_local = userfunc::scriptlocal_function_name(written);
-            let written = script_local.as_deref().unwrap_or(written);
-            let plan = match plan_common_function_args(args) {
-                Ok(plan) => Some(plan),
-                Err(CommonFuncArgError::InvalidDict) => None,
-                Err(CommonFuncArgError::NotListOrDict) => {
-                    safe_tv::emit_error(
-                        c"E923: Second argument of function() must be a list or a dict",
-                    );
-                    None
-                }
-                Err(CommonFuncArgError::TooManyArgs) => {
-                    userfunc::emit_funcname_error(
-                        c"E118: Too many arguments for function: %s",
-                        CStr::from_ptr(name.cast()),
-                    );
-                    None
-                }
-            };
-            if let Some(plan) = plan {
-                if plan.dict_index.is_some()
-                    || plan.arg_index.is_some()
-                    || arg_partial.is_some()
-                    || funcref
+        if let Some(plan) = plan {
+            if plan.dict_index.is_some()
+                || plan.arg_index.is_some()
+                || arg_partial.is_some()
+                || funcref
+            {
+                let old_function = arg_partial.map(|old| &old.function);
+                let function = if let Some(old @ PartialFunction::Bound(_)) = old_function {
+                    old.clone()
+                } else if funcref
+                    && let Some(found) = translated
+                        .as_ref()
+                        .and_then(|name| crate::value::function::find(name.to_bytes()))
                 {
-                    let old_function = arg_partial.map(|old| &old.function);
-                    let function = if let Some(old @ PartialFunction::Bound(_)) = old_function {
-                        old.clone()
-                    } else if funcref
-                        && let Some(found) = translated
-                            .as_ref()
-                            .and_then(|name| crate::value::function::find(name.to_bytes()))
-                    {
-                        PartialFunction::Bound(found)
-                    } else {
-                        PartialFunction::Named(FunctionName::new(written))
-                    };
-                    let mut partial = Partial::new(function);
-                    let bound = arg_partial.map_or(&[][..], |old| &old.args);
-                    partial
-                        .args
-                        .reserve_exact(bound.len() + plan.list_len as usize);
-                    partial.args.extend(bound.iter().map(Value::duplicate));
-                    if let Some(a_idx) = plan.arg_index {
-                        let more = safe_tv::list_values(&args[a_idx]);
-                        partial.args.extend(more.map(Value::duplicate));
-                    }
-                    if let Some(d_idx) = plan.dict_index {
-                        let mut value = args[d_idx];
-                        partial.dict = value.as_dict_mut().map(OwnedDict::share);
-                    } else if let Some(old) = arg_partial {
-                        partial.dict.clone_from(&old.dict);
-                        partial.auto = old.auto;
-                    }
-                    *ret = partial.into();
+                    PartialFunction::Bound(found)
                 } else {
-                    ret.set_payload(TypedPayload::Func(FunctionName::new(written).into_raw()));
+                    PartialFunction::Named(FunctionName::new(written))
+                };
+                let mut partial = Partial::new(function);
+                let bound = arg_partial.map_or(&[][..], |old| &old.args);
+                partial
+                    .args
+                    .reserve_exact(bound.len() + plan.list_len as usize);
+                partial.args.extend(bound.iter().map(Value::duplicate));
+                if let Some(a_idx) = plan.arg_index {
+                    let more = safe_tv::list_values(&args[a_idx]);
+                    partial.args.extend(more.map(Value::duplicate));
                 }
+                if let Some(d_idx) = plan.dict_index {
+                    let mut value = args[d_idx];
+                    partial.dict = value.as_dict_mut().map(OwnedDict::share);
+                } else if let Some(old) = arg_partial {
+                    partial.dict.clone_from(&old.dict);
+                    partial.auto = old.auto;
+                }
+                *ret = partial.into();
+            } else {
+                ret.set_payload(TypedPayload::Func(FunctionName::new(written).into_raw()));
             }
         }
     }
@@ -4497,14 +4394,12 @@ pub mod eval_host {
     pub(crate) use crate::autocmd::context::{
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
     };
-    pub(crate) use crate::environment::reovim_os_env_exists as environment_exists;
     pub(crate) use crate::regex::{
         reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
     pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
-    pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
 }
 
 pub mod direct {
