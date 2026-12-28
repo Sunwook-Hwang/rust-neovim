@@ -147,13 +147,13 @@ const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =
     reovim_state::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd;
 const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_sign_set_context_in_sign_cmd;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> bool =
     reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs;
-const _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_buf_has_signs;
-const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> Option<crate::value::ListMut<'static>> =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs;
-const _: unsafe fn(*mut c_void) -> *mut crate::value::List =
+const _: fn(reovim_base::typed_refs::LiveBuffer<'_>) -> Option<crate::value::ListMut<'static>> =
     reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs;
 r!(reovim_upcall_l6u_sign_describe_text, (&mut [u8], &[u32; 2]) -> usize);
 r!(reovim_upcall_l6u_sign_get_name, (&reovim_base::expand::Expand, i32) -> *mut u8);

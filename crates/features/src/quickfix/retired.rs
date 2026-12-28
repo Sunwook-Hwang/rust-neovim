@@ -348,30 +348,6 @@ pub extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
     command::reovim_qf_command_option(args)
 }
 
-/// `void f_getloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-#[unsafe(export_name = "f_getloclist")]
-pub extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    command::reovim_qf_command_get_location(argvars, rettv);
-}
-
-/// `void f_getqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-#[unsafe(export_name = "f_getqflist")]
-pub extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    command::reovim_qf_command_get_quick(argvars, rettv);
-}
-
-/// `void f_setloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-#[unsafe(export_name = "f_setloclist")]
-pub extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    command::reovim_qf_command_set_location(argvars, rettv);
-}
-
-/// `void f_setqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-#[unsafe(export_name = "f_setqflist")]
-pub extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    command::reovim_qf_command_set_quick(argvars, rettv);
-}
-
 /// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.
 pub extern "C" fn qf_init_stack() {
     let chistory = reovim_base::option_values::CHISTORY.get() as i32;

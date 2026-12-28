@@ -608,8 +608,7 @@ pub fn find_pattern_in_path(
                                             };
                                             if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                                                 number,
-                                                ptr::null_mut(),
-                                                ptr::null_mut(),
+                                                None,
                                                 true,
                                                 line_number,
                                                 force,
@@ -628,8 +627,7 @@ pub fn find_pattern_in_path(
                                         let last = active.last().unwrap();
                                         if crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                                             0,
-                                            last.name,
-                                            ptr::null_mut(),
+                                            Some(core::ffi::CStr::from_ptr(last.name.cast())),
                                             true,
                                             last.line,
                                             force,

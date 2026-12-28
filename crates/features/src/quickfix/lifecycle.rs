@@ -1,7 +1,8 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
 use super::{Stack, command, properties, setters, stacks};
-use crate::safe_facade::TypvalRef;
+use crate::safe_facade::{DictRef, TypvalRef};
 use crate::value::{Callback, Dict, List as Values, Value};
+use core::ffi::CStr;
 use core::ptr;
 use reovim_base::arena::WindowId;
 use reovim_state::typed_refs::{LiveWindow, win};
@@ -80,40 +81,37 @@ fn clear_stack(mut window: Option<WindowId>, s: &Stack) {
 /// Updates, replaces, or frees quickfix or location-list entries.
 pub(crate) fn reovim_qf_set_errors(
     w: Option<WindowId>,
-    items: *mut Values,
+    items: &Value,
     action: i32,
-    title: *mut u8,
-    what: *mut Dict,
+    title: Option<&CStr>,
+    what: Option<DictRef<'_>>,
 ) -> i32 {
-    // SAFETY: Caller passes valid optional `win_T*`, `List*`, `Dict*`, and `title` on the editor thread.
-    unsafe {
-        let s = command::stack_to_fill(w);
-        if action == ACTION_FREE {
-            super::stacks::enter();
-            clear_stack(w, &s);
-            super::stacks::leave();
-            return 1;
-        }
-        if !items.is_null() && !(*items).is_empty() && !what.is_null() {
-            crate::message::emsg_cstr(
-                c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
-            );
-            return 0;
-        }
+    let s = command::stack_to_fill(w);
+    if action == ACTION_FREE {
         super::stacks::enter();
-        let result = if !what.is_null() {
-            setters::reovim_qf_set_properties(&s, what, action, title)
-        } else {
-            let index = s.current.get();
-            let result = setters::reovim_qf_add_entries(&s, index, items, title, action);
-            if result == 1 && s.current.get() < s.count.get() {
-                s.with_current(|list| list.bump_changed());
-            }
-            result
-        };
+        clear_stack(w, &s);
         super::stacks::leave();
-        result
+        return 1;
     }
+    if what.is_some() && items.as_list().is_some_and(|items| !items.is_empty()) {
+        crate::message::emsg_cstr(
+            c"E475: Invalid argument: cannot have both a list and a \"what\" argument",
+        );
+        return 0;
+    }
+    super::stacks::enter();
+    let result = if let Some(what) = what {
+        setters::reovim_qf_set_properties(&s, what, action, title)
+    } else {
+        let index = s.current.get();
+        let result = setters::reovim_qf_add_entries(&s, index, items, title, action);
+        if result == 1 && s.current.get() < s.count.get() {
+            s.with_current(|list| list.bump_changed());
+        }
+        result
+    };
+    super::stacks::leave();
+    result
 }
 
 /// Marks what the lists of `s` hold; true when that has to stop.

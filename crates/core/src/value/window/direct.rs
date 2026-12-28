@@ -1179,17 +1179,7 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab as new_tab_command;
     #[inline]
     pub(crate) fn get_file(number: i32, mark: i32, line: i32, force: i32) -> i32 {
-        // SAFETY: Loads buffer `number` with null filename pointers on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
-                number,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                mark != 0,
-                line,
-                force != 0,
-            )
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(number, None, mark != 0, line, force != 0)
     }
     #[inline]
     pub(crate) fn adjust_cleared_marks(

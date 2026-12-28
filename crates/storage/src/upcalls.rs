@@ -186,7 +186,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_expr_map_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked() -> bool;
     pub safe fn reovim_upcall_feat_cmp_text_locked_msg();
-    pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut c_void) -> *mut c_void;
     pub safe fn reovim_upcall_l5c_check_cursor(a: reovim_base::typed_refs::LiveWindow<'_>);
     pub safe fn reovim_upcall_l5c_check_cursor_col(a: reovim_base::typed_refs::LiveWindow<'_>);
     pub safe fn reovim_upcall_l5c_coladvance(

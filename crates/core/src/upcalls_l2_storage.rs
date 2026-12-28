@@ -28,14 +28,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
     pub fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
-    pub fn reovim_upcall_l2s_changed_lines(
-        buf: *mut c_void,
-        lnum: i32,
-        col: i32,
-        lnume: i32,
-        xtra: i32,
-        do_buf_event: bool,
-    );
     pub safe fn reovim_upcall_l2s_appended_lines_mark(lnum: i32, count: i32);
     pub safe fn reovim_upcall_l2s_deleted_lines_mark(lnum: i32, count: i32);
     pub safe fn reovim_upcall_l2s_inserted_bytes(
@@ -91,6 +83,14 @@ unsafe extern "C-unwind" {
 }
 // A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2s_changed_lines(
+        buf: LiveBuffer<'_>,
+        lnum: i32,
+        col: i32,
+        lnume: i32,
+        xtra: i32,
+        do_buf_event: bool,
+    );
     pub safe fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2s_ml_replace_current(n: i32, text: &core::ffi::CStr) -> bool;
     pub safe fn reovim_upcall_l2s_ml_replace_buf(

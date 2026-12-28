@@ -362,7 +362,8 @@ pub fn get_text(
         text
     }
 }
-pub(super) fn builtin(result: *mut Value) {
+/// `foldtext()`
+pub fn f_foldtext(result: &mut Value) {
     // SAFETY: Caller guarantees `result` is writable and `curbuf` and fold v: variables are valid.
     unsafe {
         (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
@@ -396,14 +397,15 @@ pub(super) fn builtin(result: *mut Value) {
         }
     }
 }
-pub(super) fn builtin_result(args: *mut Value, result: *mut Value) {
+/// `foldtextresult({lnum})`
+pub fn f_foldtextresult(args: &[Value], result: &mut Value) {
     // SAFETY: Caller guarantees `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
     unsafe {
         (*result).set_payload(TypedPayload::Text(ptr::null_mut()));
         let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
             return;
         };
-        let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
+        let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
         let info = LiveWindow::find(window()).map_or_else(FoldInfo::default, |w| fold_info(w, n));
         if info.lines > 0 {
             let mut vt = Vec::new();

@@ -4,7 +4,6 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::*;
-use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
     text_unicode::{
@@ -311,13 +310,6 @@ pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
 
 pub use super::{reovim_enc_canonize as enc_canonize, reovim_enc_locale as enc_locale};
 
-pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` and writable `rettv`.
-    let (eval_args, mut ret_val) =
-        unsafe { (EvalArgs::from_raw(argvars), ValueMut::from_raw(rettv)) };
-    super::f_iconv_live(eval_args, &mut ret_val);
-}
-
 fn iter_list(list: &crate::value::List) -> impl Iterator<Item = ValueRef<'_>> {
     list.iter().map(ValueRef::from_value)
 }
@@ -348,7 +340,7 @@ fn parse_cellwidth_row_numbers(
         .map_err(|err| err.to_code_and_arg())
 }
 
-fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
+pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     let Some(list) = eval_args.get(0).and_then(ValueRef::as_list) else {
         mbyte_hf::width_error(0, 0);
         return;
@@ -388,18 +380,6 @@ fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
     crate::unicode::bump_cellwidths_generation();
     super::changed_windows();
     mbyte_hf::redraw();
-}
-
-pub unsafe extern "C" fn f_setcellwidths(args: *mut Value, _rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` on the main thread.
-    let eval_args = unsafe { EvalArgs::from_raw(args) };
-    f_setcellwidths_live(eval_args);
-}
-
-pub unsafe extern "C" fn f_getcellwidths(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes writable `rettv` pointer.
-    let mut ret_val = unsafe { ValueMut::from_raw(rettv) };
-    super::f_getcellwidths_live(&mut ret_val);
 }
 
 pub fn get_encoding_name(_xp: &reovim_base::expand::Expand, idx: i32) -> *mut u8 {

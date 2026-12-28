@@ -50,10 +50,3 @@ pub use super::{
     reovim_get_c_indent as native_get_c_indent, reovim_in_cinkeys as native_in_cinkeys,
     reovim_is_pos_in_string as native_is_pos_in_string,
 };
-/// # Safety
-/// The C contract of the `cindent()` builtin; `fptr` is the pointer-sized
-/// `EvalFuncData` union.
-pub unsafe extern "C" fn f_cindent(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Caller obeys the `cindent()` builtin C-ABI contract.
-    unsafe { reovim_f_cindent(argvars.cast(), rettv.cast(), fptr.null.cast_mut()) }
-}

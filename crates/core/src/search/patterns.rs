@@ -1457,7 +1457,11 @@ fn searchcount_stat_entries(stat: &SearchStat) -> [(&'static [u8], i64); 5] {
     ]
 }
 
-fn searchcount(eval_args: crate::value::EvalArgs<'_>, mut ret_val: crate::value::ValueMut<'_>) {
+/// `searchcount([{options}])`
+pub fn f_searchcount(
+    eval_args: crate::value::EvalArgs<'_>,
+    ret_val: &mut crate::value::ValueMut<'_>,
+) {
     let mut pos = read_cursor();
     let mut pattern: Option<Vec<u8>> = None;
     let mut maxcount = retired::max_search_count_val() as i32;
@@ -1532,18 +1536,6 @@ fn searchcount(eval_args: crate::value::EvalArgs<'_>, mut ret_val: crate::value:
     }
     restore_last_search_pattern();
     state::reovim_search_restore_incremental();
-}
-/// # Safety
-/// Caller passes valid `typval_T` `argvars` and `rettv` pointers on the editor main thread.
-pub unsafe fn reovim_f_searchcount(args: *mut crate::value::Value, ret: *mut crate::value::Value) {
-    // SAFETY: Caller passes valid `typval_T` `argvars` and `rettv` pointers on the main thread.
-    let (eval_args, ret_val) = unsafe {
-        (
-            crate::value::EvalArgs::from_raw(args),
-            crate::value::ValueMut::from_raw(ret),
-        )
-    };
-    searchcount(eval_args, ret_val);
 }
 
 use std::cell::RefCell;

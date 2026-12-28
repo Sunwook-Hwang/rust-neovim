@@ -357,7 +357,7 @@ pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
     mb_tolower(c)
 }
 
-pub(super) fn f_iconv_live(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
+pub fn f_iconv(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
     ret_val.set_empty_string();
     let mut string_buf = [0u8; 65];
     let text = eval_args
@@ -488,7 +488,7 @@ pub extern "C" fn reovim_utf_find_illegal() {
     utf_find_illegal();
 }
 
-pub(super) fn f_getcellwidths_live(ret_val: &mut ValueMut<'_>) {
+pub fn f_getcellwidths(_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
     let rows = with_width_table(|table| table.intervals.to_vec());
     let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
         return;

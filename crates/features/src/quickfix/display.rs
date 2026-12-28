@@ -252,8 +252,7 @@ pub fn reovim_qf_display_list(e: &mut ExCommand<'_>) {
             .into_iter()
             .enumerate()
         {
-            let id =
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(name.as_ptr().cast());
+            let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(name);
             *highlights[i] = if id == 0 {
                 FALLBACK[usize::from(i == 2)]
             } else {

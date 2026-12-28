@@ -12,12 +12,6 @@ pub fn reovim_group_get_highlight_name(
 ) -> *mut u8 {
     reovim_get_highlight_name_ext(index, true).cast_mut()
 }
-/// # Safety
-/// Name is Native NUL-terminated text and the group host is live.
-pub unsafe extern "C" fn reovim_group_highlight_exists(name: *const u8) -> i32 {
-    // SAFETY: Caller supplies valid NUL-terminated `name` text.
-    unsafe { i32::from(reovim_group_syn_name2id(name) > 0) }
-}
 pub extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
     super::get_group(index).name
 }
@@ -89,11 +83,9 @@ pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {
     // SAFETY: Caller supplies valid NUL-terminated `name` text.
     syn_name_attr(unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_bytes())
 }
-/// # Safety
-/// Name is Native NUL-terminated text; @ lookup can add parent groups.
-pub unsafe extern "C" fn reovim_group_syn_name2id(name: *const u8) -> i32 {
-    // SAFETY: Caller supplies valid NUL-terminated `name` text.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+/// The highlight group `name`; the lookup of a name with an `@` can add its parent groups.
+pub fn reovim_group_syn_name2id(name: &core::ffi::CStr) -> i32 {
+    let bytes = name.to_bytes();
     if bytes.first() == Some(&b'@') {
         check_group(bytes)
     } else {

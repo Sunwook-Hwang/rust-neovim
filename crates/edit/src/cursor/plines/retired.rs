@@ -51,7 +51,6 @@ unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
     unsafe { LiveWindow::from_raw(w) }.expect("live window pointer")
 }
 entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,chartabsize(window(w),character_at(p),col));
-entry!("linetabsize_col",entry_linetabsize_col,(col:i32,s:*mut u8)->i32,linetabsize_col(col,CStr::from_ptr(s.cast())));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));
 entry!("linetabsize_eol",entry_linetabsize_eol,(w:Window,n:i32)->i32,linetabsize_eol(window(w),n));
 entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:*const u8,use_tab:bool,col:i32,ch:i32)->i32,

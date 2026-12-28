@@ -68,39 +68,24 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
         };
         let text = |key: &[u8]| d.with_text(key, CStr::to_owned);
         let number = |key: &[u8]| d.number(key).unwrap_or(0) as i32;
-        // SAFETY: `from` is live, and reading it does not change it.
-        unsafe {
-            let mut pos = Position {
-                line: 0,
-                col: 0,
-                extra: 0,
-            };
-            let mut file: i32 = 0;
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(
-                ptr::from_ref(from).cast_mut(),
-                (&raw mut pos).cast(),
-                &raw mut file,
-                ptr::null_mut(),
-                false,
-            ) == 1
-                && let Some(name) = text(b"tagname")
-            {
-                if pos.col > 0 {
-                    pos.col -= 1;
-                }
-                let file_number = number(b"bufnr");
-                let current = number(b"matchnr").wrapping_sub(1);
-                let user_data = text(b"user_data");
-                window.with_tags(|tags| {
-                    *tags.push(Tag { name, user_data }) = TagSlot {
-                        position: pos,
-                        file,
-                        view: MarkView::NONE,
-                        current: current.max(0),
-                        number: file_number,
-                    };
-                });
+        if let Some((mut pos, file)) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(from)
+            && let Some(name) = text(b"tagname")
+        {
+            if pos.col > 0 {
+                pos.col -= 1;
             }
+            let file_number = number(b"bufnr");
+            let current = number(b"matchnr").wrapping_sub(1);
+            let user_data = text(b"user_data");
+            window.with_tags(|tags| {
+                *tags.push(Tag { name, user_data }) = TagSlot {
+                    position: pos,
+                    file,
+                    view: MarkView::NONE,
+                    current: current.max(0),
+                    number: file_number,
+                };
+            });
         }
     }
 }

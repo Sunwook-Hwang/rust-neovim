@@ -63,7 +63,11 @@ e!(reovim_upcall_l5c_getvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: 
 e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvvcol(a, b, c, d, e));
 e!(safe reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
-e!(reovim_upcall_l5c_linetabsize_col, (a: N, b: *mut u8) -> N, pr::entry_linetabsize_col(a, b));
+/// The cells that `text` takes when it begins at column `col`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N {
+    pl::linetabsize_col(col, text)
+}
 e!(reovim_upcall_l5c_text_cells, (a: W<'_>, b: N, c: U, d: N) -> N, pl::text_cells(a, b, c, d));
 e!(safe reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
 e!(reovim_upcall_l5c_win_chartabsize, (a: V, b: *mut u8, c: N) -> N, pr::entry_win_chartabsize(a, b, c));

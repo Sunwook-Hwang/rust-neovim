@@ -214,7 +214,17 @@ e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
 e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));
 e_safe!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
 e_safe!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
-e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N, ecr::retired_getfile(a, b, c, d, e, f));
+/// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_getfile(
+    number: N,
+    name: Option<&core::ffi::CStr>,
+    set_mark: B,
+    line: N,
+    force: B,
+) -> N {
+    crate::command::write_commands::getfile(number, name, set_mark, line, force)
+}
 e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
 e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e_safe!(reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));

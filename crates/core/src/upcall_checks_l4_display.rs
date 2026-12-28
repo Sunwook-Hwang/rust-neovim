@@ -8,6 +8,12 @@ type V = *mut c_void;
 type N = i32;
 type B = bool;
 
+macro_rules! r {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = decls::$n;
+        const _: fn($($t),*) $(-> $r)? = defs::$n;
+    };
+}
 macro_rules! c {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
@@ -80,7 +86,7 @@ const _: () = {
     let _: fn(&[u8]) -> N = decls::reovim_upcall_l4d_hg_check_group;
     let _: fn(&[u8]) -> N = defs::reovim_upcall_l4d_hg_check_group;
 };
-c!(reovim_upcall_l4d_hg_syn_name2id, (*const u8) -> N);
+r!(reovim_upcall_l4d_hg_syn_name2id, (&core::ffi::CStr) -> N);
 c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
 c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);

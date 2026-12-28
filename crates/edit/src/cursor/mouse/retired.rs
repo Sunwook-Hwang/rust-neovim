@@ -88,5 +88,3 @@ entry!("mouse_find_win_outer",entry_mouse_find_win_outer,(grid:*mut i32,row:*mut
 entry!("vcol2col",entry_vcol2col,(w:Window,lnum:i32,vcol:i32,coladd:*mut i32)->i32,
     super::vcol2col(LiveWindow::from_raw(w).expect("live window pointer"),lnum,vcol,coladd.as_mut()));
 entry!("setmouse",entry_setmouse,()->(),safe super::reovim_setmouse());
-entry!("f_getmousepos",entry_f_getmousepos,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::reovim_f_getmousepos(args,ret,data));

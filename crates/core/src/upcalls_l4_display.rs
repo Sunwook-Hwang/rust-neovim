@@ -18,7 +18,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
     pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
-    pub fn reovim_upcall_l4d_hg_syn_name2id(name: *const u8) -> N;
     pub fn reovim_upcall_l4d_hg_syn_name2id_len(name: *const u8, len: usize) -> N;
     pub safe fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub fn reovim_upcall_l4d_hg_syn_ns_id2attr(ns_id: N, hl_id: N, optional: *mut B) -> N;
@@ -80,6 +79,7 @@ unsafe extern "C-unwind" {
 }
 
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4d_hg_syn_name2id(name: &core::ffi::CStr) -> N;
     /// The number of the highlight group `name`, which is added when it is new. 0 when it cannot be.
     pub safe fn reovim_upcall_l4d_hg_check_group(name: &[u8]) -> N;
 }

@@ -9,6 +9,12 @@ type I = i64;
 type V = *mut c_void;
 type W<'a> = reovim_base::typed_refs::LiveWindow<'a>;
 type U = *const u8;
+macro_rules! r {
+    ($n:ident, ($($t:ty),*) $(-> $r:ty)?) => {
+        const _: fn($($t),*) $(-> $r)? = decls::$n;
+        const _: fn($($t),*) $(-> $r)? = defs::$n;
+    };
+}
 macro_rules! c {
     ($n:ident, rust ($($a:ty),* $(,)?) -> $r:ty) => {
         const _: () = { let _: fn($($a),*) -> $r = decls::$n; let _: fn($($a),*) -> $r = defs::$n; };
@@ -44,7 +50,7 @@ c!(
 );
 c!(reovim_upcall_l5c_plines_m_win_fill, (W<'_>, N, N) -> N);
 c!(reovim_upcall_l5c_plines_win_nofold, (W<'_>, N) -> N);
-c!(reovim_upcall_l5c_linetabsize_col, (N, *mut u8) -> N);
+r!(reovim_upcall_l5c_linetabsize_col, (N, &core::ffi::CStr) -> N);
 c!(reovim_upcall_l5c_text_cells, (W<'_>, N, U, N) -> N);
 c!(reovim_upcall_l5c_linetabsize_eol, (W<'_>, N) -> N);
 c!(reovim_upcall_l5c_win_chartabsize, (V, *mut u8, N) -> N);

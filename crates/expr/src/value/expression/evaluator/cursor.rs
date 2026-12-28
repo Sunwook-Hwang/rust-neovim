@@ -55,6 +55,20 @@ fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
 
 use crate::value::expression::tv_get_lnum;
 
+/// The position in the list `arg` and the number of its buffer, see [`list2fpos`].
+pub fn list_position(arg: &Value) -> Option<(reovim_base::Position, i32)> {
+    let mut position = Position::default();
+    let mut buffer = 0;
+    list2fpos(arg, &mut position, Some(&mut buffer), None, false).then(|| {
+        let position = reovim_base::Position {
+            line: position.line,
+            col: position.column,
+            extra: position.added,
+        };
+        (position, buffer)
+    })
+}
+
 /// `list2fpos()`: reads the position in the list `arg`; false when it is none.
 pub fn list2fpos(
     arg: &Value,

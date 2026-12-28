@@ -167,8 +167,7 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             if getfile == 8 {
                 getfile = crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                     0,
-                    filename,
-                    ptr::null_mut(),
+                    (!filename.is_null()).then(|| core::ffi::CStr::from_ptr(filename.cast())),
                     true,
                     0,
                     force != 0,

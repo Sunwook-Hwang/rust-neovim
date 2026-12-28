@@ -1,6 +1,7 @@
 //! Visual endpoints, Vimscript fold numbers and session output use Rust tree owners.
 use super::*;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_put_line as reovim_put_line;
+use crate::value::Value;
 use std::fmt::Write as _;
 fn visual() {
     let Some(mut cw) = crate::value::window::host::curwin_live_mut() else {
@@ -39,13 +40,18 @@ fn visual() {
     }
     retired::mb_adjust_cursor();
 }
-pub(super) fn reovim_fold_script_closed(args: *mut c_void, result: *mut c_void, end: bool) {
-    // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
-    unsafe {
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
-        let value = closed_fold(line).map_or(-1, |(first, last)| if end { last } else { first });
-        field::<i64>(result, retired::TV_NUMBER).write(value.into());
-    }
+fn script_line(args: &[Value]) -> i32 {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0])
+}
+/// `foldclosed({lnum})`
+pub fn f_foldclosed(args: &[Value], result: &mut Value) {
+    let first = closed_fold(script_line(args)).map_or(-1, |(first, _)| first);
+    result.set_number(first.into());
+}
+/// `foldclosedend({lnum})`
+pub fn f_foldclosedend(args: &[Value], result: &mut Value) {
+    let last = closed_fold(script_line(args)).map_or(-1, |(_, last)| last);
+    result.set_number(last.into());
 }
 /// `foldclosed(line)` and `foldclosedend(line)` in the current window.
 pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
@@ -57,16 +63,14 @@ pub fn closed_fold(line: i32) -> Option<(i32, i32)> {
     let (mut first, mut last) = (0, 0);
     has_fold(w, line, Some(&mut first), Some(&mut last), false, None).then_some((first, last))
 }
-pub(super) fn reovim_fold_script_level(args: *mut c_void, result: *mut c_void) {
-    // SAFETY: `args` and `result` are live Vimscript `typval_T` pointers on the main thread.
-    unsafe {
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
-        if let Some(buf) = crate::value::window::host::curwin_live().and_then(|w| w.buffer())
-            && line >= 1
-            && line <= buf.line_count()
-        {
-            field::<i64>(result, retired::TV_NUMBER).write(fold_level(line) as i64);
-        }
+/// `foldlevel({lnum})`
+pub fn f_foldlevel(args: &[Value], result: &mut Value) {
+    let line = script_line(args);
+    if let Some(buf) = crate::value::window::host::curwin_live().and_then(|w| w.buffer())
+        && line >= 1
+        && line <= buf.line_count()
+    {
+        result.set_number(i64::from(fold_level(line)));
     }
 }
 /// Pure Safe Rust session serializer for manual fold creation commands (`sil! <top>,<bot>fold`).

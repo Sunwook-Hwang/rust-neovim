@@ -131,14 +131,14 @@ r!(reovim_upcall_l4e_e_cb_call, (&Cb, &mut [Tv], &mut Tv) -> bool);
 r!(reovim_upcall_l4e_e_cb_from_tv, (&Tv) -> Option<Cb>);
 r!(reovim_upcall_l4e_e_cb_mark, (&Cb, i32) -> bool);
 c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
-c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
+r!(reovim_upcall_l4e_e_tv_check_str_or_nr, (&Tv) -> B);
 c!(
     reovim_upcall_l4e_e_tv_dict_watcher_notify,
     (crate::value::DictHandle, U, *mut Tv, *mut Tv)
 );
-c!(reovim_upcall_l4e_e_tv_get_lnum, (*const Tv) -> N);
-c!(reovim_upcall_l4e_e_tv_get_lnum_buf, (*const Tv, CV) -> N);
-c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
+r!(reovim_upcall_l4e_e_tv_get_lnum, (&Tv) -> N);
+r!(reovim_upcall_l4e_e_tv_get_lnum_buf, (&Tv, Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> N);
+r!(reovim_upcall_l4e_e_list2fpos, (&Tv) -> Option<(crate::value::mbyte::Position, N)>);
 c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
@@ -168,8 +168,8 @@ r!(reovim_upcall_l4e_e_scriptlocal_function_name, (&core::ffi::CStr) -> Option<s
 r!(reovim_upcall_l4e_e_func_ref, (&core::ffi::CStr));
 r!(reovim_upcall_l4e_e_func_unref, (&core::ffi::CStr));
 r!(reovim_upcall_l4e_x_refuses_function, (&Dict, &core::ffi::CStr) -> B);
-c!(reovim_upcall_l4e_e_get_buf_arg, (*mut Tv) -> V);
-c!(reovim_upcall_l4e_e_tv_get_buf, (*mut Tv, N) -> V);
-c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);
+r!(reovim_upcall_l4e_e_get_buf_arg, (&Tv) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>);
+r!(reovim_upcall_l4e_e_tv_get_buf, (&Tv, N) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>);
+r!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (&Tv) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>);
 r!(reovim_upcall_l4e_e_execute, (&mut [Tv], &mut Tv));
 r!(reovim_upcall_l4e_e_eexe_mod_op, (&mut Tv, &Tv, &core::ffi::CStr) -> N);

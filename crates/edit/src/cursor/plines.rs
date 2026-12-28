@@ -1195,7 +1195,7 @@ pub(crate) fn charsize_nowrap(
     }
 }
 /// Column after `text`, which starts at column `col` of the current window.
-fn linetabsize_col(col: i32, text: &CStr) -> i32 {
+pub(crate) fn linetabsize_col(col: i32, text: &CStr) -> i32 {
     tabsize(super::curwin(), 0, text.to_bytes_with_nul(), col)
 }
 /// Virtual column of `pos` in the current window with 'list' off. A position past the end of its

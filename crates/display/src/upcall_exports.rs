@@ -72,7 +72,10 @@ pub extern "C-unwind" fn reovim_upcall_l4d_fuzzy_dump_stats() {
 pub fn reovim_upcall_l4d_hg_check_group(name: &[u8]) -> N {
     crate::highlight_group::check_group(name)
 }
-e!(reovim_upcall_l4d_hg_syn_name2id, (name: *const u8) -> N, crate::highlight_group::boundary::reovim_group_syn_name2id(name));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4d_hg_syn_name2id(name: &core::ffi::CStr) -> N {
+    crate::highlight_group::boundary::reovim_group_syn_name2id(name)
+}
 e!(reovim_upcall_l4d_hg_syn_name2id_len, (name: *const u8, len: usize) -> N, crate::highlight_group::retired::syn_name2id_len(name, len));
 e!(safe reovim_upcall_l4d_hg_syn_id2attr, (id: N) -> N, crate::highlight_group::syn_ns_id2attr_ref(-1, id, &mut false));
 e!(reovim_upcall_l4d_hg_syn_ns_id2attr, (ns_id: N, hl_id: N, optional: *mut B) -> N, crate::highlight_group::retired::syn_ns_id2attr(ns_id, hl_id, optional));

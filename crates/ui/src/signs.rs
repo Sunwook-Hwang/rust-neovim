@@ -1078,12 +1078,12 @@ fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crat
     marks
 }
 
-pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
-    let mut list = value::ListMut::alloc(-3).expect("buffer signs list alloc");
+pub(crate) fn get_buffer_signs(buffer: BufferRef) -> Option<value::ListMut<'static>> {
+    let mut list = value::ListMut::alloc(-3)?;
     for mark in buffer_sign_marks(buffer, 0, 0, u32::MAX as i64) {
         list.append_dict(sign_get_placed_info_dict_mut(mark));
     }
-    list.as_ptr()
+    Some(list)
 }
 
 /// # Safety

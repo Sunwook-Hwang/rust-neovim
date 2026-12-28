@@ -278,12 +278,11 @@ pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {
     }
 }
 
-/// # Safety
-/// Expanded filenames are owned by the Native allocator and editor callbacks may replace buffer/window.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
+/// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0. Editor callbacks may
+/// replace the buffer and the window.
+pub(crate) fn getfile(
     number: i32,
-    mut full: *mut u8,
-    mut short: *mut u8,
+    name: Option<&CStr>,
     set_mark: bool,
     line: i32,
     force: bool,
@@ -295,7 +294,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     {
         return id(7);
     }
-    // SAFETY: `full`/`short` are null or NUL-terminated paths and `curbuf`/`curwin` are live.
+    let mut full = name.map_or(ptr::null_mut(), |name| {
+        name.as_ptr().cast_mut().cast::<u8>()
+    });
+    let mut short = ptr::null_mut();
+    // SAFETY: `full` and `short` are null or NUL-terminated paths; the full name is freed at the end.
     unsafe {
         let mut owned = ptr::null_mut();
         let other = if number == 0 {

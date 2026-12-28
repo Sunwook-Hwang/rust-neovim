@@ -71,7 +71,17 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_change_save_format(
 }
 upcall_export!(safe reovim_upcall_l2s_change_line_marks, (line: i32, count: i32, delete: bool), super::change::reovim_change_line_marks(line, count, delete));
 upcall_export!(reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::change::notify::reovim_change_modified(buffer));
-upcall_export!(reovim_upcall_l2s_changed_lines, (buf: *mut c_void, lnum: i32, col: i32, lnume: i32, xtra: i32, do_buf_event: bool), super::change::retired::changed_lines(buf, lnum, col, lnume, xtra, do_buf_event));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_changed_lines(
+    buf: LiveBuffer<'_>,
+    lnum: i32,
+    col: i32,
+    lnume: i32,
+    xtra: i32,
+    do_buf_event: bool,
+) {
+    super::change::retired::changed_lines(buf.as_ptr(), lnum, col, lnume, xtra, do_buf_event);
+}
 upcall_export!(safe reovim_upcall_l2s_appended_lines_mark, (lnum: i32, count: i32), super::change::retired::appended_lines_mark(lnum, count));
 upcall_export!(safe reovim_upcall_l2s_deleted_lines_mark, (lnum: i32, count: i32), super::change::retired::deleted_lines_mark(lnum, count));
 upcall_export!(safe reovim_upcall_l2s_inserted_bytes, (lnum: i32, start_col: i32, old_col: i32, new_col: i32), super::change::retired::inserted_bytes(lnum, start_col, old_col, new_col));

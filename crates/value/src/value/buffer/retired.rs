@@ -60,25 +60,21 @@ pub(super) fn native_nofilename(b: reovim_base::typed_refs::LiveBuffer<'_>) -> b
 pub(super) fn native_buf_arg(
     a: super::ValueRef<'_>,
 ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(tv_get_buf_from_arg(a.as_ptr())) }
+    tv_get_buf_from_arg(a.value())
 }
 pub(super) fn native_get_buf(
     a: super::ValueRef<'_>,
     d: bool,
 ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(tv_get_buf(a.as_ptr(), i32::from(d))) }
+    tv_get_buf(a.value(), i32::from(d))
 }
 pub(super) fn native_get_arg(
     a: super::ValueRef<'_>,
 ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
-    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(get_buf_arg(a.as_ptr())) }
+    get_buf_arg(a.value())
 }
 pub(super) fn native_check_arg(a: super::ValueRef<'_>) -> bool {
-    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { tv_check_str_or_nr(a.as_ptr()) }
+    tv_check_str_or_nr(a.value())
 }
 pub(super) fn native_new_buf(
     s: &core::ffi::CStr,
@@ -97,26 +93,21 @@ pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool
     crate::value::window::host::is_buffer_changed(b)
 }
 pub(super) fn native_has_signs(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread.
-    unsafe { buf_has_signs(b.as_ptr()) }
+    buf_has_signs(b)
 }
 pub(super) fn native_signs(
     b: reovim_base::typed_refs::LiveBuffer<'_>,
 ) -> Option<super::ListMut<'static>> {
-    // SAFETY: `b` is a live `buf_T` on the editor main thread and `get_buffer_signs` returns null or a valid `List`.
-    unsafe { super::ListMut::from_raw(get_buffer_signs(b.as_ptr())) }
+    get_buffer_signs(b)
 }
 pub(super) fn native_lnum_buf(
     a: super::ValueRef<'_>,
     b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
 ) -> i32 {
-    let b_ptr = b.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
-    // SAFETY: `a` is a valid borrowed `Value` and `b_ptr` is null or a live `buf_T` on the main thread.
-    unsafe { tv_get_lnum_buf(a.as_ptr(), b_ptr) }
+    tv_get_lnum_buf(a.value(), b)
 }
 pub(super) fn native_lnum(a: super::ValueRef<'_>) -> i32 {
-    // SAFETY: `a` is a valid borrowed `Value` on the editor main thread.
-    unsafe { tv_get_lnum(a.as_ptr()) }
+    tv_get_lnum(a.value())
 }
 pub(super) fn native_delete_line(n: i32) {
     ml_delete_flags(n, ML_DEL_MESSAGE);
@@ -144,8 +135,7 @@ pub(super) fn native_changed_lines(
     extra: i32,
     deleted: bool,
 ) {
-    // SAFETY: `buffer` is a live `buf_T` on the editor main thread.
-    unsafe { changed_lines(buffer.as_ptr(), line, col, end, extra, deleted) }
+    changed_lines(buffer, line, col, end, extra, deleted)
 }
 pub(super) fn native_clear_undo(buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
     crate::storage::undo::reovim_undo_clear_and_free(buffer);

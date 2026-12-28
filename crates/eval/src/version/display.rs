@@ -380,15 +380,12 @@ pub(super) fn reovim_do_intro_line(
     let columns = crate::value::window::host::columns_val();
     let spans = plan_intro_spans(msg.to_bytes(), logo, crate::value::mbyte::arabic_shaping());
     let msg_width = crate::value::mbyte::screen_size(msg.to_bytes());
-    // SAFETY: The highlight group literals are valid NUL-terminated `&CStr`s on the main thread.
-    let (identifier, nontext, special, string) = unsafe {
-        (
-            syn_id2attr(syn_name2id(text(c"Identifier"))),
-            syn_id2attr(syn_name2id(text(c"NonText"))),
-            syn_id2attr(syn_name2id(text(c"Special"))),
-            syn_id2attr(syn_name2id(text(c"String"))),
-        )
-    };
+    let (identifier, nontext, special, string) = (
+        syn_id2attr(syn_name2id(c"Identifier")),
+        syn_id2attr(syn_name2id(c"NonText")),
+        syn_id2attr(syn_name2id(c"Special")),
+        syn_id2attr(syn_name2id(c"String")),
+    );
     let mut col = ((columns - msg_width) / 2).max(0);
     start(!colon && ui_has(multigrid), row);
     for span in spans {

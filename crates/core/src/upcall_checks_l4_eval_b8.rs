@@ -112,7 +112,7 @@ c!(reovim_upcall_l4e_do_shell, (*mut u8, N));
 c!(reovim_upcall_l4e_vimgrep_pattern, (*mut u8, *mut *mut u8, *mut N) -> *mut u8);
 c!(reovim_upcall_l4e_sub_message, (B) -> B);
 c!(reovim_upcall_l4e_prepare_tagpreview, (B) -> B);
-c!(reovim_upcall_l4e_getfile, (N, *mut u8, *mut u8, B, N, B) -> N);
+r!(reovim_upcall_l4e_getfile, (N, Option<&core::ffi::CStr>, B, N, B) -> N);
 c!(reovim_upcall_l4e_filetype_maybe_enable, ());
 c!(reovim_upcall_l4e_filetype_plugin_enable, ());
 c!(reovim_upcall_l4e_free_cd_dir, ());

@@ -82,30 +82,18 @@ e!(
 // Callbacks named by the tables `reovim-state` generates (`options_table.rs`).
 // The generator cannot see this crate, so it declares them `extern "C"` by their C names.
 use crate::options::OptionSet;
-use crate::value::Value;
-use crate::value::expression::evaluator::funcs_retired::Data;
 macro_rules! table_callback {
-    (@emit [$($uns:tt)*] $n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
         #[unsafe(export_name = stringify!($n))]
-        pub $($uns)* extern "C" fn $n($($a: $t),*) $(-> $r)? {
-            $body
+        pub extern "C" fn $n($($a: $t),*) $(-> $r)? {
+            $target($($a),*)
         }
     };
-    (safe $n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        table_callback!(@emit [] $n, ($($a: $t),*) $(-> $r)?, $target($($a),*));
-    };
-    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        table_callback!(@emit [unsafe] $n, ($($a: $t),*) $(-> $r)?, {
-            // SAFETY: Same C contract as the table slot; the arguments pass through unchanged.
-            unsafe { $target($($a),*) }
-        });
-    };
 }
-table_callback!(safe did_set_completefunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_completefunc);
-table_callback!(safe did_set_omnifunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
-table_callback!(safe did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
-table_callback!(safe did_set_operatorfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
-table_callback!(f_cindent, (args: *mut Value, ret: *mut Value, data: Data), crate::value::cindent::retired::f_cindent);
+table_callback!(did_set_completefunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_completefunc);
+table_callback!(did_set_omnifunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
+table_callback!(did_set_thesaurusfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
+table_callback!(did_set_operatorfunc, (args: &mut OptionSet<'_>) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
 
 /// `reovim-command` declares these services as safe. A definition that is an `unsafe fn`, or that
 /// has another signature, is not one of these function pointers.

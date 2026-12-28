@@ -4652,9 +4652,9 @@ fn do_c_expr_indent() {
 export!(safe reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 
 /// "cindent(lnum)" function
-fn f_cindent(argvars: &mut crate::value::Value, rettv: &mut crate::value::Value) {
+pub fn f_cindent(args: &[crate::value::Value], rettv: &mut crate::value::Value) {
     let _cursor_guard = CursorRestoreGuard::new();
-    let lnum = crate::value::expression::tv_get_lnum(argvars);
+    let lnum = crate::value::expression::tv_get_lnum(&args[0]);
     let number = if lnum >= 1 && lnum <= line_count() {
         set_cursor_line(lnum);
         i64::from(get_c_indent())
@@ -4663,9 +4663,6 @@ fn f_cindent(argvars: &mut crate::value::Value, rettv: &mut crate::value::Value)
     };
     rettv.set_number(number);
 }
-export!(reovim_f_cindent,(argvars:*mut c_void,rettv:*mut c_void,_fptr:*mut c_void) -> () => {
-    f_cindent(&mut *argvars.cast::<crate::value::Value>(), &mut *rettv.cast::<crate::value::Value>())
-});
 
 #[cfg(test)]
 mod tests {

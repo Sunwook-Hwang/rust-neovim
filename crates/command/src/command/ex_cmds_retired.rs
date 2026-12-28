@@ -246,9 +246,8 @@ pub(crate) mod substitution_native {
     }
 }
 
-pub(super) extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated string on the editor main thread.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(0, s) }
+pub(super) fn linetabsize_str(s: &CStr) -> i32 {
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(0, s)
 }
 
 pub(crate) mod printing_native {
@@ -363,7 +362,6 @@ pub(crate) use crate::command::printing::{
 pub(crate) use crate::command::shell_controller::reovim_do_bang as retired_do_bang;
 pub(crate) use crate::command::substitution::reovim_vimgrep_pattern as retired_skip_vimgrep_pat;
 pub use crate::command::substitution::{LastReplacement, last_replacement, restore_replacement};
-pub(crate) use crate::command::write_commands::reovim_write_getfile as retired_getfile;
 pub use crate::command::write_commands::reovim_write_secure as retired_check_secure;
 pub(crate) use crate::command::write_controller::reovim_do_write as retired_do_write;
 

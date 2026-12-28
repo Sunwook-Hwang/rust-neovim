@@ -174,11 +174,10 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand<'_>) {
 
 pub(crate) fn reovim_message_highlight(command: &Exarg) {
     // SAFETY: `command` is a live `Exarg` passed by the ex dispatcher on the main thread.
-    unsafe {
-        hosts::echo_hl_id_set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(
-            command.arg,
-        ));
-    }
+    let name = unsafe { CStr::from_ptr(command.arg.cast()) };
+    hosts::echo_hl_id_set(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id(
+        name,
+    ));
 }
 
 #[inline]

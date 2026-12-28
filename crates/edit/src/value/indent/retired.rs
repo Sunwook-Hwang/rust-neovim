@@ -286,10 +286,6 @@ entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::reovim_fixthislin
 entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());
 entry!(safe "fix_indent",entry_fix_indent,()->(),super::fix_indent());
-entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::reovim_f_indent(args,ret,data));
-entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
-    super::reovim_f_lispindent(args,ret,data));
 
 #[cfg(test)]
 mod indent_retired_safe_tests {

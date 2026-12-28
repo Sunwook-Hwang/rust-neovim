@@ -497,23 +497,15 @@ pub fn reovim_reset_dragwin() {
 }
 
 /// Populate the `getmousepos()` return dictionary.
-///
-/// # Safety
-/// `ret` must point to a valid writable `Value` slot.
-pub unsafe fn reovim_f_getmousepos(
-    _args: *mut crate::value::Value,
-    ret: *mut crate::value::Value,
-    _data: *mut c_void,
-) {
-    // SAFETY: Caller guarantees `ret` is a valid writable `Value` and editor state is live.
-    unsafe {
+pub fn f_getmousepos(ret: &mut crate::value::Value) {
+    {
         let (mut r, mut c, mut g) = (
             reovim_base::editor_globals::mouse_row(),
             reovim_base::editor_globals::mouse_col(),
             reovim_base::editor_globals::mouse_grid(),
         );
         let (mut id, mut wr, mut wc, mut n, mut col, mut add) = (0, 0, 0, 0, 0, 0);
-        let Some(mut d) = (*ret).alloc_dict() else {
+        let Some(mut d) = ret.alloc_dict() else {
             return;
         };
         d.add_number(b"screenrow", i64::from(r) + 1);

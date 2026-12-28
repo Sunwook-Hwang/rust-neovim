@@ -28,7 +28,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_getvvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub safe fn reovim_upcall_l5c_plines_m_win_fill(a: W<'_>, b: N, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofold(a: W<'_>, b: N) -> N;
-    pub fn reovim_upcall_l5c_linetabsize_col(a: N, b: *mut u8) -> N;
     pub fn reovim_upcall_l5c_text_cells(a: W<'_>, b: N, c: U, d: N) -> N;
     pub safe fn reovim_upcall_l5c_linetabsize_eol(a: W<'_>, b: N) -> N;
     pub fn reovim_upcall_l5c_win_chartabsize(a: V, b: *mut u8, c: N) -> N;
@@ -81,6 +80,8 @@ unsafe extern "C-unwind" {
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "Rust" {
+    /// The cells that `text` takes when it begins at column `col`.
+    pub safe fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N;
     /// Moves the cursor, or what is dragged, to the mouse; `inclusive` is set when the character
     /// under the mouse belongs to the text.
     pub safe fn reovim_upcall_l5c_jump_to_mouse(

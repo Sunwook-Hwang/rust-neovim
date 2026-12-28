@@ -317,12 +317,10 @@ pub extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
     LiveWindow::find(wp).map_or(0, |win| super::reovim_diff_lnum_win(lnum, win))
 }
 
-pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    functions::reovim_f_diff_filler(argvars, rettv)
-}
+pub use functions::f_diff_filler;
 
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+pub fn f_diff_hlID(argvars: &[Value], rettv: &mut Value) {
     static HIGHLIGHTS: Highlights = Highlights {
         added: HLF_ADD,
         changed: HLF_CHD,

@@ -73,7 +73,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_vimgrep_pattern(a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8;
     pub safe fn reovim_upcall_l4e_sub_message(a: B) -> B;
     pub safe fn reovim_upcall_l4e_prepare_tagpreview(a: B) -> B;
-    pub fn reovim_upcall_l4e_getfile(a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N;
     pub safe fn reovim_upcall_l4e_filetype_maybe_enable();
     pub safe fn reovim_upcall_l4e_filetype_plugin_enable();
     pub safe fn reovim_upcall_l4e_free_cd_dir();
@@ -112,22 +111,12 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
     pub fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
-    pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
     pub fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
         a: crate::value::DictHandle,
         b: U,
         c: *mut Tv,
         d: *mut Tv,
     );
-    pub fn reovim_upcall_l4e_e_tv_get_lnum(a: *const Tv) -> N;
-    pub fn reovim_upcall_l4e_e_tv_get_lnum_buf(a: *const Tv, b: CV) -> N;
-    pub fn reovim_upcall_l4e_e_list2fpos(
-        a: *mut Tv,
-        b: *mut crate::value::mbyte::Position,
-        c: *mut N,
-        d: *mut N,
-        e: B,
-    ) -> N;
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
@@ -147,9 +136,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_dump_userfunc_stats();
     pub safe fn reovim_upcall_l4e_e_invoke_all_defer();
     pub safe fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
-    pub fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
-    pub fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
-    pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
     // B8: calls from reovim-state into `reovim-command` (`command` and `arglist`).
     pub fn reovim_upcall_l4e_cmd_skip_vimgrep_pat(
         a: *mut u8,
@@ -191,6 +177,34 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_time_start(message: &CStr);
     /// The default of 'runtimepath', if it has an entry at all.
     pub safe fn reovim_upcall_l4e_runtimepath_default(clean: B) -> Option<Vec<u8>>;
+    /// The position in `list` and the number of its buffer; `None` when `list` is no position.
+    pub safe fn reovim_upcall_l4e_e_list2fpos(
+        list: &Tv,
+    ) -> Option<(crate::value::mbyte::Position, N)>;
+    pub safe fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: &Tv) -> B;
+    pub safe fn reovim_upcall_l4e_e_tv_get_buf_from_arg(
+        a: &Tv,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>;
+    pub safe fn reovim_upcall_l4e_e_tv_get_buf(
+        a: &Tv,
+        b: N,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>;
+    pub safe fn reovim_upcall_l4e_e_get_buf_arg(
+        a: &Tv,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>>;
+    pub safe fn reovim_upcall_l4e_e_tv_get_lnum_buf(
+        a: &Tv,
+        b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) -> N;
+    pub safe fn reovim_upcall_l4e_e_tv_get_lnum(a: &Tv) -> N;
+    /// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0.
+    pub safe fn reovim_upcall_l4e_getfile(
+        number: N,
+        name: Option<&core::ffi::CStr>,
+        set_mark: B,
+        line: N,
+        force: B,
+    ) -> N;
     /// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one
     /// place, and whether all of them are wanted. They may be sourced there: it runs user code.
     pub safe fn reovim_upcall_l4e_do_in_runtimepath(

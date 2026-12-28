@@ -3412,7 +3412,6 @@ pub(super) mod host_fns {
 pub use super::{
     boundary::{
         reovim_group_get_highlight_name as get_highlight_name,
-        reovim_group_highlight_exists as highlight_exists,
         reovim_group_syn_get_final_id as syn_get_final_id,
     },
     name_to_ctermcolor_bytes, reovim_do_highlight as do_highlight,

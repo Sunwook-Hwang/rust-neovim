@@ -5,6 +5,7 @@ use super::{
 use crate::safe_facade::{DictRef, TypvalKind, TypvalRef};
 use crate::value::TypedPayload;
 use crate::value::list_walk::ListWalk;
+use crate::value::owned::OwnedDict;
 use crate::value::{self, Callback, Dict, List as Values, Value};
 use core::{ffi::CStr, ptr};
 use reovim_base::buffer_store::BufferNumber;
@@ -187,18 +188,16 @@ fn add_dict(l: &ListHandle, d: DictRef<'_>, first: bool) -> bool {
     valid
 }
 
-/// Adds or replaces quickfix entries from a Vimscript `List` of entry dicts.
+/// Adds or replaces quickfix entries from `items`, a Vimscript `List` of entry dicts.
 pub(crate) fn reovim_qf_add_entries(
     s: &Stack,
     mut index: i32,
-    items: *mut Values,
-    title: *mut u8,
+    items: &Value,
+    title: Option<&CStr>,
     action: i32,
 ) -> i32 {
-    // SAFETY: `s`, `items`, and `title` obey Neovim quickfix main-thread contracts.
-    unsafe {
+    {
         let act = SetAction::from_raw(action);
-        let title = (!title.is_null()).then(|| CStr::from_ptr(title.cast()));
         let mut place = s.place(index).unwrap_or_default();
         let mut old_last = None;
         let mut valid = false;
@@ -232,12 +231,15 @@ pub(crate) fn reovim_qf_add_entries(
             });
         }
         let mut select: Option<EntryMark> = None;
-        let mut walk = ListWalk::new(&Value::new(TypedPayload::List(items)));
+        let mut walk = ListWalk::new(items);
         while let Some(walk) = &mut walk
-            && let Some(entry) = walk.step_to_new(Value::dict_ptr)
-        {
             // The entry can be freed while its buffer is made.
-            let Some(entry) = entry.as_mut().map(crate::value::owned::OwnedDict::share) else {
+            && let Some(entry) = walk.step_to_new(|entry| {
+                let mut entry = *entry;
+                entry.as_dict_mut().map(OwnedDict::share)
+            })
+        {
+            let Some(entry) = entry else {
                 continue;
             };
             valid |= add_dict(
@@ -297,18 +299,15 @@ fn set_title(s: &Stack, l: &ListHandle, given: &Value) -> i32 {
 }
 
 fn set_items(s: &Stack, l: &ListHandle, index: i32, given: &Value, action: i32) -> i32 {
-    let tv = TypvalRef::from_ref(given);
-    if tv.kind() != TypvalKind::List {
+    if TypvalRef::from_ref(given).kind() != TypvalKind::List {
         return 0;
     }
     let title = l.with(|l| l.title().map(CStr::to_owned));
     reovim_qf_add_entries(
         s,
         index,
-        tv.as_list_ptr().unwrap_or(ptr::null_mut()),
-        title
-            .as_ref()
-            .map_or(ptr::null_mut(), |title| title.as_ptr().cast_mut().cast()),
+        given,
+        title.as_deref(),
         if action == 32 { 97 } else { action },
     )
 }
@@ -389,13 +388,11 @@ fn set_current(s: &Stack, index_slot: i32, given: &Value) -> i32 {
 /// Applies `what` dictionary properties to the quickfix/location list stack `s`.
 pub(crate) fn reovim_qf_set_properties(
     s: &Stack,
-    what_ptr: *const Dict,
+    what: DictRef<'_>,
     action: i32,
-    title_text: *mut u8,
+    title: Option<&CStr>,
 ) -> i32 {
-    // SAFETY: `s`, `what_ptr`, and `title_text` obey Neovim quickfix setter contracts.
-    unsafe {
-        let what = DictRef::from_ptr(what_ptr).expect("non-null what dict");
+    {
         let mut new = action == 32 || s.is_empty();
         let (current, count) = (s.current.get(), s.count.get());
         let mut idx = resolve_set_index(current, count, what, action, &mut new, |id| {
@@ -406,7 +403,7 @@ pub(crate) fn reovim_qf_set_properties(
         }
         if new {
             s.current.set(idx);
-            s.new_list((!title_text.is_null()).then(|| CStr::from_ptr(title_text.cast())));
+            s.new_list(title);
             idx = s.current.get();
         }
         let l = s.place(idx).unwrap_or_default();

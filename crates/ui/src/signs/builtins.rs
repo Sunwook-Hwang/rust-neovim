@@ -20,8 +20,7 @@ fn get_cstr<'a>(tv: TypvalRef<'a>, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
 }
 
 fn resolve_buffer_arg(tv: &mut Value) -> Option<BufferRef> {
-    // SAFETY: `tv` is a live `Value` reference on the main editor thread.
-    unsafe { BufferRef::from_raw(buffer(tv)) }
+    buffer(tv).map(|buffer| buffer.raw())
 }
 
 fn resolve_buffer(tv: TypvalRef<'_>) -> Option<BufferRef> {

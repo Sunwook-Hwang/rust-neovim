@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     ex_command::ExCommand,
-    safe_facade::{TypvalKind, TypvalMut, TypvalRef},
-    value::{self, Value, window},
+    safe_facade::{DictRef, TypvalKind, TypvalRef},
+    value::{Value, ValueRef, window},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -134,135 +134,104 @@ pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
     .unwrap_or(1)
 }
 
-fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Value) {
-    // SAFETY: `what` and `ret` are valid `typval_T*` on the editor main thread.
-    unsafe {
-        let what_ref = TypvalRef::from_ref(&*what);
-        if what_ref.is_unknown() {
-            let list = (*ret).alloc_list(-3);
-            if (quick || w.is_some())
-                && let Some(mut list) = list
-                && let Some(stack) = properties::stack_for_window(w)
-            {
-                properties::reovim_qf_export_errors(&stack, -1, 0, &mut list);
-            }
-        } else {
-            let result = (*ret).alloc_dict();
-            if quick || w.is_some() {
-                if what_ref.kind() == TypvalKind::Dict {
-                    if let Some(d) = what_ref.as_dict_ptr()
-                        && let Some(what_dict) = crate::safe_facade::DictRef::from_ptr(d)
-                        && let Some(mut out_dict) = result
-                    {
-                        properties::reovim_qf_query_properties(w, what_dict, &mut out_dict);
-                    }
-                } else {
-                    emit_error(QfCommandError::DictRequired);
-                }
-            }
-        }
-    }
-}
-
-fn set(w: Option<WindowId>, args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` follow Neovim `setqflist`/`setloclist` builtin ABI.
-    unsafe {
-        let mut ret_mut = TypvalMut::from_mut(&mut *ret);
-        ret_mut.set_number(-1);
-        let arg0 = TypvalRef::from_ref(&*args);
-        if arg0.kind() != TypvalKind::List {
-            emit_error(QfCommandError::ListRequired);
-            return;
-        }
-        if retired::command_recursive_depth() != 0 {
-            emit_error(QfCommandError::Recursive);
-            return;
-        }
-        let mut action = b' ';
-        let mut title = ptr::null();
-        let mut what = ptr::null_mut();
-        let arg1 = TypvalRef::from_ref(&*args.add(1));
-        if !arg1.is_unknown() {
-            let Some(act_bytes) = arg1.as_str_bytes() else {
-                emit_error(QfCommandError::StringRequired);
-                return;
-            };
-            if let Some(parsed) = parse_qf_action(act_bytes) {
-                action = parsed;
-            } else {
-                if let Some(msg) = format_invalid_action_msg(act_bytes) {
-                    crate::message::emsg_cstr(&msg);
-                }
-                return;
-            }
-            let arg2 = TypvalRef::from_ref(&*args.add(2));
-            if !arg2.is_unknown() {
-                if arg2.kind() == TypvalKind::String {
-                    title = arg2.as_str_ptr().unwrap_or_else(value::host::empty);
-                } else if let Some(d) = arg2.as_dict_ptr() {
-                    what = d;
-                } else {
-                    emit_error(QfCommandError::DictRequired);
-                    return;
-                }
-            }
-        }
-        if title.is_null() {
-            title = if w.is_none() {
-                c":setqflist()".as_ptr().cast()
-            } else {
-                c":setloclist()".as_ptr().cast()
-            };
-        }
-        let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
-        if lifecycle::reovim_qf_set_errors(
-            w,
-            arg0.as_list_ptr().unwrap_or(ptr::null_mut()),
-            i32::from(action),
-            title.cast_mut(),
-            what,
-        ) == 1
+fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut Value) {
+    let Some(what) = what else {
+        let list = ret.alloc_list(-3);
+        if (quick || w.is_some())
+            && let Some(mut list) = list
+            && let Some(stack) = properties::stack_for_window(w)
         {
-            ret_mut.set_number(0);
+            properties::reovim_qf_export_errors(&stack, -1, 0, &mut list);
+        }
+        return;
+    };
+    let result = ret.alloc_dict();
+    if !quick && w.is_none() {
+        return;
+    }
+    if TypvalRef::from_ref(what).kind() != TypvalKind::Dict {
+        emit_error(QfCommandError::DictRequired);
+    } else if let Some(what) = what.as_dict()
+        && let Some(mut out) = result
+    {
+        properties::reovim_qf_query_properties(w, DictRef::from_ref(what), &mut out);
+    }
+}
+
+/// `args` are the list, and maybe the action and the title or a dictionary of what to set.
+fn set(w: Option<WindowId>, args: &[Value], ret: &mut Value) {
+    ret.set_number(-1);
+    let Some(items) = args
+        .first()
+        .filter(|items| TypvalRef::from_ref(items).kind() == TypvalKind::List)
+    else {
+        emit_error(QfCommandError::ListRequired);
+        return;
+    };
+    if retired::command_recursive_depth() != 0 {
+        emit_error(QfCommandError::Recursive);
+        return;
+    }
+    let mut action = b' ';
+    let mut title = if w.is_none() {
+        c":setqflist()"
+    } else {
+        c":setloclist()"
+    };
+    let mut what = None;
+    if let Some(given) = args.get(1) {
+        let Some(act_bytes) = TypvalRef::from_ref(given).as_str_bytes() else {
+            emit_error(QfCommandError::StringRequired);
+            return;
+        };
+        if let Some(parsed) = parse_qf_action(act_bytes) {
+            action = parsed;
+        } else {
+            if let Some(msg) = format_invalid_action_msg(act_bytes) {
+                crate::message::emsg_cstr(&msg);
+            }
+            return;
+        }
+        if let Some(given) = args.get(2) {
+            if TypvalRef::from_ref(given).kind() == TypvalKind::String {
+                title = given.as_text().unwrap_or_default();
+            } else if let Some(dict) = given.as_dict() {
+                what = Some(DictRef::from_ref(dict));
+            } else {
+                emit_error(QfCommandError::DictRequired);
+                return;
+            }
         }
     }
-}
-
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub(crate) fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` follow Neovim `getloclist` builtin ABI.
-    unsafe {
-        let w = LiveWindow::from_raw(window::reovim_find_win_by_nr_or_id(args));
-        get(false, w, args.add(1), ret);
+    let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
+    if lifecycle::reovim_qf_set_errors(w, items, i32::from(action), Some(title), what) == 1 {
+        ret.set_number(0);
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub(crate) fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` follow Neovim `getqflist` builtin ABI.
-    get(true, None, args, ret)
+/// `getloclist({nr} [, {what}])`
+pub fn f_getloclist(args: &[Value], ret: &mut Value) {
+    let w = window::find_win_by_nr_or_id_live(args.first().map(ValueRef::from_value));
+    get(false, w, args.get(1), ret);
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub(crate) fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` follow Neovim `setloclist` builtin ABI.
-    unsafe {
-        TypvalMut::from_mut(&mut *ret).set_number(-1);
-        let w = LiveWindow::from_raw(window::reovim_find_win_by_nr_or_id(args));
-        if let Some(w) = w.and_then(LiveWindow::id) {
-            set(Some(w), args.add(1), ret);
-        }
+/// `getqflist([{what}])`
+pub fn f_getqflist(args: &[Value], ret: &mut Value) {
+    get(true, None, args.first(), ret);
+}
+
+/// `setloclist({nr}, {list} [, {action} [, {what}]])`
+pub fn f_setloclist(args: &[Value], ret: &mut Value) {
+    ret.set_number(-1);
+    let w = window::find_win_by_nr_or_id_live(args.first().map(ValueRef::from_value));
+    if let Some(w) = w.and_then(LiveWindow::id) {
+        set(Some(w), &args[1..], ret);
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub(crate) fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
-    // SAFETY: `args` and `ret` follow Neovim `setqflist` builtin ABI.
-    set(None, args, ret)
+/// `setqflist({list} [, {action} [, {what}]])`
+pub fn f_setqflist(args: &[Value], ret: &mut Value) {
+    set(None, args, ret);
 }
 
 /// Asserts that `quickfix_busy` returned to zero on exit.

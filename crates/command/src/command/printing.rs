@@ -532,7 +532,8 @@ fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
             has_tab: false,
         };
     };
-    let len = super::ex_cmds_retired::reovim_linetabsize_str(scratch.as_mut_ptr());
+    let text = CStr::from_bytes_until_nul(scratch).unwrap_or_default();
+    let len = super::ex_cmds_retired::linetabsize_str(text);
     AlignedLine { len, has_tab }
 }
 

@@ -14,13 +14,7 @@ pub mod host {
 
     #[inline]
     pub(crate) fn display_width(a0: i32, a1: &core::ffi::CStr) -> i32 {
-        // SAFETY: `a1` is a valid NUL-terminated C string on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(
-                a0,
-                a1.as_ptr().cast_mut().cast(),
-            )
-        }
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1)
     }
 }
 

@@ -66,7 +66,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_changed_lines,
-    unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, bool)
+    fn(reovim_base::typed_refs::LiveBuffer<'_>, i32, i32, i32, i32, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_appended_lines_mark,

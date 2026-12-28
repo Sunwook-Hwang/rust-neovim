@@ -3,7 +3,7 @@ use super::{
     inline::reovim_diff_find_change,
     status::{line_state, reovim_diff_check_with_linestatus},
 };
-use crate::value::{Value, control::reovim_value_number};
+use crate::value::{Value, ValueRef};
 use reovim_base::diff_store::DiffLine;
 use reovim_base::live_state::current_window;
 use reovim_base::typed_refs::LiveBuffer;
@@ -48,21 +48,17 @@ fn filler_lines(line: i32) -> i32 {
 
 /// nvim's `MAX` asks its whole question twice: the answer is from after the first one lined the
 /// block up, and an argument that is no line number is reported twice.
-pub(super) fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
-    // SAFETY: Caller passes valid eval `args` and writable `ret` on the main thread.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
-        (*ret).set_number(i64::from(filler_lines(line)));
-    }
+pub fn f_diff_filler(args: &[Value], ret: &mut Value) {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]);
+    let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]);
+    ret.set_number(i64::from(filler_lines(line)));
 }
 
-pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &Highlights) {
-    // SAFETY: Caller passes valid eval `args`, writable `ret`.
-    unsafe {
+pub(super) fn reovim_f_diff_hl_id(args: &[Value], ret: &mut Value, hl: &Highlights) {
+    {
         let flags = reovim_base::diff_state::diff_flags();
         let cached = flags & (0x8000 | 0x10000) == 0;
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
         let mut result = DiffLine::default();
         let mut c = *CACHE
             .lock()
@@ -106,7 +102,7 @@ pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &High
             }
         }
         if c.id == hl.changed || c.id == hl.text {
-            let col = (reovim_value_number(args.add(1)) as i32).wrapping_sub(1);
+            let col = (ValueRef::from_value(&args[1]).number_or_zero() as i32).wrapping_sub(1);
             if cached {
                 c.id = if col >= c.start && col < c.end {
                     hl.text
@@ -132,6 +128,6 @@ pub(super) fn reovim_f_diff_hl_id(args: *const Value, ret: *mut Value, hl: &High
         *CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = c;
-        (*ret).set_number(i64::from(c.id));
+        ret.set_number(i64::from(c.id));
     }
 }

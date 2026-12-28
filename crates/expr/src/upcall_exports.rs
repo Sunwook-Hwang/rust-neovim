@@ -317,11 +317,26 @@ mod c6b {
         ee::callback_of_value(value)
     }
     e!(reovim_upcall_l4e_e_string2float, (a: U, b: *mut f64) -> usize, ex::reovim_string2float(a, b));
-    e!(reovim_upcall_l4e_e_tv_check_str_or_nr, (a: *const Tv) -> B, ex::check_str_or_nr_val(&*a));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: &Tv) -> B {
+        ex::check_str_or_nr_val(a)
+    }
     e!(reovim_upcall_l4e_e_tv_dict_watcher_notify, (a: crate::value::DictHandle, b: U, c: *mut Tv, d: *mut Tv), ex::reovim_tv_dict_watcher_notify(a.ptr(), b, c, d));
-    e!(reovim_upcall_l4e_e_tv_get_lnum, (a: *const Tv) -> N, ex::tv_get_lnum(&*a));
-    e!(reovim_upcall_l4e_e_tv_get_lnum_buf, (a: *const Tv, b: CV) -> N, ex::tv_get_lnum_buf(&*a, reovim_state::typed_refs::LiveBuffer::from_raw(b.cast_mut())));
-    e!(reovim_upcall_l4e_e_list2fpos, (a: *mut Tv, b: *mut crate::value::mbyte::Position, c: *mut N, d: *mut N, e: B) -> N, N::from(ee::cursor::list2fpos(&*a, &mut *b.cast(), c.as_mut(), d.as_mut(), e)));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_get_lnum(a: &Tv) -> N {
+        ex::tv_get_lnum(a)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_get_lnum_buf(
+        a: &Tv,
+        b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    ) -> N {
+        ex::tv_get_lnum_buf(a, b)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_list2fpos(list: &Tv) -> Option<(crate::value::mbyte::Position, N)> {
+        ee::cursor::list_position(list)
+    }
     e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
     e!(safe reovim_upcall_l4e_e_prepare_vimvar, (a: N) -> Tv, ee::prepare_vim_variable(a));
     e!(safe reovim_upcall_l4e_e_restore_vimvar, (a: N, b: Tv), ee::restore_vim_variable(a, b));
@@ -401,9 +416,25 @@ mod c6b {
     ) -> B {
         ee::refuses_function_name(dict, name)
     }
-    e!(reovim_upcall_l4e_e_get_buf_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
-    e!(reovim_upcall_l4e_e_tv_get_buf, (a: *mut Tv, b: N) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(&*a, b).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
-    e!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (a: *mut Tv) -> V, ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(&*a).map_or(core::ptr::null_mut(), |b| b.as_ptr()));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_get_buf_arg(
+        a: &Tv,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
+        ee::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg(a)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_get_buf(
+        a: &Tv,
+        b: N,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
+        ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf(a, b)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_tv_get_buf_from_arg(
+        a: &Tv,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
+        ee::buffer_builtins::buffer_builtins_funcs_retired::tv_get_buf_from_arg(a)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_execute(args: &mut [Tv], ret: &mut Tv) {
         ee::capture::reovim_f_execute(args, ret);

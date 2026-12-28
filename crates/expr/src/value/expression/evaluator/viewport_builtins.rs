@@ -89,8 +89,7 @@ pub fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
 
 fn lookup_highlight_id(arg: &Value) -> i32 {
     let name = safe_tv::get_string(arg);
-    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
-    unsafe { funcs_retired::native::syn_name2id(name.as_ptr().cast()) }
+    funcs_retired::native::syn_name2id(name)
 }
 
 pub fn reovim_viewport_highlight_id(args: &mut [Value], result: &mut Value) {

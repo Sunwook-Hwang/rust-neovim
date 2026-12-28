@@ -4,7 +4,6 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as get_buf_arg;
-use crate::value::Value;
 use core::ffi::{CStr, c_void};
 use std::ffi::CString;
 
@@ -21,7 +20,6 @@ use crate::filesystem::attributes::{
     reovim_os_set_acl as os_set_acl,
 };
 use crate::os_time::LocalTime;
-pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 use crate::storage::memline::discovery::resolve_symlink;
 use reovim_storage::undo::file::UndoFileMessage;
 
@@ -251,10 +249,6 @@ safe_entry!("u_undoline",entry_u_undoline,()->(),reovim_undo_line());
 safe_entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffer_changed(b));
 safe_entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
 safe_entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());
-entry!("f_undofile",entry_f_undofile,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
-    metadata::file_result(&*args,&mut *result));
-entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
-    metadata::tree_result(&*args,&mut *result));
 safe_entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*const c_void,reovim_undo_force_header(b));
 
 pub(crate) mod l2_upcall_exports {

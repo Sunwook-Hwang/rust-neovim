@@ -75,8 +75,7 @@ pub mod native {
         reovim_upcall_l5i_reg_write_contents_lst as write_reg_contents_lst,
     };
     pub(crate) use reovim_display::highlight_group::retired::{
-        get_highlight_name_ext, highlight_color, highlight_exists, highlight_has_attr,
-        syn_get_final_id,
+        get_highlight_name_ext, highlight_color, highlight_has_attr, syn_get_final_id,
     };
     pub(crate) unsafe extern "C-unwind" fn get_yank_register(
         regname: i32,

@@ -5,8 +5,6 @@
 use super::*;
 use crate::startup::globals_retired as globals;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
-use crate::value::Value;
-use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
 use core::cell::RefCell;
 use core::ffi::CStr;
@@ -611,14 +609,6 @@ state_entry_safe!("search_pattern_cleared", entry_search_pattern_cleared, reovim
 state_entry_safe!("set_last_used_pattern", entry_set_last_used_pattern, reovim_search_set_last_used, (is_substitute_pattern: bool) -> ());
 state_entry_safe!("search_was_last_used", entry_search_was_last_used, reovim_search_used_last, () -> bool);
 
-/// # Safety
-/// Retains the C entry point of the retired `search.c`; same contract as the C function.
-pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    // SAFETY: C entry point caller provides valid `argvars` and `rettv` Value pointers.
-    unsafe { super::reovim_f_searchcount(argvars, rettv) }
-}
-
-/// # Safety
 #[cfg(test)]
 mod tests {
     use super::*;

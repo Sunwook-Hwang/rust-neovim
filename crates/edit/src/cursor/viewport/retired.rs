@@ -102,10 +102,6 @@ entry!("textpos2screenpos",entry_textpos2screenpos,(w:Window,pos:*mut Position,r
     let screen=scroll::screen_position(window(w),&*pos,local);
     (*row,*scol,*ccol,*ecol)=(screen.row,screen.scol,screen.ccol,screen.ecol);
 });
-entry!("f_screenpos",entry_f_screenpos,(args:*mut Value,ret:*mut Value,_data:*mut c_void)->(),
-    scroll::f_screenpos(EvalArgs::from_raw(args),&mut ValueMut::from_raw(ret)));
-entry!("f_virtcol2col",entry_f_virtcol2col,(args:*mut Value,ret:*mut Value,_data:*mut c_void)->(),
-    scroll::f_virtcol2col(EvalArgs::from_raw(args),&mut ValueMut::from_raw(ret)));
 entry!(safe "scroll_redraw",entry_scroll_redraw,(up:i32,count:i32)->(),scroll::reovim_scroll_redraw(up,count));
 entry!("scrolldown",entry_scrolldown,(w:Window,count:i32,byfold:i32)->bool,scroll::scroll_down(window(w),count,byfold!=0));
 entry!("scrollup",entry_scrollup,(w:Window,count:i32,byfold:bool)->bool,scroll::scroll_up(window(w),count,byfold));

@@ -457,10 +457,10 @@ pub(super) fn set_location_list(tag: &CStr, matches: &TagMatches) {
     title.push(0);
     crate::quickfix::lifecycle::reovim_qf_set_errors(
         crate::value::window::host::curwin_id(),
-        list.as_ptr(),
+        &list.as_value(),
         i32::from(b' '),
-        title.as_mut_ptr(),
-        ptr::null_mut(),
+        CStr::from_bytes_until_nul(&title).ok(),
+        None,
     );
 }
 

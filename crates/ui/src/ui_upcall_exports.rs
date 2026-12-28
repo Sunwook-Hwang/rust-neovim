@@ -281,17 +281,16 @@ pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
 /// # Safety
 /// Reports whether buffer `buf` currently has any signs placed.
 #[unsafe(export_name = "reovim_upcall_l2_buf_has_signs")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `buf` is a live buffer pointer.
-    unsafe { crate::signs::retired::buf_has_signs(buf) }
+pub fn reovim_upcall_l2_buf_has_signs(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
+    crate::signs::buf_has_signs(buffer.raw())
 }
 
-/// # Safety
-/// Returns the Vimscript list of signs placed in buffer `buf`.
+/// Returns the Vimscript list of signs placed in `buffer`.
 #[unsafe(export_name = "reovim_upcall_l2_get_buffer_signs")]
-pub unsafe fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut crate::value::List {
-    // SAFETY: caller guarantees `buf` is a live buffer pointer.
-    unsafe { crate::signs::retired::get_buffer_signs(buf) }
+pub fn reovim_upcall_l2_get_buffer_signs(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+) -> Option<crate::value::ListMut<'static>> {
+    crate::signs::get_buffer_signs(buffer.raw())
 }
 
 /// Writes the bytes of the sign text cells `text` into `buffer`, with a NUL behind them.

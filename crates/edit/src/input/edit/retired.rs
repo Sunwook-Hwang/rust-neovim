@@ -40,8 +40,8 @@ pub(super) extern "C" fn reovim_insert_inline_text() -> bool {
 }
 
 /// `linetabsize_str(s)`, the plines.h inline: `linetabsize_col(0, s)`.
-pub(super) unsafe extern "C" fn reovim_insert_line_width(s: *mut u8) -> i32 {
-    unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
+pub(super) fn reovim_insert_line_width(s: &core::ffi::CStr) -> i32 {
+    crate::cursor::plines::linetabsize_col(0, s)
 }
 
 pub(super) use crate::fileio::retired::c_check_timestamps as reovim_insert_timestamps;

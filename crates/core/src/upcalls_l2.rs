@@ -4,7 +4,6 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2`.
 
-use crate::value::List;
 use crate::value::abi_types::Exarg;
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
@@ -82,7 +81,6 @@ unsafe extern "C-unwind" {
         u_row: i32,
         u_col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
 }
 // A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
@@ -104,7 +102,10 @@ unsafe extern "Rust" {
         command: &mut Exarg,
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     );
-    pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
+    pub safe fn reovim_upcall_l2_buf_has_signs(buffer: LiveBuffer<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_get_buffer_signs(
+        buffer: LiveBuffer<'_>,
+    ) -> Option<crate::value::ListMut<'static>>;
     /// Sets what the argument of `:sign` completes to.
     pub safe fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
         xp: &reovim_base::expand::Expand,

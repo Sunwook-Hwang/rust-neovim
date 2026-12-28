@@ -671,8 +671,8 @@ fn fix_indent() {
     }
 }
 export!(safe reovim_fix_indent,fix_indent,() -> ());
-fn f_indent(args: &mut Value, ret: &mut Value) {
-    let n = retired::native_edit_lnum(args);
+pub fn f_indent(args: &[Value], ret: &mut Value) {
+    let n = retired::native_edit_lnum(&args[0]);
     ret.set_number(
         if n >= 1 && n <= crate::cursor::buf_line_count(crate::cursor::curbuf()) {
             i64::from(retired::entry_get_indent_lnum(n))
@@ -681,10 +681,9 @@ fn f_indent(args: &mut Value, ret: &mut Value) {
         },
     );
 }
-export!(reovim_f_indent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_indent(&mut *args, &mut *ret));
-fn f_lispindent(args: &mut Value, ret: &mut Value) {
+pub fn f_lispindent(args: &[Value], ret: &mut Value) {
     let pos = cursor();
-    let n = retired::native_edit_lnum(args);
+    let n = retired::native_edit_lnum(&args[0]);
     if n >= 1 && n <= crate::cursor::buf_line_count(crate::cursor::curbuf()) {
         set_cursor_line(n);
         ret.set_number(i64::from(retired::entry_get_lisp_indent()));
@@ -693,7 +692,6 @@ fn f_lispindent(args: &mut Value, ret: &mut Value) {
         ret.set_number(-1);
     }
 }
-export!(reovim_f_lispindent,(args:*mut Value,ret:*mut Value,_data:*mut c_void) -> () => f_lispindent(&mut *args, &mut *ret));
 
 fn get_expr_indent() -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` and `indentexpr` eval state are live.
