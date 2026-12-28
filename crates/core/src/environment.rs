@@ -1,6 +1,5 @@
 //! Environment snapshots, completion names, and delimited path lists.
 pub mod access;
-pub use access::reovim_os_setenv;
 pub mod expand;
 pub mod home;
 pub use home::{home_replace_into, home_replaced};
@@ -8,21 +7,13 @@ pub use reovim_base::environment_identity as identity;
 pub mod locale;
 pub mod runtime;
 pub mod stdpaths;
-#[cfg(windows)]
-pub use access::reovim_restore_env_var;
 pub use access::{os_unsetenv, reovim_env_init};
-pub use access::{reovim_os_env_exists, reovim_os_getenv};
-pub use expand::reovim_expand_env;
 pub use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;
 pub use runtime::{exepath_prefix, vim_getenv};
-pub use stdpaths::{appname_bytes, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var};
+pub use stdpaths::appname_bytes;
 
-use crate::allocation::xmemdupz;
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::ptr;
 
 fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     #[cfg(unix)]
@@ -33,37 +24,6 @@ fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     #[cfg(not(unix))]
     {
         s.to_string_lossy().into_owned().into_bytes()
-    }
-}
-
-fn format_env_entry(key: &[u8], val: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(key.len() + 1 + val.len());
-    out.extend_from_slice(key);
-    out.push(b'=');
-    out.extend_from_slice(val);
-    out
-}
-
-fn split_delim_entry(value: &[u8], delim: u8) -> (&[u8], Option<&[u8]>) {
-    if let Some(pos) = value.iter().position(|&b| b == delim) {
-        (&value[..pos], Some(&value[pos + 1..]))
-    } else {
-        (value, None)
-    }
-}
-
-pub extern "C" fn reovim_os_get_fullenv_size() -> usize {
-    std::env::vars_os().count()
-}
-
-pub unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
-    // SAFETY: Caller provides a writable array `env` of at least `size` pointer slots.
-    unsafe {
-        for (i, (key, val)) in std::env::vars_os().take(size).enumerate() {
-            let entry = format_env_entry(&os_str_bytes(&key), &os_str_bytes(&val));
-            env.add(i)
-                .write(xmemdupz(entry.as_ptr().cast(), entry.len()).cast());
-        }
     }
 }
 
@@ -78,49 +38,9 @@ pub fn get_env_name(xp: &reovim_base::expand::Expand, index: i32) -> *mut u8 {
     })
 }
 
-pub unsafe extern "C" fn reovim_vim_env_iter(
-    delim: c_char,
-    value: *const u8,
-    iter: *const u8,
-    dir: *mut *const u8,
-    len: *mut usize,
-) -> *const u8 {
-    // SAFETY: `value` (and non-null `iter`) are valid NUL-terminated C strings; `dir` and `len` are valid out-pointers.
-    unsafe {
-        let start = if iter.is_null() { value } else { iter };
-        dir.write(start);
-        let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let (segment, rest) = split_delim_entry(bytes, delim as u8);
-        len.write(segment.len());
-        match rest {
-            Some(next) => next.as_ptr(),
-            None => ptr::null(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn format_env_entry_joins_key_and_value_with_equals() {
-        assert_eq!(format_env_entry(b"HOME", b"/Users/dev"), b"HOME=/Users/dev");
-        assert_eq!(format_env_entry(b"EMPTY", b""), b"EMPTY=");
-    }
-
-    #[test]
-    fn split_delim_entry_walks_colon_list() {
-        let (seg, rest) = split_delim_entry(b"/a:/b:/c", b':');
-        assert_eq!(seg, b"/a");
-        let rest = rest.unwrap();
-        let (seg, rest) = split_delim_entry(rest, b':');
-        assert_eq!(seg, b"/b");
-        let rest = rest.unwrap();
-        let (seg, rest) = split_delim_entry(rest, b':');
-        assert_eq!(seg, b"/c");
-        assert_eq!(rest, None);
-    }
 
     #[test]
     fn env_name_rejects_negative_and_out_of_range_indices() {

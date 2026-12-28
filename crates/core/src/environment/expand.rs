@@ -1,7 +1,7 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::paths::is_pathsep;
 use crate::unicode::{CHARTAB, CharTable};
-use core::{cell::RefCell, ffi::CStr, ptr};
+use core::{cell::RefCell, ffi::CStr};
 
 /// Safe Rust cached home directory replacing raw `reovim_env_homedir: SyncCell<*mut u8>`.
 #[derive(Debug, Default)]
@@ -177,12 +177,9 @@ pub fn expand_env_into(
         let src = &source_with_nul[pos..];
         let room = limit - written;
         if src.starts_with(b"`=") {
-            // SAFETY: `src` is NUL-terminated and starts with `` `= ``; `e_skip_expr` advances within `src`.
-            let consumed = unsafe {
-                let mut end = src.as_ptr().add(2).cast_mut();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
-                end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`')
-            };
+            let expression = CStr::from_bytes_until_nul(&src[2..]).unwrap_or_default();
+            let end = 2 + crate::upcalls_l4_eval::reovim_upcall_l4e_e_expression_length(expression);
+            let consumed = end + usize::from(src[end] == b'`');
             let copied = consumed.min(room);
             dst[written..written + copied].copy_from_slice(&src[..copied]);
             pos += consumed;
@@ -228,52 +225,7 @@ pub(super) fn expand_env_bytes(src: &CStr, one: bool, capacity: usize) -> Vec<u8
     buf
 }
 
-pub unsafe extern "C" fn reovim_expand_env_esc(
-    source: *const u8,
-    dst: *mut u8,
-    capacity: i32,
-    esc: bool,
-    one: bool,
-    prefix: *const u8,
-) -> usize {
-    if source.is_null() || dst.is_null() || capacity <= 0 {
-        return 0;
-    }
-    let cap = capacity as usize;
-    // SAFETY: Caller passes valid NUL-terminated `source`, optional `prefix`, and `cap` writable bytes at `dst`.
-    let (source_bytes, prefix_bytes, out_slice) = unsafe {
-        (
-            CStr::from_ptr(source.cast()).to_bytes_with_nul(),
-            (!prefix.is_null()).then(|| CStr::from_ptr(prefix.cast()).to_bytes()),
-            core::slice::from_raw_parts_mut(dst, cap),
-        )
-    };
-    expand_env_into(source_bytes, out_slice, esc, one, prefix_bytes)
-}
-
-pub unsafe fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
-    // SAFETY: Delegates to `reovim_expand_env_esc` with caller's pointer contract.
-    unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
-}
-
-fn reovim_expand_env_save_opt(src: &CStr, one: bool, capacity: i32) -> *mut u8 {
-    let bytes = expand_env_bytes(src, one, capacity.max(1) as usize);
-    crate::value::duplicate_bytes(&bytes)
-}
-
-const MAXPATHL: i32 = 4096;
-
-pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
-    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
-    reovim_expand_env_save_opt(src_cstr, one, MAXPATHL)
-}
-
-pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `src` C string.
-    let src_cstr = unsafe { CStr::from_ptr(src.cast()) };
-    reovim_expand_env_save_opt(src_cstr, false, MAXPATHL)
-}
+const MAXPATHL: usize = 4096;
 
 /// Writes `src` with `~` and environment variables expanded to `dst`, cut to its size and
 /// NUL-terminated. A variable whose value does not fit stays as it is written.
@@ -283,16 +235,13 @@ pub fn expand_env_to(src: &CStr, dst: &mut [u8]) -> usize {
 
 /// `src` with `~` and environment variables expanded, up to the longest path name.
 pub fn expand_env_owned(src: &CStr) -> Vec<u8> {
-    expand_env_bytes(src, false, MAXPATHL as usize)
+    expand_env_bytes(src, false, MAXPATHL)
 }
 
 /// Like [`expand_env_owned`] for text that is one file name: a `~` after a space is kept.
 pub fn expand_env_file_name(src: &CStr) -> Vec<u8> {
-    expand_env_bytes(src, true, MAXPATHL as usize)
+    expand_env_bytes(src, true, MAXPATHL)
 }
-
-pub use self::expand_env_save_c as expand_env_save;
-pub use self::reovim_expand_env as expand_env;
 
 #[cfg(test)]
 mod tests {

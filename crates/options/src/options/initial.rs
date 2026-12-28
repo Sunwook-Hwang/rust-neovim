@@ -42,25 +42,26 @@ option_cb!(reovim_did_set_shellslash,()->*const u8,{
     // entries: Windows is not built, so this is never reached (as before).
     core::hint::unreachable_unchecked()
 });
-option_cb!(reovim_set_helplang_default,(language:*const u8)->(),{
-    if language.is_null() || lifecycle::reovim_option_was_set(HELP_INDEX) { return; }
-    let Some(code) = parse::normalize_helplang(bytes(language)) else { return; };
-    reovim_base::option_values::HELPLANG.set(&code);
-});
-option_cb!(reovim_set_init_default_shell,()->(),{
-    let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());
-    if !shell.is_null() {
-        let source=bytes(shell);
-        if source.contains(&b' ') {
-            let mut quoted=Vec::with_capacity(source.len()+2);
-            quoted.push(b'"');
-            quoted.extend_from_slice(source);
-            quoted.push(b'"');
-            lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::copy_of(&quoted)));
-        }else {lifecycle::change_option_default(SHELL_INDEX,DefaultValue::Text(OptionText::copy_of(source)));}
-        crate::allocation::xfree(shell.cast());
+/// `set_helplang_default()`: the language of a locale as the default of 'helplang'.
+pub fn reovim_set_helplang_default(language: Option<&CStr>) {
+    if !lifecycle::reovim_option_was_set(HELP_INDEX)
+        && let Some(code) = language.and_then(|text| parse::normalize_helplang(text.to_bytes()))
+    {
+        reovim_base::option_values::HELPLANG.set(&code);
     }
-});
+}
+/// `set_init_default_shell()`: $SHELL as the default of 'shell', in quotes when it has a space.
+pub fn reovim_set_init_default_shell() {
+    let Some(source) = crate::environment::access::getenv_bytes(c"SHELL") else {
+        return;
+    };
+    let text = if source.contains(&b' ') {
+        [b"\"", source.as_slice(), b"\""].concat()
+    } else {
+        source
+    };
+    lifecycle::change_option_default(SHELL_INDEX, DefaultValue::Text(OptionText::copy_of(&text)));
+}
 /// `set_init_default_cdpath()`: $CDPATH as the default of 'cdpath'.
 pub fn reovim_set_init_default_cdpath() {
     let Some(source) = crate::environment::vim_getenv(c"CDPATH") else {

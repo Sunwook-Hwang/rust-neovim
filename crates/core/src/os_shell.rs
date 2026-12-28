@@ -23,7 +23,7 @@ pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
 pub use crate::upcalls_l4_display::reovim_upcall_l4d_os_call_shell as reovim_call_shell;
 
 #[cfg(not(windows))]
-pub(crate) use crate::upcalls_l4_display::reovim_upcall_l2_path_get_cmd_output as reovim_get_cmd_output;
+pub(crate) use crate::upcalls_l4_display::reovim_upcall_l2_path_get_cmd_output as command_output;
 
 pub mod process {
     pub use crate::upcalls_l4_display::reovim_upcall_l4d_os_system as entry_os_system;

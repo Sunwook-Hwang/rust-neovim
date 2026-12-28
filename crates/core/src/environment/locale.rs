@@ -1,9 +1,8 @@
 //! Locale discovery, message language and the :language command.
 use super::access;
-#[cfg(not(windows))]
-use crate::allocation::xfree;
 use crate::value::window::reovim_maketitle;
 use core::{ffi::CStr, ptr};
+use std::ffi::CString;
 
 #[cfg(any(
     target_vendor = "apple",
@@ -106,46 +105,36 @@ pub(crate) fn with_locale_val<R>(category: i32, f: impl FnOnce(Option<&CStr>) ->
     f(name)
 }
 
-fn get_locale_val(category: i32) -> *mut u8 {
-    with_locale_val(category, |name| {
-        name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
-    })
-}
-
 fn is_valid_mess_lang_bytes(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1].is_ascii_alphabetic()
 }
 
-/// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
-pub extern "C" fn get_mess_lang() -> *mut u8 {
+/// `get_mess_lang()`: hands the locale of the messages to `f` when it names a language.
+pub fn with_mess_lang<R>(f: impl FnOnce(Option<&CStr>) -> R) -> R {
     let category = if LC_MESSAGES >= 0 {
         LC_MESSAGES
     } else {
         LC_COLLATE
     };
-    with_locale_val(category, |name| match name {
-        Some(s) if is_valid_mess_lang_bytes(s.to_bytes()) => s.as_ptr().cast_mut().cast(),
-        _ => ptr::null_mut(),
+    with_locale_val(category, |name| {
+        f(name.filter(|name| is_valid_mess_lang_bytes(name.to_bytes())))
     })
 }
 
-fn with_mess_env<R>(f: impl FnOnce(*mut u8) -> R) -> R {
+fn with_mess_env<R>(f: impl FnOnce(Option<&CStr>) -> R) -> R {
     if LC_MESSAGES >= 0 {
-        return f(get_locale_val(LC_MESSAGES));
+        return with_locale_val(LC_MESSAGES, f);
     }
-    for key in [c"LC_ALL", c"LC_MESSAGES"] {
-        if let Some(mut value) = access::getenv_bytes(key) {
-            value.push(0);
-            return f(value.as_mut_ptr());
-        }
+    let value = |key| access::getenv_bytes(key).and_then(|value| CString::new(value).ok());
+    if let Some(name) = value(c"LC_ALL").or_else(|| value(c"LC_MESSAGES")) {
+        return f(Some(&name));
     }
-    if let Some(mut lang) = access::getenv_bytes(c"LANG")
-        && !lang.first().is_some_and(u8::is_ascii_digit)
+    if let Some(lang) = value(c"LANG")
+        && !lang.to_bytes().first().is_some_and(u8::is_ascii_digit)
     {
-        lang.push(0);
-        return f(lang.as_mut_ptr());
+        return f(Some(&lang));
     }
-    f(get_locale_val(LC_CTYPE))
+    with_locale_val(LC_CTYPE, f)
 }
 
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
@@ -158,8 +147,6 @@ pub fn set_lang_var() {
     };
     set_locale(VV_CTYPE, LC_CTYPE);
     with_mess_env(|lang| {
-        // SAFETY: `with_mess_env` gives null or a text that lives during the call.
-        let lang = unsafe { (!lang.is_null()).then(|| CStr::from_ptr(lang.cast())) };
         set_text(VV_LANG, lang.map(CStr::to_bytes));
     });
     set_locale(VV_LC_TIME, LC_TIME);
@@ -230,23 +217,23 @@ pub fn ex_language(command: &crate::value::abi_types::Exarg) {
         let arg = command.argument();
         let (selection, what, label, name) = parse_language_arg(arg);
         if name.is_empty() {
-            let show = |mut current: *mut u8| {
-                if current.is_null() || *current == 0 {
-                    current = c"Unknown".as_ptr().cast_mut().cast();
-                }
+            let show = |current: Option<&CStr>| {
+                let current = current
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(c"Unknown");
                 crate::message::smsg_fmt(
                     0,
                     c"Current %slanguage: \"%s\"",
                     &[
                         crate::message::FormatArg::Str(label),
-                        crate::message::FormatArg::from_ptr(current),
+                        crate::message::FormatArg::Str(current),
                     ],
                 );
             };
             if selection == Some(0) {
                 with_mess_env(show);
             } else {
-                show(get_locale_val(what));
+                with_locale_val(what, show);
             }
             return;
         }
@@ -270,7 +257,7 @@ pub fn ex_language(command: &crate::value::abi_types::Exarg) {
             }
             if selection != Some(1) {
                 set(c"LC_MESSAGES", name);
-                set_helplang_default(name.as_ptr().cast());
+                set_helplang_default(Some(name.into()));
             }
         }
         set_lang_var();
@@ -323,21 +310,8 @@ thread_local! {
 
 #[cfg(not(windows))]
 fn find_locales() -> Vec<Vec<u8>> {
-    // SAFETY: `reovim_get_cmd_output` returns null or a NUL-terminated xmalloc string owned by caller.
-    unsafe {
-        let output = crate::os_shell::reovim_get_cmd_output(
-            c"locale -a".as_ptr().cast_mut().cast(),
-            ptr::null_mut(),
-            SHELL_OPT_SILENT,
-            ptr::null_mut(),
-        );
-        if output.is_null() {
-            return Vec::new();
-        }
-        let entries = LocaleCache::parse_output(CStr::from_ptr(output.cast()).to_bytes());
-        xfree(output.cast());
-        entries
-    }
+    crate::os_shell::command_output(c"locale -a", SHELL_OPT_SILENT)
+        .map_or_else(Vec::new, |output| LocaleCache::parse_output(&output))
 }
 
 fn init_locales() {

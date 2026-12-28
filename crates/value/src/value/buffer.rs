@@ -837,13 +837,6 @@ pub fn f_prompt_setprompt(args: EvalArgs<'_>, _result: &mut ValueMut<'_>) {
     live_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).col = length);
 }
 
-pub unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Value*` on the editor main thread.
-    unsafe { super::ValueRef::from_raw(arg) }
-        .and_then(retired::native_buf_arg)
-        .map_or(ptr::null_mut(), LiveBuffer::as_ptr)
-}
-
 /// Filter flags for `getbufinfo({buflisted, bufloaded, bufmodified})`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BufInfoFilter {

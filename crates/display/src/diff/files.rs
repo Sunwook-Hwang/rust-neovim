@@ -2,7 +2,7 @@
 use super::{engine, hunk};
 use crate::{
     allocation::xstrdup,
-    environment::{os_unsetenv, reovim_os_env_exists as os_env_exists},
+    environment::{access::env_exists, os_unsetenv},
     fileio::vim_fgets,
     filesystem::{operations::os_remove, reovim_os_fopen as os_fopen},
     linematch::File,
@@ -161,7 +161,7 @@ pub(super) fn reovim_diff_file(io: &mut Io, h: &Files) -> bool {
             return ok;
         }
         let path = |p: *const u8| CStr::from_ptr(p.cast()).to_bytes();
-        if os_env_exists(c"DIFF_OPTIONS".as_ptr().cast(), true) {
+        if env_exists(c"DIFF_OPTIONS", true) {
             os_unsetenv(c"DIFF_OPTIONS");
         }
         let mut cmd = build_diff_command_buf(
@@ -196,18 +196,18 @@ pub(super) fn reovim_check_external_diff(io: &mut Io, h: &Files) -> bool {
         loop {
             let (a, b, out) = (io.original.filename, io.new.filename, io.output.filename);
             let mut ok = false;
-            let first = os_fopen(a, c"w".as_ptr().cast());
+            let first = os_fopen(CStr::from_ptr(a.cast()), c"w");
             if first.is_null() {
                 io_error = true;
             } else {
                 io_error |= !sample(first, b"line1\n");
-                let second = os_fopen(b, c"w".as_ptr().cast());
+                let second = os_fopen(CStr::from_ptr(b.cast()), c"w");
                 if second.is_null() {
                     io_error = true;
                 } else {
                     io_error |= !sample(second, b"line2\n");
                     let output = if reovim_diff_file(io, h) {
-                        os_fopen(out, c"r".as_ptr().cast())
+                        os_fopen(CStr::from_ptr(out.cast()), c"r")
                     } else {
                         ptr::null_mut()
                     };

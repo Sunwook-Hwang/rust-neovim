@@ -2401,8 +2401,6 @@ pub fn do_bufdel(
     let mut arg_bytes = arg_cstr.to_bytes_with_nul();
     let mut current_last = 0;
     let mut deleted = 0;
-    // SAFETY: Runs buffer deletion loop against editor globals on the editor main thread.
-    unsafe {
         while !reovim_base::editor_globals::got_int() {
             // Deleting the current buffer first could load the next one only to delete it again.
             if super::host::curbuf_live().is_some_and(|b| number == b.number()) {
@@ -2432,11 +2430,10 @@ pub fn do_bufdel(
                     break;
                 }
                 if !arg_bytes[0].is_ascii_digit() {
-                    let arg_ptr = arg_bytes.as_ptr().cast_mut();
-                    let end = crate::text::reovim_text_skip_escaped(arg_ptr);
-                    let consumed = (end as usize).saturating_sub(arg_ptr as usize);
+                    let text = &arg_bytes[..arg_bytes.len() - 1];
+                    let consumed = reovim_base::text::skip_escaped_offset(text);
                     number = buflist_findpat(
-                        &arg_bytes[..arg_bytes.len() - 1],
+                        text,
                         consumed,
                         command == super::WIPE_ACTION,
                         false,
@@ -2478,7 +2475,6 @@ pub fn do_bufdel(
             }
             None
         }
-    }
 }
 pub fn open_buffer(
     stdin: bool,

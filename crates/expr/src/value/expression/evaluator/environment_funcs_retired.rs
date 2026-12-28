@@ -5,10 +5,6 @@ pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-pub use crate::environment::stdpaths::{
-    appname_bytes as reovim_environment_app, entry_get_xdg_home as reovim_environment_home,
-    entry_stdpaths_get_xdg_var as reovim_environment_xdg,
-};
 /// `time(NULL)`.
 pub(super) fn environment_time() -> i64 {
     reovim_base::upcalls::os_time_secs() as i64

@@ -1,6 +1,5 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
-use crate::libc_ext::strnlen;
-use crate::utf8::{decode, lead_length};
+use crate::utf8::lead_length;
 
 pub use crate::utf8::{
     decode_bounded_slice, decode_with_length_slice as decode_bounded_or_byte_slice,
@@ -180,39 +179,6 @@ pub fn decode_cluster_slice(
     (schar, len as i32, firstc)
 }
 
-/// Gives `decode`, which returns the length of the first cluster of its text in the middle, the bytes
-/// that it needs of a text of unknown length. `prefix` has at most as many as it is asked for.
-fn decode_near<'a>(
-    prefix: impl Fn(usize) -> &'a [u8],
-    decode: impl Fn(&[u8]) -> (u32, i32, i32),
-) -> (u32, i32, i32) {
-    const LONGEST_CHARACTER: usize = 6;
-    let mut limit = 2 * CLUSTER_MAX;
-    loop {
-        let bytes = prefix(limit);
-        let cluster = decode(bytes);
-        // The character that ended the cluster was read as a whole.
-        if bytes.len() < limit || cluster.1 as usize + LONGEST_CHARACTER <= limit {
-            return cluster;
-        }
-        limit *= 4;
-    }
-}
-
-/// `decode` of the first cluster at `p`, as [`decode_cluster_slice`] returns it, without a look for
-/// the end of the text.
-///
-/// # Safety
-/// `p` is NUL-terminated.
-pub unsafe fn decode_cluster_at(
-    p: *const u8,
-    decode: impl Fn(&[u8]) -> (u32, i32, i32),
-) -> (u32, i32, i32) {
-    // SAFETY: the caller supplies NUL-terminated bytes.
-    let prefix = |limit| unsafe { core::slice::from_raw_parts(p, strnlen(p.cast(), limit)) };
-    decode_near(prefix, decode)
-}
-
 /// Safe slice encoder for up to `bytes.len()` bytes of a grapheme cluster
 /// into `(schar, first_codepoint)`.
 pub fn ptrlen2schar_slice(
@@ -240,20 +206,7 @@ pub fn ptrlen2schar_slice(
     (schar, code)
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CharInfo {
-    pub value: i32,
-    pub len: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct StrCharInfo {
-    pub ptr: *mut u8,
-    pub chr: CharInfo,
-}
-
-/// Safe slice equivalent of [`char_info`]: returns `(byte_len, value)`, with negative
+/// The character at the start of `bytes`: `(byte_len, value)`, with negative
 /// `value` and `byte_len = 1` for invalid or truncated UTF-8 sequences.
 #[inline]
 pub fn char_info_slice(bytes: &[u8]) -> (usize, i32) {
@@ -266,25 +219,6 @@ pub fn char_info_slice(bytes: &[u8]) -> (usize, i32) {
     let len = lead_length(first);
     let value = crate::utf8::decode_slice(bytes, len);
     if value < 0 { (1, value) } else { (len, value) }
-}
-
-pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
-    // SAFETY: caller supplies terminated input through the decoding boundary.
-    unsafe {
-        let first = *p;
-        let chr = if first < 0x80 {
-            CharInfo {
-                value: first.into(),
-                len: 1,
-            }
-        } else {
-            let len = lead_length(first);
-            let value = decode(p, len);
-            let len = if value < 0 { 1 } else { len as i32 };
-            CharInfo { value, len }
-        };
-        StrCharInfo { ptr: p, chr }
-    }
 }
 
 /// A character of a line: the byte at which it starts, its value, negative where the text is not
@@ -333,38 +267,6 @@ impl LineChar {
             }
             previous = next.value;
             at += next.len;
-        }
-    }
-}
-
-/// # Safety
-/// `cur.chr` is its decoded first character and all traversed positions are readable.
-pub unsafe fn reovim_utfc_next_direct(cur: StrCharInfo, arabic: bool) -> StrCharInfo {
-    // SAFETY: caller supplies readable traversal positions and host predicate.
-    unsafe {
-        let mut previous = cur.chr.value;
-        let mut p = cur.ptr.add(cur.chr.len as usize);
-        let mut state = 0;
-        loop {
-            if *p < 0x80 {
-                return char_info(p);
-            }
-            let len = lead_length(*p);
-            let value = decode(p, len);
-            if !crate::grapheme::composes(previous, value, &mut state, arabic) {
-                return StrCharInfo {
-                    ptr: p,
-                    chr: CharInfo {
-                        value,
-                        len: if value < 0 { 1 } else { len as i32 },
-                    },
-                };
-            }
-            previous = value;
-            p = p.add(len);
-            if *p < 0x80 {
-                return char_info(p);
-            }
         }
     }
 }
@@ -491,7 +393,9 @@ pub fn printable_ascii_prefix(bytes: &[u8; 9]) -> usize {
     run - usize::from(run > 0 && bytes[run] >= 0x80)
 }
 
-/// Safe slice core for [`scan_printable_ascii_swar`].
+/// The length of the run of printable ASCII (`0x20..=0x7E`, from `0x21` with `NO_SPACE`) at the start
+/// of the first `max_bytes` bytes. It ends before a byte that a non-ASCII byte follows, so that
+/// combining characters stay with their base character.
 #[inline]
 pub fn scan_printable_ascii_bytes<const NO_SPACE: bool>(bytes: &[u8], max_bytes: usize) -> usize {
     let text = &bytes[..max_bytes];
@@ -533,24 +437,6 @@ pub fn scan_long_printable_ascii<const NO_SPACE: bool>(bytes: &[u8], max_bytes: 
     // The last block goes in again: a base character before its composing one is given back.
     let start = blocks.saturating_sub(1) * 16;
     start + scan_printable_ascii_bytes::<NO_SPACE>(&bytes[start..], max_bytes - start)
-}
-
-/// Advance across the whole run of printable ASCII bytes (`0x20..=0x7E`, or
-/// `0x21..=0x7E` when `NO_SPACE` is true) using 8-byte SWAR reads, stopping
-/// before any ASCII byte immediately followed by a non-ASCII byte (`>= 0x80`)
-/// so combining characters stay attached to their base character.
-///
-/// # Safety
-/// `p` must be readable for at least `max_bytes + 1` bytes (including the byte
-/// at `p.add(max_bytes)`).
-#[inline]
-pub unsafe fn scan_printable_ascii_swar<const NO_SPACE: bool>(
-    p: *const u8,
-    max_bytes: usize,
-) -> usize {
-    // SAFETY: caller guarantees `p[0..=max_bytes]` is readable for slice creation.
-    let bytes = unsafe { core::slice::from_raw_parts(p, max_bytes + 1) };
-    scan_printable_ascii_bytes::<NO_SPACE>(bytes, max_bytes)
 }
 
 /// Add `cells` to `col`, returning `None` if the sum exceeds `i32::MAX`.
@@ -686,25 +572,6 @@ mod tests {
                 };
                 let rest = &long[skip..];
                 assert_eq!(cell(rest), cell(&rest[..CLUSTER_MAX]));
-            }
-        }
-    }
-
-    #[test]
-    fn a_cluster_of_any_length_is_found_from_the_bytes_near_its_start() {
-        for accents in (0..40).chain(120..140) {
-            for (before, after) in [("e", ""), ("가", "나다"), ("e", "x가"), ("😀", "\u{1f600}")]
-            {
-                let text = before.to_owned() + &"\u{301}".repeat(accents) + &after.repeat(30);
-                let mut bytes = text.into_bytes();
-                for _ in 0..4 {
-                    let accent = |_, next, _: &mut i32| (0x300..0x370).contains(&next);
-                    let store = |glyph: &[u8]| glyph.len() as u32;
-                    let decode = |text: &[u8]| decode_cluster_slice(text, |_| false, accent, store);
-                    let near = decode_near(|limit| &bytes[..bytes.len().min(limit)], decode);
-                    assert_eq!(near, decode(&bytes));
-                    bytes.pop();
-                }
             }
         }
     }

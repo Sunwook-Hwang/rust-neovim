@@ -1,9 +1,8 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 #[cfg(unix)]
-pub use descriptors::reovim_os_set_cloexec;
 #[cfg(windows)]
 pub(crate) use descriptors::translate_sys_error;
-pub use descriptors::{open_path, reovim_fileio_read_eintr, reovim_os_fopen};
+pub use descriptors::{open_path, reovim_os_fopen};
 pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;

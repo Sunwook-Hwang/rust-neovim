@@ -143,26 +143,6 @@ pub fn composes(first: i32, second: i32, state: &mut i32, arabic: bool) -> bool 
     composes_with(first, second, state, arabic, stateful_break)
 }
 
-/// # Safety
-/// first/second are terminated through their first decoding boundary.
-pub unsafe fn reovim_composinglike(
-    first: *const u8,
-    second: *const u8,
-    state: &mut i32,
-    arabic: bool,
-) -> bool {
-    // SAFETY: caller supplies readable character boundaries.
-    unsafe {
-        *second >= 128
-            && composes(
-                crate::utf8::reovim_utf_ptr2char(first),
-                crate::utf8::reovim_utf_ptr2char(second),
-                state,
-                arabic,
-            )
-    }
-}
-
 // The first decode is reused by both width calculation and cluster traversal.
 #[inline(always)]
 pub unsafe fn decoded_cluster<const BOUNDED: bool>(

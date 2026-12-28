@@ -945,42 +945,6 @@ pub unsafe fn reovim_map_del(
     }
 }
 pub use reovim_map_del as map_delete;
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_set_put(
-    set: *mut Set,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-    key_alloc: *mut *mut u8,
-) -> bool {
-    // SAFETY: Caller grants exclusive access to `set`, readable `key`, and optional writable `key_alloc`.
-    unsafe {
-        let mut status = 0;
-        let index = reovim_mh_put(set, key, size, kind, &mut status);
-        if !key_alloc.is_null() {
-            *key_alloc = (*set).keys.add(index as usize * size);
-        }
-        status != 0
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u32) -> bool {
-    // SAFETY: Caller upholds `reovim_mh_get`'s table and key readability contract.
-    unsafe { reovim_mh_get(set, key, size, kind) != TOMBSTONE }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_set_destroy(set: *mut Set) {
-    // SAFETY: Caller grants exclusive ownership of `set` and its backing allocations.
-    unsafe {
-        let set_ref = &mut *set;
-        crate::array_host::free(set_ref.keys.cast());
-        crate::array_host::free(set_ref.hash.hash.cast());
-        set.write_bytes(0, 1);
-    }
-}
 crate::foundations::layout!(
     reovim_foundations_maps_layout,
     MapHash {

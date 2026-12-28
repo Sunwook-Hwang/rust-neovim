@@ -34,7 +34,6 @@ pub use reovim_state::autocmd_facade::retired::{
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
 
-pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::message::{
     reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,
     reovim_msg_end as msg_end, reovim_msg_ext_set_kind as msg_ext_set_kind,

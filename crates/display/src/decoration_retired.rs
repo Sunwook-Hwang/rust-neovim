@@ -57,23 +57,6 @@ pub(crate) fn put_dict(dict: &mut ApiDict, key: &core::ffi::CStr, value: ApiObje
         });
     }
 }
-/// `CSTR_TO_ARENA_OBJ(arena, text)`.
-pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
-    // SAFETY: Caller passes null or a live NUL-terminated C string in `text`.
-    let text_cstr = (!text.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(text.cast()) });
-    // SAFETY: Caller passes a live `Arena` pointer.
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: crate::script::api_build::arena_bytes(
-                    arena.cast::<crate::allocation::Arena>().as_mut(),
-                    text_cstr.map_or(&[], core::ffi::CStr::to_bytes),
-                ),
-            },
-        }
-    }
-}
 
 // C entry points of the retired `decoration.c`.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{

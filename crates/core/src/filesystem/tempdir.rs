@@ -4,7 +4,7 @@ use super::{
     operations::{mkdtemp, os_mkdir, os_rmdir},
     os_getperm, os_isdir,
 };
-use crate::environment::{access::env_exists, reovim_expand_env};
+use crate::environment::{access::env_exists, expand::expand_env_to};
 use crate::fileio::retired::{
     MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
     vim_tempdir_dp,
@@ -126,16 +126,9 @@ fn make() {
         }
     };
     for &dir in &TEMP_CANDIDATES {
-        // SAFETY: `dir` is a static NUL-terminated C string from `TEMP_CANDIDATES`,
-        // and `tmp` has `capacity` writable bytes.
-        let (mut n, dir_cstr) = unsafe {
-            (
-                reovim_expand_env(dir, tmp.as_mut_ptr(), (capacity - 64) as i32),
-                CStr::from_ptr(dir.cast()),
-            )
-        };
+        let mut n = expand_env_to(dir, &mut tmp[..capacity - 64]);
         if !CStr::from_bytes_until_nul(&tmp).is_ok_and(os_isdir) {
-            if dir_cstr == c"$TMPDIR" {
+            if dir == c"$TMPDIR" {
                 let event = if env_exists(c"TMPDIR", true) {
                     TempLogEvent::TmpdirNotDir
                 } else {

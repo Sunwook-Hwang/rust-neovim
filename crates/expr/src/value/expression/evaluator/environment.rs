@@ -2,6 +2,7 @@
 #[allow(unused_imports)]
 use self::environment_funcs_retired::*;
 use super::*;
+use crate::environment::stdpaths::{appname_bytes, get_xdg_home_bytes, stdpaths_get_xdg_var_bytes};
 use crate::value::TypedPayload;
 use crate::value::expression::safe_tv;
 use core::ffi::CStr;
@@ -18,9 +19,9 @@ const SEPARATOR: i8 = if cfg!(windows) {
 /// Semantic mapping of `stdpath(what)` keys to XDG directory kind indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StdpathTarget {
-    Home(i32),
-    XdgSingle(i32),
-    XdgList(i32),
+    Home(usize),
+    XdgSingle(usize),
+    XdgList(usize),
 }
 
 impl StdpathTarget {
@@ -138,27 +139,15 @@ fn join_xdg_entry(dir: &[u8], app: &[u8], path_sep: u8) -> Vec<u8> {
     entry
 }
 
-fn xdg_var_list(kind: i32, ret: &mut Value) {
+fn xdg_var_list(kind: usize, ret: &mut Value) {
     let mut ret_val = crate::value::ValueMut::from_value(ret);
     let Some(mut list) = ret_val.alloc_list(-2) else {
         return;
     };
-    // SAFETY: `reovim_environment_xdg` returns null or an `xfree`-owned C string, and
-    let Some((dirs_bytes, app_bytes)) = (unsafe {
-        let dirs = environment_funcs_retired::reovim_environment_xdg(kind);
-        if dirs.is_null() {
-            None
-        } else {
-            let dirs_vec = CStr::from_ptr(dirs.cast()).to_bytes().to_vec();
-            crate::allocation::xfree(dirs.cast());
-            Some((
-                dirs_vec,
-                environment_funcs_retired::reovim_environment_app(false),
-            ))
-        }
-    }) else {
+    let Some(dirs_bytes) = stdpaths_get_xdg_var_bytes(kind) else {
         return;
     };
+    let app_bytes = appname_bytes(false);
     let sep = SEPARATOR as u8;
     let path_sep = if MICROSOFT { b'\\' } else { b'/' };
     for dir in dirs_bytes.split(|&b| b == sep).filter(|d| !d.is_empty()) {
@@ -177,15 +166,14 @@ pub fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
         None => safe_tv::emit_string_error(c"E6100: \"%s\" is not a valid stdpath", key),
         Some(target) => {
             let path = match target {
-                StdpathTarget::Home(kind) => {
-                    environment_funcs_retired::reovim_environment_home(kind)
-                }
-                StdpathTarget::XdgSingle(kind) => {
-                    environment_funcs_retired::reovim_environment_xdg(kind)
-                }
+                StdpathTarget::Home(kind) => get_xdg_home_bytes(kind),
+                StdpathTarget::XdgSingle(kind) => stdpaths_get_xdg_var_bytes(kind),
                 StdpathTarget::XdgList(_) => unreachable!(),
             };
-            crate::value::ValueMut::from_value(ret).set_owned_string(path);
+            match path {
+                Some(path) => ret.set_bytes(&path),
+                None => ret.set_payload(TypedPayload::Text(ptr::null_mut())),
+            }
         }
     }
 }

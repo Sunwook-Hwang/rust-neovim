@@ -25,7 +25,7 @@ use std::rc::Rc;
 // RE_MAGIC + RE_STRING
 const REGEX_FLAGS: i32 = 3;
 
-use crate::environment::expand::expand_env_save_c as expand_env_save;
+use crate::environment::expand::expand_env_owned;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
 use crate::message::msg_cstr;
 pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
@@ -317,19 +317,16 @@ pub(super) fn curbuf_fullname_and_line() -> Option<(CString, i32)> {
     CString::new(bytes).ok().map(|name| (name, line))
 }
 
-/// Safe Rust `expand_env_save` (twice) + optional `fix_fname` for `:breakadd file` patterns.
+/// The expansion of environment variables (twice) and the full name for `:breakadd file` patterns.
 pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
-    // SAFETY: `pattern` is NUL-terminated; all C-allocated intermediates are wrapped in RAII `OwnedCStr`.
-    unsafe {
-        let first = OwnedCStr::from_raw(expand_env_save(pattern.as_ptr().cast_mut().cast()))?;
-        let second = OwnedCStr::from_raw(expand_env_save(first.as_ptr().cast_mut()))?;
-        if second.as_bytes().first() != Some(&b'*') {
-            let fixed = OwnedCStr::from_raw(fix_fname(second.as_ptr().cast_mut()))?;
-            CString::new(fixed.as_bytes()).ok()
-        } else {
-            CString::new(second.as_bytes()).ok()
-        }
+    let first = CString::new(expand_env_owned(pattern)).ok()?;
+    let second = CString::new(expand_env_owned(&first)).ok()?;
+    if second.to_bytes().first() == Some(&b'*') {
+        return Some(second);
     }
+    // SAFETY: `second` ends with a NUL, and the answer is null or an allocated text that is taken over.
+    let fixed = unsafe { OwnedCStr::from_raw(fix_fname(second.as_ptr().cast_mut().cast())) }?;
+    CString::new(fixed.as_bytes()).ok()
 }
 
 /// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.

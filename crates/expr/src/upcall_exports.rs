@@ -392,7 +392,10 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv) {
         ee::set_vim_var(index, value);
     }
-    e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_expression_length(text: &core::ffi::CStr) -> usize {
+        ee::expression_length(text.into())
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_eval_foldtext(
         window: reovim_base::typed_refs::LiveWindow<'_>,
@@ -408,7 +411,14 @@ mod c6b {
         (),
         ee::lifecycle::eval_init()
     );
-    e!(reovim_upcall_l4e_e_eval_to_string, (a: V, b: B, c: B) -> V, ee::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(a.cast()), b, c).cast());
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eval_to_string(
+        expression: &CStr,
+        join: B,
+        simple: B,
+    ) -> Option<std::ffi::CString> {
+        ee::lifecycle::eval_to_text(expression, join, simple)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_eval_to_string_safe(
         expression: &CStr,

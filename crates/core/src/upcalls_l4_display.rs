@@ -60,15 +60,14 @@ unsafe extern "C-unwind" {
         row: N,
         check_cursor: B,
     ) -> B;
-    pub fn reovim_upcall_l2_path_get_cmd_output(
-        cmd: *mut u8,
-        infile: *mut u8,
-        flags: N,
-        len: *mut usize,
-    ) -> *mut u8;
 }
 
 unsafe extern "Rust" {
+    /// What the shell writes for `cmd`; `None`, and the user knows why, when it did not run.
+    pub safe fn reovim_upcall_l2_path_get_cmd_output(
+        cmd: &core::ffi::CStr,
+        flags: i32,
+    ) -> Option<Vec<u8>>;
     pub safe fn reovim_upcall_l4d_os_call_shell(
         command: Option<&core::ffi::CStr>,
         flags: N,
@@ -132,6 +131,10 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l2_path_get_cmd_output(_: &core::ffi::CStr, _: N) -> Option<Vec<u8>> {
+        None
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4d_os_call_shell(
         _: Option<&core::ffi::CStr>,
         _: N,
@@ -179,6 +182,5 @@ mod link_test_stubs {
         reovim_upcall_l2_bump_decor_provider_hl_valid(N);
         reovim_upcall_l4d_decor_free_all_mem();
         reovim_upcall_l4d_decor_conceal_line(reovim_base::typed_refs::LiveWindow<'_>, N, B) -> B;
-        reovim_upcall_l2_path_get_cmd_output(*mut u8, *mut u8, N, *mut usize) -> *mut u8;
     }
 }

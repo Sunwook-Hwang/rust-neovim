@@ -96,7 +96,13 @@ pub extern "C-unwind" fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_reset_modifiable() {
     crate::options::option_retired::c_reset_modifiable()
 }
-upcall_opt!(reovim_upcall_opt_or_c_set_helplang_default, (language: *const u8), crate::options::option_retired::c_set_helplang_default);
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_opt_or_c_set_helplang_default(
+    language: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+) {
+    let language = language.map(reovim_base::cstr_arg::CStrArg::text);
+    crate::options::option_retired::c_set_helplang_default(language);
+}
 #[unsafe(export_name = "reovim_upcall_opt_or_c_set_init_1")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_set_init_1(clean: bool) {
     crate::options::option_retired::c_set_init_1(clean)

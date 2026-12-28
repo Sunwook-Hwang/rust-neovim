@@ -3,11 +3,6 @@ use core::{ffi::CStr, ptr};
 use std::{ffi::CString, io::Write, sync::Mutex};
 
 #[cfg(unix)]
-type UvUid = u32;
-#[cfg(windows)]
-type UvUid = u8;
-
-#[cfg(unix)]
 #[repr(C)]
 struct Passwd {
     pw_name: *mut u8,
@@ -264,18 +259,6 @@ fn match_user_prefix(prefix: &[u8]) -> i32 {
     result
 }
 
-/// # Safety
-/// Retains Neovim's `os_get_uname` C entry point contract.
-#[allow(clippy::useless_conversion)]
-pub unsafe fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
-    if s.is_null() || len == 0 {
-        return 0;
-    }
-    // SAFETY: Caller upholds `os_get_uname` C contract for writable `s[..len]`.
-    let out = unsafe { core::slice::from_raw_parts_mut(s, len) };
-    format_uname(u32::from(uid), out)
-}
-
 /// Releases the cached OS user list.
 #[allow(dead_code)]
 pub fn entry_free_users() {
@@ -286,12 +269,9 @@ pub fn entry_get_users(_xp: &crate::expand::Expand, idx: i32) -> *mut u8 {
     reovim_get_users(idx)
 }
 
-/// # Safety
-/// Retains Neovim's `match_user` C entry point contract.
-pub unsafe fn entry_match_user(name: *const u8) -> i32 {
-    // SAFETY: Caller upholds `match_user` C contract for NUL-terminated `name`.
-    let prefix = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
-    match_user_prefix(prefix)
+/// `match_user()`: 2 when `name` is a user, 1 when the name of a user begins with it.
+pub fn match_user(name: &CStr) -> i32 {
+    match_user_prefix(name.to_bytes())
 }
 
 #[cfg(test)]

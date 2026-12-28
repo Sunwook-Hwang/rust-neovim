@@ -22,7 +22,6 @@ use reovim_base::registers::{self, Slot};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
-use crate::render::{CharInfo, StrCharInfo};
 use crate::value::{TypedPayload, Value};
 
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;

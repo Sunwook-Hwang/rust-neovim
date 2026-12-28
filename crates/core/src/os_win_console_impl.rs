@@ -1,10 +1,6 @@
 //! Windows console attachment, terminal detection and saved window state.
 use crate::runtime_rs::uv::legacy;
-use crate::{
-    allocation::xfree,
-    environment::{access::getenv_bytes, reovim_os_getenv},
-    filesystem::os_path_exists,
-};
+use crate::{allocation::xfree, environment::access::getenv_bytes, filesystem::os_path_exists};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -134,9 +130,9 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
         if window.is_null() {
             return;
         }
-        let runtime = reovim_os_getenv(c"VIMRUNTIME".as_ptr().cast());
-        if !runtime.is_null() {
-            snprintf(buffer, size, c"%s/neovim.ico".as_ptr().cast(), runtime);
+        if let Some(runtime) = getenv_bytes(c"VIMRUNTIME") {
+            let icon = [runtime.as_slice(), b"/neovim.ico"].concat();
+            reovim_base::text::strlcpy_bytes(core::slice::from_raw_parts_mut(buffer, size), &icon);
             if os_path_exists(CStr::from_ptr(buffer.cast())) {
                 let icon = LoadImageA(ptr::null_mut(), buffer, 1, 64, 64, 0x1010);
                 let small = SendMessageA(window, 0x80, 0, icon as isize) as Handle;
@@ -155,7 +151,6 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
                     ),
                 );
             }
-            xfree(runtime.cast());
         }
     }
 }

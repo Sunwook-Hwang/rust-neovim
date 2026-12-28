@@ -31,7 +31,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;
     pub safe fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool;
     pub safe fn reovim_upcall_opt_or_c_reset_modifiable();
-    pub fn reovim_upcall_opt_or_c_set_helplang_default(language: *const u8);
+    pub safe fn reovim_upcall_opt_or_c_set_helplang_default(
+        language: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+    );
     pub safe fn reovim_upcall_opt_or_c_set_init_1(clean: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_3();

@@ -168,21 +168,6 @@ fn write_once(fd: i32, buf: &[u8]) -> isize {
     }
 }
 
-fn write_all_eintr(fd: i32, slice: &[u8], mut is_interrupted: impl FnMut() -> bool) -> isize {
-    let mut count = 0;
-    while count < slice.len() {
-        let n = write_once(fd, &slice[count..]);
-        if n < 0 {
-            if !is_interrupted() {
-                break;
-            }
-        } else {
-            count += n as usize;
-        }
-    }
-    count as isize
-}
-
 fn read_eintr_with(fd: i32, buf: &mut [u8], mut is_interrupted: impl FnMut() -> bool) -> isize {
     loop {
         let n = read_once(fd, buf);
@@ -206,62 +191,6 @@ pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
     }
 }
 
-/// # Safety
-/// Reads up to `len` bytes from `fd`, retrying on `EINTR`.
-pub unsafe extern "C" fn reovim_fileio_read_eintr(
-    fd: i32,
-    buf: *mut u8,
-    len: usize,
-    errno: *const i32,
-    eintr: i32,
-) -> isize {
-    // SAFETY: Caller provides writable `buf[..len]` and readable `errno`.
-    unsafe {
-        let slice = if len == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(buf, len)
-        };
-        read_eintr_with(fd, slice, || *errno == eintr)
-    }
-}
-
-/// # Safety
-/// Writes `len` bytes to `fd`, retrying on `EINTR`.
-pub unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
-    // SAFETY: Caller provides readable `buf[..len]`.
-    let slice = unsafe {
-        if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(buf, len)
-        }
-    };
-    write_all_eintr(fd, slice, || {
-        std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-    })
-}
-
-/// # Safety
-/// Writes `len` bytes to `fd`, retrying on `EINTR` with explicit `eintr` code.
-pub unsafe extern "C" fn reovim_fileio_write_eintr(
-    fd: i32,
-    buf: *const u8,
-    len: usize,
-    errno: *const i32,
-    eintr: i32,
-) -> isize {
-    // SAFETY: Caller provides readable `buf[..len]` and readable `errno`.
-    unsafe {
-        let slice = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(buf, len)
-        };
-        write_all_eintr(fd, slice, || *errno == eintr)
-    }
-}
-
 /// Opens `path` with the `flags` and the `mode` of the platform; a negative answer is an error of libuv.
 pub fn open_path(path: &CStr, flags: i32, mode: i32) -> i32 {
     uv_open(path, flags, mode)
@@ -269,21 +198,14 @@ pub fn open_path(path: &CStr, flags: i32, mode: i32) -> i32 {
 /// # Safety
 /// Closes file descriptor `fd`.
 pub use crate::upcalls::reovim_upcall_l2_fs_uv_close as reovim_os_close;
-/// # Safety
-/// Opens `path` as a `FILE*` stream matching `os_fopen`.
-pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
-    if path.is_null() {
+/// `os_fopen()`: opens `path` as a stream, null when that fails.
+pub fn reovim_os_fopen(path: &CStr, flags: &CStr) -> *mut c_void {
+    let fd = open_path(path, parse_fopen_flags(flags.to_bytes()), 0o666);
+    if fd < 0 {
         return ptr::null_mut();
     }
-    // SAFETY: Caller passes NUL-terminated `path` and `flags` C strings, and `path` is not null.
-    unsafe {
-        let mode = parse_fopen_flags(CStr::from_ptr(flags.cast()).to_bytes());
-        let fd = open_path(CStr::from_ptr(path.cast()), mode, 0o666);
-        if fd < 0 {
-            return ptr::null_mut();
-        }
-        fdopen(fd, flags)
-    }
+    // SAFETY: `flags` ends with a NUL, and `fd` was opened here for the stream alone.
+    unsafe { fdopen(fd, flags.as_ptr().cast()) }
 }
 
 fn take_uv_errno() -> i32 {
@@ -352,30 +274,25 @@ fn uv_error(error: std::io::Error) -> i32 {
         .map_or(UV_EINVAL, |error| uv_from_sys_error(error))
 }
 
-/// # Safety
-/// Sets `FD_CLOEXEC` (or clears `HANDLE_FLAG_INHERIT` on Windows) on `fd`.
-pub unsafe fn reovim_os_set_cloexec(
-    fd: i32,
-    _get: i32,
-    _set: i32,
-    _flag: i32,
-    _errno: *mut i32,
-) -> i32 {
+/// Sets `FD_CLOEXEC` (or clears `HANDLE_FLAG_INHERIT` on Windows) on `fd`; -1 when that fails.
+pub fn os_set_cloexec(fd: i32) -> i32 {
     #[cfg(unix)]
-    // SAFETY: caller supplies valid `fd` and writable `_errno`.
+    // SAFETY: `fcntl` with these commands takes any number for a descriptor and touches no memory of
+    // ours, and the error number of the thread can always be read and written.
     unsafe {
-        if _get < 0 {
-            return -1;
-        }
-        let flags = fcntl(fd, _get);
+        const GET_FLAGS: i32 = 1;
+        const SET_FLAGS: i32 = 2;
+        const CLOSE_ON_EXEC: i32 = 1;
+        let errno = errno_ptr();
+        let flags = fcntl(fd, GET_FLAGS);
         let prefix = if flags < 0 {
             "Failed to get flags on descriptor"
-        } else if flags & _flag == 0 && fcntl(fd, _set, flags | _flag) == -1 {
+        } else if flags & CLOSE_ON_EXEC == 0 && fcntl(fd, SET_FLAGS, flags | CLOSE_ON_EXEC) == -1 {
             "Failed to set CLOEXEC on descriptor"
         } else {
             return 0;
         };
-        let saved = *_errno;
+        let saved = *errno;
         log_cloexec_err(
             reovim_fs_io.error_level,
             prefix.as_ptr(),
@@ -384,7 +301,7 @@ pub unsafe fn reovim_os_set_cloexec(
             saved,
             line!(),
         );
-        *_errno = saved;
+        *errno = saved;
         -1
     }
     #[cfg(windows)]
@@ -397,12 +314,6 @@ pub unsafe fn reovim_os_set_cloexec(
             0
         }
     }
-}
-
-/// Sets `FD_CLOEXEC` on `fd`.
-pub extern "C" fn os_set_cloexec(fd: i32) -> i32 {
-    // SAFETY: uses platform `F_GETFD`/`F_SETFD`/`FD_CLOEXEC` values and thread-local errno.
-    unsafe { reovim_os_set_cloexec(fd, 1, 2, 1, errno_ptr()) }
 }
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
@@ -450,24 +361,6 @@ pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool) -> isize {
         }
     }
     count as isize
-}
-
-/// # Safety
-/// Caller provides an open `fd` and readable `buf[..len]` when `buf` is non-null.
-pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
-    if buf.is_null() {
-        debug_assert_eq!(len, 0);
-        return 0;
-    }
-    // SAFETY: Caller provides readable `buf[..len]`.
-    let slice = unsafe {
-        if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(buf, len)
-        }
-    };
-    reovim_os_write(fd, slice, nonblocking)
 }
 
 /// Advances `bufs` past `consumed` bytes using safe slice splitting.

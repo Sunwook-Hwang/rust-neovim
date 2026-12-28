@@ -91,15 +91,6 @@ fn should_report_shell_error(emsg_silent: i32, code: i32, flags: i32) -> bool {
     emsg_silent == 0 && code != 0 && flags & SHELL_OPT_SILENT == 0
 }
 
-fn sanitize_cmd_output_nul(buf: &mut [u8], len: usize) {
-    for b in &mut buf[..len] {
-        if *b == 0 {
-            *b = 1;
-        }
-    }
-    buf[len] = 0;
-}
-
 fn os_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -> i32 {
     let previous = reovim_base::live_state::mode_state();
     let plan = plan_shell_io(flags);
@@ -174,7 +165,16 @@ pub fn reovim_call_shell(cmd: Option<&CStr>, flags: i32, extra: Option<&CStr>) -
     }
     code
 }
-fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
+fn replace_nuls(text: &mut [u8]) {
+    for byte in text {
+        if *byte == 0 {
+            *byte = 1;
+        }
+    }
+}
+
+/// What is in the file `path`, a NUL as 0x01. The file is removed.
+fn read_temp(path: &CStr) -> Option<Vec<u8>> {
     let result = with_path_from_bytes(path.to_bytes(), read_temp_from_path);
     let mut data = match result {
         Some(Ok(data)) => data,
@@ -183,66 +183,45 @@ fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
                 reovim_base::errors::E_CANT_READ_FILE_STR,
                 &[message::FormatArg::Str(path)],
             );
-            return ptr::null_mut();
+            return None;
         }
         Some(Err(ReadTempError::Open)) | None => {
             message::semsg_fmt(
                 reovim_base::errors::E_CANNOT_READ_FROM_STR_2,
                 &[message::FormatArg::Str(path)],
             );
-            return ptr::null_mut();
+            return None;
         }
     };
-    let len = data.len();
-    data.push(0);
-    match ret_len {
-        None => sanitize_cmd_output_nul(&mut data, len),
-        Some(out_len) => *out_len = len,
-    }
-    crate::value::duplicate_bytes(&data[..len])
+    replace_nuls(&mut data);
+    Some(data)
 }
-pub unsafe extern "C" fn reovim_get_cmd_output(
-    cmd: *mut u8,
-    input: *mut u8,
-    flags: i32,
-    ret_len: *mut usize,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `cmd`, optional `input`, and null or writable `ret_len`.
-    unsafe {
-        if check_secure() {
-            return ptr::null_mut();
-        }
-        let temp = vim_tempname();
-        if temp.is_null() {
-            message::emsg_cstr(reovim_base::errors::E_NOTMP);
-            return ptr::null_mut();
-        }
-        let command = reovim_filter_command(
-            CStr::from_ptr(cmd.cast()),
-            (!input.is_null()).then(|| CStr::from_ptr(input.cast())),
-            Some(CStr::from_ptr(temp.cast())),
-            false,
-        );
-        reovim_base::editor_globals::set_no_check_timestamps(
-            reovim_base::editor_globals::no_check_timestamps() + 1,
-        );
-        reovim_call_shell(
-            Some(&command),
-            SHELL_OPT_DO_OUT | SHELL_OPT_EXPAND | flags,
-            None,
-        );
-        reovim_base::editor_globals::set_no_check_timestamps(
-            reovim_base::editor_globals::no_check_timestamps() - 1,
-        );
-        let output = read_temp(CStr::from_ptr(temp.cast()), ret_len.as_mut());
-        xfree(temp.cast());
-        output
+/// `get_cmd_output()`: what the shell writes for `cmd`. `None`, and the user knows why, when it did not
+/// run.
+pub fn command_output(cmd: &CStr, flags: i32) -> Option<Vec<u8>> {
+    if check_secure() {
+        return None;
     }
+    let Some(temp) = crate::filesystem::tempdir::next_name() else {
+        message::emsg_cstr(reovim_base::errors::E_NOTMP);
+        return None;
+    };
+    let command = reovim_filter_command(cmd, None, Some(&temp), false);
+    reovim_base::editor_globals::set_no_check_timestamps(
+        reovim_base::editor_globals::no_check_timestamps() + 1,
+    );
+    reovim_call_shell(
+        Some(&command),
+        SHELL_OPT_DO_OUT | SHELL_OPT_EXPAND | flags,
+        None,
+    );
+    reovim_base::editor_globals::set_no_check_timestamps(
+        reovim_base::editor_globals::no_check_timestamps() - 1,
+    );
+    read_temp(&temp)
 }
 
-pub use self::{
-    reovim_call_shell as entry_call_shell, reovim_get_cmd_output as entry_get_cmd_output,
-};
+pub use self::reovim_call_shell as entry_call_shell;
 
 #[cfg(test)]
 mod tests {
@@ -307,14 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_cmd_output_nul_replaces_embedded_nuls_and_terminates() {
-        let mut buf = [b'a', 0, b'b', 0, b'c', 0xff];
-        sanitize_cmd_output_nul(&mut buf, 5);
-        assert_eq!(buf, [b'a', 1, b'b', 1, b'c', 0]);
-
-        let mut empty = [0xff];
-        sanitize_cmd_output_nul(&mut empty, 0);
-        assert_eq!(empty, [0]);
+    fn a_nul_in_the_output_of_a_command_becomes_0x01() {
+        let mut text = *b"a\0b\0c";
+        replace_nuls(&mut text);
+        assert_eq!(text, *b"a\x01b\x01c");
     }
 
     #[test]

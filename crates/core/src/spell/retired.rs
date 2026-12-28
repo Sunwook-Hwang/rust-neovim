@@ -12,11 +12,8 @@ use crate::{
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_base::typed_refs::{LiveWindow, buf, synblock, win};
+use core::ffi::CStr;
+use reovim_base::typed_refs::buf;
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
@@ -132,23 +129,6 @@ pub(crate) fn reovim_spell_sugdrive_expr_each(
             visit(&word, score);
         }
     }
-}
-
-// ============================================================================
-// Sync impls and the 2 remaining C-facing host tables (referenced by normal.c)
-// ============================================================================
-
-// SAFETY: Both host tables are immutable static descriptors pointing to
-// process-lifetime Neovim/Rust globals and functions.
-
-#[inline]
-pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
-    let Some(win_ref) = LiveWindow::from_raw(window) else {
-        return ptr::null();
-    };
-    win_ref.read_linked(win::SYNTAX).map_or(ptr::null(), |syn| {
-        syn.text_ptr(synblock::SPELL_LANGUAGE).cast_const()
-    })
 }
 
 // ============================================================================

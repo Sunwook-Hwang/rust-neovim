@@ -51,16 +51,6 @@ fn prompt_buffer_from_arg<'a>(args: &mut [Value]) -> Option<LiveBuffer<'a>> {
         .then_some(live_buf)
 }
 
-pub(crate) unsafe fn prompt_get_input(b: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes NULL or a live `buf_T*` on the main thread.
-    let Some(live_buf) = LiveBuffer::from_raw(b.cast()) else {
-        return ptr::null_mut();
-    };
-    prompt_input_bytes(live_buf).map_or(ptr::null_mut(), |bytes| {
-        crate::value::duplicate_bytes(&bytes)
-    })
-}
-
 pub fn prompt_invoke_callback() {
     let Some(mut cb_buf) = crate::value::window::host::curbuf_live_mut() else {
         return;

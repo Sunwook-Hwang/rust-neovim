@@ -1,6 +1,6 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
 use super::ranges::Exarg;
-use crate::{os_shell::utfc_ptr2len, text::reovim_text_skipwhite};
+use crate::os_shell::utfc_ptr2len;
 use core::{
     ffi::{CStr, c_void},
     ptr,

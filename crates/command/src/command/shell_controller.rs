@@ -11,7 +11,7 @@ use super::{
     write_commands::reovim_write_secure,
 };
 use crate::command::ex_docmd_retired::normal_native;
-use crate::{allocation::reovim_xfree, text::reovim_text_skipwhite, value::mbyte::Position};
+use crate::{allocation::reovim_xfree, value::mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
     ptr,

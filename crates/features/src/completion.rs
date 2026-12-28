@@ -6,7 +6,6 @@ pub mod retired;
 use crate::allocation::reovim_xstrdup as copy_text;
 use crate::options::{GivenValue, OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
-use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::unicode::{CHARTAB, CharTable};
 use crate::value::TypedPayload;
 use crate::value::event::EventScope;
@@ -2113,7 +2112,7 @@ safe_export!(set_context_for_wildcard_arg, (xp:&Expand,argument:&CStr,shell:bool
         if *completion != expand::USER_DEFINED && *completion != expand::USER_LIST { *completion = expand::ENV_VARS; }
     }
     if is_tilde_user_pattern(&text[pattern..])
-        && crate::environment::users::entry_match_user(argument.as_ptr().cast::<u8>().add(pattern + 1)) >= 1
+        && crate::environment::users::match_user(&argument[pattern + 1..]) >= 1
     {
         context = expand::USER;
         pattern += 1;

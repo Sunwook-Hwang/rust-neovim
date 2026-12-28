@@ -281,7 +281,6 @@ pub extern "C" fn utf_allow_break(cc: i32, ncc: i32) -> bool {
 }
 
 pub use super::reovim_mb_off_next as mb_off_next;
-pub use crate::text_unicode::reovim_text_cp_bounds as utf_cp_bounds_len;
 
 pub use super::reovim_utf_find_illegal as utf_find_illegal;
 

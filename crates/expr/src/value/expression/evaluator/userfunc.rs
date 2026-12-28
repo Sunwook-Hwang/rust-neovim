@@ -2048,7 +2048,6 @@ fn call_or_defer(command: &Exarg, in_try: bool) -> Option<Option<usize>> {
     None
 }
 
-use crate::text::reovim_text_skipwhite as body_white;
 /// Matches `input` against an Ex command name prefix of at least `min` bytes,
 /// ensuring the match is not followed by an ASCII letter. On match, returns
 /// the byte offset after skipping trailing ASCII spaces and tabs.
@@ -2352,7 +2351,9 @@ unsafe fn get_function_body(
                         at += after_bang;
                         let next = if is_pipe {
                             line.add(at + 1)
-                        } else if !input.is_null() && *body_white(input) != 0 {
+                        } else if !input.is_null()
+                            && skip_ascii_ws(core::slice::from_raw_parts(input, left)) < left
+                        {
                             input
                         } else {
                             ptr::null_mut()
@@ -2550,11 +2551,10 @@ const fn line_number_pad_spaces(index: usize) -> usize {
 unsafe fn list_one_function(command: &mut ExCommand<'_>, name: &CStr, cursor: *mut u8) {
     // SAFETY: `key` and `cursor` satisfy the `:function` listing ABI contract on the main thread.
     unsafe {
-        if !super::eval_host::ends_command(i32::from(*body_white(cursor))) {
-            safe_tv::emit_string_error(
-                c"E488: Trailing characters: %s",
-                CStr::from_ptr(cursor.cast()),
-            );
+        let rest = CStr::from_ptr(cursor.cast());
+        let next = rest.to_bytes_with_nul()[skip_ascii_ws(rest.to_bytes())];
+        if !super::eval_host::ends_command(i32::from(next)) {
+            safe_tv::emit_string_error(c"E488: Trailing characters: %s", rest);
             return;
         }
         command.set_next_at(super::eval_host::next_command(cursor));
@@ -3182,7 +3182,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                 list_one_function(cmd, key.as_deref().unwrap_or_default(), cursor);
                 break 'define;
             }
-            cursor = body_white(cursor);
+            cursor = cursor.add(skip_ascii_ws(CStr::from_ptr(cursor.cast()).to_bytes()));
             if *cursor != b'(' {
                 if cmd.skip == 0 {
                     safe_tv::emit_string_error(c"E124: Missing '(': %s", cmd.arg_cstr());
@@ -3193,7 +3193,8 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
                     cursor = cursor.add(off);
                 }
             }
-            cursor = body_white(cursor.add(1));
+            cursor = cursor.add(1);
+            cursor = cursor.add(skip_ascii_ws(CStr::from_ptr(cursor.cast()).to_bytes()));
             if cmd.skip == 0 {
                 let holds_function = dictionary
                     .value()

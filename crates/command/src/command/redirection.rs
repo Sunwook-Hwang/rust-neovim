@@ -95,8 +95,7 @@ pub fn reovim_cmd_open_output(name: &CStr, force: bool, mode: &CStr) -> *mut c_v
     if !may_write(name, force, mode.to_bytes().starts_with(b"a")) {
         return ptr::null_mut();
     }
-    // SAFETY: Both are NUL-terminated.
-    let stream = unsafe { reovim_os_fopen(name.as_ptr().cast(), mode.as_ptr().cast()) };
+    let stream = reovim_os_fopen(name, mode);
     if stream.is_null() {
         semsg_fmt(CANNOT_OPEN, &[FormatArg::Str(name)]);
     }

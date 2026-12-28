@@ -45,20 +45,13 @@ pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return false;
     };
-    let mut expanded = [0u8; 4096];
-    // SAFETY: `a` is NUL-terminated and `expanded` has 4096 writable bytes.
-    unsafe {
-        expand_env(a.as_ptr().cast(), expanded.as_mut_ptr(), 4096);
-    }
+    let expanded = expand_env(a);
     #[cfg(unix)]
     {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::MetadataExt;
-        let expanded_bytes = CStr::from_bytes_until_nul(&expanded)
-            .map(CStr::to_bytes)
-            .unwrap_or(&expanded);
-        let pa = OsStr::from_bytes(expanded_bytes);
+        let pa = OsStr::from_bytes(&expanded);
         let pb = OsStr::from_bytes(b.to_bytes());
         match (std::fs::metadata(pa), std::fs::metadata(pb)) {
             (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
@@ -67,8 +60,9 @@ pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
     }
     #[cfg(not(unix))]
     {
-        // SAFETY: `expanded` is NUL-terminated by `expand_env` and `b` is a valid `CStr`.
-        unsafe { same_file_nonunix(expanded.as_ptr(), b.as_ptr().cast()) }
+        let expanded = std::ffi::CString::new(expanded).unwrap_or_default();
+        // SAFETY: both end with a NUL.
+        unsafe { same_file_nonunix(expanded.as_ptr().cast(), b.as_ptr().cast()) }
     }
 }
 /// `slang` was read from `path`.

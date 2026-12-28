@@ -327,27 +327,6 @@ pub fn fastforward_offset(bytes: &[u8], line: i32) -> Option<usize> {
     Some(offset)
 }
 
-impl File {
-    /// Advance through newline-terminated lines while retaining the remainder of the original file.
-    pub unsafe fn fastforward_buf_to_lnum(self, line: i32) -> Self {
-        if line <= 1 {
-            return self;
-        }
-        let bytes = self.bytes();
-        match fastforward_offset(bytes, line) {
-            Some(offset) => Self {
-                // SAFETY: `offset <= bytes.len() == self.size`, so `self.data.add(offset)` is in bounds.
-                data: unsafe { self.data.add(offset) },
-                size: self.size - offset as i32,
-            },
-            None => Self {
-                data: core::ptr::null_mut(),
-                size: 0,
-            },
-        }
-    }
-}
-
 #[derive(Default, Clone, Copy)]
 struct Cell {
     score: i32,

@@ -15,6 +15,8 @@ pub enum VisualWord {
 
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
+    /// `name` with `~` and environment variables expanded.
+    pub safe fn reovim_upcall_l3_expand_env(name: &core::ffi::CStr) -> Vec<u8>;
     /// Lends line `lnum` of `buf`, without its NUL, to `read`, which does not read another line.
     pub safe fn reovim_upcall_l2s_ml_with_line(
         buf: reovim_base::typed_refs::LiveBuffer<'_>,
@@ -158,7 +160,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     pub safe fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub safe fn reovim_upcall_l6s_redraw_all_later(kind: i32);
-    pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
     #[cfg(not(unix))]
     pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
     pub safe fn reovim_upcall_l6s_redraw_later(

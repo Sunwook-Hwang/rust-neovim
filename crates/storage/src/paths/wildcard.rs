@@ -6,11 +6,11 @@ use super::retired::{
 use super::{separator, with_url_bytes};
 use core::{
     ffi::{CStr, c_char},
-    ptr, slice,
+    slice,
 };
-use reovim_base::allocation::reovim_xfree;
 use reovim_base::found_names::FoundNames;
 use reovim_base::text::length;
+use std::ffi::CString;
 
 const EW_DIR: i32 = 0x01;
 const EW_FILE: i32 = 0x02;
@@ -99,38 +99,18 @@ pub(super) fn add_file(found: &mut FoundNames, name: &CStr, expand: i32, platfor
 
 /// What the command or, after a `=`, the expression in the backticks of `pattern` gives.
 fn backtick_output(pattern: &[u8], expand: i32) -> Option<Vec<u8>> {
-    let mut command = pattern.get(1..pattern.len().checked_sub(1)?)?.to_vec();
-    command.push(0);
-    // SAFETY: `command` ends with a NUL. The output is null or an allocated string, which is freed
-    // after it was copied.
-    unsafe {
-        let output = if command[0] == b'=' {
-            crate::upcalls::reovim_upcall_l4e_e_eval_to_string(
-                command.as_mut_ptr().add(1).cast(),
-                true,
-                false,
-            )
-            .cast::<u8>()
-        } else {
-            let flags = if expand & EW_SILENT != 0 {
-                K_SHELL_OPT_SILENT
-            } else {
-                0
-            };
-            get_cmd_output(
-                command.as_mut_ptr(),
-                ptr::null_mut(),
-                flags,
-                ptr::null_mut(),
-            )
-        };
-        if output.is_null() {
-            return None;
-        }
-        let text = CStr::from_ptr(output.cast()).to_bytes().to_vec();
-        reovim_xfree(output.cast());
-        Some(text)
+    let command = pattern.get(1..pattern.len().checked_sub(1)?)?;
+    if let Some(expression) = command.strip_prefix(b"=") {
+        let expression = CString::new(expression).ok()?;
+        return crate::upcalls::reovim_upcall_l4e_e_eval_to_string(&expression, true, false)
+            .map(CString::into_bytes);
     }
+    let flags = if expand & EW_SILENT != 0 {
+        K_SHELL_OPT_SILENT
+    } else {
+        0
+    };
+    get_cmd_output(&CString::new(command).ok()?, flags)
 }
 
 /// Adds the files that the lines name which the backticks of `pattern` give. Returns the number of

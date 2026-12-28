@@ -110,7 +110,6 @@ impl StorageError<'_> {
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
 pub(crate) use crate::environment::users::current_username;
-use crate::environment::users::entry_os_get_uname as os_get_uname;
 #[cfg(unix)]
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 use crate::fileio::read::readfile;

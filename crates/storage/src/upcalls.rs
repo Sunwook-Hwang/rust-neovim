@@ -169,13 +169,6 @@ unsafe extern "C-unwind" {
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
     pub safe fn reovim_upcall_l5i_os_breakcheck();
     // PR A4k (`paths` core 9 modules)
-    pub fn reovim_upcall_l4e_e_eval_to_string(a: *mut c_void, b: bool, c: bool) -> *mut c_void;
-    pub fn reovim_upcall_l2_path_get_cmd_output(
-        cmd: *mut u8,
-        infile: *mut u8,
-        flags: i32,
-        len: *mut usize,
-    ) -> *mut u8;
 
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
@@ -348,6 +341,17 @@ pub fn arabic_shaping() -> bool {
 
 // The lists are lent here, so the Rust ABI is used.
 unsafe extern "Rust" {
+    /// The text that `expression` evaluates to, `None` when it fails.
+    pub safe fn reovim_upcall_l4e_e_eval_to_string(
+        expression: &core::ffi::CStr,
+        join: bool,
+        simple: bool,
+    ) -> Option<std::ffi::CString>;
+    /// What the shell writes for `cmd`; `None`, and the user knows why, when it did not run.
+    pub safe fn reovim_upcall_l2_path_get_cmd_output(
+        cmd: &core::ffi::CStr,
+        flags: i32,
+    ) -> Option<Vec<u8>>;
     /// `source` with `~` and environment variables expanded, up to the longest path name. With
     /// `one` the text is one file name, so a `~` after a space is kept.
     pub safe fn reovim_upcall_l2_path_expand_env_save_opt(

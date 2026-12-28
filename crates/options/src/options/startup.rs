@@ -1,5 +1,6 @@
 //! Startup and teardown controllers preserve Native service and ownership order.
 use super::*;
+use crate::environment::stdpaths::user_state_subpath;
 use crate::typed_refs::{BufferRef, buf};
 option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     super::option_retired::langmap_init();
@@ -8,13 +9,11 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     initial::reovim_set_init_default_backupskip();
     initial::reovim_set_init_default_cdpath();
     let indices = &super::option_retired::STARTUP_INDICES;
-    let backup=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(c"backup".as_ptr().cast(),2,true);let length=bytes(backup).len();
-    let backup=crate::allocation::xrealloc(backup.cast(),length+3).cast::<u8>();
-    ptr::copy(backup,backup.add(2),length+1);ptr::copy_nonoverlapping(b".,".as_ptr(),backup,2);
-    lifecycle::change_option_default(indices[0],DefaultValue::Text(OptionText::from_raw(backup)));
+    let backup=[b".,",user_state_subpath(c"backup",2,true).as_slice()].concat();
+    lifecycle::change_option_default(indices[0],DefaultValue::Text(OptionText::copy_of(&backup)));
     for (slot,name) in [(1,c"view"),(2,c"swap"),(3,c"undo")] {
-        let value=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(name.as_ptr().cast(),2,true);
-        lifecycle::change_option_default(indices[slot],DefaultValue::Text(OptionText::from_raw(value)));
+        let value=user_state_subpath(name,2,true);
+        lifecycle::change_option_default(indices[slot],DefaultValue::Text(OptionText::copy_of(&value)));
     }
     let runtime=crate::upcalls_l4_eval::reovim_upcall_l4e_runtimepath_default(clean);
     if let Some(runtime) = runtime {
@@ -36,20 +35,20 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     reovim_didset_options();
     crate::upcalls_l3::reovim_upcall_l3_spell_table_init();
     initial::reovim_set_init_expand_env();
-    if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
+    if crate::environment::access::env_exists(c"NVIM_NOTTYFAST",false) {
         set_value_or_report(indices[6],GivenValue::Boolean(false),0);
     }
     if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
         crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(&mut buffer);
     }
-    if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
+    if crate::environment::access::env_exists(c"MLTERM",false) {
         set_value_or_report(indices[7],GivenValue::Boolean(true),0);
     }
     reovim_didset_options2();
     crate::environment::locale::lang_init();
     initial::set_init_fenc_default();
     // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
-    initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang());
+    crate::environment::locale::with_mess_lang(initial::reovim_set_helplang_default);
 });
 pub fn reovim_set_init_2(_headless: bool) {
     // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.

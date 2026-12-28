@@ -90,9 +90,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
-    pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
     pub safe fn reovim_upcall_l4e_e_eval_init();
-    pub fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
     pub safe fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
     pub safe fn reovim_upcall_l4e_e_timer_teardown();
@@ -254,6 +252,12 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_t_shellescape(text: &[u8], special: B, newline: B) -> Vec<u8>;
     pub safe fn reovim_upcall_l4e_t_strcase_save(text: &[u8], upper: B) -> Vec<u8>;
     pub safe fn reovim_upcall_l4e_t_transstr(text: &[u8], untab: B) -> Vec<u8>;
+    /// The text that `expression` evaluates to, `None` when it fails.
+    pub safe fn reovim_upcall_l4e_e_eval_to_string(
+        expression: &core::ffi::CStr,
+        join: B,
+        simple: B,
+    ) -> Option<std::ffi::CString>;
     /// The text that `expression` evaluates to, `None` when it fails. Its text is locked, and it
     /// runs in the sandbox when asked for.
     pub safe fn reovim_upcall_l4e_e_eval_to_string_safe(
@@ -405,6 +409,8 @@ unsafe extern "Rust" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// How many bytes of `text` the expression at its start has. It is not evaluated.
+    pub safe fn reovim_upcall_l4e_e_expression_length(text: &core::ffi::CStr) -> usize;
     /// The value of `text`, which must be one expression; `None` after an error.
     pub safe fn reovim_upcall_l4e_e_eval_expr(text: &core::ffi::CStr) -> Option<Tv>;
     /// Tells the watchers of `dict` that `key` got the value `new`, or lost its value, which was `old`.
@@ -729,6 +735,14 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_unref(_: &core::ffi::CStr) {}
     #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_e_eval_to_string(
+        _: &core::ffi::CStr,
+        _: B,
+        _: B,
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+    #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_eval_to_string_safe(
         _: &core::ffi::CStr,
         _: B,
@@ -834,6 +848,10 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_expression_length(_: &core::ffi::CStr) -> usize {
+        0
+    }
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_filter_command(
         _: &core::ffi::CStr,
         _: Option<&core::ffi::CStr>,
@@ -845,12 +863,10 @@ mod link_test_stubs {
 
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_dump_userfunc_stats();
-        reovim_upcall_l4e_e_eval_to_string(V, B, B) -> V;
         reovim_upcall_l4e_e_gc_collect(B) -> B;
         reovim_upcall_l4e_e_invoke_all_defer();
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
         reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
-        reovim_upcall_l4e_e_skip_expr(*mut *mut u8, V) -> N;
         reovim_upcall_l4e_e_timer_teardown();
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;

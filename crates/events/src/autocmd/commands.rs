@@ -3,6 +3,7 @@ use super::{
     consume_flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry,
     white,
 };
+use crate::environment::expand::expand_env_owned;
 use crate::event::multiqueue::Queue;
 use crate::value::ex_command::ExCommand;
 use core::cell::Cell;
@@ -276,12 +277,15 @@ pub(crate) fn group(arg: &CStr, delete: bool) {
         super::retired::reovim_autocmd_command_message(4, None, 0);
     }
 }
+fn blank_length(text: &[u8]) -> usize {
+    text.iter().take_while(|&&byte| white(byte)).count()
+}
 /// `:autocmd`
 pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
     let (mut arg, force) = (e.arg_start(), e.forceit);
     // SAFETY: Caller guarantees `arg` is a mutable NUL-terminated C string.
     unsafe {
-        let mut environment = ptr::null_mut::<u8>();
+        let mut environment;
         let arg_start = arg;
         let expanded;
         let mut once = false;
@@ -301,7 +305,8 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
         else {
             return;
         };
-        let mut pattern = crate::text::reovim_text_skipwhite(arg.add(event_end));
+        let mut pattern = arg.add(event_end);
+        pattern = pattern.add(blank_length(CStr::from_ptr(pattern.cast()).to_bytes()));
         let mut cmd;
         if *pattern == b'|' {
             e.set_next_in_arg(Some(pattern.add(1).offset_from(arg_start) as usize));
@@ -323,15 +328,14 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
                     *SHELLSLASH = 1;
                     old
                 };
-                environment = super::retired::expand_env_save(pattern);
+                environment = expand_env_owned(CStr::from_ptr(pattern.cast()));
+                environment.push(0);
                 if !SHELLSLASH.is_null() {
                     *SHELLSLASH = saved;
                 }
-                if !environment.is_null() {
-                    pattern = environment;
-                }
+                pattern = environment.as_mut_ptr();
             }
-            cmd = crate::text::reovim_text_skipwhite(cmd);
+            cmd = cmd.add(blank_length(CStr::from_ptr(cmd.cast()).to_bytes()));
             let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
             let mut cmd_tail = cmd_bytes;
             let mut invalid = false;
@@ -405,7 +409,6 @@ pub fn reovim_autocmd_command(e: &mut ExCommand<'_>) {
                 }
             }
         }
-        reovim_base::array_host::free(environment.cast());
     }
 }
 /// Sets what the argument of `:autocmd` (or `:doautocmd`) completes to. The result is the offset

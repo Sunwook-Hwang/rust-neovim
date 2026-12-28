@@ -29,26 +29,6 @@ pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
     }
 }
 
-pub unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
-    // SAFETY: Caller guarantees `fmt` is a valid NUL-terminated printf format string expecting one signed integer.
-    unsafe {
-        crate::message::semsg_fmt(
-            core::ffi::CStr::from_ptr(fmt.cast()),
-            &[crate::message::FormatArg::Signed(n)],
-        );
-    }
-}
-
-pub unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
-    // SAFETY: Caller guarantees `fmt` and `s` are valid NUL-terminated strings.
-    unsafe {
-        crate::message::semsg_fmt(
-            core::ffi::CStr::from_ptr(fmt.cast()),
-            &[crate::message::FormatArg::from_ptr(s)],
-        );
-    }
-}
-
 pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }

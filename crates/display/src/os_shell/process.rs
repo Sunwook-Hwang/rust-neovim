@@ -134,7 +134,8 @@ fn run(r: &mut Request) -> (i32, Vec<u8>) {
 }
 #[cfg(windows)]
 mod windows {
-    use crate::environment::{reovim_os_getenv, reovim_os_setenv, reovim_restore_env_var};
+    use crate::environment::access::{getenv_bytes, os_setenv, os_unsetenv};
+    use std::ffi::CString;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetConsoleOutputCP() -> u32;
@@ -143,12 +144,11 @@ mod windows {
         fn SetConsoleCP(cp: u32) -> i32;
     }
     const NAME: &core::ffi::CStr = c"NoDefaultCurrentDirectoryInExePath";
-    pub(super) fn prepare() -> (*mut u8, u32, u32) {
+    pub(super) fn prepare() -> (Option<CString>, u32, u32) {
+        let old = getenv_bytes(NAME).and_then(|value| CString::new(value).ok());
+        os_setenv(NAME, c"1", true);
         // SAFETY: Queries/updates Windows console codepage and env var on the main thread.
         unsafe {
-            let key = NAME.as_ptr().cast();
-            let old = reovim_os_getenv(key);
-            reovim_os_setenv(key, c"1".as_ptr().cast(), 1);
             let output = GetConsoleOutputCP();
             let input = GetConsoleCP();
             SetConsoleOutputCP(65001);
@@ -156,10 +156,13 @@ mod windows {
             (old, output, input)
         }
     }
-    pub(super) fn restore((old, output, input): (*mut u8, u32, u32)) {
-        // SAFETY: Restores Windows console codepage and env var saved by `prepare`.
+    pub(super) fn restore((old, output, input): (Option<CString>, u32, u32)) {
+        match old {
+            Some(old) => os_setenv(NAME, &old, true),
+            None => os_unsetenv(NAME),
+        };
+        // SAFETY: Restores the Windows console codepages saved by `prepare`.
         unsafe {
-            reovim_restore_env_var(NAME.as_ptr().cast(), old, true);
             SetConsoleOutputCP(output);
             SetConsoleCP(input);
         }

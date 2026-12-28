@@ -177,12 +177,7 @@ pub mod native {
         // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.
         unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
     }
-    pub(crate) use crate::environment::access::reovim_os_getenv as os_getenv;
     pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
-    pub(crate) use crate::environment::reovim_os_copy_fullenv as os_copy_fullenv;
-    pub(crate) use crate::environment::reovim_os_get_fullenv_size as os_get_fullenv_size;
-    pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
-    pub(crate) use crate::environment::stdpaths::entry_stdpaths_get_xdg_var as stdpaths_get_xdg_var;
     pub(crate) use crate::filesystem::os_isdir;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::profile_retired::profile_msg;
@@ -203,19 +198,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;
     pub(crate) use crate::value::buffer::retired::entry_find_buffer as find_buffer;
-    pub(crate) unsafe extern "C" fn vim_env_iter(
-        a0: i8,
-        a1: *const u8,
-        a2: *const c_void,
-        a3: *mut *const u8,
-        a4: *mut usize,
-    ) -> *const c_void {
-        // SAFETY: Caller supplies valid NUL-terminated `a1`/`a2` and writable out-pointers `a3`/`a4`.
-        unsafe {
-            crate::environment::reovim_vim_env_iter(a0 as core::ffi::c_char, a1, a2.cast(), a3, a4)
-                .cast()
-        }
-    }
 }
 use native::*;
 

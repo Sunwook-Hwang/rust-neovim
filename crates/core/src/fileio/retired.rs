@@ -73,20 +73,10 @@ const EVENT_FILTERREADPRE: i32 = 63;
 const EVENT_STDINREADPRE: i32 = 108;
 
 #[cfg(unix)]
-pub(crate) const TEMP_CANDIDATES: [*const u8; 4] = [
-    c"$TMPDIR".as_ptr().cast(),
-    c"/tmp".as_ptr().cast(),
-    c".".as_ptr().cast(),
-    c"~".as_ptr().cast(),
-];
+pub(crate) const TEMP_CANDIDATES: [&CStr; 4] = [c"$TMPDIR", c"/tmp", c".", c"~"];
 #[cfg(windows)]
-pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
-    c"$TMPDIR".as_ptr().cast(),
-    c"$TMP".as_ptr().cast(),
-    c"$TEMP".as_ptr().cast(),
-    c"$USERPROFILE".as_ptr().cast(),
-    c"".as_ptr().cast(),
-];
+pub(crate) const TEMP_CANDIDATES: [&CStr; 5] =
+    [c"$TMPDIR", c"$TMP", c"$TEMP", c"$USERPROFILE", c""];
 
 #[allow(non_upper_case_globals)]
 pub static vim_tempdir_dp: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -642,12 +632,6 @@ pub fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
     }
     crate::filesystem::attributes::reovim_os_free_acl(acl);
     i32::from(copied)
-}
-
-pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated source and destination path pointers.
-    let (from_cstr, to_cstr) = unsafe { (CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())) };
-    vim_copyfile_cstr(from_cstr, to_cstr)
 }
 
 pub fn c_vim_deltempdir() {

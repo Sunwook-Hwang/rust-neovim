@@ -1901,8 +1901,6 @@ pub mod window;
 
 pub mod control;
 
-pub mod headers;
-
 pub mod list;
 
 pub mod chain;

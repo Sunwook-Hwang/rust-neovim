@@ -558,7 +558,6 @@ fn cluster_at(text: LineText<'_>, offset: usize) -> usize {
     cluster_len_cstr(&bytes_with_nul[clamped..])
 }
 
-use crate::text::reovim_text_skipwhite as whitespace;
 const INVALID_EXPRESSION: &CStr = c"E15: Invalid expression: \"%s\"";
 const TRAILING_CHARACTERS: &CStr = c"E488: Trailing characters: %s";
 const STRAY_CURLY: &CStr = c"E1278: Stray '}' without a matching '{': %s";

@@ -2,9 +2,9 @@
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
 pub mod case_compare;
 use std::borrow::Cow;
-use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use crate::cstr_arg::CStrArg;
 use crate::ffi::libc_ext::strnlen;
 use crate::unicode::{CharTable, WidthTable};
 
@@ -35,68 +35,6 @@ pub unsafe fn length(p: *const u8) -> usize {
     // SAFETY: the host guarantees a terminated byte string; CStr accepts invalid UTF-8.
     unsafe { std::ffi::CStr::from_ptr(p.cast()).count_bytes() }
 }
-
-#[inline(always)]
-fn matches<const KIND: u8>(c: u8) -> bool {
-    match KIND {
-        0 => matches!(c, b' ' | b'\t'),
-        1 => c.is_ascii_digit(),
-        2 => matches!(c, b'0' | b'1'),
-        _ => c.is_ascii_hexdigit(),
-    }
-}
-
-unsafe fn scan<const KIND: u8, const SEEK: bool>(mut p: *const u8) -> *mut u8 {
-    // SAFETY: terminated input; seeking stops at NUL.
-    unsafe {
-        loop {
-            let c = *p;
-            if (SEEK && c == 0) || matches::<KIND>(c) == SEEK {
-                break;
-            }
-            p = p.add(1);
-        }
-        p.cast_mut()
-    }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<0, false>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<1, false>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skipbin(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<2, false>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-#[inline(always)]
-pub unsafe fn entry_skiphex(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<3, false>(p) }
-}
-/// # Safety
-/// Same terminated/bounded input contract as the C entry point.
-pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
-    // SAFETY: each probe stays within the host's terminated input.
-    unsafe { scan::<0, true>(p) }
-}
-
-pub use entry_skipbin as reovim_text_skipbin;
-pub use entry_skipdigits as reovim_text_skipdigits;
-pub use entry_skiphex as reovim_text_skiphex;
-pub use entry_skiptowhite as reovim_text_skiptowhite;
-pub use entry_skipwhite as reovim_text_skipwhite;
 
 /// Copies the value of `:set opt=value` up to the first unescaped blank, dropping
 /// the backslash of each escaped character. Returns the copy and the bytes consumed.
@@ -153,16 +91,11 @@ pub fn skip_escaped_offset(bytes: &[u8]) -> usize {
     i
 }
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+/// `skiptowhite_esc()`: the end of the word at `text`, where a blank may be escaped.
 #[unsafe(export_name = "skiptowhite_esc")]
-pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
-    // SAFETY: caller supplies a readable NUL-terminated byte string.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(p, length(p));
-        p.add(skip_escaped_offset(bytes)).cast_mut()
-    }
+pub extern "C" fn reovim_text_skip_escaped(text: CStrArg<'_>) -> *mut u8 {
+    let bytes = text.text().to_bytes();
+    bytes[skip_escaped_offset(bytes)..].as_ptr().cast_mut()
 }
 #[inline(always)]
 fn hex(c: i32) -> i32 {
@@ -366,21 +299,6 @@ pub fn strlcpy_bytes(dst: &mut [u8], src: &[u8]) -> usize {
     src.len()
 }
 
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn entry_xstrlcpy(dst: *mut u8, src: *const u8, n: usize) -> usize {
-    // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint NUL-terminated `src`.
-    unsafe {
-        let src_bytes = core::slice::from_raw_parts(src, length(src));
-        if n == 0 {
-            return src_bytes.len();
-        }
-        strlcpy_bytes(core::slice::from_raw_parts_mut(dst, n), src_bytes)
-    }
-}
-pub use entry_xstrlcpy as reovim_text_strlcpy;
-
 /// Appends `src` onto the NUL-terminated string in `dst`, returning the untruncated total length.
 #[inline]
 pub fn strlcat_bytes(dst: &mut [u8], src: &[u8]) -> usize {
@@ -389,39 +307,6 @@ pub fn strlcat_bytes(dst: &mut [u8], src: &[u8]) -> usize {
     };
     used + strlcpy_bytes(&mut dst[used..], src)
 }
-
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) -> usize {
-    // SAFETY: caller supplies `n` writable bytes at `dst` and NUL-terminated `src`.
-    unsafe {
-        let used = strnlen(dst.cast(), n);
-        let len = length(src);
-        if used == n {
-            return n + len;
-        }
-        let dst_addr = dst.addr();
-        let src_addr = src.addr();
-        let disjoint =
-            src_addr.saturating_add(len + 1) <= dst_addr || dst_addr.saturating_add(n) <= src_addr;
-        if disjoint {
-            let dst_buf = core::slice::from_raw_parts_mut(dst, n);
-            let src_buf = if len == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(src, len)
-            };
-            return used + strlcpy_bytes(&mut dst_buf[used..], src_buf);
-        }
-        let copied = len.min(n - used - 1);
-        // Capture the length before writing; overlapping regions retain memmove semantics.
-        ptr::copy(src, dst.add(used), copied);
-        *dst.add(used + copied) = 0;
-        used + len
-    }
-}
-pub use entry_xstrlcat as reovim_text_strlcat;
 
 /// A buffer's 'fileformat', which decides how a non-printable CR is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -819,22 +704,6 @@ pub fn parse_list_range(text: &[u8]) -> (Option<ListRange>, usize) {
     (Some(range), at)
 }
 
-/// # Safety
-/// Text is readable through its first nonblank byte or NUL.
-pub unsafe fn reovim_text_white_columns(text: *const u8) -> isize {
-    // SAFETY: `reovim_text_skipwhite` returns a pointer within the same NUL-terminated string.
-    unsafe { reovim_text_skipwhite(text).offset_from(text) }
-}
-
-#[repr(C)]
-pub struct KeyValue {
-    pub key: i32,
-    pub value: *mut u8,
-    pub length: usize,
-}
-
-pub use entry_xstrlcpy as xstrlcpy;
-
 /// Returns `true` if every byte in `value` is ASCII alphanumeric or present in `allowed`.
 #[inline]
 pub fn is_valid_option_name(value: &[u8], allowed: &[u8]) -> bool {
@@ -996,23 +865,6 @@ pub fn strrep_bytes(source: &[u8], needle: &[u8], replacement: &[u8]) -> Option<
     }
     out.extend_from_slice(rest);
     Some(out)
-}
-
-/// # Safety
-/// `a` and `b` must be valid NUL-terminated C strings. Returns an `xmalloc`-owned NUL-terminated string.
-pub unsafe fn concat_str_cstr(a: *const u8, b: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees valid NUL-terminated strings.
-    unsafe {
-        let ab = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
-        let bb = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
-        let total = ab.len() + bb.len();
-        let out = crate::allocation::reovim_xmalloc(total + 1).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(out, total + 1);
-        dst[..ab.len()].copy_from_slice(ab);
-        dst[ab.len()..total].copy_from_slice(bb);
-        dst[total] = 0;
-        out
-    }
 }
 
 /// Pure Safe Rust signed decimal `i64` parser matching `strtoimax(..., 10)` clamping & overflow.

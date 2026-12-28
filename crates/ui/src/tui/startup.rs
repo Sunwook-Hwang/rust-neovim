@@ -20,8 +20,8 @@ fn term_name() -> Option<Vec<u8>> {
             // Also with $TERM set: this turns on the console's escape sequence processing.
             crate::os_win_console::reovim_os_tty_guess_term(&mut guessed, 1, 0);
             if term.is_none() && !guessed.is_null() {
-                crate::environment::reovim_os_setenv(c"TERM".as_ptr().cast(), guessed, 1);
                 let name = core::ffi::CStr::from_ptr(guessed.cast());
+                crate::environment::access::os_setenv(c"TERM", name, true);
                 return Some(name.to_bytes().to_vec());
             }
         }

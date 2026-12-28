@@ -306,9 +306,9 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_expand_env_save_opt;
     let _: fn(&core::ffi::CStr, bool) -> Vec<u8> =
         crate::upcall_exports_l2::reovim_upcall_l2_path_expand_env_save_opt;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, i32) -> Option<Vec<u8>> =
         reovim_storage::upcalls::reovim_upcall_l2_path_get_cmd_output;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, i32) -> Option<Vec<u8>> =
         reovim_display::upcall_exports::reovim_upcall_l2_path_get_cmd_output;
     let _: fn(&[&core::ffi::CStr], i32) -> Option<reovim_base::found_names::FoundNames> =
         reovim_storage::upcalls::reovim_upcall_l2_path_os_expand_wildcards;
@@ -426,10 +426,8 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_verbose_leave;
     let _: fn(&core::ffi::CStr, bool) -> Option<reovim_base::found_names::FoundNames> =
         reovim_text::upcalls::reovim_upcall_l4e_alist_exp;
-    let _: unsafe extern "C-unwind" fn(*const u8, *mut u8, i32) =
-        reovim_text::upcalls::reovim_upcall_l3_expand_env;
-    let _: unsafe extern "C-unwind" fn(*const u8, *mut u8, i32) =
-        crate::upcall_exports_l3::reovim_upcall_l3_expand_env;
+    let _: fn(&core::ffi::CStr) -> Vec<u8> = reovim_text::upcalls::reovim_upcall_l3_expand_env;
+    let _: fn(&core::ffi::CStr) -> Vec<u8> = crate::upcall_exports_l3::reovim_upcall_l3_expand_env;
     #[cfg(not(unix))]
     {
         let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> bool =

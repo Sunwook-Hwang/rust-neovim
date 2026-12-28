@@ -527,10 +527,6 @@ pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 
 // Former `static` helpers the host names.
 
-retired_shim!(
-    /// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
-    expand_environment(source: *const u8, out: *mut u8, capacity: usize, escape: bool, one: bool, start: *const u8) => { crate::environment::expand::reovim_expand_env_esc(source, out, capacity as i32, escape, one, start); }
-);
 /// `_(text)`: the build has no libintl, so `_()` is the identity.
 pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
     text

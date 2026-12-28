@@ -182,18 +182,10 @@ pub fn reovim_upcall_l3_spell_wordlist_set(name: &CStr) {
     crate::spell::retired::reovim_spell_wordlist_set(name);
 }
 
-/// # Safety
-/// Forwards `environment::reovim_expand_env` for `reovim-text::spell_language`.
+/// `name` with `~` and environment variables expanded, for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_expand_env")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_expand_env(
-    src: *const u8,
-    dst: *mut u8,
-    dstlen: i32,
-) {
-    // SAFETY: caller guarantees NUL-terminated `src` and writable `dst` of `dstlen` bytes.
-    unsafe {
-        crate::environment::reovim_expand_env(src, dst, dstlen);
-    }
+pub fn reovim_upcall_l3_expand_env(name: &CStr) -> Vec<u8> {
+    crate::environment::expand::expand_env_owned(name)
 }
 
 /// # Safety

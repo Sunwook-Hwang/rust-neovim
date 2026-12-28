@@ -3,7 +3,6 @@ use super::{cache, complete, script_info, source};
 use crate::script::api_own::clear_error as api_clear_error;
 use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
-    environment::expand::expand_env,
     message::{FormatArg, emsg_cstr, semsg_fmt, smsg_fmt},
     message::{reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave},
     script::{Call, Keep, api_object::integer, api_own::OwnedError},

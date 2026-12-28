@@ -202,7 +202,11 @@ e!(
 e!(safe reovim_upcall_l4d_decor_conceal_line, (w: reovim_base::typed_refs::LiveWindow<'_>, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
 
 // L4 display (`os_shell`) upcall exports.
-e!(reovim_upcall_l2_path_get_cmd_output, (cmd: *mut u8, infile: *mut u8, flags: N, len: *mut usize) -> *mut u8, crate::os_shell::command::entry_get_cmd_output(cmd, infile, flags, len));
+/// What the shell writes for `cmd`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2_path_get_cmd_output(cmd: &core::ffi::CStr, flags: N) -> Option<Vec<u8>> {
+    crate::os_shell::command::command_output(cmd, flags)
+}
 /// What the shell expands `patterns` to.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l2_path_os_expand_wildcards(

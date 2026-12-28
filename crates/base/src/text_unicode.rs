@@ -2,10 +2,7 @@
 use crate::grapheme::{cluster_len_slice, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
-use crate::utf8::{
-    byte_length_slice, decode_bounded_slice, decode_with_length, decode_with_length_slice,
-    lead_length,
-};
+use crate::utf8::{byte_length_slice, decode_bounded_slice, decode_with_length_slice, lead_length};
 use crate::utf8proc::fold_single;
 use std::ptr;
 
@@ -215,20 +212,6 @@ fn cp_bounds_bytes(bytes: &[u8], offset: usize, size: usize) -> CharBounds {
     }
 }
 
-/// # Safety
-/// base..p+size is readable, base<=p, size>0, and offsets fit C's int contract.
-pub unsafe fn reovim_text_cp_bounds(base: *const u8, p: *const u8, size: i32) -> CharBounds {
-    // SAFETY: caller guarantees `base..p+size` is readable with `base <= p` and `size > 0`.
-    let (bytes, offset) = unsafe {
-        let offset = p.offset_from(base) as usize;
-        (
-            core::slice::from_raw_parts(base, offset + size as usize),
-            offset,
-        )
-    };
-    cp_bounds_bytes(bytes, offset, size as usize)
-}
-
 #[inline]
 pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
     if !bom || binary {
@@ -249,18 +232,6 @@ pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
 pub unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
     // SAFETY: `p` is a readable NUL-terminated C string.
     unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() == text }
-}
-/// # Safety
-/// pp and its terminated input are readable; pp is writable.
-pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
-    // SAFETY: the original decoding boundary is readable.
-    unsafe {
-        let p = *pp;
-        let (n, c) = decode_with_length(p);
-        // A literal NUL does not advance; an overlong encoding of zero does.
-        *pp = p.add(if *p == 0 { 0 } else { n });
-        c
-    }
 }
 /// Returns the prefix byte count to skip for legacy `"2byte-"` / `"8bit-"` encoding names.
 #[inline]

@@ -1,6 +1,6 @@
 //! Process identity, hostname, and application scheduling policy.
 #[cfg(windows)]
-use crate::text::reovim_text_strlcpy;
+use crate::text::strlcpy_bytes;
 
 #[cfg(unix)]
 use crate::libc_ext::gethostname;
@@ -49,7 +49,7 @@ fn write_windows_hostname(dst: &mut [u8], wide: &mut [u16]) {
             crate::upcalls::semsg(msg);
             return;
         }
-        reovim_text_strlcpy(dst.as_mut_ptr(), utf8, dst.len());
+        strlcpy_bytes(dst, core::ffi::CStr::from_ptr(utf8.cast()).to_bytes());
         crate::allocation::xfree(utf8.cast());
     }
 }

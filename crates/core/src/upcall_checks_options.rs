@@ -37,7 +37,10 @@ check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (*const u8) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_option_has_type, (i32, i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_reset_modifiable, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_set_helplang_default, (*const u8));
+check_upcall_opt!(
+    reovim_upcall_opt_or_c_set_helplang_default,
+    (Option<reovim_base::cstr_arg::CStrArg<'_>>)
+);
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_1, (bool));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_2, (bool));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_3, ());

@@ -1,8 +1,7 @@
 //! XDG directory lookup, application names, and editor-specific subpaths.
 use super::{access, expand};
-use crate::allocation::xmemdupz;
 use crate::filesystem::tempdir;
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use std::ffi::CString;
 
 const CONFIG: usize = 0;
@@ -177,11 +176,6 @@ pub fn appname_bytes(namelike: bool) -> Vec<u8> {
     bytes
 }
 
-fn alloc_cstr(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is a valid Rust slice; `xmemdupz` allocates a NUL-terminated copy.
-    unsafe { xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
-}
-
 pub(crate) fn appname_is_valid() -> bool {
     let bytes = appname_bytes(false);
     appname_bytes_valid(
@@ -225,11 +219,7 @@ pub fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
     value
 }
 
-pub extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
-    stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
-}
-
-pub(crate) fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
+pub fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     let dir = stdpaths_get_xdg_var_bytes(index)?;
     let mut app = appname_bytes(false);
     if cfg!(windows) && matches!(index, DATA | STATE) {
@@ -251,10 +241,6 @@ pub(crate) fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     Some(result)
 }
 
-pub extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
-    get_xdg_home_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
-}
-
 fn user_subpath_bytes(index: usize, name_bytes: &[u8]) -> Vec<u8> {
     let base = get_xdg_home_bytes(index).unwrap_or_default();
     concat_path_bytes(
@@ -269,38 +255,11 @@ pub(crate) fn user_conf_subpath_cstr(name: &CStr) -> Vec<u8> {
     user_subpath_bytes(CONFIG, name.to_bytes_with_nul())
 }
 
-pub fn stdpaths_user_conf_subpath(name: &CStr) -> *mut u8 {
-    let bytes = user_subpath_bytes(CONFIG, name.to_bytes());
-    alloc_cstr(&bytes)
-}
-
 /// `name` in the state directory of the user, with `trailing` separators after it.
 pub fn user_state_subpath(name: &CStr, trailing: usize, escape_commas: bool) -> Vec<u8> {
     let path = user_subpath_bytes(STATE, name.to_bytes());
     format_state_subpath(&path, trailing, escape_commas, PATHSEP).unwrap_or(path)
 }
-
-pub extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
-    stdpaths_get_xdg_var_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
-}
-
-pub extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
-    get_xdg_home_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
-}
-
-/// # Safety
-/// Retains Neovim's `stdpaths_user_state_subpath` C entry point contract.
-pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
-    fname: *const u8,
-    trailing_pathseps: usize,
-    escape_commas: bool,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `fname`.
-    let name = unsafe { CStr::from_ptr(fname.cast()) };
-    alloc_cstr(&user_state_subpath(name, trailing_pathseps, escape_commas))
-}
-
-pub use entry_stdpaths_user_state_subpath as stdpaths_user_state_subpath;
 
 #[cfg(test)]
 mod tests {
