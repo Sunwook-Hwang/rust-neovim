@@ -85,7 +85,7 @@ safe_entry!("object_to_color",entry_object_to_color,(val:ApiObject,key:CStrArg<'
 safe_entry!("hl_inspect",entry_hl_inspect,(attr:i32,arena:Option<&mut Arena>)->ApiArray,
     super::hl_inspect_safe(attr,arena));
 
-/// C entry point for `hlattrs2dict`; Rust callers use [`dictionary::collect_hlattrs_entries`].
+/// C entry point for `hlattrs2dict`; Rust callers use [`dictionary::for_each_hlattrs_pair`].
 ///
 /// # Safety
 /// `hl` (and `hl_attrs` when non-null and distinct from `hl`) point to live `ApiDict` buffers with

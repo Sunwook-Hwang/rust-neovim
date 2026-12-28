@@ -306,52 +306,6 @@ enum HlDictValue {
     Int(i64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HlDictEntry {
-    /// Whether it is one of the flags, which can have a dictionary of their own.
-    pub(crate) to_attrs: bool,
-    key: &'static ::core::ffi::CStr,
-    value: HlDictValue,
-}
-
-pub(crate) struct HlDictEntries {
-    items: [HlDictEntry; 24],
-    len: usize,
-}
-
-impl HlDictEntries {
-    fn new() -> Self {
-        Self {
-            items: [HlDictEntry {
-                to_attrs: false,
-                key: c"",
-                value: HlDictValue::Bool(false),
-            }; 24],
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, to_attrs: bool, key: &'static ::core::ffi::CStr, value: HlDictValue) {
-        debug_assert!(self.len < self.items.len());
-        self.items[self.len] = HlDictEntry {
-            to_attrs,
-            key,
-            value,
-        };
-        self.len += 1;
-    }
-
-    pub(crate) fn as_slice(&self) -> &[HlDictEntry] {
-        &self.items[..self.len]
-    }
-}
-
-impl HlDictEntry {
-    pub(crate) fn pair(&self) -> ApiPair {
-        self.value.pair(self.key)
-    }
-}
-
 /// Hands each `hlattrs2dict` entry of `value` to `add`, in the order of the dictionary.
 #[inline(always)]
 fn for_each_hlattrs_entry(
@@ -420,13 +374,34 @@ fn for_each_hlattrs_entry(
     }
 }
 
-/// The `hlattrs2dict` entries of `value`, in the order of the dictionary.
-pub(crate) fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
-    let mut entries = HlDictEntries::new();
+/// [`for_each_hlattrs_entry`] with the pairs of the dictionary; the first argument of `add` tells whether
+/// it is one of the flags, which can have a dictionary of their own.
+#[inline]
+pub(crate) fn for_each_hlattrs_pair(
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+    mut add: impl FnMut(bool, ApiPair),
+) {
     for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
-        entries.push(to_attrs, key, value);
+        add(to_attrs, value.pair(key));
     });
-    entries
+}
+
+/// The most entries that `value` gives: one for each bit of its flags, three colors and "blend".
+pub(crate) fn hlattrs_room(value: HlAttrs, rgb: bool) -> usize {
+    let mask = if rgb {
+        value.rgb_ae_attr
+    } else {
+        value.cterm_ae_attr
+    };
+    mask.count_ones() as usize + 4
+}
+
+/// Whether a flag of `mask` is in the dictionary.
+pub(crate) fn has_listed_flags(mask: i32) -> bool {
+    let listed = FLAGS[..15].iter().fold(0x400, |all, flag| all | flag);
+    mask & listed != 0
 }
 
 impl HlDictValue {
@@ -441,13 +416,9 @@ impl HlDictValue {
 
 /// The `hlattrs2dict` pairs of `value` as one flat dictionary; keys borrow static text.
 pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<Item = ApiPair> {
-    let entries = collect_hlattrs_entries(value, rgb, short);
-    let len = entries.len;
-    entries
-        .items
-        .into_iter()
-        .take(len)
-        .map(|e| e.value.pair(e.key))
+    let mut pairs = Vec::with_capacity(hlattrs_room(value, rgb));
+    for_each_hlattrs_pair(value, rgb, short, |_, pair| pairs.push(pair));
+    pairs.into_iter()
 }
 
 /// Writes the entries of `value` straight into the slots of the dictionary, the flags into those of
@@ -486,49 +457,31 @@ mod tests {
         attrs.cterm_fg_color = 4; // color 3
         attrs.cterm_bg_color = 1; // color 0
 
-        let rgb_entries = collect_hlattrs_entries(attrs, true, true);
+        let entries = |rgb| {
+            let mut entries = Vec::new();
+            for_each_hlattrs_entry(attrs, rgb, true, |to_attrs, key, value| {
+                entries.push((to_attrs, key, value));
+            });
+            assert!(entries.len() <= hlattrs_room(attrs, rgb));
+            entries
+        };
         assert_eq!(
-            rgb_entries.as_slice(),
+            entries(true),
             [
-                HlDictEntry {
-                    to_attrs: true,
-                    key: c"bold",
-                    value: HlDictValue::Bool(true),
-                },
-                HlDictEntry {
-                    to_attrs: false,
-                    key: c"fg",
-                    value: HlDictValue::Int(0x112233),
-                },
-                HlDictEntry {
-                    to_attrs: false,
-                    key: c"blend",
-                    value: HlDictValue::Int(25),
-                },
+                (true, c"bold", HlDictValue::Bool(true)),
+                (false, c"fg", HlDictValue::Int(0x112233)),
+                (false, c"blend", HlDictValue::Int(25)),
             ]
         );
-
-        let cterm_entries = collect_hlattrs_entries(attrs, false, true);
         assert_eq!(
-            cterm_entries.as_slice(),
+            entries(false),
             [
-                HlDictEntry {
-                    to_attrs: true,
-                    key: c"italic",
-                    value: HlDictValue::Bool(true),
-                },
-                HlDictEntry {
-                    to_attrs: false,
-                    key: c"ctermfg",
-                    value: HlDictValue::Int(3),
-                },
-                HlDictEntry {
-                    to_attrs: false,
-                    key: c"ctermbg",
-                    value: HlDictValue::Int(0),
-                },
+                (true, c"italic", HlDictValue::Bool(true)),
+                (false, c"ctermfg", HlDictValue::Int(3)),
+                (false, c"ctermbg", HlDictValue::Int(0)),
             ]
         );
+        assert!(has_listed_flags(attrs.cterm_ae_attr) && !has_listed_flags(0x2000));
     }
 
     #[test]

@@ -91,6 +91,11 @@ pub(super) fn get_group(index: i32) -> Group {
     HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize])
 }
 
+/// What `read` finds in the group at `index`, without a copy of all of it.
+pub(super) fn with_group<R>(index: i32, read: impl FnOnce(&Group) -> R) -> R {
+    HIGHLIGHT_GROUPS.with(|g| read(&g.borrow()[index as usize]))
+}
+
 pub(super) fn set_group(index: i32, value: Group) {
     HIGHLIGHT_GROUPS.with(|g| {
         g.borrow_mut()[index as usize] = value;

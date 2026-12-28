@@ -122,6 +122,10 @@ pub(crate) mod host {
         retired::get_group(index)
     }
     #[inline(always)]
+    pub(crate) fn with_group<R>(index: i32, read: impl FnOnce(&Group) -> R) -> R {
+        retired::with_group(index, read)
+    }
+    #[inline(always)]
     pub(crate) fn set_group(index: i32, value: Group) {
         retired::set_group(index, value);
     }
@@ -507,7 +511,7 @@ pub fn group_name(id: i32) -> &'static CStr {
     if id <= 0 || id > host::groups_len() {
         c""
     } else {
-        host::get_group(id - 1).name
+        host::with_group(id - 1, |group| group.name)
     }
 }
 
@@ -1817,20 +1821,21 @@ pub extern "C" fn reovim_highlight_list_one(id: i32) {
 
 /// The definition of group `id` in `namespace`, or `None` when it has none there.
 fn group_dict(namespace: i32, id: i32, mut arena: Option<&mut Arena>) -> Option<ApiDict> {
-    use crate::highlight::core::{dictionary::collect_hlattrs_entries, namespace::ns_get_hl};
-    let g = host::get_group(id - 1);
+    use crate::highlight::core::{dictionary, namespace::ns_get_hl};
+    let (set, cleared, group_link, group_attr) =
+        host::with_group(id - 1, |g| (g.set != 0, g.cleared, g.link, g.attr));
     let link = if namespace == 0 {
-        g.link
+        group_link
     } else {
-        ns_get_hl(&mut { namespace }, id, true, g.set != 0)
+        ns_get_hl(&mut { namespace }, id, true, set)
     };
-    if link == -1 || (namespace == 0 && g.cleared && g.set == 0) {
+    if link == -1 || (namespace == 0 && cleared && !set) {
         return None;
     }
     let attr = crate::highlight::core::syn_attr2entry(if namespace == 0 {
-        g.attr
+        group_attr
     } else {
-        ns_get_hl(&mut { namespace }, id, false, g.set != 0)
+        ns_get_hl(&mut { namespace }, id, false, set)
     });
     let pair = |key: &'static CStr, value| ApiPair {
         key: ApiString {
@@ -1839,7 +1844,9 @@ fn group_dict(namespace: i32, id: i32, mut arena: Option<&mut Arena>) -> Option<
         },
         value,
     };
-    let mut dict = Slots::pairs(arena.as_deref_mut(), host::attribute_dict_size() + 1);
+    // The entries of `attr`, "default", "link" and "cterm".
+    let room = dictionary::hlattrs_room(attr, true) + dictionary::hlattrs_room(attr, false) + 3;
+    let mut dict = Slots::pairs(arena.as_deref_mut(), room);
     if attr.rgb_ae_attr & 0x2000 != 0 {
         dict.push(pair(c"default", api_object::boolean(true)));
     }
@@ -1847,20 +1854,19 @@ fn group_dict(namespace: i32, id: i32, mut arena: Option<&mut Arena>) -> Option<
     if link > 0 {
         dict.push(pair(c"link", boundary::syn_id2name_api_string(link).into()));
     }
-    for entry in collect_hlattrs_entries(attr, true, true).as_slice() {
-        dict.push(entry.pair());
+    dictionary::for_each_hlattrs_pair(attr, true, true, |_, entry| dict.push(entry));
+    let mut cterm = Slots::EMPTY;
+    if dictionary::has_listed_flags(attr.cterm_ae_attr) {
+        cterm = Slots::pairs(arena, dictionary::hlattrs_room(attr, false));
     }
-    let terminal = collect_hlattrs_entries(attr, false, true);
-    for entry in terminal.as_slice().iter().filter(|entry| !entry.to_attrs) {
-        dict.push(entry.pair());
-    }
-    let flags = terminal.as_slice().iter().filter(|entry| entry.to_attrs);
-    let count = flags.clone().count();
-    if count != 0 {
-        let mut cterm = Slots::pairs(arena, count);
-        for entry in flags {
-            cterm.push(entry.pair());
+    dictionary::for_each_hlattrs_pair(attr, false, true, |is_flag, entry| {
+        if is_flag {
+            cterm.push(entry);
+        } else {
+            dict.push(entry);
         }
+    });
+    if cterm.count() != 0 {
         dict.push(pair(c"cterm", cterm.into_dict().into()));
     }
     Some(dict.into_dict())

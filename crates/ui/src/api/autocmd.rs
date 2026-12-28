@@ -807,7 +807,7 @@ fn collect_autocmds(
             continue;
         }
         for row in autocmd_rows(ev, filter, a.as_deref_mut()) {
-            let mut info = Vec::with_capacity(12);
+            let mut info = helpers::Slots::pairs(a.as_deref_mut(), 12);
             let mut put = |key: &'static CStr, value: Object| {
                 info.push(helpers::pair(key, value));
             };
@@ -863,10 +863,11 @@ fn collect_autocmds(
                 put(c"buf", integer(i64::from(number)));
                 put(c"buffer", integer(i64::from(number)));
             }
-            let info = helpers::arena_dict_of(a.as_deref_mut(), 12, &info);
             output.push(Object {
                 kind: 6,
-                data: ApiData { dict: info },
+                data: ApiData {
+                    dict: info.into_dict(),
+                },
             });
         }
     }
