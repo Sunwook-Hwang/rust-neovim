@@ -1132,7 +1132,7 @@ mod tests {
             skip: 0,
             count: 0,
             flags: 1 | 4 | 0x40,
-            fd: -1,
+            file: None,
             lines_before: 0,
             formats: Formats {
                 unix: 1,
@@ -1191,9 +1191,10 @@ mod tests {
         let out = Output::default();
         assert!(out.text.is_empty() && out.cursor == 0 && out.start == 0);
         assert!(out.encoding.is_empty() && out.temp.is_none() && out.iconv.is_none());
+        assert!(out.file.is_none());
         assert_eq!(
-            (out.fd, out.line, out.format_error, out.bad, out.bytes),
-            (0, 0, 0, 0, 0)
+            (out.line, out.format_error, out.bad, out.bytes),
+            (0, 0, 0, 0)
         );
         assert!(!out.error && !out.converted && !out.not_converted && !out.read_undo);
         assert_eq!(out.hash.total, [0; 2]);

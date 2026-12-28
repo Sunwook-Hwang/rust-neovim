@@ -4592,30 +4592,6 @@ struct PreviewState {
     win_sizes: Vec<i32>,
 }
 
-enum CmdTextBuf {
-    Stack([u8; 256], usize),
-    Heap(Vec<u8>),
-}
-
-impl CmdTextBuf {
-    fn copy_from(bytes: &[u8]) -> Self {
-        if bytes.len() <= 256 {
-            let mut buf = [0u8; 256];
-            buf[..bytes.len()].copy_from_slice(bytes);
-            Self::Stack(buf, bytes.len())
-        } else {
-            Self::Heap(bytes.to_vec())
-        }
-    }
-
-    fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Stack(buf, len) => &buf[..*len],
-            Self::Heap(vec) => vec.as_slice(),
-        }
-    }
-}
-
 fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
     use crate::upcalls_l6_ui::CmdlineChunk;
     let prompt = line.prompt.borrow().clone();
@@ -4654,8 +4630,8 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
         );
     } else if !line.colored.borrow().chunks.is_empty() {
         let chunks = line.colored.borrow().chunks.clone();
-        let text_copy = CmdTextBuf::copy_from(&line.text());
-        let text_ref = text_copy.as_slice();
+        let text_copy = line.text().to_vec();
+        let text_ref = &text_copy[..];
         let mut rendered = Vec::with_capacity(chunks.len());
         for chunk in &chunks {
             let attr = if chunk.highlight == 0 {
@@ -4688,11 +4664,11 @@ fn reovim_ui_ext_cmdline_show(line: &CommandLine) {
                 .iter()
                 .position(|&b| b == 0)
                 .unwrap_or(text_ref.len());
-            CmdTextBuf::copy_from(&text_ref[..nul])
+            text_ref[..nul].to_vec()
         };
         let chunks = [CmdlineChunk {
             attr: 0,
-            text: text_copy.as_slice(),
+            text: &text_copy[..],
             hl: 0,
         }];
         crate::options::retired::ui_call_cmdline_show(
