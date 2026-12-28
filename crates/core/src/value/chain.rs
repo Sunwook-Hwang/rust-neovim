@@ -46,39 +46,40 @@ pub trait Chained: Container {
     fn chain() -> &'static LocalKey<RefCell<SlotChain<Self>>>;
 }
 
-/// Slot table tracking live containers of type `T` on the current thread.
+/// Dense slot table tracking live containers of type `T` on the current thread.
 pub struct SlotChain<T> {
-    slots: Vec<Option<NonNull<T>>>,
-    free_slots: Vec<usize>,
+    slots: Vec<NonNull<T>>,
 }
 
 impl<T> SlotChain<T> {
+    const SHRINK_FLOOR: usize = 1024;
+
     const fn new() -> Self {
-        Self {
-            slots: Vec::new(),
-            free_slots: Vec::new(),
-        }
+        Self { slots: Vec::new() }
     }
 
     #[inline]
     fn insert(&mut self, ptr: NonNull<T>) -> usize {
-        if let Some(slot) = self.free_slots.pop() {
-            self.slots[slot] = Some(ptr);
-            slot
-        } else {
-            let slot = self.slots.len();
-            self.slots.push(Some(ptr));
-            slot
-        }
+        let slot = self.slots.len();
+        self.slots.push(ptr);
+        slot
     }
 
+    /// Removes `slot` in O(1) via `swap_remove`, returning the pointer that moved into `slot` (if
+    /// another live container was at the tail) so the caller can update its stored slot index.
     #[inline]
-    fn remove(&mut self, slot: usize) {
-        if let Some(entry) = self.slots.get_mut(slot)
-            && entry.take().is_some()
-        {
-            self.free_slots.push(slot);
+    fn remove(&mut self, slot: usize) -> Option<NonNull<T>> {
+        if slot >= self.slots.len() {
+            return None;
         }
+        self.slots.swap_remove(slot);
+        let moved = self.slots.get(slot).copied();
+        if self.slots.capacity() > Self::SHRINK_FLOOR
+            && self.slots.len().saturating_mul(4) <= self.slots.capacity()
+        {
+            self.slots.shrink_to(self.slots.len().saturating_mul(2));
+        }
+        moved
     }
 }
 
@@ -103,21 +104,23 @@ pub(super) fn add<T: Chained>(container: T) -> &'static mut T {
     container
 }
 
-/// Visits every live container currently registered in `chain`, dropping the `RefCell` borrow
-/// before invoking `f` so `f` may safely free or inspect other containers.
+/// Visits every live container currently registered in `chain` from the last slot down, dropping
+/// the `RefCell` borrow before invoking `f`. Iterating downward means `swap_remove(idx)` inside
+/// `f` only swaps in an already-visited tail element, so every live container is visited once.
 fn for_each<T: Chained>(
     chain: &'static LocalKey<RefCell<SlotChain<T>>>,
     mut f: impl FnMut(&'static mut T),
 ) {
-    let len = chain.try_with(|c| c.borrow().slots.len()).unwrap_or(0);
-    for idx in 0..len {
+    let mut idx = chain.try_with(|c| c.borrow().slots.len()).unwrap_or(0);
+    while idx > 0 {
+        idx -= 1;
         let ptr = chain
-            .try_with(|c| c.borrow().slots.get(idx).copied().flatten())
+            .try_with(|c| c.borrow().slots.get(idx).copied())
             .ok()
             .flatten();
         if let Some(mut ptr) = ptr {
-            // SAFETY: every occupied slot in `SlotChain` points to a live container on this
-            // thread, and no `RefCell` borrow is held while `f` runs.
+            // SAFETY: every slot in `SlotChain` points to a live container on this thread, and no
+            // `RefCell` borrow is held while `f` runs.
             f(unsafe { ptr.as_mut() });
         }
     }
@@ -127,11 +130,15 @@ fn for_each<T: Chained>(
 /// its address.
 fn free<T: Chained>(container: &'static mut T) {
     let slot = core::mem::replace(&mut container.links().slot, usize::MAX);
-    let _ = T::chain().try_with(|chain| {
-        if let Ok(mut chain) = chain.try_borrow_mut() {
-            chain.remove(slot);
-        }
-    });
+    let moved = T::chain()
+        .try_with(|chain| chain.try_borrow_mut().ok().and_then(|mut c| c.remove(slot)))
+        .ok()
+        .flatten();
+    if let Some(mut moved) = moved {
+        // SAFETY: `moved` is a distinct live container on this thread's chain whose position moved
+        // from the tail into `slot` during `swap_remove`.
+        unsafe { moved.as_mut() }.links().slot = slot;
+    }
     clear_lua(container.lua_ref());
     // SAFETY: every container is made by `add`, which put it where it is now taken from.
     unsafe {
@@ -192,7 +199,7 @@ mod tests {
     use crate::value::owned::{OwnedDict, OwnedList};
 
     #[test]
-    fn slot_chain_reuses_freed_slots_and_drops_cleanly_at_thread_exit() {
+    fn slot_chain_stays_dense_shrinks_after_burst_and_drops_cleanly_at_thread_exit() {
         let handle = std::thread::spawn(|| {
             thread_local! {
                 static HELD_DICT: RefCell<Option<OwnedDict>> = const { RefCell::new(None) };
@@ -204,11 +211,40 @@ mod tests {
             HELD_LIST.with(|l| *l.borrow_mut() = Some(OwnedList::new()));
 
             let first = OwnedDict::new();
-            let first_slot = first.links.slot;
-            drop(first);
             let second = OwnedDict::new();
+            let first_slot = first.links.slot;
+            assert_eq!(second.links.slot, first_slot + 1);
+            // Dropping `first` swap-removes `second` into `first_slot` and updates `second.links`.
+            drop(first);
             assert_eq!(second.links.slot, first_slot);
+            assert_eq!(DICTS.with(|c| c.borrow().slots.len()), first_slot + 1);
             drop(second);
+            assert_eq!(DICTS.with(|c| c.borrow().slots.len()), first_slot);
+
+            // Dropping arbitrary middle/first/last elements keeps every slot index exact.
+            let mut items: Vec<Option<OwnedDict>> =
+                (0..5).map(|_| Some(OwnedDict::new())).collect();
+            items[2] = None;
+            items[0] = None;
+            items[4] = None;
+            DICTS.with(|c| {
+                let c = c.borrow();
+                assert_eq!(c.slots.len(), first_slot + 2);
+                for dict in items.iter().flatten() {
+                    assert_eq!(c.slots[dict.links.slot], NonNull::from(&**dict));
+                }
+            });
+            drop(items);
+
+            // A large burst followed by drops shrinks both `len` and `capacity`.
+            let burst: Vec<OwnedDict> = (0..4096).map(|_| OwnedDict::new()).collect();
+            assert!(DICTS.with(|c| c.borrow().slots.capacity()) >= 4096);
+            drop(burst);
+            DICTS.with(|c| {
+                let c = c.borrow();
+                assert_eq!(c.slots.len(), first_slot);
+                assert!(c.slots.capacity() <= SlotChain::<Dict>::SHRINK_FLOOR);
+            });
         });
         handle.join().expect("thread exit must not panic");
     }
