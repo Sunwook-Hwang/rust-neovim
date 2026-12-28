@@ -643,13 +643,20 @@ impl DoneReq<'_> {
 pub type ReqDone<T> = fn(T, i32);
 pub type DnsDone<T> = fn(T, i32, *mut c_void);
 
+/// The callbacks an envelope may hold: only function pointers, which `on_req_done` and `on_dns_done`
+/// take back. The name of a function has a type of its own without a size; an envelope with that one
+/// has another layout than the one that is freed.
+trait DoneFn<T> {}
+impl<T> DoneFn<T> for ReqDone<T> {}
+impl<T> DoneFn<T> for DnsDone<T> {}
+
 struct ReqEnvelope<T, Cb> {
     _raw: Storage,
     on_done: Cb,
     data: T,
 }
 
-fn submit_envelope<K, T, Cb>(
+fn submit_envelope<K, T, Cb: DoneFn<T>>(
     kind: i32,
     data: T,
     on_done: Cb,
@@ -761,7 +768,8 @@ pub(crate) fn submit_write<T>(
         data,
         on_done,
     };
-    submit_envelope::<WriteReq, _, _>(UV_WRITE, payload, finish_write::<T>, |ready| {
+    let on_done: ReqDone<WritePayload<T>> = finish_write::<T>;
+    submit_envelope::<WriteReq, _, _>(UV_WRITE, payload, on_done, |ready| {
         // SAFETY: `payload.bytes` stays heap-pinned and immutable inside the boxed `ReqEnvelope`
         // until `finish_write` runs (or synchronous error returns it), and libuv copies `buf`
         // synchronously during `uv_write`.
