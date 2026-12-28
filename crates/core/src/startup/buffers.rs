@@ -3,11 +3,12 @@
 
 use super::main_retired as host;
 use crate::{
-    fileio::read::readfile,
     upcalls_features::reovim_upcall_feat_qf_init as qf_init,
+    upcalls_l2::reovim_upcall_l2_readfile as readfile,
     upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buf_is_empty,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
     upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit,
+    value::abi_types::LinesToRead,
     value::window::frame::direct::{
         buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,
     },
@@ -74,7 +75,7 @@ pub(super) fn read_stdin() {
             };
             let initial_handle = curbuf.number();
             set_curbuf(Some(stdin.as_ref()), 0, false);
-            readfile(None, None, 0, 0, host::MAXLNUM, None, 5, true);
+            readfile(None, None, LinesToRead::all(0), None, 5, true);
             let stdin_handle = stdin.as_ref().number();
             let curbuf_after =
                 crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());

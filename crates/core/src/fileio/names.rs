@@ -2,12 +2,13 @@
 use super::retired;
 use crate::{
     paths::{HOST_PATH_FLAGS, is_absolute_bytes, with_url_bytes},
-    storage::memline::lines_mut,
+    storage::memline::{lifecycle, lines_mut},
     upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::window::bt_nofilename,
 };
 use core::ffi::CStr;
 use reovim_base::typed_refs::LiveBuffer;
+use std::ffi::CString;
 
 fn is_dev_fd_bytes(path: &[u8]) -> bool {
     path.strip_prefix(b"/dev/fd/").is_some_and(|fd| {
@@ -132,6 +133,17 @@ pub fn modname_bytes(name: Option<&[u8]>, ext: &[u8], prepend: bool) -> Option<V
     ))
 }
 
+/// The name of the backup file of `name`, with `extension`, in the directory `part` of 'backupdir'.
+pub(crate) fn backup_name(part: &[u8], name: &CStr, extension: &[u8]) -> Option<CString> {
+    let directory = NameDirectory::new(part);
+    let in_directory = if directory.has_full_names() {
+        directory.percent_name(name)
+    } else {
+        lifecycle::file_in_directory(name.to_bytes(), directory.path())
+    };
+    CString::new(modname_bytes(Some(&in_directory), extension, false)?).ok()
+}
+
 /// A directory of 'directory' or 'backupdir' in which files get names that are made from the name of
 /// an edited file.
 pub struct NameDirectory<'a> {
@@ -178,7 +190,7 @@ impl<'a> NameDirectory<'a> {
     /// directory.
     pub fn percent_name(&self, name: &CStr) -> Vec<u8> {
         let mut full = crate::paths::native::fix_name_text(name).into_bytes();
-        crate::storage::memline::lifecycle::replace_pathseps_with_percent(&mut full);
+        lifecycle::replace_pathseps_with_percent(&mut full);
         crate::paths::native::concat(self.path, &full, true)
     }
 }

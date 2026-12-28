@@ -2,8 +2,8 @@
 
 use crate::fileio::upcall_exports as defs;
 use crate::upcalls_l2 as decls;
-use crate::value::abi_types::Exarg;
-use core::ffi::c_void;
+use crate::value::abi_types::{Exarg, LinesToRead};
+use core::ffi::{CStr, c_void};
 
 macro_rules! check_upcall_l2 {
     ($name:ident, $ty:ty) => {
@@ -38,6 +38,40 @@ check_upcall_l2!(
     reovim_upcall_l2_prep_exarg,
     fn(&mut Exarg, reovim_base::typed_refs::LiveBuffer<'_>)
 );
+type Name<'a> = Option<&'a CStr>;
+type NameBytes<'a> = Option<&'a [u8]>;
+type NewName = Option<Vec<u8>>;
+check_upcall_l2!(
+    reovim_upcall_l2_readfile,
+    fn(Name<'_>, Name<'_>, LinesToRead, Option<&Exarg>, i32, bool) -> i32
+);
+check_upcall_l2!(
+    reovim_upcall_l2_file_pattern,
+    fn(&CStr, Option<usize>) -> Option<std::ffi::CString>
+);
+check_upcall_l2!(
+    reovim_upcall_l2_match_file_list,
+    fn(&CStr, Option<&CStr>, Option<&CStr>) -> bool
+);
+check_upcall_l2!(
+    reovim_upcall_l2_filemess,
+    fn(Option<reovim_base::typed_refs::LiveBuffer<'_>>, Option<&CStr>, &CStr)
+);
+check_upcall_l2!(
+    reovim_upcall_l2_backup_name,
+    fn(&[u8], &CStr, &[u8]) -> Option<std::ffi::CString>
+);
+check_upcall_l2!(
+    reovim_upcall_l2_modname,
+    fn(NameBytes<'_>, &[u8], bool) -> NewName
+);
+check_upcall_l2!(reovim_upcall_l2_vim_rename, fn(&CStr, &CStr) -> bool);
+check_upcall_l2!(
+    reovim_upcall_l2_set_rw_fname,
+    fn(Option<&CStr>, Option<&CStr>) -> bool
+);
+check_upcall_l2!(reovim_upcall_l2_need_conversion, fn(&CStr) -> bool);
+check_upcall_l2!(reovim_upcall_l2_get_fio_flags, fn(&CStr) -> i32);
 check_upcall_l2!(
     reovim_upcall_l2_buf_store_file_info,
     unsafe extern "C-unwind" fn(*mut c_void, *const c_void)

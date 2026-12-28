@@ -209,3 +209,17 @@ check_upcall_l2s!(
     reovim_upcall_l2s_attach_listener,
     unsafe extern "C-unwind" fn(i32, UpdateCallbacks) -> bool
 );
+check_upcall_l2s!(
+    reovim_upcall_l2s_buffer_last_title,
+    fn(bool) -> Option<std::ffi::CString>
+);
+check_upcall_l2s!(
+    reovim_upcall_l2s_buffer_change_last_title,
+    fn(bool, Option<&core::ffi::CStr>) -> bool
+);
+check_upcall_l2s!(reovim_upcall_l2s_buffer_take_number, fn() -> (i32, bool));
+check_upcall_l2s!(reovim_upcall_l2s_buffer_init_tick, fn(&LiveBufferMut<'_>));
+check_upcall_l2s!(
+    reovim_upcall_l2s_preserve_before_write,
+    fn(&mut LiveBufferMut<'_>, bool)
+);

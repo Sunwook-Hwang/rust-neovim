@@ -110,6 +110,28 @@ impl CommandArguments {
     }
 }
 
+/// Which lines of a file are read, and where they go in the current buffer.
+#[derive(Clone, Copy)]
+pub struct LinesToRead {
+    /// The line of the buffer that they go below.
+    pub below: i32,
+    /// How many lines of the file come before the first one.
+    pub skip: i32,
+    /// At most this many.
+    pub count: i32,
+}
+
+impl LinesToRead {
+    /// All lines, below line `below`.
+    pub const fn all(below: i32) -> Self {
+        Self {
+            below,
+            skip: 0,
+            count: i32::MAX,
+        }
+    }
+}
+
 impl Default for CommandArguments {
     fn default() -> Self {
         Self::empty()

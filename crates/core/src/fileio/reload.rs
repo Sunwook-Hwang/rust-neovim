@@ -103,9 +103,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             let status = super::read::readfile(
                 live_buf.read_cstr(bf::FULL_NAME).as_deref(),
                 old_name.as_deref(),
-                0,
-                0,
-                i32::MAX,
+                crate::value::abi_types::LinesToRead::all(0),
                 Some(&ea),
                 flags,
                 reovim_base::option_values::shortmess(b'F'),

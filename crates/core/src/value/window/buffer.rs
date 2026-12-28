@@ -575,7 +575,7 @@ pub fn reovim_set_buflisted(on: i32) {
 /// Keeps the new title or icon text; whether the UIs have to be told. They are told at once when there is
 /// none any more.
 fn value_change(text: Option<&CStr>, icon: bool) -> bool {
-    let differs = crate::storage::buffer_retired::change_last_title(icon, text);
+    let differs = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_change_last_title(icon, text);
     if differs && text.is_none() {
         super::host::reset_title();
     }
@@ -1611,7 +1611,7 @@ pub fn buflist_findpat(
         // An escape at the end of the pattern looks at what follows it.
         let Some(converted) = CString::new(argument)
             .ok()
-            .and_then(|pattern| crate::fileio::patterns::file_pattern(&pattern, Some(pat_len)))
+            .and_then(|pattern| crate::upcalls_l2::reovim_upcall_l2_file_pattern(&pattern, Some(pat_len)))
         else {
             return -1;
         };
@@ -2753,7 +2753,7 @@ pub fn buflist_new<'a>(
             live_buf.write(buf::PREV, last.into());
         }
         reovim_base::live_state::set_last_buffer(Some(live_buf.as_ref()));
-        let (number, is_last) = crate::storage::buffer_retired::take_buffer_number();
+        let (number, is_last) = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_take_number();
         live_buf.write(buf::NUMBER, number);
         reovim_base::buffer_store::list_handle(number, live_buf.as_ref().raw());
         if is_last {
@@ -3067,8 +3067,8 @@ pub fn maketitle() {
     reovim_base::editor_globals::set_need_maketitle(0);
     if !reovim_base::option_values::TITLE.get()
         && !reovim_base::option_values::ICON.get()
-        && crate::storage::buffer_retired::last_title(false).is_none()
-        && crate::storage::buffer_retired::last_title(true).is_none()
+        && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title(false).is_none()
+        && crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title(true).is_none()
     {
         return;
     }

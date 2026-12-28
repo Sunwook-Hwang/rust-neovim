@@ -334,9 +334,7 @@ fn reovim_do_filter(
                     if super::ex_cmds_retired::readfile(
                         Some(CStr::from_ptr(otmp.cast())),
                         None,
-                        last,
-                        0,
-                        i32::MAX,
+                        crate::value::abi_types::LinesToRead::all(last),
                         Some(e),
                         id(8),
                         false,

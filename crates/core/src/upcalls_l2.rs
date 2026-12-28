@@ -4,7 +4,7 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2`.
 
-use crate::value::abi_types::Exarg;
+use crate::value::abi_types::{Exarg, LinesToRead};
 use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 
@@ -77,6 +77,52 @@ unsafe extern "Rust" {
         command: &mut Exarg,
         buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     );
+    /// Reads `lines` of a file into the current buffer; 1 when that is done.
+    pub safe fn reovim_upcall_l2_readfile(
+        name: Option<&CStr>,
+        short: Option<&CStr>,
+        lines: LinesToRead,
+        command: Option<&Exarg>,
+        flags: i32,
+        silent: bool,
+    ) -> i32;
+    /// The regular expression for the file name pattern in the first `limit` bytes of `pattern`.
+    pub safe fn reovim_upcall_l2_file_pattern(
+        pattern: &CStr,
+        limit: Option<usize>,
+    ) -> Option<std::ffi::CString>;
+    /// Whether an item of the option value `list` matches the file with these names.
+    pub safe fn reovim_upcall_l2_match_file_list(
+        list: &CStr,
+        short: Option<&CStr>,
+        full: Option<&CStr>,
+    ) -> bool;
+    /// Shows the name of a file with `text` after it.
+    pub safe fn reovim_upcall_l2_filemess(
+        buffer: Option<LiveBuffer<'_>>,
+        name: Option<&CStr>,
+        text: &CStr,
+    );
+    /// The name of the backup file of `name` in the directory `part` of 'backupdir'.
+    pub safe fn reovim_upcall_l2_backup_name(
+        part: &[u8],
+        name: &CStr,
+        extension: &[u8],
+    ) -> Option<std::ffi::CString>;
+    /// `name` with `extension` added; with `prepend` a dot goes in front of it.
+    pub safe fn reovim_upcall_l2_modname(
+        name: Option<&[u8]>,
+        extension: &[u8],
+        prepend: bool,
+    ) -> Option<Vec<u8>>;
+    /// Renames a file, or copies it when that is not possible; whether that is done.
+    pub safe fn reovim_upcall_l2_vim_rename(from: &CStr, to: &CStr) -> bool;
+    /// Gives the current buffer, which has no name, the name of the file that is read or written.
+    pub safe fn reovim_upcall_l2_set_rw_fname(full: Option<&CStr>, short: Option<&CStr>) -> bool;
+    /// Whether text in the encoding `name` has to be converted.
+    pub safe fn reovim_upcall_l2_need_conversion(name: &CStr) -> bool;
+    /// The way to convert text to the encoding `name`.
+    pub safe fn reovim_upcall_l2_get_fio_flags(name: &CStr) -> i32;
     pub safe fn reovim_upcall_l2_buf_has_signs(buffer: LiveBuffer<'_>) -> bool;
     pub safe fn reovim_upcall_l2_get_buffer_signs(
         buffer: LiveBuffer<'_>,

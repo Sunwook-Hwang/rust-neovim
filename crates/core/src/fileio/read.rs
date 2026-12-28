@@ -14,7 +14,7 @@ use crate::{
     message::{emsg_cstr, reovim_msg_end},
     storage::{change::change_save_format, memline, memline::lifecycle::reovim_storage_check_swap},
     upcalls_features::reovim_upcall_feat_ex_aborting,
-    value::abi_types::Exarg,
+    value::abi_types::{Exarg, LinesToRead},
     value::window::bt_dontwrite,
 };
 use core::{ffi::CStr, ptr};
@@ -431,16 +431,13 @@ impl Reader<'_> {
         Ok(())
     }
 }
-/// Reads the lines `skip` to `skip + count` of the file `name`, or of standard input or a buffer as
-/// `flags` say, below line `from` of the current buffer; 1 when that is done. `short` is the name to
-/// show. Lend the names of the buffer itself and no copies of them: an autocommand that changes them
-/// ends the read.
+/// Reads `lines` of the file `name`, or of standard input or a buffer as `flags` say; 1 when that is
+/// done. `short` is the name to show. Lend the names of the buffer itself and no copies of them: an
+/// autocommand that changes them ends the read.
 pub fn readfile(
     name: Option<&CStr>,
     short: Option<&CStr>,
-    from: i32,
-    skip: i32,
-    count: i32,
+    lines: LinesToRead,
     cmd: Option<&Exarg>,
     flags: i32,
     silent: bool,
@@ -452,9 +449,9 @@ pub fn readfile(
             format: command.force_ff,
             encoding: command.forced_encoding().map(CStr::to_owned),
         }),
-        from,
-        skip,
-        count,
+        from: lines.below,
+        skip: lines.skip,
+        count: lines.count,
         flags,
         fd: retired::stdin_fd().max(0),
         lines_before: 0,

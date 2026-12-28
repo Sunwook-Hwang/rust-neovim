@@ -40,8 +40,7 @@ const CD_SCOPE_TABPAGE: i32 = 1;
 const CD_SCOPE_GLOBAL: i32 = 2;
 const CD_CAUSE_WINDOW: i32 = 1;
 const CD_CAUSE_AUTO: i32 = 2;
-/// `MAXLNUM` (pos_defs.h) and `READ_BUFFER` (fileio.h).
-const MAXLNUM: i32 = 0x7fff_ffff;
+/// `READ_BUFFER` (fileio.h).
 const READ_BUFFER: i32 = 0x08;
 /// `HAVE_XATTR` (config.h): only probed on Linux.
 pub(crate) const HAS_FILE_XATTR: bool = cfg!(target_os = "linux");
@@ -276,12 +275,10 @@ pub(crate) fn reovim_buffer_read_file(
     flags: i32,
     silent: bool,
 ) -> i32 {
-    crate::fileio::read::readfile(
+    crate::upcalls_l2::reovim_upcall_l2_readfile(
         full,
         name,
-        lines,
-        0,
-        MAXLNUM,
+        crate::value::abi_types::LinesToRead::all(lines),
         args,
         flags | READ_BUFFER,
         silent,
@@ -330,7 +327,7 @@ pub(crate) fn reovim_write_busy_message(
     live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
     name: &core::ffi::CStr,
 ) {
-    crate::fileio::messages::message(Some(live_buf), Some(name), c"");
+    crate::upcalls_l2::reovim_upcall_l2_filemess(Some(live_buf), Some(name), c"");
 }
 
 // The functions eval/window.c exported, bound to this host.

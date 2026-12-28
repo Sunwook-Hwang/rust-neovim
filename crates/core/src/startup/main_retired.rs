@@ -49,7 +49,6 @@ const SID_CARG: c_int = -3;
 pub(super) const PATHSEP: u8 = b'/';
 pub(super) const MAXPATHL: usize = 4096;
 pub const IOSIZE: usize = 1025;
-pub(super) const MAXLNUM: c_int = i32::MAX;
 pub(super) const EDIT_QF: c_int = 4;
 const UPD_VALID: c_int = 10;
 const UPD_NOT_VALID: c_int = 40;

@@ -616,7 +616,12 @@ pub(super) fn recovery_read(
     count: i32,
     flags: i32,
 ) -> i32 {
-    readfile(name, None, line, skip, count, None, flags, false)
+    let lines = crate::value::abi_types::LinesToRead {
+        below: line,
+        skip,
+        count,
+    };
+    readfile(name, None, lines, None, flags, false)
 }
 pub(super) fn recovery_format(format: i32) {
     set_fileformat(format, OPT_LOCAL);

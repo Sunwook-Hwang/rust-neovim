@@ -191,3 +191,31 @@ upcall_export!(safe reovim_upcall_l2s_u_savesub, (line: i32) -> i32, super::undo
 upcall_export!(safe reovim_upcall_l2s_update_unload, (b: &mut LiveBufferMut<'_>, reload: bool), super::updates::unload_live(b, reload));
 upcall_export!(safe reovim_upcall_l2s_update_free, (b: &mut LiveBufferMut<'_>), super::updates::free_live(b));
 upcall_export!(safe reovim_upcall_l2s_attach_listener, (buf: i32, cb: UpdateCallbacks) -> bool, super::updates::attach_listener(buf, cb));
+/// The title or, with `icon`, the icon text that the UIs have.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_buffer_last_title(icon: bool) -> Option<std::ffi::CString> {
+    super::buffer_retired::last_title(icon)
+}
+/// Keeps `text` as the title or the icon text; whether it is another one than before.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_buffer_change_last_title(
+    icon: bool,
+    text: Option<&core::ffi::CStr>,
+) -> bool {
+    super::buffer_retired::change_last_title(icon, text)
+}
+/// The number of a new buffer, and whether it was the last one.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_buffer_take_number() -> (i32, bool) {
+    super::buffer_retired::take_buffer_number()
+}
+/// Puts the count of changes in the variables of `buffer`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_buffer_init_tick(buffer: &LiveBufferMut<'_>) {
+    super::buffer::init_changedtick(buffer);
+}
+/// Writes the swap file of `buffer` before its file is written.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l2s_preserve_before_write(buffer: &mut LiveBufferMut<'_>, fsync: bool) {
+    super::memline::lifecycle::preserve_before_write(buffer, fsync);
+}

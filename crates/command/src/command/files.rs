@@ -70,9 +70,7 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
         crate::fileio::read::readfile(
             full.as_deref(),
             short.as_deref(),
-            e.line2,
-            0,
-            i32::MAX,
+            crate::value::abi_types::LinesToRead::all(e.line2),
             Some(e),
             0,
             false,
@@ -84,9 +82,7 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
         crate::fileio::read::readfile(
             Some(e.arg_cstr()),
             None,
-            e.line2,
-            0,
-            i32::MAX,
+            crate::value::abi_types::LinesToRead::all(e.line2),
             Some(e),
             0,
             false,

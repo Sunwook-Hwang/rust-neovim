@@ -144,7 +144,7 @@ pub mod host_fns {
     ) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
         super::frame::buflist_findname_exp(Some(name))
     }
-    pub(crate) use crate::storage::buffer::init_changedtick;
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
@@ -1149,7 +1149,8 @@ pub mod host_fns {
         flags: i32,
         silent: bool,
     ) -> i32 {
-        crate::fileio::read::readfile(full, name, 0, 0, MAXLNUM, args, flags, silent)
+        let lines = crate::value::abi_types::LinesToRead::all(0);
+        crate::upcalls_l2::reovim_upcall_l2_readfile(full, name, lines, args, flags, silent)
     }
     pub use crate::message::filtered_cstr as list_message_filtered;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino as buffer_parse_cino;
@@ -1184,7 +1185,7 @@ pub mod host_fns {
         sfname: Option<&CStr>,
         ffname: Option<&CStr>,
     ) -> bool {
-        crate::fileio::patterns::matches_list(list, sfname, ffname)
+        crate::upcalls_l2::reovim_upcall_l2_match_file_list(list, sfname, ffname)
     }
     pub(crate) use crate::filesystem::operations::os_fsync as write_fsync;
     #[inline]

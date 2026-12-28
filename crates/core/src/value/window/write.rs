@@ -510,11 +510,9 @@ fn check_mtime(
 fn buf_get_backup_name(
     filename: &CStr,
     directories: &mut reovim_base::text::OptionParts<'_>,
-    no_dot: bool,
     extension: &[u8],
 ) -> Option<CString> {
     let part = directories.next().unwrap_or_default();
-    let directory = crate::fileio::names::NameDirectory::new(&part);
     if directories.rest().is_empty()
         && let Ok(path) = CString::new(&*part)
         && !crate::runtime_rs::uv::fs::stat(&path).is_ok_and(|s| s.is_dir())
@@ -523,16 +521,7 @@ fn buf_get_backup_name(
         let reason = crate::runtime_rs::uv::error::UvError(error.status).message();
         super::host::mkdir_backup_error(error.failed.to_bytes(), &reason);
     }
-    let in_directory = if directory.has_full_names() {
-        directory.percent_name(filename)
-    } else {
-        crate::storage::memline::lifecycle::file_in_directory(
-            filename.to_bytes(),
-            directory.path(),
-        )
-    };
-    crate::fileio::modname_bytes(Some(&in_directory), extension, no_dot)
-        .and_then(|name| CString::new(name).ok())
+    crate::upcalls_l2::reovim_upcall_l2_backup_name(&part, filename, extension)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -910,7 +899,7 @@ fn buf_write_make_backup(
             let mut allocation_error = false;
             while !directories.rest().is_empty() {
                 let Some(name) =
-                    buf_get_backup_name(filename_cstr, &mut directories, false, extension)
+                    buf_get_backup_name(filename_cstr, &mut directories, extension)
                 else {
                     allocation_error = true;
                     break;
@@ -980,7 +969,7 @@ fn buf_write_make_backup(
             }
             while !directories.rest().is_empty() {
                 let mut name =
-                    buf_get_backup_name(filename_cstr, &mut directories, false, extension);
+                    buf_get_backup_name(filename_cstr, &mut directories, extension);
                 if !reovim_base::option_values::BACKUP.get()
                     && name
                         .as_deref()
@@ -988,7 +977,7 @@ fn buf_write_make_backup(
                 {
                     name = name.and_then(|name| unused_backup_name(name, extension.len()));
                 }
-                *backup = name.filter(|name| crate::fileio::rename(filename_cstr, name));
+                *backup = name.filter(|name| crate::upcalls_l2::reovim_upcall_l2_vim_rename(filename_cstr, name));
                 if backup.is_some() {
                     break;
                 }
@@ -1029,7 +1018,7 @@ fn restore_write_backup(
         && destination_is_filename
     {
         if !copy || crate::runtime_rs::uv::fs::stat(filename).is_err() {
-            crate::fileio::rename(backup_cstr, filename);
+            crate::upcalls_l2::reovim_upcall_l2_vim_rename(backup_cstr, filename);
         }
         if copy && crate::runtime_rs::uv::fs::stat(filename).is_ok() {
             let _ = crate::runtime_rs::uv::fs::unlink(backup_cstr);
@@ -1199,7 +1188,7 @@ pub fn buf_write(
             || reovim_base::option_values::CPOPTIONS.has_flag(b'P'))
         && reovim_base::option_values::CPOPTIONS.has_flag(b'F')
     {
-        if !crate::fileio::read_support::set_name(
+        if !crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
             Some(&full_text),
             short_text.as_ref().map(|(_, name)| name.as_c_str()),
         ) {
@@ -1362,7 +1351,7 @@ pub fn buf_write(
                 i32::from(reovim_base::option_values::FSYNC.get())
             } != 0;
             if let Some(mut preserved) = buffer.get_mut() {
-                crate::storage::memline::lifecycle::preserve_before_write(&mut preserved, fsync);
+                crate::upcalls_l2_storage::reovim_upcall_l2s_preserve_before_write(&mut preserved, fsync);
             }
             if reovim_base::editor_globals::got_int() {
                 error.set_interrupted();
@@ -1378,7 +1367,7 @@ pub fn buf_write(
             .or_else(|| Some(live_buf.read_cstr(buf::FILEENCODING)?.to_bytes().to_vec()))
             .and_then(|encoding| CString::new(encoding).ok())
             .unwrap_or_default();
-        let converted = crate::fileio::fileio_encoding::need_conversion(&encoding);
+        let converted = crate::upcalls_l2::reovim_upcall_l2_need_conversion(&encoding);
         if converted {
             // "CONVERSION ERROR in line N" counts from the last block written: nvim's blocks.
             state.buffer.truncate(super::WRITE_CONVERSION_BLOCK);
@@ -1386,7 +1375,7 @@ pub fn buf_write(
         let size = state.capacity();
         let mut write_flags = 0;
         if converted {
-            write_flags = crate::fileio::fileio_encoding::encoding_flags(&encoding);
+            write_flags = crate::upcalls_l2::reovim_upcall_l2_get_fio_flags(&encoding);
             if write_flags & (FIO_UCS2 | FIO_UCS4 | FIO_UTF16 | FIO_UTF8) != 0 {
                 let cap = size
                     * if write_flags & (FIO_UCS2 | FIO_UTF16 | FIO_UTF8) != 0 {
@@ -1533,7 +1522,7 @@ pub fn buf_write(
                 live_buf.read(buf::BINARY)
             };
             if live_buf.read(buf::BOM) != 0 && binary == 0 && (!append || permissions < 0) {
-                let bom_flags = crate::fileio::fileio_encoding::encoding_flags(&encoding);
+                let bom_flags = crate::upcalls_l2::reovim_upcall_l2_get_fio_flags(&encoding);
                 state.len = make_bom_bytes(&mut state.buffer[..4], bom_flags);
                 if state.len > 0 {
                     state.flags = FIO_NOCONVERT | write_flags;
@@ -1793,7 +1782,7 @@ pub fn buf_write(
                     if super::host::copy_file(backup, filename) == 0 {
                         end = 1;
                     }
-                } else if crate::fileio::rename(backup, filename) {
+                } else if crate::upcalls_l2::reovim_upcall_l2_vim_rename(backup, filename) {
                     end = 1;
                 }
             }
@@ -1890,7 +1879,7 @@ pub fn buf_write(
             );
         }
         if reovim_base::option_values::PATCHMODE.first_byte() != 0 && do_backup {
-            let original = crate::fileio::modname_bytes(
+            let original = crate::upcalls_l2::reovim_upcall_l2_modname(
                 Some(filename.to_bytes()),
                 reovim_base::option_values::PATCHMODE.read().to_bytes(),
                 false,
@@ -1900,7 +1889,7 @@ pub fn buf_write(
                 match &original {
                     None => super::host::write_patch_error(0),
                     Some(original) if crate::runtime_rs::uv::fs::stat(original).is_err() => {
-                        crate::fileio::rename(saved, original);
+                        crate::upcalls_l2::reovim_upcall_l2_vim_rename(saved, original);
                         backup = None;
                         #[cfg(unix)]
                         {

@@ -78,6 +78,22 @@ unsafe extern "Rust" {
         xtra: i32,
         do_buf_event: bool,
     );
+    /// The title or, with `icon`, the icon text that the UIs have.
+    pub safe fn reovim_upcall_l2s_buffer_last_title(icon: bool) -> Option<std::ffi::CString>;
+    /// Keeps `text` as the title or the icon text; whether it is another one than before.
+    pub safe fn reovim_upcall_l2s_buffer_change_last_title(
+        icon: bool,
+        text: Option<&core::ffi::CStr>,
+    ) -> bool;
+    /// The number of a new buffer, and whether it was the last one.
+    pub safe fn reovim_upcall_l2s_buffer_take_number() -> (i32, bool);
+    /// Puts the count of changes in the variables of `buffer`.
+    pub safe fn reovim_upcall_l2s_buffer_init_tick(buffer: &LiveBufferMut<'_>);
+    /// Writes the swap file of `buffer` before its file is written.
+    pub safe fn reovim_upcall_l2s_preserve_before_write(
+        buffer: &mut LiveBufferMut<'_>,
+        fsync: bool,
+    );
     /// Shows the names of the swap files.
     pub safe fn reovim_upcall_l2s_list_swap_files();
     pub safe fn reovim_upcall_l2s_ml_append_current(n: i32, line: &core::ffi::CStr) -> bool;
