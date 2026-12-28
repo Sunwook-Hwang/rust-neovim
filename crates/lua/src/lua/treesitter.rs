@@ -591,6 +591,7 @@ pub extern "C-unwind" fn reovim_ts_tree_edit(lua: LuaStack) -> i32 {
         lua.push_cstr(c"not enough args to tree:edit()");
         return lua.rethrow_error();
     }
+    let _ = check_udata(lua, 1, TsMeta::Tree);
     let start_byte = lua.check_integer(2) as u32;
     let old_end_byte = lua.check_integer(3) as u32;
     let new_end_byte = lua.check_integer(4) as u32;
@@ -870,6 +871,7 @@ pub extern "C-unwind" fn reovim_ts_query_tostring(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_query_disable_capture(lua: LuaStack) -> i32 {
+    with_query(lua, 1, |_| ());
     let name = lua.check_lstring(2);
     with_query(lua, 1, |q| {
         q.disable_capture(name);
@@ -879,6 +881,7 @@ pub extern "C-unwind" fn reovim_ts_query_disable_capture(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_query_disable_pattern(lua: LuaStack) -> i32 {
+    with_query(lua, 1, |_| ());
     let index = lua.check_integer(2) as u32;
     with_query(lua, 1, |q| {
         q.disable_pattern(index.wrapping_sub(1));
@@ -893,6 +896,7 @@ pub extern "C-unwind" fn reovim_ts_querycursor_gc(lua: LuaStack) -> i32 {
 }
 
 pub extern "C-unwind" fn reovim_ts_querycursor_remove_match(lua: LuaStack) -> i32 {
+    with_cursor(lua, 1, |_| ());
     let id = lua.check_integer(2) as u32;
     with_cursor(lua, 1, |c| c.remove_match(id));
     0

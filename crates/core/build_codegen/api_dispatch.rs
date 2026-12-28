@@ -1598,7 +1598,7 @@ fn emit_lua_api_fn(
     writeln!(
         code,
         "        }}\n\
-         \x20       nlua_api_finish(lua, arena, &mut err, err_param, {ret_count})\n\
+         \x20       nlua_api_finish(lua, arena, err, err_param, {ret_count})\n\
          }}\n"
     )
     .unwrap();

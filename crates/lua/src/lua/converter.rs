@@ -942,18 +942,70 @@ enum PopContainer {
     },
     Dict {
         dict: value::owned::OwnedDict,
-        pending_key: Option<Vec<u8>>,
     },
     SpecialMap {
         outer: value::owned::OwnedDict,
         val_list: value::owned::OwnedList,
-        pending_key: Option<Vec<u8>>,
     },
 }
 
 struct PopFrame {
     container: PopContainer,
     index: i32,
+}
+
+/// Inline-first stack holding up to `N` frames without heap allocation before spilling to a `Vec`.
+struct InlineStack<T, const N: usize> {
+    inline: [Option<T>; N],
+    inline_len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T, const N: usize> InlineStack<T, N> {
+    const fn new() -> Self {
+        Self {
+            inline: [const { None }; N],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, value: T) {
+        if self.inline_len < N {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.overflow.pop() {
+            return Some(value);
+        }
+        if self.inline_len > 0 {
+            self.inline_len -= 1;
+            return self.inline[self.inline_len].take();
+        }
+        None
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        if let Some(value) = self.overflow.last_mut() {
+            return Some(value);
+        }
+        if self.inline_len > 0 {
+            return self.inline[self.inline_len - 1].as_mut();
+        }
+        None
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.inline[..self.inline_len]
+            .iter()
+            .flatten()
+            .chain(self.overflow.iter())
+    }
 }
 
 /// Pure Safe Rust scalar Lua-to-`Value` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
@@ -974,12 +1026,12 @@ fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
 }
 
 /// Pure Safe Rust parent-table cycle check for `pop_value`.
-fn find_recursive_parent(lua: LuaStack, frames: &[PopFrame]) -> Option<Value> {
-    for frame in frames {
+fn find_recursive_parent(lua: LuaStack, frames: &InlineStack<PopFrame, 8>) -> Option<Value> {
+    for frame in frames.iter() {
         if lua.raw_equal(-1, frame.index) {
             return Some(match &frame.container {
                 PopContainer::Array { list, .. } => Value::from(list.clone()),
-                PopContainer::Dict { dict, .. } => Value::from(dict.clone()),
+                PopContainer::Dict { dict } => Value::from(dict.clone()),
                 PopContainer::SpecialMap { val_list, .. } => Value::from(val_list.clone()),
             });
         }
@@ -995,28 +1047,29 @@ const fn value_error_cstr(lua_type: i32) -> &'static core::ffi::CStr {
     }
 }
 
-fn attach_popped_value(frames: &mut [PopFrame], output: &mut Value, val: Value) {
+fn attach_popped_value(
+    lua: LuaStack,
+    frames: &mut InlineStack<PopFrame, 8>,
+    output: &mut Value,
+    val: Value,
+) {
     match frames.last_mut() {
         None => *output = val,
         Some(frame) => match &mut frame.container {
             PopContainer::Array { list, .. } => {
                 list.append_owned(val);
             }
-            PopContainer::Dict { dict, pending_key } => {
-                let key = pending_key.take().expect("dict key");
-                let name = value::dict_item::item_name(&key);
+            PopContainer::Dict { dict } => {
+                let key = lua.bytes_at(-1);
+                let name = value::dict_item::item_name(key);
                 if dict.add_item(name, val, 0).is_err() {
                     std::process::abort();
                 }
             }
-            PopContainer::SpecialMap {
-                val_list,
-                pending_key,
-                ..
-            } => {
-                let key = pending_key.take().expect("special map key");
+            PopContainer::SpecialMap { val_list, .. } => {
+                let key = lua.bytes_at(-1);
                 let mut pair = value::owned::OwnedList::with_capacity(2);
-                pair.append_owned(decode::decode_bytes(Some(&key), true));
+                pair.append_owned(decode::decode_bytes(Some(key), true));
                 pair.append_owned(val);
                 val_list.append_owned(pair.into());
             }
@@ -1034,14 +1087,15 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
     let mut success = true;
     let initial = lua.get_top();
     *output = Value::new(TypedPayload::Number(0));
-    let mut frames: Vec<PopFrame> = Vec::new();
+    if !lua.check_stack(initial + 3) {
+        converter_retired::reovim_lua_stack_error(initial + 3);
+        lua.pop(1);
+        debug_assert_eq!(lua.get_top(), initial - 1);
+        return false;
+    }
+    let mut frames: InlineStack<PopFrame, 8> = InlineStack::new();
 
     loop {
-        if !lua.check_stack(lua.get_top() + 3) {
-            converter_retired::reovim_lua_stack_error(lua.get_top() + 3);
-            success = false;
-            break;
-        }
         let lua_type = lua.type_at(-1);
         let step = if let Some(scalar) = pop_scalar_value(lua, lua_type) {
             Step::Leaf(scalar)
@@ -1098,11 +1152,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                     let table_index = lua.get_top();
                                     lua.push_nil();
                                     Step::Container(PopFrame {
-                                        container: PopContainer::SpecialMap {
-                                            outer,
-                                            val_list,
-                                            pending_key: None,
-                                        },
+                                        container: PopContainer::SpecialMap { outer, val_list },
                                         index: table_index,
                                     })
                                 } else {
@@ -1111,10 +1161,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                     let table_index = lua.get_top();
                                     lua.push_nil();
                                     Step::Container(PopFrame {
-                                        container: PopContainer::Dict {
-                                            dict,
-                                            pending_key: None,
-                                        },
+                                        container: PopContainer::Dict { dict },
                                         index: table_index,
                                     })
                                 }
@@ -1158,7 +1205,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
         match step {
             Step::Leaf(val) => {
                 lua.pop(1);
-                attach_popped_value(&mut frames, output, val);
+                attach_popped_value(lua, &mut frames, output, val);
             }
             Step::Container(frame) => {
                 frames.push(frame);
@@ -1181,10 +1228,8 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                         break true;
                     }
                 }
-                PopContainer::Dict { pending_key, .. }
-                | PopContainer::SpecialMap { pending_key, .. } => {
+                PopContainer::Dict { .. } | PopContainer::SpecialMap { .. } => {
                     if next_string_key(lua, lua.top_slot().below(1)) {
-                        *pending_key = Some(lua.bytes_at(-2).to_vec());
                         break true;
                     }
                 }
@@ -1193,10 +1238,10 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
             let done = frames.pop().expect("non-empty frames");
             let finished = match done.container {
                 PopContainer::Array { list, .. } => Value::from(list),
-                PopContainer::Dict { dict, .. } => Value::from(dict),
+                PopContainer::Dict { dict } => Value::from(dict),
                 PopContainer::SpecialMap { outer, .. } => Value::from(outer),
             };
-            attach_popped_value(&mut frames, output, finished);
+            attach_popped_value(lua, &mut frames, output, finished);
         };
         if !has_next_child {
             break;
@@ -1591,5 +1636,35 @@ mod tests {
 
         let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::LuaRef(&mut handle));
         assert_eq!((popped, handle), (Ok(false), 7));
+    }
+
+    #[test]
+    fn inline_stack_stays_inline_up_to_capacity_and_spills() {
+        let mut stack: InlineStack<i32, 8> = InlineStack::new();
+        for i in 0..8 {
+            stack.push(i);
+        }
+        assert!(stack.overflow.is_empty());
+        assert_eq!(stack.last_mut().copied(), Some(7));
+        assert_eq!(
+            stack.iter().copied().collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+
+        for i in 8..12 {
+            stack.push(i);
+        }
+        assert_eq!(stack.overflow.len(), 4);
+        assert_eq!(stack.last_mut().copied(), Some(11));
+        assert_eq!(
+            stack.iter().copied().collect::<Vec<_>>(),
+            (0..12).collect::<Vec<_>>()
+        );
+
+        for expected in (0..12).rev() {
+            assert_eq!(stack.pop(), Some(expected));
+        }
+        assert_eq!(stack.pop(), None);
+        assert!(stack.last_mut().is_none());
     }
 }
