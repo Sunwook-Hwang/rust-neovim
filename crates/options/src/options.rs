@@ -17,6 +17,7 @@ use reovim_base::editor_globals::{
 };
 use reovim_base::expand::Expand;
 use reovim_base::found_names::{FoundNames, NameMatches};
+use reovim_base::heap_text::SizedText;
 use reovim_base::live_state::current_window;
 use reovim_base::option_table::OptionExpand;
 #[cfg(unix)]
@@ -53,6 +54,7 @@ pub mod strings;
 pub use reovim_state::options_facade::{ids, restore_cpoptions};
 
 pub use reovim_base::SyncCell;
+use reovim_state::script::{api_build::Slots, api_object::ApiPair};
 
 /// # Safety
 /// `object` must be valid for reads/writes at `offset` aligned for `T`.
@@ -1138,15 +1140,6 @@ export!(reovim_optval_as_object, (value:OptionValue) -> crate::script::api_objec
         1=>ApiObject{kind:2,data:ApiData{integer:value.data.number}},
         2=>ApiObject{kind:4,data:ApiData{string:ApiString{data:value.data.string.data,size:value.data.string.size}}},
         _=>core::hint::unreachable_unchecked(),
-    }
-});
-export!(reovim_object_as_optval, (value:crate::script::api_object::ApiObject,error:*mut bool) -> OptionValue, {
-    match value.kind {
-        0=>OptionValue{kind:-1,data:OptionData{number:0}},
-        1=>OptionValue{kind:0,data:OptionData{boolean:i32::from(value.data.boolean)}},
-        2=>OptionValue{kind:1,data:OptionData{number:value.data.integer}},
-        4=>OptionValue{kind:2,data:OptionData{string:OptionString{data:value.data.string.data,size:value.data.string.size}}},
-        _=>{*error=true;OptionValue{kind:-1,data:OptionData{number:0}}},
     }
 });
 pub extern "C" fn reovim_option_has_scope(index: i32, scope: i32) -> bool {
@@ -2581,33 +2574,20 @@ pub(crate) fn current_slot(index: i32, flags: i32) -> OptionSlot<'static> {
 fn is_local_slot(index: i32, slot: OptionSlot<'_>) -> bool {
     LOCAL_VARIABLES[index as usize].slot(OptionOwners::current()) == Some(slot)
 }
-/// The value in `slot`, with a copy of a text that the caller frees.
-fn owned_slot_value(index: i32, slot: OptionSlot<'_>) -> OptionValue {
+/// The value of `slot`, which belongs to the option `index`.
+fn held_value(index: i32, slot: OptionSlot<'_>) -> HeldValue {
     match slot {
-        OptionSlot::Text(option) if option.is_initialized() => {
-            let (text, size) = option.copy();
-            OptionValue {
-                kind: OptionKind::String.code(),
-                data: OptionData {
-                    string: OptionString {
-                        data: text.into_raw(),
-                        size,
-                    },
-                },
-            }
-        }
-        _ => slot_value(index, slot),
+        OptionSlot::Boolean(option) => HeldValue::Boolean(boolean_value(index, slot, option)),
+        OptionSlot::Number(option) => HeldValue::Number(option.get()),
+        OptionSlot::Text(option) => HeldValue::Text(option.copy()),
     }
 }
-/// The value of the option `index` in the scope of `flags`; the caller frees a text.
-pub extern "C" fn reovim_get_option_value(index: i32, flags: i32) -> OptionValue {
+/// The value of the option `index` in the scope of `flags`.
+pub fn option_value(index: i32, flags: i32) -> HeldValue {
     if index == -1 {
-        return OptionValue {
-            kind: -1,
-            data: OptionData { number: 0 },
-        };
+        return HeldValue::Unset;
     }
-    owned_slot_value(index, current_slot(index, flags))
+    held_value(index, current_slot(index, flags))
 }
 
 /// Gives every string option a text, where it has none yet.
@@ -3429,10 +3409,22 @@ enum NewValue<'a> {
     Boolean(i32),
     /// A text that the option takes over.
     Text(OptionText),
+    /// The same with the length that the caller gave it.
+    SizedText(SizedText),
     /// The default for these scope flags.
     Default {
         flags: i32,
     },
+}
+impl From<HeldValue> for NewValue<'_> {
+    fn from(value: HeldValue) -> Self {
+        match value {
+            HeldValue::Unset => Self::Given(GivenValue::Unset),
+            HeldValue::Boolean(boolean) => Self::Boolean(boolean),
+            HeldValue::Number(number) => Self::Given(GivenValue::Number(number)),
+            HeldValue::Text(text) => Self::SizedText(text),
+        }
+    }
 }
 /// How a value is stored.
 #[derive(Clone, Copy)]
@@ -3475,6 +3467,18 @@ fn store(
                     kind: OptionKind::String.code(),
                     data: OptionData {
                         string: OptionString { data, size },
+                    },
+                }
+            }
+            NewValue::SizedText(text) => {
+                let (text, size) = text.into_parts();
+                OptionValue {
+                    kind: OptionKind::String.code(),
+                    data: OptionData {
+                        string: OptionString {
+                            data: text.into_raw(),
+                            size,
+                        },
                     },
                 }
             }
@@ -3598,14 +3602,24 @@ pub fn reovim_set_options_default(flags: i32) {
     }
 }
 
-export!(reovim_set_option_value_handle_tty, (name:*const u8, index:i32, value:OptionValue, flags:i32) -> *const u8, {
-    if index == -1 {
-        if find_tty_option_end_offset(bytes(name)).is_some() { return ptr::null(); }
-        snprintf(SET_TTY_ERROR, IO_CAPACITY, crate::options::retired::translate(c"E355: Unknown option: %s".as_ptr().cast()), name);
-        return SET_TTY_ERROR;
+/// Sets the option `name`, which has the index `index`: -1 for a terminal option, where nothing is
+/// set, and for a name that no option has, which is an error.
+pub fn set_named_value(
+    name: &CStr,
+    index: i32,
+    value: HeldValue,
+    flags: i32,
+) -> Option<std::ffi::CString> {
+    if index != -1 {
+        return store(index, value.into(), flags, StoreMode::Checked);
     }
-    set_owned_value(index,reovim_optval_copy(value),flags)
-});
+    if is_tty_option(name) {
+        return None;
+    }
+    let mut message = [b"E355: Unknown option: ", name.to_bytes()].concat();
+    message.truncate(IO_CAPACITY - 1);
+    Some(std::ffi::CString::new(message).expect("a name has no NUL"))
+}
 
 export!(reovim_copy_option_val, (value:*const u8) -> *mut u8, {
     if value.is_null() || value == crate::options::host::empty().cast_const() { value.cast_mut() } else { duplicate_option_text(bytes(value)) }
@@ -3775,63 +3789,120 @@ fn option_type_cstr(kind: i32) -> &'static CStr {
 fn option_type_name(kind: i32) -> *const u8 {
     option_type_cstr(kind).as_ptr().cast()
 }
-export!(reovim_vimoption2dict, (option:&VimOption, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, {
+/// The default of an option as the API shows it. The object borrows the text of the default.
+fn default_object(default: &OptionDefault) -> crate::script::api_object::ApiObject {
+    match default {
+        OptionDefault::Boolean(value) if value.tri_state() == -1 => Default::default(),
+        OptionDefault::Boolean(value) => api_option_bool(value.tri_state() != 0),
+        OptionDefault::Number(value) => api_option_number(value.get()),
+        OptionDefault::Text { .. } => default
+            .read_text(|text| api_option_string_object(Some(text.to_bytes())))
+            .unwrap_or_default(),
+    }
+}
+/// What `nvim_get_option_info2()` tells of `option`. The script that set it is the one of the value
+/// of `buffer` or `window`, or of the global value.
+fn option_info_dict(
+    option: &VimOption,
+    flags: i32,
+    buffer: Option<LiveBuffer<'_>>,
+    window: Option<LiveWindow<'_>>,
+    arena: Option<&mut crate::allocation::Arena>,
+) -> crate::script::api_object::ApiDict {
     let index = option.index;
-    let mut dict = crate::script::api_build::arena_dict_of(arena,13,&[]);
     let scopes = option.scopes;
-    let scope = if scopes & 4 != 0 { c"buf" } else if scopes & 2 != 0 { c"win" } else { c"global" };
+    let scope = if scopes & 4 != 0 {
+        c"buf"
+    } else if scopes & 2 != 0 {
+        c"win"
+    } else {
+        c"global"
+    };
     let option_flags = lifecycle::reovim_get_option_flags(index);
-    let mut context = OptionContext{id:0,sequence:0,line:0,channel:0};
-    if flags == 1 { context = option.context.get(); }
-    else {
+    let mut context = OptionContext {
+        id: 0,
+        sequence: 0,
+        line: 0,
+        channel: 0,
+    };
+    if flags == 1 {
+        context = option.context.get();
+    } else {
         let indices = &option.scope_indices;
-        if scopes & 4 != 0 { context = BufferRef::from_raw_unchecked(buffer).read(buf::SCRIPT_CONTEXTS.element(indices[2] as usize)); }
-        if scopes & 2 != 0 { context = WindowRef::from_raw_unchecked(window).read(win::SCRIPT_CONTEXTS.element(indices[1] as usize)); }
-        if flags != 2 && context.id == 0 { context = option.context.get(); }
+        if scopes & 4 != 0
+            && let Some(buffer) = buffer
+        {
+            context = buffer.read(buf::SCRIPT_CONTEXTS.element(indices[2] as usize));
+        }
+        if scopes & 2 != 0
+            && let Some(window) = window
+        {
+            context = window.read(win::SCRIPT_CONTEXTS.element(indices[1] as usize));
+        }
+        if flags != 2 && context.id == 0 {
+            context = option.context.get();
+        }
     }
+    let name = option.name.to_bytes();
+    let short_name = option.short_name.map(CStr::to_bytes);
+    let kind = lifecycle::reovim_option_get_type(index);
+    let has_flag = |flag: u32| api_option_bool(option_flags & flag != 0);
     let entries = [
-        (c"name", api_option_string_object(Some(option.name.to_bytes()))),
-        (c"shortname", api_option_string_object(option.short_name.map(CStr::to_bytes))),
-        (c"scope",api_option_cstr(scope)),
-        (c"global_local",api_option_bool(global_local_option(index))),
-        (c"commalist",api_option_bool(option_flags & OPTION_COMMA != 0)),
-        (c"flaglist",api_option_bool(option_flags & OPTION_FLAG_LIST != 0)),
-        (c"was_set",api_option_bool(option_flags & (1<<3) != 0)),
-        (c"last_set_sid",api_option_number(context.id as i64)),
-        (c"last_set_linenr",api_option_number(context.line as i64)),
-        (c"last_set_chan",api_option_number(context.channel as i64)),
-        (c"type",api_option_cstr(option_type_cstr(lifecycle::reovim_option_get_type(index)))),
-        (c"default",reovim_optval_as_object(option.default.get())),
-        (c"allows_duplicates",api_option_bool(option_flags & OPTION_NO_DUP == 0)),
+        (c"name", api_option_string_object(Some(name))),
+        (c"shortname", api_option_string_object(short_name)),
+        (c"scope", api_option_cstr(scope)),
+        (c"global_local", api_option_bool(global_local_option(index))),
+        (c"commalist", has_flag(OPTION_COMMA)),
+        (c"flaglist", has_flag(OPTION_FLAG_LIST)),
+        (c"was_set", has_flag(1 << 3)),
+        (c"last_set_sid", api_option_number(context.id as i64)),
+        (c"last_set_linenr", api_option_number(context.line as i64)),
+        (c"last_set_chan", api_option_number(context.channel as i64)),
+        (c"type", api_option_cstr(option_type_cstr(kind))),
+        (c"default", default_object(&option.default)),
+        (
+            c"allows_duplicates",
+            api_option_bool(option_flags & OPTION_NO_DUP == 0),
+        ),
     ];
-    debug_assert!(dict.capacity>=entries.len());
-    let items = core::slice::from_raw_parts_mut(dict.items, entries.len());
-    for (index,(key,value)) in entries.into_iter().enumerate() {
-        items[index] = crate::script::api_object::ApiPair{key:crate::script::api_object::ApiString{data:key.as_ptr().cast_mut().cast(),size:key.to_bytes().len()},value};
+    let mut pairs = Slots::pairs(arena, entries.len());
+    for (key, value) in entries {
+        pairs.push(ApiPair {
+            key: api_option_string(Some(key.to_bytes())),
+            value,
+        });
     }
-    dict.size = 13;
-    dict
-});
-export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:Option<&mut crate::allocation::Arena>, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, {
-
-    let index = if name.data.is_null() { -1 } else { lookup::find(core::slice::from_raw_parts(name.data, name.size)) };
-    if index == -1 { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(error,name.data); return crate::script::api_object::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
-    reovim_vimoption2dict(lifecycle::reovim_get_option(index),flags,buffer,window,arena)
-});
-export!(reovim_get_all_vimoptions, (arena:Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, {
-    let mut arena = arena;
-    let mut dict = crate::script::api_build::arena_dict_of(arena.as_deref_mut(),OPTION_COUNT,&[]);
-    debug_assert!(dict.capacity>=OPTION_COUNT);
-    let items = core::slice::from_raw_parts_mut(dict.items, OPTION_COUNT);
-    for (index, slot) in items.iter_mut().enumerate() {
+    pairs.into_dict()
+}
+/// [`option_info_dict`] of the option `name`; `None` when there is none.
+pub fn option_info(
+    name: &[u8],
+    flags: i32,
+    buffer: Option<LiveBuffer<'_>>,
+    window: Option<LiveWindow<'_>>,
+    arena: Option<&mut crate::allocation::Arena>,
+) -> Option<crate::script::api_object::ApiDict> {
+    let index = lookup::find(name);
+    (index != -1).then(|| {
+        let option = lifecycle::reovim_get_option(index);
+        option_info_dict(option, flags, buffer, window, arena)
+    })
+}
+/// [`option_info_dict`] of every option, by its name.
+pub fn all_option_infos(
+    mut arena: Option<&mut crate::allocation::Arena>,
+) -> crate::script::api_object::ApiDict {
+    let mut pairs = Slots::pairs(arena.as_deref_mut(), OPTION_COUNT);
+    for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
-        let value = reovim_vimoption2dict(option,1,reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),arena.as_deref_mut());
-        let key = api_option_string(Some(option.name.to_bytes()));
-        *slot = crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}};
+        let info = option_info_dict(option, 1, None, None, arena.as_deref_mut());
+        pairs.push(ApiPair {
+            key: api_option_string(Some(option.name.to_bytes())),
+            value: info.into(),
+        });
     }
-    dict.size = OPTION_COUNT;
-    dict
-});
+    pairs.into_dict()
+}
 /// Total number of Vim options (for pre-sizing Lua tables).
 pub const OPTION_INFO_COUNT: usize = OPTION_COUNT;
 /// Borrowed metadata view of one Vim option for zero-Arena Lua table construction.
@@ -4079,104 +4150,134 @@ pub fn expand_setting_subtract(
     Some(expand_old_setting())
 }
 
-export!(reovim_switch_option_context, (state:*mut c_void, scope:i32, from:*mut c_void, error:*mut crate::script::api_object::ApiError) -> bool, {
-
-    match scope {
-        0 => false,
-        1 => {
-            if from == reovim_base::live_state::current_window_ptr() { return false; }
-            let saved = &mut *state.cast::<crate::value::window::SwitchWin>();
-            let window = reovim_base::typed_refs::WindowRef::from_raw(from);
-            let tab = window.and_then(crate::value::window::win_find_tabpage);
-            if crate::value::window::switch_win_noblock(saved,window,tab,true) == 0 {
-                crate::value::window::restore_win_noblock(saved,true);
-                if (*error).kind == -1 { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(error,c"Problem while switching windows".as_ptr().cast()); }
-                false
-            } else { true }
+/// The window or buffer to go back to after [`enter_place`].
+enum LeftPlace {
+    /// The place was the current one already.
+    Same,
+    Window(crate::value::window::SwitchWin),
+    Buffer(crate::value::abi_types::AutoCommandSave),
+}
+impl LeftPlace {
+    fn return_to(self) {
+        match self {
+            Self::Same => {}
+            Self::Window(mut saved) => crate::value::window::restore_win_noblock(&mut saved, true),
+            Self::Buffer(mut saved) => {
+                crate::autocmd::context::reovim_autocmd_restore(&mut saved);
+            }
         }
-        2 => {
-            if from == reovim_base::live_state::current_buffer_ptr() { return false; }
-            crate::autocmd::context::reovim_autocmd_prepare(&mut *state.cast(),reovim_base::typed_refs::LiveBuffer::from_raw(from).expect("a buffer"));
-            true
-        }
-        _ => unreachable!(),
     }
-});
-export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), {
-    match scope {
-        0 => {},
-        1 => crate::value::window::restore_win_noblock(&mut *state.cast(),true),
-        2 => crate::autocmd::context::reovim_autocmd_restore(&mut *state.cast()),
-        _ => {},
+}
+/// Makes the window or buffer of `place` the current one, C `switch_option_context()`.
+fn enter_place(place: OptionPlace<'_>) -> Result<LeftPlace, &'static CStr> {
+    match place {
+        OptionPlace::Global => Ok(LeftPlace::Same),
+        OptionPlace::Window(window) => {
+            if current_window().map(LiveWindow::raw) == Some(window.raw()) {
+                return Ok(LeftPlace::Same);
+            }
+            let mut saved = crate::value::window::SwitchWin::default();
+            let window = window.raw();
+            let tab = crate::value::window::win_find_tabpage(window);
+            if crate::value::window::switch_win_noblock(&mut saved, Some(window), tab, true) == 0 {
+                crate::value::window::restore_win_noblock(&mut saved, true);
+                return Err(c"Problem while switching windows");
+            }
+            Ok(LeftPlace::Window(saved))
+        }
+        OptionPlace::Buffer(buffer) => {
+            let current = reovim_base::live_state::current_buffer();
+            if current.map(LiveBuffer::raw) == Some(buffer.raw()) {
+                return Ok(LeftPlace::Same);
+            }
+            let mut saved = Default::default();
+            crate::autocmd::context::reovim_autocmd_prepare(&mut saved, buffer);
+            Ok(LeftPlace::Buffer(saved))
+        }
     }
-});
-export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, {
-    // The option of another window is read without the switch to it, which leaves nothing behind.
-    // The switch to a buffer does: the previous window, the cursor and the view of the current
-    // window, the options of a buffer without values, and the handle of the autocommand window.
-    let direct: Option<OptionValue> = (|| {
-        if scope != 1 || index == -1 || from.is_null() {
-            return None;
-        }
-        let current = reovim_base::live_state::current_window_ptr();
-        // A command can leave the buffer of a closed window current. Coming back from the switch
-        // makes the buffer of the current window current again (#257).
-        if from == current
-            || WindowRef::from_raw_unchecked(current).read(win::BUFFER)
-                != reovim_base::live_state::current_buffer_ptr()
-            || index == ids::K_OPT_MODIFIED && flags & 1 == 0
-        {
-            return None;
-        }
-        let owners = OptionOwners {
-            buffer: LiveBuffer::from_raw(WindowRef::from_raw_unchecked(from).read(win::BUFFER).as_ptr()),
-            window: LiveWindow::from_raw(from),
-        };
-        let slot = scoped_slot(lifecycle::reovim_get_option(index), flags, owners);
-        Some(reovim_optval_copy(slot_value(index, slot)))
-    })();
-    if let Some(value) = direct { return value; }
-    let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
-    let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
-    let switched = reovim_switch_option_context(state,scope,from,error);
-    if (*error).kind != -1 { return OptionValue{kind:-1,data:OptionData{number:0}}; }
-    let value = reovim_get_option_value(index,flags);
-    if switched { reovim_restore_option_context(state,scope); }
-    value
-});
-export!(reovim_set_option_value_for, (name:*const u8,index:i32,value:OptionValue,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> (), {
-
-    let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
-    let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
-    let switched = reovim_switch_option_context(state,scope,from,error);
-    if (*error).kind != -1 { return; }
-    let message = reovim_set_option_value_handle_tty(name,index,value,flags);
-    if !message.is_null() { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(error,message); }
-    if switched { reovim_restore_option_context(state,scope); }
-});
-export!(reovim_get_tty_option, (name:*const u8) -> OptionValue, {
-    let value = match bytes(name) {
-        b"t_Co" => {
-            if reovim_base::editor_globals::t_colors() <= 1 { duplicate_option_text(b"") }
-            else { duplicate_option_text((reovim_base::editor_globals::t_colors()).to_string().as_bytes()) }
-        }
-        b"term" => duplicate_option_text(if (*crate::options::retired::reovim_option_terminal_name(0)).is_null() { b"nvim" } else { bytes(*crate::options::retired::reovim_option_terminal_name(0)) }),
-        b"ttytype" => duplicate_option_text(if (*crate::options::retired::reovim_option_terminal_name(1)).is_null() { b"nvim" } else { bytes(*crate::options::retired::reovim_option_terminal_name(1)) }),
-        _ => if find_tty_option_end_offset(bytes(name)).is_some() { duplicate_option_text(b"") } else { ptr::null_mut() },
+}
+/// The value of an option of `window` without the switch to it, which leaves nothing behind. The
+/// switch to a buffer does: the previous window, the cursor and the view of the current window, the
+/// options of a buffer without values, and the handle of the autocommand window.
+fn other_window_value(index: i32, flags: i32, window: LiveWindow<'_>) -> Option<HeldValue> {
+    let current = current_window()?;
+    // A command can leave the buffer of a closed window current. Coming back from the switch
+    // makes the buffer of the current window current again (#257).
+    if index == -1
+        || window.raw() == current.raw()
+        || current.buffer().map(LiveBuffer::raw)
+            != reovim_base::live_state::current_buffer().map(LiveBuffer::raw)
+        || index == ids::K_OPT_MODIFIED && flags & 1 == 0
+    {
+        return None;
+    }
+    let owners = OptionOwners {
+        buffer: window.buffer(),
+        window: Some(window),
     };
-    if value.is_null() { OptionValue{kind:-1,data:OptionData{number:0}} }
-    else { OptionValue{kind:2,data:OptionData{string:OptionString{data:value,size:bytes(value).len()}}} }
-});
-export!(reovim_set_tty_option, (name:*const u8,value:*mut u8) -> bool, {
-    let slot = match bytes(name) {
-        b"term" => crate::options::retired::reovim_option_terminal_name(0),
-        b"ttytype" => crate::options::retired::reovim_option_terminal_name(1),
-        _ => return false,
+    let slot = scoped_slot(lifecycle::reovim_get_option(index), flags, owners);
+    Some(held_value(index, slot))
+}
+/// The value that the option `index` has in `place`, or why that place can not be entered.
+pub fn option_value_for(
+    index: i32,
+    flags: i32,
+    place: OptionPlace<'_>,
+) -> Result<HeldValue, &'static CStr> {
+    if let OptionPlace::Window(window) = place
+        && let Some(value) = other_window_value(index, flags, window)
+    {
+        return Ok(value);
+    }
+    let left = enter_place(place)?;
+    let value = option_value(index, flags);
+    left.return_to();
+    Ok(value)
+}
+/// Sets the option `index` of `place`; the error message when that is refused.
+pub fn set_option_value_for(
+    index: i32,
+    value: HeldValue,
+    flags: i32,
+    place: OptionPlace<'_>,
+) -> Option<std::ffi::CString> {
+    let left = match enter_place(place) {
+        Ok(left) => left,
+        Err(message) => return Some(message.to_owned()),
     };
-    if !(*slot).is_null() { crate::allocation::xfree((*slot).cast()); }
-    *slot = value;
-    true
-});
+    let message = store(index, value.into(), flags, StoreMode::Checked);
+    left.return_to();
+    message
+}
+std::thread_local! {
+    /// The terminal option "term": the name of the terminal that a user interface told.
+    static TERMINAL_NAME: core::cell::RefCell<Option<Vec<u8>>> =
+        const { core::cell::RefCell::new(None) };
+}
+pub fn set_terminal_name(name: &[u8]) {
+    TERMINAL_NAME.set(Some(name.to_vec()));
+}
+/// Whether `name` is a terminal option.
+pub fn is_tty_option(name: &CStr) -> bool {
+    find_tty_option_end_offset(name.to_bytes()).is_some()
+}
+/// The value of the terminal option `name`; `Unset` for a name that is not one.
+pub fn tty_option(name: &CStr) -> HeldValue {
+    let text = match name.to_bytes() {
+        b"t_Co" => match reovim_base::editor_globals::t_colors() {
+            ..=1 => SizedText::copy_of(b""),
+            colors => SizedText::copy_of(colors.to_string().as_bytes()),
+        },
+        b"term" => {
+            TERMINAL_NAME.with_borrow(|name| SizedText::copy_of(name.as_deref().unwrap_or(b"nvim")))
+        }
+        // Nothing sets this one.
+        b"ttytype" => SizedText::copy_of(b"nvim"),
+        _ if is_tty_option(name) => SizedText::copy_of(b""),
+        _ => return HeldValue::Unset,
+    };
+    HeldValue::Text(text)
+}
 /// Computes what is derived from the options after they got new values.
 pub fn reovim_didset_options() {
     fill_current_chartab();

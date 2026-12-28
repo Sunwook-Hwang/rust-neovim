@@ -2,6 +2,7 @@
 use super::*;
 use crate::allocation::HeapText;
 use core::ffi::CStr;
+use reovim_base::{heap_text::SizedText, options_consts::HeldValue};
 use reovim_features::safe_facade::TypvalRef;
 
 /// An option or terminal code, looked up by name.
@@ -26,14 +27,11 @@ pub(super) enum OptionVal {
 
 impl<'n> OptionRef<'n> {
     pub(super) fn new(name: &'n CStr, index: i32, scope: i32) -> Self {
-        let text = name.as_ptr().cast();
-        // SAFETY: `name` is NUL-terminated.
-        let tty = unsafe { vars::retired::reovim_evaluator_option_tty(text) };
         Self {
             name,
             index,
             scope,
-            tty,
+            tty: crate::options::is_tty_option(name),
         }
     }
 
@@ -43,15 +41,16 @@ impl<'n> OptionRef<'n> {
 
     /// The value now; `None` when there is no such option.
     pub(super) fn current(&self) -> Option<OptionVal> {
-        if self.tty {
-            // SAFETY: `name` is NUL-terminated.
-            OptionVal::from_native(unsafe {
-                crate::options::reovim_get_tty_option(self.name.as_ptr().cast())
-            })
+        let value = if self.tty {
+            crate::options::tty_option(self.name)
         } else {
-            OptionVal::from_native(crate::options::reovim_get_option_value(
-                self.index, self.scope,
-            ))
+            crate::options::option_value(self.index, self.scope)
+        };
+        match value {
+            HeldValue::Unset => None,
+            HeldValue::Boolean(boolean) => Some(OptionVal::Boolean(boolean)),
+            HeldValue::Number(number) => Some(OptionVal::Number(number)),
+            HeldValue::Text(text) => Some(OptionVal::Text(Some(text.into_parts().0))),
         }
     }
 
@@ -113,19 +112,10 @@ impl<'n> OptionRef<'n> {
 
     /// Sets the option, or reports why that is refused.
     pub(super) fn set(&self, value: &OptionVal) {
-        let name = self.name.as_ptr().cast();
-        // SAFETY: `name` is NUL-terminated; the option copies the value. A message is static text
-        // or in a buffer that stays.
-        unsafe {
-            let message = crate::options::reovim_set_option_value_handle_tty(
-                name,
-                self.index,
-                value.to_native(),
-                self.scope,
-            );
-            if !message.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(message);
-            }
+        let value = value.held();
+        let error = crate::options::set_named_value(self.name, self.index, value, self.scope);
+        if let Some(message) = error {
+            crate::message::emsg_cstr(&message);
         }
     }
 }
@@ -144,22 +134,16 @@ impl OptionVal {
         }
     }
 
-    /// The same value for the option code, which borrows the text.
-    fn to_native(&self) -> OptionValue {
-        let (kind, data) = match self {
-            Self::Boolean(boolean) => (0, OptionData { boolean: *boolean }),
-            Self::Number(number) => (1, OptionData { number: *number }),
+    /// The same value for an option to take over.
+    fn held(&self) -> HeldValue {
+        match self {
+            Self::Boolean(boolean) => HeldValue::Boolean(*boolean),
+            Self::Number(number) => HeldValue::Number(*number),
             Self::Text(text) => {
-                let string = OptionString {
-                    data: text
-                        .as_deref()
-                        .map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast()),
-                    size: text.as_deref().map_or(0, CStr::count_bytes),
-                };
-                (2, OptionData { string })
+                let text = text.as_deref().unwrap_or_default();
+                HeldValue::Text(SizedText::copy_of(text.to_bytes()))
             }
-        };
-        OptionValue { kind, data }
+        }
     }
 
     /// As the value of an expression. With `numeric_bool` a Boolean becomes a Number.

@@ -72,49 +72,34 @@ pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_optio
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
 pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
-pub use up::reovim_upcall_opt_reovim_get_all_vimoptions as reovim_get_all_vimoptions;
 pub use up::reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat;
 pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;
-pub use up::reovim_upcall_opt_reovim_get_option_default as reovim_get_option_default;
-pub use up::reovim_upcall_opt_reovim_get_option_value as reovim_get_option_value;
-pub use up::reovim_upcall_opt_reovim_get_option_value_for as reovim_get_option_value_for;
 
-pub use up::reovim_upcall_opt_reovim_get_tty_option as reovim_get_tty_option;
-pub use up::reovim_upcall_opt_reovim_magic_isset as magic_isset;
-pub unsafe extern "C-unwind" fn reovim_get_vimoption(
-    name: OptionString,
-    flags: i32,
-    buffer: *mut c_void,
-    window: *mut c_void,
-    arena: Option<&mut crate::allocation::Arena>,
-    error: *mut crate::script::api_object::ApiError,
-) -> crate::script::api_object::ApiDict {
-    // SAFETY: forwards the caller's live arena/error/host pointers to the reovim-options definition.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
-}
 pub use up::reovim_upcall_opt_didset_window_options as didset_window_options;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
+pub use up::reovim_upcall_opt_reovim_magic_isset as magic_isset;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
 pub use up::reovim_upcall_opt_reovim_makefoldset as reovim_makefoldset;
 pub use up::reovim_upcall_opt_reovim_makeset as reovim_makeset;
-pub use up::reovim_upcall_opt_reovim_object_as_optval as reovim_object_as_optval;
 pub use up::reovim_upcall_opt_reovim_option_has_scope as reovim_option_has_scope;
-pub use up::reovim_upcall_opt_reovim_optval_as_object as reovim_optval_as_object;
-pub use up::reovim_upcall_opt_reovim_optval_free as reovim_optval_free;
 pub use up::reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat;
-pub use up::reovim_upcall_opt_reovim_set_option_value_for as reovim_set_option_value_for;
-pub use up::reovim_upcall_opt_reovim_set_option_value_handle_tty as reovim_set_option_value_handle_tty;
 pub use up::reovim_upcall_opt_reovim_set_options_bin as reovim_set_options_bin;
-pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
 pub use up::{
+    reovim_upcall_opt_all_option_infos as all_option_infos,
+    reovim_upcall_opt_is_tty_option as is_tty_option, reovim_upcall_opt_option_info as option_info,
+    reovim_upcall_opt_option_value as option_value,
+    reovim_upcall_opt_option_value_for as option_value_for,
     reovim_upcall_opt_set_direct as set_direct,
     reovim_upcall_opt_set_direct_in_buffer as set_direct_in_buffer,
     reovim_upcall_opt_set_direct_in_window as set_direct_in_window,
     reovim_upcall_opt_set_direct_to_default as set_direct_to_default,
+    reovim_upcall_opt_set_named_value as set_named_value,
+    reovim_upcall_opt_set_option_value_for as set_option_value_for,
+    reovim_upcall_opt_set_terminal_name as set_terminal_name,
     reovim_upcall_opt_set_value as set_value,
     reovim_upcall_opt_set_value_or_report as set_value_or_report,
+    reovim_upcall_opt_tty_option as tty_option,
 };
 
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
@@ -147,7 +132,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;
-    pub use up::reovim_upcall_opt_or_c_is_tty_option as c_is_tty_option;
     pub use up::reovim_upcall_opt_or_c_option_has_type as c_option_has_type;
     pub use up::reovim_upcall_opt_or_c_reset_modifiable as c_reset_modifiable;
     pub use up::reovim_upcall_opt_or_c_set_helplang_default as c_set_helplang_default;
@@ -156,9 +140,7 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_init_3 as c_set_init_3;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
     pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
-    pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;
 
-    pub use up::reovim_upcall_opt_reovim_optval_free as c_optval_free;
     pub use up::reovim_upcall_opt_reovim_set_fileformat as c_set_fileformat;
     pub use up::reovim_upcall_opt_reovim_set_options_bin as c_set_options_bin;
 }

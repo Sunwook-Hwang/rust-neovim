@@ -5,15 +5,13 @@ use super::{helpers, vim};
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiDict as Dict, ApiError as Error, ApiObject as Object, ApiString as String},
-    options::{self, OptionData, OptionString, OptionValue},
-    storage::{buffer, memline},
+    options::{self, HeldValue, OptionPlace},
+    script::{api_own::option_value_of, api_value::string_bytes},
+    storage::memline,
     value::window::{self},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::live_state::{current_buffer, current_window};
 use reovim_base::option_text::OptionText;
 pub use reovim_state::script::keyset::KeyDict_option as Options;
 
@@ -55,21 +53,18 @@ fn format_option_scope_mismatch(
 /// `EVENT_FILETYPE`
 const EVENT_FILETYPE: i32 = 58;
 use super::helpers::set_error as fail;
-use crate::screen::field;
-use reovim_state::typed_refs::{BufferRef, buf as buf_fields};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf as buf_fields};
 
-struct ValidatedOption {
+struct ValidatedOption<'a> {
     index: i32,
     flags: i32,
-    scope: i32,
-    from: *mut c_void,
-    ft: Option<*const u8>,
+    place: OptionPlace<'a>,
+    ft: Option<&'a [u8]>,
 }
 
-fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption> {
+fn validate<'a>(o: &'a Options, name: &String, e: &mut Error) -> Option<ValidatedOption<'a>> {
     let mut flags = 0i32;
-    let mut scope = 0i32;
-    let mut from = ptr::null_mut();
+    let mut place = OptionPlace::Global;
     let mut ft = None;
     if o.has(option::BIT_SCOPE) {
         let Some(parsed) = parse_option_scope(helpers::text_bytes(&o.scope)) else {
@@ -79,11 +74,10 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
         flags = parsed;
     }
     if o.has(option::BIT_FILETYPE) {
-        ft = Some(o.filetype.data.cast_const());
+        ft = helpers::text_or_null(&o.filetype);
     }
     if o.has(option::BIT_WIN) {
-        scope = 1;
-        from = helpers::find_window_live(o.win, e)?.as_ptr();
+        place = OptionPlace::Window(helpers::find_window_live(o.win, e)?);
     }
     if o.has(option::BIT_BUF) {
         if o.has(option::BIT_SCOPE) && flags == 1 {
@@ -91,8 +85,7 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
             return None;
         }
         flags = 2;
-        scope = 2;
-        from = helpers::find_buffer_live(o.buf, e)?.as_ptr();
+        place = OptionPlace::Buffer(helpers::find_buffer_live(o.buf, e)?);
     }
     if o.has(option::BIT_FILETYPE)
         && (o.has(option::BIT_BUF) || o.has(option::BIT_SCOPE) || o.has(option::BIT_WIN))
@@ -113,7 +106,9 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
         text.push(b'\'');
         fail(e, 1, &text);
         return None;
-    } else if (scope == 1 || scope == 2) && !options::reovim_option_has_scope(index, scope) {
+    }
+    let scope = place.scope() as i32;
+    if scope != 0 && !options::reovim_option_has_scope(index, scope) {
         let text = format_option_scope_mismatch(
             scope,
             options::reovim_option_has_scope(index, 0),
@@ -127,192 +122,157 @@ fn validate(o: &Options, name: &String, e: &mut Error) -> Option<ValidatedOption
     (e.kind == -1).then_some(ValidatedOption {
         index,
         flags,
-        scope,
-        from,
+        place,
         ft,
     })
 }
 fn ft_buffer(
-    ft: Option<*const u8>,
+    ft: Option<&[u8]>,
     aco: &mut AutoCommandSave,
     used: &mut bool,
     e: &mut Error,
 ) -> Option<BufferRef> {
     *used = false;
-    let ft = ft.filter(|p| !p.is_null())?;
-    // SAFETY: Creating, populating, and running FileType autocmds on a temporary dummy buffer runs on the main thread.
-    unsafe {
-        let Some(b) = window::buflist_new(
-            None,
-            None,
-            1,
-            crate::value::window::DUMMY_BUFFER_CREATION_FLAG,
-        )
-        .map(|b| b.raw()) else {
-            fail(e, 0, b"Could not create internal buffer");
-            return None;
-        };
-        let raw_b = b.as_ptr();
-        if memline::lifecycle::reovim_storage_open(raw_b) == 0 {
-            fail(e, 0, b"Could not load internal buffer");
-            return Some(b);
-        }
-        let id = BufferNumber::of(b.as_live());
-        crate::autocmd::context::aucmd_prepbuf(aco, b.as_live());
-        *used = true;
-        for (index, text) in [
-            (vim::vim_hf::scratch_option_ids()[0], c"hide"),
-            (vim::vim_hf::scratch_option_ids()[1], c"nofile"),
-        ] {
-            options::set_direct(
-                index,
-                options::GivenValue::Text(text),
-                2,
-                crate::options::NO_SCRIPT_ID,
-            );
-        }
-        debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
-        *field::<i32>(raw_b, super::vim::SWAP_FILE) = 0;
-        *field::<i32>(raw_b, super::vim::MODELINE) = 0;
-        let filetype = OptionText::copy_of(CStr::from_ptr(ft.cast()).to_bytes());
-        b.as_live_mut()
-            .set_text(buf_fields::FILETYPE, Some(filetype));
-        if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
-            return Some(b);
-        }
-        let saved = helpers::try_enter();
-        let did = do_filetype_autocmd(b.as_live(), true);
-        helpers::try_leave(saved, e);
-        if !id.is_live() {
-            if e.kind == -1 {
-                fail(e, 0, b"Internal buffer was deleted");
-            }
-            return None;
-        }
-        if !did && e.kind == -1 {
-            fail(e, 0, b"Could not execute FileType autocommands");
-        }
-        Some(b)
+    let ft = ft?;
+    let Some(b) = window::buflist_new(
+        None,
+        None,
+        1,
+        crate::value::window::DUMMY_BUFFER_CREATION_FLAG,
+    )
+    .map(|b| b.raw()) else {
+        fail(e, 0, b"Could not create internal buffer");
+        return None;
+    };
+    if !memline::lifecycle::open(&mut b.as_live_mut()) {
+        fail(e, 0, b"Could not load internal buffer");
+        return Some(b);
     }
+    let id = BufferNumber::of(b.as_live());
+    crate::autocmd::context::aucmd_prepbuf(aco, b.as_live());
+    *used = true;
+    for (index, text) in [
+        (vim::vim_hf::scratch_option_ids()[0], c"hide"),
+        (vim::vim_hf::scratch_option_ids()[1], c"nofile"),
+    ] {
+        options::set_direct(
+            index,
+            options::GivenValue::Text(text),
+            2,
+            crate::options::NO_SCRIPT_ID,
+        );
+    }
+    debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
+    b.write(buf_fields::SWAPFILE, 0);
+    b.write(buf_fields::MODELINE, 0);
+    b.as_live_mut()
+        .set_text(buf_fields::FILETYPE, Some(OptionText::copy_of(ft)));
+    if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
+        return Some(b);
+    }
+    let saved = helpers::try_enter();
+    let did = do_filetype_autocmd(b.as_live(), true);
+    helpers::try_leave(saved, e);
+    if !id.is_live() {
+        if e.kind == -1 {
+            fail(e, 0, b"Internal buffer was deleted");
+        }
+        return None;
+    }
+    if !did && e.kind == -1 {
+        fail(e, 0, b"Could not execute FileType autocommands");
+    }
+    Some(b)
 }
 fn wipe(b: BufferRef) {
-    let raw_b = b.as_ptr();
-    // SAFETY: Closing windows and wiping the temporary dummy buffer runs on the main thread.
-    unsafe {
-        crate::value::window::eval_retired::reovim_window_block(true);
-        let id = BufferNumber::of(b.as_live());
-        window::close_windows(Some(b.as_live()), false);
-        if id.is_live()
-            && raw_b != reovim_base::live_state::current_buffer_ptr()
-            && *b.field(buf_fields::WINDOWS) == 0
-        {
-            window::wipe_buffer(id.get_mut(), false);
-        }
-        if id.is_live() {
-            *b.field(buf_fields::FLAGS) &= !crate::value::window::DUMMY_BUFFER_FLAG;
-        }
-        crate::value::window::eval_retired::reovim_window_block(false);
+    crate::value::window::eval_retired::reovim_window_block(true);
+    let id = BufferNumber::of(b.as_live());
+    window::close_windows(Some(b.as_live()), false);
+    if id.is_live()
+        && b.as_ptr() != reovim_base::live_state::current_buffer_ptr()
+        && b.read(buf_fields::WINDOWS) == 0
+    {
+        window::wipe_buffer(id.get_mut(), false);
     }
+    if id.is_live() {
+        b.as_live_mut().update(buf_fields::FLAGS, |flags| {
+            *flags &= !crate::value::window::DUMMY_BUFFER_FLAG;
+        });
+    }
+    crate::value::window::eval_retired::reovim_window_block(false);
 }
 fn get(name: String, o: &Options, e: &mut Error, aco: &mut AutoCommandSave) -> OwnedObject {
-    let Some(mut v) = validate(o, &name, e) else {
+    let Some(v) = validate(o, &name, e) else {
         return OwnedObject::default();
     };
     let mut used = false;
     let b = ft_buffer(v.ft, aco, &mut used, e);
-    // SAFETY: Buffer restoration and option value lookup run on the main thread.
-    unsafe {
-        if e.kind != -1 {
-            if used {
-                crate::autocmd::context::aucmd_restbuf(aco);
-            }
-            if let Some(b) = b {
-                wipe(b);
-            }
-            return OwnedObject::default();
-        }
-        if let Some(b) = b {
-            debug_assert!(v.from.is_null());
-            v.from = b.as_ptr();
-        }
-        let value = options::reovim_get_option_value_for(v.index, v.flags, v.scope, v.from, e);
-        if let Some(b) = b {
-            if used {
-                crate::autocmd::context::aucmd_restbuf(aco);
-            }
-            wipe(b);
-        }
-        if e.kind == -1 && value.kind == -1 {
+    // The buffer for a file type is the current one now, so the place is still the global one.
+    let value = (e.kind == -1).then(|| options::option_value_for(v.index, v.flags, v.place));
+    if used {
+        crate::autocmd::context::aucmd_restbuf(aco);
+    }
+    if let Some(b) = b {
+        wipe(b);
+    }
+    match value {
+        None => {}
+        Some(Err(message)) => fail(e, 0, message.to_bytes()),
+        Some(Ok(HeldValue::Unset)) => {
             helpers::invalid_cstr(e, c"option", helpers::text_or_null(&name), 0, true);
         }
-        if e.kind != -1 {
-            options::reovim_optval_free(value);
-            OwnedObject::default()
-        } else {
-            OwnedObject::from_raw(options::reovim_optval_as_object(value))
-        }
+        Some(Ok(value)) => return value.into(),
     }
+    OwnedObject::default()
 }
 fn set(id: u64, name: String, value: Object, o: &Options, e: &mut Error) {
     let Some(mut v) = validate(o, &name, e) else {
         return;
     };
-    // SAFETY: Option scope lookup, value conversion, and option setter run on the main thread.
-    unsafe {
-        if v.scope == 1 && v.flags == 0 && options::reovim_option_has_scope(v.index, 0) {
-            v.flags = 2;
-        }
-        let mut invalid = false;
-        let original_kind = value.kind;
-        let value = options::reovim_object_as_optval(value, &mut invalid);
-        if invalid {
-            helpers::expect_cstr_bytes(
-                e,
-                c"value",
-                b"valid option type",
-                Some(helpers::typename(original_kind)),
-            );
-            return;
-        }
-        let saved = helpers::sctx(id);
-        options::reovim_set_option_value_for(
-            name.data, v.index, value, v.flags, v.scope, v.from, e,
-        );
-        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
+    if matches!(v.place, OptionPlace::Window(_))
+        && v.flags == 0
+        && options::reovim_option_has_scope(v.index, 0)
+    {
+        v.flags = 2;
     }
-}
-fn all(a: Option<&mut Arena>) -> Dict {
-    // SAFETY: Caller supplies a live arena pointer on the main thread.
-    unsafe { options::reovim_get_all_vimoptions(a) }
+    let Some(new) = option_value_of(&value) else {
+        let actual = Some(helpers::typename(value.kind));
+        helpers::expect_cstr_bytes(e, c"value", b"valid option type", actual);
+        return;
+    };
+    let saved = helpers::sctx(id);
+    if let Some(message) = options::set_option_value_for(v.index, new, v.flags, v.place) {
+        fail(e, 0, message.to_bytes());
+    }
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
 }
 fn info(name: String, o: &Options, a: Option<&mut Arena>, e: &mut Error) -> Dict {
     let Some(v) = validate(o, &name, e) else {
         return helpers::empty_dict();
     };
-    // SAFETY: Current buffer/window lookup and option info serialization run on the main thread.
-    unsafe {
-        let b = if v.scope == 2 {
-            v.from
-        } else {
-            reovim_base::live_state::current_buffer_ptr()
-        };
-        let win = if v.scope == 1 {
-            v.from
-        } else {
-            reovim_base::live_state::current_window_ptr()
-        };
-        options::reovim_get_vimoption(
-            OptionString {
-                data: name.data,
-                size: name.size,
-            },
-            v.flags,
-            b,
-            win,
-            a,
-            e,
-        )
+    let (mut buffer, mut window) = (current_buffer(), current_window());
+    match v.place {
+        OptionPlace::Global => {}
+        OptionPlace::Window(of) => window = Some(of),
+        OptionPlace::Buffer(of) => buffer = Some(of),
     }
+    named_info(&name, v.flags, buffer, window, a, e)
+}
+/// What the options know of `name`, with all its bytes: a NUL in it makes it a name of no option.
+pub(super) fn named_info(
+    name: &String,
+    flags: i32,
+    buffer: Option<LiveBuffer<'_>>,
+    window: Option<LiveWindow<'_>>,
+    a: Option<&mut Arena>,
+    e: &mut Error,
+) -> Dict {
+    let info = options::option_info(string_bytes(name), flags, buffer, window, a);
+    info.unwrap_or_else(|| {
+        let name = helpers::text_or_null(name);
+        helpers::invalid_cstr(e, c"option (not found)", name, 0, true);
+        helpers::empty_dict()
+    })
 }
 // `api/options.c` is not compiled under REOVIM_RUST_CORE: its API entry points live here.
 use crate::autocmd::retired::do_filetype_autocmd;
@@ -338,7 +298,7 @@ pub extern "C-unwind" fn entry_nvim_get_all_options_info(
     a: Option<&mut Arena>,
     _e: &mut Error,
 ) -> Dict {
-    all(a)
+    options::all_option_infos(a)
 }
 pub extern "C-unwind" fn entry_nvim_get_option_info2(
     name: String,

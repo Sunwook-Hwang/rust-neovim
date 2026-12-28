@@ -20,7 +20,6 @@ const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
 }
 pub(super) use crate::options::option_retired::c_get_option as get_option;
 pub(super) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
-use crate::options::option_retired::c_is_tty_option as is_tty_option;
 use crate::options::option_retired::c_option_has_type as option_has_type;
 use crate::value::dict_item::OwnedItem;
 use core::cell::Cell;
@@ -364,7 +363,6 @@ pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists as reovim_ev
 
 pub(crate) use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name as reovim_evaluator_function_completion;
 
-pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
 pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
 
 pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {

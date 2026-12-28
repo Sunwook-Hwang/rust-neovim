@@ -144,8 +144,6 @@ pub fn reovim_upcall_l6a_echo_progress(
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline, (text: *const u8, highlight: i32, check: bool, history: bool, clear: *mut bool), super::incoming::reovim_api_indirect_reovim_message_multiline(text, highlight, check, history, clear));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, safe, (arena: Option<&mut Arena>, text: String) -> String, super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error, (error: *mut Error, text: *const u8), super::incoming::reovim_api_indirect_reovim_option_api_error(error, text));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name, (error: *mut Error, name: *const u8), super::incoming::reovim_api_indirect_reovim_option_invalid_option_name(error, name));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (ret: Object, default_true: bool, error: *mut Error) -> bool, super::incoming::reovim_api_indirect_reovim_provider_bool(ret, default_true, error));
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,

@@ -1,9 +1,12 @@
 //! Legacy API adapters retain old indexing, option scope and partial-result contracts.
 #![allow(clippy::too_many_arguments)]
 use super::helpers::{ApiOwned, OwnedObject};
+use super::options::named_info;
 use super::{buffer, dispatch, extmark, helpers, vimscript};
+use crate::options::{HeldValue, OptionPlace};
 use crate::script::{
     Call, Keep,
+    api_own::option_value_of,
     api_value::{array_items, string_bytes},
 };
 use crate::{
@@ -19,6 +22,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::option_table::OptionScope;
 use reovim_state::script::{api_object::ApiArena, keyset::KeyDict_empty as EmptyOptions};
 use std::rc::Rc;
 const NIL: Object = Object {
@@ -44,28 +48,21 @@ fn array(a: Array) -> Object {
     }
 }
 use super::{helpers::set_validation as fail, variables::Scope};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-enum OptionScope {
-    Global = 0,
-    Window = 1,
-    Buffer = 2,
+
+/// The scope flags for reading an option of a place of this kind.
+const fn get_flags(scope: OptionScope) -> i32 {
+    match scope {
+        OptionScope::Global => 1,
+        OptionScope::Window | OptionScope::Buffer => 2,
+    }
 }
 
-impl OptionScope {
-    const fn get_flags(self) -> i32 {
-        match self {
-            Self::Global => 1,
-            Self::Window | Self::Buffer => 2,
-        }
-    }
-
-    const fn set_flags(self, has_global_scope: bool) -> i32 {
-        match self {
-            Self::Window if !has_global_scope => 0,
-            Self::Global => 1,
-            Self::Window | Self::Buffer => 2,
-        }
+/// The scope flags for setting an option of a place of this kind.
+const fn set_flags(scope: OptionScope, has_global_scope: bool) -> i32 {
+    match scope {
+        OptionScope::Window if !has_global_scope => 0,
+        OptionScope::Global => 1,
+        OptionScope::Window | OptionScope::Buffer => 2,
     }
 }
 
@@ -299,109 +296,74 @@ fn del_scope_var(scope: Scope, name: String, a: Option<&mut Arena>, e: &mut Erro
     variables.remove(&name, true, a, e)
 }
 fn option_info(name: String, a: Option<&mut Arena>, e: &mut Error) -> Dict {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(
-        ptr::null_mut(),
-        reovim_state::typed_refs::LiveBuffer::as_ptr,
-    );
-    let curwin = crate::value::window::host::curwin_live().map_or(
-        ptr::null_mut(),
-        reovim_state::typed_refs::LiveWindow::as_ptr,
-    );
-    // SAFETY: `curbuf`/`curwin` and `reovim_get_vimoption` run on the main thread.
-    unsafe {
-        options::reovim_get_vimoption(
-            options::OptionString {
-                data: name.data,
-                size: name.size,
-            },
-            1,
-            curbuf,
-            curwin,
-            a,
-            e,
-        )
-    }
+    let buffer = crate::value::window::host::curbuf_live();
+    let window = crate::value::window::host::curwin_live();
+    named_info(&name, 1, buffer, window, a, e)
 }
-fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error) -> OwnedObject {
+/// The index of the option `name`; an unknown one is reported.
+fn option_index(name: &String, e: &mut Error) -> Option<i32> {
     if name.size == 0 {
         invalid(e, c"option name", Some(b"<empty>"), 0, true);
-        return OwnedObject::default();
+        return None;
     }
-    let name_bytes = helpers::text_bytes(&name);
-    let idx = options::lookup::find(name_bytes);
-    if idx == -1 {
-        invalid(e, c"option name", Some(name_bytes), 0, true);
-        return OwnedObject::default();
+    let name = helpers::text_bytes(name);
+    let index = options::lookup::find(name);
+    if index == -1 {
+        invalid(e, c"option name", Some(name), 0, true);
+        return None;
     }
-    // SAFETY: `idx` is a valid option index and `from` matches `scope` on the main thread.
-    unsafe {
-        let mut value = options::OptionValue {
-            kind: -1,
-            data: options::OptionData { number: 0 },
-        };
-        if options::reovim_option_has_scope(idx, scope as i32) {
-            value =
-                options::reovim_get_option_value_for(idx, scope.get_flags(), scope as i32, from, e);
-            if e.kind != -1 {
-                return OwnedObject::default();
-            }
-        }
-        if value.kind == -1 {
-            invalid(e, c"option name", Some(name_bytes), 0, true);
-            return OwnedObject::default();
-        }
-        OwnedObject::from_raw(options::reovim_optval_as_object(value))
-    }
+    Some(index)
 }
-fn set_option(
-    id: u64,
-    to: *mut c_void,
-    scope: OptionScope,
-    name: String,
-    value: Object,
-    e: &mut Error,
-) {
-    if name.size == 0 {
-        invalid(e, c"option name", Some(b"<empty>"), 0, true);
-        return;
-    }
-    let name_bytes = helpers::text_bytes(&name);
-    let idx = options::lookup::find(name_bytes);
-    if idx == -1 {
-        invalid(e, c"option name", Some(name_bytes), 0, true);
-        return;
-    }
-    // SAFETY: `name.data` is NUL-terminated, `idx` is valid, and option mutation runs on the main thread.
-    unsafe {
-        let mut invalid_type = false;
-        let value_ = options::reovim_object_as_optval(value, &mut invalid_type);
-        if invalid_type {
-            expect(e, c"value", b"valid option type", value.kind);
-            return;
+fn get_option(place: OptionPlace<'_>, name: String, e: &mut Error) -> OwnedObject {
+    let Some(index) = option_index(&name, e) else {
+        return OwnedObject::default();
+    };
+    let value = if options::reovim_option_has_scope(index, place.scope() as i32) {
+        options::option_value_for(index, get_flags(place.scope()), place)
+    } else {
+        Ok(HeldValue::Unset)
+    };
+    match value {
+        Err(message) => helpers::set_error(e, 0, message.to_bytes()),
+        Ok(HeldValue::Unset) => {
+            invalid(e, c"option name", Some(helpers::text_bytes(&name)), 0, true);
         }
-        let flags = scope.set_flags(options::reovim_option_has_scope(idx, 0));
-        let context = helpers::sctx(id);
-        options::reovim_set_option_value_for(name.data, idx, value_, flags, scope as i32, to, e);
-        reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
+        Ok(value) => return value.into(),
     }
+    OwnedObject::default()
+}
+fn set_option(id: u64, place: OptionPlace<'_>, name: String, value: Object, e: &mut Error) {
+    let Some(index) = option_index(&name, e) else {
+        return;
+    };
+    let Some(new) = option_value_of(&value) else {
+        expect(e, c"value", b"valid option type", value.kind);
+        return;
+    };
+    let flags = set_flags(place.scope(), options::reovim_option_has_scope(index, 0));
+    let context = helpers::sctx(id);
+    if let Some(message) = options::set_option_value_for(index, new, flags, place) {
+        helpers::set_error(e, 0, message.to_bytes());
+    }
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
 }
 fn global_get_option(name: String, e: &mut Error) -> OwnedObject {
-    get_option(ptr::null_mut(), OptionScope::Global, name, e)
+    get_option(OptionPlace::Global, name, e)
 }
 fn global_set_option(id: u64, name: String, value: Object, e: &mut Error) {
-    set_option(id, ptr::null_mut(), OptionScope::Global, name, value, e)
+    set_option(id, OptionPlace::Global, name, value, e)
 }
 macro_rules! local_options {
-    ($get:ident,$set:ident,$find:path,$scope:expr) => {
+    ($get:ident,$set:ident,$find:path,$place:path) => {
         fn $get(id: i32, name: String, e: &mut Error) -> OwnedObject {
             match $find(id, e) {
-                Some(p) => get_option(p.as_ptr(), $scope, name, e),
+                Some(owner) => get_option($place(owner), name, e),
                 None => OwnedObject::default(),
             }
         }
         fn $set(c: u64, id: i32, name: String, value: Object, e: &mut Error) {
-            if let Some(p) = $find(id, e) {
-                set_option(c, p.as_ptr(), $scope, name, value, e);
+            if let Some(owner) = $find(id, e) {
+                set_option(c, $place(owner), name, value, e);
             }
         }
     };
@@ -410,13 +372,13 @@ local_options!(
     buffer_get_option,
     buffer_set_option,
     helpers::find_buffer_live,
-    OptionScope::Buffer
+    OptionPlace::Buffer
 );
 local_options!(
     window_get_option,
     window_set_option,
     helpers::find_window_live,
-    OptionScope::Window
+    OptionPlace::Window
 );
 fn atomic(id: u64, calls: Array, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
     // SAFETY: Caller supplies valid `calls` array and `a` arena on the main thread.
@@ -710,16 +672,16 @@ mod deprecated_safe_tests {
 
     #[test]
     fn option_scope_flags_match_legacy_api_contract() {
-        use super::OptionScope;
-        assert_eq!(OptionScope::Global.get_flags(), 1);
-        assert_eq!(OptionScope::Window.get_flags(), 2);
-        assert_eq!(OptionScope::Buffer.get_flags(), 2);
+        use super::{OptionScope, get_flags, set_flags};
+        assert_eq!(get_flags(OptionScope::Global), 1);
+        assert_eq!(get_flags(OptionScope::Window), 2);
+        assert_eq!(get_flags(OptionScope::Buffer), 2);
 
-        assert_eq!(OptionScope::Global.set_flags(true), 1);
-        assert_eq!(OptionScope::Global.set_flags(false), 1);
-        assert_eq!(OptionScope::Window.set_flags(false), 0);
-        assert_eq!(OptionScope::Window.set_flags(true), 2);
-        assert_eq!(OptionScope::Buffer.set_flags(false), 2);
-        assert_eq!(OptionScope::Buffer.set_flags(true), 2);
+        assert_eq!(set_flags(OptionScope::Global, true), 1);
+        assert_eq!(set_flags(OptionScope::Global, false), 1);
+        assert_eq!(set_flags(OptionScope::Window, false), 0);
+        assert_eq!(set_flags(OptionScope::Window, true), 2);
+        assert_eq!(set_flags(OptionScope::Buffer, false), 2);
+        assert_eq!(set_flags(OptionScope::Buffer, true), 2);
     }
 }

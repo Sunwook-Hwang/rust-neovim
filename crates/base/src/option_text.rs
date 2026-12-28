@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::allocation::xfree;
+use crate::heap_text::SizedText;
 
 /// Number of live [`OptionTextRef`]s, over all options and threads.
 static READERS: AtomicUsize = AtomicUsize::new(0);
@@ -337,11 +338,10 @@ impl StringOption {
         self.0.count_bytes()
     }
 
-    /// A copy of the value, and its length.
+    /// A copy of the value.
     #[inline]
-    pub fn copy(&self) -> (OptionText, usize) {
-        let text = self.0.to_bytes();
-        (OptionText::copy_of(text), text.len())
+    pub fn copy(&self) -> SizedText {
+        SizedText::copy_of(self.0.to_bytes())
     }
 
     /// The value for another option: no copy of an empty one.
@@ -349,7 +349,7 @@ impl StringOption {
         if self.is_empty() {
             OptionText::unset()
         } else {
-            self.copy().0
+            OptionText::copy_of(self.0.to_bytes())
         }
     }
 

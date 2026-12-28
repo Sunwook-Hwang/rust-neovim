@@ -8,7 +8,9 @@
 use core::ffi::c_void;
 use reovim_base::option_table::VimOption;
 use reovim_base::options_consts::*;
-use reovim_state::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use reovim_state::script::api_object::{
+    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString,
+};
 use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst};
 
 macro_rules! upcall_opt {
@@ -87,7 +89,6 @@ pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'stat
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool {
     crate::options::option_retired::c_is_option_hidden(index)
 }
-upcall_opt!(reovim_upcall_opt_or_c_is_tty_option, (name: *const u8) -> bool, crate::options::option_retired::c_is_tty_option);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_option_has_type")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool {
     crate::options::option_retired::c_option_has_type(index, kind)
@@ -206,27 +207,9 @@ pub fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool 
 pub fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)> {
     crate::options::find_option_end(text)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_all_vimoptions, (arena: Option<&mut crate::allocation::Arena>) -> crate::script::api_object::ApiDict, crate::options::reovim_get_all_vimoptions);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat, (buffer: *const c_void) -> i32, crate::options::reovim_get_fileformat);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_fileformat_force, (buffer: *const c_void, command: *const c_void) -> i32, crate::options::reovim_get_fileformat_force);
-#[unsafe(export_name = "reovim_upcall_opt_reovim_get_option_default")]
-pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_option_default(
-    index: i32,
-    flags: i32,
-) -> OptionValue {
-    crate::options::reovim_get_option_default(index, flags)
-}
-#[unsafe(export_name = "reovim_upcall_opt_reovim_get_option_value")]
-pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_option_value(
-    index: i32,
-    flags: i32,
-) -> OptionValue {
-    crate::options::reovim_get_option_value(index, flags)
-}
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_option_value_for, (index: i32, flags: i32, scope: i32, from: *mut c_void, error: *mut crate::script::api_object::ApiError) -> OptionValue, crate::options::reovim_get_option_value_for);
 
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_tty_option, (name: *const u8) -> OptionValue, crate::options::reovim_get_tty_option);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_get_vimoption, (name: OptionString, flags: i32, buffer: *mut c_void, window: *mut c_void, arena: Option<&mut crate::allocation::Arena>, error: *mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, crate::options::reovim_get_vimoption);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_get_winbuf_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_get_winbuf_options(
     buffer_options: i32,
@@ -239,13 +222,10 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_magic_isset() -> bool {
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makefoldset, (stream: *mut c_void) -> i32, crate::options::reovim_makefoldset);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_makeset, (stream: *mut c_void, flags: i32, local_only: i32) -> i32, crate::options::reovim_makeset);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_object_as_optval, (value: crate::script::api_object::ApiObject, error: *mut bool) -> OptionValue, crate::options::reovim_object_as_optval);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_option_has_scope")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool {
     crate::options::reovim_option_has_scope(index, scope)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_as_object, (value: OptionValue) -> crate::script::api_object::ApiObject, crate::options::reovim_optval_as_object);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_optval_free, (value: OptionValue), crate::options::reovim_optval_free);
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn reovim_upcall_opt_read_winhighlight(
     window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
@@ -256,17 +236,70 @@ pub extern "C-unwind" fn reovim_upcall_opt_read_winhighlight(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32) {
     crate::options::reovim_set_fileformat(style, flags)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value_for, (name: *const u8, index: i32, value: OptionValue, flags: i32, scope: i32, from: *mut c_void, error: *mut crate::script::api_object::ApiError), crate::options::reovim_set_option_value_for);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value_handle_tty, (name: *const u8, index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value_handle_tty);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_set_options_bin")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32) {
     crate::options::reovim_set_options_bin(old, new, flags)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_tty_option, (name: *const u8, value: *mut u8) -> bool, crate::options::reovim_set_tty_option);
 
 #[unsafe(export_name = "reovim_upcall_opt_reovim_ui_refresh_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_ui_refresh_options() {
     crate::options::reovim_ui_refresh_options()
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_option_value(index: i32, flags: i32) -> HeldValue {
+    crate::options::option_value(index, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_option_value_for(
+    index: i32,
+    flags: i32,
+    place: OptionPlace<'_>,
+) -> Result<HeldValue, &'static core::ffi::CStr> {
+    crate::options::option_value_for(index, flags, place)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_option_value_for(
+    index: i32,
+    value: HeldValue,
+    flags: i32,
+    place: OptionPlace<'_>,
+) -> Option<std::ffi::CString> {
+    crate::options::set_option_value_for(index, value, flags, place)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_named_value(
+    name: &core::ffi::CStr,
+    index: i32,
+    value: HeldValue,
+    flags: i32,
+) -> Option<std::ffi::CString> {
+    crate::options::set_named_value(name, index, value, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_is_tty_option(name: &core::ffi::CStr) -> bool {
+    crate::options::is_tty_option(name)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_tty_option(name: &core::ffi::CStr) -> HeldValue {
+    crate::options::tty_option(name)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_terminal_name(name: &[u8]) {
+    crate::options::set_terminal_name(name)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_option_info(
+    name: &[u8],
+    flags: i32,
+    buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+    arena: Option<&mut crate::allocation::Arena>,
+) -> Option<ApiDict> {
+    crate::options::option_info(name, flags, buffer, window, arena)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_all_option_infos(arena: Option<&mut crate::allocation::Arena>) -> ApiDict {
+    crate::options::all_option_infos(arena)
 }
 #[unsafe(export_name = "reovim_upcall_opt_was_set_insecurely")]
 pub fn reovim_upcall_opt_was_set_insecurely(

@@ -97,6 +97,30 @@ impl HeapText {
     }
 }
 
+/// A text from the editor's allocator with its length. A NUL can be in it: a reader of the text as a
+/// C string stops there, one that asks for the length does not.
+#[derive(Debug)]
+pub struct SizedText {
+    text: HeapText,
+    size: usize,
+}
+
+impl SizedText {
+    #[must_use]
+    pub fn copy_of(text: &[u8]) -> Self {
+        Self {
+            text: HeapText::copy_of(text),
+            size: text.len(),
+        }
+    }
+
+    /// The text and its length.
+    #[must_use]
+    pub fn into_parts(self) -> (HeapText, usize) {
+        (self.text, self.size)
+    }
+}
+
 impl Deref for HeapText {
     type Target = CStr;
 

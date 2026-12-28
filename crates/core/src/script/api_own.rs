@@ -3,9 +3,10 @@ pub mod lua_call;
 
 use super::api_build::{Slots, alloc_nul_bytes, array, copy_string_in};
 use super::api_object::{
-    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, dictionary, string,
+    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, boolean, dictionary,
+    integer, string,
 };
-use super::api_value::{ApiValue, array_items, dict_pairs, text_bytes};
+use super::api_value::{ApiValue, array_items, dict_pairs, string_bytes, text_bytes};
 use crate::{
     allocation::{self, Arena},
     value::Value,
@@ -14,6 +15,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::{heap_text::SizedText, options_consts::HeldValue};
 
 /// Something an API value owns besides its plain data.
 enum Owned {
@@ -142,6 +144,36 @@ impl ApiOwned<ApiDict> {
 impl From<ApiOwned<ApiString>> for OwnedObject {
     fn from(text: ApiOwned<ApiString>) -> Self {
         Self(text.into_raw().into())
+    }
+}
+impl From<SizedText> for ApiOwned<ApiString> {
+    fn from(text: SizedText) -> Self {
+        let (text, size) = text.into_parts();
+        Self(ApiString {
+            data: text.into_raw(),
+            size,
+        })
+    }
+}
+/// C `optval_as_object()`.
+impl From<HeldValue> for OwnedObject {
+    fn from(value: HeldValue) -> Self {
+        match value {
+            HeldValue::Unset | HeldValue::Boolean(-1) => Self::default(),
+            HeldValue::Boolean(on) => Self(boolean(on != 0)),
+            HeldValue::Number(number) => Self(integer(number)),
+            HeldValue::Text(text) => ApiOwned::<ApiString>::from(text).into(),
+        }
+    }
+}
+/// `value` for an option to take over, C `object_as_optval()`; `None` for a type that no option has.
+pub fn option_value_of(value: &ApiObject) -> Option<HeldValue> {
+    match ApiValue::decode(value)? {
+        ApiValue::Nil => Some(HeldValue::Unset),
+        ApiValue::Boolean(on) => Some(HeldValue::Boolean(i32::from(on))),
+        ApiValue::Integer(number) => Some(HeldValue::Number(number)),
+        ApiValue::String(text) => Some(HeldValue::Text(SizedText::copy_of(string_bytes(text)))),
+        _ => None,
     }
 }
 impl<T: Copy + Into<ApiObject>> Drop for ApiOwned<T> {

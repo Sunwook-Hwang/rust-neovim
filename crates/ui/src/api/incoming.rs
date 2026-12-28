@@ -63,11 +63,9 @@ fn format_bounded_c_prefix(prefix: &[u8], text: &[u8]) -> Vec<u8> {
     out
 }
 
-callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{reovim_base::errors::E_CMDWIN.as_ptr().cast()};helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
 callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
-callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::invalid_cstr(&mut *error,c"option (not found)",(!name.is_null()).then(||helpers::bytes(name)),0,true)});
 callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::set_invalid_num(&mut *error,c"window handle",handle)});
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"'redraw' cannot be sent as a request")});
 

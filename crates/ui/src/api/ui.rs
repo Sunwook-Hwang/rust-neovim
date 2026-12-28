@@ -1576,12 +1576,7 @@ fn set_option(
     }
     if let Some(s) = outcome.term_name {
         let term_bytes = helpers::text_bytes(&s);
-        let string = helpers::alloc_nul_bytes(term_bytes);
-        // SAFETY: `string` is a freshly allocated NUL-terminated copy of `s` and
-        // `reovim_set_tty_option` runs on the main thread.
-        unsafe {
-            crate::options::reovim_set_tty_option(c"term".as_ptr().cast(), string);
-        }
+        crate::options::set_terminal_name(term_bytes);
         ui.term_name_owned = std::ffi::CString::new(term_bytes).ok();
     }
     match outcome.effect {

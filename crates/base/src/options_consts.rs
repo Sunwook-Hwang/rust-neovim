@@ -192,6 +192,35 @@ impl<'a> GivenValue<'a> {
         Self::Text(text.unwrap_or(c""))
     }
 }
+/// A value of an option with its own text: a reader of an option gets one, and an option that is set
+/// takes one over.
+#[derive(Debug)]
+pub enum HeldValue {
+    /// No value. For an option that is set: the local value goes back to the global one.
+    Unset,
+    /// 1, 0 or -1 for a local value that is not set.
+    Boolean(i32),
+    Number(i64),
+    Text(crate::heap_text::SizedText),
+}
+/// Whose value of an option is read or set.
+#[derive(Clone, Copy)]
+pub enum OptionPlace<'a> {
+    /// The global value, or the one of the current window or buffer.
+    Global,
+    Window(crate::typed_refs::LiveWindow<'a>),
+    Buffer(crate::typed_refs::LiveBuffer<'a>),
+}
+impl OptionPlace<'_> {
+    pub const fn scope(self) -> crate::option_table::OptionScope {
+        use crate::option_table::OptionScope;
+        match self {
+            Self::Global => OptionScope::Global,
+            Self::Window(_) => OptionScope::Window,
+            Self::Buffer(_) => OptionScope::Buffer,
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionValue {

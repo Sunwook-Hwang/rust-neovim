@@ -130,14 +130,6 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, (Option<&mut Arena>, usize) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, (Option<&mut Arena>, String) -> String);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error,
-    (E, *const u8)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name,
-    (E, *const u8)
-);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (Object, bool, E) -> bool);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,

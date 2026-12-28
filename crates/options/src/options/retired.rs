@@ -51,7 +51,6 @@ pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub use crate::options::option_retired::c_get_option as get_option;
-pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
 pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
 pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
@@ -93,7 +92,6 @@ pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(
 /// reovim_option_set_tty_error[IOSIZE];`
 pub(crate) static SET_VALUE_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 pub(crate) static SET_DIRECT_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
-pub(crate) static SET_TTY_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 /// Every 'shortmess' flag.
 pub(super) static SHM_ALL: &[u8] = b"rmlwaWtToOsAIcCqFSnfxi";
 

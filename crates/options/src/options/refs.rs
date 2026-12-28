@@ -82,7 +82,6 @@ pub(crate) const SET_VALUE_ERROR: *mut u8 = crate::options::retired::SET_VALUE_E
 /// `reovim_option_set_direct_error`
 pub(crate) const SET_DIRECT_ERROR: *mut u8 = crate::options::retired::SET_DIRECT_ERROR.get().cast();
 /// `reovim_option_set_tty_error`
-pub(crate) const SET_TTY_ERROR: *mut u8 = crate::options::retired::SET_TTY_ERROR.get().cast();
 /// `reovim_option_guard_indices`
 pub(crate) const OPTION_GUARD_INDICES: *const i32 =
     crate::options::retired::OPTION_GUARD_INDICES.as_ptr();

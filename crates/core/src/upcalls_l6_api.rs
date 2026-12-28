@@ -156,11 +156,6 @@ unsafe extern "C-unwind" {
         arena: Option<&mut Arena>,
         text: String,
     ) -> String;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(error: E, text: *const u8);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(
-        error: E,
-        name: *const u8,
-    );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
         ret: Object,
         default_true: bool,

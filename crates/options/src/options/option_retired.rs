@@ -38,8 +38,6 @@ pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as la
 use reovim_base::editor_globals::SPO_FLAGS;
 
 // File-scope state of option.c.
-static P_TERM: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static P_TTYTYPE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
 pub(super) static STARTUP_INDICES: [i32; 11] = [
@@ -55,13 +53,6 @@ pub(super) static STARTUP_INDICES: [i32; 11] = [
     ids::K_OPT_SHELLPIPE,
     ids::K_OPT_SHELLREDIR,
 ];
-pub extern "C" fn c_reovim_option_terminal_name(kind: i32) -> *mut *mut u8 {
-    if kind == 0 {
-        P_TERM.get()
-    } else {
-        P_TTYTYPE.get()
-    }
-}
 
 pub use initial::reovim_set_helplang_default as c_set_helplang_default;
 pub use lifecycle::reovim_set_init_tablocal as c_set_init_tablocal;
@@ -172,7 +163,6 @@ pub use super::reovim_did_set_xhistory as did_set_xhistory;
 
 pub use initial::reovim_csh_like_shell as c_csh_like_shell;
 pub use initial::reovim_fish_like_shell as c_fish_like_shell;
-pub use initial::reovim_is_tty_option as c_is_tty_option;
 pub use lifecycle::reovim_check_redraw as c_check_redraw;
 pub use lifecycle::reovim_get_bkc_flags as c_get_bkc_flags;
 pub use lifecycle::reovim_get_option as c_get_option;

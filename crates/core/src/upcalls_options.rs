@@ -28,7 +28,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
-    pub fn reovim_upcall_opt_or_c_is_tty_option(name: *const u8) -> bool;
     pub safe fn reovim_upcall_opt_or_c_option_has_type(index: i32, kind: i32) -> bool;
     pub safe fn reovim_upcall_opt_or_c_reset_modifiable();
     pub safe fn reovim_upcall_opt_or_c_set_helplang_default(
@@ -48,33 +47,11 @@ unsafe extern "C-unwind" {
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
-    pub fn reovim_upcall_opt_reovim_get_all_vimoptions(
-        arena: Option<&mut crate::allocation::Arena>,
-    ) -> crate::script::api_object::ApiDict;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
         buffer: *const c_void,
         command: *const c_void,
     ) -> i32;
-    pub safe fn reovim_upcall_opt_reovim_get_option_default(index: i32, flags: i32) -> OptionValue;
-    pub safe fn reovim_upcall_opt_reovim_get_option_value(index: i32, flags: i32) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_get_option_value_for(
-        index: i32,
-        flags: i32,
-        scope: i32,
-        from: *mut c_void,
-        error: *mut crate::script::api_object::ApiError,
-    ) -> OptionValue;
-
-    pub fn reovim_upcall_opt_reovim_get_tty_option(name: *const u8) -> OptionValue;
-    pub fn reovim_upcall_opt_reovim_get_vimoption(
-        name: OptionString,
-        flags: i32,
-        buffer: *mut c_void,
-        window: *mut c_void,
-        arena: Option<&mut crate::allocation::Arena>,
-        error: *mut crate::script::api_object::ApiError,
-    ) -> crate::script::api_object::ApiDict;
     pub safe fn reovim_upcall_opt_reovim_get_winbuf_options(
         buffer_options: i32,
     ) -> *mut crate::value::Dict;
@@ -85,34 +62,10 @@ unsafe extern "C-unwind" {
         flags: i32,
         local_only: i32,
     ) -> i32;
-    pub fn reovim_upcall_opt_reovim_object_as_optval(
-        value: crate::script::api_object::ApiObject,
-        error: *mut bool,
-    ) -> OptionValue;
     pub safe fn reovim_upcall_opt_reovim_option_has_scope(index: i32, scope: i32) -> bool;
-    pub fn reovim_upcall_opt_reovim_optval_as_object(
-        value: OptionValue,
-    ) -> crate::script::api_object::ApiObject;
-    pub fn reovim_upcall_opt_reovim_optval_free(value: OptionValue);
     pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
-    pub fn reovim_upcall_opt_reovim_set_option_value_for(
-        name: *const u8,
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-        scope: i32,
-        from: *mut c_void,
-        error: *mut crate::script::api_object::ApiError,
-    );
-    pub fn reovim_upcall_opt_reovim_set_option_value_handle_tty(
-        name: *const u8,
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) -> *const u8;
     pub safe fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32);
-    pub fn reovim_upcall_opt_reovim_set_tty_option(name: *const u8, value: *mut u8) -> bool;
 
     pub safe fn reovim_upcall_opt_reovim_ui_refresh_options();
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
@@ -137,6 +90,47 @@ unsafe extern "Rust" {
     /// The end of the option name at the start of `text` and the index of the option: -1 for a
     /// terminal key and for a name that no option has.
     pub safe fn reovim_upcall_opt_find_option_end(text: &[u8]) -> Option<(usize, i32)>;
+    /// The value of the option `index` in the scope of `flags`.
+    pub safe fn reovim_upcall_opt_option_value(index: i32, flags: i32) -> HeldValue;
+    /// The value that the option `index` has in `place`, or why that place can not be entered.
+    pub safe fn reovim_upcall_opt_option_value_for(
+        index: i32,
+        flags: i32,
+        place: OptionPlace<'_>,
+    ) -> Result<HeldValue, &'static core::ffi::CStr>;
+    /// Sets the option `index` of `place`; the error message when that is refused.
+    pub safe fn reovim_upcall_opt_set_option_value_for(
+        index: i32,
+        value: HeldValue,
+        flags: i32,
+        place: OptionPlace<'_>,
+    ) -> Option<std::ffi::CString>;
+    /// Sets the option `name`, which has the index `index`: -1 for a terminal option, where nothing
+    /// is set, and for a name that no option has, which is an error.
+    pub safe fn reovim_upcall_opt_set_named_value(
+        name: &core::ffi::CStr,
+        index: i32,
+        value: HeldValue,
+        flags: i32,
+    ) -> Option<std::ffi::CString>;
+    /// Whether `name` is a terminal option.
+    pub safe fn reovim_upcall_opt_is_tty_option(name: &core::ffi::CStr) -> bool;
+    /// The value of the terminal option `name`; `Unset` for a name that is not one.
+    pub safe fn reovim_upcall_opt_tty_option(name: &core::ffi::CStr) -> HeldValue;
+    /// The name of the terminal that a user interface has: the terminal option "term".
+    pub safe fn reovim_upcall_opt_set_terminal_name(name: &[u8]);
+    /// What `nvim_get_option_info2()` tells of the option `name`; `None` when there is none.
+    pub safe fn reovim_upcall_opt_option_info(
+        name: &[u8],
+        flags: i32,
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+        arena: Option<&mut crate::allocation::Arena>,
+    ) -> Option<crate::script::api_object::ApiDict>;
+    /// The same for every option, by its name.
+    pub safe fn reovim_upcall_opt_all_option_infos(
+        arena: Option<&mut crate::allocation::Arena>,
+    ) -> crate::script::api_object::ApiDict;
     /// Sets an option as `:set` does; the error message when that is refused.
     pub safe fn reovim_upcall_opt_set_value(
         index: i32,
