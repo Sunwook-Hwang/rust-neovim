@@ -134,7 +134,7 @@ pub struct FirstBytes {
 }
 
 impl FirstBytes {
-    pub(in crate::regex_engine) fn of(start: Option<&State>) -> Self {
+    pub(in crate::regex_engine) fn of(start: Option<StateRef<'_>>) -> Self {
         let mut set = ByteSet::default();
         // Enough for a long list of keywords; a loop that takes no text ends here too.
         if !collect(start, &mut 2000, &mut set) {
@@ -245,7 +245,7 @@ fn literal(c: i32) -> ByteSet {
 
 /// The bytes a collection can match, or for a negated one not match; `None` for an item that is
 /// not a plain character, range or class of ASCII characters.
-fn collection(mut item: Option<&State>) -> Option<ByteSet> {
+fn collection(mut item: Option<StateRef<'_>>) -> Option<ByteSet> {
     let mut set = ByteSet::default();
     loop {
         let it = item?;
@@ -274,7 +274,7 @@ fn collection(mut item: Option<&State>) -> Option<ByteSet> {
 }
 
 /// Adds the bytes every path from `state` needs first to `set`; false when a path needs none.
-fn collect(mut state: Option<&State>, budget: &mut u32, set: &mut ByteSet) -> bool {
+fn collect(mut state: Option<StateRef<'_>>, budget: &mut u32, set: &mut ByteSet) -> bool {
     while let Some(st) = state {
         if *budget == 0 {
             return false;
@@ -300,10 +300,10 @@ fn collect(mut state: Option<&State>, budget: &mut u32, set: &mut ByteSet) -> bo
                     return true;
                 }
                 *set = before;
-                state = st.other().and_then(State::next);
+                state = st.other().and_then(StateRef::next);
             }
             NFA_START_INVISIBLE_NEG..=NFA_START_INVISIBLE_BEFORE_NEG_FIRST => {
-                state = st.other().and_then(State::next);
+                state = st.other().and_then(StateRef::next);
             }
             NFA_EOL | NFA_EOF => {
                 set.insert(0);
@@ -354,12 +354,12 @@ mod tests {
 
     fn set_of(states: &[i32]) -> FirstBytes {
         // Each state is followed by the one after it; the last leads nowhere.
-        let mut next = core::ptr::null_mut();
+        let mut program = States::with_room_for(states.len());
+        let mut next = StateId::NONE;
         for &c in states.iter().rev() {
-            next = &raw mut *Box::leak(Box::new(State::new(c, next, core::ptr::null_mut(), 0)));
+            next = program.push(c, next, StateId::NONE);
         }
-        let holder = State::new(NFA_EMPTY, next, core::ptr::null_mut(), 0);
-        FirstBytes::of(holder.next())
+        FirstBytes::of(program.get(next))
     }
 
     #[test]

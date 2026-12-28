@@ -538,56 +538,14 @@ impl Default for SubMatch {
         Self::zeroed()
     }
 }
-#[repr(C)]
-pub struct State {
-    pub c: i32,
-    pub out: *mut State,
-    pub out1: *mut State,
-    pub id: i32,
-    pub last: [Cell<i32>; 2],
-    pub val: i32,
-}
-impl State {
-    pub(crate) const fn new(c: i32, out: *mut Self, out1: *mut Self, id: i32) -> Self {
-        Self {
-            c,
-            out,
-            out1,
-            id,
-            last: [const { Cell::new(0) }; 2],
-            val: 0,
-        }
-    }
-    #[inline(always)]
-    pub(crate) fn next(&self) -> Option<&Self> {
-        // SAFETY: `out` is null or a state of the program this state is in.
-        unsafe { self.out.as_ref() }
-    }
-    #[inline(always)]
-    pub(crate) fn other(&self) -> Option<&Self> {
-        // SAFETY: `out1` is null or a state of the program this state is in.
-        unsafe { self.out1.as_ref() }
-    }
-}
-#[repr(C)]
-pub union PtrList {
-    pub next: *mut PtrList,
-    pub state: *mut State,
-}
-#[repr(C)]
+mod states;
+pub(crate) use states::{State, StateId, StateRef, States};
+/// A part of a pattern while its states are built: where it starts, and the ends in it that
+/// lead nowhere yet.
 #[derive(Clone, Copy)]
 pub struct Frag {
-    pub start: *mut State,
-    pub out: *mut PtrList,
-}
-#[cfg(test)]
-impl Frag {
-    const fn zeroed() -> Self {
-        Self {
-            start: ptr::null_mut(),
-            out: ptr::null_mut(),
-        }
-    }
+    pub start: StateId,
+    pub out: states::OpenEnd,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -708,7 +666,7 @@ impl Default for Subs {
 #[derive(Clone, Copy)]
 pub struct Pim {
     pub result: i32,
-    pub state: *mut State,
+    pub state: StateId,
     pub subs: Subs,
     pub end: Location,
 }
@@ -716,7 +674,7 @@ impl Pim {
     pub const fn zeroed() -> Self {
         Self {
             result: 0,
-            state: ptr::null_mut(),
+            state: StateId::NONE,
             subs: Subs::zeroed(),
             end: Location::zeroed(),
         }
@@ -730,7 +688,7 @@ impl Default for Pim {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Thread {
-    pub state: *mut State,
+    pub state: StateId,
     pub count: i32,
     pub pim: Pim,
     pub subs: Subs,
@@ -738,7 +696,7 @@ pub struct Thread {
 impl Thread {
     pub const fn zeroed() -> Self {
         Self {
-            state: ptr::null_mut(),
+            state: StateId::NONE,
             count: 0,
             pim: Pim::zeroed(),
             subs: Subs::zeroed(),
@@ -817,7 +775,7 @@ impl ThreadList {
 
     /// Appends a thread in `state` without captures or a postponed look-around.
     #[inline(always)]
-    fn add(&mut self, state: *mut State) -> &mut Thread {
+    fn add(&mut self, state: StateId) -> &mut Thread {
         if self.used == self.slots.len() {
             self.grow();
         }
@@ -826,7 +784,7 @@ impl ThreadList {
         thread.state = state;
         thread.count = 0;
         thread.pim.result = 0;
-        thread.pim.state = ptr::null_mut();
+        thread.pim.state = StateId::NONE;
         thread.subs.normal.reset();
         thread.subs.syntax.reset();
         thread
@@ -1115,30 +1073,6 @@ pub(crate) fn reg_toolong_get() -> i32 {
 pub(crate) fn reg_toolong_set(v: i32) {
     REG_TOOLONG.store(v, Ordering::Relaxed);
 }
-#[inline(always)]
-pub(crate) fn nstate_get() -> i32 {
-    NSTATE.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn nstate_set(v: i32) {
-    NSTATE.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn nstate_add(delta: i32) {
-    NSTATE.fetch_add(delta, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn istate_get() -> i32 {
-    ISTATE.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn istate_set(v: i32) {
-    ISTATE.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn istate_fetch_inc() -> i32 {
-    ISTATE.fetch_add(1, Ordering::Relaxed)
-}
 /// Adds `by` to a counter only the editor thread changes, and returns the new value. An atomic
 /// addition would make every state of a match wait for the one before.
 #[inline(always)]
@@ -1367,14 +1301,6 @@ pub(crate) fn regflags_set(v: u32) {
 #[inline(always)]
 pub(crate) fn regflags_or(bits: u32) {
     REGFLAGS.fetch_or(bits, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn state_ptr_get() -> *mut State {
-    STATE_PTR.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn state_ptr_set(p: *mut State) {
-    STATE_PTR.store(p, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn rex() -> *mut Rex {
@@ -3548,8 +3474,6 @@ pub(crate) fn frag_stack_return(mut buf: Vec<Frag>) {
 }
 
 fn nfa_regcomp_start(s: &[u8], flags: i32) {
-    nstate_set(0);
-    istate_set(0);
     let n = (s.len() + 1) * 25 + 1000;
     postfix_init(n);
     wants_nfa_set(false);
@@ -3574,7 +3498,7 @@ fn zero_width(c: i32, anchor: bool) -> bool {
                 .into_iter()
                 .any(|i| c == token(i)))
 }
-safe_kernel!(nfa_get_reganch,(start:Option<&State>,depth:i32)->i32, {
+fn nfa_get_reganch(start: Option<StateRef<'_>>, depth: i32) -> i32 {
     if depth > 4 {
         return 0;
     }
@@ -3585,18 +3509,19 @@ safe_kernel!(nfa_get_reganch,(start:Option<&State>,depth:i32)->i32, {
             return 1;
         }
         if zero_width(c, true) {
-            p = st.out.as_ref();
+            p = st.next();
         } else if c == token(13) {
             return i32::from(
-                nfa_get_reganch(st.out.as_ref(), depth + 1) != 0
-                    && nfa_get_reganch(st.out1.as_ref(), depth + 1) != 0);
+                nfa_get_reganch(st.next(), depth + 1) != 0
+                    && nfa_get_reganch(st.other(), depth + 1) != 0,
+            );
         } else {
             return 0;
         }
     }
     0
-});
-safe_kernel!(nfa_get_regstart,(start:Option<&State>,depth:i32)->i32, {
+}
+fn nfa_get_regstart(start: Option<StateRef<'_>>, depth: i32) -> i32 {
     if depth > 4 {
         return 0;
     }
@@ -3604,20 +3529,20 @@ safe_kernel!(nfa_get_regstart,(start:Option<&State>,depth:i32)->i32, {
     while let Some(st) = p {
         let c = st.c;
         if zero_width(c, false) {
-            p = st.out.as_ref();
+            p = st.next();
         } else if c == token(13) {
-            let a = nfa_get_regstart(st.out.as_ref(), depth + 1);
-            let b = nfa_get_regstart(st.out1.as_ref(), depth + 1);
+            let a = nfa_get_regstart(st.next(), depth + 1);
+            let b = nfa_get_regstart(st.other(), depth + 1);
             return if a == b { a } else { 0 };
         } else {
             return c.max(0);
         }
     }
     0
-});
+}
 /// What follows the first character of a pattern that is only literal characters, `None` for any
 /// other pattern.
-fn nfa_get_match_text(start: &State) -> Option<CString> {
+fn nfa_get_match_text(start: StateRef<'_>) -> Option<CString> {
     if start.c != token(8) {
         return None;
     }
@@ -3638,36 +3563,6 @@ fn nfa_get_match_text(start: &State) -> Option<CString> {
     }
     CString::new(&text[first_length..]).ok()
 }
-kernel!(#[inline] alloc_state,(c:i32,out:*mut State,out1:*mut State)->*mut State, {
-    if istate_get() >= nstate_get() {
-        return ptr::null_mut();
-    }
-    let idx = istate_fetch_inc();
-    let p = state_ptr_get().offset(idx as isize);
-    *p = State::new(c, out, out1, idx + 1);
-    p
-});
-kernel!(list1,(out:*mut *mut State)->*mut PtrList, {
-    let p = out.cast::<PtrList>();
-    (*p).next = ptr::null_mut();
-    p
-});
-kernel!(patch,(list:*mut PtrList,state:*mut State)->(), {
-    let mut p = list;
-    while !p.is_null() {
-        let next = (*p).next;
-        (*p).state = state;
-        p = next;
-    }
-});
-kernel!(append,(first:*mut PtrList,last:*mut PtrList)->*mut PtrList, {
-    let mut p = first;
-    while !(*p).next.is_null() {
-        p = (*p).next;
-    }
-    (*p).next = last;
-    first
-});
 fn copy_pim(to: &mut Pim, from: &Pim) {
     to.result = from.result;
     to.state = from.state;
@@ -3785,7 +3680,7 @@ safe_kernel!(pim_equal,(a:Option<&Pim>,b:Option<&Pim>)->bool, {
     let Some(b) = b.filter(|p| p.result != 0) else {
         return false;
     };
-    if (*a.state).id != (*b.state).id {
+    if a.state != b.state {
         return false;
     }
     if (*rex()).single.is_null() {
@@ -3794,7 +3689,7 @@ safe_kernel!(pim_equal,(a:Option<&Pim>,b:Option<&Pim>)->bool, {
         a.end.ptr == b.end.ptr
     }
 });
-safe_kernel!(has_state_with_pos,(l:&StateList,state:&State,subs:&Subs,pim:Option<&Pim>)->bool, {
+safe_kernel!(has_state_with_pos,(l:&StateList,state:StateId,subs:&Subs,pim:Option<&Pim>)->bool, {
     // Empty lists must not dereference the optional query state or captures.
     if l.threads.is_empty() {
         return false;
@@ -3808,22 +3703,22 @@ safe_kernel!(has_state_with_pos,(l:&StateList,state:&State,subs:&Subs,pim:Option
     // capture slots. Keep the original order for the common inactive query.
     if pim.is_some_and(|p| p.result != 0) {
         for (i, t) in l.threads.iter().enumerate() {
-            if (*t.state).id == state.id && pim_equal(Some(&t.pim), pim) && same_captures(i, t) {
+            if t.state == state && pim_equal(Some(&t.pim), pim) && same_captures(i, t) {
                 return true;
             }
         }
     } else {
         for (i, t) in l.threads.iter().enumerate() {
-            if (*t.state).id == state.id && same_captures(i, t) && pim_equal(Some(&t.pim), pim) {
+            if t.state == state && same_captures(i, t) && pim_equal(Some(&t.pim), pim) {
                 return true;
             }
         }
     }
     false
 });
-fn state_in_list(l: &StateList, state: &State, subs: &Subs) -> bool {
+fn state_in_list(l: &StateList, state: StateRef<'_>, subs: &Subs) -> bool {
     state.last[nfa_ll_index_get() as usize].get() == l.id
-        && (rex_get().backref == 0 || has_state_with_pos(l, state, subs, None))
+        && (rex_get().backref == 0 || has_state_with_pos(l, state.id(), subs, None))
 }
 fn nfa_save_listids(p: &NfaProgram, list: &mut Vec<i32>) {
     list.clear();
@@ -4208,7 +4103,10 @@ mod indent_host_tests {
 
         let mut fstack = frag_stack_take(32);
         assert!(fstack.capacity() >= 32);
-        fstack.push(Frag::zeroed());
+        fstack.push(Frag {
+            start: StateId::NONE,
+            out: states::OpenEnd::NONE,
+        });
         assert_eq!(fstack.len(), 1);
         frag_stack_return(fstack);
     }
@@ -4650,10 +4548,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Behind, after), 0);
         assert_eq!(offset_of!(Rex, single), 0);
         assert_eq!(offset_of!(SubMatch, single), 0);
-        assert_eq!(offset_of!(State, c), 0);
-        assert_eq!(offset_of!(PtrList, next), 0);
-        assert_eq!(offset_of!(PtrList, state), 0);
-        assert_eq!(offset_of!(Frag, start), 0);
         assert_eq!(offset_of!(MultiPos, start_line), 0);
         assert_eq!(offset_of!(LinePos, start), 0);
         assert_eq!(offset_of!(Sub, used), 0);
@@ -5021,11 +4915,10 @@ kernel!(nfa_regexec_both,(program:&Compiled,p:&NfaProgram,input:*mut u8,start:i3
             None => return 0,
         }
     }
-    nstate_set(0);
     // List ids go on from the last execution, so its marks in the states mean nothing now and
     // the cost of an execution depends on the states it visits, not on the size of the pattern.
     if p.used_lists.get() > i32::MAX / 2 {
-        for state in &p.states {
+        for state in p.states.iter() {
             state.last.iter().for_each(|last| last.set(0));
         }
         p.used_lists.set(0);
@@ -5836,13 +5729,10 @@ static REG_STRING: AtomicI32 = AtomicI32::new(0);
 static REG_STRICT: AtomicI32 = AtomicI32::new(0);
 static NUM_COMPLEX_BRACES: AtomicI32 = AtomicI32::new(0);
 static REG_TOOLONG: AtomicI32 = AtomicI32::new(0);
-static NSTATE: AtomicI32 = AtomicI32::new(0);
-static ISTATE: AtomicI32 = AtomicI32::new(0);
 static NFA_LL_INDEX: AtomicI32 = AtomicI32::new(0);
 static WANTS_NFA: AtomicBool = AtomicBool::new(false);
 static REG_CPO_LIT: AtomicI32 = AtomicI32::new(0);
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
-static STATE_PTR: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
 static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
@@ -6122,36 +6012,33 @@ impl SearchFastFilter {
     /// single-edge zero-width tokens (`^`, `\%^`, `MOPEN`, `\zs`, `\<`, etc.), and collects the
     /// guaranteed ASCII literal prefix (stopping at the first branch, quantifier, lookaround,
     /// non-ASCII char, or newline). Sound by construction for all magic/nomagic/cpo modes.
-    fn extract_nfa_prefix_literal(start: Option<&State>) -> ([u8; 64], u8) {
+    fn extract_nfa_prefix_literal(start: Option<StateRef<'_>>) -> ([u8; 64], u8) {
         let mut out = [0u8; 64];
         let mut len = 0usize;
-        // SAFETY: `start` is a valid state chain owned by a live `NfaProgram`.
-        unsafe {
-            let mut p = start;
-            let mut steps = 0usize;
-            while let Some(st) = p {
-                if steps >= 64 {
-                    break;
-                }
-                steps += 1;
-                if zero_width(st.c, false) {
-                    p = st.out.as_ref();
-                } else {
-                    break;
-                }
+        let mut p = start;
+        let mut steps = 0usize;
+        while let Some(st) = p {
+            if steps >= 64 {
+                break;
             }
-            while let Some(st) = p {
-                if len >= out.len() {
-                    break;
-                }
-                let c = st.c;
-                if (1..128).contains(&c) && c != i32::from(b'\n') {
-                    out[len] = c as u8;
-                    len += 1;
-                    p = st.out.as_ref();
-                } else {
-                    break;
-                }
+            steps += 1;
+            if zero_width(st.c, false) {
+                p = st.next();
+            } else {
+                break;
+            }
+        }
+        while let Some(st) = p {
+            if len >= out.len() {
+                break;
+            }
+            let c = st.c;
+            if (1..128).contains(&c) && c != i32::from(b'\n') {
+                out[len] = c as u8;
+                len += 1;
+                p = st.next();
+            } else {
+                break;
             }
         }
         (out, len as u8)
@@ -6164,9 +6051,7 @@ impl SearchFastFilter {
             return None;
         };
         let text = nfa.text.as_deref().map_or(&[][..], CStr::to_bytes);
-        // SAFETY: the start state is null or one of the states of the program.
-        let (must_lit, must_lit_len) =
-            Self::extract_nfa_prefix_literal(unsafe { nfa.start.as_ref() });
+        let (must_lit, must_lit_len) = Self::extract_nfa_prefix_literal(nfa.states.get(nfa.start));
         Self::from_nfa_fields(
             prog.clone(),
             i32::from(nfa.anchored),
@@ -6704,7 +6589,7 @@ mod posix_char_class_tests {
 
         let pim = super::Pim::default();
         assert_eq!(pim.result, 0);
-        assert!(pim.state.is_null());
+        assert!(pim.state == super::StateId::NONE);
 
         let sl = super::StateList::default();
         assert!(sl.threads.is_empty());
@@ -6838,8 +6723,10 @@ mod posix_char_class_tests {
         assert_eq!(super::cluster_slice(b"abc", false), 1);
         assert_eq!(super::cluster_slice(b"\0abc", false), 0);
 
-        let st = super::State::new(0, core::ptr::null_mut(), core::ptr::null_mut(), 1);
-        st.last[0].set(7);
+        let mut states = super::States::with_room_for(1);
+        let id = states.push(0, super::StateId::NONE, super::StateId::NONE);
+        states[id].last[0].set(7);
+        let st = states.get(id).unwrap();
         let sl = super::StateList {
             threads: super::ThreadList::new(),
             len: 0,
@@ -6850,7 +6737,7 @@ mod posix_char_class_tests {
             current: None,
         };
         let subs = super::Subs::default();
-        assert!(super::state_in_list(&sl, &st, &subs));
+        assert!(super::state_in_list(&sl, st, &subs));
     }
 }
 

@@ -1,6 +1,6 @@
 //! A compiled pattern: what both engines share and the code of the engine that compiled it.
 
-use super::{State, nfa::FirstBytes};
+use super::{StateId, States, nfa::FirstBytes};
 use core::cell::{Cell, OnceCell};
 use memchr::memmem::Finder;
 use std::{
@@ -24,9 +24,8 @@ pub(crate) enum Code {
 }
 
 pub(crate) struct NfaProgram {
-    /// The states point at each other, so the vector never grows.
-    pub states: Vec<State>,
-    pub start: *mut State,
+    pub states: States,
+    pub start: StateId,
     pub anchored: bool,
     /// The character a match starts with, 0 when there is not one such character.
     pub first: i32,

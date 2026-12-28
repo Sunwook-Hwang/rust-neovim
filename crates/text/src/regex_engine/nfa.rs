@@ -1,6 +1,6 @@
 //! NFA state expansion and capture handling use the same borrowed executor state.
 #![allow(dead_code)]
-use super::*;
+use super::{states::OpenEnd, *};
 use crate::regex_nfa_op as op;
 use core::cell::OnceCell;
 use op::*;
@@ -98,7 +98,7 @@ const fn classify_match_follows_op(c: i32) -> MatchFollowsAction {
     }
 }
 
-fn match_follows(mut state: Option<&State>, depth: i32) -> bool {
+fn match_follows(mut state: Option<StateRef<'_>>, depth: i32) -> bool {
     if depth > 10 {
         return false;
     }
@@ -108,7 +108,7 @@ fn match_follows(mut state: Option<&State>, depth: i32) -> bool {
             MatchFollowsAction::Split => {
                 return match_follows(st.next(), depth + 1) || match_follows(st.other(), depth + 1);
             }
-            MatchFollowsAction::SkipInvisible => state = st.other().and_then(State::next),
+            MatchFollowsAction::SkipInvisible => state = st.other().and_then(StateRef::next),
             MatchFollowsAction::Reject => return false,
             MatchFollowsAction::FollowOut => state = st.next(),
         }
@@ -134,7 +134,7 @@ fn grow_state_threads(l: &mut StateList) -> bool {
 #[inline(always)]
 fn add_thread(
     l: &mut StateList,
-    state: *mut State,
+    state: StateId,
     subs: &Subs,
     pim: Option<&Pim>,
     syntax_groups: bool,
@@ -153,7 +153,7 @@ fn add_thread(
 /// Adds `state`, and every state reached from it without consuming text, to `l`.
 pub(super) fn addstate(
     l: &mut StateList,
-    state: *mut State,
+    state: StateRef<'_>,
     subs: &mut Subs,
     pim: Option<&Pim>,
     off_arg: i32,
@@ -167,7 +167,7 @@ pub(super) fn addstate(
 fn expand_state(
     l: &mut StateList,
     rex: *mut Rex,
-    mut state: *mut State,
+    mut state: StateRef<'_>,
     subs: &mut Subs,
     pim: Option<&Pim>,
     off_arg: i32,
@@ -183,7 +183,8 @@ fn expand_state(
             if depth >= 5000 {
                 return false;
             }
-            let c = (*state).c;
+            let node = state.node();
+            let c = node.c;
             let hidden = matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
                 || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
                 || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
@@ -197,41 +198,41 @@ fn expand_state(
                 {
                     return true;
                 }
-                if off_arg != -1 && execution::ends_at(&*state, l.at, (*rex).ic) {
+                if off_arg != -1 && execution::ends_at(node, l.at, (*rex).ic) {
                     // Only the thread is missing, its marks are there.
-                    (*state).last[list_index].set(l.id);
+                    node.last[list_index].set(l.id);
                     l.left_out = true;
                     return true;
                 }
-                if (*state).last[list_index].get() == l.id && c != NFA_SKIP {
+                if node.last[list_index].get() == l.id && c != NFA_SKIP {
                     if (*rex).backref == 0 && pim.is_none() && l.has_pim == 0 && c != NFA_MATCH {
                         let found = here
                             && l.threads
                                 .iter()
                                 .take(index.max(0) as usize)
-                                .any(|t| (*t.state).id == (*state).id);
+                                .any(|t| t.state == state.id());
                         if !here || found {
                             return true;
                         }
                     }
-                    if has_state_with_pos(l, &*state, subs, pim) {
+                    if has_state_with_pos(l, state.id(), subs, pim) {
                         return true;
                     }
                 }
                 if l.threads.len() == l.len as usize && !grow_state_threads(l) {
                     return false;
                 }
-                (*state).last[list_index].set(l.id);
-                add_thread(l, state, subs, pim, (*rex).zgroups != 0);
+                node.last[list_index].set(l.id);
+                add_thread(l, state.id(), subs, pim, (*rex).zgroups != 0);
             }
             match c {
                 NFA_SPLIT => {
-                    if !expand_state(l, rex, (*state).out, subs, pim, off_arg, depth + 1) {
+                    if !expand_state(l, rex, state.at(node.out), subs, pim, off_arg, depth + 1) {
                         return false;
                     }
-                    state = (*state).out1;
+                    state = state.at(node.out1);
                 }
-                NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => state = (*state).out,
+                NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => state = state.at(node.out),
                 c if c == NFA_ZSTART
                     || (NFA_MOPEN..=NFA_MOPEN9).contains(&c)
                     || (NFA_ZOPEN..=NFA_ZOPEN9).contains(&c) =>
@@ -282,7 +283,7 @@ fn expand_state(
                         }
                         sub.positions.single[idx].start = (*rex).input.offset(off as isize);
                     }
-                    if !expand_state(l, rex, (*state).out, subs, pim, off_arg, depth + 1) {
+                    if !expand_state(l, rex, state.at(node.out), subs, pim, off_arg, depth + 1) {
                         return false;
                     }
                     let sub = if syntax {
@@ -313,7 +314,7 @@ fn expand_state(
                             !subs.normal.positions.single[0].end.is_null()
                         };
                     if preserve {
-                        state = (*state).out;
+                        state = state.at(node.out);
                         depth += 1;
                         continue;
                     }
@@ -343,7 +344,7 @@ fn expand_state(
                         save_ptr = sub.positions.single[idx].end;
                         sub.positions.single[idx].end = (*rex).input.offset(off as isize);
                     }
-                    if !expand_state(l, rex, (*state).out, subs, pim, off_arg, depth + 1) {
+                    if !expand_state(l, rex, state.at(node.out), subs, pim, off_arg, depth + 1) {
                         return false;
                     }
                     let sub = if syntax {
@@ -367,7 +368,7 @@ fn expand_state(
 }
 pub(super) fn addstate_here(
     l: &mut StateList,
-    state: *mut State,
+    state: StateRef<'_>,
     subs: &mut Subs,
     pim: Option<&Pim>,
     ip: &mut i32,
@@ -561,7 +562,7 @@ pub(super) fn nfa_regtry(prog: &NfaProgram, col: i32, time: *mut u64, timed_out:
 }
 #[allow(clippy::too_many_arguments)]
 fn recursive_regmatch(
-    state: *mut State,
+    state: StateId,
     pim: *mut Pim,
     prog: &NfaProgram,
     submatch: *mut Subs,
@@ -585,7 +586,7 @@ fn recursive_regmatch(
         let mut end = SaveExpr::default();
         let mut endp = ptr::null_mut();
         if matches!(
-            (*state).c,
+            prog.states[state].c,
             NFA_START_INVISIBLE_BEFORE
                 | NFA_START_INVISIBLE_BEFORE_FIRST
                 | NFA_START_INVISIBLE_BEFORE_NEG
@@ -609,7 +610,7 @@ fn recursive_regmatch(
                 (*pim).end
             };
             ptr::write(&raw mut end.location, location);
-            if (*state).val <= 0 {
+            if prog.states[state].val <= 0 {
                 if (*rex()).single.is_null() {
                     (*rex()).line_number -= 1;
                     (*rex()).line = super::line((*rex()).line_number);
@@ -620,7 +621,7 @@ fn recursive_regmatch(
                 }
                 (*rex()).input = (*rex()).line;
             } else {
-                if (*rex()).single.is_null() && (*rex()).column() < (*state).val {
+                if (*rex()).single.is_null() && (*rex()).column() < prog.states[state].val {
                     (*rex()).line_number -= 1;
                     (*rex()).line = super::line((*rex()).line_number);
                     if (*rex()).line.is_null() {
@@ -632,8 +633,8 @@ fn recursive_regmatch(
                         (*rex()).input = (*rex()).line.offset(len as isize);
                     }
                 }
-                if (*rex()).column() >= (*state).val {
-                    (*rex()).input = (*rex()).input.offset(-((*state).val as isize));
+                if (*rex()).column() >= prog.states[state].val {
+                    (*rex()).input = (*rex()).input.offset(-(prog.states[state].val as isize));
                     (*rex()).input = (*rex()).input.offset(
                         -(super::reovim_regex_head_off((*rex()).line, (*rex()).input) as isize),
                     );
@@ -650,7 +651,7 @@ fn recursive_regmatch(
             (*rex()).listid = (*rex()).listid.max((*rex()).alt_listid);
         }
         end_position_set(endp);
-        let result = execution::nfa_regmatch(prog, (*state).out, submatch, m);
+        let result = execution::nfa_regmatch(prog, prog.states[state].out, submatch, m);
         if restore {
             nfa_restore_listids(prog, ids);
         } else {
@@ -716,7 +717,7 @@ const fn classify_nfa_width_op(c: i32) -> NfaWidthAction {
     }
 }
 
-fn nfa_max_width(mut state: Option<&State>, depth: i32) -> i32 {
+fn nfa_max_width(mut state: Option<StateRef<'_>>, depth: i32) -> i32 {
     if depth > 4 {
         return -1;
     }
@@ -736,11 +737,11 @@ fn nfa_max_width(mut state: Option<&State>, depth: i32) -> i32 {
             NfaWidthAction::Add(delta) => len = len.wrapping_add(delta),
             NfaWidthAction::AddAndSkipCollection(delta) => {
                 len = len.wrapping_add(delta);
-                state = st.other().and_then(State::next);
+                state = st.other().and_then(StateRef::next);
                 continue;
             }
             NfaWidthAction::SkipInvisible => {
-                state = st.other().and_then(State::next);
+                state = st.other().and_then(StateRef::next);
                 continue;
             }
             NfaWidthAction::Zero => {}
@@ -778,7 +779,7 @@ const fn classify_failure_chance_op(c: i32) -> FailureChanceAction {
     }
 }
 
-fn failure_chance(state: Option<&State>, depth: i32) -> i32 {
+fn failure_chance(state: Option<StateRef<'_>>, depth: i32) -> i32 {
     let Some(state) = state else {
         return 1;
     };
@@ -927,7 +928,7 @@ fn nfa_reg(paren: i32) -> i32 {
     1
 }
 /// Whether the look-around of `state` is better matched at once than after what follows it.
-fn matched_directly(state: &State) -> bool {
+fn matched_directly(state: StateRef<'_>) -> bool {
     let c = state.c;
     if !matches!(
         c,
@@ -938,7 +939,7 @@ fn matched_directly(state: &State) -> bool {
     ) {
         return false;
     }
-    let next = state.other().and_then(State::next);
+    let next = state.other().and_then(StateRef::next);
     if match_follows(next, 0) {
         true
     } else {
@@ -1220,32 +1221,29 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
             return None;
         }
         let postfix = super::postfix_take();
-        post2nfa(&postfix, 1);
-        let count = nstate_get() as usize;
-        let mut states: Vec<State> = (0..count)
-            .map(|_| State::new(0, ptr::null_mut(), ptr::null_mut(), 0))
-            .collect();
-        let first_state = states.as_mut_ptr();
-        state_ptr_set(first_state);
-        let start = post2nfa(&postfix, 0);
+        let built = post2nfa(&postfix);
         super::postfix_return(postfix);
-        state_ptr_set(ptr::null_mut());
-        if start.is_null() {
-            return None;
-        }
+        let (mut states, start) = built?;
         let (prog_flags, zend, backref) = (regflags_get(), (*rex()).zend, (*rex()).backref);
-        for index in 0..count {
-            let state = first_state.add(index);
-            if matched_directly(&*state) {
-                (*state).c += 1;
+        for id in states.ids() {
+            if states.get(id).is_some_and(matched_directly) {
+                states[id].c += 1;
             }
         }
-        let first = nfa_get_regstart(start.as_ref(), 0);
+        let first_state = states.get(start);
+        let first = nfa_get_regstart(first_state, 0);
+        let anchored = nfa_get_reganch(first_state, 0) != 0;
+        let text = first_state.and_then(nfa_get_match_text);
+        let first_bytes = if first == 0 {
+            FirstBytes::of(first_state)
+        } else {
+            FirstBytes::default()
+        };
         let program = NfaProgram {
             start,
-            anchored: nfa_get_reganch(start.as_ref(), 0) != 0,
+            anchored,
             first,
-            text: nfa_get_match_text(&*start),
+            text,
             whole: OnceCell::new(),
             zend,
             backref,
@@ -1254,11 +1252,7 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> Option<(u32, Code)> {
             groups: regnpar_get(),
             automatic: flags & 8 != 0,
             used_lists: Cell::new(0),
-            first_bytes: if first == 0 {
-                FirstBytes::of(start.as_ref())
-            } else {
-                FirstBytes::default()
-            },
+            first_bytes,
             independent: backref == 0
                 && !states
                     .iter()
@@ -1303,235 +1297,218 @@ fn count_nfa_states(postfix: &[i32]) -> i32 {
     total + 1
 }
 
-fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
-    // SAFETY: `state_ptr_get()` has capacity for `nstate_get()` states allocated in `nfa_regcomp`.
-    unsafe {
-        if postfix.is_empty() {
-            return ptr::null_mut();
-        }
-        // The size pass needs no fragment stack or state allocations.
-        if calculate != 0 {
-            nstate_add(count_nfa_states(postfix));
-            return ptr::null_mut();
-        }
-        let stack_need = nstate_get() as usize + 1;
-        let mut stack = super::frag_stack_take(stack_need);
-        let result = 'build: {
-            macro_rules! pop {
-                () => {{
-                    match stack.pop() {
-                        Some(f) => f,
-                        None => {
-                            emsg_cstr(c"E874: (NFA) Could not pop the stack!");
-                            break 'build ptr::null_mut();
-                        }
-                    }
-                }};
+/// Builds the states of a pattern from its postfix form; the second value is where it starts.
+fn post2nfa(postfix: &[i32]) -> Option<(States, StateId)> {
+    if postfix.is_empty() {
+        return None;
+    }
+    let count = count_nfa_states(postfix) as usize;
+    let mut states = States::with_room_for(count);
+    let mut stack = super::frag_stack_take(count + 1);
+    let start = connect_states(postfix, count, &mut states, &mut stack);
+    super::frag_stack_return(stack);
+    Some((states, start?))
+}
+
+/// The states of `postfix`, `count` at most. `stack` has the parts that wait for what joins them.
+fn connect_states(
+    postfix: &[i32],
+    count: usize,
+    states: &mut States,
+    stack: &mut Vec<Frag>,
+) -> Option<StateId> {
+    macro_rules! pop {
+        () => {{
+            let part = stack.pop();
+            if part.is_none() {
+                emsg_cstr(c"E874: (NFA) Could not pop the stack!");
             }
-            macro_rules! state {
-                ($c:expr,$out:expr,$out1:expr) => {{
-                    let s = alloc_state($c, $out, $out1);
-                    if s.is_null() {
-                        break 'build ptr::null_mut();
-                    }
-                    s
-                }};
+            part?
+        }};
+    }
+    macro_rules! state {
+        ($c:expr,$out:expr,$out1:expr) => {{
+            if states.count() >= count {
+                return None;
             }
-            macro_rules! push {
-                ($start:expr,$out:expr) => {
-                    if stack.len() < stack_need {
-                        stack.push(Frag {
-                            start: $start,
-                            out: $out,
-                        });
-                    }
+            states.push($c, $out, $out1)
+        }};
+    }
+    macro_rules! push {
+        ($start:expr,$out:expr) => {{
+            let part = Frag {
+                start: $start,
+                out: $out,
+            };
+            if stack.len() <= count {
+                stack.push(part);
+            }
+        }};
+    }
+    let mut codes = postfix.iter().copied();
+    while let Some(op) = codes.next() {
+        match op {
+            NFA_CONCAT => {
+                let e2 = pop!();
+                let e1 = pop!();
+                states.patch(e1.out, e2.start);
+                push!(e1.start, e2.out);
+            }
+            NFA_OR => {
+                let e2 = pop!();
+                let e1 = pop!();
+                let s = state!(NFA_SPLIT, e1.start, e2.start);
+                push!(s, states.append(e1.out, e2.out));
+            }
+            NFA_STAR | NFA_STAR_NONGREEDY | NFA_QUEST | NFA_QUEST_NONGREEDY => {
+                let e = pop!();
+                let greedy = op == NFA_STAR || op == NFA_QUEST;
+                let s = state!(
+                    NFA_SPLIT,
+                    if greedy { e.start } else { StateId::NONE },
+                    if greedy { StateId::NONE } else { e.start }
+                );
+                let out = states.open_end(s, greedy);
+                if op == NFA_STAR || op == NFA_STAR_NONGREEDY {
+                    states.patch(e.out, s);
+                    push!(s, out);
+                } else {
+                    push!(s, states.append(e.out, out));
+                }
+            }
+            NFA_END_COLL | NFA_END_NEG_COLL => {
+                let e = pop!();
+                let s = state!(NFA_END_COLL, StateId::NONE, StateId::NONE);
+                states.patch(e.out, s);
+                states[e.start].out1 = s;
+                push!(e.start, states.open_end(s, false));
+            }
+            NFA_RANGE => {
+                let e2 = pop!();
+                let e1 = pop!();
+                states[e2.start].val = states[e2.start].c;
+                states[e2.start].c = NFA_RANGE_MAX;
+                states[e1.start].val = states[e1.start].c;
+                states[e1.start].c = NFA_RANGE_MIN;
+                states.patch(e1.out, e2.start);
+                push!(e1.start, e2.out);
+            }
+            NFA_OPT_CHARS => {
+                let mut n = codes.next().unwrap_or(0);
+                let mut first = Frag {
+                    start: StateId::NONE,
+                    out: OpenEnd::NONE,
                 };
+                let mut previous = StateId::NONE;
+                let mut s = StateId::NONE;
+                while n > 0 {
+                    n -= 1;
+                    let e = pop!();
+                    s = state!(NFA_SPLIT, e.start, StateId::NONE);
+                    if first.out == OpenEnd::NONE {
+                        first = e;
+                    }
+                    states.patch(e.out, previous);
+                    let out = states.open_end(s, true);
+                    states.append(first.out, out);
+                    previous = s;
+                }
+                push!(s, first.out);
             }
-            let mut p = postfix.as_ptr();
-            let end = p.add(postfix.len());
-            while p < end {
-                let op = *p;
-                match op {
-                    NFA_CONCAT => {
-                        let e2 = pop!();
-                        let e1 = pop!();
-                        patch(e1.out, e2.start);
-                        push!(e1.start, e2.out);
+            NFA_PREV_ATOM_NO_WIDTH
+            | NFA_PREV_ATOM_NO_WIDTH_NEG
+            | NFA_PREV_ATOM_JUST_BEFORE
+            | NFA_PREV_ATOM_JUST_BEFORE_NEG
+            | NFA_PREV_ATOM_LIKE_PATTERN => {
+                let before = op == NFA_PREV_ATOM_JUST_BEFORE || op == NFA_PREV_ATOM_JUST_BEFORE_NEG;
+                let pattern = op == NFA_PREV_ATOM_LIKE_PATTERN;
+                let (start, end) = match op {
+                    NFA_PREV_ATOM_NO_WIDTH => (NFA_START_INVISIBLE, NFA_END_INVISIBLE),
+                    NFA_PREV_ATOM_NO_WIDTH_NEG => (NFA_START_INVISIBLE_NEG, NFA_END_INVISIBLE_NEG),
+                    NFA_PREV_ATOM_JUST_BEFORE => (NFA_START_INVISIBLE_BEFORE, NFA_END_INVISIBLE),
+                    NFA_PREV_ATOM_JUST_BEFORE_NEG => {
+                        (NFA_START_INVISIBLE_BEFORE_NEG, NFA_END_INVISIBLE_NEG)
                     }
-                    NFA_OR => {
-                        let e2 = pop!();
-                        let e1 = pop!();
-                        let s = state!(NFA_SPLIT, e1.start, e2.start);
-                        push!(s, append(e1.out, e2.out));
-                    }
-                    NFA_STAR | NFA_STAR_NONGREEDY | NFA_QUEST | NFA_QUEST_NONGREEDY => {
-                        let e = pop!();
-                        let greedy = op == NFA_STAR || op == NFA_QUEST;
-                        let s = state!(
-                            NFA_SPLIT,
-                            if greedy { e.start } else { ptr::null_mut() },
-                            if greedy { ptr::null_mut() } else { e.start }
-                        );
-                        let out = list1(if greedy {
-                            ptr::addr_of_mut!((*s).out1)
-                        } else {
-                            ptr::addr_of_mut!((*s).out)
-                        });
-                        if op == NFA_STAR || op == NFA_STAR_NONGREEDY {
-                            patch(e.out, s);
-                            push!(s, out);
-                        } else {
-                            push!(s, append(e.out, out));
+                    _ => (NFA_START_PATTERN, NFA_END_PATTERN),
+                };
+                let mut count = 0;
+                if before {
+                    count = codes.next().unwrap_or(0);
+                }
+                let e = pop!();
+                let end = state!(end, StateId::NONE, StateId::NONE);
+                let s = state!(start, e.start, end);
+                if pattern {
+                    let skip = state!(NFA_SKIP, StateId::NONE, StateId::NONE);
+                    let zend = state!(NFA_ZEND, end, StateId::NONE);
+                    states[end].out = skip;
+                    states.patch(e.out, zend);
+                    push!(s, states.open_end(skip, false));
+                } else {
+                    states.patch(e.out, end);
+                    push!(s, states.open_end(end, false));
+                    if before {
+                        if count <= 0 {
+                            count = nfa_max_width(states.get(e.start), 0);
                         }
-                    }
-                    NFA_END_COLL | NFA_END_NEG_COLL => {
-                        let e = pop!();
-                        let s = state!(NFA_END_COLL, ptr::null_mut(), ptr::null_mut());
-                        patch(e.out, s);
-                        (*e.start).out1 = s;
-                        push!(e.start, list1(ptr::addr_of_mut!((*s).out)));
-                    }
-                    NFA_RANGE => {
-                        let e2 = pop!();
-                        let e1 = pop!();
-                        (*e2.start).val = (*e2.start).c;
-                        (*e2.start).c = NFA_RANGE_MAX;
-                        (*e1.start).val = (*e1.start).c;
-                        (*e1.start).c = NFA_RANGE_MIN;
-                        patch(e1.out, e2.start);
-                        push!(e1.start, e2.out);
-                    }
-                    NFA_OPT_CHARS => {
-                        p = p.add(1);
-                        let mut n = *p;
-                        let mut first = Frag {
-                            start: ptr::null_mut(),
-                            out: ptr::null_mut(),
-                        };
-                        let mut previous = ptr::null_mut();
-                        let mut s = ptr::null_mut();
-                        while n > 0 {
-                            n -= 1;
-                            let e = pop!();
-                            s = state!(NFA_SPLIT, e.start, ptr::null_mut());
-                            if first.out.is_null() {
-                                first = e;
-                            }
-                            patch(e.out, previous);
-                            append(first.out, list1(ptr::addr_of_mut!((*s).out1)));
-                            previous = s;
-                        }
-                        push!(s, first.out);
-                    }
-                    NFA_PREV_ATOM_NO_WIDTH
-                    | NFA_PREV_ATOM_NO_WIDTH_NEG
-                    | NFA_PREV_ATOM_JUST_BEFORE
-                    | NFA_PREV_ATOM_JUST_BEFORE_NEG
-                    | NFA_PREV_ATOM_LIKE_PATTERN => {
-                        let before =
-                            op == NFA_PREV_ATOM_JUST_BEFORE || op == NFA_PREV_ATOM_JUST_BEFORE_NEG;
-                        let pattern = op == NFA_PREV_ATOM_LIKE_PATTERN;
-                        let (start, end) = match op {
-                            NFA_PREV_ATOM_NO_WIDTH => (NFA_START_INVISIBLE, NFA_END_INVISIBLE),
-                            NFA_PREV_ATOM_NO_WIDTH_NEG => {
-                                (NFA_START_INVISIBLE_NEG, NFA_END_INVISIBLE_NEG)
-                            }
-                            NFA_PREV_ATOM_JUST_BEFORE => {
-                                (NFA_START_INVISIBLE_BEFORE, NFA_END_INVISIBLE)
-                            }
-                            NFA_PREV_ATOM_JUST_BEFORE_NEG => {
-                                (NFA_START_INVISIBLE_BEFORE_NEG, NFA_END_INVISIBLE_NEG)
-                            }
-                            _ => (NFA_START_PATTERN, NFA_END_PATTERN),
-                        };
-                        let mut count = 0;
-                        if before {
-                            p = p.add(1);
-                            count = *p;
-                        }
-                        let e = pop!();
-                        let end = state!(end, ptr::null_mut(), ptr::null_mut());
-                        let s = state!(start, e.start, end);
-                        if pattern {
-                            let skip = state!(NFA_SKIP, ptr::null_mut(), ptr::null_mut());
-                            let zend = state!(NFA_ZEND, end, ptr::null_mut());
-                            (*end).out = skip;
-                            patch(e.out, zend);
-                            push!(s, list1(ptr::addr_of_mut!((*skip).out)));
-                        } else {
-                            patch(e.out, end);
-                            push!(s, list1(ptr::addr_of_mut!((*end).out)));
-                            if before {
-                                if count <= 0 {
-                                    count = nfa_max_width(e.start.as_ref(), 0);
-                                }
-                                (*s).val = count;
-                            }
-                        }
-                    }
-                    NFA_COMPOSING | NFA_NOPEN | NFA_MOPEN..=NFA_MOPEN9 | NFA_ZOPEN..=NFA_ZOPEN9 => {
-                        let close = match op {
-                            NFA_NOPEN => NFA_NCLOSE,
-                            NFA_COMPOSING => NFA_END_COMPOSING,
-                            NFA_ZOPEN..=NFA_ZOPEN9 => op + 10,
-                            _ => op + 10,
-                        };
-                        if stack.is_empty() {
-                            let s = state!(op, ptr::null_mut(), ptr::null_mut());
-                            let end = state!(close, ptr::null_mut(), ptr::null_mut());
-                            patch(list1(ptr::addr_of_mut!((*s).out)), end);
-                            push!(s, list1(ptr::addr_of_mut!((*end).out)));
-                        } else {
-                            let e = pop!();
-                            let s = state!(op, e.start, ptr::null_mut());
-                            let end = state!(close, ptr::null_mut(), ptr::null_mut());
-                            patch(e.out, end);
-                            if op == NFA_COMPOSING {
-                                patch(list1(ptr::addr_of_mut!((*s).out1)), end);
-                            }
-                            push!(s, list1(ptr::addr_of_mut!((*end).out)));
-                        }
-                    }
-                    NFA_BACKREF1..=NFA_BACKREF9 | NFA_ZREF1..=NFA_ZREF9 => {
-                        let s = state!(op, ptr::null_mut(), ptr::null_mut());
-                        let skip = state!(NFA_SKIP, ptr::null_mut(), ptr::null_mut());
-                        patch(list1(ptr::addr_of_mut!((*s).out)), skip);
-                        push!(s, list1(ptr::addr_of_mut!((*skip).out)));
-                    }
-                    NFA_LNUM | NFA_LNUM_GT | NFA_LNUM_LT | NFA_VCOL | NFA_VCOL_GT | NFA_VCOL_LT
-                    | NFA_COL | NFA_COL_GT | NFA_COL_LT | NFA_MARK | NFA_MARK_GT | NFA_MARK_LT => {
-                        p = p.add(1);
-                        let s = state!(op, ptr::null_mut(), ptr::null_mut());
-                        (*s).val = *p;
-                        push!(s, list1(ptr::addr_of_mut!((*s).out)));
-                    }
-                    _ => {
-                        let s = state!(op, ptr::null_mut(), ptr::null_mut());
-                        push!(s, list1(ptr::addr_of_mut!((*s).out)));
+                        states[s].val = count;
                     }
                 }
-                p = p.add(1);
             }
-            let e = pop!();
-            if !stack.is_empty() {
-                compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack");
-                break 'build ptr::null_mut();
+            NFA_COMPOSING | NFA_NOPEN | NFA_MOPEN..=NFA_MOPEN9 | NFA_ZOPEN..=NFA_ZOPEN9 => {
+                let close = match op {
+                    NFA_NOPEN => NFA_NCLOSE,
+                    NFA_COMPOSING => NFA_END_COMPOSING,
+                    NFA_ZOPEN..=NFA_ZOPEN9 => op + 10,
+                    _ => op + 10,
+                };
+                if stack.is_empty() {
+                    let s = state!(op, StateId::NONE, StateId::NONE);
+                    let end = state!(close, StateId::NONE, StateId::NONE);
+                    states[s].out = end;
+                    push!(s, states.open_end(end, false));
+                } else {
+                    let e = pop!();
+                    let s = state!(op, e.start, StateId::NONE);
+                    let end = state!(close, StateId::NONE, StateId::NONE);
+                    states.patch(e.out, end);
+                    if op == NFA_COMPOSING {
+                        states[s].out1 = end;
+                    }
+                    push!(s, states.open_end(end, false));
+                }
             }
-            if istate_get() >= nstate_get() {
-                compile_error(c"E876: (NFA regexp) Not enough space to store the whole NFA ");
-                break 'build ptr::null_mut();
+            NFA_BACKREF1..=NFA_BACKREF9 | NFA_ZREF1..=NFA_ZREF9 => {
+                let s = state!(op, StateId::NONE, StateId::NONE);
+                let skip = state!(NFA_SKIP, StateId::NONE, StateId::NONE);
+                states[s].out = skip;
+                push!(s, states.open_end(skip, false));
             }
-            let matched = state_ptr_get().add(istate_fetch_inc() as usize);
-            (*matched).c = NFA_MATCH;
-            (*matched).out = ptr::null_mut();
-            (*matched).out1 = ptr::null_mut();
-            (*matched).id = 0;
-            patch(e.out, matched);
-            e.start
-        };
-        super::frag_stack_return(stack);
-        result
+            NFA_LNUM | NFA_LNUM_GT | NFA_LNUM_LT | NFA_VCOL | NFA_VCOL_GT | NFA_VCOL_LT
+            | NFA_COL | NFA_COL_GT | NFA_COL_LT | NFA_MARK | NFA_MARK_GT | NFA_MARK_LT => {
+                let value = codes.next().unwrap_or(0);
+                let s = state!(op, StateId::NONE, StateId::NONE);
+                states[s].val = value;
+                push!(s, states.open_end(s, false));
+            }
+            _ => {
+                let s = state!(op, StateId::NONE, StateId::NONE);
+                push!(s, states.open_end(s, false));
+            }
+        }
     }
+    let e = pop!();
+    if !stack.is_empty() {
+        compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack");
+        return None;
+    }
+    if states.count() >= count {
+        compile_error(c"E876: (NFA regexp) Not enough space to store the whole NFA ");
+        return None;
+    }
+    let matched = states.push(NFA_MATCH, StateId::NONE, StateId::NONE);
+    states.patch(e.out, matched);
+    Some(e.start)
 }
 
 fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {

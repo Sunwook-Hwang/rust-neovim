@@ -18,7 +18,7 @@ fn copy_offsets(to: &mut Subs, from: &Subs) {
         copy_sub_off(&mut to.syntax, &from.syntax);
     }
 }
-fn composing(mut state: Option<&State>, current: i32, cluster_len: i32) -> bool {
+fn composing(mut state: Option<StateRef<'_>>, current: i32, cluster_len: i32) -> bool {
     let Some(first) = state else {
         return false;
     };
@@ -37,7 +37,7 @@ fn composing(mut state: Option<&State>, current: i32, cluster_len: i32) -> bool 
                 return false;
             }
             len += char_bytes(current) as i32;
-            state = first.out.as_ref();
+            state = first.next();
         }
         let mut chars = [0i32; 6];
         let mut count = 0;
@@ -57,7 +57,7 @@ fn composing(mut state: Option<&State>, current: i32, cluster_len: i32) -> bool 
             if !chars[..count].contains(&st.c) {
                 return false;
             }
-            state = st.out.as_ref();
+            state = st.next();
         }
         true
     }
@@ -186,7 +186,7 @@ std::thread_local! {
 
 pub(super) fn nfa_regmatch(
     prog: &NfaProgram,
-    start: *mut State,
+    start: StateId,
     submatch: *mut Subs,
     m: *mut Subs,
 ) -> i32 {
@@ -197,7 +197,8 @@ pub(super) fn nfa_regmatch(
             return 0;
         }
         matched_set(0);
-        let len = prog.states.len() as i32 + 1;
+        let states = &prog.states;
+        let len = prog.states.count() as i32 + 1;
         let (mut threads0, mut threads1, mut ids, mut copies) = NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
             let mut copies = pool.copies.pop().unwrap_or_default();
@@ -240,8 +241,8 @@ pub(super) fn nfa_regmatch(
                 current: None,
             },
         ];
-        let copy = copies.add(ptr::null_mut());
-        let top = (*start).c == NFA_MOPEN;
+        let copy = copies.add(StateId::NONE);
+        let top = states[start].c == NFA_MOPEN;
         let first_bytes =
             Some(&prog.first_bytes).filter(|set| top && set.known() && !(*rex()).icombine);
         let mut flag = 0;
@@ -256,9 +257,15 @@ pub(super) fn nfa_regmatch(
                     (*m).normal.positions.single[0].start = (*rex()).input;
                 }
                 (*m).normal.used = 1;
-                addstate(&mut lists[0], (*start).out, &mut *m, None, 0)
+                addstate(
+                    &mut lists[0],
+                    states.at(states[start].out),
+                    &mut *m,
+                    None,
+                    0,
+                )
             } else {
-                addstate(&mut lists[0], start, &mut *m, None, 0)
+                addstate(&mut lists[0], states.at(start), &mut *m, None, 0)
             };
             if !ok {
                 matched_set(-1);
@@ -308,8 +315,9 @@ pub(super) fn nfa_regmatch(
                         break;
                     }
                     let state = this.threads[idx as usize].state;
-                    let c = (*state).c;
-                    let mut add = ptr::null_mut();
+                    let node = &states[state];
+                    let c = node.c;
+                    let mut add = StateId::NONE;
                     let mut here = false;
                     let mut count = 0;
                     let mut off = 0;
@@ -392,14 +400,14 @@ pub(super) fn nfa_regmatch(
                                     matched_set(-1);
                                     break 'execute;
                                 }
-                                if result != i32::from(negative(&*state)) {
+                                if result != i32::from(negative(node)) {
                                     copy_offsets(&mut this.threads[idx as usize].subs, &*m);
                                     copy_ze_off(
                                         &mut this.threads[idx as usize].subs.normal,
                                         &(*m).normal,
                                     );
                                     here = true;
-                                    add = (*(*state).out1).out;
+                                    add = states[node.out1].out;
                                 }
                                 (*m).normal.used = used;
                             } else {
@@ -423,7 +431,7 @@ pub(super) fn nfa_regmatch(
                                 local_subs.follow(&this.threads[idx as usize].subs, ends_matter);
                                 if !addstate_here(
                                     this,
-                                    (*(*state).out1).out,
+                                    states.at(states[node.out1].out),
                                     local_subs,
                                     Some(&copy.pim),
                                     &mut idx,
@@ -434,19 +442,20 @@ pub(super) fn nfa_regmatch(
                             }
                         }
                         NFA_START_PATTERN => {
-                            let skip = (*(*state).out1).out;
-                            if state_in_list(next, &*skip, &this.threads[idx as usize].subs)
-                                || state_in_list(
-                                    next,
-                                    &*(*skip).out,
-                                    &this.threads[idx as usize].subs,
-                                )
-                                || state_in_list(
-                                    this,
-                                    &*(*skip).out,
-                                    &this.threads[idx as usize].subs,
-                                )
-                            {
+                            let skip = states[node.out1].out;
+                            if state_in_list(
+                                next,
+                                states.at(skip),
+                                &this.threads[idx as usize].subs,
+                            ) || state_in_list(
+                                next,
+                                states.at(states[skip].out),
+                                &this.threads[idx as usize].subs,
+                            ) || state_in_list(
+                                this,
+                                states.at(states[skip].out),
+                                &this.threads[idx as usize].subs,
+                            ) {
                                 idx += 1;
                                 continue;
                             }
@@ -475,9 +484,9 @@ pub(super) fn nfa_regmatch(
                                 };
                                 if n == 0 {
                                     here = true;
-                                    add = (*skip).out;
+                                    add = states[skip].out;
                                 } else if n <= clen {
-                                    add = (*skip).out;
+                                    add = states[skip].out;
                                     off = clen;
                                 } else {
                                     add = skip;
@@ -489,13 +498,13 @@ pub(super) fn nfa_regmatch(
                         NFA_BOL => {
                             if (*rex()).input == (*rex()).line {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_EOL => {
                             if current == 0 {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_BOW => {
@@ -506,7 +515,7 @@ pub(super) fn nfa_regmatch(
                                 );
                                 if class > 1 && reg_prev_class() != class {
                                     here = true;
-                                    add = (*state).out;
+                                    add = node.out;
                                 }
                             }
                         }
@@ -519,7 +528,7 @@ pub(super) fn nfa_regmatch(
                                 let prev = reg_prev_class();
                                 if class != prev && prev > 1 {
                                     here = true;
-                                    add = (*state).out;
+                                    add = node.out;
                                 }
                             }
                         }
@@ -529,18 +538,18 @@ pub(super) fn nfa_regmatch(
                                 && (!(*rex()).single.is_null() || (*rex()).first == 1)
                             {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_EOF => {
                             if (*rex()).line_number == (*rex()).maxline && current == 0 {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_COMPOSING => {
-                            if composing((*state).out.as_ref(), current, clen) {
-                                add = (*(*state).out1).out;
+                            if composing(states.get(node.out), current, clen) {
+                                add = states[node.out1].out;
                                 off = clen;
                             }
                         }
@@ -551,10 +560,10 @@ pub(super) fn nfa_regmatch(
                                 && (*rex()).line_number <= (*rex()).maxline
                             {
                                 next_line = true;
-                                add = (*state).out;
+                                add = node.out;
                                 off = -1;
                             } else if current == 10 && (*rex()).linebreak {
-                                add = (*state).out;
+                                add = node.out;
                                 off = 1;
                             }
                         }
@@ -563,23 +572,23 @@ pub(super) fn nfa_regmatch(
                                 idx += 1;
                                 continue;
                             }
-                            let mut item = (*state).out;
+                            let mut item = node.out;
                             let positive = c == NFA_START_COLL;
                             let matched;
                             loop {
-                                if (*item).c == NFA_COMPOSING {
+                                if states[item].c == NFA_COMPOSING {
                                     matched =
-                                        composing((*(*state).out).out.as_ref(), current, clen);
+                                        composing(states.get(states[node.out].out), current, clen);
                                     break;
                                 }
-                                if (*item).c == NFA_END_COLL {
+                                if states[item].c == NFA_END_COLL {
                                     matched = !positive;
                                     break;
                                 }
-                                let found = if (*item).c == NFA_RANGE_MIN {
-                                    let low = (*item).val;
-                                    item = (*item).out;
-                                    let high = (*item).val;
+                                let found = if states[item].c == NFA_RANGE_MIN {
+                                    let low = states[item].val;
+                                    item = states[item].out;
+                                    let high = states[item].val;
                                     if (low..=high).contains(&current) {
                                         true
                                     } else if (*rex()).ic {
@@ -587,27 +596,28 @@ pub(super) fn nfa_regmatch(
                                     } else {
                                         false
                                     }
-                                } else if (*item).c < 0 {
-                                    check_char_class((*item).c, current) != 0
+                                } else if states[item].c < 0 {
+                                    check_char_class(states[item].c, current) != 0
                                 } else {
-                                    current == (*item).c
+                                    current == states[item].c
                                         || ((*rex()).ic
-                                            && literal_fold(current) == literal_fold((*item).c))
+                                            && literal_fold(current)
+                                                == literal_fold(states[item].c))
                                 };
                                 if found {
                                     matched = positive;
                                     break;
                                 }
-                                item = (*item).out;
+                                item = states[item].out;
                             }
                             if matched {
-                                add = (*(*state).out1).out;
+                                add = states[node.out1].out;
                                 off = clen;
                             }
                         }
                         NFA_ANY => {
                             if current > 0 {
-                                add = (*state).out;
+                                add = node.out;
                                 off = clen;
                             }
                         }
@@ -617,11 +627,11 @@ pub(super) fn nfa_regmatch(
                             } else {
                                 here = true;
                             }
-                            add = (*state).out;
+                            add = node.out;
                         }
                         NFA_IDENT..=NFA_NUPPER_IC => {
                             if character_class(c, current) {
-                                add = (*state).out;
+                                add = node.out;
                                 off = clen;
                             }
                         }
@@ -639,12 +649,12 @@ pub(super) fn nfa_regmatch(
                             if result != 0 {
                                 if n == 0 {
                                     here = true;
-                                    add = (*(*state).out).out;
+                                    add = states[node.out].out;
                                 } else if n <= clen {
-                                    add = (*(*state).out).out;
+                                    add = states[node.out].out;
                                     off = clen;
                                 } else {
-                                    add = (*state).out;
+                                    add = node.out;
                                     off = n;
                                     count = n - clen;
                                 }
@@ -653,7 +663,7 @@ pub(super) fn nfa_regmatch(
                         NFA_SKIP => {
                             let rem = this.threads[idx as usize].count - clen;
                             if rem <= 0 {
-                                add = (*state).out;
+                                add = node.out;
                                 off = clen;
                             } else {
                                 add = state;
@@ -663,30 +673,30 @@ pub(super) fn nfa_regmatch(
                         NFA_LNUM..=NFA_LNUM_LT => {
                             if (*rex()).single.is_null()
                                 && nfa_re_num_cmp(
-                                    (*state).val as u64,
+                                    node.val as u64,
                                     c - NFA_LNUM,
                                     ((*rex()).line_number as u64)
                                         .wrapping_add((*rex()).first as u64),
                                 )
                             {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_COL..=NFA_COL_LT => {
                             if nfa_re_num_cmp(
-                                (*state).val as u64,
+                                node.val as u64,
                                 c - NFA_COL,
                                 (*rex()).input.offset_from((*rex()).line) as u64 + 1,
                             ) {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_VCOL..=NFA_VCOL_LT => {
                             let op = c - NFA_VCOL;
                             let col = (*rex()).column();
-                            if op != 1 && col > (*state).val.wrapping_mul(21) {
+                            if op != 1 && col > node.val.wrapping_mul(21) {
                                 idx += 1;
                                 continue;
                             }
@@ -698,10 +708,10 @@ pub(super) fn nfa_regmatch(
                             let buffer =
                                 *win.cast::<u8>().add(window_buffer()).cast::<*mut c_void>();
                             let mut found = false;
-                            if op == 1 && col - 1 > (*state).val && col > 100 {
+                            if op == 1 && col - 1 > node.val && col > 100 {
                                 let ts = (*buffer.cast::<u8>().add(buffer_tabstop()).cast::<i64>())
                                     .max(4);
-                                found = col as i64 > (*state).val as i64 * ts;
+                                found = col as i64 > node.val as i64 * ts;
                             }
                             if !found {
                                 let mut line = if (*rex()).single.is_null() {
@@ -725,11 +735,11 @@ pub(super) fn nfa_regmatch(
                                     (*rex()).line,
                                     col,
                                 );
-                                found = nfa_re_num_cmp((*state).val as u64, op, vcol as u64 + 1);
+                                found = nfa_re_num_cmp(node.val as u64, op, vcol as u64 + 1);
                             }
                             if found {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_MARK..=NFA_MARK_LT => {
@@ -738,7 +748,7 @@ pub(super) fn nfa_regmatch(
                             } else {
                                 0
                             };
-                            let pos = mark_position((*state).val);
+                            let pos = mark_position(node.val);
                             if (*rex()).single.is_null() {
                                 (*rex()).line = line((*rex()).line_number);
                                 (*rex()).input = (*rex()).line.offset(col);
@@ -768,7 +778,7 @@ pub(super) fn nfa_regmatch(
                                 };
                                 if c == expected {
                                     here = true;
-                                    add = (*state).out;
+                                    add = node.out;
                                 }
                             }
                         }
@@ -780,14 +790,14 @@ pub(super) fn nfa_regmatch(
                                     && (*rex()).column() == (*cursor).col
                                 {
                                     here = true;
-                                    add = (*state).out;
+                                    add = node.out;
                                 }
                             }
                         }
                         NFA_VISUAL => {
                             if reg_match_visual() {
                                 here = true;
-                                add = (*state).out;
+                                add = node.out;
                             }
                         }
                         NFA_MOPEN1..=NFA_MOPEN9
@@ -805,14 +815,14 @@ pub(super) fn nfa_regmatch(
                                         char_len as i32
                                     };
                                 }
-                                add = (*state).out;
+                                add = node.out;
                                 off = clen;
                             }
                         }
                     }
-                    if !add.is_null() {
+                    if add != StateId::NONE {
                         let mut has_pim = this.threads[idx as usize].pim.result != 0;
-                        if has_pim && (clen == 0 || match_follows(add.as_ref(), 0)) {
+                        if has_pim && (clen == 0 || match_follows(states.get(add), 0)) {
                             let result = if this.threads[idx as usize].pim.result == 1 {
                                 let pim_ptr = &raw mut this.threads[idx as usize].pim;
                                 let result = recursive_regmatch(
@@ -824,14 +834,17 @@ pub(super) fn nfa_regmatch(
                                     &mut ids,
                                 );
                                 (*pim_ptr).result = if result != 0 { 2 } else { 3 };
-                                if result != i32::from(negative(&*(*pim_ptr).state)) {
+                                if result != i32::from(negative(&states[(*pim_ptr).state])) {
                                     copy_offsets(&mut (*pim_ptr).subs, &*m);
                                 }
                                 result
                             } else {
                                 i32::from(this.threads[idx as usize].pim.result == 2)
                             };
-                            if result != i32::from(negative(&*this.threads[idx as usize].pim.state))
+                            if result
+                                != i32::from(negative(
+                                    &states[this.threads[idx as usize].pim.state],
+                                ))
                             {
                                 let pim_subs = &mut copy.subs;
                                 pim_subs.follow(&this.threads[idx as usize].pim.subs, ends_matter);
@@ -851,10 +864,15 @@ pub(super) fn nfa_regmatch(
                         let ok = if here {
                             let local_subs = &mut copy.subs;
                             local_subs.follow(&this.threads[idx as usize].subs, ends_matter);
-                            addstate_here(this, add, local_subs, pim, &mut idx)
+                            addstate_here(this, states.at(add), local_subs, pim, &mut idx)
                         } else {
-                            let ok =
-                                addstate(next, add, &mut this.threads[idx as usize].subs, pim, off);
+                            let ok = addstate(
+                                next,
+                                states.at(add),
+                                &mut this.threads[idx as usize].subs,
+                                pim,
+                                off,
+                            );
                             if ok
                                 && count > 0
                                 && let Some(last) = next.threads.last_mut()
@@ -940,12 +958,18 @@ pub(super) fn nfa_regmatch(
                                     (*m).normal.positions.single[0].start =
                                         (*rex()).input.offset(clen as isize);
                                 }
-                                if !addstate(next, (*start).out, &mut *m, None, clen) {
+                                if !addstate(
+                                    next,
+                                    states.at(states[start].out),
+                                    &mut *m,
+                                    None,
+                                    clen,
+                                ) {
                                     matched_set(-1);
                                     break 'execute;
                                 }
                             }
-                        } else if !addstate(next, start, &mut *m, None, clen) {
+                        } else if !addstate(next, states.at(start), &mut *m, None, clen) {
                             matched_set(-1);
                             break 'execute;
                         }
@@ -992,11 +1016,11 @@ mod spare_list_tests {
 
         let mut outer = ThreadList::new();
         outer.slots.reserve(20);
-        outer.add(core::ptr::null_mut()).count = 3;
+        outer.add(StateId::NONE).count = 3;
         let outer_cap = outer.capacity();
         let mut nested = ThreadList::new();
         nested.slots.reserve(10);
-        nested.add(core::ptr::null_mut());
+        nested.add(StateId::NONE);
         let nested_cap = nested.capacity();
 
         // Both nested and outer buffers are kept in the TLS stack without freeing.
@@ -1041,7 +1065,7 @@ mod spare_list_tests {
         for (tail, expected) in [(1, vec![0, 5, 2, 3, 4]), (3, vec![0, 3, 4, 5, 2])] {
             let mut list = ThreadList::new();
             for count in 0..6 {
-                list.add(core::ptr::null_mut()).count = count;
+                list.add(StateId::NONE).count = count;
             }
             list.replace_with_last(1, tail);
             assert_eq!(counts(&list), expected);
@@ -1049,12 +1073,12 @@ mod spare_list_tests {
 
         // A reused slot starts without what the thread before it left there.
         let mut list = ThreadList::new();
-        let thread = list.add(core::ptr::null_mut());
+        let thread = list.add(StateId::NONE);
         thread.subs.normal.used = 3;
         thread.pim.result = 1;
         list.clear();
         assert!(list.is_empty());
-        let thread = list.add(core::ptr::null_mut());
+        let thread = list.add(StateId::NONE);
         assert_eq!(
             (thread.count, thread.pim.result, thread.subs.normal.used),
             (0, 0, 0)
