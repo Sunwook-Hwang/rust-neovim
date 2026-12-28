@@ -1,9 +1,6 @@
 //! Key notation parsing and encoding borrow the pinned C key tables.
 use crate::{grapheme, text, text_unicode, unicode, utf8};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 
 #[repr(C)]
 pub struct Modifier {
@@ -298,6 +295,16 @@ pub fn reovim_find_special_key_in_table(c: i32) -> i32 {
     find_special_key_in_table(c)
 }
 
+/// Looks up the special key code at the start of `bytes`, stopping at NUL, at 20 bytes, or from
+/// byte 4 on at a non-identifier byte.
+pub fn get_special_key_code(bytes: &[u8]) -> i32 {
+    let mut len = 0usize;
+    while len < bytes.len() && bytes[len] != 0 && (len < 4 || ident(bytes[len])) && len < 20 {
+        len += 1;
+    }
+    get_special_key_code_slice(&bytes[..len])
+}
+
 /// # Safety
 /// `name` is a readable NUL-terminated string.
 pub unsafe fn reovim_get_special_key_code(name: *const u8) -> i32 {
@@ -310,20 +317,6 @@ pub unsafe fn reovim_get_special_key_code(name: *const u8) -> i32 {
         core::slice::from_raw_parts(name, len)
     };
     get_special_key_code_slice(bytes)
-}
-
-/// # Safety
-/// `click` and `drag` are valid writable pointers when a matching mouse code is found.
-pub unsafe fn reovim_get_mouse_button(c: i32, click: *mut bool, drag: *mut bool) -> i32 {
-    let Some((button, is_click, is_drag)) = mouse_button(c) else {
-        return 0;
-    };
-    // SAFETY: caller provides valid writable `click` and `drag` output pointers.
-    unsafe {
-        *click = is_click;
-        *drag = is_drag;
-    }
-    button
 }
 
 #[inline]
@@ -762,40 +755,6 @@ pub fn replace_termcodes_short(
     let length = replace_termcodes_inner::<false>(src, &mut out, true, 0, flags, did, cpo)?;
     out.truncate(length);
     Some(out)
-}
-
-/// # Safety
-/// `src` is readable for `len` bytes; `buf` and `cpo` obey the pinned `replace_termcodes` contract.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_replace_termcodes(
-    from: *const u8,
-    len: usize,
-    bufp: *mut *mut u8,
-    sid: i32,
-    flags: i32,
-    did: *mut bool,
-    cpo: *const u8,
-) -> *mut u8 {
-    // SAFETY: `from` has `len` readable bytes, `cpo` is NUL-terminated, `did` is null or writable, and
-    // `*bufp` is null or has 128 writable bytes.
-    unsafe {
-        let src = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(from, len)
-        };
-        let cpo = CStr::from_ptr(cpo.cast()).to_bytes();
-        if (*bufp).is_null() {
-            let text = replace_termcodes(src, sid, flags, did.as_mut(), cpo);
-            *bufp = crate::allocation::xmemdupz(text.as_ptr().cast(), text.len());
-            return *bufp;
-        }
-        let out = core::slice::from_raw_parts_mut(*bufp, 128);
-        match replace_termcodes_inner::<false>(src, out, true, sid, flags, did.as_mut(), cpo) {
-            Some(_) => *bufp,
-            None => ptr::null_mut(),
-        }
-    }
 }
 
 #[path = "keycodes_retired.rs"]

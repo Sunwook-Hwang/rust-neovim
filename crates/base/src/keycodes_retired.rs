@@ -3,6 +3,8 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
+use crate::cstr_arg::CStrArg;
+use crate::heap_text::HeapText;
 use crate::upcalls::{reovim_upcall_l4e_v_get_var_value as get_var_value, vim_isprintc};
 
 static MOD_MASK_TABLE: [Modifier; 10] = [
@@ -1252,10 +1254,6 @@ pub(crate) mod host {
         vim_isprintc(c)
     }
     #[inline(always)]
-    pub(crate) fn malloc(size: usize) -> *mut c_void {
-        crate::allocation::xmalloc(size)
-    }
-    #[inline(always)]
     pub(crate) fn variable(name: &core::ffi::CStr) -> Option<std::ffi::CString> {
         // SAFETY: `name` is a NUL-terminated variable name; the value is null or NUL-terminated.
         unsafe {
@@ -1319,21 +1317,55 @@ entry!("find_special_key", entry_find_special_key,
     reovim_find_special_key(srcp, src_len, modp, flags, did_simplify));
 entry_safe!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,
     find_special_key_in_table(c));
-entry!("get_special_key_code", entry_get_special_key_code, (name: *const u8) -> i32,
-    reovim_get_special_key_code(name));
-entry!("get_mouse_button", entry_get_mouse_button,
-    (code: i32, is_click: *mut bool, is_drag: *mut bool) -> i32,
-    reovim_get_mouse_button(code, is_click, is_drag));
+entry_safe!("get_special_key_code", entry_get_special_key_code, (name: CStrArg<'_>) -> i32,
+    get_special_key_code(name.text().to_bytes()));
+entry_safe!("get_mouse_button", entry_get_mouse_button,
+(code: i32, is_click: Option<&mut bool>, is_drag: Option<&mut bool>) -> i32,
+match mouse_button(code) {
+    Some((button, click, drag)) => {
+        if let Some(slot) = is_click {
+            *slot = click;
+        }
+        if let Some(slot) = is_drag {
+            *slot = drag;
+        }
+        button
+    }
+    None => 0,
+});
 entry!("replace_termcodes", entry_replace_termcodes,
-    (from: *const u8, from_len: usize, bufp: *mut *mut u8, sid_arg: i32, flags: i32, did_simplify: *mut bool, cpo_val: *const u8) -> *mut u8,
-    reovim_replace_termcodes(from, from_len, bufp, sid_arg, flags, did_simplify, cpo_val));
+    (from: *const u8, from_len: usize, bufp: &mut *mut u8, sid_arg: i32, flags: i32, did_simplify: Option<&mut bool>, cpo_val: CStrArg<'_>) -> *mut u8,
+{
+    let src = if from_len == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(from, from_len)
+    };
+    let cpo = cpo_val.text().to_bytes();
+    if bufp.is_null() {
+        let text = replace_termcodes(src, sid_arg, flags, did_simplify, cpo);
+        *bufp = HeapText::copy_of(&text).into_raw();
+        return *bufp;
+    }
+    let out = core::slice::from_raw_parts_mut(*bufp, 128);
+    match replace_termcodes_inner::<false>(src, out, true, sid_arg, flags, did_simplify, cpo) {
+        Some(_) => *bufp,
+        None => ptr::null_mut(),
+    }
+});
 entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
     text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
-extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    host::malloc(size).cast()
-}
-
-entry!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: *mut u8) -> *mut u8,
-    text_unicode::reovim_text_escape_keys(p, 128, 254, 88, alloc_u8));
-entry!("vim_unescape_ks", entry_vim_unescape_ks, (p: *mut u8) -> (),
-    text_unicode::reovim_text_unescape_keys(p, 128, 254, 88));
+entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_>) -> *mut u8, {
+    let src = p.text().to_bytes();
+    let mut out = vec![0u8; src.len() * 4 + 1];
+    let len = text_unicode::escape_keys_into(src, &mut out, 128, 254, 88);
+    HeapText::copy_of(&out[..len]).into_raw()
+});
+entry!("vim_unescape_ks", entry_vim_unescape_ks, (p: *mut u8) -> (), {
+    let len = crate::text::length(p);
+    let buf = core::slice::from_raw_parts_mut(p, len);
+    if let Some(pos) = buf.iter().position(|&b| b == 128) {
+        let new_len = text_unicode::unescape_keys_bytes(&mut buf[pos..], 128, 254, 88);
+        *p.add(pos + new_len) = 0;
+    }
+});

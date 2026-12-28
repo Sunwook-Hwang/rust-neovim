@@ -7,6 +7,7 @@
 //! deletes in the middle of a register.
 use crate::allocation::{xfree, xrealloc};
 use crate::change_list::ExtraFields;
+use crate::heap_text::{HeapText, SizedText};
 use core::{ffi::CStr, mem::ManuallyDrop, ptr, slice};
 
 /// An `xmalloc` allocation that nothing else frees, or none.
@@ -107,6 +108,32 @@ impl Clone for RegisterLine {
             Self::EMPTY
         } else {
             Self::new(self.as_bytes())
+        }
+    }
+}
+
+impl From<HeapText> for RegisterLine {
+    fn from(text: HeapText) -> Self {
+        let size = text.count_bytes();
+        Self {
+            data: Allocation(text.into_raw()),
+            size,
+        }
+    }
+}
+
+impl From<Option<HeapText>> for RegisterLine {
+    fn from(text: Option<HeapText>) -> Self {
+        text.map_or(Self::EMPTY, Self::from)
+    }
+}
+
+impl From<SizedText> for RegisterLine {
+    fn from(text: SizedText) -> Self {
+        let (text, size) = text.into_parts();
+        Self {
+            data: Allocation(text.into_raw()),
+            size,
         }
     }
 }
@@ -340,5 +367,24 @@ mod tests {
         assert_eq!(texts(&copy), [b"text"]);
         assert_eq!((copy.motion, copy.width), (2, 3));
         assert!(!YankRegister::EMPTY.clone().is_set());
+    }
+
+    #[test]
+    fn takes_owned_heap_and_sized_text() {
+        use crate::heap_text::{HeapText, SizedText};
+
+        let line = RegisterLine::from(HeapText::copy_of(b"hello"));
+        assert_eq!(line.as_bytes(), b"hello");
+        assert_eq!(line.as_c_str(), c"hello");
+
+        let none = RegisterLine::from(None::<HeapText>);
+        assert_eq!(none.as_bytes(), b"");
+        let some_empty = RegisterLine::from(Some(HeapText::copy_of(b"")));
+        assert_eq!(some_empty.as_bytes(), b"");
+        assert_eq!(some_empty.as_c_str(), c"");
+
+        let sized = RegisterLine::from(SizedText::copy_of(b"a\0b"));
+        assert_eq!(sized.as_bytes(), b"a\0b");
+        assert_eq!(sized.as_c_str(), c"a");
     }
 }

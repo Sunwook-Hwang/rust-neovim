@@ -102,12 +102,6 @@ pub fn ascii_run_bytes(bytes: &[u8]) -> usize {
     n
 }
 
-#[inline]
-pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
-    // SAFETY: caller supplies `len` readable bytes.
-    ascii_run_bytes(unsafe { core::slice::from_raw_parts(p, len) })
-}
-
 /// Safe slice UTF-8 codepoint and UTF-16 code-unit counter.
 /// Returns `(codepoints, utf16_codeunits)`.
 pub fn utflen_slice(bytes: &[u8]) -> (usize, usize) {
@@ -228,11 +222,6 @@ pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
     }
 }
 
-#[inline]
-pub unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
-    // SAFETY: `p` is a readable NUL-terminated C string.
-    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() == text }
-}
 /// Returns the prefix byte count to skip for legacy `"2byte-"` / `"8bit-"` encoding names.
 #[inline]
 pub fn encoding_skip_len(bytes: &[u8]) -> usize {
@@ -463,26 +452,6 @@ pub fn escape_keys_into(src: &[u8], dst: &mut [u8], special: u8, ks: u8, filler:
     w
 }
 
-/// # Safety
-/// p is terminated; alloc returns writable host memory of the requested size.
-/// Key constants have the original pinned values; C owns/frees the returned allocation.
-pub unsafe fn reovim_text_escape_keys(
-    p: *const u8,
-    special: i32,
-    ks: i32,
-    filler: i32,
-    alloc: crate::text::Alloc,
-) -> *mut u8 {
-    // SAFETY: `p` is NUL-terminated; `alloc` returns `length * 4 + 1` writable bytes.
-    unsafe {
-        let length = crate::text::length(p);
-        let out = alloc(length * 4 + 1);
-        let src = core::slice::from_raw_parts(p, length);
-        let dst = core::slice::from_raw_parts_mut(out, length * 4 + 1);
-        escape_keys_into(src, dst, special as u8, ks as u8, filler as u8);
-        out
-    }
-}
 /// Takes the escapes of `escape_keys_into` out again and returns the new length.
 #[inline]
 pub fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) -> usize {
@@ -499,24 +468,6 @@ pub fn unescape_keys_bytes(bytes: &mut [u8], special: u8, ks: u8, filler: u8) ->
         dst += 1;
     }
     dst
-}
-
-/// # Safety
-/// p is a writable terminated string with the original mapping escape encoding.
-pub unsafe fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
-    if !(1..=255).contains(&special) {
-        return;
-    }
-    // SAFETY: compaction writes within the input buffer; `p` is NUL-terminated.
-    unsafe {
-        let len = crate::text::length(p);
-        let buf = core::slice::from_raw_parts_mut(p, len);
-        let Some(pos) = buf.iter().position(|&b| b == special as u8) else {
-            return;
-        };
-        let new_len = unescape_keys_bytes(&mut buf[pos..], special as u8, ks as u8, filler as u8);
-        *p.add(pos + new_len) = 0;
-    }
 }
 
 /// Safe slice grapheme-cluster reversal into `dst` (which must have length >= `src.len() + 1`).

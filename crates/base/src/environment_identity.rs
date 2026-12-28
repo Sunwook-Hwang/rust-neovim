@@ -1,9 +1,6 @@
 //! Process identity, hostname, and application scheduling policy.
-#[cfg(windows)]
 use crate::text::strlcpy_bytes;
 
-#[cfg(unix)]
-use crate::libc_ext::gethostname;
 #[cfg(target_vendor = "apple")]
 use crate::libc_ext::{task_policy_set, task_self_trap};
 
@@ -60,12 +57,11 @@ pub fn write_hostname(dst: &mut [u8]) {
     }
     #[cfg(unix)]
     {
-        let cap = dst.len();
-        // SAFETY: `dst` is writable for `cap` bytes.
-        if unsafe { gethostname(dst.as_mut_ptr().cast(), cap) } < 0 {
-            dst[0] = 0;
-        } else {
-            dst[cap - 1] = 0;
+        match crate::uv_native::os::hostname() {
+            Ok(name) => {
+                let _ = strlcpy_bytes(dst, name.as_bytes());
+            }
+            Err(_) => dst[0] = 0,
         }
     }
     #[cfg(windows)]
