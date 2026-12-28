@@ -8,13 +8,12 @@ use crate::{
     allocation::reovim_xfree,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
     filesystem::operations::os_remove,
-    options::{OptionData, OptionString, OptionValue, reovim_set_option_direct},
+    options::{GivenValue, set_direct},
     storage::{
         change::{change_save_format, reovim_change_line_marks},
         memline::{append_read_line, reovim_ml_delete_current},
         undo::{file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed},
     },
-    text::length,
     upcalls_features::reovim_upcall_feat_ex_aborting,
     upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
@@ -69,16 +68,10 @@ impl Reader {
                 if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
                     change_save_format(&mut buffer);
                 }
-                let v = OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: s.encoding,
-                            size: length(s.encoding),
-                        },
-                    },
-                };
-                reovim_set_option_direct(super::retired::K_OPT_FILEENCODING, v, 2, 0);
+                let encoding = GivenValue::text_or_empty(
+                    (!s.encoding.is_null()).then(|| CStr::from_ptr(s.encoding.cast())),
+                );
+                set_direct(super::retired::K_OPT_FILEENCODING, encoding, 2, 0);
             }
             if s.owned {
                 reovim_xfree(s.encoding.cast());

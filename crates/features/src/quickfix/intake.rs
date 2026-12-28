@@ -3,7 +3,7 @@ use super::{List, Stack, command, control, jump, properties, retired, window_sta
 use crate::{
     autocmd::dispatch,
     ex_command::ExCommand,
-    options::{self, OptionData, OptionString, OptionValue},
+    options::{self, GivenValue},
     storage::memline::Lines,
     value::{self, Value, window},
 };
@@ -126,66 +126,50 @@ fn jumps(cmd: i32, group: usize) -> bool {
 }
 /// `:cfile`, `:cgetfile`, `:caddfile` and their `:l...` forms.
 pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        if !pre(e.cmdidx, 0, false) {
-            return;
-        }
-        if !e.arg().is_empty() {
-            options::reovim_set_option_direct(
-                ERRORFILE_OPTION,
-                OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: e.arg,
-                            size: e.arg().len(),
-                        },
-                    },
-                },
-                0,
-                0,
-            );
-        }
-        let local = reovim_base::live_state::current_buffer()
-            .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
-            .unwrap_or_default();
-        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
-        let encoding: *mut u8 = if local.is_empty() {
-            makeencoding.as_ptr().cast_mut().cast()
-        } else {
-            local.as_ptr().cast_mut().cast()
-        };
-        let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
-            .then(crate::value::window::host::curwin_id)
-            .flatten();
-        super::stacks::enter();
-        let result = command::reovim_qf_command_initialize(
-            win,
-            reovim_base::option_values::ERRORFILE.read().as_ptr().cast(),
-            reovim_base::option_values::ERRORFORMAT
-                .read()
-                .as_ptr()
-                .cast_mut()
-                .cast(),
-            i32::from(new_list(e.cmdidx, 0)),
-            command::title_of(e.line()).as_ptr().cast(),
-            encoding,
-        );
-        let Some(s) = command::filled_stack(win) else {
-            super::stacks::leave();
-            return;
-        };
-        if result >= 0 {
-            s.with_current(|l| l.bump_changed());
-        }
-        let id = s.current_id();
-        apply(e.cmdidx, 0, true, false);
-        if result > 0 && jumps(e.cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(&s, id, e.forceit);
-        }
-        super::stacks::leave();
+    if !pre(e.cmdidx, 0, false) {
+        return;
     }
+    if !e.arg().is_empty() {
+        options::set_direct(ERRORFILE_OPTION, GivenValue::Text(e.arg_cstr()), 0, 0);
+    }
+    let local = reovim_base::live_state::current_buffer()
+        .and_then(|buffer| buffer.read_cstr(reovim_state::typed_refs::buf::MAKEENCODING))
+        .unwrap_or_default();
+    let makeencoding = reovim_base::option_values::MAKEENCODING.read();
+    let encoding: *mut u8 = if local.is_empty() {
+        makeencoding.as_ptr().cast_mut().cast()
+    } else {
+        local.as_ptr().cast_mut().cast()
+    };
+    let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
+        .then(crate::value::window::host::curwin_id)
+        .flatten();
+    super::stacks::enter();
+    let result = command::reovim_qf_command_initialize(
+        win,
+        reovim_base::option_values::ERRORFILE.read().as_ptr().cast(),
+        reovim_base::option_values::ERRORFORMAT
+            .read()
+            .as_ptr()
+            .cast_mut()
+            .cast(),
+        i32::from(new_list(e.cmdidx, 0)),
+        command::title_of(e.line()).as_ptr().cast(),
+        encoding,
+    );
+    let Some(s) = command::filled_stack(win) else {
+        super::stacks::leave();
+        return;
+    };
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    apply(e.cmdidx, 0, true, false);
+    if result > 0 && jumps(e.cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
 }
 fn buffer_args(e: &mut ExCommand<'_>) -> Option<reovim_state::typed_refs::BufferRef> {
     // SAFETY: Caller guarantees `e` and `e.arg` are valid on the editor main thread.

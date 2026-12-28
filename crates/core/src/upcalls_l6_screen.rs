@@ -27,7 +27,7 @@ unsafe extern "C-unwind" {
         start: i32,
         end: i32,
     );
-    pub fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
+    pub safe fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>);
     pub safe fn reovim_upcall_l6s_status_redraw_all();
     pub fn reovim_upcall_l6s_status_redraw_buf(buffer: *mut c_void);
     pub safe fn reovim_upcall_l6s_status_redraw_curbuf();
@@ -74,7 +74,7 @@ mod link_test_stubs {
         reovim_upcall_l6s_redraw_buf_later(LiveBuffer<'_>, i32);
         reovim_upcall_l6s_redraw_buf_line_later(LiveBuffer<'_>, i32, bool);
         reovim_upcall_l6s_redraw_buf_range_later(LiveBuffer<'_>, i32, i32);
-        reovim_upcall_l6s_redraw_buf_status_later(*mut c_void);
+        reovim_upcall_l6s_redraw_buf_status_later(LiveBuffer<'_>);
         reovim_upcall_l6s_redraw_curbuf_later(i32);
         reovim_upcall_l6s_redraw_custom_title_later() -> bool;
         reovim_upcall_l6s_redraw_later(LiveWindow<'_>, i32);

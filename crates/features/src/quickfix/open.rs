@@ -3,7 +3,7 @@ use super::{Stack, StackKind, buffer, command, properties, retired, stacks, wind
 use crate::{
     ex_command::ExCommand,
     options::{
-        self, OptionData, OptionString, OptionValue,
+        self, GivenValue,
         ids::{K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_FOLDMETHOD, K_OPT_SWAPFILE},
     },
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as reovim_do_ecmd,
@@ -232,30 +232,10 @@ pub(crate) fn reovim_qf_open_file(
     Some(blanked)
 }
 
-fn build_local_option_value(text: Option<&'static CStr>) -> OptionValue {
-    match text {
-        Some(s) => OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: s.as_ptr().cast_mut().cast(),
-                    size: s.to_bytes().len(),
-                },
-            },
-        },
-        None => OptionValue {
-            kind: 0,
-            data: OptionData { boolean: 0 },
-        },
-    }
-}
-
-fn set_local_option(opt_id: i32, text: Option<&'static CStr>) {
-    let value = build_local_option_value(text);
-    // SAFETY: Main-thread local option update for the current quickfix window/buffer.
-    unsafe {
-        options::reovim_set_option_value_give_err(opt_id, value, retired::OPT_LOCAL);
-    }
+/// Sets an option of the current quickfix window or buffer; without a text it goes off.
+fn set_local_option(option: i32, text: Option<&CStr>) {
+    let value = text.map_or(GivenValue::Boolean(false), GivenValue::Text);
+    options::set_value_or_report(option, value, retired::OPT_LOCAL);
 }
 
 fn set_options() {
@@ -357,7 +337,7 @@ pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_local_option_value, qf_ecmd_flags, qf_should_resize_height, qf_split_flags};
+    use super::{qf_ecmd_flags, qf_should_resize_height, qf_split_flags};
 
     #[test]
     fn qf_open_flag_and_resize_helpers_match_vim_rules() {
@@ -370,11 +350,5 @@ mod tests {
         assert!(qf_should_resize_height(10, 5, 1, 1, 1, 20));
         assert!(!qf_should_resize_height(5, 5, 1, 1, 1, 20));
         assert!(!qf_should_resize_height(10, 17, 1, 1, 1, 20));
-    }
-
-    #[test]
-    fn local_option_helpers_map_safely() {
-        assert_eq!(build_local_option_value(None).kind, 0);
-        assert_eq!(build_local_option_value(Some(c"quickfix")).kind, 2);
     }
 }

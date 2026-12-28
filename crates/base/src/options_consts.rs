@@ -177,6 +177,21 @@ impl<'a> ErrorRoom<'a> {
         cells.as_ptr().cast()
     }
 }
+/// A value that is given to an option. The text is lent: the option keeps a copy of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GivenValue<'a> {
+    /// The local value goes back to the global one.
+    Unset,
+    Boolean(bool),
+    Number(i64),
+    Text(&'a CStr),
+}
+impl<'a> GivenValue<'a> {
+    /// A text that can be missing, which is the empty text for an option.
+    pub fn text_or_empty(text: Option<&'a CStr>) -> Self {
+        Self::Text(text.unwrap_or(c""))
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionValue {

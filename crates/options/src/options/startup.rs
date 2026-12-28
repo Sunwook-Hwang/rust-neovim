@@ -35,13 +35,13 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     crate::upcalls_l3::reovim_upcall_l3_spell_table_init();
     initial::reovim_set_init_expand_env();
     if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(indices[6],OptionValue{kind:0,data:OptionData{boolean:0}},0);
+        set_value_or_report(indices[6],GivenValue::Boolean(false),0);
     }
     if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
         crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(&mut buffer);
     }
     if crate::environment::access::reovim_os_env_exists(c"MLTERM".as_ptr().cast(),false) {
-        reovim_set_option_value_give_err(indices[7],OptionValue{kind:0,data:OptionData{boolean:1}},0);
+        set_value_or_report(indices[7],GivenValue::Boolean(true),0);
     }
     reovim_didset_options2();
     crate::environment::locale::lang_init();
@@ -49,15 +49,21 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
     initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang());
 });
-option_safe!(reovim_set_init_2,(headless:bool) -> (),{
-    let _=headless;
+pub fn reovim_set_init_2(_headless: bool) {
     // ILOG("startup runtimepath/packpath value: %s", p_rtp): empty without NVIM_LOG_DEBUG.
-    if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {reovim_set_option_default(super::SCROLL_INDEX,2);}
+    if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX) {
+        reovim_set_option_default(super::SCROLL_INDEX, 2);
+    }
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-    let index=super::option_retired::STARTUP_INDICES[8];
-    if !lifecycle::reovim_option_was_set(index) {reovim_base::option_values::WINDOW.set(reovim_base::live_state::screen_rows() as i64-1);}
-    lifecycle::change_option_default(index,DefaultValue::Number(reovim_base::live_state::screen_rows() as i64-1));
-});
+    let index = super::option_retired::STARTUP_INDICES[8];
+    if !lifecycle::reovim_option_was_set(index) {
+        reovim_base::option_values::WINDOW.set(reovim_base::live_state::screen_rows() as i64 - 1);
+    }
+    lifecycle::change_option_default(
+        index,
+        DefaultValue::Number(reovim_base::live_state::screen_rows() as i64 - 1),
+    );
+}
 option_safe!(reovim_set_init_3, () -> (), {
     crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     let redir = super::option_retired::STARTUP_INDICES[10];
@@ -91,16 +97,7 @@ option_safe!(reovim_set_init_3, () -> (), {
             (redir, do_redir, if csh { c">&" } else { c">%s 2>&1" }),
         ] {
             if enabled {
-                let value = OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: text.as_ptr().cast_mut().cast(),
-                            size: text.to_bytes().len(),
-                        },
-                    },
-                };
-                reovim_set_option_direct(index, value, 0, crate::options::NO_SCRIPT_ID);
+                set_direct(index, GivenValue::Text(text), 0, crate::options::NO_SCRIPT_ID);
                 lifecycle::change_option_default(
                     index,
                     DefaultValue::Text(OptionText::copy_of(text.to_bytes())),

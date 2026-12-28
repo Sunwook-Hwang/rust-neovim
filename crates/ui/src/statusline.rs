@@ -3206,8 +3206,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     if !highlight_length.is_null() { *highlight_length = count as usize; }
     reovim_base::editor_globals::set_redraw_not_allowed(saved_forbidden);
     if option != INVALID_OPTION && reovim_base::editor_globals::did_emsg() > saved_errors {
-        let default = crate::options::reovim_get_option_default(option, scope);
-        crate::options::reovim_set_option_direct(option, default, scope, ERROR_SCRIPT_ID);
+        crate::options::set_direct_to_default(option, scope, ERROR_SCRIPT_ID);
     }
     reovim_base::editor_globals::set_key_typed(saved_typed_key);
     width

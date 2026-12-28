@@ -58,7 +58,6 @@ pub const HLF_SPR: i32 = 39;
 pub const HLF_SPL: i32 = 40;
 const OPT_SPELLFILE: i32 = crate::options::ids::K_OPT_SPELLFILE;
 const OPT_LOCAL: i32 = 2;
-const OPT_VAL_STRING: i32 = 2;
 
 // ============================================================================
 // Exported C globals from spell.c (6 symbols)
@@ -114,19 +113,11 @@ pub(crate) fn reovim_spell_wordlist_reload(buffer: i32) {
 }
 
 pub(crate) fn reovim_spell_wordlist_set(name: &CStr) {
-    // SAFETY: the option copies the text of `name`.
-    unsafe {
-        let val = crate::options::OptionValue {
-            kind: OPT_VAL_STRING,
-            data: crate::options::OptionData {
-                string: crate::options::OptionString {
-                    data: name.as_ptr().cast_mut().cast(),
-                    size: name.count_bytes(),
-                },
-            },
-        };
-        crate::options::reovim_set_option_value_give_err(OPT_SPELLFILE, val, OPT_LOCAL);
-    }
+    crate::options::set_value_or_report(
+        OPT_SPELLFILE,
+        crate::options::GivenValue::Text(name),
+        OPT_LOCAL,
+    );
 }
 
 pub(crate) fn reovim_spell_sugdrive_expr_each(

@@ -23,7 +23,7 @@ pub(super) use crate::{
     },
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     garray::GArray,
-    options::{OptionData, OptionString, OptionValue},
+    options::GivenValue,
     value::{
         Callback, List, Value, abi_types::CallbackReader,
         expression::evaluator::parser::ScriptContext, mbyte::Position,
@@ -34,19 +34,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-
-#[inline(always)]
-const fn string_optval(data: ApiString) -> OptionValue {
-    OptionValue {
-        kind: OPT_VAL_STRING,
-        data: OptionData {
-            string: OptionString {
-                data: data.data.cast(),
-                size: data.size,
-            },
-        },
-    }
-}
 
 #[inline(always)]
 pub(super) const fn empty_callback() -> Callback {
@@ -105,7 +92,6 @@ const MAXPATHL: usize = 4096;
 const IOSIZE: usize = 1025;
 const DIALOG_MSG_SIZE: usize = 1000;
 const VIM_QUESTION: i32 = 4;
-const OPT_VAL_STRING: i32 = 2;
 const OPT_FILETYPE: i32 = crate::options::ids::K_OPT_FILETYPE;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
 const OPT_LOCAL: i32 = 2;
@@ -434,20 +420,13 @@ pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_curren
 pub(super) use crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname as get_scriptlocal_funcname;
 pub(super) use crate::value::expression::evaluator::vars::vim_var_text;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
-#[inline]
-fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: i32) {
-    // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
-    unsafe {
-        crate::options::option_retired::c_set_option_direct(opt_idx, value, opt_flags, set_sid)
-    }
-}
 /// Sets the global value of a string option as the editor itself, not a script, would.
 pub(super) fn set_string_option(option: i32, value: &CStr) {
-    set_option_direct(option, string_optval(borrowed_cstr(value)), 0, SID_NONE);
+    crate::options::set_direct(option, GivenValue::Text(value), 0, SID_NONE);
 }
 /// Sets a string option in the current buffer or window.
 pub(super) fn set_local_string_option(option: i32, value: &CStr) {
-    set_option_direct(option, string_optval(borrowed_cstr(value)), OPT_LOCAL, 0);
+    crate::options::set_direct(option, GivenValue::Text(value), OPT_LOCAL, 0);
 }
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(windows)]
@@ -472,6 +451,8 @@ pub(super) use crate::value::window::retired::do_window;
 
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 
+pub(super) use crate::autocmd::retired::do_augroup;
+pub(crate) use crate::autocmd::retired::do_autocmd;
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
@@ -481,6 +462,8 @@ pub(crate) use crate::storage::buffer_retired::goto_buffer;
 pub(crate) use crate::storage::buffer_retired::maketitle;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigraphs;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
 pub(crate) use crate::value::window::retired::close_others;
 pub(crate) use crate::value::window::retired::tabpage_move;
@@ -489,17 +472,6 @@ pub(crate) use crate::value::window::retired::win_enter;
 pub(crate) use crate::value::window::retired::win_goto;
 pub(crate) use crate::value::window::retired::win_split;
 pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
-#[inline]
-fn set_option_value_give_err(opt_idx: i32, value: OptionValue, opt_flags: i32) {
-    // SAFETY: Caller passes a valid option index and `OptionValue` on the editor main thread.
-    unsafe {
-        crate::options::option_retired::c_set_option_value_give_err(opt_idx, value, opt_flags)
-    }
-}
-pub(super) use crate::autocmd::retired::do_augroup;
-pub(crate) use crate::autocmd::retired::do_autocmd;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigraphs;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 extern "C-unwind" fn find_pattern_in_path(
@@ -623,7 +595,7 @@ pub(crate) fn reovim_ex_lookup_fatal() {
 }
 
 pub(super) fn reovim_ex_setting_filetype(arg: &CStr) {
-    set_option_value_give_err(OPT_FILETYPE, string_optval(borrowed_cstr(arg)), OPT_LOCAL);
+    crate::options::set_value_or_report(OPT_FILETYPE, GivenValue::Text(arg), OPT_LOCAL);
 }
 
 pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
@@ -763,9 +735,9 @@ pub(super) fn reovim_ui_command_error(error: UiCommandError<'_>) {
 /// Puts back the 'eventignore' that `:noautocmd` replaced.
 #[cold]
 pub(crate) fn reovim_dispatch_eventignore(value: Option<&CStr>) {
-    set_option_direct(
+    crate::options::set_direct(
         OPT_EVENTIGNORE,
-        string_optval(borrowed_opt_cstr(value)),
+        GivenValue::text_or_empty(value),
         0,
         SID_NONE,
     );

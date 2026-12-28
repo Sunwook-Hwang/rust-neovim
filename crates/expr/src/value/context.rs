@@ -2,7 +2,7 @@
 use super::*;
 use crate::allocation::{Arena, HeapText};
 use crate::decoration::{ApiArray, ApiDict, ApiError};
-use crate::options::{OptionData, OptionString, OptionValue};
+use crate::options::{GivenValue, set_value};
 use crate::value::expression::evaluator::encode;
 
 /// Editor state as a value: four parts in the bytes of a ShaDa file, and the functions as the
@@ -30,9 +30,6 @@ const EXCEPTION_ERROR: i32 = 0;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 
-use crate::options::option_retired::c_get_option_value as get_option_value;
-use crate::options::option_retired::c_optval_free as optval_free;
-use crate::options::option_retired::c_set_option_value as set_option_value;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_buflist as shada_encode_buflist;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_gvars as shada_encode_gvars;
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_encode_jumps as shada_encode_jumps;
@@ -49,14 +46,9 @@ use crate::upcalls_l6_api::{
 };
 use crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_string as ctx_read_shada;
 
-fn ctx_get_shada() -> OptionValue {
-    get_option_value(OPT_SHADA, OPT_GLOBAL)
-}
-fn ctx_set_shada(value: OptionValue) {
-    // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
-    unsafe {
-        set_option_value(OPT_SHADA, value, OPT_GLOBAL);
-    }
+fn ctx_set_shada(value: &core::ffi::CStr) {
+    // An error is dropped, as C does.
+    let _ = set_value(OPT_SHADA, GivenValue::Text(value), OPT_GLOBAL);
 }
 
 fn is_saveable_func_name(name: &[u8], script_only: bool) -> bool {
@@ -114,16 +106,8 @@ impl Context {
 
     /// Brings back the parts that `flags` names.
     pub fn restore(&self, flags: i32) {
-        let saved = ctx_get_shada();
-        ctx_set_shada(OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: c"!,'100,%".as_ptr().cast_mut().cast(),
-                    size: 8,
-                },
-            },
-        });
+        let saved = reovim_base::option_values::SHADA.read();
+        ctx_set_shada(c"!,'100,%");
         for (flag, part) in [
             (1, &self.regs),
             (2, &self.jumps),
@@ -141,11 +125,7 @@ impl Context {
                 }
             }
         }
-        ctx_set_shada(saved);
-        // SAFETY: `saved` was returned by `ctx_get_shada()` and is owned here.
-        unsafe {
-            optval_free(saved);
-        }
+        ctx_set_shada(&saved);
     }
 
     /// What the user sees: the texts as lists of lines, and the commands of the functions.

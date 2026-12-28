@@ -1,6 +1,6 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
 mod encoding {
-    use crate::{allocation::reovim_xfree, text::length, value::mbyte::reovim_enc_canonize};
+    use crate::{allocation::reovim_xfree, value::mbyte::reovim_enc_canonize};
     pub use reovim_storage::fileio_encoding::*;
 
     fn build_enc_cmd(enc: &[u8]) -> Vec<u8> {
@@ -66,23 +66,15 @@ mod encoding {
 
     /// Sets the option `id` to the encoding that `++enc` gave to `e`, if any.
     pub(super) fn reovim_fileio_set_encoding(e: &crate::value::abi_types::Exarg, id: i32) {
-        use crate::options::{OptionData, OptionString, OptionValue, reovim_set_option_direct};
+        use crate::options::{GivenValue, set_direct};
         // SAFETY: `force_enc` is the offset in `cmd` of a name that ends in a NUL.
         unsafe {
             if e.force_enc == 0 {
                 return;
             }
             let name = reovim_enc_canonize(e.cmd.add(e.force_enc as usize));
-            let val = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: OptionString {
-                        data: name,
-                        size: length(name),
-                    },
-                },
-            };
-            reovim_set_option_direct(id, val, 2, 0);
+            let encoding = GivenValue::Text(core::ffi::CStr::from_ptr(name.cast()));
+            set_direct(id, encoding, 2, 0);
             reovim_xfree(name.cast());
         }
     }

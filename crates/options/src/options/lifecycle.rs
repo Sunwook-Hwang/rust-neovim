@@ -113,7 +113,7 @@ pub extern "C" fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> *cons
     crate::value::window::reovim_win_new_screen_rows();
     ptr::null()
 }
-option_cb!(reovim_unset_option_local_value,(index:i32)->*const u8,{debug_assert!(global_local_option(index));reovim_set_option_value(index,reovim_get_option_unset_value(index),2)});
+option_cb!(reovim_unset_option_local_value,(index:i32)->*const u8,{debug_assert!(global_local_option(index));set_owned_value(index,owned_value(GivenValue::Unset),2)});
 /// Gives every hidden option a default text of its own.
 pub fn own_hidden_defaults() {
     for option in super::option_retired::table::OPTIONS

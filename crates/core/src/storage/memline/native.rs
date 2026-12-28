@@ -55,8 +55,6 @@ const UPD_NOT_VALID: i32 = 40;
 const OPT_LOCAL: i32 = 2;
 /// `kOptFileencoding`
 const OPT_FILEENCODING: i32 = crate::options::ids::K_OPT_FILEENCODING;
-/// `kOptValTypeString`
-const OPT_VAL_STRING: i32 = 2;
 /// `HLF_E`
 const HLF_E: i32 = 6;
 /// `IOSIZE`
@@ -173,15 +171,8 @@ fn set_fileformat(format: i32, flags: i32) {
 }
 
 use crate::autocmd::retired::has_autocmd;
-use crate::options::option_retired::c_set_option_value_give_err as dn_set_option_value_give_err;
 use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
-
-#[inline]
-fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
-    // SAFETY: Editor option state is initialized on the main thread; caller constructs valid `OptionValue`.
-    unsafe { dn_set_option_value_give_err(index, value, flags) }
-}
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
 use message::{reovim_msg_end as msg_end, reovim_msg_start as msg_start};
@@ -678,16 +669,11 @@ pub(super) fn recovery_format(format: i32) {
     set_fileformat(format, OPT_LOCAL);
 }
 pub(super) fn recovery_encoding(encoding: &core::ffi::CStr) {
-    let value = OptionValue {
-        kind: OPT_VAL_STRING,
-        data: OptionData {
-            string: OptionString {
-                data: encoding.as_ptr().cast_mut().cast(),
-                size: encoding.count_bytes(),
-            },
-        },
-    };
-    set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
+    crate::options::set_value_or_report(
+        OPT_FILEENCODING,
+        crate::options::GivenValue::Text(encoding),
+        OPT_LOCAL,
+    );
 }
 pub(super) fn recovery_redraw() {
     redraw_curbuf_later(UPD_NOT_VALID)

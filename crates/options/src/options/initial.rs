@@ -86,7 +86,7 @@ option_cb!(reovim_set_init_default_backupskip,()->(),{
             if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
             item.push(b'*');let length=item.len();item.push(0);
             let flags=lifecycle::reovim_get_option(BACKUP_INDEX).flags();
-            if reovim_find_dup_item(output.as_ptr(),item.as_ptr(),length,flags).is_null() {
+            if parse::find_dup_item(&output[..output.len()-1],&item[..length],flags & OPTION_COMMA != 0).is_none() {
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
         }

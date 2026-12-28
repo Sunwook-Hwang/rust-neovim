@@ -8,10 +8,7 @@ use crate::value::ex_command::ExCommand;
 use crate::{
     allocation::xstrdup as copy_text,
     fold,
-    options::{
-        self, OptionData, OptionString, OptionValue, field, load,
-        strings::reovim_free_string_option as release,
-    },
+    options::{self, GivenValue, field, load, strings::reovim_free_string_option as release},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
 };
 use crate::{storage::buffer, value::abi_types::Exarg, value::window, value::window::host};
@@ -75,19 +72,11 @@ fn set_diff_option(window: LiveWindow<'_>, enable: bool) {
     let buffer = BufferNumber::of_opt(window.buffer());
     host::set_current_win_and_buf(window);
     lock_buffer(buffer, 1);
-    // SAFETY: 'diff' takes a boolean value.
-    unsafe {
-        options::reovim_set_option_value_give_err(
-            diff_window_host().diff_option,
-            OptionValue {
-                kind: 0,
-                data: OptionData {
-                    boolean: i32::from(enable),
-                },
-            },
-            2,
-        );
-    }
+    options::set_value_or_report(
+        diff_window_host().diff_option,
+        GivenValue::Boolean(enable),
+        2,
+    );
     lock_buffer(buffer, -1);
     if let Some(old) = open_window(old) {
         host::set_current_win_and_buf(old);
@@ -154,20 +143,12 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {
             remember_text(win, crate::fold::host::method(), h.method);
         }
-        let diff = OptionString {
-            data: c"diff".as_ptr().cast_mut().cast(),
-            size: 4,
-        };
-        options::reovim_set_option_direct_for(
+        options::set_direct_in_window(
+            win_ref.as_live(),
             crate::options::FOLDMETHOD_INDEX,
-            OptionValue {
-                kind: 2,
-                data: OptionData { string: diff },
-            },
+            GivenValue::Text(c"diff"),
             2,
             0,
-            1,
-            win,
         );
 
         if win_ref.read(reovim_state::typed_refs::win::DIFF) == 0 {

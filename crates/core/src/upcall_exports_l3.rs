@@ -1,6 +1,8 @@
 //! Link-time upcall targets exported for L3 `reovim-text` (`R1b`).
 
+use crate::options::GivenValue;
 use core::ffi::{CStr, c_void};
+use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 use reovim_text::upcalls::VisualWord;
 use std::ffi::CString;
 
@@ -466,23 +468,16 @@ pub extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
 pub extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
     const OPT_SPELL: i32 = crate::options::ids::K_OPT_SPELL;
     const OPT_SPELLLANG: i32 = crate::options::ids::K_OPT_SPELLLANG;
-    // SAFETY: Mirrors the original `spell::output::ex_dump` option and buffer setup.
-    unsafe {
-        let language = crate::options::reovim_get_option_value(OPT_SPELLLANG, 2);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new");
-        crate::options::reovim_set_option_value_give_err(
-            OPT_SPELL,
-            crate::options::OptionValue {
-                kind: 0,
-                data: crate::options::OptionData { boolean: 1 },
-            },
-            2,
-        );
-        crate::options::reovim_set_option_value_give_err(OPT_SPELLLANG, language, 2);
-        crate::options::reovim_optval_free(language);
-        let buf = reovim_base::live_state::current_buffer_ptr();
-        crate::storage::buffer::reovim_buffer_empty(buf)
-    }
+    let language = reovim_base::live_state::current_window()
+        .and_then(|window| window.read_linked::<SynBlockTag>(win::SYNTAX))
+        .and_then(|syntax| syntax.read_cstr(synblock::SPELL_LANGUAGE));
+    crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new");
+    crate::options::set_value_or_report(OPT_SPELL, GivenValue::Boolean(true), 2);
+    let language = GivenValue::text_or_empty(language.as_deref());
+    crate::options::set_value_or_report(OPT_SPELLLANG, language, 2);
+    let buf = reovim_base::live_state::current_buffer_ptr();
+    // SAFETY: the current buffer is null or in use.
+    unsafe { crate::storage::buffer::reovim_buffer_empty(buf) }
 }
 
 #[unsafe(no_mangle)]

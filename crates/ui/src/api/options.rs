@@ -164,16 +164,12 @@ fn ft_buffer(
             (vim::vim_hf::scratch_option_ids()[0], c"hide"),
             (vim::vim_hf::scratch_option_ids()[1], c"nofile"),
         ] {
-            let value = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: OptionString {
-                        data: text.as_ptr().cast_mut().cast(),
-                        size: text.count_bytes(),
-                    },
-                },
-            };
-            options::reovim_set_option_direct(index, value, 2, crate::options::NO_SCRIPT_ID);
+            options::set_direct(
+                index,
+                options::GivenValue::Text(text),
+                2,
+                crate::options::NO_SCRIPT_ID,
+            );
         }
         debug_assert!(memline::buffer_file(&b.as_live()).is_some_and(|file| !file.is_open()));
         *field::<i32>(raw_b, super::vim::SWAP_FILE) = 0;

@@ -57,10 +57,6 @@ const K_NOP: c_int = -25085;
 const K_OPT_CB_FLAG_UNNAMED: u32 = 1;
 const K_OPT_CB_FLAG_UNNAMEDPLUS: u32 = 2;
 
-const OPT_VAL_BOOLEAN: c_int = 0;
-const OPT_VAL_NUMBER: c_int = 1;
-const OPT_VAL_STRING: c_int = 2;
-
 const ERR_ARG_MISSING: &core::ffi::CStr = c"Argument missing after";
 const ERR_OPT_GARBAGE: &core::ffi::CStr = c"Garbage after option argument";
 const ERR_OPT_UNKNOWN: &core::ffi::CStr = c"Unknown option argument";
@@ -76,8 +72,7 @@ pub(super) fn argv0() -> Option<&'static CStr> {
     ARGV0_STORAGE.get().map(std::ffi::CString::as_c_str)
 }
 
-type OptVal = crate::options::OptionValue;
-use crate::options::{OptionData as OptValData, OptionString as NvimString};
+use crate::options::GivenValue;
 
 const _: () = assert!(core::mem::size_of::<CallbackReader>() == 64);
 const _: () = assert!(
@@ -128,57 +123,14 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffch
 use crate::ffi::libc_ext::tcdrain;
 use crate::ffi::libc_ext::{setbuf, stdout};
 pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
-use crate::options::option_retired::{
-    c_set_option_direct as set_option_direct,
-    c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
-};
+use crate::options::option_retired::c_set_options_bin as set_options_bin;
 use crate::runtime_rs::uv::error::UvError;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OptionArg<'a> {
-    Bool(bool),
-    Number(i64),
-    Str(Option<&'a CStr>),
-}
-
-impl OptionArg<'_> {
-    #[inline]
-    fn into_optval(self) -> OptVal {
-        match self {
-            Self::Bool(value) => OptVal {
-                kind: OPT_VAL_BOOLEAN,
-                data: OptValData {
-                    boolean: i32::from(value),
-                },
-            },
-            Self::Number(value) => OptVal {
-                kind: OPT_VAL_NUMBER,
-                data: OptValData { number: value },
-            },
-            Self::Str(value) => {
-                let (data, size) = match value {
-                    Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
-                    None => (ptr::null_mut(), 0),
-                };
-                OptVal {
-                    kind: OPT_VAL_STRING,
-                    data: OptValData {
-                        string: NvimString { data, size },
-                    },
-                }
-            }
-        }
-    }
-}
-
-fn set_option_give_err(option: c_int, value: OptionArg<'_>) {
-    // SAFETY: `option` is a valid option ID and `value` produces a valid `OptVal` whose borrowed string outlives the call.
-    unsafe {
-        set_option_value_give_err(option, value.into_optval(), 0);
-    }
+fn set_option_give_err(option: c_int, value: GivenValue<'_>) {
+    crate::options::set_value_or_report(option, value, 0);
 }
 
 fn format_cstr_parts(parts: &[&[u8]]) -> Option<std::ffi::CString> {
@@ -333,15 +285,7 @@ pub(super) fn set_startup_cursor_lnum(lnum: c_int) {
 }
 
 pub(super) fn startup_set_errorfile(name: &CStr) {
-    // SAFETY: `name` is a valid NUL-terminated CStr and `K_OPT_ERRORFILE` is a string option.
-    unsafe {
-        set_option_direct(
-            K_OPT_ERRORFILE,
-            OptionArg::Str(Some(name)).into_optval(),
-            0,
-            SID_CARG,
-        );
-    }
+    crate::options::set_direct(K_OPT_ERRORFILE, GivenValue::Text(name), 0, SID_CARG);
 }
 
 pub(super) fn startup_connect(
@@ -366,7 +310,7 @@ pub(super) fn startup_connect(
 }
 
 pub(super) fn startup_set_shortmess(value: &CStr) {
-    set_option_give_err(K_OPT_SHORTMESS, OptionArg::Str(Some(value)));
+    set_option_give_err(K_OPT_SHORTMESS, GivenValue::Text(value));
 }
 
 fn event_teardown() -> bool {
@@ -391,15 +335,15 @@ fn reovim_exit_drain_output() {
 }
 
 pub(super) fn scan_set_bool(option: c_int, value: bool) {
-    set_option_give_err(option, OptionArg::Bool(value));
+    set_option_give_err(option, GivenValue::Boolean(value));
 }
 
 pub(super) fn scan_set_string(option: c_int, value: Option<&CStr>) {
-    set_option_give_err(option, OptionArg::Str(value));
+    set_option_give_err(option, GivenValue::text_or_empty(value));
 }
 
 pub(super) fn scan_set_height(height: c_int) {
-    set_option_give_err(K_OPT_WINDOW, OptionArg::Number(i64::from(height)));
+    set_option_give_err(K_OPT_WINDOW, GivenValue::Number(i64::from(height)));
 }
 
 pub(super) fn scan_binary() {
@@ -762,21 +706,6 @@ mod tests {
 
     #[test]
     fn optval_builders_and_scan_helpers() {
-        let b_true = OptionArg::Bool(true).into_optval();
-        assert_eq!(b_true.kind, OPT_VAL_BOOLEAN);
-
-        let b_false = OptionArg::Bool(false).into_optval();
-        assert_eq!(b_false.kind, OPT_VAL_BOOLEAN);
-
-        let num = OptionArg::Number(42).into_optval();
-        assert_eq!(num.kind, OPT_VAL_NUMBER);
-
-        let text = OptionArg::Str(Some(c"NONE")).into_optval();
-        assert_eq!(text.kind, OPT_VAL_STRING);
-
-        let empty = OptionArg::Str(None).into_optval();
-        assert_eq!(empty.kind, OPT_VAL_STRING);
-
         assert_eq!(
             scan_error_message(ScanError::Missing),
             Some(ERR_ARG_MISSING)

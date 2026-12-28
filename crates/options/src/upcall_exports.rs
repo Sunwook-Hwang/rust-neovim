@@ -105,9 +105,46 @@ pub extern "C-unwind" fn reovim_upcall_opt_or_c_set_init_2(headless: bool) {
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_set_init_3() {
     crate::options::option_retired::c_set_init_3()
 }
-upcall_opt_host!(reovim_upcall_opt_or_c_set_option_direct, (index: i32, value: OptionValue, flags: i32, script_id: i32), crate::options::reovim_set_option_direct);
-upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value, (index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value);
-upcall_opt_host!(reovim_upcall_opt_or_c_set_option_value_give_err, (index: i32, value: OptionValue, flags: i32), crate::options::reovim_set_option_value_give_err);
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_value(
+    index: i32,
+    value: GivenValue<'_>,
+    flags: i32,
+) -> Option<std::ffi::CString> {
+    crate::options::set_value(index, value, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_value_or_report(index: i32, value: GivenValue<'_>, flags: i32) {
+    crate::options::set_value_or_report(index, value, flags);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_direct(index: i32, value: GivenValue<'_>, flags: i32, script_id: i32) {
+    crate::options::set_direct(index, value, flags, script_id);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_direct_in_buffer(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    index: i32,
+    value: GivenValue<'_>,
+    flags: i32,
+    script_id: i32,
+) {
+    crate::options::set_direct_in_buffer(buffer, index, value, flags, script_id);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_direct_in_window(
+    window: reovim_base::typed_refs::LiveWindow<'_>,
+    index: i32,
+    value: GivenValue<'_>,
+    flags: i32,
+    script_id: i32,
+) {
+    crate::options::set_direct_in_window(window, index, value, flags, script_id);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_set_direct_to_default(index: i32, flags: i32, script_id: i32) {
+    crate::options::set_direct_to_default(index, flags, script_id);
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_opt_or_c_was_set_insecurely(
     window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
@@ -193,11 +230,7 @@ pub extern "C-unwind" fn reovim_upcall_opt_read_winhighlight(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32) {
     crate::options::reovim_set_fileformat(style, flags)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_direct, (index: i32, value: OptionValue, flags: i32, script_id: i32), crate::options::reovim_set_option_direct);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_direct_for, (index: i32, value: OptionValue, flags: i32, script_id: i32, scope: i32, from: *mut c_void), crate::options::reovim_set_option_direct_for);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value, (index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value_for, (name: *const u8, index: i32, value: OptionValue, flags: i32, scope: i32, from: *mut c_void, error: *mut crate::script::api_object::ApiError), crate::options::reovim_set_option_value_for);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value_give_err, (index: i32, value: OptionValue, flags: i32), crate::options::reovim_set_option_value_give_err);
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_set_option_value_handle_tty, (name: *const u8, index: i32, value: OptionValue, flags: i32) -> *const u8, crate::options::reovim_set_option_value_handle_tty);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_set_options_bin")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_set_options_bin(old: i32, new: i32, flags: i32) {

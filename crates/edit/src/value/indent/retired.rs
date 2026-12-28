@@ -44,7 +44,7 @@ use crate::value::textformat::retired::entry_has_format_option as has_format_opt
 
 pub(super) use crate::value::expression::evaluator::eval_to_number;
 
-use crate::options::option_retired::c_set_option_direct as set_option_direct;
+use crate::options::GivenValue;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 pub(super) use crate::search::patterns::retired::entry_linewhite as linewhite;
 
@@ -53,7 +53,6 @@ const OPT_INDENTEXPR: i32 = crate::options::ids::K_OPT_INDENTEXPR;
 const OPT_VARTABSTOP: i32 = crate::options::ids::K_OPT_VARTABSTOP;
 const OPT_LOCAL: i32 = 2;
 /// `kOptValTypeString` (option_defs.h).
-const OPT_VAL_STRING: i32 = 2;
 /// `VV_LNUM` (eval.h).
 const VV_LNUM: i32 = 9;
 /// `kExtmarkUndo` (extmark_defs.h).
@@ -213,33 +212,9 @@ pub(super) extern "C" fn native_edit_redraw_invalid() {
     schedule_curbuf_redraw(CurbufRedrawKind::NotValid);
 }
 
-/// Builds a string-typed `OptionValue` for `'vartabstop'` updates.
-#[inline]
-const fn vartabstop_option_value(data: *mut u8, size: usize) -> crate::options::OptionValue {
-    crate::options::OptionValue {
-        kind: OPT_VAL_STRING,
-        data: crate::options::OptionData {
-            string: crate::options::OptionString { data, size },
-        },
-    }
-}
-
-pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
-    // SAFETY: `s` is null or a valid NUL-terminated `'vartabstop'` option string and
-    // `OPT_VARTABSTOP`/`OPT_LOCAL` are valid local buffer option parameters.
-    unsafe {
-        let size = if s.is_null() {
-            0
-        } else {
-            CStr::from_ptr(s.cast()).count_bytes()
-        };
-        set_option_direct(
-            OPT_VARTABSTOP,
-            vartabstop_option_value(s, size),
-            OPT_LOCAL,
-            0,
-        );
-    }
+/// Sets the local 'vartabstop' to `stops`.
+pub(super) fn native_edit_vartabs(stops: &CStr) {
+    crate::options::set_direct(OPT_VARTABSTOP, GivenValue::Text(stops), OPT_LOCAL, 0);
 }
 pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_undo_clear;
 /// `emsg_text_too_long()`.
@@ -320,8 +295,8 @@ entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*m
 #[cfg(test)]
 mod indent_retired_safe_tests {
     use super::{
-        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, format_indent_progress_into,
-        indent_progress_status, vartabstop_option_value,
+        CurbufRedrawKind, UPD_INVERTED, UPD_NOT_VALID, format_indent_progress_into,
+        indent_progress_status,
     };
 
     #[test]
@@ -360,8 +335,5 @@ mod indent_retired_safe_tests {
 
         assert_eq!(CurbufRedrawKind::Inverted as i32, UPD_INVERTED);
         assert_eq!(CurbufRedrawKind::NotValid as i32, UPD_NOT_VALID);
-
-        let opt = vartabstop_option_value(core::ptr::null_mut(), 0);
-        assert_eq!(opt.kind, OPT_VAL_STRING);
     }
 }

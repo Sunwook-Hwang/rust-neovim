@@ -1548,8 +1548,8 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
         if let Some(new_vts) = &given_vts {
             let old_vts = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOPS);
             if !crate::cursor::curbuf().tabstops().is_empty() || new_vts.len() > 1 {
-                let mut ts_buf = build_nul_prefix(after_indentonly, ts_len);
-                retired::native_edit_vartabs(ts_buf.as_mut_ptr());
+                let ts_buf = build_nul_prefix(after_indentonly, ts_len);
+                retired::native_edit_vartabs(CStr::from_bytes_until_nul(&ts_buf).unwrap_or(c""));
                 crate::cursor::curbuf().to_mut().write(
                     reovim_state::typed_refs::buf::TABSTOPS,
                     crate::regex::counted_tabstops(new_vts),

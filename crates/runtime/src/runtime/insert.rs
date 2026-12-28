@@ -6,7 +6,7 @@ use super::{
 use crate::{
     allocation::xfree,
     filesystem::os_isdir,
-    options::{OptionData, OptionString, OptionValue, reovim_set_option_value_give_err},
+    options::{GivenValue, set_value_or_report},
 };
 use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
@@ -152,20 +152,11 @@ pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
         let ad = ad_cstr.to_bytes();
         let addlen = file.len() + 1;
         let afterlen = if has_after { ad.len() + 1 } else { 0 };
-        let (mut new_buf, first, after_pos) =
+        let (new_buf, first, after_pos) =
             build_rtp_with_pack_dir(old, file, has_after.then_some(ad), keep, after_insert);
-        let new_len = new_buf.len() - 1;
         let valid = super::cache::is_valid();
-        let value = OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: new_buf.as_mut_ptr(),
-                    size: new_len,
-                },
-            },
-        };
-        reovim_set_option_value_give_err(runtime_option(), value, 0);
+        let value = CStr::from_bytes_until_nul(&new_buf).unwrap_or(c"");
+        set_value_or_report(runtime_option(), GivenValue::Text(value), 0);
         if valid && !is_pack {
             super::cache::splice_pack_dir(file, ad, first, after_pos, addlen, afterlen);
         }

@@ -1941,25 +1941,6 @@ fn compute_info_popup_placement(
     Some(placement)
 }
 
-fn build_scratch_option_value(text: Option<&CStr>) -> crate::options::OptionValue {
-    use crate::options::{OptionData, OptionString, OptionValue};
-    match text {
-        Some(text) => OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: text.as_ptr().cast_mut().cast(),
-                    size: text.to_bytes().len(),
-                },
-            },
-        },
-        None => OptionValue {
-            kind: 0,
-            data: OptionData { boolean: 0 },
-        },
-    }
-}
-
 fn with_no_u_sync<R>(f: impl FnOnce() -> R) -> R {
     reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
     let result = f();
@@ -1992,184 +1973,176 @@ fn update_preview_window_state(state: &PumRuntimeState, previous: i32) -> Window
 }
 
 fn set_selected(selected: i32, repeat: i32) -> bool {
-    // SAFETY: Runs on the main editor thread with valid popupmenu runtime state and window/buffer globals.
-    unsafe {
-        pum_state(|s| {
-            let mut resized = false;
-            let previous = s.selected.get();
-            s.selected.set(selected);
-            let flags = crate::input::complete::tail::reovim_get_cot_flags();
-            let floating = flags & PREVIEW_FLAGS[1] != 0;
-            let selected_info_null =
-                with_pum_item(selected, |item| item.is_none_or(|it| it.info.is_none()));
-            if floating && selected_info_null {
-                let window = crate::value::window::reovim_win_float_find_preview();
-                if let Some(mut live_win) = LiveWindowMut::find(window) {
-                    let config = FloatConfig {
-                        hide: true,
-                        ..FloatConfig::clone(&live_win.as_ref().config())
-                    };
-                    crate::value::window::win_config_float(&mut live_win, config);
-                }
+    pum_state(|s| {
+        let mut resized = false;
+        let previous = s.selected.get();
+        s.selected.set(selected);
+        let flags = crate::input::complete::tail::reovim_get_cot_flags();
+        let floating = flags & PREVIEW_FLAGS[1] != 0;
+        let selected_info_null =
+            with_pum_item(selected, |item| item.is_none_or(|it| it.info.is_none()));
+        if floating && selected_info_null {
+            let window = crate::value::window::reovim_win_float_find_preview();
+            if let Some(mut live_win) = LiveWindowMut::find(window) {
+                let config = FloatConfig {
+                    hide: true,
+                    ..FloatConfig::clone(&live_win.as_ref().config())
+                };
+                crate::value::window::win_config_float(&mut live_win, config);
             }
-            let selected = s.selected.get();
-            if selected >= 0 && selected < s.size.get() {
-                s.first.set(compute_selected_first(
-                    s.first.get(),
-                    selected,
-                    s.height.get(),
-                    s.size.get(),
-                ));
-                let has_info =
-                    with_pum_item(selected, |item| item.is_some_and(|it| it.info.is_some()));
-                if has_info
-                    && crate::value::window::host::rows_val() > 10
-                    && repeat <= 1
-                    && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
-                    && !(flags & PREVIEW_FLAGS[0] != 0
-                        && reovim_base::editor_globals::cmdwin_type() != 0)
-                {
-                    let saved_window = crate::value::window::host::curwin_live()
-                        .expect("live curwin")
-                        .raw();
-                    let saved_tab = reovim_base::live_state::current_tab();
-                    if floating {
-                        crate::autocmd::retired::block_autocmds();
-                    }
-                    reovim_base::editor_globals::set_g_do_tagpreview(3);
-                    let p_pvh = reovim_base::option_values::PREVIEWHEIGHT.get();
-                    if p_pvh > 0 && p_pvh < reovim_base::editor_globals::g_do_tagpreview() as i64 {
-                        reovim_base::editor_globals::set_g_do_tagpreview(p_pvh as i32);
-                    }
-                    reovim_base::editor_globals::adjust_redrawing_disabled(1);
-                    with_no_u_sync(|| {
-                        if !floating {
-                            resized = crate::command::printing::reovim_tag_prepare_preview(false);
-                        } else {
-                            let window = crate::value::window::reovim_win_float_find_preview();
-                            if let Some(win_ref) = LiveWindow::find(window) {
-                                enter_window(win_ref.raw(), false);
-                            } else if !crate::value::window::reovim_win_float_create_preview(
-                                true, true,
-                            )
+        }
+        let selected = s.selected.get();
+        if selected >= 0 && selected < s.size.get() {
+            s.first.set(compute_selected_first(
+                s.first.get(),
+                selected,
+                s.height.get(),
+                s.size.get(),
+            ));
+            let has_info = with_pum_item(selected, |item| item.is_some_and(|it| it.info.is_some()));
+            if has_info
+                && crate::value::window::host::rows_val() > 10
+                && repeat <= 1
+                && flags & (PREVIEW_FLAGS[0] | PREVIEW_FLAGS[1]) != 0
+                && !(flags & PREVIEW_FLAGS[0] != 0
+                    && reovim_base::editor_globals::cmdwin_type() != 0)
+            {
+                let saved_window = crate::value::window::host::curwin_live()
+                    .expect("live curwin")
+                    .raw();
+                let saved_tab = reovim_base::live_state::current_tab();
+                if floating {
+                    crate::autocmd::retired::block_autocmds();
+                }
+                reovim_base::editor_globals::set_g_do_tagpreview(3);
+                let p_pvh = reovim_base::option_values::PREVIEWHEIGHT.get();
+                if p_pvh > 0 && p_pvh < reovim_base::editor_globals::g_do_tagpreview() as i64 {
+                    reovim_base::editor_globals::set_g_do_tagpreview(p_pvh as i32);
+                }
+                reovim_base::editor_globals::adjust_redrawing_disabled(1);
+                with_no_u_sync(|| {
+                    if !floating {
+                        resized = crate::command::printing::reovim_tag_prepare_preview(false);
+                    } else {
+                        let window = crate::value::window::reovim_win_float_find_preview();
+                        if let Some(win_ref) = LiveWindow::find(window) {
+                            enter_window(win_ref.raw(), false);
+                        } else if !crate::value::window::reovim_win_float_create_preview(true, true)
                             .is_null()
-                            {
+                        {
+                            resized = true;
+                        }
+                    }
+                });
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+                reovim_base::editor_globals::set_g_do_tagpreview(0);
+                let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
+                if cur_win.read(win::PREVIEW) != 0 || cur_win.read(win::FLOAT_INFO) {
+                    let mut result = 1;
+                    let live_buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+                    if !resized
+                        && live_buf.read(buf::WINDOWS) == 1
+                        && live_buf.text_ptr(buf::FNAME).is_null()
+                        && live_buf.has_type(reovim_base::typed_refs::BufferTypeKind::Nofile)
+                        && live_buf.read_cstr_bytes(buf::HIDDEN).first().copied() == Some(b'w')
+                    {
+                        crate::value::window::reovim_buf_clear();
+                    } else {
+                        result = with_no_u_sync(|| {
+                            crate::command::file_edit::do_ecmd(0, None, None, None, 1, 0, None)
+                        });
+                        if result == 1 {
+                            for (index, text) in SCRATCH_OPTIONS.into_iter().zip([
+                                None,
+                                None,
+                                Some(c"nofile"),
+                                Some(c"wipe"),
+                                None,
+                            ]) {
+                                crate::options::set_value_or_report(
+                                    index,
+                                    text.map_or(
+                                        crate::options::GivenValue::Boolean(false),
+                                        crate::options::GivenValue::Text,
+                                    ),
+                                    LOCAL_OPTION,
+                                );
+                            }
+                        }
+                    }
+                    if result == 1 {
+                        let mut line = 0;
+                        let mut width = 0;
+                        let mut preview_win =
+                            crate::value::window::host::curwin_live_mut().expect("live curwin");
+                        // Setting the text can run code that changes the menu: use a copy.
+                        let info = with_pum_item(s.selected.get(), |item| {
+                            item.and_then(|item| item.info).map(CStr::to_owned)
+                        });
+                        preview_text(&mut preview_win, info.as_deref(), &mut line, &mut width);
+                        if repeat == 0 && !floating {
+                            line = line.min(p_pvh as i32);
+                            let cur =
+                                crate::value::window::host::curwin_live().expect("live curwin");
+                            if cur.read(win::HEIGHT) < line {
+                                crate::value::window::win_setheight_win(
+                                    line,
+                                    crate::value::window::host::curwin_live_mut(),
+                                );
                                 resized = true;
                             }
                         }
-                    });
-                    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-                    reovim_base::editor_globals::set_g_do_tagpreview(0);
-                    let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
-                    if cur_win.read(win::PREVIEW) != 0 || cur_win.read(win::FLOAT_INFO) {
-                        let mut result = 1;
-                        let live_buf =
-                            crate::value::window::host::curbuf_live().expect("live curbuf");
-                        if !resized
-                            && live_buf.read(buf::WINDOWS) == 1
-                            && live_buf.text_ptr(buf::FNAME).is_null()
-                            && live_buf.has_type(reovim_base::typed_refs::BufferTypeKind::Nofile)
-                            && live_buf.read_cstr_bytes(buf::HIDDEN).first().copied() == Some(b'w')
+                        let cur_win_ref = update_preview_window_state(s, previous);
+                        if floating
+                            && !cur_win_ref
+                                .live_mut()
+                                .is_some_and(|mut window| adjust_info(&mut window, width))
+                            && valid_window(saved_window)
                         {
-                            crate::value::window::reovim_buf_clear();
-                        } else {
-                            result = with_no_u_sync(|| {
-                                crate::command::file_edit::do_ecmd(0, None, None, None, 1, 0, None)
-                            });
-                            if result == 1 {
-                                for (index, text) in SCRATCH_OPTIONS.into_iter().zip([
-                                    None,
-                                    None,
-                                    Some(c"nofile"),
-                                    Some(c"wipe"),
-                                    None,
-                                ]) {
-                                    crate::options::reovim_set_option_value_give_err(
-                                        index,
-                                        build_scratch_option_value(text),
-                                        LOCAL_OPTION,
-                                    );
-                                }
-                            }
+                            enter_window(saved_window, false);
                         }
-                        if result == 1 {
-                            let mut line = 0;
-                            let mut width = 0;
-                            let mut preview_win =
-                                crate::value::window::host::curwin_live_mut().expect("live curwin");
-                            // Setting the text can run code that changes the menu: use a copy.
-                            let info = with_pum_item(s.selected.get(), |item| {
-                                item.and_then(|item| item.info).map(CStr::to_owned)
-                            });
-                            preview_text(&mut preview_win, info.as_deref(), &mut line, &mut width);
-                            if repeat == 0 && !floating {
-                                line = line.min(p_pvh as i32);
-                                let cur =
-                                    crate::value::window::host::curwin_live().expect("live curwin");
-                                if cur.read(win::HEIGHT) < line {
-                                    crate::value::window::win_setheight_win(
-                                        line,
-                                        crate::value::window::host::curwin_live_mut(),
-                                    );
-                                    resized = true;
-                                }
+                        let win_changed = crate::value::window::host::curwin_live()
+                            .is_some_and(|w| w.raw() != saved_window)
+                            && valid_window(saved_window);
+                        let saved_tab = saved_tab.and_then(reovim_base::arena::TabpageId::in_place);
+                        let tab_changed = reovim_base::live_state::current_tab() != saved_tab
+                            && saved_tab.is_some_and(|tab| tab.is_listed());
+                        if win_changed || tab_changed {
+                            if tab_changed {
+                                crate::value::window::goto_tabpage_tp(saved_tab, false, false);
                             }
-                            let cur_win_ref = update_preview_window_state(s, previous);
-                            if floating
-                                && !cur_win_ref
-                                    .live_mut()
-                                    .is_some_and(|mut window| adjust_info(&mut window, width))
-                                && valid_window(saved_window)
-                            {
-                                enter_window(saved_window, false);
+                            if crate::input::complete::tail::reovim_ins_compl_active() && !resized {
+                                crate::value::window::host::curwin_live_mut()
+                                    .expect("live curwin")
+                                    .set_redr_status(false);
                             }
-                            let win_changed = crate::value::window::host::curwin_live()
-                                .is_some_and(|w| w.raw() != saved_window)
-                                && valid_window(saved_window);
-                            let saved_tab =
-                                saved_tab.and_then(reovim_base::arena::TabpageId::in_place);
-                            let tab_changed = reovim_base::live_state::current_tab() != saved_tab
-                                && saved_tab.is_some_and(|tab| tab.is_listed());
-                            if win_changed || tab_changed {
-                                if tab_changed {
-                                    crate::value::window::goto_tabpage_tp(saved_tab, false, false);
-                                }
-                                if crate::input::complete::tail::reovim_ins_compl_active()
-                                    && !resized
-                                {
-                                    crate::value::window::host::curwin_live_mut()
-                                        .expect("live curwin")
-                                        .set_redr_status(false);
-                                }
-                                crate::cursor::viewport::validate_cursor_win(
+                            crate::cursor::viewport::validate_cursor_win(
+                                crate::value::window::host::curwin(),
+                            );
+                            if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+                                crate::screen::redraw_live_later(&mut cw, REDRAW_SOME_VALID);
+                            }
+                            if resized && valid_window(saved_window) {
+                                with_no_u_sync(|| enter_window(saved_window, true));
+                                crate::cursor::viewport::scroll::update_topline(
                                     crate::value::window::host::curwin(),
                                 );
-                                if let Some(mut cw) = crate::value::window::host::curwin_live_mut()
-                                {
-                                    crate::screen::redraw_live_later(&mut cw, REDRAW_SOME_VALID);
-                                }
-                                if resized && valid_window(saved_window) {
-                                    with_no_u_sync(|| enter_window(saved_window, true));
-                                    crate::cursor::viewport::scroll::update_topline(
-                                        crate::value::window::host::curwin(),
-                                    );
-                                }
-                                update_screen_while_hidden(s);
-                                if !resized && valid_window(saved_window) {
-                                    with_no_u_sync(|| enter_window(saved_window, true));
-                                }
-                                update_screen_while_hidden(s);
                             }
+                            update_screen_while_hidden(s);
+                            if !resized && valid_window(saved_window) {
+                                with_no_u_sync(|| enter_window(saved_window, true));
+                            }
+                            update_screen_while_hidden(s);
                         }
                     }
-                    if floating {
-                        crate::autocmd::retired::unblock_autocmds();
-                    }
+                }
+                if floating {
+                    crate::autocmd::retired::unblock_autocmds();
                 }
             }
-            resized
-        })
-    }
+        }
+        resized
+    })
 }
 fn advance(bytes: &[u8]) -> usize {
     match bytes {

@@ -24,7 +24,7 @@ use crate::{
     event::channel::TerminalOptions as Job,
     event_args::ApiValue,
     highlight_group::color_by_name,
-    options::{OptionData, OptionString, OptionValue, ids::K_OPT_BUFTYPE, set_option_value},
+    options::{GivenValue, ids::K_OPT_BUFTYPE, set_value},
     value::{
         Dict, abi_types::AutoCommandSave, event::EventScope,
         expression::evaluator::vars::get_globvar_dict, window::host,
@@ -108,17 +108,7 @@ pub(super) fn open(term: &TermData) {
     }
     cells::reovim_terminal_refresh_screen(term, &mut buffer);
     set_locked(number, 1);
-    let terminal = OptionValue {
-        kind: K_OPT_VAL_TYPE_STRING,
-        data: OptionData {
-            string: OptionString {
-                data: c"terminal".as_ptr().cast_mut().cast(),
-                size: 8,
-            },
-        },
-    };
-    // SAFETY: the value is a literal that the callee copies.
-    unsafe { set_option_value(K_OPT_BUFTYPE, terminal, OPT_LOCAL) };
+    let _ = set_value(K_OPT_BUFTYPE, GivenValue::Text(c"terminal"), OPT_LOCAL);
     set_locked(number, -1);
     if let Some(buffer) = number.get_mut()
         && let Some(name) = buffer

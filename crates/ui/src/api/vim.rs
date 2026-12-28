@@ -1635,33 +1635,20 @@ pub(crate) fn create_buffer(listed: bool, scratch: bool, err: &mut Error) -> i32
         bref.write(buf::LAST_TICK, tick);
         bref.write(buf::LAST_INSERT_TICK, tick);
         bref.write(buf::LAST_POPUP_TICK, tick);
-        // SAFETY: `buf` is the new buffer, which nothing can have freed yet, and the texts of the
-        // options are constants.
-        unsafe {
-            crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS);
-            if scratch {
-                for (index, text) in [
-                    (vim_hf::scratch_option_ids()[0], c"hide"),
-                    (vim_hf::scratch_option_ids()[1], c"nofile"),
-                ] {
-                    let v = crate::options::OptionValue {
-                        kind: 2,
-                        data: crate::options::OptionData {
-                            string: crate::options::OptionString {
-                                data: text.as_ptr().cast_mut().cast(),
-                                size: text.count_bytes(),
-                            },
-                        },
-                    };
-                    crate::options::reovim_set_option_direct_for(
-                        index,
-                        v,
-                        LOCAL_OPTION,
-                        0,
-                        BUFFER_OPTION_SCOPE,
-                        buf,
-                    );
-                }
+        // SAFETY: `buf` is the new buffer, which nothing can have freed yet.
+        unsafe { crate::options::reovim_buf_copy_options(buf, COPY_BUFFER_FLAGS) };
+        if scratch {
+            for (index, text) in [
+                (vim_hf::scratch_option_ids()[0], c"hide"),
+                (vim_hf::scratch_option_ids()[1], c"nofile"),
+            ] {
+                crate::options::set_direct_in_buffer(
+                    bref.as_ref(),
+                    index,
+                    crate::options::GivenValue::Text(text),
+                    LOCAL_OPTION,
+                    0,
+                );
             }
         }
         if scratch {

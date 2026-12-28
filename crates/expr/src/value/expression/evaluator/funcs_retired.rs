@@ -236,7 +236,6 @@ pub mod native {
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
     pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::filesystem::os_isdir;
-    pub(crate) use crate::options::option_retired::c_set_option_value_give_err as set_option_value_give_err;
     pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
     pub(crate) use crate::os_shell::argv::entry_shell_free_argv as shell_free_argv;
     pub(crate) use crate::os_time::entry_os_localtime_r as os_localtime_r;

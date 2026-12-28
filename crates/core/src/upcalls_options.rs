@@ -34,22 +34,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_set_init_1(clean: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_3();
-    pub fn reovim_upcall_opt_or_c_set_option_direct(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-        script_id: i32,
-    );
-    pub fn reovim_upcall_opt_or_c_set_option_value(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) -> *const u8;
-    pub fn reovim_upcall_opt_or_c_set_option_value_give_err(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    );
     pub fn reovim_upcall_opt_reovim_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
     pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
@@ -116,25 +100,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_reovim_optval_free(value: OptionValue);
     pub safe fn reovim_upcall_opt_read_winhighlight(window: &mut LiveWindowMut<'_>);
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(style: i32, flags: i32);
-    pub fn reovim_upcall_opt_reovim_set_option_direct(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-        script_id: i32,
-    );
-    pub fn reovim_upcall_opt_reovim_set_option_direct_for(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-        script_id: i32,
-        scope: i32,
-        from: *mut c_void,
-    );
-    pub fn reovim_upcall_opt_reovim_set_option_value(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
-    ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_set_option_value_for(
         name: *const u8,
         index: i32,
@@ -143,11 +108,6 @@ unsafe extern "C-unwind" {
         scope: i32,
         from: *mut c_void,
         error: *mut crate::script::api_object::ApiError,
-    );
-    pub fn reovim_upcall_opt_reovim_set_option_value_give_err(
-        index: i32,
-        value: OptionValue,
-        flags: i32,
     );
     pub fn reovim_upcall_opt_reovim_set_option_value_handle_tty(
         name: *const u8,
@@ -171,6 +131,43 @@ unsafe extern "C-unwind" {
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// Sets an option as `:set` does; the error message when that is refused.
+    pub safe fn reovim_upcall_opt_set_value(
+        index: i32,
+        value: GivenValue<'_>,
+        flags: i32,
+    ) -> Option<std::ffi::CString>;
+    /// Sets an option as `:set` does and reports the error when that is refused.
+    pub safe fn reovim_upcall_opt_set_value_or_report(
+        index: i32,
+        value: GivenValue<'_>,
+        flags: i32,
+    );
+    /// Stores a value of the right type in an option without checks and without autocommands.
+    pub safe fn reovim_upcall_opt_set_direct(
+        index: i32,
+        value: GivenValue<'_>,
+        flags: i32,
+        script_id: i32,
+    );
+    /// The same for an option of `buffer`.
+    pub safe fn reovim_upcall_opt_set_direct_in_buffer(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        index: i32,
+        value: GivenValue<'_>,
+        flags: i32,
+        script_id: i32,
+    );
+    /// The same for an option of `window` or its buffer.
+    pub safe fn reovim_upcall_opt_set_direct_in_window(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        index: i32,
+        value: GivenValue<'_>,
+        flags: i32,
+        script_id: i32,
+    );
+    /// Gives an option its default without checks and without autocommands.
+    pub safe fn reovim_upcall_opt_set_direct_to_default(index: i32, flags: i32, script_id: i32);
     /// Whether option `index` got its value from a modeline or in the sandbox.
     pub safe fn reovim_upcall_opt_or_c_was_set_insecurely(
         window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
@@ -186,6 +183,16 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
 #[cfg(test)]
 mod link_test_stubs_split {
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_set_value(
+        _: i32,
+        _: GivenValue<'_>,
+        _: i32,
+    ) -> Option<std::ffi::CString> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_set_direct(_: i32, _: GivenValue<'_>, _: i32, _: i32) {}
 
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_opt_ret_get_fileformat_name(
@@ -207,8 +214,6 @@ mod link_test_stubs_split {
         reovim_upcall_opt_reovim_do_set(*mut u8, i32, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
-        reovim_upcall_opt_reovim_set_option_direct(i32, OptionValue, i32, i32, *const c_void);
-        reovim_upcall_opt_reovim_set_option_value(i32, OptionValue, i32, *const c_void) -> *const u8;
 
         reovim_upcall_opt_st_reovim_free_string_option(*mut u8);
     }

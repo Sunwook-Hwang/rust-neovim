@@ -83,10 +83,8 @@ pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_range_later(
     super::reovim_redraw_buf_range_later(buffer.raw(), start, end);
 }
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_buf_status_later")]
-pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void) {
-    if let Some(buffer) = LiveBuffer::find(buffer) {
-        super::reovim_redraw_buf_status_later(buffer.raw());
-    }
+pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_status_later(buffer: LiveBuffer<'_>) {
+    super::reovim_redraw_buf_status_later(buffer.raw());
 }
 upcall_export!(
     safe reovim_upcall_l6s_status_redraw_all,

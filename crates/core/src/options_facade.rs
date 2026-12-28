@@ -21,20 +21,10 @@ pub mod ids {
 /// Ends the time of an empty 'cpoptions'. The code that ran may have set the option: a new value
 /// stays, and an empty one counts as not set, so the old value is set again as an option.
 pub fn restore_cpoptions(blank: reovim_base::option_text::OverriddenOption) {
-    use crate::value::abi_types::{OptionData, OptionString, OptionValue};
     if let Some(saved) = blank.restore_unless_set()
         && reovim_base::option_values::CPOPTIONS.first_byte() == 0
     {
-        let string = OptionString {
-            data: saved.as_ptr().cast_mut().cast(),
-            size: saved.count_bytes(),
-        };
-        let value = OptionValue {
-            kind: 2,
-            data: OptionData { string },
-        };
-        // SAFETY: the id is a string option's and `value` a String that lives until the call returns.
-        unsafe { reovim_set_option_value_give_err(ids::K_OPT_CPOPTIONS, value, 0) };
+        set_value_or_report(ids::K_OPT_CPOPTIONS, GivenValue::Text(&saved), 0);
     }
 }
 
@@ -106,7 +96,6 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
-pub use up::reovim_upcall_opt_or_c_set_option_value as set_option_value;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
@@ -117,14 +106,18 @@ pub use up::reovim_upcall_opt_reovim_option_has_scope as reovim_option_has_scope
 pub use up::reovim_upcall_opt_reovim_optval_as_object as reovim_optval_as_object;
 pub use up::reovim_upcall_opt_reovim_optval_free as reovim_optval_free;
 pub use up::reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat;
-pub use up::reovim_upcall_opt_reovim_set_option_direct as reovim_set_option_direct;
-pub use up::reovim_upcall_opt_reovim_set_option_direct_for as reovim_set_option_direct_for;
-pub use up::reovim_upcall_opt_reovim_set_option_value as reovim_set_option_value;
 pub use up::reovim_upcall_opt_reovim_set_option_value_for as reovim_set_option_value_for;
-pub use up::reovim_upcall_opt_reovim_set_option_value_give_err as reovim_set_option_value_give_err;
 pub use up::reovim_upcall_opt_reovim_set_option_value_handle_tty as reovim_set_option_value_handle_tty;
 pub use up::reovim_upcall_opt_reovim_set_options_bin as reovim_set_options_bin;
 pub use up::reovim_upcall_opt_reovim_set_tty_option as reovim_set_tty_option;
+pub use up::{
+    reovim_upcall_opt_set_direct as set_direct,
+    reovim_upcall_opt_set_direct_in_buffer as set_direct_in_buffer,
+    reovim_upcall_opt_set_direct_in_window as set_direct_in_window,
+    reovim_upcall_opt_set_direct_to_default as set_direct_to_default,
+    reovim_upcall_opt_set_value as set_value,
+    reovim_upcall_opt_set_value_or_report as set_value_or_report,
+};
 
 pub use up::reovim_upcall_opt_reovim_ui_refresh_options as reovim_ui_refresh_options;
 pub use up::reovim_upcall_opt_reovim_was_set_insecurely as reovim_was_set_insecurely;
@@ -167,9 +160,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_or_c_set_init_1 as c_set_init_1;
     pub use up::reovim_upcall_opt_or_c_set_init_2 as c_set_init_2;
     pub use up::reovim_upcall_opt_or_c_set_init_3 as c_set_init_3;
-    pub use up::reovim_upcall_opt_or_c_set_option_direct as c_set_option_direct;
-    pub use up::reovim_upcall_opt_or_c_set_option_value as c_set_option_value;
-    pub use up::reovim_upcall_opt_or_c_set_option_value_give_err as c_set_option_value_give_err;
     pub use up::reovim_upcall_opt_or_c_was_set_insecurely as c_was_set_insecurely;
     pub use up::reovim_upcall_opt_reovim_get_fileformat as c_get_fileformat;
     pub use up::reovim_upcall_opt_reovim_get_option_value as c_get_option_value;

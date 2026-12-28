@@ -50,15 +50,6 @@ check_upcall_opt!(reovim_upcall_opt_or_c_set_helplang_default, (*const u8));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_1, (bool));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_2, (bool));
 check_upcall_opt!(reovim_upcall_opt_or_c_set_init_3, ());
-check_upcall_opt!(
-    reovim_upcall_opt_or_c_set_option_direct,
-    (i32, OptionValue, i32, i32)
-);
-check_upcall_opt!(reovim_upcall_opt_or_c_set_option_value, (i32, OptionValue, i32) -> *const u8);
-check_upcall_opt!(
-    reovim_upcall_opt_or_c_set_option_value_give_err,
-    (i32, OptionValue, i32)
-);
 const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
     decls::reovim_upcall_opt_or_c_was_set_insecurely;
 const _: fn(Option<reovim_base::typed_refs::LiveWindow<'_>>, i32, i32) -> bool =
@@ -104,15 +95,6 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_reovim_set_fileformat, (i32, i32));
 check_upcall_opt!(
-    reovim_upcall_opt_reovim_set_option_direct,
-    (i32, OptionValue, i32, i32)
-);
-check_upcall_opt!(
-    reovim_upcall_opt_reovim_set_option_direct_for,
-    (i32, OptionValue, i32, i32, i32, *mut c_void)
-);
-check_upcall_opt!(reovim_upcall_opt_reovim_set_option_value, (i32, OptionValue, i32) -> *const u8);
-check_upcall_opt!(
     reovim_upcall_opt_reovim_set_option_value_for,
     (
         *const u8,
@@ -123,10 +105,6 @@ check_upcall_opt!(
         *mut c_void,
         *mut crate::script::api_object::ApiError
     )
-);
-check_upcall_opt!(
-    reovim_upcall_opt_reovim_set_option_value_give_err,
-    (i32, OptionValue, i32)
 );
 check_upcall_opt!(reovim_upcall_opt_reovim_set_option_value_handle_tty, (*const u8, i32, OptionValue, i32) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_set_options_bin, (i32, i32, i32));
@@ -140,3 +118,31 @@ const _: fn(&reovim_base::expand::Expand, i32) -> *mut u8 =
     defs::reovim_upcall_opt_ret_get_fileformat_name;
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
+
+macro_rules! check_rust_upcall_opt {
+    ($name:ident, $($type:tt)+) => {
+        const _: $($type)+ = decls::$name;
+        const _: $($type)+ = defs::$name;
+    };
+}
+check_rust_upcall_opt!(
+    reovim_upcall_opt_set_value,
+    fn(i32, GivenValue<'_>, i32) -> Option<std::ffi::CString>
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_set_value_or_report,
+    fn(i32, GivenValue<'_>, i32)
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_set_direct,
+    fn(i32, GivenValue<'_>, i32, i32)
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_set_direct_in_buffer,
+    fn(reovim_base::typed_refs::LiveBuffer<'_>, i32, GivenValue<'_>, i32, i32)
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_set_direct_in_window,
+    fn(reovim_base::typed_refs::LiveWindow<'_>, i32, GivenValue<'_>, i32, i32)
+);
+check_rust_upcall_opt!(reovim_upcall_opt_set_direct_to_default, fn(i32, i32, i32));

@@ -4,7 +4,7 @@ pub mod command_line;
 pub mod ex_getln_retired;
 pub mod retired;
 use crate::allocation::reovim_xstrdup as copy_text;
-use crate::options::{OptionKind, bytes, field, ids, load};
+use crate::options::{GivenValue, OptionKind, bytes, field, ids, load};
 use crate::safe_facade::{DictRef, ListRef, TypvalKind, TypvalMut, TypvalRef};
 use crate::text::reovim_text_skipwhite as skipwhite;
 use crate::unicode::{CHARTAB, CharTable};
@@ -4329,8 +4329,7 @@ safe_export!(reovim_cmdpreview_may_show, (line:&CommandLine,_state:*mut c_void) 
     if split {
         buffer=reovim_cmdpreview_open_buf();
         if buffer.is_null() {
-            let value=crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:c"nosplit".as_ptr().cast_mut().cast(),size:7}}};
-            crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,value,0,crate::options::NO_SCRIPT_ID);
+            crate::options::set_direct(crate::options::CMDPREVIEW_OPTION_INDEX,GivenValue::Text(c"nosplit"),0,crate::options::NO_SCRIPT_ID);
             split=false;
         }
     }
@@ -5751,7 +5750,7 @@ safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_li
         }
         if state_load::<bool>(state,4) && error.kind== -1 { reovim_base::editor_globals::set_need_wait_return(false); }
         let preview_option=state_load::<*mut u8>(state,28);
-        crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,crate::options::CMDLINE_NO_SCRIPT_ID);
+        crate::options::set_direct(crate::options::CMDPREVIEW_OPTION_INDEX,GivenValue::Text(CStr::from_ptr(preview_option.cast())),0,crate::options::CMDLINE_NO_SCRIPT_ID);
         reovim_base::live_state::replace_mode_state(state_load(state,27));
         if reovim_base::live_state::command_preview()!=previous_preview { reovim_base::live_state::set_command_preview(previous_preview);crate::options::host::all_redraw(35); }
         crate::options::host::cmdline_mode_changed();crate::options::host::set_mouse();crate::message::reovim_sb_text_end_cmdline();
@@ -5779,7 +5778,6 @@ fn command_window_reset(clear_buffer: bool) {
 safe_export!(reovim_open_cmdwin, () -> i32, {
     use crate::value::window;
     use reovim_base::buffer_store::BufferNumber;
-    use crate::options::{OptionValue,OptionData,OptionString};
     let old_window = curwin_live().and_then(LiveWindow::id);
     let restart = reovim_base::editor_globals::restart_edit();let previous_state = reovim_base::live_state::mode_state();
     let previous_exmode = reovim_base::editor_globals::exmode_active();let previous_rtl = reovim_base::editor_globals::cmdmsg_rl();
@@ -5814,7 +5812,7 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
     }
     command_window::set_buffer(BufferNumber::of_opt(curbuf_live()));
     let constants=core::slice::from_raw_parts(crate::options::host::cmdwin_constants(),8);
-    crate::options::reovim_set_option_value_give_err(constants[0],OptionValue{kind:2,data:OptionData{string:OptionString{data:c"wipe".as_ptr().cast_mut().cast(),size:4}}},2);
+    crate::options::set_value_or_report(constants[0],GivenValue::Text(c"wipe"),2);
     curbuf_live_mut().expect("curbuf is non-null").write(buf::MODIFIABLE, 1);
     *field::<i32>(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),crate::options::CMDPREVIEW_FOLD_ENABLED)=0;
     *field::<i32>(curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),crate::options::RIGHTLEFT_WINDOW)=i32::from(reovim_base::editor_globals::cmdmsg_rl());reovim_base::editor_globals::set_cmdmsg_rl(false);
@@ -5830,7 +5828,7 @@ safe_export!(reovim_open_cmdwin, () -> i32, {
             crate::options::host::cmdwin_add_mapping(b"<Tab>",b"<C-X><C-V>",constants[6],true);
             crate::options::host::cmdwin_add_mapping(b"<Tab>",b"a<C-X><C-V>",constants[7],true);
         }
-        crate::options::reovim_set_option_value_give_err(constants[1],OptionValue{kind:2,data:OptionData{string:OptionString{data:c"vim".as_ptr().cast_mut().cast(),size:3}}},2);
+        crate::options::set_value_or_report(constants[1],GivenValue::Text(c"vim"),2);
     }
     {
         let mut curbuf = curbuf_live_mut().expect("curbuf is non-null");

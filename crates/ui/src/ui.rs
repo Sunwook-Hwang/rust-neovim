@@ -729,51 +729,42 @@ pub fn refresh() {
     let cb_ext = with_ui_event_cbs(|reg| reg.cb_ext);
     let merged_ext = merge_ui_extensions(extensions, cb_ext);
     let had_messages = with_ui_state(|s| s.set_extensions(merged_ext));
-    // SAFETY: Main-thread UI refresh accesses live `UI_EXT`,
-    // options, message state, and `p_lz` while updating UI capabilities and screen size.
-    unsafe {
-        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
-            std::process::abort();
-        }
-        retired::set_ui_ext(merged_ext);
-        for (&name, &active) in UI_EXT_NAMES[..GLOBAL_COUNT]
-            .iter()
-            .zip(&merged_ext[..GLOBAL_COUNT])
-        {
-            retired::ui_call_option_set(api_string(name), boolean(active));
-        }
-        if had_messages != merged_ext[4] {
-            if reovim_base::editor_globals::ui_refresh_cmdheight() {
-                crate::options::reovim_set_option_value(
-                    crate::options::lifecycle::COMMAND_HEIGHT_INDEX,
-                    crate::options::OptionValue {
-                        kind: 1,
-                        data: crate::options::OptionData {
-                            number: i64::from(had_messages),
-                        },
-                    },
-                    0,
-                );
-                for tab in reovim_base::arena::TabpageId::all() {
-                    tab.set_ch_used(i64::from(had_messages));
-                }
-            }
-            crate::message::reovim_msg_scroll_flush();
-        }
-        crate::message::reovim_msg_ui_refresh();
-        if with_ui_state(|s| s.attached_count()) == 0 {
-            return;
-        }
-        if reovim_base::editor_globals::updating_screen() {
-            reovim_ui_schedule_refresh();
-            return;
-        }
-        default_colors();
-        let saved = reovim_base::option_values::LAZYREDRAW.get();
-        reovim_base::option_values::LAZYREDRAW.set(false);
-        crate::screen::reovim_screen_resize(width, height);
-        reovim_base::option_values::LAZYREDRAW.set(saved);
+    if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+        std::process::abort();
     }
+    retired::set_ui_ext(merged_ext);
+    for (&name, &active) in UI_EXT_NAMES[..GLOBAL_COUNT]
+        .iter()
+        .zip(&merged_ext[..GLOBAL_COUNT])
+    {
+        retired::ui_call_option_set(api_string(name), boolean(active));
+    }
+    if had_messages != merged_ext[4] {
+        if reovim_base::editor_globals::ui_refresh_cmdheight() {
+            let _ = crate::options::set_value(
+                crate::options::lifecycle::COMMAND_HEIGHT_INDEX,
+                crate::options::GivenValue::Number(i64::from(had_messages)),
+                0,
+            );
+            for tab in reovim_base::arena::TabpageId::all() {
+                tab.set_ch_used(i64::from(had_messages));
+            }
+        }
+        crate::message::reovim_msg_scroll_flush();
+    }
+    crate::message::reovim_msg_ui_refresh();
+    if with_ui_state(|s| s.attached_count()) == 0 {
+        return;
+    }
+    if reovim_base::editor_globals::updating_screen() {
+        reovim_ui_schedule_refresh();
+        return;
+    }
+    default_colors();
+    let saved = reovim_base::option_values::LAZYREDRAW.get();
+    reovim_base::option_values::LAZYREDRAW.set(false);
+    crate::screen::reovim_screen_resize(width, height);
+    reovim_base::option_values::LAZYREDRAW.set(saved);
     reovim_ui_mode_info_set();
     with_ui_state(|s| s.pending_mode_update = true);
     reovim_ui_cursor_shape();

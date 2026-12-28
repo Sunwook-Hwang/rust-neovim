@@ -339,17 +339,8 @@ pub(super) const fn empty_ex_cleanup() -> ExCleanup {
 pub(super) use crate::filesystem::buffered::errno_ptr as reovim_qf_input_errno;
 
 pub(super) fn reovim_qf_buffer_filetype() {
-    let value = crate::options::OptionValue {
-        kind: OPT_VAL_STRING,
-        data: crate::options::OptionData {
-            string: crate::options::OptionString {
-                data: c"qf".as_ptr().cast::<u8>().cast_mut(),
-                size: 2,
-            },
-        },
-    };
-    // SAFETY: Main-thread local filetype option set to `"qf"`.
-    unsafe { crate::options::reovim_set_option_value_give_err(K_OPT_FILETYPE, value, OPT_LOCAL) }
+    let quickfix = crate::options::GivenValue::Text(c"qf");
+    crate::options::set_value_or_report(K_OPT_FILETYPE, quickfix, OPT_LOCAL);
 }
 
 pub(super) fn reovim_qf_buffer_autocmd(event: i32) {

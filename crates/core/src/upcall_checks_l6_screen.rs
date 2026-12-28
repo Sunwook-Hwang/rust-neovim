@@ -39,7 +39,7 @@ check_upcall_l6s!(
     reovim_upcall_l6s_redraw_buf_range_later,
     (LiveBuffer<'_>, i32, i32)
 );
-check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_status_later, (*mut c_void));
+check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_status_later, (LiveBuffer<'_>));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_all, ());
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_buf, (*mut c_void));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_curbuf, ());

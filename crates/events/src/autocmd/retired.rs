@@ -112,7 +112,6 @@ pub(crate) const NUM_EVENTS: usize = 145;
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
 const OPT_EVENTIGNORE: i32 = crate::options::ids::K_OPT_EVENTIGNORE;
-const OPT_VAL_STRING: i32 = 2;
 const SID_NONE: i32 = -6;
 
 const EMPTY_COMMANDS: Commands = Commands {
@@ -440,20 +439,12 @@ pub(super) fn reovim_autocmd_execution_verbose(kind: i32, text: Option<&CStr>) {
 }
 /// `set_option_direct(kOptEventignore, CSTR_AS_OPTVAL(text), 0, SID_NONE)`.
 pub(super) fn reovim_autocmd_set_ignore(text: Option<&CStr>) {
-    let (data, size) = match text {
-        None => (ptr::null_mut(), 0),
-        Some(s) => (s.as_ptr().cast_mut().cast(), s.to_bytes().len()),
-    };
-    let value = crate::options::OptionValue {
-        kind: OPT_VAL_STRING,
-        data: crate::options::OptionData {
-            string: crate::options::OptionString { data, size },
-        },
-    };
-    // SAFETY: `value` carries either null/0 or a valid NUL-terminated string for `OPT_EVENTIGNORE`.
-    unsafe {
-        crate::options::option_retired::c_set_option_direct(OPT_EVENTIGNORE, value, 0, SID_NONE);
-    }
+    crate::options::set_direct(
+        OPT_EVENTIGNORE,
+        crate::options::GivenValue::text_or_empty(text),
+        0,
+        SID_NONE,
+    );
 }
 pub(super) fn reovim_autocmd_command_message(kind: i32, text: Option<&CStr>, number: i32) {
     let bytes = text.unwrap_or(c"").to_bytes();

@@ -145,19 +145,11 @@ pub(crate) mod host {
 }
 fn set_background(dark: bool) {
     let name = if dark { c"dark" } else { c"light" };
-    let value = crate::options::OptionValue {
-        kind: 2,
-        data: crate::options::OptionData {
-            string: crate::options::OptionString {
-                data: name.as_ptr().cast_mut().cast(),
-                size: name.to_bytes().len(),
-            },
-        },
-    };
-    // SAFETY: `name` is a static NUL-terminated string and `'background'` option is updated on the main thread.
-    unsafe {
-        crate::options::reovim_set_option_value_give_err(host::background_index(), value, 0);
-    }
+    crate::options::set_value_or_report(
+        host::background_index(),
+        crate::options::GivenValue::Text(name),
+        0,
+    );
 }
 fn group_error(kind: i32) {
     if !(0..4).contains(&kind) {

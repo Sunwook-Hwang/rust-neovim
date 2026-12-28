@@ -9,7 +9,7 @@ const HLF_E: i32 = 6;
 const BCO_ENTER: i32 = 1;
 const BCO_NOHELP: i32 = 4;
 const OPT_LOCAL: i32 = 2;
-const K_OPT_SCOPE_BUF: i32 = 2;
+use crate::options::GivenValue;
 use crate::options::ids::{
     K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_CMDHEIGHT, K_OPT_ICONSTRING, K_OPT_SWAPFILE,
     K_OPT_TITLESTRING, K_OPT_WINDOW,
@@ -696,78 +696,27 @@ pub mod host_fns {
     // --- Options ---
     #[inline]
     pub(crate) fn set_ch(n: i64) {
-        // SAFETY: Scalar `cmdheight` option update on the editor main thread.
-        unsafe {
-            crate::options::reovim_set_option_value(
-                K_OPT_CMDHEIGHT,
-                crate::options::OptionValue {
-                    kind: 1, // kOptValTypeNumber
-                    data: crate::options::OptionData { number: n },
-                },
-                0,
-            );
-        }
+        // An error is dropped, as C does.
+        let _ = crate::options::set_value(K_OPT_CMDHEIGHT, GivenValue::Number(n), 0);
     }
     #[inline]
     pub(crate) fn preview_buffer_wipe(b: reovim_base::typed_refs::LiveBuffer<'_>) {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe {
-            crate::options::reovim_set_option_direct_for(
-                K_OPT_BUFHIDDEN,
-                crate::options::OptionValue {
-                    kind: 2, // kOptValTypeString
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"wipe".as_ptr().cast_mut().cast(),
-                            size: 4,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-                0,
-                K_OPT_SCOPE_BUF,
-                b.as_ptr(),
-            );
-        }
+        crate::options::set_direct_in_buffer(
+            b,
+            K_OPT_BUFHIDDEN,
+            GivenValue::Text(c"wipe"),
+            OPT_LOCAL,
+            0,
+        );
     }
     #[inline]
     pub(crate) fn scratch_options() {
-        // SAFETY: Static NUL-terminated option values applied to the current buffer on the main thread.
-        unsafe {
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_BUFHIDDEN,
-                crate::options::OptionValue {
-                    kind: 2,
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"hide".as_ptr().cast_mut().cast(),
-                            size: 4,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-            );
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_BUFTYPE,
-                crate::options::OptionValue {
-                    kind: 2,
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"nofile".as_ptr().cast_mut().cast(),
-                            size: 6,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-            );
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_SWAPFILE,
-                crate::options::OptionValue {
-                    kind: 0, // kOptValTypeBoolean
-                    data: crate::options::OptionData { boolean: 0 },
-                },
-                OPT_LOCAL,
-            );
+        for (option, value) in [
+            (K_OPT_BUFHIDDEN, GivenValue::Text(c"hide")),
+            (K_OPT_BUFTYPE, GivenValue::Text(c"nofile")),
+            (K_OPT_SWAPFILE, GivenValue::Boolean(false)),
+        ] {
+            crate::options::set_value_or_report(option, value, OPT_LOCAL);
         }
     }
     pub(crate) use crate::options::lifecycle::reovim_win_copy_options as copy_win_options;

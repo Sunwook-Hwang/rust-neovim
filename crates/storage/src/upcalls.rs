@@ -287,7 +287,9 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
     pub safe fn reovim_upcall_l6s_set_must_redraw(kind: i32);
-    pub safe fn reovim_upcall_l6s_redraw_buf_status_later(buffer: *mut c_void);
+    pub safe fn reovim_upcall_l6s_redraw_buf_status_later(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    );
     pub safe fn reovim_upcall_l6s_showmode() -> i32;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(wp: *mut c_void) -> u32;
     pub safe fn reovim_upcall_l2s_storage_set_flags(buf: *mut c_void);
