@@ -1,4 +1,5 @@
 //! Character, line and block puts own their mutation sequence in Rust.
+use crate::cursor::{plines::LineCells, with_buf_line_cstr};
 use crate::storage::memline::TerminatedLines as _;
 use crate::{
     input::{buffer, edit, edit::lifecycle::cursor_character as character},
@@ -6,10 +7,10 @@ use crate::{
     value::{
         indent, indent_options,
         mbyte::{Position, utf_head_off_slice},
-        operators::{XmallocLineBuf, adjust_cursor_eol as adjust_eol},
+        operators::adjust_cursor_eol as adjust_eol,
     },
 };
-use core::ptr;
+use core::{ops::Range, ptr};
 use reovim_base::{
     registers,
     window_cursor::{cursor, set_cursor, set_cursor_line, update_cursor},
@@ -124,26 +125,18 @@ fn virtual_flags() -> u32 {
 
 #[inline]
 fn empty_register(name: i32) {
-    // SAFETY: Single-threaded editor runtime; error reporting globals are live.
-    unsafe {
-        let shown;
-        let text = if name == 0 {
-            c"\"".as_ptr().cast()
-        } else {
-            shown = crate::message::translated(
-                name,
-                false,
-                reovim_base::typed_refs::buffer_file_format(
-                    crate::value::window::host::curbuf_live(),
-                ),
-            );
-            shown.as_ptr()
-        };
-        crate::message::semsg_fmt(
-            c"E353: Nothing in register %s",
-            &[crate::message::FormatArg::from_ptr(text)],
-        );
-    }
+    let shown;
+    let text = if name == 0 {
+        &b"\""[..]
+    } else {
+        let format = reovim_base::typed_refs::buffer_file_format(Some(curbuf_live()));
+        shown = crate::message::translated(name, false, format);
+        &shown
+    };
+    crate::message::semsg_fmt(
+        c"E353: Nothing in register %s",
+        &[crate::message::FormatArg::Bytes(text)],
+    );
 }
 
 #[inline]
@@ -153,20 +146,28 @@ fn too_long() {
 
 #[inline]
 fn cluster_len(bytes: &[u8]) -> usize {
-    let Ok(len) = i32::try_from(bytes.len()) else {
-        return 0;
-    };
-    if len == 0 {
-        return 0;
+    match bytes {
+        [] => 0,
+        [0..0x80] | [0..0x80, 0..0x80, ..] => 1,
+        _ => crate::grapheme::cluster_len_slice::<true>(
+            bytes,
+            crate::value::mbyte::arabic_shaping(),
+            |c1, c2, state| crate::utf8proc::grapheme_break_stateful(c1, c2, Some(state)),
+        ),
     }
-    // SAFETY: `bytes` is readable for `len` bytes.
-    let n = unsafe { crate::grapheme::reovim_utfc_ptr2len_len(bytes.as_ptr(), len) };
-    n.max(0) as usize
 }
 
-#[inline]
-fn replace(n: i32, line: Vec<u8>) {
-    memline::replace_current_line(n, memline::line_text(&line));
+/// Puts `with` in the place of the bytes `range` of line `n` of the current buffer. The line cache
+/// takes the change: only `with` is copied into a line that was edited before. A line ends at its
+/// first NUL, which a register from a ShaDa file can hold.
+fn splice(n: i32, mut range: Range<usize>, with: &[u8]) {
+    let text = memline::line_text(with);
+    if text.len() < with.len() {
+        range.end = usize::MAX;
+    }
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        memline::splice_line(&mut buffer, n, range, text);
+    }
 }
 
 #[inline]
@@ -238,64 +239,29 @@ struct BlockWidthScan {
     ran: bool,
 }
 
-enum BlockScanTarget<'a> {
-    CurbufLine {
-        line: i32,
-        limit_col: i32,
-    },
-    /// The text of a line to put, with its NUL.
-    RegisterLine(&'a [u8]),
-}
-
+/// Walks `line`, line `n` with its NUL, 0 for text to put, up to screen column `limit_col`.
 fn scan_block_columns(
-    context: &mut crate::decoration::CharacterSizeContext<'_>,
-    target: BlockScanTarget<'_>,
+    win: LiveWindow<'_>,
+    n: i32,
+    line: &[u8],
+    limit_col: Option<i32>,
 ) -> BlockWidthScan {
-    let (line_num, limit_col) = match target {
-        BlockScanTarget::CurbufLine { line, limit_col } => (line, Some(limit_col)),
-        BlockScanTarget::RegisterLine(_) => (0, None),
-    };
-    // SAFETY: `ml_get` yields null or a NUL-terminated line, a register line ends in a NUL, and both
-    // are only read, and `win` is live.
-    unsafe {
-        let text = match target {
-            BlockScanTarget::CurbufLine { line, .. } => memline::reovim_ml_get(line),
-            BlockScanTarget::RegisterLine(line) => line.as_ptr().cast_mut(),
-        };
-        if text.is_null() {
-            return BlockWidthScan {
-                byte_offset: 0,
-                virtual_col: 0,
-                last_increment: 0,
-                at_end: true,
-                ran: false,
-            };
-        }
-        let mut info = crate::render::char_info(text);
-        let mut virtual_col = 0;
-        let mut last_increment = 0;
-        let mut ran = false;
-        if limit_col.is_none_or(|col| col > 0) && *info.ptr != 0 {
-            let typ = crate::cursor::plines::init(context, line_num, text);
-            while *info.ptr != 0 && limit_col.is_none_or(|col| virtual_col < col) {
-                let col_arg = if limit_col.is_some() { virtual_col } else { 0 };
-                last_increment = if typ && *info.ptr < 128 && *info.ptr != 9 {
-                    crate::unicode::CHARTAB.cells(*info.ptr)
-                } else {
-                    crate::cursor::plines::size_decoded(context, typ, info, col_arg).width
-                };
-                virtual_col += last_increment;
-                info = crate::cursor::plines::next(info);
-                ran = true;
-            }
-        }
-        BlockWidthScan {
-            byte_offset: info.ptr.offset_from(text) as usize,
-            virtual_col,
-            last_increment,
-            at_end: *info.ptr == 0,
-            ran,
-        }
+    let mut cells = LineCells::new(win, n, line, 0);
+    let mut virtual_col = 0;
+    let mut last_increment = 0;
+    let mut ran = false;
+    while cells.byte() != 0 && limit_col.is_none_or(|col| virtual_col < col) {
+        last_increment = cells.width(if limit_col.is_some() { virtual_col } else { 0 });
+        virtual_col += last_increment;
+        cells.advance();
+        ran = true;
+    }
+    BlockWidthScan {
+        byte_offset: cells.offset(),
+        virtual_col,
+        last_increment,
+        at_end: cells.byte() == 0,
+        ran,
     }
 }
 
@@ -447,8 +413,6 @@ fn compute_adjusted_put_indent(
 
 /// Parameters describing a single line splice for blockwise put (`motion == 2`).
 struct BlockPutSpec<'a> {
-    text_col: usize,
-    deleted: usize,
     before: usize,
     after: usize,
     yank: &'a [u8],
@@ -457,47 +421,31 @@ struct BlockPutSpec<'a> {
     short: bool,
 }
 
-/// Pure Safe Rust builder for a blockwise-put line (`motion == 2`), returning
-/// `(built_line, inserted_byte_count)` for `ml_replace` and `extmark_splice`.
-fn build_block_put_line(old: &[u8], spec: BlockPutSpec<'_>) -> (XmallocLineBuf, usize) {
-    let tail_start = (spec.text_col + spec.deleted).min(old.len());
-    let tail = &old[tail_start..];
+/// The text that a blockwise put adds to one line.
+fn build_block_put_text(spec: BlockPutSpec<'_>) -> Vec<u8> {
     let repeat_count = spec.count.max(0) as usize;
-    let mut out = XmallocLineBuf::with_capacity(
-        spec.text_col
-            + spec.before
-            + repeat_count * (spec.yank.len() + spec.padding)
-            + spec.after
-            + tail.len(),
-    );
-    out.push_slice(&old[..spec.text_col]);
-    out.push_repeat(b' ', spec.before);
+    let room = repeat_count * (spec.yank.len() + spec.padding) + spec.before + spec.after;
+    let mut out = Vec::with_capacity(room);
+    out.resize(spec.before, b' ');
     for repeat in 0..repeat_count {
-        out.push_slice(spec.yank);
-        if (repeat + 1 < repeat_count || !spec.short) && spec.padding > 0 {
-            out.push_repeat(b' ', spec.padding);
+        out.extend_from_slice(spec.yank);
+        if repeat + 1 < repeat_count || !spec.short {
+            out.resize(out.len() + spec.padding, b' ');
         }
     }
-    out.push_repeat(b' ', spec.after);
-    out.push_slice(tail);
-    let inserted = out.len() - spec.text_col - tail.len();
-    (out, inserted)
+    out.resize(out.len() + spec.after, b' ');
+    out
 }
 
-/// The parts of the line that a charwise put of `text` at byte `col` of `old` makes.
-fn charwise_single_parts<'a>(old: &'a [u8], col: usize, text: &'a [u8]) -> [&'a [u8]; 3] {
-    let (before, after) = old.split_at(col.min(old.len()));
-    [before, text, after]
-}
-
-/// How far byte `at` of the line of `parts` is from the start of its character. The end of a put is
-/// asked for, mostly an ASCII character: the line has to be in one piece only for another.
-fn head_offset_in(parts: &[&[u8]; 3], at: usize) -> usize {
-    let [before, text, _] = parts;
-    if text.last().is_some_and(u8::is_ascii) && at + 1 == before.len() + text.len() {
+/// How far the last byte of `text`, which ends at byte `end` of line `n`, is from the start of its
+/// character. That is mostly an ASCII character, for which the line is not read.
+fn last_head_offset(n: i32, text: &[u8], end: usize) -> i32 {
+    if text.last().is_none_or(u8::is_ascii) {
         return 0;
     }
-    utf_head_off_slice(&parts.concat(), at)
+    crate::cursor::with_buf_line(curbuf_ref(), n, |line| {
+        utf_head_off_slice(line, end - 1) as i32
+    })
 }
 
 /// Pure Safe Rust builder for the appended tail line of a multi-line charwise put; like the
@@ -717,7 +665,6 @@ fn put_blockwise(
         c.extra = 0;
     });
 
-    let mut context = crate::input::empty_character_size_context(win);
     let mut built = memline::LineBuffer::new();
     for index in 0..entries.len() {
         let mut appended = 0;
@@ -730,66 +677,48 @@ fn put_blockwise(
             appended = 1;
         }
         let cur_line = cursor().line;
-        let scan = scan_block_columns(
-            &mut context,
-            BlockScanTarget::CurbufLine {
-                line: cur_line,
-                limit_col: col,
-            },
-        );
+        let scan = with_buf_line_cstr(curbuf_ref(), cur_line, |line| {
+            scan_block_columns(win, cur_line, line, Some(col))
+        });
         if scan.ran {
             increment = scan.last_increment;
         }
         text_col = scan.byte_offset as i32;
         let short = scan.virtual_col < col || (scan.virtual_col == col && scan.at_end);
         let padding = if flags & 64 == 0 {
-            let target = BlockScanTarget::RegisterLine(entries.terminated(index, &mut built));
-            let entry_width = scan_block_columns(&mut context, target).virtual_col;
+            let entry = entries.terminated(index, &mut built);
+            let entry_width = scan_block_columns(win, 0, entry, None).virtual_col;
             (width + 1 - entry_width).max(0)
         } else {
             0
         };
         let yank_slice = entries.bytes(index);
-        let built_line = crate::cursor::with_buf_line(curbuf_ref(), cur_line, |old_slice| {
-            let splice_plan =
-                compute_block_line_splice(old_slice, text_col, scan.virtual_col, col, increment);
-            check_block_put_length(
-                count,
-                yank_slice.len() as i32,
-                padding,
-                splice_plan.before,
-                splice_plan.after,
-            )
-            .map(|_| {
-                let (built, inserted) = build_block_put_line(
-                    old_slice,
-                    BlockPutSpec {
-                        text_col: splice_plan.text_col as usize,
-                        deleted: splice_plan.deleted as usize,
-                        before: splice_plan.before as usize,
-                        after: splice_plan.after as usize,
-                        yank: yank_slice,
-                        count,
-                        padding: padding as usize,
-                        short,
-                    },
-                );
-                (
-                    splice_plan.text_col,
-                    splice_plan.deleted,
-                    splice_plan.before,
-                    built,
-                    inserted,
-                )
-            })
+        let plan = crate::cursor::with_buf_line(curbuf_ref(), cur_line, |old| {
+            compute_block_line_splice(old, text_col, scan.virtual_col, col, increment)
         });
-        let Some((plan_text_col, deleted, before, built, inserted)) = built_line else {
+        let BlockLineSplice {
+            before,
+            after,
+            deleted,
+            ..
+        } = plan;
+        if check_block_put_length(count, yank_slice.len() as i32, padding, before, after).is_none()
+        {
             too_long();
             break;
-        };
-        text_col = plan_text_col;
-        total = inserted;
-        replace(cur_line, [built.as_slice()].concat());
+        }
+        text_col = plan.text_col;
+        let inserted = build_block_put_text(BlockPutSpec {
+            before: before as usize,
+            after: after as usize,
+            yank: yank_slice,
+            count,
+            padding: padding as usize,
+            short,
+        });
+        total = inserted.len();
+        let at = text_col as usize;
+        splice(cur_line, at..at + deleted as usize, &inserted);
         splice_columns(cur_line - 1, text_col, deleted, total as i32 + appended);
         update_cursor(|c| {
             c.line += 1;
@@ -886,13 +815,9 @@ fn put_charwise_single(
                 }
                 break;
             }
-            let line = crate::cursor::with_buf_line(curbuf_ref(), number, |old| {
-                let at = col.max(0) as usize;
-                let parts = charwise_single_parts(old, at, &text);
-                head_offset = head_offset_in(&parts, at + total - 1) as i32;
-                parts.concat()
-            });
-            replace(number, line);
+            let at = col.max(0) as usize;
+            splice(number, at..at, &text);
+            head_offset = last_head_offset(number, &text, at + total);
             if number == cursor().line {
                 crate::cursor::win_flags_and_not(win, VIEWPORT_CLEAR_MASK);
                 update_cursor(|c| c.col += total as i32 - 1);
@@ -959,17 +884,13 @@ fn put_multiline_or_linewise(entries: PutLines<'_>, params: MultiLinePutParams) 
             number = new_cursor.line;
             let last_bytes = entries.bytes(size - 1);
             let first_yank = entries.bytes(0);
-            let (tail_line, head_line) =
-                crate::cursor::with_buf_line(curbuf_ref(), number, |old_bytes| {
-                    let split_col = (col.max(0) as usize).min(old_bytes.len());
-                    (
-                        build_charwise_tail_line(last_bytes, &old_bytes[split_col..]),
-                        [&old_bytes[..split_col], first_yank].concat(),
-                    )
-                });
+            let split_col = col.max(0) as usize;
+            let tail_line = crate::cursor::with_buf_line(curbuf_ref(), number, |old| {
+                build_charwise_tail_line(last_bytes, old.get(split_col..).unwrap_or(&[]))
+            });
             memline::append_current_terminated(number, tail_line.to_bytes_with_nul());
             new_line += 1;
-            replace(number, head_line);
+            splice(number, split_col..usize::MAX, first_yank);
             set_cursor_line(number);
             index = 1;
         }
@@ -1212,7 +1133,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                     break 'body;
                 }
                 let pos = cursor();
-                let (split_idx, tail_buf, head_buf) =
+                let (split_idx, tail_buf) =
                     crate::cursor::with_buf_line(curbuf_ref(), pos.line, |cur_slice| {
                         let orig_col = (pos.col.max(0) as usize).min(cur_slice.len());
                         let mut split_idx = orig_col;
@@ -1223,12 +1144,11 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                         (
                             split_idx,
                             build_charwise_tail_line(&[], &cur_slice[split_idx..]),
-                            [&cur_slice[..split_idx]].concat(),
                         )
                     });
                 split = split_idx as i32;
                 memline::append_current_terminated(pos.line, tail_buf.to_bytes_with_nul());
-                replace(pos.line, head_buf);
+                splice(pos.line, split_idx..usize::MAX, b"");
                 added += 1;
                 direction = 1;
                 update_changes(pos.line, 1, 1);
@@ -1480,48 +1400,17 @@ mod tests {
 
     #[test]
     fn put_line_builders_and_splice_byte_counts() {
-        let (blk, ins) = build_block_put_line(
-            b"abcdef",
-            BlockPutSpec {
-                text_col: 2,
-                deleted: 1,
-                before: 1,
-                after: 2,
-                yank: b"XY",
-                count: 2,
-                padding: 1,
-                short: false,
-            },
-        );
-        assert_eq!(ins, 9);
-        assert_eq!(blk.as_slice(), b"ab XY XY   def");
-
-        // Short target line omits trailing padding on final repeat.
-        let (blk_short, ins_short) = build_block_put_line(
-            b"ab",
-            BlockPutSpec {
-                text_col: 2,
-                deleted: 0,
-                before: 1,
-                after: 0,
-                yank: b"XY",
-                count: 2,
-                padding: 2,
-                short: true,
-            },
-        );
-        assert_eq!(ins_short, 7);
-        assert_eq!(blk_short.as_slice(), b"ab XY  XY");
-
-        let single = charwise_single_parts(b"abef", 2, b"cdcd");
-        assert_eq!(single.concat(), b"abcdcdef");
-        assert_eq!(head_offset_in(&single, 5), 0);
-        let wide = charwise_single_parts("a한".as_bytes(), 1, "x한".as_bytes());
-        assert_eq!(head_offset_in(&wide, 4), 2);
-        let past_end = charwise_single_parts("한".as_bytes(), 9, b"xy");
-        assert_eq!(past_end.concat(), "한xy".as_bytes());
-        assert_eq!(head_offset_in(&past_end, 10), 0);
-        assert_eq!(head_offset_in(&past_end, 2), 2);
+        let spec = |before, after, padding, short| BlockPutSpec {
+            before,
+            after,
+            yank: b"XY",
+            count: 2,
+            padding,
+            short,
+        };
+        assert_eq!(build_block_put_text(spec(1, 2, 1, false)), b" XY XY   ");
+        // A line that ends at the block gets no padding after the last repeat.
+        assert_eq!(build_block_put_text(spec(1, 0, 2, true)), b" XY  XY");
 
         assert_eq!(
             build_charwise_tail_line(b"tail", b"rest").as_bytes(),

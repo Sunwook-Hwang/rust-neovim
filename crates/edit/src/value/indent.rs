@@ -44,7 +44,10 @@ macro_rules! export {
 }
 use crate::cursor::field;
 use crate::cursor::load;
-use crate::cursor::{curbuf, replace_curbuf_line, with_buf_line, with_line_walker};
+use crate::cursor::plines::retired::character_at;
+use crate::cursor::{
+    cluster_len_in_cstr, curbuf, replace_curbuf_line, with_buf_line, with_line_walker,
+};
 use crate::search::patterns::find_match_limit;
 use crate::storage::memline::splice_line;
 use crate::value::operators::XmallocLineBuf;
@@ -548,7 +551,6 @@ thread_local! {
 /// The cells that 'breakindent' puts before the wrapped part of `line_cstr` in `win`.
 pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> i32 {
     let w = win.as_ptr();
-    let line = line_cstr.as_ptr().cast_mut().cast::<u8>();
     // SAFETY: `WindowRef` guarantees `w` and its buffer are live; `line_cstr` is NUL-terminated.
     unsafe {
         let b = win.read(reovim_state::typed_refs::win::BUFFER);
@@ -624,12 +626,13 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
                                 slot.borrow_mut().list = listopt;
                             } else {
                                 let (start, end) = reg.range(0).unwrap_or_default();
-                                let mut p = line.add(start);
-                                let end = line.add(end);
+                                let text = line_cstr.to_bytes_with_nul();
+                                let arabic = crate::value::mbyte::arabic_shaping();
+                                let mut at = start;
                                 let mut width = 0;
-                                while p < end {
-                                    width += host::chartabsize(win, p, width);
-                                    p = p.add(crate::grapheme::reovim_utfc_ptr2len(p) as usize);
+                                while at < end {
+                                    width += host::chartabsize(win, &text[at..], width);
+                                    at += cluster_len_in_cstr(text, at, arabic);
                                 }
                                 slot.borrow_mut().indent = width;
                             }
@@ -1156,9 +1159,6 @@ fn set_indent(size: i32, flags: i32) -> bool {
     result
 }
 export!(safe reovim_set_indent,set_indent,(size:i32,flags:i32) -> bool);
-fn next_lisp_char(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    crate::cursor::plines::next(ci)
-}
 /// The `(` or `[` around the cursor that is closest to it.
 fn enclosing_lisp_open() -> Option<Position> {
     let paren = find_match_limit(None, i32::from(b'('), 0, 0);
@@ -1201,7 +1201,7 @@ fn lisp_indent_after_open(open: Position) -> i32 {
     let win = crate::cursor::curwin();
     let mut context = crate::input::empty_character_size_context(win);
     with_line_walker(curbuf(), open.line, |walker| {
-        let fast = walker.init_size(&mut context, open.line);
+        let fast = crate::cursor::plines::init(&mut context, open.line);
         compute_lisp_indent_after_open(
             walker.text(),
             open.col,
@@ -1282,7 +1282,7 @@ fn offset_at_vcol(end: i32) -> (i32, i32) {
     let win = crate::cursor::curwin();
     let mut context = crate::input::empty_character_size_context(win);
     with_line_walker(curbuf(), cursor().line, |mut walker| {
-        let fast = walker.init_size(&mut context, 0);
+        let fast = crate::cursor::plines::init(&mut context, 0);
         let mut vcol = 0;
         while !walker.is_nul() {
             let next = vcol + walker.char_size(&mut context, fast, vcol).width;
@@ -1503,13 +1503,20 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
                 if *at == 0 {
                     break;
                 }
-                vcol += i64::from(host::chartabsize(crate::cursor::curwin(), at, vcol as i32));
+                vcol += i64::from(host::chartabsize(
+                    crate::cursor::curwin(),
+                    character_at(at),
+                    vcol as i32,
+                ));
                 if vcol >= i64::from(i32::MAX) {
                     retired::native_text_too_long();
                     break;
                 }
                 let ci = crate::render::char_info(at);
-                col += next_lisp_char(ci).ptr.offset_from(at) as i32;
+                let arabic = crate::value::mbyte::arabic_shaping();
+                col += crate::render::reovim_utfc_next_direct(ci, arabic)
+                    .ptr
+                    .offset_from(at) as i32;
             }
             if new_line.is_null() {
                 break;

@@ -94,25 +94,27 @@ pub(super) fn list_blank(
     Some(shown.unwrap_or(cell))
 }
 
-/// Cells of `character`, after which 'linebreak' may wrap, at screen column `column` of the drawn
-/// line. The context is built at the first such character of the line. Out of line: most drawn
-/// characters do not come here.
+/// Cells of the character at byte `at` of line `n`, the drawn one, after which 'linebreak' may wrap,
+/// at screen column `column`. The context is built at the first such character of the line. Out of
+/// line: most drawn characters do not come here.
 #[inline(never)]
 fn break_cells<'w>(
     context: &mut Option<(crate::decoration::CharacterSizeContext<'w>, bool)>,
     win: reovim_state::typed_refs::LiveWindow<'w>,
-    text: *mut u8,
-    character: crate::render::StrCharInfo,
+    n: i32,
+    at: usize,
     column: i32,
 ) -> i32 {
     let (context, fast) = context.get_or_insert_with(|| {
         let mut context = crate::input::empty_character_size_context(win);
-        let fast = crate::cursor::plines::init(&mut context, 0, text);
+        let fast = crate::cursor::plines::init(&mut context, 0);
         (context, fast)
     });
-    // The text moves when a spelling callback reads another line.
-    context.line = text;
-    crate::cursor::plines::size_decoded(context, *fast, character, column).width
+    let buffer = win.buffer().expect("live w_buffer");
+    crate::storage::memline::with_buf_line_cstr(buffer, n, |text| {
+        let character = crate::render::LineChar::decode(text, at);
+        crate::cursor::plines::size_decoded(context, *fast, text, character, column).width
+    })
 }
 /// # Safety
 /// State follows the Native per-character contract. Syntax may invalidate line pointers;
@@ -293,8 +295,8 @@ pub(super) unsafe fn kernel_check<'w>(
             line.extra_count = break_cells(
                 size_context,
                 win,
-                state.text,
-                crate::render::char_info(character),
+                line.line,
+                character.offset_from(state.text) as usize,
                 line.virtual_column,
             ) - 1;
             if state.code != 9 {

@@ -4,7 +4,7 @@ pub mod control;
 pub mod jump;
 pub mod retired;
 use super::viewport::{col_off, col_off2};
-use super::{field, load, plines};
+use super::{field, load, plines, with_buf_line_cstr};
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::arena::WindowId;
@@ -95,32 +95,26 @@ std::thread_local! {
 pub(super) fn with_mouse_state<R>(f: impl FnOnce(&mut MouseRuntimeState) -> R) -> R {
     MOUSE_STATE.with(|s| f(&mut s.borrow_mut()))
 }
-use super::plines::next;
 /// Convert a virtual column to a byte column in `w`'s line `n`.
 #[inline(never)]
 pub(crate) fn vcol2col(win: LiveWindow<'_>, n: i32, target: i32, add: Option<&mut i32>) -> i32 {
-    // SAFETY: `win` is a live window; `ci` stays in its NUL-terminated line `n`.
-    unsafe {
-        let line = crate::storage::memline::buf_line_ptr(win.buffer().expect("live w_buffer"), n);
-        let mut scratch = crate::input::empty_character_size_context(win);
-        let context = &mut scratch;
-        let typ = plines::init(context, n, line);
-        let mut ci = crate::render::char_info(line);
+    let (at, col) = with_buf_line_cstr(win.buffer().expect("live w_buffer"), n, |line| {
+        let mut cells = plines::LineCells::new(win, n, line, 0);
         let mut col = 0;
-        while col < target && *ci.ptr != 0 {
-            let size = plines::size_decoded(context, typ, ci, col);
-            let after = col + size.width;
+        while col < target && cells.byte() != 0 {
+            let after = col + cells.width(col);
             if after > target {
                 break;
             }
             col = after;
-            ci = next(ci);
+            cells.advance();
         }
-        if let Some(add_out) = add {
-            *add_out = target - col;
-        }
-        ci.ptr.offset_from(line) as i32
+        (cells.offset(), col)
+    });
+    if let Some(add_out) = add {
+        *add_out = target - col;
     }
+    at as i32
 }
 /// Compute buffer line and virtual column from window-relative mouse coordinates.
 pub fn reovim_mouse_comp_pos(
@@ -199,23 +193,18 @@ fn line_concealed(win: LiveWindow<'_>, n: i32) -> bool {
     reovim_display::decoration::reovim_decor_conceal_line(win, n - 1, false)
 }
 fn line_len(n: i32) -> i32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` and line `n` are valid.
-    unsafe {
-        let win = super::curwin();
-        let mut col = 0;
-        let mut line = crate::storage::memline::reovim_ml_get(n);
-        if *line != 0 {
-            loop {
-                let width = plines::chartabsize(win, line, col);
-                line = line.add(crate::grapheme::reovim_utfc_ptr2len(line) as usize);
-                if *line == 0 {
-                    break;
-                }
-                col += width;
-            }
+    let win = super::curwin();
+    let arabic = crate::value::mbyte::arabic_shaping();
+    with_buf_line_cstr(super::curbuf(), n, |line| {
+        let (mut at, mut col, mut width) = (0, 0, 0);
+        while line[at] != 0 {
+            // The last character does not count.
+            col += width;
+            width = plines::chartabsize(win, &line[at..], col);
+            at += super::cluster_len_in_cstr(line, at, arabic);
         }
         col
-    }
+    })
 }
 fn longest() -> i32 {
     let win = crate::value::window::host::curwin_live().expect("live curwin");

@@ -266,48 +266,56 @@ pub fn reovim_ins_eol(character: i32) -> bool {
 
 /// Backspace one step in Replace/VReplace mode up to `limit`.
 pub fn reovim_replace_do_bs(limit: i32) {
-    // SAFETY: Single-threaded editor runtime; replace-stack and current buffer services are live.
-    unsafe {
-        let mode = reovim_base::live_state::mode_state();
-        let character = super::reovim_replace_pop_if_nul();
-        if character > 0 {
-            let mut original_length = 0;
-            let mut original_cells = 0;
-            let mut start_column = 0;
-            if mode & 0x200 != 0 {
-                let win = crate::cursor::curwin();
-                update_cursor(|pos| {
-                    crate::cursor::plines::vcol(win, pos, None, Some(&mut start_column), None);
-                });
-                original_cells = cell_width(crate::cursor::curwin(), cursor_text(), start_column);
-            }
-            reovim_del_char_after_col(limit);
-            if mode & 0x200 != 0 {
-                original_length = text_length();
-            }
-            super::reovim_replace_pop_ins();
-            if mode & 0x200 != 0 {
-                let p = cursor_text();
-                let inserted_length = text_length() - original_length;
-                let mut column = start_column;
-                let mut index = 0;
-                while index < inserted_length {
-                    column += cell_width(crate::cursor::curwin(), p.add(index as usize), column);
-                    // Native counts cluster bytes from the original p on each iteration.
-                    index += crate::grapheme::reovim_utfc_ptr2len(p);
-                }
-                column -= start_column;
-                update_cursor(|pos| pos.col += inserted_length);
-                while column > original_cells && cursor_character() == 32 {
-                    delete_character(false);
-                    original_cells += 1;
-                }
-                update_cursor(|pos| pos.col -= inserted_length);
-            }
-            crate::storage::change::views::changed_bytes(cursor().line, cursor().col);
-        } else if character == 0 {
-            reovim_del_char_after_col(limit);
+    let mode = reovim_base::live_state::mode_state();
+    let character = super::reovim_replace_pop_if_nul();
+    if character > 0 {
+        let mut original_length = 0;
+        let mut original_cells = 0;
+        let mut start_column = 0;
+        if mode & 0x200 != 0 {
+            let win = crate::cursor::curwin();
+            update_cursor(|pos| {
+                crate::cursor::plines::vcol(win, pos, None, Some(&mut start_column), None);
+            });
+            let place = cursor();
+            original_cells = crate::cursor::with_buf_line_cstr(curbuf(), place.line, |line| {
+                cell_width(
+                    win,
+                    line.get(place.col as usize..).unwrap_or(&[]),
+                    start_column,
+                )
+            });
         }
+        reovim_del_char_after_col(limit);
+        if mode & 0x200 != 0 {
+            original_length = text_length();
+        }
+        super::reovim_replace_pop_ins();
+        if mode & 0x200 != 0 {
+            let inserted_length = text_length() - original_length;
+            let place = cursor();
+            let arabic = crate::value::mbyte::arabic_shaping();
+            let mut column = start_column;
+            crate::cursor::with_buf_line_cstr(curbuf(), place.line, |line| {
+                let text = line.get(place.col as usize..).unwrap_or(&[]);
+                // Native counts the bytes of the first character on each iteration.
+                let step = crate::cursor::cluster_len_in_cstr(text, 0, arabic).max(1);
+                for at in (0..inserted_length.max(0) as usize).step_by(step) {
+                    let rest = text.get(at..).unwrap_or(&[]);
+                    column += cell_width(crate::cursor::curwin(), rest, column);
+                }
+            });
+            column -= start_column;
+            update_cursor(|pos| pos.col += inserted_length);
+            while column > original_cells && cursor_character() == 32 {
+                delete_character(false);
+                original_cells += 1;
+            }
+            update_cursor(|pos| pos.col -= inserted_length);
+        }
+        crate::storage::change::views::changed_bytes(cursor().line, cursor().col);
+    } else if character == 0 {
+        reovim_del_char_after_col(limit);
     }
 }
 /// Backspace until cursor column reaches `column`.

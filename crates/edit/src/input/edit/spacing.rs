@@ -1,5 +1,6 @@
 //! Tab insertion composes Rust input/indent/memline ownership without a Native controller hop.
 use super::{buffer, cursor, set_cursor_col, text::CharacterSizeContext};
+use crate::cursor::plines::LineCells;
 use core::ptr;
 use reovim_state::typed_refs::BufferRef;
 /// `offsetof(buf_T,b_p_sw)`.
@@ -149,13 +150,9 @@ pub fn reovim_ins_tab() -> bool {
                 None,
                 None,
             );
-            let tab = c"\t".as_ptr().cast_mut().cast();
-            let mut context = crate::input::empty_character_size_context(crate::cursor::curwin());
-            let tab_char = crate::render::char_info(tab);
-            let mut typ = crate::cursor::plines::init(&mut context, 0, tab);
+            let mut tab = LineCells::new(crate::cursor::curwin(), 0, b"\t\0", 0);
             while matches!(*p, b' ' | b'\t') {
-                let width =
-                    crate::cursor::plines::size_decoded(&mut context, typ, tab_char, vcol).width;
+                let width = tab.width(vcol);
                 if vcol + width > wanted {
                     break;
                 }
@@ -176,15 +173,11 @@ pub fn reovim_ins_tab() -> bool {
             }
             if change_column >= 0 {
                 let mut replace_offset = 0;
-                typ = crate::cursor::plines::init(&mut context, 0, p);
-                while vcol < wanted && *p == 32 {
-                    vcol += crate::cursor::plines::size_decoded(
-                        &mut context,
-                        typ,
-                        crate::render::char_info(p),
-                        vcol,
-                    )
-                    .width;
+                let rest = core::ffi::CStr::from_ptr(p.cast()).to_bytes_with_nul();
+                let mut blanks = LineCells::new(crate::cursor::curwin(), 0, rest, 0);
+                while vcol < wanted && blanks.byte() == b' ' {
+                    vcol += blanks.width(vcol);
+                    blanks.advance_byte();
                     p = p.add(1);
                     replace_offset += 1;
                 }

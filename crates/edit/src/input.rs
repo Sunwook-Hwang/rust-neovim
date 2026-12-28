@@ -32,14 +32,13 @@ pub(crate) const fn empty_callback() -> crate::value::Callback {
     crate::value::Callback::None
 }
 
-/// The context that measures characters in `window`; `plines::init` gives it the line.
+/// The context that measures characters in `window`; `plines::init` prepares it for a line.
 #[inline]
 pub fn empty_character_size_context(
     window: reovim_state::typed_refs::LiveWindow<'_>,
 ) -> crate::decoration::CharacterSizeContext<'_> {
     crate::decoration::CharacterSizeContext {
         window,
-        line: ptr::null_mut(),
         tabstop: false,
         wrap_indent: false,
         indent_width: 0,

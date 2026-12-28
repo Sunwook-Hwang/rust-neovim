@@ -22,10 +22,6 @@ fn class(text: &core::ffi::CStr) -> i32 {
     crate::value::mbyte::class(text.to_bytes())
 }
 use crate::value::expression::text::is_word_char as word;
-fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    // SAFETY: `ci` holds a live grapheme cursor; grapheme break and arabic shaping globals are live.
-    unsafe { crate::render::reovim_utfc_next_direct(ci, crate::value::mbyte::arabic_shaping()) }
-}
 /// Handle `<BS>`, `<C-W>`, and `<C-U>` deletion in Insert/Replace mode.
 pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32) -> bool {
     // SAFETY: Single-threaded editor runtime; cursor, line ownership, and insert state are live.
@@ -176,23 +172,28 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 > = reovim_state::typed_refs::FieldOffset::new(TAB_CHARACTER);
                 let tabs = win_ref.read(reovim_state::typed_refs::win::LIST) == 0
                     || win_ref.read(WIN_TAB_CHAR) != 0;
-                let line = super::arrow::current_line();
-                let end = line.add(cursor().col as usize);
-                let mut column = 0;
-                let mut space_column = 0;
-                let mut ci = crate::render::char_info(line);
-                let mut blank = ci;
-                let mut previous = false;
-                while ci.ptr < end {
-                    let current = white(ci.chr.value);
-                    if !previous && current {
-                        blank = ci;
-                        space_column = column;
-                    }
-                    column += nowrap(crate::cursor::curbuf(), ci.ptr, tabs, column, ci.chr.value);
-                    ci = next(ci);
-                    previous = current;
-                }
+                let buffer = crate::cursor::curbuf();
+                let end = cursor().col as usize;
+                // The first of the blanks before the cursor, its column and the column of the cursor.
+                let (mut blank, mut space_column, column) =
+                    with_buf_line_cstr(buffer, cursor().line, |line| {
+                        let mut column = 0;
+                        let mut space_column = 0;
+                        let mut c = LineChar::decode(line, 0);
+                        let mut blank = c;
+                        let mut previous = false;
+                        while c.at < end {
+                            let current = white(c.value);
+                            if !previous && current {
+                                blank = c;
+                                space_column = column;
+                            }
+                            column += nowrap(buffer, &line[c.at..], tabs, column, c.value);
+                            c = next(line, c);
+                            previous = current;
+                        }
+                        (blank, space_column, column)
+                    });
                 let mut wanted = if column > 0 { column - 1 } else { 0 };
                 if reovim_base::option_values::SMARTTAB.get() && in_indent {
                     wanted -= wanted % spacing::shift();
@@ -203,21 +204,17 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         crate::cursor::curbuf().soft_tabstops(),
                     );
                 }
-                loop {
-                    let size = nowrap(
-                        crate::cursor::curbuf(),
-                        blank.ptr,
-                        tabs,
-                        space_column,
-                        blank.chr.value,
-                    );
-                    if space_column + size > wanted {
-                        break;
+                let stop = with_buf_line_cstr(buffer, cursor().line, |line| {
+                    loop {
+                        let text = line.get(blank.at..).unwrap_or(&[]);
+                        let size = nowrap(buffer, text, tabs, space_column, blank.value);
+                        if space_column + size > wanted {
+                            break blank.at as i32;
+                        }
+                        space_column += size;
+                        blank = next(line, blank);
                     }
-                    space_column += size;
-                    blank = next(blank);
-                }
-                let stop = blank.ptr.offset_from(line) as i32;
+                });
                 while cursor().col > stop {
                     crate::input::edit::edit_hf::decrement();
                     if reovim_base::live_state::mode_state() & 0x100 != 0 {
@@ -347,4 +344,8 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
     }
 }
 
-pub(crate) use crate::cursor::plines::charsize_nowrap as nowrap;
+use crate::cursor::{
+    plines::{charsize_nowrap as nowrap, next},
+    with_buf_line_cstr,
+};
+use crate::render::LineChar;

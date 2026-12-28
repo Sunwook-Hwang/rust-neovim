@@ -287,6 +287,41 @@ pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
     }
 }
 
+/// A character of a line: the byte at which it starts, its value, negative where the text is not
+/// valid UTF-8, and its bytes. A line ends at its first NUL or with its slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineChar {
+    pub at: usize,
+    pub value: i32,
+    pub len: usize,
+}
+
+impl LineChar {
+    #[inline]
+    pub fn decode(line: &[u8], at: usize) -> Self {
+        let (len, value) = char_info_slice(line.get(at..).unwrap_or(&[]));
+        Self { at, value, len }
+    }
+
+    /// The character after this one of `line` and its composing characters.
+    #[inline]
+    pub fn following(self, line: &[u8], arabic: bool) -> Self {
+        let mut previous = self.value;
+        let mut state = 0;
+        let mut at = self.at + self.len;
+        loop {
+            let next = Self::decode(line, at);
+            if line.get(at).is_none_or(u8::is_ascii)
+                || !crate::grapheme::composes(previous, next.value, &mut state, arabic)
+            {
+                return next;
+            }
+            previous = next.value;
+            at += next.len;
+        }
+    }
+}
+
 /// # Safety
 /// `cur.chr` is its decoded first character and all traversed positions are readable.
 pub unsafe fn reovim_utfc_next_direct(cur: StrCharInfo, arabic: bool) -> StrCharInfo {
@@ -799,6 +834,24 @@ mod tests {
             ptrlen2schar_slice(b"abc", |_| false, |_, _, _| false, |_| 99),
             (u32::from_ne_bytes([b'a', b'b', b'c', 0]), b'a' as i32)
         );
+    }
+
+    #[test]
+    fn line_char_passes_composing_characters_and_stops_at_the_end() {
+        let place = |value, at, len| LineChar { at, value, len };
+        let line = "a\u{301}\u{302}─x".as_bytes();
+        let first = LineChar::decode(line, 0);
+        assert_eq!(first, place(i32::from(b'a'), 0, 1));
+        let wide = first.following(line, false);
+        assert_eq!(wide, place(0x2500, 5, 3));
+        let last = wide.following(line, false);
+        assert_eq!(last, place(i32::from(b'x'), 8, 1));
+        // A slice ends as a NUL does, and the walk can stay there.
+        let end = last.following(line, false);
+        assert_eq!((end.at, end.value), (9, 0));
+        assert_eq!(end.following(line, false).value, 0);
+        assert_eq!(LineChar::decode(b"\x80\0", 0), place(-1, 0, 1));
+        assert_eq!(LineChar::decode(b"\xe2\x94", 0).value, -1);
     }
 
     #[test]

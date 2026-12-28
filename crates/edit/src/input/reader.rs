@@ -587,7 +587,7 @@ fn escape_position() -> ScreenPosition {
 fn column_after_text(window: LiveWindow<'_>, pos: Position) -> i32 {
     let mut context = crate::input::empty_character_size_context(window);
     with_line_walker(curbuf(), pos.line, |line| {
-        let fast = line.init_size(&mut context, pos.line);
+        let fast = crate::cursor::plines::init(&mut context, pos.line);
         let (mut at, mut column, mut found) = (0, 0, 0);
         while at < pos.col as usize {
             let (character, next) = line.char_at(at);

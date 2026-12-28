@@ -8,6 +8,7 @@ pub mod upcall_exports;
 pub mod viewport;
 pub(crate) use crate::fold::has_folding;
 use crate::input::edit::text::CharacterSizeContext;
+use crate::render::LineChar;
 pub(crate) use crate::storage::memline::{
     buf_line_len, buf_line_ptr, with_buf_line, with_buf_line_cstr,
 };
@@ -326,49 +327,6 @@ fn char_before_col_in_cstr(line_cstr: &[u8], col: i32) -> i32 {
     crate::utf8::decode_with_length_slice(&line_cstr[start..]).1
 }
 
-/// Pure Safe Rust initial grapheme-cluster `StrCharInfo` decoder over a NUL-terminated line slice.
-fn decode_cstr_char_info(bytes: &[u8], ptr: *mut u8) -> crate::render::StrCharInfo {
-    const CORRECTIONS: [u32; 7] = [
-        1 << 31,
-        1 << 31,
-        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
-    ];
-    let first = bytes.first().copied().unwrap_or(0);
-    if first < 0x80 {
-        return crate::render::StrCharInfo {
-            ptr,
-            chr: crate::render::CharInfo {
-                value: i32::from(first),
-                len: 1,
-            },
-        };
-    }
-    let len = crate::utf8::lead_length(first);
-    let check_count = len.max(2);
-    let mut code = u32::from(first);
-    let value = if let Some(seq) = bytes.get(1..check_count)
-        && seq.iter().all(|&b| b & 0xc0 == 0x80)
-    {
-        for &b in seq {
-            code = (code << 6).wrapping_add(u32::from(b));
-        }
-        code.wrapping_add(CORRECTIONS[len]) as i32
-    } else {
-        -1
-    };
-    crate::render::StrCharInfo {
-        ptr,
-        chr: crate::render::CharInfo {
-            value,
-            len: if value < 0 { 1 } else { len as i32 },
-        },
-    }
-}
-
 /// Pure Safe Rust grapheme cluster byte length at `col` within a NUL-terminated line slice.
 pub(crate) fn cluster_len_in_cstr(line_cstr: &[u8], col: usize, arabic_shaping: bool) -> usize {
     let tail = line_cstr.get(col..).unwrap_or(&[]);
@@ -503,15 +461,10 @@ fn buf_line_byte_at(b: LiveBuffer<'_>, line: i32, col: i32) -> Option<u8> {
 /// Safe grapheme-cluster cursor over a borrowed NUL-terminated memline buffer.
 pub(crate) struct LineWalker<'a> {
     bytes_with_nul: &'a [u8],
-    ci: crate::render::StrCharInfo,
+    at: LineChar,
 }
 
 impl LineWalker<'_> {
-    #[inline]
-    fn as_mut_ptr(&self) -> *mut u8 {
-        self.bytes_with_nul.as_ptr().cast_mut()
-    }
-
     #[inline]
     fn bytes_with_nul(&self) -> &[u8] {
         self.bytes_with_nul
@@ -523,26 +476,11 @@ impl LineWalker<'_> {
         &self.bytes_with_nul[..self.bytes_with_nul.len() - 1]
     }
 
-    /// Prepares `ctx` for the characters of this line. The result goes into `char_size`.
-    #[inline]
-    pub(crate) fn init_size(&self, ctx: &mut CharacterSizeContext<'_>, line: i32) -> bool {
-        plines::init(ctx, line, self.as_mut_ptr())
-    }
-
-    #[inline]
-    fn decode(&self, at: usize) -> crate::render::StrCharInfo {
-        decode_cstr_char_info(
-            &self.bytes_with_nul[at..],
-            self.as_mut_ptr().wrapping_add(at),
-        )
-    }
-
     /// The character at byte `at` and the offset of the character after it.
     #[inline]
     pub(crate) fn char_at(&self, at: usize) -> (i32, usize) {
-        let ci = self.decode(at);
-        let next = plines::next(ci);
-        (ci.chr.value, next.ptr as usize - self.as_mut_ptr() as usize)
+        let c = LineChar::decode(self.bytes_with_nul, at);
+        (c.value, plines::next(self.bytes_with_nul, c).at)
     }
 
     /// Cells the character at byte `at` takes when it starts at column `col`.
@@ -554,14 +492,13 @@ impl LineWalker<'_> {
         at: usize,
         col: i32,
     ) -> i32 {
-        plines::size_decoded(ctx, fast, self.decode(at), col).width
+        let c = LineChar::decode(self.bytes_with_nul, at);
+        plines::size_decoded(ctx, fast, self.bytes_with_nul, c, col).width
     }
 
     #[inline]
     pub(crate) fn offset(&self) -> usize {
-        (self.ci.ptr as usize)
-            .saturating_sub(self.as_mut_ptr() as usize)
-            .min(self.bytes_with_nul.len().saturating_sub(1))
+        self.at.at.min(self.bytes_with_nul.len().saturating_sub(1))
     }
 
     #[inline]
@@ -572,16 +509,16 @@ impl LineWalker<'_> {
     /// Moves the walk to the character that starts at byte `at`.
     #[inline]
     pub(crate) fn move_to(&mut self, at: usize) {
-        self.ci = self.decode(at);
+        self.at = LineChar::decode(self.bytes_with_nul, at);
     }
 
     /// The character the walk is at; the byte itself where the text is not valid.
     #[inline]
     pub(crate) fn character(&self) -> i32 {
-        if self.ci.chr.value < 0 {
+        if self.at.value < 0 {
             i32::from(self.bytes_with_nul[self.offset()])
         } else {
-            self.ci.chr.value
+            self.at.value
         }
     }
 
@@ -592,12 +529,12 @@ impl LineWalker<'_> {
         fast: bool,
         col: i32,
     ) -> CharSize {
-        plines::size_decoded(ctx, fast, self.ci, col)
+        plines::size_decoded(ctx, fast, self.bytes_with_nul, self.at, col)
     }
 
     #[inline]
     pub(crate) fn advance(&mut self) {
-        self.ci = plines::next(self.ci);
+        self.at = plines::next(self.bytes_with_nul, self.at);
     }
 }
 
@@ -608,8 +545,8 @@ pub(crate) fn with_line_walker<R>(
     f: impl FnOnce(LineWalker<'_>) -> R,
 ) -> R {
     with_buf_line_cstr(b, line, |bytes_with_nul| {
-        let ci = decode_cstr_char_info(bytes_with_nul, bytes_with_nul.as_ptr().cast_mut());
-        f(LineWalker { bytes_with_nul, ci })
+        let at = LineChar::decode(bytes_with_nul, 0);
+        f(LineWalker { bytes_with_nul, at })
     })
 }
 
@@ -755,7 +692,7 @@ fn coladvance2(
         }
         let virt = crate::input::state::reovim_virtual_active(w);
         let ve_outcome = with_line_walker(b, pos.line, |mut walker| {
-            let typ = plines::init(context, pos.line, walker.as_mut_ptr());
+            let typ = plines::init(context, pos.line);
             while col <= wcol && !walker.is_nul() {
                 let size = walker.char_size(context, typ, col);
                 csize = size.width;
@@ -1180,21 +1117,6 @@ mod tests {
         assert_eq!(char_before_col_in_cstr(b"abc\0", 1), i32::from(b'a'));
         assert_eq!(char_before_col_in_cstr(b"abc\0", 3), i32::from(b'c'));
         assert_eq!(char_before_col_in_cstr(b"abc\0", 4), -1);
-    }
-
-    #[test]
-    fn decode_cstr_char_info_matches_utf8_and_invalid_boundaries() {
-        let ascii = decode_cstr_char_info(b"abc\0", ptr::null_mut());
-        assert_eq!((ascii.chr.value, ascii.chr.len), (i32::from(b'a'), 1));
-
-        let nul = decode_cstr_char_info(b"\0", ptr::null_mut());
-        assert_eq!((nul.chr.value, nul.chr.len), (0, 1));
-
-        let box_char = decode_cstr_char_info(b"\xe2\x94\x80x\0", ptr::null_mut());
-        assert_eq!((box_char.chr.value, box_char.chr.len), (0x2500, 3));
-
-        let invalid = decode_cstr_char_info(b"\x80\0", ptr::null_mut());
-        assert_eq!((invalid.chr.value, invalid.chr.len), (-1, 1));
     }
 
     #[test]

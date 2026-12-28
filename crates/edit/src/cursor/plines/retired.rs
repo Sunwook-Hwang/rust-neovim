@@ -4,8 +4,8 @@
 //! `tests/display_retired_plines_move_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::*;
+use core::ffi::c_void;
 
-pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
 pub(super) use reovim_display::diff::retired::{
     diff_check_fill, diff_fill_between, diffopt_filler,
 };
@@ -33,6 +33,14 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  }
 }}
 type Window = *mut c_void;
+/// The first character of a text and the one behind it, for which twelve bytes are enough.
+///
+/// # Safety
+/// `p` points into a NUL-terminated text that does not change for `'a`.
+pub(crate) unsafe fn character_at<'a>(p: *const u8) -> &'a [u8] {
+    // SAFETY: the slice ends at the NUL of the text or before it.
+    unsafe { core::slice::from_raw_parts(p, crate::ffi::libc_ext::strnlen(p.cast(), 12)) }
+}
 /// The live window a C entry point is called with.
 ///
 /// # Safety
@@ -42,12 +50,12 @@ unsafe fn window<'a>(w: Window) -> LiveWindow<'a> {
     // SAFETY: the caller gives a live window.
     unsafe { LiveWindow::from_raw(w) }.expect("live window pointer")
 }
-entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,chartabsize(window(w),p,col));
-entry!("linetabsize_col",entry_linetabsize_col,(col:i32,s:*mut u8)->i32,linetabsize_col(col,s));
+entry!("win_chartabsize",entry_win_chartabsize,(w:Window,p:*mut u8,col:i32)->i32,chartabsize(window(w),character_at(p),col));
+entry!("linetabsize_col",entry_linetabsize_col,(col:i32,s:*mut u8)->i32,linetabsize_col(col,CStr::from_ptr(s.cast())));
 entry!("linetabsize",entry_linetabsize,(w:Window,n:i32)->i32,linetabsize(window(w),n));
 entry!("linetabsize_eol",entry_linetabsize_eol,(w:Window,n:i32)->i32,linetabsize_eol(window(w),n));
 entry!("charsize_nowrap",entry_charsize_nowrap,(b:*mut c_void,cur:*const u8,use_tab:bool,col:i32,ch:i32)->i32,
-    charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),cur,use_tab,col,ch));
+    charsize_nowrap(LiveBuffer::from_raw(b).expect("live buffer pointer"),character_at(cur),use_tab,col,ch));
 entry!("getvcol",entry_getvcol,(w:Window,pos:*mut Position,start:*mut i32,cursor:*mut i32,end:*mut i32)->(),
     vcol(window(w),&mut *pos,start.as_mut(),cursor.as_mut(),end.as_mut()));
 entry!("getvcol_nolist",entry_getvcol_nolist,(pos:*mut Position)->i32,getvcol_nolist(&mut *pos));
