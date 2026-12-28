@@ -17,17 +17,10 @@ pub(crate) mod stack;
 // C-unwind; plain C would prohibit propagation across the Rust boundary.
 // Potentially throwing calls retain only borrowed or Native-owned POD state.
 
-#[derive(Clone, Copy)]
-enum CDeallocator {
-    XFree,
-    LibcFree,
-}
-
-/// RAII guard for uniquely owned C-allocated buffers (`xfree` or `libc::free`),
+/// RAII guard for uniquely owned `xmalloc`/`xfree`-allocated buffers,
 /// guaranteeing cleanup across early returns and `C-unwind` Lua error propagation.
 pub(crate) struct OwnedCAlloc<T> {
     ptr: *mut T,
-    dealloc: CDeallocator,
 }
 
 impl<T> OwnedCAlloc<T> {
@@ -36,21 +29,7 @@ impl<T> OwnedCAlloc<T> {
     /// # Safety
     /// If `ptr` is non-null, it must be uniquely owned and freeable via `crate::allocation::xfree`.
     pub(crate) const unsafe fn from_xmalloc(ptr: *mut T) -> Self {
-        Self {
-            ptr,
-            dealloc: CDeallocator::XFree,
-        }
-    }
-
-    /// Wrap a nullable `libc::malloc`/`libc::free`-owned pointer.
-    ///
-    /// # Safety
-    /// If `ptr` is non-null, it must be uniquely owned and freeable via `crate::ffi::libc_ext::free`.
-    pub(crate) const unsafe fn from_libc(ptr: *mut T) -> Self {
-        Self {
-            ptr,
-            dealloc: CDeallocator::LibcFree,
-        }
+        Self { ptr }
     }
 
     pub(crate) const fn as_ptr(&self) -> *const T {
@@ -66,12 +45,9 @@ impl<T> Drop for OwnedCAlloc<T> {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
             // SAFETY: Constructor contract guarantees `self.ptr` is uniquely owned and freeable
-            // via the selected deallocator (`xfree` or `libc::free`).
+            // via `crate::allocation::xfree`.
             unsafe {
-                match self.dealloc {
-                    CDeallocator::XFree => crate::allocation::xfree(self.ptr.cast()),
-                    CDeallocator::LibcFree => crate::ffi::libc_ext::free(self.ptr.cast()),
-                }
+                crate::allocation::xfree(self.ptr.cast());
             }
             self.ptr = core::ptr::null_mut();
         }

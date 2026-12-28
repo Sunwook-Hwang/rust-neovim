@@ -152,7 +152,7 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
                 native_thread::uv_thread_join((*n.thread).tid);
                 (*n.thread).tid = 0;
             }
-            let s = LuvStack::from_raw(n.owner_l);
+            let s = LuvStack::from_lua(crate::lua::stack::LuaStack::from_raw(n.owner_l));
             release_parent_refs(s, &n.parent_refs);
             if n.thread_ref != NOREF {
                 s.inner().unref_registry(REGISTRY, n.thread_ref);

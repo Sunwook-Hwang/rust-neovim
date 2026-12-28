@@ -102,8 +102,9 @@ fn collect_stdio(s: LuvStack, source: i32) -> Result<Vec<uv::Stdio>, SpawnArgErr
             NUMBER => uv::Stdio::inherited_fd(s.to_integer(-1) as i32),
             USERDATA => {
                 let st = handle::check::<Stream>(s, -1);
-                // SAFETY: `stream::check` validated the live `uv_stream_t` handle on the stack.
-                unsafe { uv::Stdio::from_stream(i, st.native().as_ptr()) }
+                let mut fd = 0;
+                let status = native::uv_fileno(st.native().any(), &mut fd);
+                uv::Stdio::from_stream_status(i, st.native().as_ptr(), status)
             }
             _ => {
                 return Err(SpawnArgErr {

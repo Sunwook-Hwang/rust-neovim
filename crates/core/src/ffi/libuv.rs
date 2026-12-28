@@ -402,9 +402,27 @@ impl OwnedLoop {
     }
 
     #[inline]
+    pub fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+
+    #[inline]
     pub fn as_loop(&self) -> Loop<'_> {
         let storage = self.0.as_ref().expect("OwnedLoop is live until closed");
         Loop(storage.non_null(), PhantomData)
+    }
+
+    /// Attempts `uv_loop_close`, freeing storage on success and keeping the loop intact on `UV_EBUSY`.
+    pub fn try_close(&mut self) -> i32 {
+        let Some(storage) = self.0.as_ref() else {
+            return 0;
+        };
+        // SAFETY: `storage` was initialized in `new` and has not yet been closed.
+        let status = unsafe { uv_loop_close_typed(Loop(storage.non_null(), PhantomData)) };
+        if status == 0 {
+            let _ = self.0.take();
+        }
+        status
     }
 
     pub fn close(mut self) -> i32 {
@@ -412,13 +430,11 @@ impl OwnedLoop {
     }
 
     fn close_inner(&mut self) -> i32 {
-        let Some(storage) = self.0.take() else {
-            return 0;
-        };
-        // SAFETY: `storage` was initialized in `new`; if libuv refuses close (handles still
-        // attached), we leak `storage` so no live handle can dangle.
-        let status = unsafe { uv_loop_close_typed(Loop(storage.non_null(), PhantomData)) };
-        if status != 0 {
+        let status = self.try_close();
+        if status != 0
+            && let Some(storage) = self.0.take()
+        {
+            // Handles still attached: leak storage rather than letting them dangle.
             core::mem::forget(storage);
         }
         status

@@ -2197,7 +2197,6 @@ pub extern "C" fn reovim_did_set_keymap(args: &mut OptionSet<'_>) -> *const u8 {
     result
 }
 
-#[allow(non_snake_case)]
 pub extern "C" fn reovim_did_set_background(args: &mut OptionSet<'_>) -> *const u8 {
     let result = reovim_did_set_str_generic(args);
     if !result.is_null() {

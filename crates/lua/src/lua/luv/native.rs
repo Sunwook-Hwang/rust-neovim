@@ -104,10 +104,10 @@ impl<'h, K: Kind> Fresh<'h, K> {
 pub(in crate::lua) struct Loop(NonNull<c_void>);
 
 impl Loop {
-    /// # Safety
-    /// `raw` is an initialized loop. It is closed only by the module that got this value.
-    pub(in crate::lua) unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw)
+    /// Borrows the raw `uv_loop_t` pointer of an owned Lua-private `OwnedLoop`.
+    pub(super) fn from_owned(owned: &crate::ffi::libuv::OwnedLoop) -> Self {
+        let raw = owned.as_loop().as_ptr();
+        Self(NonNull::new(raw).expect("OwnedLoop is live"))
     }
 
     /// The loop of the editor, which is a static and was started before Lua.

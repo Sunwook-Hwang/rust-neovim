@@ -33,8 +33,20 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 ///
 fn luv_loop_close(s: LuvStack) -> i32 {
     let loop_ = super::context(s).get().open_loop(s);
-    // SAFETY: on success the context forgets the loop.
-    let status = unsafe { uv::uv_loop_close(loop_) };
+    s.get_registry_field(super::module::OWNED_LOOP_KEY);
+    let status = if s.type_at(-1) == 7 {
+        let status = s.inner().with_boxed_mut::<crate::ffi::libuv::OwnedLoop, _>(
+            -1,
+            super::module::LOOP_META,
+            crate::ffi::libuv::OwnedLoop::try_close,
+        );
+        s.pop(1);
+        status.unwrap_or(0)
+    } else {
+        s.pop(1);
+        // SAFETY: borrowed loop (editor main loop); on success the context forgets it.
+        unsafe { uv::uv_loop_close(loop_) }
+    };
     if status >= 0 {
         super::set_loop_stack(s, None);
     }

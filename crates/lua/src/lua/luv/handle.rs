@@ -12,7 +12,6 @@ use super::{
 use core::{
     ffi::CStr,
     marker::PhantomData,
-    mem::ManuallyDrop,
     ops::Deref,
     ptr::{self, NonNull},
     sync::atomic::{AtomicI32, AtomicPtr, Ordering::Relaxed},
@@ -24,7 +23,18 @@ use super::req;
 use super::request::{Ready, Submitted};
 use super::thread_arg::ThreadArg;
 use crate::event::loop_state::TurnsAreSeen;
+use crate::runtime_rs::uv::luv_stream::Buffer;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+
+/// Process-wide table of live handles keyed by their `uv_handle_t` address.
+/// Holds libuv's `Arc` count from `setup` until `HandleData::free`, so `HandleData::of` and
+/// `slot` resolve handles safely across threads (`uv_async`) without `Arc::from_raw`.
+static LIVE_HANDLES: OnceLock<RwLock<BTreeMap<usize, Arc<HandleData>>>> = OnceLock::new();
+
+fn live_handles() -> &'static RwLock<BTreeMap<usize, Arc<HandleData>>> {
+    LIVE_HANDLES.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
 
 /// Typed per-handle auxiliary state.
 pub(super) enum HandleExtra {
@@ -44,15 +54,14 @@ pub(super) struct HandleData {
     pub(super) extra: HandleExtra,
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
-    /// The count of libuv, given back when the handle is freed.
-    // Not a Mutex: that allocates on macOS, for every handle.
-    held: RwLock<Option<Arc<HandleData>>>,
     own: Allocated,
     /// The handle that has the requests made after close(). `None` in the cell: the close callback
     /// ran, and none is made any more.
     stand_in: OnceLock<Option<Allocated>>,
     /// The datagrams that libuv takes after close() and never sends.
     unsent: RwLock<Vec<Unsent>>,
+    /// Reusable read/recv buffer owned by this handle (eliminates per-read libc malloc/free).
+    read_buf: RwLock<Vec<u8>>,
 }
 
 struct Unsent {
@@ -193,6 +202,10 @@ impl<K: Submits> Live<K> {
         }
         let made = Allocated::from(storage);
         uv::uv_handle_set_data(self.in_storage(&made).any(), self.address());
+        live_handles()
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(made.raw.load(Relaxed).addr(), Arc::clone(&self.0));
         Some(made)
     }
 }
@@ -261,14 +274,17 @@ fn setup<K: Kind>(s: LuvStack, ctx: Ctx, storage: OwnedUvStorage, extra: HandleE
         ctx: AtomicPtr::new(ctx.0),
         extra,
         rooted_userdata: reference,
-        held: RwLock::default(),
         own: storage.into(),
         stand_in: OnceLock::new(),
         unsent: RwLock::default(),
+        read_buf: RwLock::default(),
     });
-    *data.held.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&data));
-    let live = Live::<K>(data, PhantomData);
+    let live = Live::<K>(Arc::clone(&data), PhantomData);
     uv::uv_handle_set_data(live.native().any(), live.address());
+    live_handles()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(live.own.raw.load(Relaxed).addr(), data);
     s.get_registry_field(c"LUV_HANDLES");
     s.inner().push_lightuserdata(live.address());
     s.push_bool(true);
@@ -280,14 +296,52 @@ fn setup<K: Kind>(s: LuvStack, ctx: Ctx, storage: OwnedUvStorage, extra: HandleE
 impl HandleData {
     /// The data of a handle that `setup` registered; none before that.
     pub(super) fn of<K>(handle: Native<'_, K>) -> Option<Live<K>> {
-        let data = uv::uv_handle_get_data(handle.any()).cast::<HandleData>();
-        if data.is_null() {
-            return None;
+        let addr = handle.as_ptr().addr();
+        let data = live_handles()
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&addr)
+            .cloned()?;
+        Some(Live(data, PhantomData))
+    }
+
+    /// Gives libuv's `on_alloc` callback a slice of this handle's reusable read buffer.
+    pub(super) fn allocate_read_buf(&self, size: usize, buffer: &mut Buffer) {
+        if size == 0 {
+            *buffer = Buffer::new(ptr::null_mut(), 0);
+            return;
         }
-        // SAFETY: `setup` stored the address of the `Arc`, and the handle holds one count of it
-        // for as long as it is not freed. `ManuallyDrop` leaves that count where it is.
-        let held = ManuallyDrop::new(unsafe { Arc::from_raw(data) });
-        Some(Live(Arc::clone(&held), PhantomData))
+        let mut buf = self
+            .read_buf
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if buf.len() < size {
+            buf.resize(size, 0);
+        }
+        *buffer = Buffer::new(buf.as_mut_ptr(), size);
+    }
+
+    /// Borrows the filled slice inside this handle's read buffer (supporting `UDP_MMSG_CHUNK`
+    /// sub-slices at an offset inside the shared buffer). Drops the lock before returning.
+    pub(super) fn with_read_slice(
+        &self,
+        buffer: Option<&Buffer>,
+        len: usize,
+        f: impl FnOnce(&[u8]),
+    ) {
+        let Some(buffer) = buffer.filter(|b| !b.base.is_null() && len > 0) else {
+            f(&[]);
+            return;
+        };
+        let buf = self.read_buf.read().unwrap_or_else(PoisonError::into_inner);
+        let slice = buffer
+            .base
+            .addr()
+            .checked_sub(buf.as_ptr().addr())
+            .and_then(|offset| offset.checked_add(len).map(|end| (offset, end)))
+            .and_then(|(offset, end)| buf.get(offset..end))
+            .unwrap_or(&[]);
+        f(slice);
     }
 
     /// The value of libuv's data slot, and the key in `LUV_HANDLES`.
@@ -350,12 +404,22 @@ impl HandleData {
         s.push_nil();
         s.raw_set(-3);
         s.pop(1);
-        let held = self
-            .held
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        drop(held);
+        let own_addr = self.own.raw.load(Relaxed).addr();
+        let stand_in_addr = self
+            .stand_in
+            .get()
+            .and_then(Option::as_ref)
+            .map(|s| s.raw.load(Relaxed).addr());
+        let removed = {
+            let mut live = live_handles()
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            (
+                live.remove(&own_addr),
+                stand_in_addr.and_then(|addr| live.remove(&addr)),
+            )
+        };
+        drop(removed);
     }
 }
 
@@ -367,10 +431,16 @@ fn clear_slot(s: LuvStack, index: i32) {
 
 /// The handle in the pointer-sized userdata at `index`.
 fn slot(s: LuvStack, index: i32) -> Option<Live> {
-    let raw = NonNull::new(s.inner().read_copy_userdata::<RawHandle>(index)?)?;
-    // SAFETY: the caller has compared the metatable: `alloc` wrote the slot, and `free` clears it.
-    // The copy in a worker VM is valid as long as the owner keeps the handle open, as in luv.
-    HandleData::of(unsafe { Native::<Handle>::from_raw(raw) })
+    let raw = s.inner().read_copy_userdata::<RawHandle>(index)?;
+    if raw.is_null() {
+        return None;
+    }
+    let data = live_handles()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&raw.addr())
+        .cloned()?;
+    Some(Live(data, PhantomData))
 }
 
 #[inline(never)]
@@ -697,8 +767,10 @@ pub(super) fn create<K: Kind>(
 /// Create a process handle for `uv_spawn`, which initializes the rest of it.
 pub(super) fn new_process(s: LuvStack) -> Live<uv::Process> {
     let mut storage = alloc::<uv::Process>(s);
-    // SAFETY: zeroed storage of a process handle, of which this writes the type.
-    unsafe { crate::runtime_rs::uv::luv_process::prepare(storage.as_mut_ptr()) };
+    storage.write_i32_at(
+        crate::runtime_rs::uv::luv_process::HANDLE_TYPE_OFFSET,
+        crate::runtime_rs::uv::luv_process::UV_PROCESS_KIND,
+    );
     setup(s, super::context(s), storage, HandleExtra::None)
 }
 

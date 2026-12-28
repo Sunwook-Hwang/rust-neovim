@@ -655,16 +655,6 @@ impl<'a> ValueRef<'a> {
         Self(value)
     }
 
-    /// Wraps a non-null raw `*const Value` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a valid, initialized `Value` for lifetime `'a`.
-    #[inline]
-    pub unsafe fn from_raw(ptr: *const Value) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
-        unsafe { ptr.as_ref().map(Self) }
-    }
-
     /// Returns the raw pointer for legacy interop.
     #[inline]
     pub const fn as_ptr(self) -> *mut Value {
@@ -875,14 +865,10 @@ impl<'a> EvalArgs<'a> {
 pub struct ListMut<'a>(&'a mut List);
 
 impl<'a> ListMut<'a> {
-    /// Wraps a non-null raw `*mut List` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `List` valid for `'a` on the editor main thread.
+    /// Wraps a borrowed `&mut List` without `unsafe`.
     #[inline]
-    pub unsafe fn from_raw(ptr: *mut List) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
-        unsafe { ptr.as_mut().map(Self) }
+    pub const fn from_mut(list: &'a mut List) -> Self {
+        Self(list)
     }
 
     /// Allocates a new empty list with capacity hint `len` (`tv_list_alloc`).

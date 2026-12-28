@@ -99,6 +99,14 @@ impl OwnedUvStorage {
     pub(super) fn byte_len(&self) -> usize {
         self.0.len() * 16
     }
+
+    /// Writes a native-endian `i32` at an aligned byte offset within one 16-byte chunk.
+    pub(super) fn write_i32_at(&mut self, offset: usize, value: i32) {
+        let chunk = offset / 16;
+        let rem = offset % 16;
+        debug_assert!(rem + 4 <= 16);
+        self.0[chunk].0[rem..rem + 4].copy_from_slice(&value.to_ne_bytes());
+    }
 }
 
 /// Validate a `uv_async` Lua userdata at `index` and return its underlying `uv_async_t` pointer.
@@ -274,17 +282,35 @@ fn context(s: LuvStack) -> Ctx {
     Ctx(ctx.cast())
 }
 
-/// Borrow the VM's registry-owned `LuvCtx` mutably without exposing raw `*mut LuvCtx` dereferences.
+/// Borrow the VM's registry-owned `LuvCtx` mutably by copying it out of the userdata and writing it back.
 fn with_ctx_mut<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&mut LuvCtx<'l>) -> R) -> R {
-    let ctx = context(s);
-    // SAFETY: `context(s)` returns the live registry-owned `LuvCtx` for this single-threaded Lua VM.
-    let ctx_ref = unsafe { &mut *ctx.0.cast::<LuvCtx<'l>>() };
-    f(ctx_ref)
+    let _ = context(s);
+    s.push_cstr(c"luv_context");
+    s.raw_get(REGISTRY);
+    let mut ctx = s
+        .inner()
+        .read_copy_userdata::<LuvCtx<'l>>(-1)
+        .expect("initialized luv_context");
+    s.pop(1);
+    let result = f(&mut ctx);
+    s.push_cstr(c"luv_context");
+    s.raw_get(REGISTRY);
+    s.inner().write_copy_userdata(-1, ctx);
+    s.pop(1);
+    result
 }
 
 /// Borrow the VM's registry-owned `LuvCtx` immutably.
 fn with_ctx<'l, R>(s: LuvStack<'l>, f: impl FnOnce(&LuvCtx<'l>) -> R) -> R {
-    with_ctx_mut(s, |c| f(c))
+    let _ = context(s);
+    s.push_cstr(c"luv_context");
+    s.raw_get(REGISTRY);
+    let ctx = s
+        .inner()
+        .read_copy_userdata::<LuvCtx<'l>>(-1)
+        .expect("initialized luv_context");
+    s.pop(1);
+    f(&ctx)
 }
 
 /// Set the editor's borrowed loop on a live `LuaStack` before opening the module.

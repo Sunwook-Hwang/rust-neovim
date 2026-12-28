@@ -144,7 +144,7 @@ fn win_id2win_live(id: i32) -> i32 {
     0
 }
 /// Pure Safe Rust collector of window handles displaying buffer `bufnr`.
-fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &mut ListMut<'_>) {
+pub(super) fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &mut ListMut<'_>) {
     let n = arg.map_or(0, ValueRef::number_or_zero) as i32;
     let mut tp_cur = reovim_base::tabpage_store::first();
     while let Some(tp) = tp_cur {
@@ -156,16 +156,6 @@ fn win_findbuf_live(arg: Option<ValueRef<'_>>, list: &mut ListMut<'_>) {
             wp_cur = wp.next();
         }
         tp_cur = tp.next();
-    }
-}
-
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_win_findbuf(args: *mut Value, list: *mut List) {
-    // SAFETY: Caller passes valid `Value` and `List` pointers on the editor main thread.
-    let (arg, list) = unsafe { (ValueRef::from_raw(args), ListMut::from_raw(list)) };
-    if let Some(mut list) = list {
-        win_findbuf_live(arg, &mut list);
     }
 }
 /// Pure Safe Rust lookup of a live window in `tp` (defaulting to current tabpage) by 1-based number
@@ -212,14 +202,6 @@ pub fn find_win_by_nr_or_id_live<'a>(
         find_win_by_nr_live_view(val.number_or_minus_one() as i32, None)
     }
 }
-
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void {
-    // SAFETY: Caller passes a valid `Value` pointer on the editor main thread.
-    let val = unsafe { ValueRef::from_raw(arg) };
-    find_win_by_nr_or_id_live(val).map_or(ptr::null_mut(), |w| w.as_ptr())
-}
 /// Pure Safe Rust lookup of a window by `(winnr, tabnr)` Vimscript arguments.
 pub fn find_tabwin_live<'a>(
     w: Option<ValueRef<'_>>,
@@ -240,13 +222,6 @@ pub fn find_tabwin_live<'a>(
         _ => reovim_base::live_state::current_tab()?,
     };
     find_win_by_nr_live_view(w.number_or_minus_one() as i32, Some(tp))
-}
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void {
-    // SAFETY: Caller passes valid `Value` pointers on the editor main thread.
-    let (wv, tv) = unsafe { (ValueRef::from_raw(w), ValueRef::from_raw(t)) };
-    find_tabwin_live(wv, tv).map_or(ptr::null_mut(), |win| win.as_ptr())
 }
 /// Pure Safe Rust recursive serializer for `winlayout()` frame trees.
 fn get_framelayout_live(fr: FrameId, list: &mut ListMut<'_>, outer: bool) {

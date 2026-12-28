@@ -76,58 +76,24 @@ fn accept(s: LuvStack) -> i32 {
     s.push_result(client.native().if_open(accept))
 }
 
-/// The bytes that `allocate_bytes` gave to a read, freed with this value.
-pub(super) struct ReadBytes(crate::lua::OwnedCAlloc<u8>, usize);
-
-impl ReadBytes {
-    /// # Safety
-    /// `allocate_bytes` gave the memory of `buffer`, and libuv wrote `len` bytes to it. Nothing
-    /// else frees it.
-    pub(super) unsafe fn new(buffer: &Buffer, len: usize) -> Self {
-        // SAFETY: as the caller says.
-        Self(
-            unsafe { crate::lua::OwnedCAlloc::from_libc(buffer.base) },
-            len,
-        )
+extern "C-unwind" fn allocate_read(stream: Native<'_, Stream>, size: usize, buffer: &mut Buffer) {
+    if let Some(data) = HandleData::of(stream) {
+        data.allocate_read_buf(size, buffer);
+    } else {
+        *buffer = Buffer::new(core::ptr::null_mut(), 0);
     }
-
-    pub(super) fn as_slice(&self) -> &[u8] {
-        if self.1 == 0 || self.0.is_null() {
-            return &[];
-        }
-        // SAFETY: `new` was told that the allocation has this many bytes.
-        unsafe { core::slice::from_raw_parts(self.0.as_ptr(), self.1) }
-    }
-}
-
-/// Give a read `size` bytes that `ReadBytes` frees, or none when there is no memory.
-pub(super) fn allocate_bytes(size: usize, buffer: &mut Buffer) {
-    // SAFETY: malloc takes any size.
-    let bytes: *mut u8 = unsafe { libc::malloc(size) }.cast();
-    *buffer = Buffer::new(bytes, if bytes.is_null() { 0 } else { size });
-}
-
-extern "C-unwind" fn allocate_read(_: Native<'_, Stream>, size: usize, buffer: &mut Buffer) {
-    allocate_bytes(size, buffer);
 }
 
 extern "C-unwind" fn on_read(stream: Native<'_, Stream>, nread: isize, buffer: &Buffer) {
     let action = classify_read_result(nread);
-    let len = match action {
-        ReadAction::Data(len) => len,
-        _ => 0,
-    };
-    // SAFETY: a read ends with the buffer of `allocate_read` and the number of bytes in it.
-    let bytes = unsafe { ReadBytes::new(buffer, len) };
     let Some(data) = HandleData::of(stream) else {
         return;
     };
     let s = data.stack();
-    if let ReadAction::Data(_) = action {
+    if let ReadAction::Data(len) = action {
         s.push_nil();
-        s.push_bytes(bytes.as_slice());
+        data.with_read_slice(Some(buffer), len, |bytes| s.push_bytes(bytes));
     }
-    drop(bytes);
     let nargs = match action {
         ReadAction::Ignore => return,
         ReadAction::Eof => 0,

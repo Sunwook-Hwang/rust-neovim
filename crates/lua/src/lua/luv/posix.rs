@@ -562,7 +562,3 @@ impl Default for addrinfo {
         }
     }
 }
-
-pub(super) use crate::ffi::libc_ext::malloc;
-#[cfg(unix)]
-pub(super) use crate::ffi::libc_ext::{setgid, setuid};

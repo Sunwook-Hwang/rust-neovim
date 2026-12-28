@@ -1,7 +1,6 @@
 //! Rust `luv` UDP handle (`uv_udp`).
 
 use super::posix as libc;
-use core::mem::ManuallyDrop;
 use core::mem::size_of;
 
 use crate::runtime_rs::uv::luv_stream::Buffer;
@@ -23,11 +22,6 @@ pub fn sockaddr_copy_len(sa_family: i32) -> usize {
     } else {
         size_of::<libc::sockaddr_in>()
     }
-}
-
-/// Pure Safe Rust check for whether a UDP receive buffer should be freed immediately.
-pub fn udp_recv_should_free_buf(flags: u32) -> bool {
-    flags & UDP_MMSG_CHUNK == 0
 }
 
 /// Pure Safe Rust flag composition for `uv_udp_init_ex`.
@@ -95,16 +89,20 @@ pub(super) const METHODS: &[SafeMethod] = &[
 /// Register `uv_udp` metatable and module functions.
 ///
 extern "C-unwind" fn udp_alloc_cb(udp: Native<'_, Udp>, suggested: usize, buffer: &mut Buffer) {
+    let Some(data) = HandleData::of(udp) else {
+        *buffer = Buffer::new(core::ptr::null_mut(), 0);
+        return;
+    };
     let len = if uv::uv_udp_using_recvmmsg(udp) != 0 {
-        let count = match HandleData::of(udp).as_ref().map(|data| &data.extra) {
-            Some(&HandleExtra::UdpMmsgs(n)) => n,
+        let count = match &data.extra {
+            &HandleExtra::UdpMmsgs(n) => n,
             _ => 0,
         };
         udp_mmsg_alloc_len(count)
     } else {
         suggested
     };
-    stream::allocate_bytes(len, buffer);
+    data.allocate_read_buf(len, buffer);
 }
 
 extern "C-unwind" fn udp_recv_cb(
@@ -114,36 +112,20 @@ extern "C-unwind" fn udp_recv_cb(
     address: Option<Address<'_>>,
     flags: u32,
 ) {
-    let len = usize::try_from(nread).unwrap_or(0);
-    // A recvmmsg chunk points inside a shared buffer, which a last call without data frees.
-    let owned = flags & UDP_MMSG_FREE != 0 || udp_recv_should_free_buf(flags);
-    // SAFETY: the buffer is that of `udp_alloc_cb`, or a chunk of it that is not freed here.
-    let bytes = buffer.map(|buffer| unsafe { stream::ReadBytes::new(buffer, len) });
-    let bytes = bytes.map(|bytes| {
-        if owned {
-            Ok(bytes)
-        } else {
-            Err(ManuallyDrop::new(bytes))
-        }
-    });
     if flags & UDP_MMSG_FREE != 0 {
         return;
     }
     let Some(data) = HandleData::of(udp) else {
         return;
     };
+    let len = usize::try_from(nread).unwrap_or(0);
     let s = data.stack();
     s.push_status(if nread < 0 { nread as i32 } else { 0 });
     if nread < 0 || (nread == 0 && address.is_none()) {
         s.push_nil();
     } else {
-        s.push_bytes(match &bytes {
-            Some(Ok(bytes)) => bytes.as_slice(),
-            Some(Err(bytes)) => bytes.as_slice(),
-            None => &[],
-        });
+        data.with_read_slice(buffer, len, |bytes| s.push_bytes(bytes));
     }
-    drop(bytes);
     match address {
         Some(address) => _ = push_sockaddr(s, &address.to_storage()),
         None => s.push_nil(),
@@ -545,12 +527,11 @@ fn luv_udp_get_send_queue_count(s: LuvStack) -> i32 {
 #[cfg(test)]
 mod udp_safe_tests {
     use super::{
-        UDP_MMSG_CHUNK, UDP_PARTIAL, UDP_RECVMMSG, libc, size_of, sockaddr_copy_len,
-        udp_init_flags, udp_mmsg_alloc_len, udp_recv_should_free_buf,
+        UDP_RECVMMSG, libc, size_of, sockaddr_copy_len, udp_init_flags, udp_mmsg_alloc_len,
     };
 
     #[test]
-    fn sockaddr_copy_len_and_recv_free_flag_match_contract() {
+    fn sockaddr_copy_len_matches_contract() {
         assert_eq!(
             sockaddr_copy_len(libc::AF_INET6),
             size_of::<libc::sockaddr_in6>()
@@ -559,10 +540,6 @@ mod udp_safe_tests {
             sockaddr_copy_len(libc::AF_INET),
             size_of::<libc::sockaddr_in>()
         );
-        assert!(udp_recv_should_free_buf(0));
-        assert!(udp_recv_should_free_buf(UDP_PARTIAL));
-        assert!(!udp_recv_should_free_buf(UDP_MMSG_CHUNK));
-        assert!(!udp_recv_should_free_buf(UDP_PARTIAL | UDP_MMSG_CHUNK));
     }
 
     #[test]

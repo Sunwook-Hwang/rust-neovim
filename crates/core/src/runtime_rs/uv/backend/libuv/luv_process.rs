@@ -1,7 +1,7 @@
 //! Native process options for Lua-owned streams and process handles.
 
 pub use super::process::Options;
-use super::{legacy, luv_handle, process::StdioData};
+use super::{legacy, process::StdioData};
 use crate::runtime_rs::uv::error::UvError;
 use core::{
     ffi::{c_char, c_void},
@@ -44,21 +44,20 @@ impl Stdio {
             data: StdioData { fd },
         }
     }
-    pub unsafe fn from_stream(index: usize, h: *mut c_void) -> Self {
+    /// Builds a stdio entry for `stream` from the status code returned by `uv_fileno`.
+    pub fn from_stream_status(index: usize, h: *mut c_void, fileno_status: i32) -> Self {
         const BAD_FD: i32 = if cfg!(windows) { -4083 } else { -9 };
-        // SAFETY: the caller supplies a live concrete TCP, TTY, or pipe handle.
-        let flags = match unsafe { luv_handle::fileno(h) } {
-            Err(status) if status == UvError::INVALID.0 || status == BAD_FD => {
-                let mut flags = 1; // UV_CREATE_PIPE
-                if index == 0 || index > 2 {
-                    flags |= 0x10;
-                } // UV_READABLE_PIPE
-                if index != 0 {
-                    flags |= 0x20;
-                } // UV_WRITABLE_PIPE
-                flags
-            }
-            _ => 4, // UV_INHERIT_STREAM
+        let flags = if fileno_status == UvError::INVALID.0 || fileno_status == BAD_FD {
+            let mut flags = 1; // UV_CREATE_PIPE
+            if index == 0 || index > 2 {
+                flags |= 0x10;
+            } // UV_READABLE_PIPE
+            if index != 0 {
+                flags |= 0x20;
+            } // UV_WRITABLE_PIPE
+            flags
+        } else {
+            4 // UV_INHERIT_STREAM
         };
         Self {
             flags,
@@ -67,18 +66,10 @@ impl Stdio {
     }
 }
 
-#[repr(C)]
-struct HandlePrefix {
-    data: *mut c_void,
-    loop_: *mut c_void,
-    kind: i32,
-}
-
-pub unsafe fn prepare(h: *mut c_void) {
-    // SAFETY: alloc supplied uv_process_t storage, which starts with UV_HANDLE_FIELDS.
-    // The process type must be visible when its userdata is registered before uv_spawn.
-    unsafe { (&raw mut (*h.cast::<HandlePrefix>()).kind).write(10) };
-}
+/// Byte offset of `uv_handle_t.type` within `UV_HANDLE_FIELDS` (`data`, `loop`, `type`).
+pub const HANDLE_TYPE_OFFSET: usize = 2 * core::mem::size_of::<*mut c_void>();
+/// `UV_PROCESS` handle kind tag written before `uv_spawn` so userdata registration sees its type.
+pub const UV_PROCESS_KIND: i32 = 10;
 
 pub unsafe fn spawn<E>(loop_: *mut c_void, h: *mut c_void, options: &Options<E>) -> i32 {
     // SAFETY: the native options, argument pointers and streams remain live throughout the call.

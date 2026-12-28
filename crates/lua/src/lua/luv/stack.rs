@@ -16,14 +16,6 @@ use crate::runtime_rs::uv::error::UvError;
 pub(super) struct LuvStack<'l>(LuaStack<'l>);
 
 impl<'l> LuvStack<'l> {
-    /// # Safety
-    /// `state` must be a valid, live `lua_State*` for the duration of the enclosing Lua C callback.
-    #[inline]
-    pub(super) unsafe fn from_raw(state: *mut State) -> Self {
-        // SAFETY: Caller guarantees `state` is a valid, live `lua_State*`.
-        Self(unsafe { LuaStack::from_raw(state) })
-    }
-
     #[inline]
     pub(super) fn from_lua(lua: LuaStack<'l>) -> Self {
         Self(lua)
@@ -107,8 +99,7 @@ impl<'l> LuvStack<'l> {
 
     /// The string or number argument at `idx`, up to its first NUL.
     pub(super) fn check_cstr(&self, idx: i32) -> &CStr {
-        // SAFETY: Lua ends every string with a NUL, and the string stays on the stack.
-        unsafe { CStr::from_ptr(self.check_cstr_ptr(idx).cast()) }
+        self.0.check_cstr(idx)
     }
 
     #[inline]

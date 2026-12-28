@@ -310,23 +310,34 @@ pub(crate) fn reovim_write_busy_message(
 
 // The functions eval/window.c exported, bound to this host.
 
-macro_rules! entry {
-    ($($c_name:ident => $kernel:ident ($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c_name($($arg: $ty),*) -> $ret {
-            // SAFETY: ABI shim forwarding validated C arguments to the Rust kernel.
-            unsafe { super::$kernel($($arg),*) }
-        }
-    )*};
-}
 pub fn win_id2wp(id: i32) -> *mut c_void {
     super::reovim_win_id2wp(id)
 }
 
-entry! {
-    win_findbuf => reovim_win_findbuf(args: *mut Value, list: *mut List) -> ();
-    find_win_by_nr_or_id => reovim_find_win_by_nr_or_id(arg: *mut Value) -> *mut c_void;
-    find_tabwin => reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mut c_void;
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn win_findbuf(args: Option<&Value>, list: *mut List) {
+    // SAFETY: C caller passes null or a valid live `List` on the editor main thread.
+    if let Some(list) = unsafe { list.as_mut() } {
+        super::win_findbuf_live(
+            args.map(super::ValueRef::from_value),
+            &mut super::ListMut::from_mut(list),
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn find_win_by_nr_or_id(arg: Option<&Value>) -> *mut c_void {
+    super::find_win_by_nr_or_id_live(arg.map(super::ValueRef::from_value))
+        .map_or(core::ptr::null_mut(), |w| w.as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn find_tabwin(w: Option<&Value>, t: Option<&Value>) -> *mut c_void {
+    super::find_tabwin_live(
+        w.map(super::ValueRef::from_value),
+        t.map(super::ValueRef::from_value),
+    )
+    .map_or(core::ptr::null_mut(), |win| win.as_ptr())
 }
 
 pub use crate::allocation::{xfree, xrealloc};

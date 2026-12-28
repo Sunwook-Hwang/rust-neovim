@@ -5,8 +5,10 @@ use super::{
     HandleKind, LuvStack, REGISTRY, fs, fs_event, fs_poll, handle, hooks, pipe, process, req,
     signal, stream, tty,
 };
-use crate::runtime_rs::uv::luv_loop;
-use core::ptr;
+use core::ffi::CStr;
+
+pub(super) const OWNED_LOOP_KEY: &CStr = c"luv_owned_loop";
+pub(super) const LOOP_META: &CStr = c"uv_loop.meta";
 
 extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
     if !super::thread::is_notification(handle.as_ptr()) && !handle::is_stand_in(handle) {
@@ -15,12 +17,17 @@ extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
 }
 
 fn loop_gc(s: LuvStack) -> i32 {
-    if let Some(loop_) = super::context(s).get().loop_ {
+    if let Some(mut owned) = s
+        .inner()
+        .take_boxed::<crate::ffi::libuv::OwnedLoop>(1, LOOP_META)
+        && owned.is_open()
+    {
+        let loop_ = Loop::from_owned(&owned);
         uv::uv_walk(loop_, close_walk, s);
-        // SAFETY: this finalizer is the last use of the loop's userdata.
-        while unsafe { uv::uv_loop_close(loop_) } != 0 {
+        while owned.try_close() != 0 {
             uv::uv_run(loop_, 0);
         }
+        super::set_loop_stack(s, None);
     }
     0
 }
@@ -29,19 +36,20 @@ fn loop_gc(s: LuvStack) -> i32 {
 pub(super) fn open_common_stack(s: LuvStack) -> i32 {
     s.create_table(0, 48);
     if super::context(s).get().loop_.is_none() {
-        let storage = s.inner().new_userdata(luv_loop::size());
-        // SAFETY: the userdata has the size of a loop.
-        let status = unsafe { luv_loop::init(storage) };
-        if status < 0 {
-            let (name, msg) = super::constants::uv_error_name_and_desc(status);
-            s.raise_error(format!("{name}: {msg}\n"));
-        }
-        let storage = ptr::NonNull::new(storage).expect("Lua raises an error without memory");
-        // SAFETY: initialized above. The module table keeps the userdata, and `loop_gc` closes it.
-        let loop_ = unsafe { Loop::from_raw(storage) };
-        s.new_metatable(c"uv_loop.meta");
+        let owned = match crate::ffi::libuv::OwnedLoop::new() {
+            Ok(owned) => owned,
+            Err(status) => {
+                let (name, msg) = super::constants::uv_error_name_and_desc(status);
+                s.raise_error(format!("{name}: {msg}\n"));
+            }
+        };
+        let loop_ = Loop::from_owned(&owned);
+        s.new_metatable(LOOP_META);
         s.register_safe_functions(&[(c"__gc", loop_gc)]);
-        s.set_metatable(-2);
+        s.pop(1);
+        s.inner().push_boxed(owned, LOOP_META);
+        s.push_value(-1);
+        s.set_field(REGISTRY, OWNED_LOOP_KEY);
         s.set_field(-2, c"_loop");
         super::set_loop_stack(s, Some(loop_));
     }
