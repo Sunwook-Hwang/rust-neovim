@@ -16,7 +16,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 use reovim_base::buffer_store::BufferNumber;
 
-pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
+pub(crate) fn reload(buf: *mut c_void, mode: i32, options: bool) {
     use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow, buf as bf, win as wf};
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {

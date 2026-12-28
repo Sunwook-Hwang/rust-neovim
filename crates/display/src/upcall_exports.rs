@@ -86,7 +86,7 @@ e!(
     (),
     crate::highlight_group::retired::highlight_changed()
 );
-e!(reovim_upcall_l4d_hg_init, (both: B, reset: B), crate::highlight_group::init_highlight(both, reset));
+e!(safe reovim_upcall_l4d_hg_init, (both: B, reset: B), crate::highlight_group::init_highlight(both, reset));
 e!(
     safe reovim_upcall_l4d_hg_free_all,
     (),

@@ -41,7 +41,7 @@ upcall_export!(
     (),
     super::buffer::reovim_buffer_reset_title()
 );
-upcall_export!(reovim_upcall_l2s_buffer_empty, (b: *mut c_void) -> bool, super::buffer::buf_is_empty(b));
+upcall_export!(safe reovim_upcall_l2s_buffer_empty, (b: *mut c_void) -> bool, super::buffer::buf_is_empty(b));
 upcall_export!(
     safe reovim_upcall_l2s_buffer_check_current,
     (),

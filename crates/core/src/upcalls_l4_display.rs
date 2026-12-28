@@ -20,7 +20,7 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub safe fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub safe fn reovim_upcall_l4d_hg_changed();
-    pub fn reovim_upcall_l4d_hg_init(both: B, reset: B);
+    pub safe fn reovim_upcall_l4d_hg_init(both: B, reset: B);
     pub safe fn reovim_upcall_l4d_hg_free_all();
     pub safe fn reovim_upcall_l4d_hl_combine_attr(low: N, high: N) -> N;
     pub safe fn reovim_upcall_l4d_hl_init();

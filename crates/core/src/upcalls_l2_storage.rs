@@ -13,7 +13,7 @@ use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 unsafe extern "C-unwind" {
     // --- buffer & buffer_retired ---
     pub safe fn reovim_upcall_l2s_buffer_reset_title();
-    pub fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l2s_buffer_empty(b: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2s_buffer_check_current();
     pub fn reovim_upcall_l2s_buflist_findnr(number: i32) -> *mut c_void;
     pub safe fn reovim_upcall_l2s_do_modelines(flags: i32);

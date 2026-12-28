@@ -65,50 +65,47 @@ impl Region {
     }
 
     fn replace_lines(&self, block: &BlockSpan, from: usize) -> i32 {
-        // SAFETY: a diff buffer leaves the list before it is freed and `curbuf` is valid on the main thread.
-        unsafe {
-            let mut empty = buffer::reovim_buffer_empty(
-                crate::value::window::host::curbuf_live()
-                    .expect("live curbuf")
-                    .as_ptr(),
-            );
-            let mut added = 0;
-            for _ in 0..self.delete {
-                empty = crate::value::window::host::curbuf_live()
+        let mut empty = buffer::reovim_buffer_empty(
+            crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .as_ptr(),
+        );
+        let mut added = 0;
+        for _ in 0..self.delete {
+            empty = crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .read(buf::LINES)
+                == 1;
+            if memline::reovim_ml_delete_current(self.first, 0) == 1 {
+                added -= 1;
+            }
+        }
+        let mut i = 0;
+        while i < block.count[from] - self.skip_start - self.skip_end {
+            let Some(source) = current_diff(|diff| diff.buffers[from]) else {
+                break;
+            };
+            let nr = block.line[from] + self.skip_start + i;
+            if nr > source.read(buf::LINES) {
+                break;
+            }
+            let line = memline::with_buf_line(source.as_live(), nr, |line| {
+                memline::line_text(line).to_vec()
+            });
+            memline::append_current_line(self.first + i - 1, &line);
+            added += 1;
+            if empty
+                && crate::value::window::host::curbuf_live()
                     .expect("live curbuf")
                     .read(buf::LINES)
-                    == 1;
-                if memline::reovim_ml_delete_current(self.first, 0) == 1 {
-                    added -= 1;
-                }
+                    == 2
+            {
+                empty = false;
+                memline::reovim_ml_delete_current(2, 0);
             }
-            let mut i = 0;
-            while i < block.count[from] - self.skip_start - self.skip_end {
-                let Some(source) = current_diff(|diff| diff.buffers[from]) else {
-                    break;
-                };
-                let nr = block.line[from] + self.skip_start + i;
-                if nr > source.read(buf::LINES) {
-                    break;
-                }
-                let line = memline::with_buf_line(source.as_live(), nr, |line| {
-                    memline::line_text(line).to_vec()
-                });
-                memline::append_current_line(self.first + i - 1, &line);
-                added += 1;
-                if empty
-                    && crate::value::window::host::curbuf_live()
-                        .expect("live curbuf")
-                        .read(buf::LINES)
-                        == 2
-                {
-                    empty = false;
-                    memline::reovim_ml_delete_current(2, 0);
-                }
-                i += 1;
-            }
-            added
+            i += 1;
         }
+        added
     }
 
     fn changed(&self, added: i32) {

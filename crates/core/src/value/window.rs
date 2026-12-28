@@ -2659,8 +2659,7 @@ pub mod host {
 
     #[inline]
     pub fn is_buffer_empty(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {
-        // SAFETY: `b` is a live `buf_T` on the editor main thread.
-        unsafe { buffer_empty(b.as_ptr()) }
+        buffer_empty(b.as_ptr())
     }
 
     #[inline]

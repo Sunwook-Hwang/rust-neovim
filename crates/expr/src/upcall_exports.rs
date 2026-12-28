@@ -281,14 +281,20 @@ mod c6b {
         ev::heredoc(command, at, script)
     }
     e!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
-    e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
-    e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, match ev::spellword(a.as_ref()) {
-        Some((word, score)) => {
-            *b = word;
-            score
-        }
-        None => -1,
-    });
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_spell_expr(
+        word: &core::ffi::CStr,
+        expr: &core::ffi::CStr,
+    ) -> Option<crate::value::owned::OwnedList> {
+        ev::spell_expr(word, expr)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_spellword(
+        pair: Option<&crate::value::List>,
+        word: &mut Vec<u8>,
+    ) -> Option<N> {
+        ev::spellword(pair, word)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_v_variable_text(name: &core::ffi::CStr) -> Option<std::ffi::CString> {
         ev::variable_copy(name)

@@ -44,9 +44,8 @@ pub fn buffer_empty_live(buf: LiveBuffer<'_>) -> bool {
     buf.line_count() == 1 && super::memline::with_buf_line(buf, 1, |line| line.is_empty())
 }
 
-/// # Safety
-/// Buffer and its memline are live; line access may invalidate an earlier cached line pointer.
-pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void) -> bool {
+/// Whether the buffer is loaded and has a single empty line.
+pub extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void) -> bool {
     LiveBuffer::find(b).is_some_and(buffer_empty_live)
 }
 

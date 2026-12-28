@@ -612,9 +612,8 @@ pub(super) fn note_local_use(text: LineText<'_>, length: usize) {
         super::retired::note_locals_for(Some(true));
     }
 }
-/// `get_spellword()`: the word, valid until the next text made from a value, and the score of one item
-/// that 'spellsuggest' gave.
-pub fn spellword(pair: Option<&List>) -> Option<(*const u8, i32)> {
+/// `get_spellword()`: adds the word of one item that 'spellsuggest' gave to `text` and gives its score.
+pub fn spellword(pair: Option<&List>, text: &mut Vec<u8>) -> Option<i32> {
     let Some((word, score)) = pair
         .filter(|pair| pair.len() == 2)
         .and_then(|pair| pair.front().zip(pair.find(1)))
@@ -624,9 +623,8 @@ pub fn spellword(pair: Option<&List>) -> Option<(*const u8, i32)> {
         );
         return None;
     };
-    safe_tv::get_string_buf(word, &mut [0; 65])?;
-    let word = safe_tv::get_string(word).as_ptr().cast();
-    Some((word, score.get_number(None) as i32))
+    text.extend_from_slice(safe_tv::get_string_buf(word, &mut [0; 65])?.to_bytes());
+    Some(score.get_number(None) as i32)
 }
 
 /// `evalvars_init()`: fills `g:` and `v:`.
@@ -1552,33 +1550,27 @@ pub fn file_expression(
         set_vim_string(index, None);
     }
 }
-/// `eval_spell_expr()`: the list, which the caller owns, that `expression` gives with `v:val` set to
-/// `word`; null when it gives none.
-pub fn spell_expr(word: &CStr, expression: &CStr) -> *mut List {
+/// `eval_spell_expr()`: the list that `expression` gives with `v:val` set to `word`.
+pub fn spell_expr(word: &CStr, expression: &CStr) -> Option<OwnedList> {
     let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
     let index = retired::EXPR_VARIABLES[6];
     let old = prepare_vim_variable(index);
     set_vim_string(index, Some(word.to_bytes()));
-    let mut result = Value::unknown();
+    let mut result = lvalue::OwnedValue::empty();
     let evaluated = {
         let _emsg_guard = EmsgOffGuard::new(reovim_base::option_values::VERBOSE.get() == 0);
         adopt_option_context(3);
         let frame = EvaluatorFrame::new();
         let mut cursor = Cursor::new(expression);
         cursor.skip_white();
-        super::simple_func_call(cursor.rest(), &mut result).unwrap_or_else(|| {
+        let result = result.as_mut();
+        super::simple_func_call(cursor.rest(), result).unwrap_or_else(|| {
             super::with_evaluate_context(|context| {
-                super::eval1(&frame, &mut cursor, &mut result, Some(context))
+                super::eval1(&frame, &mut cursor, result, Some(context))
             })
         })
     };
-    let list = match result.payload() {
-        TypedPayload::List(list) if evaluated => list,
-        _ => {
-            result.clear();
-            ptr::null_mut()
-        }
-    };
+    let list = result.as_ref().share_list().filter(|_| evaluated);
     set_vim_string(index, None);
     restore_vim_variable(index, old);
     list

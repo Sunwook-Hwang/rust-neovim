@@ -299,18 +299,14 @@ pub(super) fn scan_buffer_readonly() {
 }
 
 pub(super) fn scan_api_info() {
-    // SAFETY: Writes immutable API metadata bytes to stdout fd 1 and reports any OS write error.
-    unsafe {
-        let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
-        let written = crate::filesystem::descriptors::os_write(1, data.data, data.size, false);
-        if written < 0 {
-            crate::message::semsg_fmt(
-                c"E5420: Failed to write to file: %s",
-                &[crate::message::FormatArg::from_ptr(
-                    UvError(written as c_int).message_ptr().cast(),
-                )],
-            );
-        }
+    let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
+    let bytes = crate::script::api_value::string_bytes(&data);
+    let written = crate::filesystem::descriptors::reovim_os_write(1, bytes, false);
+    if written < 0 {
+        crate::message::semsg_fmt(
+            c"E5420: Failed to write to file: %s",
+            &[Some(UvError(written as c_int).text()).into()],
+        );
     }
 }
 

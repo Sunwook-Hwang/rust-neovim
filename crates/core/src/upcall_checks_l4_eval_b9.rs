@@ -122,8 +122,8 @@ r!(
     (&core::ffi::CStr, &core::ffi::CStr)
 );
 r!(reovim_upcall_l4e_v_variable_text, (&core::ffi::CStr) -> Option<std::ffi::CString>);
-c!("Rust" reovim_upcall_l4e_v_spell_expr, (U, *mut u8) -> *mut crate::value::List);
-c!("Rust" reovim_upcall_l4e_v_spellword, (*mut crate::value::List, *mut U) -> N);
+r!(reovim_upcall_l4e_v_spell_expr, (&core::ffi::CStr, &core::ffi::CStr) -> Option<crate::value::owned::OwnedList>);
+r!(reovim_upcall_l4e_v_spellword, (Option<&crate::value::List>, &mut Vec<u8>) -> Option<N>);
 r!(reovim_upcall_l4e_p_do_unlet, (&core::ffi::CStr, B) -> B);
 r!(reovim_upcall_l4e_p_var_redir_str, (&[u8]));
 r!(reovim_upcall_l4e_p_tv_tostring, (&Tv, bool) -> std::ffi::CString);

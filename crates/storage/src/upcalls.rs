@@ -209,7 +209,7 @@ unsafe extern "C-unwind" {
         window: reovim_base::typed_refs::LiveWindow<'_>,
         line: i32,
     );
-    pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
+    pub safe fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);
     pub safe fn reovim_upcall_l2s_update_unload(buffer: &mut LiveBufferMut<'_>, reload: bool);

@@ -106,8 +106,7 @@ pub(crate) fn reovim_spell_wordlist_reload(buffer: i32) {
         return;
     };
     let mode = buffer.read(buf::ORIG_MODE);
-    // SAFETY: a buffer that its number finds is in use.
-    unsafe { buf_reload(buffer.as_ptr(), mode, false) };
+    buf_reload(buffer.as_ptr(), mode, false);
 }
 
 pub(crate) fn reovim_spell_wordlist_set(name: &CStr) {
@@ -123,20 +122,14 @@ pub(crate) fn reovim_spell_sugdrive_expr_each(
     expr: &CStr,
     visit: &mut dyn FnMut(&[u8], i32),
 ) {
-    // SAFETY: the evaluated list is owned here, and each word is copied before anything else runs.
-    unsafe {
-        let list = entry_eval_spell_expr(badword.as_ptr().cast(), expr.as_ptr().cast_mut().cast())
-            .cast::<crate::value::List>();
-        let Some(list) = crate::value::owned::OwnedList::from_raw(list) else {
-            return;
-        };
-        let items: &crate::value::List = &list;
-        for item in items.iter().filter(|item| item.kind == crate::value::LIST) {
-            let mut word: *const u8 = ptr::null();
-            let score = entry_get_spellword(item.list_ptr().cast(), &mut word);
-            if !word.is_null() {
-                visit(CStr::from_ptr(word.cast()).to_bytes(), score);
-            }
+    let Some(list) = entry_eval_spell_expr(badword, expr) else {
+        return;
+    };
+    let mut word = Vec::new();
+    for item in list.iter().filter(|item| item.kind == crate::value::LIST) {
+        word.clear();
+        if let Some(score) = entry_get_spellword(item.share_list().as_deref(), &mut word) {
+            visit(&word, score);
         }
     }
 }

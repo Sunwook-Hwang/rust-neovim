@@ -169,9 +169,8 @@ mod tests {
             Some(remote::RemoteReplyKey::ErrMsg)
         );
         assert_eq!(
-            remote::RemoteReplyKey::from_bytes(b"tabbed")
-                .map(remote::RemoteReplyKey::expected_obj_kind),
-            Some(1)
+            remote::RemoteReplyKey::from_bytes(b"tabbed"),
+            Some(remote::RemoteReplyKey::Tabbed)
         );
         assert_eq!(remote::RemoteReplyKey::from_bytes(b"unknown"), None);
     }

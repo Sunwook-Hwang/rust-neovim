@@ -288,8 +288,16 @@ unsafe extern "Rust" {
         at: usize,
         script: B,
     ) -> Option<crate::value::owned::OwnedList>;
-    pub fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
-    pub fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
+    /// The list that `expr` gives with `v:val` set to `word`.
+    pub safe fn reovim_upcall_l4e_v_spell_expr(
+        word: &core::ffi::CStr,
+        expr: &core::ffi::CStr,
+    ) -> Option<crate::value::owned::OwnedList>;
+    /// Adds the word of one item of 'spellsuggest' to `word` and gives its score.
+    pub safe fn reovim_upcall_l4e_v_spellword(
+        pair: Option<&crate::value::List>,
+        word: &mut Vec<u8>,
+    ) -> Option<N>;
     /// Puts `value` into the `v:` variable at `index`.
     pub safe fn reovim_upcall_l4e_e_set_vim_var(index: N, value: Tv);
     pub safe fn reovim_upcall_l4e_e_set_argv_var(args: &[std::ffi::CString]);

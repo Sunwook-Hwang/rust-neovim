@@ -10,7 +10,7 @@ use crate::{
     },
     upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit,
     value::window::{
-        control::{only_one_window, win_enter},
+        control::{enter_unsynced, only_one_window},
         frame::direct::{
             do_modelines, goto_tabpage, handle_swap_exists, make_tabpages, make_windows,
             open_buffer, set_buflisted, setfname, win_close, win_count, win_equal,
@@ -157,103 +157,89 @@ pub(super) fn create_windows(p: &mut StartupParams) {
 
 pub(super) fn edit_buffers(p: &StartupParams) {
     use crate::value::window::host as win_host;
-    use reovim_base::typed_refs::{LiveWindow, buf as bf, win as wf};
-    // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
-    unsafe {
-        let tabs = p.window_layout == 3;
-        let mut advance = true;
-        let mut saved_shortmess: Option<CString> = None;
-        reovim_base::editor_globals::add_autocmd_no_enter(1);
-        reovim_base::editor_globals::add_autocmd_no_leave(1);
+    use reovim_base::typed_refs::{buf as bf, win as wf};
+    let tabs = p.window_layout == 3;
+    let mut advance = true;
+    let mut saved_shortmess: Option<CString> = None;
+    reovim_base::editor_globals::add_autocmd_no_enter(1);
+    reovim_base::editor_globals::add_autocmd_no_leave(1);
+    if let Some(w) = win_host::curwin_live()
+        && w.read(wf::ARG_INDEX) == -1
+    {
+        win_close(Some(w), true, false);
+        advance = false;
+    }
+    let mut arg = 1;
+    for i in 1..p.window_count {
         if let Some(w) = win_host::curwin_live()
             && w.read(wf::ARG_INDEX) == -1
         {
+            arg += 1;
             win_close(Some(w), true, false);
             advance = false;
+            continue;
         }
-        let mut arg = 1;
-        for i in 1..p.window_count {
-            if let Some(w) = win_host::curwin_live()
-                && w.read(wf::ARG_INDEX) == -1
-            {
-                arg += 1;
-                win_close(Some(w), true, false);
+        if advance {
+            if tabs {
+                if reovim_base::live_state::current_tab().is_none_or(|t| t.next().is_none()) {
+                    break;
+                }
+                goto_tabpage(0);
+                if i == 1 {
+                    let current = reovim_base::option_values::SHORTMESS.read().to_owned();
+                    host::startup_set_shortmess(&shortmess_with_f(&current));
+                    saved_shortmess = Some(current);
+                }
+            } else {
+                let Some(next) = win_host::curwin_live().and_then(|w| w.next()) else {
+                    break;
+                };
+                enter_unsynced(Some(next));
+            }
+        }
+        advance = true;
+        let curbuf_live = win_host::curbuf_live();
+        let curbuf_ptr = curbuf_live.map_or(ptr::null_mut(), |b| b.as_ptr());
+        let first_buf =
+            win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER).as_ptr());
+        if curbuf_ptr == first_buf || curbuf_live.is_none_or(|b| !b.has_text(bf::FULL_NAME)) {
+            if let Some(mut live_w) = win_host::curwin_live_mut() {
+                live_w.write(wf::ARG_INDEX, arg);
+            }
+            reovim_base::editor_globals::set_swap_exists_did_quit(false);
+            let name = Args::global().shown_name(arg);
+            do_ecmd(0, name.as_deref(), 0, 1, win_host::curwin_live());
+            if reovim_base::editor_globals::swap_exists_did_quit() {
+                quit_if_last();
+                if let Some(w) = win_host::curwin_live() {
+                    win_close(Some(w), true, false);
+                }
                 advance = false;
-                continue;
             }
-            if advance {
-                if tabs {
-                    if reovim_base::live_state::current_tab().is_none_or(|t| t.next().is_none()) {
-                        break;
-                    }
-                    goto_tabpage(0);
-                    if i == 1 {
-                        let current = reovim_base::option_values::SHORTMESS.read().to_owned();
-                        host::startup_set_shortmess(&shortmess_with_f(&current));
-                        saved_shortmess = Some(current);
-                    }
-                } else {
-                    let next = win_host::curwin_live()
-                        .and_then(|w| w.next())
-                        .map_or(ptr::null_mut(), |w| w.as_ptr());
-                    if next.is_null() {
-                        break;
-                    }
-                    win_enter(next, false);
-                }
+            if arg == Args::global().len() - 1 {
+                reovim_base::editor_globals::set_arg_had_last(true);
             }
-            advance = true;
-            let curbuf_live = win_host::curbuf_live();
-            let curbuf_ptr = curbuf_live.map_or(ptr::null_mut(), |b| b.as_ptr());
-            let first_buf =
-                win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.read(wf::BUFFER).as_ptr());
-            if curbuf_ptr == first_buf || curbuf_live.is_none_or(|b| !b.has_text(bf::FULL_NAME)) {
-                if let Some(mut live_w) = win_host::curwin_live_mut() {
-                    live_w.write(wf::ARG_INDEX, arg);
-                }
-                reovim_base::editor_globals::set_swap_exists_did_quit(false);
-                let name = Args::global().shown_name(arg);
-                do_ecmd(0, name.as_deref(), 0, 1, win_host::curwin_live());
-                if reovim_base::editor_globals::swap_exists_did_quit() {
-                    quit_if_last();
-                    if let Some(w) = win_host::curwin_live() {
-                        win_close(Some(w), true, false);
-                    }
-                    advance = false;
-                }
-                if arg == Args::global().len() - 1 {
-                    reovim_base::editor_globals::set_arg_had_last(true);
-                }
-                arg += 1;
-            }
-            if interrupted() {
-                break;
-            }
+            arg += 1;
         }
-        if let Some(saved) = saved_shortmess {
-            host::startup_set_shortmess(&saved);
+        if interrupted() {
+            break;
         }
-        if tabs {
-            goto_tabpage(1);
-        }
-        reovim_base::editor_globals::add_autocmd_no_enter(-1);
-        let firstwin = win_host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        let mut win = firstwin;
-        while let Some(live_w) = LiveWindow::from_raw(win) {
-            if live_w.read(wf::PREVIEW) == 0 {
-                break;
-            }
-            win = live_w.next().map_or(ptr::null_mut(), |w| w.as_ptr());
-            if win.is_null() {
-                win = firstwin;
-                break;
-            }
-        }
-        win_enter(win, false);
-        reovim_base::editor_globals::add_autocmd_no_leave(-1);
-        host::startup_time_msg(c"editing files in windows");
-        if p.window_count > 1 && !tabs {
-            win_equal(win_host::curwin_live(), false, i32::from(b'b'));
-        }
+    }
+    if let Some(saved) = saved_shortmess {
+        host::startup_set_shortmess(&saved);
+    }
+    if tabs {
+        goto_tabpage(1);
+    }
+    reovim_base::editor_globals::add_autocmd_no_enter(-1);
+    // The first window that is no preview window, or else the first one.
+    let window = win_host::windows_live_iter()
+        .find(|w| w.read(wf::PREVIEW) == 0)
+        .or_else(win_host::firstwin_live);
+    enter_unsynced(window);
+    reovim_base::editor_globals::add_autocmd_no_leave(-1);
+    host::startup_time_msg(c"editing files in windows");
+    if p.window_count > 1 && !tabs {
+        win_equal(win_host::curwin_live(), false, i32::from(b'b'));
     }
 }

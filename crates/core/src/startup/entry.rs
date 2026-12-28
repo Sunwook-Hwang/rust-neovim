@@ -225,49 +225,46 @@ fn connect(params: &mut Params) -> bool {
 }
 
 fn prepare_screen(params: &mut Params) -> bool {
-    // SAFETY: Runs on the editor main thread during startup screen initialization.
-    unsafe {
-        if params.diff_mode && params.window_count == -1 {
-            params.window_count = 0;
-        }
-        reovim_base::editor_globals::adjust_redrawing_disabled(1);
-        host::entry_unbuffer_stdout();
-        reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
-        win_init_size();
-        if params.diff_mode {
-            host::entry_diff_first_window();
-        }
-        host::entry_set_message_row();
-        default_grid_alloc();
-        set_init_2(reovim_base::editor_globals::headless_mode());
-        host::startup_time_msg(c"inits 2");
-        reovim_base::editor_globals::set_msg_scroll(1);
-        reovim_base::editor_globals::set_no_wait_return(1);
-        init_highlight(true, false);
-        ui_comp_syn_init();
-        host::startup_time_msg(c"init highlight");
-        reovim_base::editor_globals::set_debug_break_level(params.use_debug_break_level);
-        if !reovim_base::editor_globals::stdin_isatty()
-            && !params.input_istext
-            && reovim_base::editor_globals::silent_mode()
-            && reovim_base::editor_globals::exmode_active()
-        {
-            input_start();
-        }
-        let remote = reovim_base::editor_globals::embedded_mode()
-            && !reovim_base::editor_globals::headless_mode();
-        if remote {
-            host::startup_time_msg(c"waiting for UI");
-            remote_ui_wait_for_attach();
-            host::startup_time_msg(c"done waiting for UI");
-            host::entry_save_window_height();
-        }
-        reovim_base::editor_globals::set_starting(NO_BUFFERS);
-        screenclear();
-        win_new_screensize();
-        host::startup_time_msg(c"clear screen");
-        remote
+    if params.diff_mode && params.window_count == -1 {
+        params.window_count = 0;
     }
+    reovim_base::editor_globals::adjust_redrawing_disabled(1);
+    host::entry_unbuffer_stdout();
+    reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
+    win_init_size();
+    if params.diff_mode {
+        host::entry_diff_first_window();
+    }
+    host::entry_set_message_row();
+    default_grid_alloc();
+    set_init_2(reovim_base::editor_globals::headless_mode());
+    host::startup_time_msg(c"inits 2");
+    reovim_base::editor_globals::set_msg_scroll(1);
+    reovim_base::editor_globals::set_no_wait_return(1);
+    init_highlight(true, false);
+    ui_comp_syn_init();
+    host::startup_time_msg(c"init highlight");
+    reovim_base::editor_globals::set_debug_break_level(params.use_debug_break_level);
+    if !reovim_base::editor_globals::stdin_isatty()
+        && !params.input_istext
+        && reovim_base::editor_globals::silent_mode()
+        && reovim_base::editor_globals::exmode_active()
+    {
+        input_start();
+    }
+    let remote = reovim_base::editor_globals::embedded_mode()
+        && !reovim_base::editor_globals::headless_mode();
+    if remote {
+        host::startup_time_msg(c"waiting for UI");
+        remote_ui_wait_for_attach();
+        host::startup_time_msg(c"done waiting for UI");
+        host::entry_save_window_height();
+    }
+    reovim_base::editor_globals::set_starting(NO_BUFFERS);
+    screenclear();
+    win_new_screensize();
+    host::startup_time_msg(c"clear screen");
+    remote
 }
 
 fn configure(params: &mut Params, has_fname: bool) {

@@ -432,8 +432,7 @@ pub extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
     let language = GivenValue::text_or_empty(language.as_deref());
     crate::options::set_value_or_report(OPT_SPELLLANG, language, 2);
     let buf = reovim_base::live_state::current_buffer_ptr();
-    // SAFETY: the current buffer is null or in use.
-    unsafe { crate::storage::buffer::reovim_buffer_empty(buf) }
+    crate::storage::buffer::reovim_buffer_empty(buf)
 }
 
 #[unsafe(no_mangle)]

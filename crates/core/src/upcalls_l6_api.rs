@@ -104,7 +104,7 @@ unsafe extern "C-unwind" {
         ns: i32,
         unknown: *const u8,
     ) -> *const u8;
-    pub fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
+    pub safe fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
     pub safe fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
     pub safe fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: &mut Error) -> V;

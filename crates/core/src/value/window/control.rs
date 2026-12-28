@@ -154,5 +154,4 @@ pub fn reovim_window_layout_unlock() {
     super::host::close_lock_inc(-1);
 }
 pub use reovim_only_one_window as only_one_window;
-pub(crate) use reovim_win_enter as win_enter;
 pub use reovim_win_valid as win_valid;
