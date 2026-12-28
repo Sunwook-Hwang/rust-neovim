@@ -193,16 +193,16 @@ impl Drop for YankPostGuard {
     }
 }
 
-/// Takes over a C string that the editor allocated for the caller; `None` for a null pointer.
-///
-/// # Safety
-/// `text` is null, or an `xmalloc` allocation with a NUL that nothing else frees.
-pub(super) unsafe fn owned_text(text: *mut u8) -> Option<RegisterLine> {
-    if text.is_null() {
-        return None;
-    }
-    // SAFETY: the caller gives the string away; its size ends at the NUL.
-    Some(unsafe { RegisterLine::from_raw(text, CStr::from_ptr(text.cast()).count_bytes()) })
+/// Takes the text out of `value`, which has none afterwards; `EMPTY` when it had none.
+pub(super) fn taken_text(value: &mut crate::value::Value) -> RegisterLine {
+    let Some(size) = value.as_text().map(CStr::count_bytes) else {
+        return RegisterLine::EMPTY;
+    };
+    let text = value.text_ptr();
+    value.set_owned_string(ptr::null_mut());
+    // SAFETY: a value of the string kind owns its text, an `xmalloc` allocation with a NUL, and has
+    // just given it up.
+    unsafe { RegisterLine::from_raw(text, size) }
 }
 
 pub(crate) mod host {

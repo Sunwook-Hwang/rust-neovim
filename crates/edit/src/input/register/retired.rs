@@ -95,7 +95,8 @@ entry!(safe "get_y_previous",entry_get_y_previous,()->Register,
     registers::previous().map_or(ptr::null_mut(),registers::address));
 entry!(safe "get_expr_register",entry_get_expr_register,()->i32,super::reovim_get_expr_register());
 entry!("set_expr_line",entry_set_expr_line,(new_line:*mut u8)->(),{
-    let line=super::owned_text(new_line);
+    let line=(!new_line.is_null()).then(||
+        RegisterLine::from_raw(new_line,core::ffi::CStr::from_ptr(new_line.cast()).count_bytes()));
     super::set_expression(line.as_ref().map(RegisterLine::as_bytes));
 });
 entry!(safe "get_expr_line",entry_get_expr_line,()->*mut u8,

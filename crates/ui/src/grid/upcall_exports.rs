@@ -138,7 +138,10 @@ upcall_export!(reovim_upcall_l6g_terminal_close, (termpp: *mut *mut c_void, stat
 upcall_export!(reovim_upcall_l6g_terminal_destroy, (termpp: *mut *mut c_void), term::retired::c_terminal_destroy(termpp.cast()));
 upcall_export!(reovim_upcall_l6g_terminal_alloc, (buf: *mut c_void, opts: TerminalOptions) -> *mut c_void, term::retired::c_terminal_alloc(buf.cast(), opts).cast());
 upcall_export!(safe reovim_upcall_l6g_terminal_enter, () -> bool, term::reovim_terminal_enter());
-upcall_export!(reovim_upcall_l6g_terminal_paste, (count: i32, lines: *const ApiString, n: usize), term::reovim_terminal_paste(count, lines, n));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6g_terminal_paste(count: i32, lines: &[&[u8]]) {
+    term::paste_lines(count, lines)
+}
 #[unsafe(export_name = "reovim_upcall_l6g_on_scrollback_option_changed")]
 pub extern "C-unwind" fn reovim_upcall_l6g_on_scrollback_option_changed(term: *mut c_void) {
     term::retired::c_on_scrollback_option_changed(term)

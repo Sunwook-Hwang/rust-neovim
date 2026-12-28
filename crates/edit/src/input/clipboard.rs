@@ -1,7 +1,6 @@
 //! Clipboard provider conversion and deferred batch ownership compose Rust register/value kernels.
 use super::register::{self, YankRegister};
-use crate::value::expression::evaluator::retired::eval_call_provider as dn_eval_call_provider;
-use crate::value::expression::evaluator::retired::eval_has_provider as dn_eval_has_provider;
+use crate::value::expression::evaluator::provider;
 use crate::{
     allocation::{self},
     decoration::ApiString,
@@ -50,15 +49,7 @@ fn clipboard_message(kind: ClipboardMessage) {
 
 fn clipboard_provider(setting: bool, args: &mut List) -> Value {
     let method = if setting { c"set" } else { c"get" };
-    // SAFETY: `args` is a valid mutable `List` ref; `"clipboard"` and `method` are static C strings.
-    unsafe {
-        dn_eval_call_provider(
-            c"clipboard".as_ptr().cast_mut().cast(),
-            method.as_ptr().cast_mut().cast(),
-            (args as *mut List).cast(),
-            setting,
-        )
-    }
+    provider::provider_call(c"clipboard", Some(method), Some(args.into()), setting)
 }
 
 #[allow(non_upper_case_globals)]
@@ -82,8 +73,7 @@ pub(crate) fn clipboard_adjust(name: &mut i32, quiet: bool, writing: bool) -> Op
     if !explicit && !implicit {
         return None;
     }
-    // SAFETY: Single-threaded editor runtime; `"clipboard"` is a static NUL-terminated C string.
-    let has_provider = unsafe { dn_eval_has_provider(c"clipboard".as_ptr().cast(), false) };
+    let has_provider = provider::provider_has(b"clipboard", false);
     if !has_provider {
         let is_redirecting = redirecting() != 0;
         if BATCH_CHANGE_COUNT.load(Ordering::Relaxed) <= 1
@@ -141,79 +131,81 @@ pub(crate) fn clipboard_get(mut name: i32, quiet: bool) -> Option<(Slot, bool)> 
 /// The answer of the provider for `name`. An empty register, whose type is `motion` unless the
 /// answer had one, and false when it is not valid.
 fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
-    // SAFETY: the lists are the editor's own values; `result` keeps those of the answer alive.
-    unsafe {
-        let args = value::List::alloc_new(1);
-        args.append_bytes(&[name]);
-        let result = clipboard_provider(false, args);
-        let mut show_error = true;
-        let register = 'convert: {
-            if result.kind != 4 {
-                if result.as_number() == Some(0) {
-                    show_error = false;
-                }
-                break 'convert None;
+    let args = value::List::alloc_new(1);
+    args.append_bytes(&[name]);
+    let mut result = clipboard_provider(false, args);
+    let mut show_error = true;
+    let asked = motion;
+    let register = 'convert: {
+        if result.kind != 4 {
+            if result.as_number() == Some(0) {
+                show_error = false;
             }
-            let list = result.list_ptr();
-            let lines;
-            let pair = list
-                .as_ref()
-                .filter(|list| list.len() == 2)
-                .and_then(|list| list.front().zip(list.find(1)))
-                .filter(|(first, _)| first.kind == 4);
-            if let Some((first, kind)) = pair {
-                lines = first.list_ptr();
-                if kind.kind != 2 {
+            break 'convert None;
+        }
+        // Without a list the answer has no lines.
+        let pair = result
+            .as_list()
+            .filter(|list| list.len() == 2)
+            .and_then(|list| list.front().zip(list.find(1)))
+            .filter(|(first, _)| first.kind == 4);
+        motion = MOTION_UNKNOWN;
+        if let Some((_, kind)) = pair {
+            motion = match kind
+                .as_text()
+                .filter(|_| kind.kind == 2)
+                .map(CStr::to_bytes)
+            {
+                Some([]) => MOTION_UNKNOWN,
+                Some(b"v" | b"c") => MOTION_CHAR,
+                Some(b"V" | b"l") => MOTION_LINE,
+                Some(b"b" | [22]) => MOTION_BLOCK,
+                _ => {
+                    motion = asked;
                     break 'convert None;
                 }
-                let text = kind.text_ptr();
-                if text.is_null() || CStr::from_ptr(text.cast()).to_bytes().len() > 1 {
+            };
+        }
+        // A list only this call holds (not the provider's cache) gives its
+        // strings to the register instead of being copied line by line.
+        let held_alone = result.as_list().is_some_and(|list| list.refs == 1);
+        let lines = if pair.is_some() {
+            let first = result.as_list_mut().and_then(|list| list.items.get_mut(0));
+            first.and_then(Value::as_list_mut)
+        } else {
+            result.as_list_mut()
+        };
+        let mut texts = Vec::new();
+        if let Some(lines) = lines {
+            let owned = held_alone && lines.refs == 1;
+            texts.reserve_exact(lines.items.len());
+            for index in 0..lines.items.len() {
+                let Some(line) = lines.items.get_mut(index) else {
+                    break;
+                };
+                if line.kind != 2 {
                     break 'convert None;
                 }
-                motion = match *text {
-                    0 => MOTION_UNKNOWN,
-                    b'v' | b'c' => MOTION_CHAR,
-                    b'V' | b'l' => MOTION_LINE,
-                    b'b' | 22 => MOTION_BLOCK,
-                    _ => break 'convert None,
-                };
-            } else {
-                lines = list;
-                motion = MOTION_UNKNOWN;
-            }
-            let count = lines.as_ref().map_or(0, |lines| lines.items.len());
-            let mut texts = Vec::with_capacity(count);
-            // A list only this call holds (not the provider's cache) gives its
-            // strings to the register instead of being copied line by line.
-            let owned = !lines.is_null() && (*list).refs == 1 && (*lines).refs == 1;
-            for index in 0..count {
-                let Some(line) = (*lines).items.get_mut(index).filter(|line| line.kind == 2) else {
-                    break 'convert None;
-                };
-                let text = line.text_ptr();
-                texts.push(if text.is_null() {
-                    RegisterLine::new(b"")
-                } else if owned {
-                    line.set_owned_string(ptr::null_mut());
-                    register::owned_text(text).unwrap_or(RegisterLine::EMPTY)
+                texts.push(if owned {
+                    register::taken_text(line)
                 } else {
-                    RegisterLine::new(CStr::from_ptr(text.cast()).to_bytes())
+                    RegisterLine::new(line.as_text().map_or(b"", CStr::to_bytes))
                 });
             }
-            let mut register = YankRegister::new(motion, 0, 0, texts);
-            register::finish_register(&mut register, true);
-            Some(register)
-        };
-        if let Some(register) = register {
-            return (register, true);
         }
-        if show_error {
-            clipboard_message(ClipboardMessage::InvalidData);
-        }
-        let mut register = YankRegister::EMPTY;
-        register.motion = motion;
-        (register, false)
+        let mut register = YankRegister::new(motion, 0, 0, texts);
+        register::finish_register(&mut register, true);
+        Some(register)
+    };
+    if let Some(register) = register {
+        return (register, true);
     }
+    if show_error {
+        clipboard_message(ClipboardMessage::InvalidData);
+    }
+    let mut register = YankRegister::EMPTY;
+    register.motion = motion;
+    (register, false)
 }
 
 /// Gives the text of `register` to the clipboard provider when `name` stands for the clipboard.

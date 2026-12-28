@@ -1,7 +1,6 @@
 //! Compile-time signature verification for all L6 `grid`/`compositor`/`statusline`/`popupmenu`/
 //! `terminal`/`tui` downcalls (`R1b`).
 use crate::grid::upcall_exports as defs;
-use crate::script::api_object::ApiString;
 use crate::upcalls_l6_grid as decls;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
@@ -122,10 +121,7 @@ check_upcall_l6g!(reovim_upcall_l6g_terminal_close, (*mut V, i32));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_destroy, (*mut V));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_alloc, (V, TerminalOptions) -> V);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_enter, () -> bool);
-check_upcall_l6g!(
-    reovim_upcall_l6g_terminal_paste,
-    (i32, *const ApiString, usize)
-);
+check_upcall_l6g!(reovim_upcall_l6g_terminal_paste, rust (i32, &[&[u8]]) -> ());
 check_upcall_l6g!(reovim_upcall_l6g_on_scrollback_option_changed, (V));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_notify_theme, (V, bool));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_buf, (V) -> i32);

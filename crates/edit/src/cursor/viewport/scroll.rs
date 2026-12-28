@@ -1557,16 +1557,25 @@ pub fn update_topline(win: LiveWindow<'_>) {
     if reovim_base::editor_globals::skip_update_topline() {
         return;
     }
-    // SAFETY: `win` is a live `WindowRef`; grid, scrolloff, and viewport state are live.
-    unsafe {
+    {
         let mut check_bot = false;
-        let local = win.field_ptr(win::SCROLLOFF);
-        let so = if *local >= 0 {
-            local
-        } else {
-            reovim_base::option_values::SCROLLOFF.as_ptr()
+        // The value of the window, or the global one when the window has none.
+        let is_local = win_read(win, win::SCROLLOFF) >= 0;
+        let so = || {
+            if is_local {
+                win_read(win, win::SCROLLOFF)
+            } else {
+                reovim_base::option_values::SCROLLOFF.get()
+            }
         };
-        let saved = *so;
+        let set_so = |value: i64| {
+            if is_local {
+                win_write(win, win::SCROLLOFF, value);
+            } else {
+                reovim_base::option_values::SCROLLOFF.set(value);
+            }
+        };
+        let saved = so();
         let view_height = win_read(win, win::VIEW_HEIGHT);
         if !reovim_base::screen_grid::has_screen() || view_height == 0 {
             check_cursor_lnum(win);
@@ -1582,7 +1591,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
             return;
         }
         if reovim_base::editor_globals::mouse_dragging() > 0 {
-            *so = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
+            set_so(i64::from(reovim_base::editor_globals::mouse_dragging() - 1));
         }
         let old_top = win_read(win, win::TOPLINE);
         let old_fill = win_read(win, win::TOPFILL);
@@ -1627,7 +1636,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
                 let mut n = 0i64;
                 if lines_concealed(win) {
                     let mut line = cur_line;
-                    while i64::from(line) < i64::from(old_top) + *so {
+                    while i64::from(line) < i64::from(old_top) + so() {
                         if line >= line_count {
                             break;
                         }
@@ -1641,7 +1650,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
                         line += 1;
                     }
                 } else {
-                    n = i64::from(old_top) + *so - i64::from(cur_line);
+                    n = i64::from(old_top) + so() - i64::from(cur_line);
                 }
                 if n >= i64::from(half) {
                     scroll_cursor_halfway(win, false, false);
@@ -1667,7 +1676,8 @@ pub fn update_topline(win: LiveWindow<'_>) {
             if botline_val <= line_count {
                 let cur_line = cursor_pos(win).line;
                 if cur_line < botline_val {
-                    if i64::from(cur_line) >= i64::from(botline_val) - *so || lines_concealed(win) {
+                    if i64::from(cur_line) >= i64::from(botline_val) - so() || lines_concealed(win)
+                    {
                         let mut n = win_read(win, win::EMPTY_ROWS);
                         let mut lo = LineOffset {
                             line: cur_line,
@@ -1679,12 +1689,12 @@ pub fn update_topline(win: LiveWindow<'_>) {
                         while lo.line < botline_val && (lo.line + 1 < botline_val || lo.filler == 0)
                         {
                             n += lo.height;
-                            if i64::from(n) >= *so {
+                            if i64::from(n) >= so() {
                                 break;
                             }
                             forwards(win, &mut lo);
                         }
-                        if i64::from(n) >= *so {
+                        if i64::from(n) >= so() {
                             check_bot = false;
                         }
                     } else {
@@ -1695,7 +1705,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
                     let mut n = 0i64;
                     if lines_concealed(win) {
                         let mut line = cur_line;
-                        while i64::from(line) >= i64::from(botline_val) - *so {
+                        while i64::from(line) >= i64::from(botline_val) - so() {
                             if line <= 0 {
                                 break;
                             }
@@ -1711,7 +1721,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
                             line -= 1;
                         }
                     } else {
-                        n = i64::from(cur_line - botline_val + 1) + *so;
+                        n = i64::from(cur_line - botline_val + 1) + so();
                     }
                     if n <= i64::from(view_height + 1) {
                         scroll_cursor_bot(win, reovim_scrolljump_value(win), false);
@@ -1736,7 +1746,7 @@ pub fn update_topline(win: LiveWindow<'_>) {
                 curs_columns(win, true);
             }
         }
-        *so = saved;
+        set_so(saved);
     }
 }
 pub fn curs_columns(win: LiveWindow<'_>, may_scroll: bool) {

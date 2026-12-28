@@ -4,7 +4,6 @@
 //! Per R1b: direct link-time `extern "C-unwind"` symbols (inlined under fat LTO, hidden from
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_grid`.
-use crate::script::api_object::ApiString;
 use crate::value::abi_types::{GridView, ScreenGrid, TerminalOptions};
 use core::ffi::c_void;
 use reovim_base::{
@@ -95,6 +94,8 @@ unsafe extern "Rust" {
     /// Puts `text` at column `col` of the line in work and returns its width.
     /// Writes the text of a screen character to `out`, and gives its length.
     pub safe fn reovim_upcall_l6g_schar_text(character: u32, out: &mut [u8; 32]) -> usize;
+    /// Sends `lines` to the terminal of the current buffer, `count` times.
+    pub safe fn reovim_upcall_l6g_terminal_paste(count: i32, lines: &[&[u8]]);
     pub safe fn reovim_upcall_l6g_grid_line_text(col: i32, text: &[u8], attr: i32) -> i32;
     /// Shows the menu `items` with line `selected` marked. `changed` says that they are not the
     /// items shown before; a menu of the command line starts at column `start`.
@@ -153,7 +154,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_terminal_destroy(p0: *mut V);
     pub fn reovim_upcall_l6g_terminal_alloc(p0: V, p1: TerminalOptions) -> V;
     pub safe fn reovim_upcall_l6g_terminal_enter() -> bool;
-    pub fn reovim_upcall_l6g_terminal_paste(p0: i32, p1: *const ApiString, p2: usize);
     pub fn reovim_upcall_l6g_on_scrollback_option_changed(p0: V);
     pub fn reovim_upcall_l6g_terminal_notify_theme(p0: V, p1: bool);
     pub fn reovim_upcall_l6g_terminal_buf(p0: V) -> i32;
@@ -253,6 +253,8 @@ mod tui_test_stubs {
     pub fn reovim_upcall_l6g_schar_text(_: u32, _: &mut [u8; 32]) -> usize {
         0
     }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6g_terminal_paste(_: i32, _: &[&[u8]]) {}
     pub fn reovim_upcall_l6g_grid_line_text(_: i32, _: &[u8], _: i32) -> i32 {
         0
     }
@@ -314,7 +316,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_terminal_enter() -> bool;
         reovim_upcall_l6g_terminal_notify_theme(V, bool);
         reovim_upcall_l6g_terminal_open(*mut V, V);
-        reovim_upcall_l6g_terminal_paste(i32, *const ApiString, usize);
         reovim_upcall_l6g_terminal_running(V) -> bool;
     }
 }

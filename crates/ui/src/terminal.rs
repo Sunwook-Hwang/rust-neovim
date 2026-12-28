@@ -111,7 +111,7 @@ pub fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
 }
 /// Sends `lines` to the terminal of the current buffer, `count` times. What it writes can run
 /// editor code, so each step asks for the current terminal again.
-fn paste_lines(count: i32, lines: &[&[u8]]) {
+pub(crate) fn paste_lines(count: i32, lines: &[&[u8]]) {
     let Some(first) = lines.first() else {
         return;
     };
@@ -153,25 +153,6 @@ unsafe fn bytes_of<'a>(data: *const u8, len: usize) -> &'a [u8] {
     }
     // SAFETY: the caller's contract.
     unsafe { slice::from_raw_parts(data, len) }
-}
-/// # Safety
-/// A non-null `lines` holds `n` strings that live during the call.
-pub(crate) unsafe extern "C" fn reovim_terminal_paste(
-    count: i32,
-    lines: *const ApiString,
-    n: usize,
-) {
-    if lines.is_null() {
-        return;
-    }
-    // SAFETY: the caller's contract.
-    let strings = unsafe { slice::from_raw_parts(lines, n) };
-    let lines: Vec<&[u8]> = strings
-        .iter()
-        // SAFETY: as above.
-        .map(|line| unsafe { bytes_of(line.data, line.size) })
-        .collect();
-    paste_lines(count, &lines);
 }
 /// # Safety
 /// A non-null `data` is readable for `len` bytes.

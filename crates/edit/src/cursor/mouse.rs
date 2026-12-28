@@ -11,7 +11,7 @@ use reovim_base::arena::WindowId;
 use reovim_base::screen_grid::{ScreenGrid, message_grid, popup_grid};
 use reovim_state::typed_refs::{LiveWindow, win};
 
-/// Pure Safe Rust decision for the click/drag/release gate in `reovim_do_mouse`.
+/// Pure Safe Rust decision for the click/drag/release gate in `do_mouse`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClickGate {
     Proceed,

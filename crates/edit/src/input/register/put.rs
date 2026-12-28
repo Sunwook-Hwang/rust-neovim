@@ -103,15 +103,8 @@ fn stuff_ascii_readbuff(bytes: &[u8]) {
 
 #[inline]
 fn terminal_paste(count: i32, lines: &[RegisterLine]) {
-    // SAFETY: a `RegisterLine` is laid out as the `String` of the API, and `lines` is valid for
-    // `lines.len()` of them; the terminal only reads them.
-    unsafe {
-        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(
-            count,
-            lines.as_ptr().cast(),
-            lines.len(),
-        )
-    }
+    let lines: Vec<&[u8]> = lines.iter().map(RegisterLine::as_bytes).collect();
+    crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, &lines);
 }
 
 #[inline]
