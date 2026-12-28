@@ -1345,11 +1345,18 @@ impl<'a> LiveWindow<'a> {
     }
 
     /// Runs `body` with the folds of the window, which are out of the store until it returns: `body`
-    /// calls nothing that runs user code, which would find no folds. Folds are to be looked up again
-    /// after such code.
+    /// calls nothing that runs user code or measures a line, which would find no folds. Folds are to
+    /// be looked up again after such code.
     #[inline]
     pub fn with_folds<R>(self, body: impl FnOnce(&mut crate::folds::FoldList) -> R) -> R {
         crate::window_store::with_folds(self, body)
+    }
+
+    /// Runs `body` with the folds of the window as they are now. They stay in the store, so `body` can
+    /// call what looks at them too, as the width of the fold column does.
+    #[inline]
+    pub fn read_folds<R>(self, body: impl FnOnce(&crate::folds::FoldList) -> R) -> R {
+        crate::window_store::read_folds(self, body)
     }
 
     /// The plain part of [`Self::config`], at the cost of a field.

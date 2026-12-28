@@ -4,7 +4,10 @@
 //! dropped, moved and copied with the fold that holds it. The lists of the windows are in the window
 //! store: see [`crate::typed_refs::LiveWindow::with_folds`].
 
-use core::ops::{Deref, DerefMut};
+use core::{
+    cell::Cell,
+    ops::{Deref, DerefMut},
+};
 
 /// Whether a fold is shown closed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,7 +28,7 @@ pub struct Fold {
     pub nested: FoldList,
     pub state: FoldState,
     /// Whether the fold has no more than 'foldminlines' screen lines, `None` when that is not known.
-    pub small: Option<bool>,
+    pub small: Cell<Option<bool>>,
 }
 
 impl Fold {
@@ -36,7 +39,7 @@ impl Fold {
             len: self.len,
             nested: FoldList::new(),
             state: FoldState::Open,
-            small: None,
+            small: Cell::new(None),
         }
     }
 }
@@ -141,8 +144,8 @@ impl FoldList {
             if state == FoldState::ByLevel {
                 fold.state = FoldState::ByLevel;
             }
-            if small.is_none() {
-                fold.small = None;
+            if small.get().is_none() {
+                fold.small.set(None);
             }
             *slot = fold;
         }
@@ -267,7 +270,7 @@ mod tests {
         let mut folds = list(&[(1, 2), (10, 20), (40, 5)]);
         folds[1].nested = list(&[(0, 3), (5, 3), (9, 1)]);
         folds[1].state = FoldState::ByLevel;
-        folds[1].small = Some(false);
+        folds[1].small.set(Some(false));
         folds.dissolve(1);
         assert_eq!(tops(&folds), [1, 10, 15, 19, 40]);
         assert_eq!(folds[2].state, FoldState::ByLevel);

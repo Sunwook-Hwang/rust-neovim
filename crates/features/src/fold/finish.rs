@@ -147,7 +147,7 @@ pub(super) fn reovim_fold_put(file: *mut c_void, w: *mut c_void) -> i32 {
     };
     if window_method(win, 3, b'u') {
         let mut tree_lines = vec!["silent! normal! zE\0".to_owned()];
-        win.with_folds(|folds| collect_fold_tree_lines(folds, 0, &mut tree_lines));
+        win.read_folds(|folds| collect_fold_tree_lines(folds, 0, &mut tree_lines));
         tree_lines.push("let &fdl = &fdl\0".to_owned());
         if write_session_lines(file, &tree_lines) == 0 {
             return 0;
@@ -156,7 +156,7 @@ pub(super) fn reovim_fold_put(file: *mut c_void, w: *mut c_void) -> i32 {
     if win.read(reovim_state::typed_refs::win::FOLD_MANUAL) {
         let limit = win.read(reovim_state::typed_refs::win::FOLDLEVEL);
         let mut open_lines = Vec::new();
-        win.with_folds(|folds| {
+        win.read_folds(|folds| {
             let mut level_at = |lnum: i32| level_safe(folds, lnum);
             collect_open_tree_lines(folds, 0, limit, &mut level_at, &mut open_lines);
         });
@@ -180,7 +180,7 @@ mod fold_session_tests {
             len,
             nested,
             state: FoldState::Closed,
-            small: Some(false),
+            small: core::cell::Cell::new(Some(false)),
         };
         let inner = [closed(2, 3, FoldList::new())].into_iter().collect();
         let root: FoldList = [closed(5, 10, inner)].into_iter().collect();

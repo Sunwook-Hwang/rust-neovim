@@ -359,7 +359,7 @@ fn recurse(
                         }
                         fold.len += moved;
                         fold.top = first_line;
-                        fold.small = None;
+                        fold.small.set(None);
                         retired::set_fold_changed(true);
                     } else if (line.start != 0 && level == depth) || first_line != start_line {
                         let (first, last) = if first_line != start_line {
@@ -451,7 +451,7 @@ fn recurse(
         let f = folds.get_mut(idx)?;
         if f.len < info.line - f.top {
             f.len = info.line - f.top;
-            f.small = None;
+            f.small.set(None);
             retired::set_fold_changed(true);
         } else if f.top + f.len > line_count {
             f.len = line_count - f.top + 1;
@@ -516,7 +516,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
         bottom = buf_lines(w);
         w.to_mut()
             .write(reovim_state::typed_refs::win::FOLDINVALID, false);
-        w.with_folds(|folds| small_maybe_safe(folds));
+        w.read_folds(|folds| small_maybe_safe(folds));
     }
     if window_method(w, 0, b'd') {
         let diff_context = reovim_base::editor_globals::diff_context();
@@ -545,7 +545,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
     if window_method(w, 2, b'r') {
         getter = Getter::Marker;
         if top > 1 {
-            let previous = w.with_folds(|folds| level_safe(folds, top - 1));
+            let previous = w.read_folds(|folds| level_safe(folds, top - 1));
             info.line = top - 1;
             info.level = previous;
             get_level(getter, &mut info);

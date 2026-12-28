@@ -3,6 +3,7 @@
 //! The folds are in the window store ([`reovim_base::folds`]). Nothing here keeps a level of them
 //! while something runs that can change them.
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     mem, ptr,
 };
@@ -84,9 +85,9 @@ fn deepest_safe(folds: &[Fold]) -> i32 {
     maximum
 }
 
-fn small_maybe_safe(folds: &mut [Fold]) {
+fn small_maybe_safe(folds: &[Fold]) {
     for fold in folds {
-        fold.small = None;
+        fold.small.set(None);
     }
 }
 
@@ -98,7 +99,7 @@ fn split_safe(array: &mut FoldList, index: usize, top: i32, bottom: i32) {
         state: fold.state,
         ..Fold::default()
     };
-    fold.small = None;
+    fold.small.set(None);
     let delta = next.top - fold.top;
     let (Ok(first_moved) | Err(first_moved)) = fold.nested.find(delta);
     fold.nested.move_tail(first_moved, &mut next.nested, -delta);
@@ -361,27 +362,27 @@ fn check_update(window: LiveWindow<'_>) {
     }
 }
 fn check_small_safe(
-    fold: &mut Fold,
+    fold: &Fold,
     offset: i32,
     foldminlines: i64,
     mut plines: impl FnMut(i32) -> i32,
 ) {
-    if fold.small.is_some() {
+    if fold.small.get().is_some() {
         return;
     }
-    small_maybe_safe(&mut fold.nested);
+    small_maybe_safe(&fold.nested);
     if i64::from(fold.len) > foldminlines {
-        fold.small = Some(false);
+        fold.small.set(Some(false));
     } else {
         let mut count = 0;
         for n in 0..fold.len {
             count += plines(fold.top + offset + n);
             if i64::from(count) > foldminlines {
-                fold.small = Some(false);
+                fold.small.set(Some(false));
                 return;
             }
         }
-        fold.small = Some(true);
+        fold.small.set(Some(true));
     }
 }
 
@@ -394,7 +395,7 @@ struct ClosedCheckCtx {
 }
 
 fn check_closed_safe(
-    fold: &mut Fold,
+    fold: &Fold,
     use_level: &mut bool,
     maybe_small: &mut bool,
     ctx: ClosedCheckCtx,
@@ -407,15 +408,15 @@ fn check_closed_safe(
     } else if fold.state == FoldState::Closed {
         closed = true;
     }
-    if fold.small.is_none() {
+    if fold.small.get().is_none() {
         *maybe_small = true;
     }
     if closed {
         if *maybe_small {
-            fold.small = None;
+            fold.small.set(None);
         }
         check_small_safe(fold, ctx.offset, ctx.foldminlines, plines);
-        if fold.small == Some(true) {
+        if fold.small.get() == Some(true) {
             closed = false;
         }
     }
@@ -564,7 +565,7 @@ pub(super) fn fold_level(line: i32) -> i32 {
         return -1;
     }
     if any_folding(window) {
-        window.with_folds(|folds| level_safe(folds, line))
+        window.read_folds(|folds| level_safe(folds, line))
     } else {
         0
     }
@@ -572,7 +573,7 @@ pub(super) fn fold_level(line: i32) -> i32 {
 /// How deep the folds of `window` are nested.
 pub fn deepest(window: LiveWindow<'_>) -> i32 {
     check_update(window);
-    window.with_folds(|folds| deepest_safe(folds))
+    window.read_folds(|folds| deepest_safe(folds))
 }
 /// `'foldclose'`: closes the folds the cursor is not in.
 pub fn reovim_fold_check_close() {
@@ -629,7 +630,7 @@ struct FoldSearchResult {
 }
 
 fn find_fold_in_tree_safe(
-    mut folds: &mut FoldList,
+    mut folds: &FoldList,
     line: i32,
     foldlevel: i64,
     foldminlines: i64,
@@ -644,7 +645,7 @@ fn find_fold_in_tree_safe(
     let mut maybe_small = false;
     let mut use_level = false;
     while let Ok(idx) = folds.find(relative) {
-        let fold = &mut folds[idx];
+        let fold = &folds[idx];
         if relative == fold.top && low_level == 0 {
             low_level = level + 1;
         }
@@ -667,7 +668,7 @@ fn find_fold_in_tree_safe(
             break;
         }
         relative -= fold.top;
-        folds = &mut fold.nested;
+        folds = &fold.nested;
         level += 1;
     }
     FoldSearchResult {
@@ -709,7 +710,7 @@ fn find_fold(
             folded = entry.folded;
         }
         if first == 0 {
-            let res = w.with_folds(|folds| {
+            let res = w.read_folds(|folds| {
                 find_fold_in_tree_safe(folds, line, foldlevel, foldminlines, |l| {
                     retired::plines_win_nofold(window, l)
                 })
@@ -962,7 +963,7 @@ fn create_fold_in_list_safe(
             len: last - first + 1,
             nested,
             state: FoldState::Closed,
-            small: None,
+            small: Cell::new(None),
         },
     );
     let needs_close = use_level && !closed && i64::from(depth) < foldlevel;
@@ -980,7 +981,7 @@ fn close_fold_at(mut list: &mut FoldList, mut line: i32, depth: i32) {
     if let Ok(index) = list.find(line) {
         let fold = &mut list[index];
         fold.state = FoldState::Closed;
-        fold.small = None;
+        fold.small.set(None);
     }
 }
 
@@ -1012,63 +1013,74 @@ fn create_fold(window: LiveWindow<'_>, mut start: Position, mut end: Position) {
 #[derive(Clone, Copy)]
 struct DeleteCtx {
     line: i32,
-    recursive: bool,
-    is_manual: bool,
     foldlevel: i64,
     foldminlines: i64,
 }
 
+/// What the search for the folds to delete keeps from line to line, as nvim does.
 struct DeleteWalkState {
-    use_level: bool,
     maybe_small: bool,
     depth: i32,
 }
 
-/// The fold that [`delete_fold_step_safe`] found: its lines, and the fold itself when it is made by
-/// markers, which are in the text and are to be deleted there.
 struct FoundFold {
     first: i32,
     end: i32,
-    marked: Option<Fold>,
+    /// The fold and those around it, from the outermost one: the index of each in its list.
+    path: Vec<usize>,
 }
 
-fn delete_fold_step_safe(
-    array: &mut FoldList,
+/// Finds the innermost fold at the line that is not in a closed one.
+fn find_fold_to_delete(
+    mut folds: &FoldList,
     ctx: DeleteCtx,
-    offset: i32,
     walk: &mut DeleteWalkState,
-    plines: &mut impl FnMut(i32) -> i32,
+    mut plines: impl FnMut(i32) -> i32,
 ) -> Option<FoundFold> {
-    let idx = array.find(ctx.line - offset).ok()?;
-    let fold = &mut array[idx];
-    let closed = check_closed_safe(
-        fold,
-        &mut walk.use_level,
-        &mut walk.maybe_small,
-        ClosedCheckCtx {
-            level: walk.depth,
-            offset,
-            foldlevel: ctx.foldlevel,
-            foldminlines: ctx.foldminlines,
-        },
-        &mut *plines,
-    );
-    let first = fold.top + offset;
-    let end = first + fold.len;
-    if !closed {
-        walk.depth += 1;
-        let nested = delete_fold_step_safe(&mut fold.nested, ctx, first, walk, plines);
-        if nested.is_some() {
-            return nested;
+    let mut use_level = false;
+    let mut path = Vec::new();
+    let (mut first, mut end) = (0, 0);
+    while let Ok(index) = folds.find(ctx.line - first) {
+        let fold = &folds[index];
+        let closed = check_closed_safe(
+            fold,
+            &mut use_level,
+            &mut walk.maybe_small,
+            ClosedCheckCtx {
+                level: walk.depth,
+                offset: first,
+                foldlevel: ctx.foldlevel,
+                foldminlines: ctx.foldminlines,
+            },
+            &mut plines,
+        );
+        path.push(index);
+        first += fold.top;
+        end = first + fold.len;
+        if closed {
+            break;
         }
+        folds = &fold.nested;
+        walk.depth += 1;
     }
-    let marked = if ctx.is_manual {
-        delete_entry_safe(array, idx, ctx.recursive);
-        None
-    } else {
-        Some(fold.clone())
-    };
-    Some(FoundFold { first, end, marked })
+    (!path.is_empty()).then_some(FoundFold { first, end, path })
+}
+
+/// Deletes the fold at `path`.
+fn delete_fold_at(mut folds: &mut FoldList, path: &[usize], recursive: bool) {
+    if let Some((&index, around)) = path.split_last() {
+        for &index in around {
+            folds = &mut folds[index].nested;
+        }
+        delete_entry_safe(folds, index, recursive);
+    }
+}
+
+/// A copy of the fold at `path`.
+fn copy_of_fold(folds: &FoldList, path: &[usize]) -> Option<Fold> {
+    let (&index, around) = path.split_last()?;
+    let list = around.iter().fold(folds, |list, &at| &list[at].nested);
+    list.get(index).cloned()
 }
 
 fn delete_fold(window: LiveWindow<'_>, start: i32, end: i32, recursive: bool, visual: bool) {
@@ -1077,7 +1089,6 @@ fn delete_fold(window: LiveWindow<'_>, start: i32, end: i32, recursive: bool, vi
     let foldminlines = window.read(reovim_state::typed_refs::win::FOLDMINLINES);
     let is_manual = window_method(window, 3, b'u');
     let mut walk = DeleteWalkState {
-        use_level: false,
         maybe_small: false,
         depth: 0,
     };
@@ -1086,16 +1097,13 @@ fn delete_fold(window: LiveWindow<'_>, start: i32, end: i32, recursive: bool, vi
     let mut first_line = i32::MAX;
     let mut last_line = 0;
     while line <= end {
-        walk.use_level = false;
         let ctx = DeleteCtx {
             line,
-            recursive,
-            is_manual,
             foldlevel,
             foldminlines,
         };
-        let found = window.with_folds(|folds| {
-            delete_fold_step_safe(folds, ctx, 0, &mut walk, &mut |l| {
+        let found = window.read_folds(|folds| {
+            find_fold_to_delete(folds, ctx, &mut walk, |l| {
                 retired::plines_win_nofold(window, l)
             })
         });
@@ -1103,7 +1111,9 @@ fn delete_fold(window: LiveWindow<'_>, start: i32, end: i32, recursive: bool, vi
             line += 1;
             continue;
         };
-        if let Some(fold) = found.marked {
+        if is_manual {
+            window.with_folds(|folds| delete_fold_at(folds, &found.path, recursive));
+        } else if let Some(fold) = window.read_folds(|folds| copy_of_fold(folds, &found.path)) {
             delete_markers(window, &fold, recursive, found.first - fold.top);
         }
         line = found.end;
@@ -1246,7 +1256,7 @@ struct MoveToCtx {
 }
 
 fn move_to_step_safe(
-    mut folds: &mut FoldList,
+    mut folds: &FoldList,
     ctx: MoveToCtx,
     mut plines: impl FnMut(i32) -> i32,
 ) -> i32 {
@@ -1284,7 +1294,7 @@ fn move_to_step_safe(
             }
         };
         if !last {
-            let fold = &mut folds[idx];
+            let fold = &folds[idx];
             if check_closed_safe(
                 fold,
                 &mut use_level,
@@ -1335,9 +1345,9 @@ fn move_to_step_safe(
         if last {
             break;
         }
-        let fold_mut = &mut folds[idx];
-        offset += fold_mut.top;
-        folds = &mut fold_mut.nested;
+        let fold = &folds[idx];
+        offset += fold.top;
+        folds = &fold.nested;
         depth += 1;
     }
     found_line
@@ -1364,7 +1374,7 @@ fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
             foldlevel,
             foldminlines,
         };
-        let found_line = window.with_folds(|folds| {
+        let found_line = window.read_folds(|folds| {
             move_to_step_safe(folds, ctx, |l| retired::plines_win_nofold(window, l))
         });
         if found_line != cursor.line {
@@ -1408,7 +1418,7 @@ pub fn update_window(window: LiveWindow<'_>, top: i32, bottom: i32) {
                 .iter_mut()
                 .take_while(|fold| fold.top <= last)
             {
-                fold.small = None;
+                fold.small.set(None);
             }
         });
     }
@@ -1862,7 +1872,7 @@ mod tests {
             top,
             len,
             state,
-            small: Some(false),
+            small: std::cell::Cell::new(Some(false)),
             ..super::Fold::default()
         }
     }
@@ -1874,7 +1884,7 @@ mod tests {
             deepest_safe, level_safe, open_nested_safe, small_maybe_safe,
         };
         let mut outer = fold(1, 10, FoldState::ByLevel);
-        outer.small = None;
+        outer.small.set(None);
         outer.nested.insert(0, fold(2, 3, FoldState::Closed));
         let mut folds: FoldList = [outer, fold(11, 5, FoldState::Open)].into_iter().collect();
 
@@ -1886,8 +1896,8 @@ mod tests {
 
         open_nested_safe(&mut folds[0]);
         assert_eq!(folds[0].nested[0].state, FoldState::Open);
-        small_maybe_safe(&mut folds);
-        assert_eq!(folds[1].small, None);
+        small_maybe_safe(&folds);
+        assert_eq!(folds[1].small.get(), None);
 
         // An open fold that the cursor is not in closes.
         assert!(close_recursive_safe(&mut folds, 2, 0));
@@ -1900,10 +1910,10 @@ mod tests {
             foldlevel: 0,
             foldminlines: 1,
         };
-        let closed = check_closed_safe(&mut folds[0], &mut use_level, &mut maybe_small, ctx, |_| 1);
+        let closed = check_closed_safe(&folds[0], &mut use_level, &mut maybe_small, ctx, |_| 1);
         assert!(closed);
         assert!(use_level);
-        assert_eq!(folds[0].small, Some(false));
+        assert_eq!(folds[0].small.get(), Some(false));
     }
 
     #[test]

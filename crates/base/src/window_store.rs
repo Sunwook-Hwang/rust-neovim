@@ -46,7 +46,8 @@ struct Window {
     config: Rc<FloatConfig>,
     /// Shared with a redraw while it runs.
     drawn_lines: DrawnLines,
-    folds: FoldList,
+    /// `None` when the window has none and while [`with_folds`] has them.
+    folds: Option<Rc<FoldList>>,
 }
 
 /// The IDs `matchadd()` hands out in one window (`w_next_match_id`).
@@ -167,22 +168,38 @@ pub fn fit_drawn_lines(window: &mut LiveWindowMut<'_>, rows: i32) {
 /// See [`LiveWindow::with_folds`].
 pub(crate) fn with_folds<R>(window: LiveWindow<'_>, body: impl FnOnce(&mut FoldList) -> R) -> R {
     let id = window.read(win::ID);
-    let swap = |folds: &mut FoldList| {
+    let swap = |folds: &mut Option<Rc<FoldList>>| {
         STORE.with_borrow_mut(|windows| {
             if let Some(window) = id.and_then(|id| windows.get_mut(id)) {
                 core::mem::swap(&mut window.folds, folds);
             }
         });
     };
-    let mut folds = FoldList::new();
+    let mut folds = None;
     swap(&mut folds);
-    let result = body(&mut folds);
-    let count = folds.len();
+    let (result, count);
+    if let Some(folds) = &mut folds {
+        let folds = Rc::make_mut(folds);
+        result = body(folds);
+        count = folds.len();
+    } else {
+        let mut new = FoldList::new();
+        result = body(&mut new);
+        count = new.len();
+        folds = (count > 0).then(|| Rc::new(new));
+    }
     swap(&mut folds);
     window
         .to_mut()
         .write(win::FOLD_COUNT, i32::try_from(count).unwrap_or(i32::MAX));
     result
+}
+
+/// See [`LiveWindow::read_folds`].
+#[inline]
+pub(crate) fn read_folds<R>(window: LiveWindow<'_>, body: impl FnOnce(&FoldList) -> R) -> R {
+    let folds = read_from(window, |window| window.folds.clone()).flatten();
+    body(folds.as_deref().unwrap_or(&FoldList::new()))
 }
 
 /// Calls `visit` for the window `first` and the ones behind it.
@@ -247,7 +264,7 @@ impl WindowId {
                 jumps: JumpList::new(),
                 config,
                 drawn_lines: DrawnLines::default(),
-                folds: FoldList::new(),
+                folds: None,
             })
         });
         let block = BLOCKS.with(|blocks| blocks.blank(id.index()));
