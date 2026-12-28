@@ -613,7 +613,7 @@ fn display_width_with(
 option_cb!(reovim_did_set_matchpairs, (args:&mut OptionSet<'_>) -> *const u8, {
     let valid = validate_matchpairs_with(
         args.text().read().to_bytes(),
-        |slice| crate::options::host::first_cluster_length(slice),
+        crate::options::host::first_cluster_length,
         |slice| crate::options::host::character(slice.as_ptr()),
     );
     if valid { ptr::null() } else { crate::options::host::invalid_argument() }
