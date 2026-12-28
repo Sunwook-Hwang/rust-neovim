@@ -24,8 +24,6 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_x_ex_breakadd as ex_breakadd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_current_funccal as get_current_funccal;
 
-pub use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
-
 use crate::ffi::libc_ext::stderr;
 
 /// `VV_PROFILING` (eval_defs.h).

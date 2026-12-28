@@ -17,7 +17,6 @@ pub(super) use crate::fold::retired::entry_put_folds as put_folds;
 pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::paths::file_search::vim_chdirfile;
 pub(super) use crate::paths::retired::entry_vim_full_name as vim_FullName;
-pub(super) use crate::profile_retired::hash_removed;
 pub(super) use crate::runtime::commands::do_source;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::value::expression::evaluator::vars::get_globvar_dict;

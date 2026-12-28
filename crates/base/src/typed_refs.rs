@@ -1841,8 +1841,9 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_FILE_ID_VALID);
     pub const KEYMAP_STATE: FieldOffset<BufferTag, i16> =
         FieldOffset::new(window::BUFFER_KEYMAP_STATE);
-    pub const KEYWORDS: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_KEYWORDS);
-    pub const KEYWORDS_IGNORE_CASE: FieldOffset<BufferTag, c_void> =
+    pub const KEYWORDS: FieldOffset<BufferTag, crate::hashtab::KeywordCount> =
+        FieldOffset::new(window::BUFFER_KEYWORDS);
+    pub const KEYWORDS_IGNORE_CASE: FieldOffset<BufferTag, crate::hashtab::KeywordCount> =
         FieldOffset::new(window::BUFFER_KEYWORDS_IGNORE_CASE);
     pub const LANGUAGES: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_LANGUAGES);

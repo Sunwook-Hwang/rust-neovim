@@ -19,30 +19,6 @@ pub fn hash_bytes(bytes: &[u8]) -> usize {
     hash
 }
 
-/// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
-///
-/// # Safety
-/// `key` must point to readable memory through its first NUL byte.
-pub unsafe extern "C" fn reovim_hash_hash(key: *const u8) -> usize {
-    // SAFETY: Caller guarantees `key` points to a readable NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() };
-    hash_bytes(bytes)
-}
-
-/// Hash exactly `len` bytes, including embedded NUL bytes.
-///
-/// # Safety
-/// For nonzero `len`, `key` must point to at least `len` readable bytes in one
-/// allocation. For zero `len`, no pointer is dereferenced.
-pub unsafe extern "C" fn reovim_hash_hash_len(key: *const u8, len: usize) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    // SAFETY: Caller guarantees `len` readable bytes from `key` in one allocation.
-    let bytes = unsafe { core::slice::from_raw_parts(key, len) };
-    hash_bytes(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

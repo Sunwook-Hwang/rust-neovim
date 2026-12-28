@@ -2,7 +2,6 @@
 use crate::{
     autocmd::dispatch::is_blocked as is_autocmd_blocked,
     event::stream,
-    hashtab::debug_results as hash_debug_results,
     message::reovim_wait_return,
     os_signal::reovim_signal_reject_deadly as signal_reject_deadly,
     upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file,
@@ -123,7 +122,6 @@ pub fn reovim_getout(mut status: i32) -> i32 {
         exit_set_quit_reason();
     }
     invoke_all_defer();
-    hash_debug_results();
     if reovim_base::editor_globals::v_dying() <= 1 {
         leave_buffers();
         vim_leave(true);

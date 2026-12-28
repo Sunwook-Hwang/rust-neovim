@@ -11,7 +11,6 @@ pub(crate) mod foundations {
     #[allow(unused_imports)]
     pub(crate) use crate::garray_retired;
     #[allow(unused_imports)]
-    pub(crate) use crate::hashtab_retired;
     pub(crate) use crate::layout;
     #[allow(unused_imports)] // only the non-test allocator host uses it
     pub(crate) use crate::memory_retired;
@@ -71,7 +70,6 @@ pub mod group_attributes;
 mod handle_index;
 pub mod hash;
 pub mod hashtab;
-pub mod hashtab_retired;
 pub mod heap_text;
 pub mod help_subject;
 pub mod help_tags;

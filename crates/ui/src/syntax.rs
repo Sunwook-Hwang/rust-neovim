@@ -1,6 +1,6 @@
 //! Syntax state uses native storage and preserves state transitions across callbacks.
 use crate::garray::GArray;
-use crate::hashtab::HashTable;
+use crate::hashtab::KeywordCount;
 use crate::regex::{ExtMatch, Pos};
 use crate::storage::memline::{buf_line_len, with_buf_line};
 use crate::value::ex_command::ExCommand;
@@ -625,8 +625,8 @@ impl Default for SynPattern {
 }
 #[repr(C)]
 pub struct SynBlock {
-    keywords: HashTable,
-    keywords_ic: HashTable,
+    keywords: KeywordCount,
+    keywords_ic: KeywordCount,
     /// Highlighting gave an error (`b_syn_error`): the window is drawn without it.
     error: Cell<bool>,
     slow: bool,
@@ -4651,8 +4651,6 @@ pub fn ex_ownsyntax(command: &crate::value::abi_types::Exarg) {
                 .is_some_and(|b| window_block() == b.field_ptr(buf::SYNBLOCK).cast::<SynBlock>());
             if is_buf_syn {
                 curwin_live.begin_own_syntax();
-                crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords));
-                crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block()).keywords_ic));
                 curwin_live.write(win::SPELL, 0);
                 for offset in [
                     syn_hf::block_spc(),
@@ -7001,30 +6999,8 @@ mod tests {
 
     fn blank_syn_block() -> SynBlock {
         SynBlock {
-            keywords: HashTable {
-                mask: 0,
-                used: 0,
-                filled: 0,
-                locked: 0,
-                changed: 0,
-                array: ptr::null_mut(),
-                smallarray: [crate::hashtab::HashItem {
-                    hash: 0,
-                    key: ptr::null_mut(),
-                }; 16],
-            },
-            keywords_ic: HashTable {
-                mask: 0,
-                used: 0,
-                filled: 0,
-                locked: 0,
-                changed: 0,
-                array: ptr::null_mut(),
-                smallarray: [crate::hashtab::HashItem {
-                    hash: 0,
-                    key: ptr::null_mut(),
-                }; 16],
-            },
+            keywords: KeywordCount::default(),
+            keywords_ic: KeywordCount::default(),
             error: Cell::new(false),
             slow: false,
             ic: 0,

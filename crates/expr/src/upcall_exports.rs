@@ -1,6 +1,5 @@
 //! L4 downcalls from reovim-state into `reovim-expr` (B9).
 #![allow(clippy::too_many_arguments, unused_unsafe)]
-use crate::hashtab::HashTable;
 use crate::value::expr_types::{CallRef, EvalArg, FuncExec, Function};
 use crate::value::expression::evaluator::{
     self as ee,

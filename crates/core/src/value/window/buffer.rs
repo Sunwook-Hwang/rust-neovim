@@ -2868,8 +2868,8 @@ pub fn buflist_new<'a>(
             ..WinInfo::default()
         };
         live_buf.as_ref().with_win_infos(|infos| *infos = vec![info]);
-        crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS).cast());
-        crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS_IGNORE_CASE).cast());
+        live_buf.write(buf::KEYWORDS, crate::hashtab::KeywordCount::default());
+        live_buf.write(buf::KEYWORDS_IGNORE_CASE, crate::hashtab::KeywordCount::default());
         live_buf.show_name(if live_buf.has_text(buf::SFNAME) {
             WhichName::Short
         } else {
