@@ -38,6 +38,20 @@ unsafe extern "Rust" {
         text: &[u8],
         error: &mut Error,
     );
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
+        id: u64,
+        detach: bool,
+        error: &mut Error,
+    );
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_nvim_command(
+        command: &core::ffi::CStr,
+        error: &mut Error,
+    );
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(
+        id: u64,
+        address: &core::ffi::CStr,
+        error: &mut Error,
+    );
     pub safe fn reovim_upcall_l6a_try_call(error: &mut Error, call: &mut dyn FnMut());
     /// Calls the function `id` of `engine` with `args`.
     pub safe fn reovim_upcall_l6a_call_script_ref(
@@ -113,22 +127,11 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
     pub safe fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
-    pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
-        id: u64,
-        detach: bool,
-        error: E,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_command(command: String, error: E);
     pub fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
         listed: bool,
         scratch: bool,
         error: E,
     ) -> i32;
-    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(
-        id: u64,
-        address: *mut u8,
-        error: E,
-    );
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
         keys: *const u8,
@@ -199,6 +202,22 @@ mod rust_test_stubs {
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(_: &[u8], _: &mut Error) {}
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
+        _: u64,
+        _: bool,
+        _: &mut Error,
+    ) {
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_command(_: &core::ffi::CStr, _: &mut Error) {}
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(
+        _: u64,
+        _: &core::ffi::CStr,
+        _: &mut Error,
+    ) {
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_try_call(_: &mut Error, call: &mut dyn FnMut()) {
         call();
@@ -300,10 +319,7 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
         reovim_upcall_l6a_reovim_api_create_namespace_native(String) -> i64;
         reovim_upcall_l6a_reovim_api_describe_ns_native(i32, *const u8) -> *const u8;
-        reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(u64, bool, E);
-        reovim_upcall_l6a_reovim_api_direct_nvim_command(String, E);
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
-        reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(u64, *mut u8, E);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);

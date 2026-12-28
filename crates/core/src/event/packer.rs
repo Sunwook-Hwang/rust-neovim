@@ -853,6 +853,11 @@ pub fn pack_array(array: Array, sink: &mut impl Sink) {
     }
 }
 
+/// Packs an array slice. References to script functions in it are freed and go out as nil.
+pub fn pack_object_slice(items: &mut [Object], sink: &mut impl Sink) {
+    pack_object_array(items, &mut PackWriter { sink });
+}
+
 /// Packs a value, as [`pack_array`] does.
 pub fn pack(value: &mut Object, sink: &mut impl Sink) {
     pack_object(value, &mut PackWriter { sink });

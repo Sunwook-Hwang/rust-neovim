@@ -48,7 +48,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPa
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
-pub use crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg as skip_cmd_arg;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc as vim_iswordc;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod as undo_cmdmod;

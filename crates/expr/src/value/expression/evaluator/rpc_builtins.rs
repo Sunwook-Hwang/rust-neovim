@@ -35,12 +35,12 @@ fn should_include_peers(args: &[Value]) -> bool {
         .is_some_and(|v| v.get_number(None) != 0)
 }
 
-fn convert_arguments(
+fn convert_arguments_slice<'a>(
     args: &mut [Value],
     arena: &mut ApiArena,
-    storage: &mut [ApiObject; 20],
+    storage: &'a mut [ApiObject; 20],
     reuse: bool,
-) -> ApiArray {
+) -> &'a mut [ApiObject] {
     let mut count = 0;
     for (arg, slot) in args
         .iter_mut()
@@ -54,10 +54,20 @@ fn convert_arguments(
         );
         count += 1;
     }
+    &mut storage[..count]
+}
+
+fn convert_arguments(
+    args: &mut [Value],
+    arena: &mut ApiArena,
+    storage: &mut [ApiObject; 20],
+    reuse: bool,
+) -> ApiArray {
+    let slice = convert_arguments_slice(args, arena, storage, reuse);
     ApiArray {
-        size: count,
-        capacity: storage.len(),
-        items: storage.as_mut_ptr(),
+        size: slice.len(),
+        capacity: 20,
+        items: slice.as_mut_ptr(),
     }
 }
 
@@ -110,9 +120,8 @@ pub fn reovim_rpc_notify(args: &mut [Value], result: &mut Value) {
     let name = safe_tv::get_string_buf(&head[1], &mut buffer).unwrap_or(c"");
     let mut storage = [empty_api_object(); 20];
     let mut arena = ApiArena::new();
-    let array = convert_arguments(tail, &mut arena, &mut storage, true);
-    // SAFETY: `chan_id`, `name`, and `array` are valid on the editor main thread.
-    let ok = unsafe { funcs_retired::native::rpc_send_event(chan_id, name.as_ptr().cast(), array) };
+    let items = convert_arguments_slice(tail, &mut arena, &mut storage, true);
+    let ok = funcs_retired::native::rpc_send_event(chan_id, Some(name), items);
     drop(arena);
     if !ok {
         rpc_builtins_funcs_retired::rpc_invalid(c"Channel doesn't exist");
@@ -140,11 +149,8 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     let method = safe_tv::get_string_buf(&head[1], &mut buffer).unwrap_or(c"");
     let mut storage = [empty_api_object(); 20];
     let mut arena = ApiArena::new();
-    let array = convert_arguments(tail, &mut arena, &mut storage, true);
-    let mut error = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
+    let items = convert_arguments_slice(tail, &mut arena, &mut storage, true);
+    let mut error = OwnedError::default();
     let mut memory = Arena::new();
     let mut saved_script = empty_script_context();
     let mut saved_filename = None;
@@ -152,58 +158,54 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     let mut saved_full = false;
     let mut saved_buffer_number = 0;
     let mut pushed = false;
-    // SAFETY: `method`, `array`, `result`, and global caller-scope state are valid on the editor main thread.
-    unsafe {
-        if nesting != 0 {
-            saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
-            saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
-            saved_buffer_number = reovim_base::editor_globals::autocmd_bufnr();
-            userfunc::reovim_user_save_funccal();
-            let scope = provider::CALLER_SCOPE.with_borrow(Clone::clone);
-            reovim_base::editor_globals::CURRENT_SCRIPT.set(scope.script);
-            if let Some(entry) = scope.entry {
-                execution_stack::push_again(entry);
-                pushed = true;
-            }
-            saved_filename = reovim_base::editor_globals::AUTOCMD_FNAME.replace(scope.filename);
-            saved_pattern = reovim_base::editor_globals::AUTOCMD_MATCH.replace(scope.pattern);
-            reovim_base::editor_globals::set_autocmd_fname_full(i32::from(scope.full));
-            reovim_base::editor_globals::set_autocmd_bufnr(scope.buffer);
-            userfunc::set_current_call(scope.call);
+    if nesting != 0 {
+        saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+        saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
+        saved_buffer_number = reovim_base::editor_globals::autocmd_bufnr();
+        userfunc::reovim_user_save_funccal();
+        let scope = provider::CALLER_SCOPE.with_borrow(Clone::clone);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(scope.script);
+        if let Some(entry) = scope.entry {
+            execution_stack::push_again(entry);
+            pushed = true;
         }
-        let object = funcs_retired::native::rpc_send_call(
-            channel,
-            method.as_ptr().cast(),
-            array,
-            &mut memory,
-            &mut error,
-        );
-        drop(arena);
-        if nesting != 0 {
-            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_script);
-            if pushed {
-                execution_stack::pop();
-            }
-            reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_filename);
-            reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_pattern);
-            reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
-            reovim_base::editor_globals::set_autocmd_bufnr(saved_buffer_number);
-            userfunc::reovim_user_restore_funccal();
-        }
-        if error.kind != -1 {
-            let name = funcs_retired::native::get_client_info(channel, b"name");
-            rpc_builtins_funcs_retired::reovim_rpc_error(
-                method,
-                channel,
-                name.as_deref(),
-                crate::message::FormatArg::from_ptr(error.message),
-            );
-        } else {
-            object_to_vim(object, result);
-        }
-        drop(memory);
-        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
+        saved_filename = reovim_base::editor_globals::AUTOCMD_FNAME.replace(scope.filename);
+        saved_pattern = reovim_base::editor_globals::AUTOCMD_MATCH.replace(scope.pattern);
+        reovim_base::editor_globals::set_autocmd_fname_full(i32::from(scope.full));
+        reovim_base::editor_globals::set_autocmd_bufnr(scope.buffer);
+        userfunc::set_current_call(scope.call);
     }
+    let object = funcs_retired::native::rpc_send_call(
+        channel,
+        Some(method),
+        items,
+        &mut memory,
+        error.slot(),
+    );
+    drop(arena);
+    if nesting != 0 {
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_script);
+        if pushed {
+            execution_stack::pop();
+        }
+        reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_filename);
+        reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_pattern);
+        reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
+        reovim_base::editor_globals::set_autocmd_bufnr(saved_buffer_number);
+        userfunc::reovim_user_restore_funccal();
+    }
+    if let Some(message) = error.message() {
+        let name = funcs_retired::native::get_client_info(channel, b"name");
+        rpc_builtins_funcs_retired::reovim_rpc_error(
+            method,
+            channel,
+            name.as_deref(),
+            crate::message::FormatArg::Str(message),
+        );
+    } else {
+        object_to_vim(object, result);
+    }
+    drop(memory);
 }
 
 pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {

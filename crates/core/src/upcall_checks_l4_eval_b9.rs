@@ -101,7 +101,7 @@ r!(reovim_upcall_l4e_t_strcase_save, (&[u8], B) -> Vec<u8>);
 r!(reovim_upcall_l4e_t_transstr, (&[u8], B) -> Vec<u8>);
 c!(reovim_upcall_l4e_v_get_nr, (N) -> i64);
 r!(reovim_upcall_l4e_v_get_text, (N) -> std::ffi::CString);
-r!(reovim_upcall_l4e_v_get_list, (N) -> *mut crate::value::List);
+r!(reovim_upcall_l4e_v_get_list, (N) -> Option<crate::value::owned::OwnedList>);
 c!(reovim_upcall_l4e_v_set_nr, (N, i64));
 r!(reovim_upcall_l4e_v_set_text, (N, Option<&[u8]>));
 c!(reovim_upcall_l4e_v_set_type, (N, N));

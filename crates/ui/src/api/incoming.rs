@@ -67,7 +67,4 @@ callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*c
 callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,safe,()->(),{extmark::free_all()});
 callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->(),{ui::free_all()});
 
-callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut Error)->(),{ui::connect(id,core::ffi::CStr::from_ptr(address.cast()),&mut *error)});
-callback!(reovim_api_direct_nvim__chan_set_detach,(id:u64,detach:bool,error:*mut Error)->(),{vim::channel_detach(id,detach,&mut *error)});
-callback!(reovim_api_direct_nvim_command,(command:String,error:*mut Error)->(),{vimscript::command(command,&mut *error)});
 callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),0,true,false,&mut *clear)});

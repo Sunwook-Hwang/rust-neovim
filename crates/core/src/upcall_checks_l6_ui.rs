@@ -76,7 +76,7 @@ r!(
     reovim_upcall_l6u_c_option_set,
     (&core::ffi::CStr, reovim_base::options_consts::HeldValue)
 );
-c!(reovim_upcall_l6u_c_restart, (S));
+r!(reovim_upcall_l6u_c_restart, (&core::ffi::CStr));
 r!(reovim_upcall_l6u_c_set_title, (Option<&core::ffi::CStr>));
 c!(reovim_upcall_l6u_c_stop, ());
 c!(reovim_upcall_l6u_c_suspend, ());

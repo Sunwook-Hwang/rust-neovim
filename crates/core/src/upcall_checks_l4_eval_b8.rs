@@ -3,7 +3,6 @@ use core::ffi::c_void;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type U = *const u8;
 
 macro_rules! c {
     ($n:ident, $($rest:tt)*) => {
@@ -65,8 +64,6 @@ r!(
     (&mut reovim_state::value::ex_command::ExCommand<'_>, V)
 );
 r!(reovim_upcall_l4e_ex_errmsg, (&core::ffi::CStr, Option<&core::ffi::CStr>) -> std::borrow::Cow<'static, core::ffi::CStr>);
-c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);
-c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_set_no_hlsearch, (B));
 c!(reovim_upcall_l4e_cmd_sleep, (i64, B));
 c!(reovim_upcall_l4e_cmd_expr_locked, () -> B);
@@ -86,7 +83,6 @@ r!(reovim_upcall_l4e_excmd_get_cmdidx, (&[u8], usize) -> N);
 c!("Rust" reovim_upcall_l4e_execute_cmd, (&mut reovim_state::value::ex_command::ExCommand<'_>, V, B) -> N);
 r!(reovim_upcall_l4e_expand_argopt, (&core::ffi::CStr, &reovim_base::expand::Expand, &mut reovim_base::found_names::NameMatches<'_>) -> Option<reovim_base::found_names::FoundNames>);
 r!(reovim_upcall_l4e_expand_findfunc, (&core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames>);
-c!(reovim_upcall_l4e_skip_cmd_arg, (*mut u8, B) -> *mut u8);
 c!(reovim_upcall_l4e_undo_cmdmod, (V));
 c!(reovim_upcall_l4e_write_secure, () -> B);
 r!(reovim_upcall_l4e_filter_command, (&core::ffi::CStr, Option<&core::ffi::CStr>, Option<&core::ffi::CStr>, B) -> std::ffi::CString);

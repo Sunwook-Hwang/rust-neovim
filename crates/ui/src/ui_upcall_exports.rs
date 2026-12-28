@@ -130,7 +130,14 @@ pub fn reovim_upcall_l6u_c_option_set(
     let value = reovim_state::script::api_own::OwnedObject::from(value);
     ur::ui_call_option_set(name, *value.get());
 }
-e!(raw reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_restart(address: &core::ffi::CStr) {
+    let bytes = address.to_bytes();
+    ur::ui_call_restart(ApiString {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
+    });
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>) {
     ur::ui_call_set_title(title);

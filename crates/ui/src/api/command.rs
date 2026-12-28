@@ -516,11 +516,11 @@ const fn empty_parse_info() -> ParseInfo {
             flags: 0,
             split: 0,
             tab: 0,
-            filter_pattern: ptr::null_mut(),
+            filter_pattern: None,
             filter_match: None,
             filter_force: false,
             verbose: 0,
-            saved_eventignore: ptr::null_mut(),
+            saved_eventignore: None,
             sandbox: 0,
             saved_verbose: 0,
             saved_silent: 0,
@@ -762,9 +762,12 @@ fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptio
             out.nextcmd = helpers::arena_bytes(a.as_deref_mut(), text.to_bytes());
         }
         out.present |= CMD_BITS[9] | CMD_BITS[10];
-        let filter_pattern = helpers::arena_string(
+        let filter_pattern = helpers::arena_bytes(
             a.as_deref_mut(),
-            helpers::borrowed(info.modifiers.filter_pattern),
+            info.modifiers
+                .filter_pattern
+                .as_deref()
+                .map_or(b"", CStr::to_bytes),
         );
         let filter = [
             helpers::pair(c"pattern", helpers::string(filter_pattern)),
@@ -1380,10 +1383,12 @@ fn execute(
                             .copied()
                             .unwrap_or(0);
                         if pat_first != 0 || filter.force {
-                            info.modifiers.filter_pattern = helpers::string_cstr(&filter.pattern);
-                            let pattern = CStr::from_ptr(info.modifiers.filter_pattern.cast());
+                            let pat_bytes =
+                                helpers::truncate_at_nul(helpers::string_bytes(&filter.pattern));
+                            let pattern = crate::allocation::HeapText::copy_of(pat_bytes);
                             info.modifiers.filter_match =
-                                Some(Box::new(Match::new(Program::compile(pattern, 1), false)));
+                                Some(Box::new(Match::new(Program::compile(&pattern, 1), false)));
+                            info.modifiers.filter_pattern = Some(pattern);
                         }
                     }
                 }
@@ -1602,7 +1607,7 @@ mod tests {
         assert!(!ea.has_words());
         let info = super::empty_parse_info();
         assert!(!info.file && !info.bar);
-        assert!(info.modifiers.filter_pattern.is_null());
+        assert!(info.modifiers.filter_pattern.is_none());
 
         let magic = super::MagicOptions::default();
         assert_eq!(magic.present, 0);

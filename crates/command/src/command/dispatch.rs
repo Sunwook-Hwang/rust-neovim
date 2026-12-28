@@ -11,8 +11,7 @@ use super::{
 };
 use crate::value::window::frame::buflist_findpat;
 use crate::{
-    allocation::reovim_xfree, ex_eval::conditionals::ConditionalStack, garray::string_len,
-    regex::Match,
+    allocation::HeapText, ex_eval::conditionals::ConditionalStack, garray::string_len, regex::Match,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -26,12 +25,12 @@ pub struct NativeModifiers {
     pub flags: i32,
     pub split: i32,
     pub tab: i32,
-    pub filter_pattern: *mut u8,
+    pub filter_pattern: Option<HeapText>,
     /// The match of `:filter`.
     pub filter_match: Option<Box<Match>>,
     pub filter_force: bool,
     pub verbose: i32,
-    pub saved_eventignore: *mut u8,
+    pub saved_eventignore: Option<HeapText>,
     pub sandbox: i32,
     pub saved_verbose: i64,
     pub saved_silent: i32,
@@ -75,8 +74,8 @@ pub(super) fn restore_modifiers(saved: NativeModifiers) -> Option<NativeModifier
     let nothing = running.saved_verbose == 0
         && running.sandbox == 0
         && running.saved_silent == 0
-        && running.saved_eventignore.is_null()
-        && running.filter_pattern.is_null();
+        && running.saved_eventignore.is_none()
+        && running.filter_pattern.is_none();
     if nothing {
         *running = saved;
         return None;
@@ -109,49 +108,43 @@ pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
         reovim_base::editor_globals::adjust_emsg_silent(1);
         mods.error_silent += 1;
     }
-    if mods.flags & id(4) != 0 && mods.saved_eventignore.is_null() {
-        mods.saved_eventignore =
-            crate::value::duplicate_text(reovim_base::option_values::EVENTIGNORE.read().to_bytes());
+    if mods.flags & id(4) != 0 && mods.saved_eventignore.is_none() {
+        mods.saved_eventignore = Some(HeapText::copy_of(
+            reovim_base::option_values::EVENTIGNORE.read().to_bytes(),
+        ));
         super::ex_docmd_retired::reovim_dispatch_eventignore(Some(c"all"));
     }
 }
 /// Undoes what [`reovim_apply_cmdmod`] did and frees what the modifiers own.
 pub fn reovim_undo_cmdmod(mods: &mut NativeModifiers) {
-    // SAFETY: The texts are null or belong to `mods` alone. All that is freed is set to null.
-    unsafe {
-        if mods.saved_verbose > 0 {
-            reovim_base::option_values::VERBOSE.set(mods.saved_verbose - 1);
-            mods.saved_verbose = 0;
+    if mods.saved_verbose > 0 {
+        reovim_base::option_values::VERBOSE.set(mods.saved_verbose - 1);
+        mods.saved_verbose = 0;
+    }
+    if mods.sandbox != 0 {
+        reovim_base::editor_globals::adjust_sandbox(-1);
+        mods.sandbox = 0;
+    }
+    if let Some(saved) = mods.saved_eventignore.take() {
+        super::ex_docmd_retired::reovim_dispatch_eventignore(Some(&saved));
+    }
+    mods.filter_pattern = None;
+    mods.filter_match = None;
+    if mods.saved_silent > 0 {
+        if reovim_base::editor_globals::did_emsg() == 0
+            || reovim_base::editor_globals::msg_silent() > mods.saved_silent - 1
+        {
+            reovim_base::editor_globals::set_msg_silent(mods.saved_silent - 1);
         }
-        if mods.sandbox != 0 {
-            reovim_base::editor_globals::adjust_sandbox(-1);
-            mods.sandbox = 0;
+        reovim_base::editor_globals::set_emsg_silent(
+            (reovim_base::editor_globals::emsg_silent() - mods.error_silent).max(0),
+        );
+        reovim_base::editor_globals::set_msg_scroll(mods.saved_scroll);
+        if super::ex_docmd_retired::redirecting() != 0 {
+            reovim_base::editor_globals::set_msg_col(0);
         }
-        if !mods.saved_eventignore.is_null() {
-            super::ex_docmd_retired::reovim_dispatch_eventignore(Some(CStr::from_ptr(
-                mods.saved_eventignore.cast(),
-            )));
-            crate::options::strings::free_string_option(mods.saved_eventignore);
-            mods.saved_eventignore = ptr::null_mut();
-        }
-        reovim_xfree(mods.filter_pattern.cast());
-        mods.filter_match = None;
-        if mods.saved_silent > 0 {
-            if reovim_base::editor_globals::did_emsg() == 0
-                || reovim_base::editor_globals::msg_silent() > mods.saved_silent - 1
-            {
-                reovim_base::editor_globals::set_msg_silent(mods.saved_silent - 1);
-            }
-            reovim_base::editor_globals::set_emsg_silent(
-                (reovim_base::editor_globals::emsg_silent() - mods.error_silent).max(0),
-            );
-            reovim_base::editor_globals::set_msg_scroll(mods.saved_scroll);
-            if super::ex_docmd_retired::redirecting() != 0 {
-                reovim_base::editor_globals::set_msg_col(0);
-            }
-            mods.saved_silent = 0;
-            mods.error_silent = 0;
-        }
+        mods.saved_silent = 0;
+        mods.error_silent = 0;
     }
 }
 pub(crate) fn reovim_range_without_command(e: &mut ExCommand<'_>) -> Option<&'static CStr> {

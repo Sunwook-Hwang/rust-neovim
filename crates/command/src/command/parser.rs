@@ -73,7 +73,7 @@ pub(super) struct Modifiers {
     verbose: i32,
     filter_force: bool,
     /// The allocated pattern of `:filter` and its program, which is absent for a wrong pattern.
-    filter: Option<(*mut u8, Option<Program>)>,
+    filter: Option<(crate::allocation::HeapText, Option<Program>)>,
 }
 
 impl Modifiers {
@@ -85,7 +85,7 @@ impl Modifiers {
         running.verbose = self.verbose;
         running.filter_force = self.filter_force;
         if let Some((pattern, prog)) = self.filter {
-            running.filter_pattern = pattern;
+            running.filter_pattern = Some(pattern);
             running.filter_match = Some(Box::new(Match::new(prog, false)));
         }
     }
@@ -356,12 +356,10 @@ fn after_command_name(text: &[u8], name: &[u8], min: i32) -> Option<usize> {
 
 /// The allocated pattern of `:filter` and its program.
 #[cold]
-fn compile_filter(pattern: &[u8]) -> (*mut u8, Option<Program>) {
-    // SAFETY: `pattern` is readable for its length, and the copy ends in a NUL.
-    unsafe {
-        let copy = reovim_xmemdupz(pattern.as_ptr().cast(), pattern.len()).cast::<u8>();
-        (copy, Program::compile(CStr::from_ptr(copy.cast()), id(20)))
-    }
+fn compile_filter(pattern: &[u8]) -> (crate::allocation::HeapText, Option<Program>) {
+    let copy = crate::allocation::HeapText::copy_of(pattern);
+    let program = Program::compile(&copy, id(20));
+    (copy, program)
 }
 
 /// A command modifier: its name, the shortest abbreviation, whether it sets a split flag, and which.

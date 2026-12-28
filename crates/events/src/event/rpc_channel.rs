@@ -358,8 +358,7 @@ fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
         Some(unsafe { CStr::from_ptr(text.cast()) })
     }
 }
-pub(crate) fn send_event(channel_id: u64, name: *const u8, args: Array) -> bool {
-    let method = opt_cstr(name);
+pub(crate) fn send_event(channel_id: u64, method: Option<&CStr>, args: &mut [Object]) -> bool {
     if channel_id == 0 {
         broadcast(method, args);
         return true;
@@ -397,8 +396,8 @@ fn invalid(err: &mut Error, channel_id: u64) {
 }
 pub(crate) fn send_call(
     channel_id: u64,
-    name: *const u8,
-    args: Array,
+    method: Option<&CStr>,
+    args: &mut [Object],
     memory: &mut Arena,
     err: &mut Error,
 ) -> Object {
@@ -410,7 +409,7 @@ pub(crate) fn send_call(
     // Zero denotes a notification on the wire, never a synchronous request.
     let (request, next) = next_request_id(ch.rpc.next_request.get());
     ch.rpc.next_request.set(next);
-    serialize_request(core::slice::from_ref(&ch), request, opt_cstr(name), args);
+    serialize_request(core::slice::from_ref(&ch), request, method, args);
     let frame = Rc::new(Frame::pending(request));
     ch.rpc.with_frames(|f| f.push(Rc::clone(&frame)));
     while !frame.returned.get() && !ch.rpc.closed.get() {
@@ -661,7 +660,7 @@ fn send_error(
     let mut result = EMPTY;
     serialize_response(ch, handler, notification, request, err.slot(), &mut result);
 }
-fn broadcast(name: Option<&CStr>, args: Array) {
+fn broadcast(name: Option<&CStr>, args: &mut [Object]) {
     let rpc_channels = channel::snapshot_rpc();
     if !rpc_channels.is_empty() {
         serialize_request(&rpc_channels, 0, name, args);
@@ -779,9 +778,14 @@ fn request_buffer<'a>(
     packer::pack_str(method.map_or(&[], CStr::to_bytes), &mut buffer);
     buffer
 }
-fn serialize_request(chans: &[Rc<Channel>], request: u32, method: Option<&CStr>, args: Array) {
+fn serialize_request(
+    chans: &[Rc<Channel>],
+    request: u32,
+    method: Option<&CStr>,
+    args: &mut [Object],
+) {
     let mut buffer = request_buffer(chans, request, method);
-    packer::pack_array(args, &mut buffer);
+    packer::pack_object_slice(args, &mut buffer);
     buffer.send();
 }
 fn serialize_response(
@@ -799,16 +803,11 @@ fn serialize_response(
         } else {
             let err_msg = opt_cstr(err.message);
             let mut items = [integer(err.kind as i64), obj_string(string(err_msg))];
-            let args = Array {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            };
             serialize_request(
                 core::slice::from_ref(ch),
                 0,
                 Some(c"nvim_error_event"),
-                args,
+                &mut items,
             );
         }
         return;

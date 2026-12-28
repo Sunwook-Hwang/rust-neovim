@@ -222,16 +222,6 @@ fn change_directory(new_dir: &[u8], scope: DirScope) -> bool {
     true
 }
 
-/// `changedir_func` for callers that hold a C string; a null `new_dir` fails.
-///
-/// # Safety
-/// A non-null `new_dir` is NUL-terminated.
-pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(new_dir: *mut u8, scope: i32) -> bool {
-    // SAFETY: a name that is not null has its NUL, as the caller guarantees.
-    !new_dir.is_null()
-        && change_directory_to(unsafe { CStr::from_ptr(new_dir.cast()) }.to_bytes(), scope)
-}
-
 /// `changedir_func`: makes `new_dir` the working directory of `scope`.
 pub fn change_directory_to(new_dir: &[u8], scope: i32) -> bool {
     DirScope::from_raw(scope).is_some_and(|scope| change_directory(new_dir, scope))

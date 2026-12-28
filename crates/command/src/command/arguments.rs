@@ -63,38 +63,6 @@ pub(crate) fn parse_value_argopt(bytes: &[u8]) -> Option<(usize, ValueArgOpt)> {
 pub(crate) fn is_valid_fileformat(bytes: &[u8]) -> bool {
     matches!(bytes, b"dos" | b"unix" | b"mac")
 }
-/// The bytes from `p` on that `keep` accepts. It reads one byte further than that, never the rest of
-/// the line: the parser asks this at every command of a line.
-pub(crate) fn leading<'a>(p: *const u8, mut keep: impl FnMut(u8) -> bool) -> &'a [u8] {
-    // SAFETY: Callers pass text readable through NUL, and the walk stops at the NUL.
-    unsafe {
-        let mut len = 0;
-        while *p.add(len) != 0 && keep(*p.add(len)) {
-            len += 1;
-        }
-        core::slice::from_raw_parts(p, len)
-    }
-}
-
-/// What `leading` finds and the byte after it, when the text does not end there.
-pub(crate) fn leading_and_next<'a>(p: *const u8, mut keep: impl FnMut(u8) -> bool) -> &'a [u8] {
-    let mut inside = true;
-    leading(p, |b| {
-        let take = inside;
-        inside = inside && keep(b);
-        take
-    })
-}
-
-/// The first `limit` bytes at `p`, fewer when the text ends before that.
-pub(crate) fn first_bytes<'a>(p: *const u8, limit: usize) -> &'a [u8] {
-    let mut left = limit;
-    leading(p, |_| {
-        let more = left > 0;
-        left = left.saturating_sub(1);
-        more
-    })
-}
 
 /// Finds the offset immediately after the first `|` or `\n` command separator.
 pub(crate) fn find_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
@@ -173,22 +141,6 @@ pub(crate) fn parse_bad_opt(bytes: &[u8]) -> Option<i32> {
     }
 }
 
-/// The command after the first `|` or line break in the NUL-terminated text at `p`, or null.
-pub fn reovim_cmd_find_nextcmd(p: *const u8) -> *mut u8 {
-    after_separator(p.wrapping_add(leading(p, |b| !matches!(b, b'|' | b'\n')).len()))
-}
-
-/// The command after `p` when only spaces and tabs come before a `|` or line break, or null.
-pub fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
-    after_separator(p.wrapping_add(leading(p, |b| matches!(b, b' ' | b'\t')).len()))
-}
-
-fn after_separator(p: *const u8) -> *mut u8 {
-    match first_bytes(p, 1) {
-        [b'|' | b'\n'] => p.wrapping_add(1).cast_mut(),
-        _ => ptr::null_mut(),
-    }
-}
 /// The command index when `text` starts with one of the one-letter commands.
 pub(crate) fn reovim_cmd_one_letter(text: &[u8]) -> Option<i32> {
     // They start with one of two letters: do not look at the rest of any other command.
@@ -246,20 +198,6 @@ fn skip_arg_unescape_with(buf: &mut [u8], char_len: impl Fn(&[u8]) -> usize) -> 
     dst
 }
 
-pub unsafe fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated mutable C string `p`.
-    unsafe {
-        let total = CStr::from_ptr(p.cast()).to_bytes_with_nul().len();
-        let buf = core::slice::from_raw_parts_mut(p, total);
-        let char_len = |s: &[u8]| utfc_ptr2len(s.as_ptr()) as usize;
-        let end = if remove {
-            skip_arg_unescape_with(buf, char_len)
-        } else {
-            reovim_base::ex_scan::skip_argument(buf)
-        };
-        p.add(end)
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArgCmdTarget {
     Dollar,
@@ -477,61 +415,16 @@ pub fn reovim_cmd_getargopt(e: &mut ExCommand<'_>) -> bool {
 mod tests {
     use super::{
         ArgCmdTarget, FileOption, OneLetterCmd, ParsedRegister, ValueArgOpt, checkforcmd_match,
-        first_bytes, ids, is_valid_fileformat, leading, match_one_letter_cmd, parse_argcmd_with,
-        parse_argopt_with, parse_bad_opt, parse_cmd_flag, parse_cmd_flags, parse_register_arg,
-        parse_value_argopt, reovim_cmd_check_nextcmd, reovim_cmd_find_nextcmd, should_parse_bang,
+        ids, is_valid_fileformat, match_one_letter_cmd, parse_argcmd_with, parse_argopt_with,
+        parse_bad_opt, parse_cmd_flag, parse_cmd_flags, parse_register_arg, parse_value_argopt,
+        should_parse_bang,
     };
-    use core::ptr;
 
     fn utf8_char_len(s: &[u8]) -> usize {
         core::str::from_utf8(s)
             .ok()
             .and_then(|t| t.chars().next().map(char::len_utf8))
             .unwrap_or(1)
-    }
-
-    #[test]
-    fn find_and_check_nextcmd() {
-        let offset = |text: &core::ffi::CStr, next: *mut u8| {
-            (!next.is_null()).then(|| next.addr() - text.as_ptr().addr())
-        };
-        let find =
-            |text: &core::ffi::CStr| offset(text, reovim_cmd_find_nextcmd(text.as_ptr().cast()));
-        assert_eq!(find(c"echo 1 | echo 2"), Some(8));
-        assert_eq!(find(c"echo 1\necho 2"), Some(7));
-        assert_eq!(find(c"echo 1"), None);
-
-        let check = |text: &core::ffi::CStr| {
-            offset(
-                text,
-                reovim_cmd_check_nextcmd(text.as_ptr().cast_mut().cast()),
-            )
-        };
-        assert_eq!(check(c" \t|next"), Some(3));
-        assert_eq!(check(c"\nnext"), Some(1));
-        assert_eq!(check(c"  foo|bar"), None);
-        assert_eq!(check(c"   "), None);
-    }
-
-    #[test]
-    fn leading_and_next_takes_one_byte_more() {
-        let word = |text: &'static core::ffi::CStr| {
-            super::leading_and_next(text.as_ptr().cast(), |b| b.is_ascii_alphabetic())
-        };
-        assert_eq!(word(c"let x"), b"let ");
-        assert_eq!(word(c"let"), b"let");
-        assert_eq!(word(c"=x"), b"=");
-        assert_eq!(word(c""), b"");
-    }
-
-    #[test]
-    fn leading_and_first_bytes_stop_at_the_nul() {
-        let text = c"12ab".as_ptr().cast();
-        assert_eq!(leading(text, |b| b.is_ascii_digit()), b"12");
-        assert_eq!(leading(text, |_| true), b"12ab");
-        assert_eq!(first_bytes(text, 3), b"12a");
-        assert_eq!(first_bytes(text, 9), b"12ab");
-        assert_eq!(first_bytes(text, 0), b"");
     }
 
     #[test]

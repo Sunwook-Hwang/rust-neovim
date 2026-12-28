@@ -157,14 +157,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ch_job_running_native(id: u64) -> bool;
     pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
     pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
-    pub fn reovim_upcall_ev_rpc_send_event(id: u64, name: *const u8, args: Array) -> bool;
-    pub fn reovim_upcall_ev_rpc_send_call(
-        id: u64,
-        method_name: *const u8,
-        args: Array,
-        result_mem: &mut Arena,
-        err: &mut Error,
-    ) -> ApiObject;
 }
 
 // The argument is lent here, so the Rust ABI is used.
@@ -212,6 +204,20 @@ unsafe extern "Rust" {
         method: &core::ffi::CStr,
         args: &[crate::event::packer::Item<'_>],
     ) -> bool;
+    /// Sends an RPC notification with `args` to `id` (0 broadcasts).
+    pub safe fn reovim_upcall_ev_rpc_send_event(
+        id: u64,
+        name: Option<&core::ffi::CStr>,
+        args: &mut [ApiObject],
+    ) -> bool;
+    /// Sends a synchronous RPC request with `args` to `id`.
+    pub safe fn reovim_upcall_ev_rpc_send_call(
+        id: u64,
+        method_name: Option<&core::ffi::CStr>,
+        args: &mut [ApiObject],
+        result_mem: &mut Arena,
+        err: &mut Error,
+    ) -> ApiObject;
     /// Writes `bytes` to a channel as they are. False when it is closed or refuses them.
     pub safe fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool;
     /// `has_autocmd()`: whether an autocommand of `event` is for the file `short` or for `buffer`.
@@ -504,8 +510,25 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);
         reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
         reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
-        reovim_upcall_ev_rpc_send_event(u64, *const u8, Array) -> bool;
-        reovim_upcall_ev_rpc_send_call(u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject;
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_send_event(
+        _: u64,
+        _: Option<&core::ffi::CStr>,
+        _: &mut [ApiObject],
+    ) -> bool {
+        false
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_send_call(
+        _: u64,
+        _: Option<&core::ffi::CStr>,
+        _: &mut [ApiObject],
+        _: &mut Arena,
+        _: &mut Error,
+    ) -> ApiObject {
+        ApiObject::default()
     }
 
     #[unsafe(no_mangle)]

@@ -4263,7 +4263,6 @@ pub mod eval_host {
     pub(crate) fn ends_command(a0: i32) -> bool {
         crate::completion::user::reovim_ends_excmd(a0) != 0
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd as next_command;
     pub(crate) fn isalnum(a0: i32) -> i32 {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }

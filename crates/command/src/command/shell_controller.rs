@@ -4,19 +4,16 @@ use super::{
     ex_cmds_retired::{
         shell_native as native, substitution_native as sub, write_controller_native as wc,
     },
-    operations::cursor,
     ranges::lines,
     substitute_controller::UI_MESSAGES,
     substitution::{reovim_filter_command, reovim_filter_has_previous},
     write_commands::reovim_write_secure,
 };
 use crate::command::ex_docmd_retired::normal_native;
-use crate::{allocation::reovim_xfree, value::mbyte::Position};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::value::mbyte::Position;
+use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{buf, win};
 fn shell_error(kind: i32, text: crate::message::FormatArg<'_>) {
     match kind {
         0 => {
@@ -214,248 +211,246 @@ fn reovim_do_filter(
     input: bool,
     output: bool,
 ) {
-    // SAFETY: Filter file/pipe services run on the editor main thread; buffer/window refs are re-read after callbacks.
-    unsafe {
-        let mut itmp = ptr::null_mut();
-        let mut otmp = ptr::null_mut();
-        let original = super::ranges::cur_buffer();
-        let mut shell_flags = 0;
-        let cur_buf =
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer());
-        let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
-        let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
-        let temp = reovim_base::option_values::SHELLTEMP.get();
-        if cmd.to_bytes().is_empty() {
-            return;
+    if cmd.to_bytes().is_empty() {
+        return;
+    }
+    let set_cursor_line = |line: i32, col: Option<i32>| {
+        let mut window = reovim_base::live_state::current_window_mut().expect("current window");
+        let mut pos = window.read(win::CURSOR);
+        pos.line = line;
+        if let Some(col) = col {
+            pos.col = col;
         }
-        let modifier = ptr::addr_of_mut!((*native::modifiers()).flags);
-        let saved_modifiers = *modifier;
-        *modifier &= !id(2);
-        let saved_cursor = *cursor();
-        let mut count = last - first + 1;
-        (*cursor()).line = first;
-        (*cursor()).col = 0;
-        super::ex_cmds_retired::changed_line_abv_curs();
-        super::ex_cmds_retired::invalidate_botline_win(super::ranges::live_window());
-        let mut restore_cursor = false;
-        'filter: {
+        window.write(win::CURSOR, pos);
+    };
+    let set_op_lines = |start: i32, end: i32| {
+        let mut cur_buf = super::ranges::live_buffer_mut();
+        let mut op_start = cur_buf.read(buf::OP_START);
+        let mut op_end = cur_buf.read(buf::OP_END);
+        op_start.line = start;
+        op_end.line = end;
+        cur_buf.write(buf::OP_START, op_start);
+        cur_buf.write(buf::OP_END, op_end);
+    };
+    let mut itmp: Option<std::ffi::CString> = None;
+    let mut otmp: Option<std::ffi::CString> = None;
+    let original = super::ranges::cur_buffer();
+    let mut shell_flags = 0;
+    let (original_start, original_end) = {
+        let cur_buf = super::ranges::live_buffer();
+        (cur_buf.read(buf::OP_START), cur_buf.read(buf::OP_END))
+    };
+    let temp = reovim_base::option_values::SHELLTEMP.get();
+    let saved_modifiers = reovim_base::live_state::command_modifiers();
+    reovim_base::live_state::set_command_modifiers(saved_modifiers & !id(2));
+    let saved_cursor = super::ranges::live_window().read(win::CURSOR);
+    let mut count = last - first + 1;
+    set_cursor_line(first, Some(0));
+    super::ex_cmds_retired::changed_line_abv_curs();
+    super::ex_cmds_retired::invalidate_botline_win(super::ranges::live_window());
+    let mut restore_cursor = false;
+    'filter: {
+        if output {
+            shell_flags |= id(3);
+        }
+        if !input && output && !temp {
+            shell_flags |= id(4);
+            set_cursor_line(last, None);
+        } else if input && !output && !temp {
+            shell_flags |= id(5);
+            set_op_lines(first, last);
+        } else if input && output && !temp {
+            shell_flags |= id(4) | id(5);
+            set_op_lines(first, last);
+            set_cursor_line(last, None);
+        } else {
+            if input {
+                itmp = crate::filesystem::tempdir::next_name();
+                if itmp.is_none() {
+                    shell_error(0, crate::message::FormatArg::Null);
+                    break 'filter;
+                }
+            }
             if output {
-                shell_flags |= id(3);
-            }
-            if !input && output && !temp {
-                shell_flags |= id(4);
-                (*cursor()).line = last;
-            } else if input && !output && !temp {
-                shell_flags |= id(5);
-                let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    super::ranges::cur_buffer(),
-                );
-                (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
-                (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
-            } else if input && output && !temp {
-                shell_flags |= id(4) | id(5);
-                let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    super::ranges::cur_buffer(),
-                );
-                (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = first;
-                (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = last;
-                (*cursor()).line = last;
-            } else {
-                if input {
-                    itmp = super::ex_cmds_retired::vim_tempname();
-                    if itmp.is_null() {
-                        shell_error(0, crate::message::FormatArg::Null);
-                        break 'filter;
-                    }
-                }
-                if output {
-                    otmp = super::ex_cmds_retired::vim_tempname();
-                    if otmp.is_null() {
-                        shell_error(0, crate::message::FormatArg::Null);
-                        break 'filter;
-                    }
+                otmp = crate::filesystem::tempdir::next_name();
+                if otmp.is_none() {
+                    shell_error(0, crate::message::FormatArg::Null);
+                    break 'filter;
                 }
             }
-            reovim_base::editor_globals::adjust_no_wait_return(1);
-            if !itmp.is_null()
-                && super::ex_cmds_retired::buf_write(
-                    super::ranges::live_buffer_mut(),
-                    crate::value::window::WriteName::File(CStr::from_ptr(itmp.cast())),
-                    None,
-                    first,
-                    last,
-                    Some(&**e),
-                    false,
-                    false,
-                    false,
-                    true,
-                ) == 0
-            {
-                if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
-                    crate::message::msg_putchar(10);
-                }
-                reovim_base::editor_globals::adjust_no_wait_return(-1);
-                if !crate::ex_eval::aborting() {
-                    shell_error(1, crate::message::FormatArg::from_ptr(itmp));
-                }
-                break 'filter;
-            }
-            if super::ranges::cur_buffer() != original {
-                break 'filter;
-            }
-            if !output {
+        }
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+        if let Some(ref path) = itmp
+            && super::ex_cmds_retired::buf_write(
+                super::ranges::live_buffer_mut(),
+                crate::value::window::WriteName::File(path),
+                None,
+                first,
+                last,
+                Some(&**e),
+                false,
+                false,
+                false,
+                true,
+            ) == 0
+        {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 crate::message::msg_putchar(10);
             }
-            let command = reovim_filter_command(
-                cmd,
-                (!itmp.is_null()).then(|| CStr::from_ptr(itmp.cast())),
-                (!otmp.is_null()).then(|| CStr::from_ptr(otmp.cast())),
-                input,
-            );
-            super::ex_cmds_retired::ui_cursor_goto(
-                super::ex_cmds_retired::printing_native::rows() - 1,
-                0,
-            );
-            if output {
-                if crate::storage::undo::reovim_undo_save_current(last, last + 1) == 0 {
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
+            if !crate::ex_eval::aborting() {
+                shell_error(1, crate::message::FormatArg::Str(path));
+            }
+            break 'filter;
+        }
+        if super::ranges::cur_buffer() != original {
+            break 'filter;
+        }
+        if !output {
+            crate::message::msg_putchar(10);
+        }
+        let command = reovim_filter_command(cmd, itmp.as_deref(), otmp.as_deref(), input);
+        super::ex_cmds_retired::ui_cursor_goto(
+            super::ex_cmds_retired::printing_native::rows() - 1,
+            0,
+        );
+        if output {
+            if crate::storage::undo::reovim_undo_save_current(last, last + 1) == 0 {
+                restore_cursor = true;
+                break 'filter;
+            }
+            crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later(id(6));
+        }
+        let mut read_count = lines();
+        crate::os_shell::reovim_call_shell(Some(&command), id(7) | shell_flags, None);
+        reovim_base::editor_globals::set_did_check_timestamps(false);
+        reovim_base::editor_globals::set_need_check_timestamps(true);
+        crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
+        reovim_base::editor_globals::set_got_int(false);
+        if output {
+            if let Some(ref path) = otmp {
+                if super::ex_cmds_retired::readfile(
+                    Some(path),
+                    None,
+                    crate::value::abi_types::LinesToRead::all(last),
+                    Some(e),
+                    id(8),
+                    false,
+                ) != 1
+                {
+                    if !crate::ex_eval::aborting() {
+                        crate::message::msg_putchar(10);
+                        shell_error(2, crate::message::FormatArg::Str(path));
+                    }
                     restore_cursor = true;
                     break 'filter;
                 }
-                crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later(id(6));
+                if super::ranges::cur_buffer() != original {
+                    break 'filter;
+                }
             }
-            let mut read_count = lines();
-            crate::os_shell::reovim_call_shell(Some(&command), id(7) | shell_flags, None);
-            reovim_base::editor_globals::set_did_check_timestamps(false);
-            reovim_base::editor_globals::set_need_check_timestamps(true);
-            crate::upcalls_edit::reovim_upcall_l5i_os_breakcheck();
-            reovim_base::editor_globals::set_got_int(false);
-            if output {
-                if !otmp.is_null() {
-                    if super::ex_cmds_retired::readfile(
-                        Some(CStr::from_ptr(otmp.cast())),
-                        None,
-                        crate::value::abi_types::LinesToRead::all(last),
-                        Some(e),
-                        id(8),
-                        false,
-                    ) != 1
-                    {
-                        if !crate::ex_eval::aborting() {
-                            crate::message::msg_putchar(10);
-                            shell_error(2, crate::message::FormatArg::from_ptr(otmp));
-                        }
-                        restore_cursor = true;
-                        break 'filter;
-                    }
-                    if super::ranges::cur_buffer() != original {
-                        break 'filter;
-                    }
-                }
-                read_count = lines() - read_count;
-                if shell_flags & id(4) != 0 {
-                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        super::ranges::cur_buffer(),
-                    );
-                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line = last + 1;
-                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line = (*cursor()).line;
-                    crate::storage::change::reovim_change_line_marks(last, read_count, false);
-                }
-                if input {
-                    if *modifier & id(9) != 0
-                        || !reovim_base::option_values::CPOPTIONS
-                            .read()
-                            .to_bytes()
-                            .contains(&(id(10) as u8))
-                    {
-                        if read_count >= count {
-                            super::ex_cmds_retired::mark_adjust(first, last, count, 0, id(11));
-                        } else {
-                            super::ex_cmds_retired::mark_adjust(
-                                first,
-                                first + read_count - 1,
-                                count,
-                                0,
-                                id(11),
-                            );
-                            super::ex_cmds_retired::mark_adjust(
-                                first + read_count,
-                                last,
-                                i32::MAX,
-                                0,
-                                id(11),
-                            );
-                        }
-                    }
-                    (*cursor()).line = first;
-                    crate::storage::change::delete_lines(count, true);
-                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        super::ranges::cur_buffer(),
-                    );
-                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_START)).line -= count;
-                    (*cur_buf.field(reovim_state::typed_refs::buf::OP_END)).line -= count;
-                    super::ex_cmds_retired::write_lnum_adjust(-count);
-                    super::ex_cmds_retired::foldUpdate(
-                        super::ranges::cur_window(),
-                        cur_buf.read(reovim_state::typed_refs::buf::OP_START).line,
-                        cur_buf.read(reovim_state::typed_refs::buf::OP_END).line,
-                    );
-                } else {
-                    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                        super::ranges::cur_buffer(),
-                    );
-                    let end_line = cur_buf.read(reovim_state::typed_refs::buf::OP_END).line;
-                    let start_line = cur_buf.read(reovim_state::typed_refs::buf::OP_START).line;
-                    count = end_line - start_line + 1;
-                    (*cursor()).line = end_line;
-                }
-                crate::command::ex_docmd_retired::beginline(id(12));
-                reovim_base::editor_globals::adjust_no_wait_return(-1);
-                if i64::from(count) > reovim_base::option_values::REPORT.get() {
-                    if input {
-                        let formatted = format!("{} lines filtered", i64::from(count));
-                        let dst = core::slice::from_raw_parts_mut(
-                            super::ex_cmds_retired::printing_native::message_buffer(),
-                            super::ex_cmds_retired::MSG_BUF_LEN,
-                        );
-                        crate::message::copy_fixed_message(dst, formatted.as_bytes());
-                        let shown = core::ffi::CStr::from_bytes_until_nul(dst).unwrap_or(c"");
-                        if crate::message::msg_cstr(shown, 0)
-                            && reovim_base::editor_globals::msg_scroll() == 0
-                        {
-                            crate::message::set_keep_msg_bytes(Some(shown.to_bytes()), 0);
-                        }
+            read_count = lines() - read_count;
+            if shell_flags & id(4) != 0 {
+                let cursor_line = super::ranges::live_window().read(win::CURSOR).line;
+                set_op_lines(last + 1, cursor_line);
+                crate::storage::change::reovim_change_line_marks(last, read_count, false);
+            }
+            if input {
+                if reovim_base::live_state::command_modifiers() & id(9) != 0
+                    || !reovim_base::option_values::CPOPTIONS
+                        .read()
+                        .to_bytes()
+                        .contains(&(id(10) as u8))
+                {
+                    if read_count >= count {
+                        super::ex_cmds_retired::mark_adjust(first, last, count, 0, id(11));
                     } else {
-                        crate::message::reovim_msgmore(count);
+                        super::ex_cmds_retired::mark_adjust(
+                            first,
+                            first + read_count - 1,
+                            count,
+                            0,
+                            id(11),
+                        );
+                        super::ex_cmds_retired::mark_adjust(
+                            first + read_count,
+                            last,
+                            i32::MAX,
+                            0,
+                            id(11),
+                        );
                     }
                 }
+                set_cursor_line(first, None);
+                crate::storage::change::delete_lines(count, true);
+                let (op_start_line, op_end_line) = {
+                    let mut cur_buf = super::ranges::live_buffer_mut();
+                    let mut op_start = cur_buf.read(buf::OP_START);
+                    let mut op_end = cur_buf.read(buf::OP_END);
+                    op_start.line -= count;
+                    op_end.line -= count;
+                    cur_buf.write(buf::OP_START, op_start);
+                    cur_buf.write(buf::OP_END, op_end);
+                    (op_start.line, op_end.line)
+                };
+                super::ex_cmds_retired::write_lnum_adjust(-count);
+                crate::upcalls_features::reovim_upcall_feat_fold_update(
+                    super::ranges::live_window(),
+                    op_start_line,
+                    op_end_line,
+                );
             } else {
-                restore_cursor = true;
+                let (start_line, end_line) = {
+                    let cur_buf = super::ranges::live_buffer();
+                    (
+                        cur_buf.read(buf::OP_START).line,
+                        cur_buf.read(buf::OP_END).line,
+                    )
+                };
+                count = end_line - start_line + 1;
+                set_cursor_line(end_line, None);
             }
-        }
-        if restore_cursor {
-            *cursor() = saved_cursor;
+            crate::command::ex_docmd_retired::beginline(id(12));
             reovim_base::editor_globals::adjust_no_wait_return(-1);
-            crate::message::reovim_wait_return(0);
+            if i64::from(count) > reovim_base::option_values::REPORT.get() {
+                if input {
+                    let formatted =
+                        std::ffi::CString::new(format!("{} lines filtered", i64::from(count)))
+                            .expect("filter count message has no NUL");
+                    if crate::message::msg_cstr(&formatted, 0)
+                        && reovim_base::editor_globals::msg_scroll() == 0
+                    {
+                        crate::message::set_keep_msg_bytes(Some(formatted.as_bytes()), 0);
+                    }
+                } else {
+                    crate::message::reovim_msgmore(count);
+                }
+            }
+        } else {
+            restore_cursor = true;
         }
-        *modifier = saved_modifiers;
-        if super::ranges::cur_buffer() != original {
-            reovim_base::editor_globals::adjust_no_wait_return(-1);
-            shell_error(3, crate::message::FormatArg::Null);
-        } else if *modifier & id(2) != 0 {
-            let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                super::ranges::cur_buffer(),
-            );
-            cur_buf.write(reovim_state::typed_refs::buf::OP_START, original_start);
-            cur_buf.write(reovim_state::typed_refs::buf::OP_END, original_end);
-        }
-        if !itmp.is_null() {
-            super::ex_cmds_retired::os_remove(CStr::from_ptr(itmp.cast()));
-        }
-        if !otmp.is_null() {
-            super::ex_cmds_retired::os_remove(CStr::from_ptr(otmp.cast()));
-        }
-        reovim_xfree(itmp.cast());
-        reovim_xfree(otmp.cast());
+    }
+    if restore_cursor {
+        reovim_base::live_state::current_window_mut()
+            .expect("current window")
+            .write(win::CURSOR, saved_cursor);
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        crate::message::reovim_wait_return(0);
+    }
+    reovim_base::live_state::set_command_modifiers(saved_modifiers);
+    if super::ranges::cur_buffer() != original {
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        shell_error(3, crate::message::FormatArg::Null);
+    } else if saved_modifiers & id(2) != 0 {
+        let mut cur_buf = super::ranges::live_buffer_mut();
+        cur_buf.write(buf::OP_START, original_start);
+        cur_buf.write(buf::OP_END, original_end);
+    }
+    if let Some(ref path) = itmp {
+        super::ex_cmds_retired::os_remove(path);
+    }
+    if let Some(ref path) = otmp {
+        super::ex_cmds_retired::os_remove(path);
     }
 }
 /// Write `parts` sequentially into `out` (always NUL-terminating if `out` is non-empty),

@@ -1,21 +1,14 @@
 //! Restart argv filtering, RPC handoff and cleanup policy live in Rust.
-use super::{
-    dispatch::NativeModifiers, ex_docmd_retired::reovim_command_restart_ids, ranges::Exarg,
-};
-use crate::script::api_own::clear_error as api_clear_error;
-use crate::script::api_value::ApiValue;
+use super::ex_docmd_retired::reovim_command_restart_ids;
+use crate::script::api_own::OwnedError;
+use crate::script::api_value::{ApiValue, string_bytes};
 use crate::{
-    allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
-    decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
-    garray::string_len,
+    decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     message::{FormatArg, emsg_cstr, semsg_fmt},
     upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush,
-    value::expression::evaluator::vars::set_vim_string,
+    value::{ValueRef, expression::evaluator::vars::set_vim_string},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
 use std::ffi::CString;
 fn restart_error(kind: i32, text: FormatArg<'_>) {
@@ -73,27 +66,16 @@ fn array(items: &mut [ApiObject]) -> ApiArray {
         items: items.as_mut_ptr(),
     }
 }
-fn error() -> ApiError {
-    ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    }
-}
 /// `:restart`: hands the argument and the `+cmd` to the session script.
 fn restart_session(e: &ExCommand<'_>) {
-    let mut err = error();
-    // SAFETY: The argument and a non-null `+cmd` are NUL-terminated, and the error message is freed
-    // once.
-    unsafe {
-        let mut args = [
-            object_from_str(string_cstr(e.arg_cstr())),
-            object_from_str(string_cstr(e.plus_cmd().unwrap_or(c""))),
-        ];
-        super::ex_docmd_retired::reovim_command_restart_session(array(&mut args), &mut err);
-        if err.kind != -1 {
-            restart_error(5, FormatArg::from_ptr(err.message));
-        }
-        api_clear_error(&mut err);
+    let mut err = OwnedError::default();
+    let args = [
+        object_from_str(string_cstr(e.arg_cstr())),
+        object_from_str(string_cstr(e.plus_cmd().unwrap_or(c""))),
+    ];
+    super::ex_docmd_retired::reovim_command_restart_session(&args, err.slot());
+    if let Some(msg) = err.message() {
+        restart_error(5, FormatArg::Str(msg));
     }
 }
 /// The exit reason, the command that quits and the command to run afterwards of `:restart!`.
@@ -128,270 +110,266 @@ pub(crate) fn reovim_ex_restart(e: &mut ExCommand<'_>) {
     let Some((reason, quit, after)) = restart_commands(e) else {
         return;
     };
-    let mut quit = quit.as_ptr().cast::<u8>();
-    // SAFETY: `quit` is NUL-terminated. The argument list, the UI channel
-    // and the RPC replies are live until this function releases them.
-    unsafe {
-        let mut err = error();
-        let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
-        let executable = super::ex_docmd_retired::reovim_command_restart_executable();
-        let list = super::ex_docmd_retired::reovim_command_restart_argv();
-        let mut argv: Vec<CString> = Vec::new();
-        let mut listen = ptr::null();
-        let mut at = 0;
-        while let Some(value) = (*list).items.get(at) {
-            let arg = super::ex_docmd_retired::tv_get_string(value);
-            let kind = if argv.is_empty() {
-                0
-            } else {
-                match CStr::from_ptr(arg.cast()).to_bytes() {
-                    b"--" => 1,
-                    b"-S" => 2,
-                    b"-s" => 3,
-                    b"--listen" => 4,
-                    b"--embed" | b"--headless" | b"-" => 5,
-                    _ => 0,
-                }
-            };
-            if kind == 1 {
-                break;
-            }
-            if kind == 2 {
-                // A name of a session that follows goes with it.
-                at += 1;
-                if let Some(next) = (*list).items.get(at)
-                    && *super::ex_docmd_retired::tv_get_string(next) != b'-'
-                {
-                    at += 1;
-                }
-                continue;
-            }
-            if kind == 3 {
-                at += 2; // Native requires a following scriptfile argument.
-                continue;
-            }
-            if kind == 4
-                && let Some(next) = (*list).items.get(at + 1)
-            {
-                let address = super::ex_docmd_retired::tv_get_string(next);
-                if CStr::from_ptr(address.cast())
-                    .to_bytes()
-                    .iter()
-                    .any(|c| matches!(c, b':' | b'/' | b'\\'))
-                {
-                    listen = address;
-                    if cfg!(windows) {
-                        at += 2;
-                        continue;
-                    }
-                }
-            }
-            if kind != 5 {
-                argv.push(CStr::from_ptr(arg.cast()).to_owned());
-                if argv.len() == 1 {
-                    argv.push(c"--embed".to_owned());
-                    if no_ui {
-                        argv.push(c"--headless".to_owned());
-                    }
-                }
-            }
-            at += 1;
-        }
-        let mut listen_alloc = ptr::null_mut();
-        let stopped = if cfg!(windows) {
-            if listen.is_null() {
-                let mut lua_error = error();
-                let result =
-                    super::ex_docmd_retired::reovim_command_restart_canonical(&mut lua_error);
-                if lua_error.kind == -1
-                    && let Some(ApiValue::String(text)) = ApiValue::decode(result.get())
-                    && text.size > 0
-                {
-                    listen_alloc = reovim_xstrdup(text.data);
-                    listen = listen_alloc;
-                }
-                api_clear_error(&mut lua_error);
-            }
-            false
+    let mut err = OwnedError::default();
+    let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
+    let executable = super::ex_docmd_retired::reovim_command_restart_executable();
+    let list = super::ex_docmd_retired::reovim_command_restart_argv();
+    let mut argv: Vec<CString> = Vec::new();
+    let mut listen: Option<CString> = None;
+    let mut at = 0;
+    let mut numbuf = [0u8; 65];
+    while let Some(value) = list.as_deref().and_then(|l| l.items.get(at)) {
+        let arg = ValueRef::from_value(value)
+            .str_bytes(&mut numbuf)
+            .unwrap_or(b"");
+        let kind = if argv.is_empty() {
+            0
         } else {
-            !listen.is_null()
-                && super::ex_docmd_retired::server_stop(CStr::from_ptr(listen.cast()), true)
+            match arg {
+                b"--" => 1,
+                b"-S" => 2,
+                b"-s" => 3,
+                b"--listen" => 4,
+                b"--embed" | b"--headless" | b"-" => 5,
+                _ => 0,
+            }
         };
-        let mut variables = super::ex_docmd_retired::reovim_command_restart_environment();
-        variables.add_text(b"__NVIM_STARTREASON", Some(reason));
-        if cfg!(windows) {
-            variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");
+        if kind == 1 {
+            break;
         }
-        let channel = super::ex_docmd_retired::reovim_command_restart_job(
-            argv,
-            executable,
-            variables,
-            !cfg!(windows),
-        );
-        if let Some(channel) = channel {
-            let process = crate::event::channel::facts(channel).and_then(|job| job.process);
-            let mut arena = crate::allocation::Arena::new();
-            'handoff: {
-                let mut detach = [boolean(true)];
-                super::ex_docmd_retired::rpc_send_call(
-                    channel,
-                    c"nvim__chan_set_detach".as_ptr().cast(),
-                    array(&mut detach),
-                    &mut arena,
-                    &mut err,
-                );
-                if err.kind != -1 {
-                    break 'handoff;
-                }
-                if !after.is_empty() {
-                    let mut options = [
-                        ApiPair {
-                            key: string_cstr(c"once"),
-                            value: boolean(true),
-                        },
-                        ApiPair {
-                            key: string_cstr(c"nested"),
-                            value: boolean(true),
-                        },
-                        ApiPair {
-                            key: string_cstr(c"command"),
-                            value: object_from_str(string_cstr(&after)),
-                        },
-                    ];
-                    let mut args = [
-                        object_from_str(string_cstr(c"UIEnter")),
-                        ApiObject {
-                            kind: id(2),
-                            data: ApiData {
-                                dict: ApiDict {
-                                    size: options.len(),
-                                    capacity: options.len(),
-                                    items: options.as_mut_ptr(),
-                                },
-                            },
-                        },
-                    ];
-                    super::ex_docmd_retired::rpc_send_call(
-                        channel,
-                        c"nvim_create_autocmd".as_ptr().cast(),
-                        array(&mut args),
-                        &mut arena,
-                        &mut err,
-                    );
-                    if err.kind != -1 {
-                        break 'handoff;
-                    }
-                }
-                let mut args = [object_from_str(string_cstr(c"servername"))];
-                let result = super::ex_docmd_retired::rpc_send_call(
-                    channel,
-                    c"nvim_get_vvar".as_ptr().cast(),
-                    array(&mut args),
-                    &mut arena,
-                    &mut err,
-                );
-                if err.kind != -1 {
-                    break 'handoff;
-                }
-                if result.kind != id(0) || result.data.string.size == 0 {
-                    restart_error(2, FormatArg::from_ptr(ptr::null()));
-                    break 'handoff;
-                }
-                let address =
-                    reovim_xmemdupz(result.data.string.data.cast(), result.data.string.size)
-                        .cast::<u8>();
-                if cfg!(windows) && !listen.is_null() {
-                    let mut params = [
-                        object_from_str(string_cstr(CStr::from_ptr(listen.cast()))),
-                        ApiObject {
-                            kind: id(4),
-                            data: ApiData {
-                                integer: crate::command::ex_docmd_retired::ui_active() as i64,
-                            },
-                        },
-                    ];
-                    let mut args = [
-                        object_from_str(string_cstr(
-                            c"return require('vim._core.server').rebind_after_restart(...)",
-                        )),
-                        ApiObject {
-                            kind: id(3),
-                            data: ApiData {
-                                array: array(&mut params),
-                            },
-                        },
-                    ];
-                    super::ex_docmd_retired::rpc_send_call(
-                        channel,
-                        c"nvim_exec_lua".as_ptr().cast(),
-                        array(&mut args),
-                        &mut arena,
-                        &mut err,
-                    );
-                    if err.kind != -1 {
-                        break 'handoff;
-                    }
-                }
-                super::ex_docmd_retired::ui_call_restart(string_cstr(CStr::from_ptr(
-                    address.cast(),
-                )));
-                ui_flush();
-                reovim_xfree(address.cast());
-                set_vim_string(id(6), Some(reason.to_bytes()));
-                let mut quit_copy = ptr::null_mut();
-                if (*super::ex_docmd_retired::ui_native::modifiers().cast::<NativeModifiers>())
-                    .flags
-                    & id(5)
-                    != 0
-                {
-                    let len = string_len(quit);
-                    quit_copy = crate::allocation::reovim_xmalloc(len + 9).cast::<u8>();
-                    ptr::copy_nonoverlapping(b"confirm ".as_ptr(), quit_copy, 8);
-                    ptr::copy_nonoverlapping(quit, quit_copy.add(8), len + 1);
-                    quit = quit_copy;
-                }
-                super::ex_docmd_retired::reovim_api_direct_nvim_command(
-                    string_cstr(CStr::from_ptr(quit.cast())),
-                    &mut err,
-                );
-                if err.kind != -1 {
-                    restart_error(5, FormatArg::from_ptr(err.message));
-                    api_clear_error(&mut err);
-                } else if !reovim_base::editor_globals::exiting() {
-                    restart_error(0, FormatArg::from_ptr(quit));
-                }
-                reovim_xfree(quit_copy.cast());
+        if kind == 2 {
+            // A name of a session that follows goes with it.
+            at += 1;
+            let mut next_buf = [0u8; 65];
+            if let Some(next) = list.as_deref().and_then(|l| l.items.get(at))
+                && ValueRef::from_value(next)
+                    .str_bytes(&mut next_buf)
+                    .and_then(|s| s.first().copied())
+                    != Some(b'-')
+            {
+                at += 1;
             }
-            set_vim_string(id(6), None);
-            if err.kind != -1 {
-                restart_error(5, FormatArg::from_ptr(err.message));
-                api_clear_error(&mut err);
-            }
-            if !cfg!(windows) {
-                let mut args = [object_from_str(string_cstr(c"chanclose(v:stderr)"))];
-                super::ex_docmd_retired::rpc_send_call(
-                    channel,
-                    c"nvim_eval".as_ptr().cast(),
-                    array(&mut args),
-                    &mut arena,
-                    &mut err,
-                );
-                api_clear_error(&mut err);
-            }
-            crate::event::proc::stop(process);
-            if crate::event::proc::wait(process, -1, None) < 0 {
-                restart_error(3, FormatArg::from_ptr(ptr::null()));
-            }
-        } else {
-            restart_error(1, FormatArg::from_ptr(ptr::null()));
+            continue;
         }
-        if stopped
-            && super::ex_docmd_retired::server_start(Some(CStr::from_ptr(listen.cast()))) != 0
+        if kind == 3 {
+            at += 2; // Native requires a following scriptfile argument.
+            continue;
+        }
+        if kind == 4
+            && let Some(next) = list.as_deref().and_then(|l| l.items.get(at + 1))
         {
-            restart_error(4, FormatArg::from_ptr(listen));
+            let mut next_buf = [0u8; 65];
+            let address = ValueRef::from_value(next)
+                .str_bytes(&mut next_buf)
+                .unwrap_or(b"");
+            if address.iter().any(|c| matches!(c, b':' | b'/' | b'\\')) {
+                listen = Some(CString::new(address).unwrap_or_default());
+                if cfg!(windows) {
+                    at += 2;
+                    continue;
+                }
+            }
         }
-        if cfg!(windows) {
-            reovim_xfree(listen_alloc.cast());
+        if kind != 5 {
+            argv.push(CString::new(arg).unwrap_or_default());
+            if argv.len() == 1 {
+                argv.push(c"--embed".to_owned());
+                if no_ui {
+                    argv.push(c"--headless".to_owned());
+                }
+            }
         }
+        at += 1;
+    }
+    let stopped = if cfg!(windows) {
+        if listen.is_none() {
+            let mut lua_error = OwnedError::default();
+            let result =
+                super::ex_docmd_retired::reovim_command_restart_canonical(lua_error.slot());
+            if !lua_error.has_error()
+                && let Some(ApiValue::String(text)) = ApiValue::decode(result.get())
+                && text.size > 0
+            {
+                let bytes = string_bytes(text);
+                let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                listen = CString::new(&bytes[..end]).ok();
+            }
+        }
+        false
+    } else {
+        listen
+            .as_deref()
+            .is_some_and(|addr| super::ex_docmd_retired::server_stop(addr, true))
+    };
+    let mut variables = super::ex_docmd_retired::reovim_command_restart_environment();
+    variables.add_text(b"__NVIM_STARTREASON", Some(reason));
+    if cfg!(windows) {
+        variables.add_bytes(b"__NVIM_RESTART_ALLOC_CONSOLE", b"1");
+    }
+    let channel = super::ex_docmd_retired::reovim_command_restart_job(
+        argv,
+        executable,
+        variables,
+        !cfg!(windows),
+    );
+    if let Some(channel) = channel {
+        let process = crate::event::channel::facts(channel).and_then(|job| job.process);
+        let mut arena = crate::allocation::Arena::new();
+        'handoff: {
+            let mut detach = [boolean(true)];
+            super::ex_docmd_retired::rpc_send_call(
+                channel,
+                Some(c"nvim__chan_set_detach"),
+                &mut detach,
+                &mut arena,
+                err.slot(),
+            );
+            if err.has_error() {
+                break 'handoff;
+            }
+            if !after.is_empty() {
+                let mut options = [
+                    ApiPair {
+                        key: string_cstr(c"once"),
+                        value: boolean(true),
+                    },
+                    ApiPair {
+                        key: string_cstr(c"nested"),
+                        value: boolean(true),
+                    },
+                    ApiPair {
+                        key: string_cstr(c"command"),
+                        value: object_from_str(string_cstr(&after)),
+                    },
+                ];
+                let mut args = [
+                    object_from_str(string_cstr(c"UIEnter")),
+                    ApiObject {
+                        kind: id(2),
+                        data: ApiData {
+                            dict: ApiDict {
+                                size: options.len(),
+                                capacity: options.len(),
+                                items: options.as_mut_ptr(),
+                            },
+                        },
+                    },
+                ];
+                super::ex_docmd_retired::rpc_send_call(
+                    channel,
+                    Some(c"nvim_create_autocmd"),
+                    &mut args,
+                    &mut arena,
+                    err.slot(),
+                );
+                if err.has_error() {
+                    break 'handoff;
+                }
+            }
+            let mut args = [object_from_str(string_cstr(c"servername"))];
+            let result = super::ex_docmd_retired::rpc_send_call(
+                channel,
+                Some(c"nvim_get_vvar"),
+                &mut args,
+                &mut arena,
+                err.slot(),
+            );
+            if err.has_error() {
+                break 'handoff;
+            }
+            let Some(ApiValue::String(text)) = ApiValue::decode(&result) else {
+                restart_error(2, FormatArg::Null);
+                break 'handoff;
+            };
+            let addr_bytes = string_bytes(text);
+            if addr_bytes.is_empty() {
+                restart_error(2, FormatArg::Null);
+                break 'handoff;
+            }
+            let end = addr_bytes
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(addr_bytes.len());
+            let address = CString::new(&addr_bytes[..end]).unwrap_or_default();
+            if cfg!(windows)
+                && let Some(listen) = listen.as_deref()
+            {
+                let mut params = [
+                    object_from_str(string_cstr(listen)),
+                    ApiObject {
+                        kind: id(4),
+                        data: ApiData {
+                            integer: crate::command::ex_docmd_retired::ui_active() as i64,
+                        },
+                    },
+                ];
+                let mut args = [
+                    object_from_str(string_cstr(
+                        c"return require('vim._core.server').rebind_after_restart(...)",
+                    )),
+                    ApiObject {
+                        kind: id(3),
+                        data: ApiData {
+                            array: array(&mut params),
+                        },
+                    },
+                ];
+                super::ex_docmd_retired::rpc_send_call(
+                    channel,
+                    Some(c"nvim_exec_lua"),
+                    &mut args,
+                    &mut arena,
+                    err.slot(),
+                );
+                if err.has_error() {
+                    break 'handoff;
+                }
+            }
+            super::ex_docmd_retired::ui_call_restart(&address);
+            ui_flush();
+            set_vim_string(id(6), Some(reason.to_bytes()));
+            let quit = if reovim_base::live_state::command_modifiers() & id(5) != 0 {
+                let mut prefixed = Vec::with_capacity(quit.as_bytes().len() + 8);
+                prefixed.extend_from_slice(b"confirm ");
+                prefixed.extend_from_slice(quit.as_bytes());
+                CString::new(prefixed).unwrap_or(quit)
+            } else {
+                quit
+            };
+            let mut cmd_err = OwnedError::default();
+            super::ex_docmd_retired::reovim_api_direct_nvim_command(&quit, cmd_err.slot());
+            if let Some(msg) = cmd_err.message() {
+                restart_error(5, FormatArg::Str(msg));
+            } else if !reovim_base::editor_globals::exiting() {
+                restart_error(0, FormatArg::Str(&quit));
+            }
+        }
+        set_vim_string(id(6), None);
+        if let Some(msg) = err.message() {
+            restart_error(5, FormatArg::Str(msg));
+        }
+        if !cfg!(windows) {
+            let mut close_err = OwnedError::default();
+            let mut args = [object_from_str(string_cstr(c"chanclose(v:stderr)"))];
+            super::ex_docmd_retired::rpc_send_call(
+                channel,
+                Some(c"nvim_eval"),
+                &mut args,
+                &mut arena,
+                close_err.slot(),
+            );
+        }
+        crate::event::proc::stop(process);
+        if crate::event::proc::wait(process, -1, None) < 0 {
+            restart_error(3, FormatArg::Null);
+        }
+    } else {
+        restart_error(1, FormatArg::Null);
+    }
+    if stopped
+        && let Some(listen) = listen.as_deref()
+        && super::ex_docmd_retired::server_start(Some(listen)) != 0
+    {
+        restart_error(4, FormatArg::Str(listen));
     }
 }

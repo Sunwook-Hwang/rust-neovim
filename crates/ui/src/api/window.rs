@@ -532,12 +532,7 @@ fn hide(id: i32, e: &mut Error) {
     };
     with_try(e, || {
         if crate::value::window::host::is_window_aucmd(target.win) {
-            // SAFETY: `reovim_editing_error_text` returns a valid error message pointer for `error`.
-            unsafe {
-                crate::command::ex_docmd_retired::filename_native::error(
-                    crate::command::ex_docmd_retired::reovim_editing_error_text(3),
-                );
-            }
+            crate::message::emsg_cstr(reovim_base::errors::E_AUTOCMD_CLOSE);
         } else if let Some(tab) = target.tab.and_then(TabpageId::unless_current) {
             window::frame::win_close_othertab(Some(target.win), 0, Some(tab), false);
         } else {

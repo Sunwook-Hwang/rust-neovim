@@ -383,8 +383,24 @@ mod upcall_exports {
     ) -> bool {
         rpc::notify(id, method, args)
     }
-    safe_export!(reovim_upcall_ev_rpc_send_event, rpc::send_event, (id: u64, name: *const u8, args: Array) -> bool);
-    safe_export!(reovim_upcall_ev_rpc_send_call, rpc::send_call, (id: u64, method_name: *const u8, args: Array, result_mem: &mut Arena, err: &mut Error) -> ApiObject);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_send_event(
+        id: u64,
+        name: Option<&core::ffi::CStr>,
+        args: &mut [ApiObject],
+    ) -> bool {
+        rpc::send_event(id, name, args)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_rpc_send_call(
+        id: u64,
+        method_name: Option<&core::ffi::CStr>,
+        args: &mut [ApiObject],
+        result_mem: &mut Arena,
+        err: &mut Error,
+    ) -> ApiObject {
+        rpc::send_call(id, method_name, args, result_mem, err)
+    }
     /// The bytes are given away here, so the Rust ABI is used.
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_rpc_write_raw(id: u64, bytes: std::rc::Rc<Vec<u8>>) -> bool {

@@ -87,16 +87,16 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (i32, &mut
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, (u64) -> ScriptContext);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach,
-    (u64, bool, E)
+    rust(u64, bool, &mut Error) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_nvim_command,
-    (String, E)
+    rust(&core::ffi::CStr, &mut Error) -> ()
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (bool, bool, E) -> i32);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
-    (u64, *mut u8, E)
+    rust(u64, &core::ffi::CStr, &mut Error) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect,

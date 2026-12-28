@@ -7,12 +7,8 @@ use super::{
     ranges::lines,
     write_commands::{make_parent_dir, reovim_write_disabled, reovim_write_writable},
 };
-use crate::allocation::reovim_xfree;
 use crate::value::window::WriteName;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::text::option_parts;
 use reovim_base::typed_refs::BufferText;
@@ -119,69 +115,54 @@ fn check_overwrite_live(
     other: bool,
 ) -> Option<bool> {
     let flags = buffer.read(buf::FLAGS);
-    let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
-    // SAFETY: `buffer` is live, `name`/`full` are null or NUL-terminated paths, and any swap name is freed once.
-    unsafe {
-        if (other
-            || (!crate::value::window::bt_nofilename(Some(buffer))
-                && (flags & id(2) != 0
-                    || (flags & id(3) != 0
-                        && !reovim_base::option_values::CPOPTIONS
-                            .read()
-                            .to_bytes()
-                            .contains(&(id(4) as u8)))
-                    || flags & id(5) != 0)))
-            && !reovim_base::option_values::WRITEANY.get()
-            && crate::filesystem::os_path_exists(full)
-        {
-            if !force && !append {
-                if cfg!(unix) && crate::filesystem::os_isdir(full) {
-                    write_ctrl_error(2, crate::message::FormatArg::Str(full), 0);
+    if (other
+        || (!crate::value::window::bt_nofilename(Some(buffer))
+            && (flags & id(2) != 0
+                || (flags & id(3) != 0
+                    && !reovim_base::option_values::CPOPTIONS
+                        .read()
+                        .to_bytes()
+                        .contains(&(id(4) as u8)))
+                || flags & id(5) != 0)))
+        && !reovim_base::option_values::WRITEANY.get()
+        && crate::filesystem::os_path_exists(full)
+    {
+        if !force && !append {
+            if cfg!(unix) && crate::filesystem::os_isdir(full) {
+                write_ctrl_error(2, crate::message::FormatArg::Str(full), 0);
+                return None;
+            }
+            if confirmed() {
+                let storage = format_prompt(0, name);
+                if !confirm_prompt(&storage) {
                     return None;
                 }
+                force = true;
+            } else {
+                write_ctrl_error(3, crate::message::FormatArg::Null, 0);
+                return None;
+            }
+        }
+        if other && reovim_base::editor_globals::emsg_silent() == 0 {
+            let directory = reovim_base::option_values::DIRECTORY.read();
+            let dir_bytes = option_parts(directory.to_bytes())
+                .at_most(native::PATH_SIZE - 1)
+                .next()
+                .map_or_else(|| vec![b'.'], Cow::into_owned);
+            drop(directory);
+            if let Some(swap) = crate::storage::memline::discovery::make_swap_name(name, &dir_bytes)
+                && crate::filesystem::os_path_exists(&swap)
+            {
                 if confirmed() {
-                    let storage = format_prompt(0, name);
+                    let storage = format_prompt(1, Some(&swap));
                     if !confirm_prompt(&storage) {
                         return None;
                     }
                     force = true;
                 } else {
-                    write_ctrl_error(3, crate::message::FormatArg::Null, 0);
+                    write_ctrl_error(4, crate::message::FormatArg::Str(&swap), 0);
                     return None;
                 }
-            }
-            if other && reovim_base::editor_globals::emsg_silent() == 0 {
-                let directory = reovim_base::option_values::DIRECTORY.read();
-                let mut dir_buf = option_parts(directory.to_bytes())
-                    .at_most(native::PATH_SIZE - 1)
-                    .next()
-                    .map_or_else(|| vec![b'.'], Cow::into_owned);
-                drop(directory);
-                dir_buf.push(0);
-                let swap = super::ex_cmds_retired::makeswapname(
-                    name_ptr,
-                    full.as_ptr().cast_mut().cast(),
-                    super::ranges::cur_buffer(),
-                    dir_buf.as_mut_ptr(),
-                );
-                if !swap.is_null() {
-                    let swap_cstr = CStr::from_ptr(swap.cast());
-                    if crate::filesystem::os_path_exists(swap_cstr) {
-                        if confirmed() {
-                            let storage = format_prompt(1, Some(swap_cstr));
-                            if !confirm_prompt(&storage) {
-                                reovim_xfree(swap.cast());
-                                return None;
-                            }
-                            force = true;
-                        } else {
-                            write_ctrl_error(4, crate::message::FormatArg::Str(swap_cstr), 0);
-                            reovim_xfree(swap.cast());
-                            return None;
-                        }
-                    }
-                }
-                reovim_xfree(swap.cast());
             }
         }
     }

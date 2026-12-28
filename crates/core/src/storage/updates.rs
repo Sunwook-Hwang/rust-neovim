@@ -223,8 +223,7 @@ fn listener_call(
     }
 }
 fn send_rpc_event(channel: u64, name: &core::ffi::CStr, items: &mut [ApiObject]) -> bool {
-    // SAFETY: `name` is a static NUL-terminated C string and `items` outlives the synchronous call.
-    unsafe { rpc_send_event(channel, name.as_ptr().cast(), args(items)) }
+    rpc_send_event(channel, Some(name), items)
 }
 
 fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut ApiArena) -> ApiArray {

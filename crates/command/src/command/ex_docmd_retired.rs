@@ -198,11 +198,11 @@ pub(super) const fn empty_native_modifiers() -> NativeModifiers {
         flags: 0,
         split: 0,
         tab: 0,
-        filter_pattern: ptr::null_mut(),
+        filter_pattern: None,
         filter_match: None,
         filter_force: false,
         verbose: 0,
-        saved_eventignore: ptr::null_mut(),
+        saved_eventignore: None,
         sandbox: 0,
         saved_verbose: 0,
         saved_silent: 0,
@@ -266,8 +266,8 @@ pub(crate) use crate::value::window::retired::win_setheight_win;
 pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
 #[inline]
-fn get_vim_var_list(index: i32) -> *mut List {
-    crate::value::expression::evaluator::vars::get_vim_var_list(index).cast()
+fn get_vim_var_list(index: i32) -> Option<crate::value::owned::OwnedList> {
+    crate::value::expression::evaluator::vars::share_vim_list(index)
 }
 pub(super) use crate::arglist::retired::all_arguments;
 pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
@@ -457,7 +457,7 @@ pub(super) fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
 
 use reovim_base::expand::Expand;
 
-pub(super) fn reovim_filename_oldfiles() -> *mut List {
+pub(super) fn reovim_filename_oldfiles() -> Option<crate::value::owned::OwnedList> {
     get_vim_var_list(VV_OLDFILES)
 }
 
@@ -631,9 +631,8 @@ pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
     EditingErrorKind::from_raw(kind).as_ptr()
 }
 
-pub(super) fn reovim_command_restart_session(args: ApiArray, err: &mut ApiError) {
-    Call::new(array_items(&args), Keep::Truth)
-        .chunk(b"require'vim._core.server'.ex_session_restart(...)", err);
+pub(super) fn reovim_command_restart_session(args: &[ApiObject], err: &mut ApiError) {
+    Call::new(args, Keep::Truth).chunk(b"require'vim._core.server'.ex_session_restart(...)", err);
 }
 
 pub(super) fn reovim_command_restart_canonical(err: &mut ApiError) -> OwnedObject {
@@ -647,7 +646,7 @@ pub(super) fn reovim_command_restart_executable() -> std::ffi::CString {
     vim_var_text(VV_PROGPATH)
 }
 
-pub(super) fn reovim_command_restart_argv() -> *const List {
+pub(super) fn reovim_command_restart_argv() -> Option<crate::value::owned::OwnedList> {
     get_vim_var_list(VV_ARGV)
 }
 
@@ -885,10 +884,6 @@ pub mod filename_native {
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
         super::grep_internal(cmdidx)
     }
-    pub unsafe fn error(text: *const u8) -> bool {
-        // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
-        unsafe { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(text.cast())) }
-    }
     /// The file name under the cursor; `None` when there is none.
     pub(crate) fn cursor_filename(options: i32) -> Option<Vec<u8>> {
         let (name, _) = file_name_at_cursor(options, 1);
@@ -956,9 +951,8 @@ pub(crate) mod ui_native {
             split
         ))
     }
-    pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
-        // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
-        unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }
+    pub(crate) fn detach(channel: u64, force: bool, error: &mut ApiError) {
+        reovim_api_direct_nvim__chan_set_detach(channel, force, error);
     }
     pub(crate) fn kind(kind: reovim_base::message_kind::MessageKind) {
         super::setting_native::kind(kind);
@@ -1034,14 +1028,10 @@ pub(crate) mod commandline_native {
 // Rust `reovim_*` implementation targets
 // ---------------------------------------------------------------------------
 
-use crate::command::arguments::reovim_cmd_check_nextcmd;
-use crate::command::arguments::reovim_cmd_find_nextcmd;
 use crate::command::arguments::reovim_cmd_get_argopt_name;
 use crate::command::arguments::reovim_cmd_get_bad_name;
 use crate::command::arguments::reovim_cmd_getargcmd;
 use crate::command::arguments::reovim_cmd_has_expr_args;
-use crate::command::arguments::reovim_cmd_skip_arg;
-use crate::command::directories::reovim_cmd_change_directory;
 use crate::command::directories::reovim_cmd_free_directories;
 use crate::command::dispatch::reovim_apply_cmdmod;
 use crate::command::dispatch::reovim_execute_cmd;
@@ -1129,13 +1119,8 @@ pub(super) use crate::value::window::retired::win_new_tabpage;
 // Exported C entry points (re-exports + thin ABI wrappers)
 // ---------------------------------------------------------------------------
 
-pub use crate::command::arguments::{
-    reovim_cmd_check_nextcmd as check_nextcmd, reovim_cmd_find_nextcmd as find_nextcmd,
-    reovim_cmd_getargcmd as getargcmd, reovim_cmd_skip_arg as skip_cmd_arg,
-};
-pub use crate::command::directories::{
-    reovim_cmd_change_directory as changedir_func, reovim_cmd_free_directories as free_cd_dir,
-};
+pub use crate::command::arguments::reovim_cmd_getargcmd as getargcmd;
+pub use crate::command::directories::reovim_cmd_free_directories as free_cd_dir;
 pub use crate::command::dispatch::{
     reovim_apply_cmdmod as apply_cmdmod, reovim_execute_cmd as execute_cmd,
     reovim_undo_cmdmod as undo_cmdmod,

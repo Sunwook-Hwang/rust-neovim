@@ -416,7 +416,7 @@ fn init_oldfiles_list() {
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 
 pub(super) fn entry_oldfiles_missing() -> bool {
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(VV_OLDFILES).is_null()
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(VV_OLDFILES).is_none()
 }
 
 pub(super) fn entry_init_oldfiles() {

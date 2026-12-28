@@ -50,9 +50,6 @@ pub(super) const CMD_ENDWHILE: i32 = 147;
 
 // Static callbacks ported 1:1 from `ex_eval.c`.
 
-/// `find_nextcmd` from reovim-command, with the C ABI the exception host hands out.
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
-
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_handle_did_throw as reovim_exception_handle_throw;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_return_cmd as reovim_pending_return_command;
 

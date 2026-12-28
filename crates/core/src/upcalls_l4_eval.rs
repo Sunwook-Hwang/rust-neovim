@@ -35,14 +35,11 @@ unsafe extern "C-unwind" {
     // C6b-1b: command
     pub safe fn reovim_upcall_l4e_get_pressedreturn() -> B;
     pub safe fn reovim_upcall_l4e_set_pressedreturn(a: B);
-    pub fn reovim_upcall_l4e_cmd_find_nextcmd(a: U) -> *mut u8;
-    pub fn reovim_upcall_l4e_cmd_check_nextcmd(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
     pub fn reovim_upcall_l4e_write_rename(a: *mut u8) -> N;
     pub safe fn reovim_upcall_l4e_excmd_get_argt(a: N) -> u32;
-    pub fn reovim_upcall_l4e_skip_cmd_arg(a: *mut u8, b: B) -> *mut u8;
     pub fn reovim_upcall_l4e_undo_cmdmod(a: V);
     pub safe fn reovim_upcall_l4e_write_secure() -> B;
     pub safe fn reovim_upcall_l4e_cmd_autowrite_all();
@@ -306,7 +303,7 @@ unsafe extern "Rust" {
         feature: &core::ffi::CStr,
         throw_fast: B,
     ) -> B;
-    pub safe fn reovim_upcall_l4e_v_get_list(index: N) -> *mut crate::value::List;
+    pub safe fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::owned::OwnedList>;
     /// Gives back what a function has besides its record: the scope around it and script references.
     pub safe fn reovim_upcall_l4e_x_clear_function(function: &Function);
     /// `call_func()` with the first `count` of `args`, which has one place more.
@@ -756,8 +753,8 @@ mod link_test_stubs {
         false
     }
     #[unsafe(no_mangle)]
-    fn reovim_upcall_l4e_v_get_list(_: N) -> *mut crate::value::List {
-        core::ptr::null_mut()
+    fn reovim_upcall_l4e_v_get_list(_: N) -> Option<crate::value::owned::OwnedList> {
+        None
     }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_func_ref(_: &core::ffi::CStr) {}
@@ -932,13 +929,10 @@ mod link_test_stubs {
         reovim_upcall_l4e_check_arg_idx(LiveWindow<'_>);
         reovim_upcall_l4e_cmd_can_abandon(LiveBuffer<'_>, B) -> B;
         reovim_upcall_l4e_cmd_changedir_func(*mut u8, N) -> B;
-        reovim_upcall_l4e_cmd_check_nextcmd(*mut u8) -> *mut u8;
         reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
-        reovim_upcall_l4e_cmd_find_nextcmd(U) -> *mut u8;
         reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
         reovim_upcall_l4e_setting_eval(*mut u8, B, B) -> *mut u8;
-        reovim_upcall_l4e_skip_cmd_arg(*mut u8, B) -> *mut u8;
         reovim_upcall_l4e_undo_cmdmod(V);
         reovim_upcall_l4e_write_rename(*mut u8) -> N;
     }

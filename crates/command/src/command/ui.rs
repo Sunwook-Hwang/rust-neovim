@@ -3,10 +3,10 @@ use super::{
     ex_docmd_retired::{UiCommandError, ui_native as native},
     ranges::Exarg,
 };
-use crate::script::api_own::clear_error as api_clear_error;
+use crate::script::api_own::OwnedError;
 use crate::upcalls_ui::reovim_upcall_l6u_active as ui_active;
 use crate::{
-    decoration::ApiError, environment::access::getenv_bytes, message::msg_putchar,
+    environment::access::getenv_bytes, message::msg_putchar,
     upcalls_edit::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{
@@ -80,12 +80,6 @@ fn cquit_exit_status(addr_count: i32, line2: i32, default_status: i32) -> i32 {
     }
 }
 use native::id;
-fn empty_error() -> ApiError {
-    ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
-    }
-}
 pub(crate) fn reovim_ex_detach(e: &mut ExCommand<'_>) {
     if e.forceit != 0 {
         super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
@@ -96,73 +90,49 @@ pub(crate) fn reovim_ex_detach(e: &mut ExCommand<'_>) {
     detach_current_ui();
 }
 fn detach_current_ui() {
-    // SAFETY: Main-thread UI and channel state are initialized.
-    unsafe {
-        if reovim_base::editor_globals::current_ui() == 0 {
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
-                c"UI not attached",
-            ));
-            return;
-        }
-        let channel_id = reovim_base::editor_globals::current_ui();
-        if crate::event::channel::facts(channel_id).is_none() {
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::InvalidChannel);
-            return;
-        }
-        let mut error = empty_error();
-        native::detach(channel_id, true, &mut error);
-        api_clear_error(&mut error);
-        let mut error = empty_error();
-        super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
-            channel_id,
-            Some(&mut error),
-            true,
-        );
-        if error.kind != -1 {
-            let msg = if error.message.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(error.message.cast())
-            };
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
-            api_clear_error(&mut error);
-            return;
-        }
-        if let Err(message) =
-            super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0))
-        {
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(message));
-            return;
-        }
-        if cfg!(windows) {
-            super::ex_docmd_retired::reovim_ui_command_console();
-        }
-        super::ex_docmd_retired::reovim_ui_command_log(channel_id);
+    if reovim_base::editor_globals::current_ui() == 0 {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(
+            c"UI not attached",
+        ));
+        return;
     }
+    let channel_id = reovim_base::editor_globals::current_ui();
+    if crate::event::channel::facts(channel_id).is_none() {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::InvalidChannel);
+        return;
+    }
+    let mut error = OwnedError::default();
+    native::detach(channel_id, true, error.slot());
+    drop(error);
+    let mut error = OwnedError::default();
+    super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
+        channel_id,
+        Some(error.slot()),
+        true,
+    );
+    if let Some(msg) = error.message() {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
+        return;
+    }
+    if let Err(message) = super::ex_docmd_retired::reovim_channel_close_native(channel_id, id(0)) {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(message));
+        return;
+    }
+    if cfg!(windows) {
+        super::ex_docmd_retired::reovim_ui_command_console();
+    }
+    super::ex_docmd_retired::reovim_ui_command_log(channel_id);
 }
 pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
     let stop = e.forceit != 0 && ui_active() == 1;
-    let mut error = empty_error();
-    // SAFETY: The argument is NUL-terminated, `error` is writable, and its message is freed once.
-    let failed = unsafe {
-        super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
-            reovim_base::editor_globals::current_ui(),
-            e.arg_start(),
-            &mut error,
-        );
-        let failed = error.kind != -1;
-        if failed {
-            let msg = if error.message.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(error.message.cast())
-            };
-            super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
-            api_clear_error(&mut error);
-        }
-        failed
-    };
-    if failed {
+    let mut error = OwnedError::default();
+    super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
+        reovim_base::editor_globals::current_ui(),
+        e.arg_cstr(),
+        error.slot(),
+    );
+    if let Some(msg) = error.message() {
+        super::ex_docmd_retired::reovim_ui_command_error(UiCommandError::RawMessage(msg));
         return;
     }
     detach_current_ui();

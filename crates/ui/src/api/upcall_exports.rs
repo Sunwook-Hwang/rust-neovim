@@ -111,10 +111,28 @@ upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, safe, (id: i32, e:
 upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());
 upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, safe, (id: i32, e: &mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, safe, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach, (id: u64, detach: bool, error: *mut Error), super::incoming::reovim_api_direct_nvim__chan_set_detach(id, detach, error));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_command, (command: String, error: *mut Error), super::incoming::reovim_api_direct_nvim_command(command, error));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach,
+    rust(id: u64, detach: bool, error: &mut Error) -> (),
+    super::vim::channel_detach(id, detach, error)
+);
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_direct_nvim_command,
+    rust(command: &core::ffi::CStr, error: &mut Error) -> (),
+    super::vimscript::command(
+        String {
+            data: command.as_ptr().cast_mut().cast(),
+            size: command.count_bytes(),
+        },
+        error,
+    )
+);
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (listed: bool, scratch: bool, error: *mut Error) -> i32, super::incoming::reovim_api_direct_nvim_create_buf(listed, scratch, error));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_connect, (id: u64, address: *mut u8, error: *mut Error), super::incoming::reovim_api_direct_remote_ui_connect(id, address, error));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
+    rust(id: u64, address: &core::ffi::CStr, error: &mut Error) -> (),
+    super::ui::connect(id, address, error)
+);
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
     id: u64,

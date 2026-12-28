@@ -99,6 +99,10 @@ pub(crate) fn resolve_symlink(name: &CStr) -> Option<CString> {
     native::symlink_error(name);
     None
 }
+/// nvim's `makeswapname()`: the swap file in `directory` for `name`, or for the file it links to.
+pub fn make_swap_name(name: Option<&CStr>, directory: &[u8]) -> Option<CString> {
+    swap_name(name, &NameDirectory::new(directory))
+}
 /// nvim's `makeswapname()`: the swap file in `directory` for the file `name`, or for the file that it
 /// is a link to.
 pub(crate) fn swap_name(name: Option<&CStr>, directory: &NameDirectory<'_>) -> Option<CString> {

@@ -230,8 +230,7 @@ pub(super) fn run_on_marked(mut marked: MarkedLines, command: &LineCommand) {
 
 /// Runs `f` with a shared reference to `v:oldfiles`, if it holds a live list.
 fn with_old_files<R>(f: impl FnOnce(&List) -> R) -> Option<R> {
-    // SAFETY: `v:oldfiles` is null or a live list on the editor main thread; `f` does not re-enter.
-    unsafe { super::ex_docmd_retired::reovim_filename_oldfiles().as_ref() }.map(f)
+    super::ex_docmd_retired::reovim_filename_oldfiles().map(|list| f(&list))
 }
 
 /// The number of names in `v:oldfiles`, `None` when it has no list.

@@ -143,8 +143,10 @@ const _: fn(bool, &core::ffi::CStr, bool, Reader, i32) -> Result<u64, &'static c
     reovim_state::upcalls_events::reovim_upcall_ev_ch_connect;
 const _: fn(u64, &core::ffi::CStr, &[reovim_state::event::packer::Item<'_>]) -> bool =
     reovim_state::upcalls_events::reovim_upcall_ev_rpc_notify;
-check_upcall_ev!(reovim_upcall_ev_rpc_send_event, (u64, *const u8, Array) -> bool);
-check_upcall_ev!(reovim_upcall_ev_rpc_send_call, (u64, *const u8, Array, &mut Arena, &mut Error) -> ApiObject);
+const _: fn(u64, Option<&core::ffi::CStr>, &mut [ApiObject]) -> bool =
+    reovim_state::upcalls_events::reovim_upcall_ev_rpc_send_event;
+const _: fn(u64, Option<&core::ffi::CStr>, &mut [ApiObject], &mut Arena, &mut Error) -> ApiObject =
+    reovim_state::upcalls_events::reovim_upcall_ev_rpc_send_call;
 const _: fn(u64, std::rc::Rc<Vec<u8>>) -> bool =
     reovim_state::upcalls_events::reovim_upcall_ev_rpc_write_raw;
 const _: fn(u64, reovim_state::script::api_own::ApiOwned<ApiDict>) =

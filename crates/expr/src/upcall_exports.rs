@@ -237,8 +237,8 @@ mod c6b {
     use crate::value::expression::evaluator::{parser as ep2, vars as ev};
     e!(safe reovim_upcall_l4e_v_get_nr, (a: N) -> i64, ev::reovim_vars_get_number(a));
     #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_v_get_list(index: N) -> *mut crate::value::List {
-        ev::get_vim_var_list(index)
+    pub fn reovim_upcall_l4e_v_get_list(index: N) -> Option<crate::value::owned::OwnedList> {
+        ev::share_vim_list(index)
     }
     e!(safe reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
     #[unsafe(no_mangle)]

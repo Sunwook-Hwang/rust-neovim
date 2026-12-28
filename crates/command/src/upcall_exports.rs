@@ -140,8 +140,6 @@ pub fn reovim_upcall_l4e_ex_errmsg(
 ) -> std::borrow::Cow<'static, CStr> {
     csv::reovim_ex_errmsg(message, arg)
 }
-e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
-e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
 e_safe!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
 e_safe!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b));
 e_safe!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked());
@@ -201,7 +199,6 @@ pub fn reovim_upcall_l4e_expand_findfunc(
 ) -> Option<reovim_base::found_names::FoundNames> {
     edr::expand_findfunc(pattern)
 }
-e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(&mut *a.cast()));
 e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 #[unsafe(no_mangle)]

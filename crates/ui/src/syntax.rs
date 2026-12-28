@@ -254,7 +254,6 @@ pub(crate) mod syn_hf {
     pub(crate) fn plain_error(msg: &core::ffi::CStr) {
         crate::message::emsg_cstr(msg);
     }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd as find_nextcmd;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet as unlet;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab as init_chartab;
