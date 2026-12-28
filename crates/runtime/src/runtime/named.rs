@@ -120,9 +120,14 @@ pub(crate) fn reovim_runtime_get_named(
     reovim_runtime_get_named_common(lua, patterns, all, &path, arena)
 }
 
-pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: &Array, all: bool) -> Array {
+pub(crate) fn reovim_runtime_get_named_thread(
+    lua: bool,
+    patterns: &Array,
+    all: bool,
+    arena: Option<&mut Arena>,
+) -> Array {
     let path = thread_snapshot();
-    reovim_runtime_get_named_common(lua, patterns, all, &path, None)
+    reovim_runtime_get_named_common(lua, patterns, all, &path, arena)
 }
 
 #[cfg(test)]

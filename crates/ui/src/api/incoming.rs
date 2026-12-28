@@ -53,14 +53,10 @@ callback!(reovim_api_indirect_reovim_window_find_preview_buffer,safe,(handle:i32
 callback!(reovim_api_indirect_reovim_window_create_preview_buffer,safe,(error:&mut Error)->i32,{vim::create_buffer(false,true,error)});
 callback!(reovim_api_indirect_reovim_lua_context,safe,()->ScriptContext,{helpers::sctx(crate::api::helpers::helpers_hf::internal_lua())});
 /// The variables of the scope that Lua names by `letter`, `None` when there is no such scope.
-/// Null after an invalid handle was reported in `error`.
-pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<*mut VimDict> {
+/// `Some(None)` after an invalid handle was reported in `error`.
+pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<Option<OwnedDict>> {
     let scope = Scope::from_letter(letter, handle)?;
-    Some(
-        scope
-            .variables(error)
-            .map_or(core::ptr::null_mut(), |variables| variables.as_ptr()),
-    )
+    Some(scope.variables(error).map(Variables::into_owned))
 }
 callback!(reovim_api_indirect_reovim_metadata_dictionary,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,safe,(arena:Option<&mut Arena>,text:String)->String,{helpers::arena_string(arena,text)});

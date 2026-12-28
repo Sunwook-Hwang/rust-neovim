@@ -556,15 +556,7 @@ mod test_stubs {
         (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[allow(clippy::too_many_arguments)]
             pub extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
-                // SAFETY: Return types are plain C POD / bool / pointers / unit.
-                unsafe { core::mem::zeroed() }
-            }
-        )*};
-        ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
-            #[allow(clippy::too_many_arguments)]
-            pub unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
-                // SAFETY: Return types are plain C POD / bool / pointers / unit.
-                unsafe { core::mem::zeroed() }
+                crate::StubDefault::stub_default()
             }
         )*};
     }

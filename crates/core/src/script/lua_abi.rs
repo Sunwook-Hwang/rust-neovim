@@ -3,12 +3,11 @@
 
 use crate::ffi::luajit::State;
 use core::ptr;
-use core::sync::atomic::{AtomicI32, AtomicU64, Ordering as CounterOrdering};
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering as CounterOrdering};
 
 /// Main LuaJIT state pointer (null until LuaJIT initializes).
 #[allow(non_upper_case_globals)]
-pub static global_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
+pub static global_lstate: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 
 /// Non-zero while executing inside a Lua fast-event callback.
 #[allow(non_upper_case_globals)]

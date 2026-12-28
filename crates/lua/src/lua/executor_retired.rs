@@ -10,14 +10,12 @@ pub(super) use crate::lua::luv::luaopen_luv;
 pub(super) use crate::lua::luv::{luv_set_callback, luv_set_cthread, luv_set_loop, luv_set_thread};
 use crate::runtime_rs::uv::os::ThreadId;
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicI32};
-use reovim_base::SyncCell;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr};
 
 pub(super) use crate::lua::converter::api_wrappers_retired::nlua_add_api_functions;
 pub(super) use crate::message::msg_putchar;
 pub(super) use crate::profile_retired::time_pop;
 pub(super) use crate::screen::retired::redraw_curbuf_later;
-pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
@@ -78,7 +76,7 @@ const _: () = assert!(size_of::<GArray>() == 24);
 // File-scope state of the retired file.
 
 /// `lua_State *active_lstate = NULL;`
-pub static active_lstate: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
+pub static active_lstate: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
 pub(crate) static in_script: AtomicBool = AtomicBool::new(false);
 pub(crate) static require_ref: AtomicI32 = AtomicI32::new(LUA_REFNIL);

@@ -83,6 +83,27 @@ pub(super) fn restore_modifiers(saved: NativeModifiers) -> Option<NativeModifier
     }
     Some(mem::replace(running, saved))
 }
+/// Runs `f` with a fresh `NativeModifiers` carrying `flags` applied, undoing and restoring the
+/// previous command modifiers afterwards (even on unwind).
+pub fn with_modifiers<R>(flags: i32, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<NativeModifiers>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if let Some(saved) = self.0.take()
+                && let Some(mut active) = restore_modifiers(saved)
+            {
+                reovim_undo_cmdmod(&mut active);
+            }
+        }
+    }
+    let mut mods = NativeModifiers {
+        flags,
+        ..NativeModifiers::default()
+    };
+    reovim_apply_cmdmod(&mut mods);
+    let _guard = Guard(Some(replace_modifiers(mods)));
+    f()
+}
 /// Makes what `mods` asks for true until [`reovim_undo_cmdmod`].
 pub fn reovim_apply_cmdmod(mods: &mut NativeModifiers) {
     if mods.flags & id(0) != 0 && mods.sandbox == 0 {

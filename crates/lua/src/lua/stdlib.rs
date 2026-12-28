@@ -1,38 +1,24 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
 use crate::regex::{Match, Program};
-use crate::value::Dict;
+use crate::script::api_own::OwnedError;
 use crate::value::TypedPayload;
 use crate::value::expression::evaluator::vars;
-use core::ffi::c_void;
+use crate::value::owned::OwnedDict;
 use reovim_base::{conversion::Conversion, encoding};
 #[path = "stdlib_retired.rs"]
 pub(crate) mod retired;
-/// `sizeof(cmdmod)`, `offsetof(cmdmod_T, cmod_flags)`.
-const COMMAND_SIZE: usize = reovim_base::globals_retired::CMDMOD_SIZE;
-const FLAGS_OFFSET: usize = 0;
 
 #[inline(always)]
-fn clear_error() -> extern "C-unwind" fn(&mut ApiError) {
-    retired::reovim_api_direct_api_clear_error
-}
-#[inline(always)]
-fn aborting() -> unsafe extern "C-unwind" fn() -> bool {
-    retired::aborting
-}
-#[inline(always)]
-fn command_modifiers() -> *mut c_void {
-    retired::cmdmod.get().cast()
+fn aborting() -> bool {
+    retired::aborting()
 }
 #[inline(always)]
 fn modifier_flags() -> [i32; 11] {
     retired::MODIFIER_FLAGS
 }
 #[inline(always)]
-fn internal_functions() -> [(
-    &'static core::ffi::CStr,
-    unsafe extern "C-unwind" fn(*mut State) -> i32,
-); 4] {
+fn internal_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLuaFn); 4] {
     [
         (c"_getvar", retired::entry_nlua_getvar),
         (c"_setvar", retired::entry_nlua_setvar),
@@ -41,19 +27,11 @@ fn internal_functions() -> [(
     ]
 }
 #[inline(always)]
-fn raw_public_functions() -> [(
-    &'static core::ffi::CStr,
-    unsafe extern "C-unwind" fn(*mut State) -> i32,
-); 3] {
+fn public_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLuaFn); 8] {
     [
         (c"stricmp", retired::nlua_stricmp),
         (c"regex", retired::entry_nlua_regex),
         (c"iconv", retired::nlua_iconv),
-    ]
-}
-#[inline(always)]
-fn safe_public_functions() -> [(&'static core::ffi::CStr, crate::lua::stack::SafeLuaFn); 5] {
-    [
         (c"_str_utfindex", reovim_lua_std_utfindex),
         (c"_str_byteindex", reovim_lua_std_byteindex),
         (c"str_utf_pos", reovim_lua_std_utfpos),
@@ -77,30 +55,7 @@ fn open_mpack() -> crate::lua::stack::SafeLuaFn {
 fn diff() -> crate::lua::stack::SafeLuaFn {
     retired::nlua_xdl_diff
 }
-#[inline(always)]
-fn open_bit() -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32> {
-    None
-}
-#[inline(always)]
-fn vendor_bit() -> bool {
-    false
-}
 
-macro_rules! stdlib {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-        /// # Safety
-        /// Lua state, native layouts, handles and callbacks must remain live.
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret {
-            // SAFETY: Caller guarantees Lua state, native layouts, handles and callbacks are live.
-            unsafe { $body }
-        }
-    };
-}
-/// The program of a `vim.regex()` object. It is `None` when the object was collected, and when the
-/// other engine could not compile its pattern.
-fn regex(lua: LuaStack) -> *mut Option<Program> {
-    lua.check_udata(1, c"nvim_regex").cast()
-}
 fn match_text(lua: LuaStack, program: &mut Option<Program>, text: &core::ffi::CStr) -> i32 {
     let mut matched = Match::new(None, false);
     let found = matched.is_match_with(program, text);
@@ -119,28 +74,23 @@ fn push_errstr(lua: LuaStack, prefix: &[u8], text: Option<&core::ffi::CStr>) {
     lua.push_bytes(text.unwrap_or(c"(null)").to_bytes());
     lua.concat(3);
 }
-fn scope(lua: LuaStack) -> *mut Dict {
+fn scope(lua: LuaStack) -> Option<OwnedDict> {
     let key = lua.check_lstring(1);
     let handle = lua.check_integer(2) as i32;
     let kind = if key.len() == 1 { key[0] } else { 0 };
-    // SAFETY: Main-thread editor global/buffer/window/tabpage variable dictionaries are live.
-    unsafe {
-        let mut error = ApiError {
-            kind: super::ERROR_NONE,
-            message: ptr::null_mut(),
-        };
-        let Some(dict) = crate::api::incoming::lua_scope_dict(kind, handle, &mut error) else {
-            lua.raise_error("invalid scope")
-        };
-        if error.kind != super::ERROR_NONE {
-            let text =
-                (!error.message.is_null()).then(|| core::ffi::CStr::from_ptr(error.message.cast()));
-            push_errstr(lua, b"scoped variable: ", text);
-            (clear_error())(&mut error);
-            lua.rethrow_error();
-        }
-        dict
+    let mut error = OwnedError::default();
+    let Some(dict) = crate::api::incoming::lua_scope_dict(kind, handle, error.slot()) else {
+        drop(error);
+        lua.raise_error("invalid scope");
+    };
+    if error.has_error() {
+        push_errstr(lua, b"scoped variable: ", error.message());
+        drop(error);
+        drop(dict);
+        lua.rethrow_error();
+        unreachable!();
     }
+    dict
 }
 pub(crate) extern "C-unwind" fn reovim_lua_std_utfindex(lua: LuaStack) -> i32 {
     let text = lua.check_lstring(1);
@@ -259,21 +209,20 @@ pub fn stricmp_nul_step(nul_left: Option<usize>, nul_right: Option<usize>) -> St
     }
 }
 
-stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
+pub(crate) extern "C-unwind" fn reovim_lua_std_stricmp(lua: LuaStack) -> i32 {
     let left_slice = lua.check_lstring(1);
     let right_slice = lua.check_lstring(2);
-    let (mut left, mut left_len) = (left_slice.as_ptr(), left_slice.len());
-    let (mut right, mut right_len) = (right_slice.as_ptr(), right_slice.len());
+    let (mut left_off, mut right_off) = (0usize, 0usize);
     let result = loop {
-        let nul_left = core::slice::from_raw_parts(left, left_len)
-            .iter()
-            .position(|&b| b == 0);
-        let nul_right = core::slice::from_raw_parts(right, right_len)
-            .iter()
-            .position(|&b| b == 0);
+        let left_rem = &left_slice[left_off..];
+        let right_rem = &right_slice[right_off..];
+        let nul_left = left_rem.iter().position(|&b| b == 0);
+        let nul_right = right_rem.iter().position(|&b| b == 0);
         // Must use locale-dependent libc strcasecmp (Neovim STRICMP), not ASCII-only folding.
-        let compared = crate::ffi::libc_ext::strcasecmp(left, right);
+        // SAFETY: `check_lstring` guarantees Lua places a NUL terminator immediately after each
+        // string slice, so `left_rem.as_ptr()` and `right_rem.as_ptr()` are NUL-terminated.
+        let compared =
+            unsafe { crate::ffi::libc_ext::strcasecmp(left_rem.as_ptr(), right_rem.as_ptr()) };
         if compared != 0 {
             break compared.signum();
         }
@@ -283,27 +232,26 @@ stdlib!(reovim_lua_std_stricmp,(state:*mut State)->i32,{
                 left_skip,
                 right_skip,
             } => {
-                left_len -= left_skip;
-                right_len -= right_skip;
-                left = left.add(left_skip);
-                right = right.add(right_skip);
+                left_off += left_skip;
+                right_off += right_skip;
             }
         }
     };
     lua.pop(2);
     lua.push_number(f64::from(result));
     1
-});
-stdlib!(reovim_lua_std_regex_str,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
-    let program = regex(lua);
-    let text = core::ffi::CStr::from_ptr(lua.check_lstring(2).as_ptr().cast());
-    let result = match_text(lua, &mut *program, text);
-    if (*program).is_none() {
-        lua.raise_error("regex: internal error");
+}
+pub(crate) extern "C-unwind" fn reovim_lua_std_regex_str(lua: LuaStack) -> i32 {
+    let text = lua.check_cstr(2);
+    let outcome = lua.with_boxed_mut::<Option<Program>, _>(1, c"nvim_regex", |program| {
+        let result = match_text(lua, program, text);
+        (result, program.is_some())
+    });
+    match outcome {
+        Some((result, true)) => result,
+        _ => lua.raise_error("regex: internal error"),
     }
-    result
-});
+}
 /// Validated byte range `[start, end)` for `regex:match_line(buf, row, start, end)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegexLineRange {
@@ -342,9 +290,7 @@ pub fn validate_regex_line_range(
     })
 }
 
-stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
-    let program = regex(lua);
+pub(crate) extern "C-unwind" fn reovim_lua_std_regex_line(lua: LuaStack) -> i32 {
     let argc = lua.get_top();
     if argc < 3 {
         lua.raise_error("not enough args");
@@ -379,75 +325,65 @@ stdlib!(reovim_lua_std_regex_line,(state:*mut State)->i32,{
     if row >= live_buf.line_count() {
         lua.raise_error("invalid row");
     }
-    let buffer = live_buf.as_ptr();
-    let line = crate::storage::memline::native::ml_get_buf(buffer, row.wrapping_add(1));
-    let len = crate::storage::memline::native::ml_get_buf_len(buffer, row.wrapping_add(1));
-    let range = match validate_regex_line_range(len, start, end) {
-        Ok(range) => range,
+    let slice_result: Result<std::ffi::CString, RegexLineRangeError> =
+        crate::storage::memline::with_buf_line(live_buf, row.wrapping_add(1), |raw| {
+            let range = validate_regex_line_range(raw.len() as i32, start, end)?;
+            let slice = &raw[range.start..range.end.unwrap_or(raw.len())];
+            let text = crate::storage::memline::line_text(slice);
+            Ok(std::ffi::CString::new(text).expect("line_text has no interior NUL"))
+        });
+    let text = match slice_result {
+        Ok(text) => text,
         Err(RegexLineRangeError::InvalidStart) => lua.raise_error("invalid start"),
         Err(RegexLineRangeError::InvalidEnd) => lua.raise_error("invalid end"),
     };
-    let mut saved = 0;
-    if let Some(end_idx) = range.end {
-        saved = *line.add(end_idx);
-        *line.add(end_idx) = 0;
+    let outcome = lua.with_boxed_mut::<Option<Program>, _>(1, c"nvim_regex", |program| {
+        let result = match_text(lua, program, &text);
+        (result, program.is_some())
+    });
+    drop(text);
+    match outcome {
+        Some((result, true)) => result,
+        _ => lua.raise_error("regex: internal error"),
     }
-    // A line has no NUL in it, and one stands behind the part that is searched.
-    let length = range.end.unwrap_or(len as usize) - range.start;
-    let text = core::slice::from_raw_parts(line.add(range.start), length + 1);
-    let text = core::ffi::CStr::from_bytes_with_nul_unchecked(text);
-    let result = match_text(lua, &mut *program, text);
-    if let Some(end_idx) = range.end {
-        *line.add(end_idx) = saved;
-    }
-    if (*program).is_none() {
-        lua.raise_error("regex: internal error");
-    }
-    result
-});
-stdlib!(reovim_lua_std_regex_gc,(state:*mut State)->i32,{
-    let program = regex(LuaStack::from_raw(state));
-    *program = None;
+}
+pub(crate) extern "C-unwind" fn reovim_lua_std_regex_gc(lua: LuaStack) -> i32 {
+    drop(lua.take_boxed::<Option<Program>>(1, c"nvim_regex"));
     0
-});
+}
 pub(crate) extern "C-unwind" fn reovim_lua_std_regex_tostring(lua: LuaStack) -> i32 {
     lua.push_cstr(c"<regex>");
     1
 }
-stdlib!(reovim_lua_std_regex,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
-    let mut error = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
-    };
-    let text = core::ffi::CStr::from_ptr(lua.check_lstring(1).as_ptr().cast());
-    let program = retired::reovim_lua_std_regcomp(text, &mut error);
-    if error.kind != super::ERROR_NONE {
-        let text = (!error.message.is_null())
-            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
-        push_errstr(lua, b"couldn't parse regex: ", text);
-        (clear_error())(&mut error);
-        lua.rethrow_error();
+pub(crate) extern "C-unwind" fn reovim_lua_std_regex(lua: LuaStack) -> i32 {
+    let mut error = OwnedError::default();
+    let text = lua.check_cstr(1);
+    let program = retired::reovim_lua_std_regcomp(text, error.slot());
+    if error.has_error() {
+        push_errstr(lua, b"couldn't parse regex: ", error.message());
+        drop(error);
+        drop(program);
+        return lua.rethrow_error();
     }
+    drop(error);
     if program.is_none() {
         push_errstr(lua, b"couldn't parse regex", Some(c""));
-        lua.rethrow_error();
+        return lua.rethrow_error();
     }
-    // The new object holds no program (null) until this one moves in.
-    let slot = lua.push_copy_userdata(0usize).cast::<Option<Program>>();
-    slot.write(program);
-    lua.get_field(-10000, c"nvim_regex");
-    lua.set_metatable(-2);
+    lua.push_boxed(program, c"nvim_regex");
     1
-});
-stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
+}
+pub(crate) extern "C-unwind" fn reovim_lua_std_getvar(lua: LuaStack) -> i32 {
     let dict = scope(lua);
     let name = lua.check_lstring(3);
-    let find = || dict.as_ref().and_then(|dict| dict.find_value(name));
+    let find = || dict.as_deref().and_then(|dict| dict.find_value(name));
     let mut found = find();
-    if found.is_none() && dict == crate::value::expression::evaluator::vars::get_globvar_dict() {
-        if !crate::runtime::retired::c_script_autoload(name, false) || (aborting())() {
+    if found.is_none()
+        && dict
+            .as_deref()
+            .is_some_and(|d| ptr::eq(d, vars::get_globvar_dict()))
+    {
+        if !crate::runtime::retired::c_script_autoload(name, false) || aborting() {
             return 0;
         }
         found = find();
@@ -457,105 +393,111 @@ stdlib!(reovim_lua_std_getvar,(state:*mut State)->i32,{
     };
     encode::push_value(lua, value, 0);
     1
-});
-stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
-    let dict = scope(lua);
+}
+pub(crate) extern "C-unwind" fn reovim_lua_std_setvar(lua: LuaStack) -> i32 {
+    let mut dict = scope(lua);
     let key_slice = lua.check_lstring(3);
-    let key = key_slice.as_ptr();
+    let key_cstr = lua.check_cstr(3);
     let del = lua.get_top() < 4 || lua.type_at(4) == NIL;
-    let mut error = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
-    };
-    let mut item = retired::dict_check_writable(dict.as_mut(), key_slice, del, &mut error)
-        .map_or(ptr::null_mut(), core::ptr::from_mut);
-    if error.kind != super::ERROR_NONE {
-        let text = (!error.message.is_null())
-            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
-        push_errstr(lua, b"", text);
-        (clear_error())(&mut error);
-        lua.rethrow_error();
+    let mut error = OwnedError::default();
+    let item_exists =
+        retired::dict_check_writable(dict.as_deref_mut(), key_slice, del, error.slot()).is_some();
+    if error.has_error() {
+        push_errstr(lua, b"", error.message());
+        drop(error);
+        drop(dict);
+        return lua.rethrow_error();
     }
-    let watched = (*dict).is_watched();
+    drop(error);
+    let Some(dict_ref) = dict.as_deref_mut() else {
+        return 0;
+    };
+    let watched = dict_ref.is_watched();
     if del {
-        if item.is_null() {
+        if !item_exists {
             return 0;
         }
         if watched {
-            value::expression::tell_watchers(
-                &mut *dict,
-                core::ffi::CStr::from_ptr(key.cast()),
-                None,
-                Some(&(*item).value),
-            );
+            let mut old = Value::new(TypedPayload::Unknown);
+            if let Some(item) = dict_ref.find_item_mut(key_slice) {
+                item.value.clone_into(&mut old);
+            }
+            value::expression::tell_watchers(dict_ref, key_cstr, None, Some(&old));
+            old.clear();
         }
-        if let Some(mut gone) = (*dict).remove(key_slice) {
+        if let Some(mut gone) = dict_ref.remove(key_slice) {
             gone.clear();
         }
     } else {
         let mut input = Value::new(TypedPayload::Unknown);
         lua.push_value(4);
         if !reovim_lua_pop_value(lua, &mut input) {
+            input.clear();
+            drop(dict);
             lua.raise_error("Couldn't convert lua value");
         }
         let mut old = Value::new(TypedPayload::Unknown);
-        if item.is_null() {
+        let is_vim_dict = ptr::eq(dict_ref, vars::reovim_vars_get_vim_dict());
+        if !item_exists {
+            // A name with a NUL is added as what stands before that, which can be taken: E685 was given.
             let name = value::dict_item::item_name(key_slice);
-            let added = (*dict).add_item(name, Value::unknown(), 0);
-            item = added.map_or(ptr::null_mut(), ptr::from_mut);
-        } else {
-            if watched {
-                (*item).value.clone_into(&mut old);
+            if let Ok(item) = dict_ref.add_item(name, Value::unknown(), 0) {
+                input.clone_into(&mut item.value);
             }
-            if dict == vars::reovim_vars_get_vim_dict() {
-                match vars::store_vim_variable(&mut *item, key_slice, &mut input, true) {
+        } else if let Some(item) = dict_ref.find_item_mut(key_slice) {
+            if watched {
+                item.value.clone_into(&mut old);
+            }
+            let mut assigned_special = false;
+            if is_vim_dict {
+                match vars::store_vim_variable(item, key_slice, &mut input, true) {
                     vars::VimStore::Assignable => {}
                     outcome => {
+                        assigned_special = true;
                         input.clear();
                         if outcome == vars::VimStore::WrongType {
                             old.clear();
-                            lua.raise_error(
-                                [b"Setting v:", key_slice, b" to value with wrong type"].concat(),
-                            );
+                            let msg =
+                                [b"Setting v:", key_slice, b" to value with wrong type"].concat();
+                            drop(dict);
+                            lua.raise_error(msg);
                         }
-                        if watched {
-                            value::expression::tell_watchers(
-                                &mut *dict,
-                                core::ffi::CStr::from_ptr(key.cast()),
-                                Some(&(*item).value),
-                                Some(&old),
-                            );
-                            old.clear();
-                        }
-                        return 0;
                     }
                 }
             }
-            (*item).value.clear();
-        }
-        // A name with a NUL is added as what stands before that, which can be taken: E685 was given.
-        if !item.is_null() {
-            input.clone_into(&mut (*item).value);
+            if assigned_special {
+                if watched {
+                    let mut current = Value::new(TypedPayload::Unknown);
+                    if let Some(item) = dict_ref.find_item_mut(key_slice) {
+                        item.value.clone_into(&mut current);
+                    }
+                    value::expression::tell_watchers(
+                        dict_ref,
+                        key_cstr,
+                        Some(&current),
+                        Some(&old),
+                    );
+                    current.clear();
+                    old.clear();
+                }
+                return 0;
+            }
+            item.value.clear();
+            input.clone_into(&mut item.value);
         }
         if watched {
-            value::expression::tell_watchers(
-                &mut *dict,
-                core::ffi::CStr::from_ptr(key.cast()),
-                Some(&input),
-                Some(&old),
-            );
+            value::expression::tell_watchers(dict_ref, key_cstr, Some(&input), Some(&old));
             old.clear();
         }
         input.clear();
     }
+    drop(dict);
     if watched && crate::lua::stack::late_error_waits() {
         return lua.rethrow_error();
     }
     0
-});
-stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
+}
+pub(crate) extern "C-unwind" fn reovim_lua_std_fold(lua: LuaStack) -> i32 {
     let handle = lua.check_integer(1) as i32;
     let Some(window) = reovim_base::window_store::by_handle(handle) else {
         lua.raise_error("invalid window");
@@ -570,15 +512,12 @@ stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
     }
     crate::fold::retired::entry_foldUpdate(window.as_ptr(), top, bottom);
     0
-});
+}
 
-#[repr(C, align(16))]
-struct ScopeStorage([u8; 512]);
-stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
+pub(crate) extern "C-unwind" fn reovim_lua_std_with(lua: LuaStack) -> i32 {
     let mut flags = 0;
-    let mut buffer = ptr::null_mut();
-    let mut window = ptr::null_mut();
+    let mut buffer = None;
+    let mut window = None;
     let mut log_level = -1;
     if lua.type_at(1) != TABLE {
         lua.arg_error(1, c"table expected");
@@ -590,12 +529,10 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
             let enabled = lua.to_bool(-1);
             match bytes {
                 b"buf" => {
-                    buffer = reovim_base::buffer_store::by_handle(lua.check_integer(-1) as i32)
-                        .map_or(ptr::null_mut(), |found| found.as_ptr())
+                    buffer = reovim_base::buffer_store::by_handle(lua.check_integer(-1) as i32);
                 }
                 b"win" => {
-                    window = reovim_base::window_store::by_handle(lua.check_integer(-1) as i32)
-                        .map_or(ptr::null_mut(), |found| found.as_ptr())
+                    window = reovim_base::window_store::by_handle(lua.check_integer(-1) as i32);
                 }
                 b"log_level" => log_level = lua.check_integer(-1) as i32,
                 _ => {
@@ -631,90 +568,74 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     if log_level >= 0 {
         reovim_base::editor_globals::set_g_min_log_level(log_level);
     }
-    let mut saved = ScopeStorage([0u8; 512]);
-    ptr::copy_nonoverlapping(
-        command_modifiers().cast::<u8>(),
-        saved.0.as_mut_ptr().cast(),
-        COMMAND_SIZE,
-    );
-    ptr::write_bytes(command_modifiers().cast::<u8>(), 0, COMMAND_SIZE);
-    *command_modifiers().byte_add(FLAGS_OFFSET).cast::<i32>() = flags;
-    crate::command::ex_docmd_retired::apply_cmdmod(&mut *command_modifiers().cast());
-    let mut error = ApiError {
-        kind: super::ERROR_NONE,
-        message: ptr::null_mut(),
-    };
-    let (status, results) = crate::api::helpers::with_errors_caught(&mut error, || {
-    let mut context = crate::value::abi_types::AutoCommandSave::default();
-    let live_buffer = reovim_base::typed_refs::LiveBuffer::from_raw(buffer);
-    let mut status = 0;
-    let mut results = 0;
-    let mut window_context = crate::value::window::ExecuteContext::default();
-    let live_window = reovim_base::typed_refs::LiveWindow::from_raw(window);
-    let ready = if let Some(window) = live_window {
-        let tab = crate::value::window::win_find_tabpage(window.raw());
-        crate::value::window::win_execute_before(&mut window_context, window, tab)
-    } else {
-        if let Some(buffer) = live_buffer {
-            crate::autocmd::context::aucmd_prepbuf(&mut context, buffer);
-        }
-        true
-    };
-    if ready {
-        let top = lua.get_top();
-        lua.push_value(2);
-        status = lua.pcall(0, -1, 0);
-        results = lua.get_top() - top;
-        if live_window.is_some() {
-            crate::value::window::win_execute_after(&mut window_context);
-        } else if live_buffer.is_some() {
-            crate::autocmd::context::aucmd_restbuf(&mut context);
-        }
-    }
-    (status, results)
+    let mut error = OwnedError::default();
+    let (status, results) = crate::command::dispatch::with_modifiers(flags, || {
+        crate::api::helpers::with_errors_caught(error.slot(), || {
+            let mut context = crate::value::abi_types::AutoCommandSave::default();
+            let live_buffer = buffer.map(reovim_base::typed_refs::BufferRef::as_live);
+            let mut status = 0;
+            let mut results = 0;
+            let mut window_context = crate::value::window::ExecuteContext::default();
+            let live_window = window.map(reovim_base::typed_refs::WindowRef::as_live);
+            let ready = if let Some(window) = live_window {
+                let tab = crate::value::window::win_find_tabpage(window.raw());
+                crate::value::window::win_execute_before(&mut window_context, window, tab)
+            } else {
+                if let Some(buffer) = live_buffer {
+                    crate::autocmd::context::aucmd_prepbuf(&mut context, buffer);
+                }
+                true
+            };
+            if ready {
+                let top = lua.get_top();
+                lua.push_value(2);
+                status = lua.pcall(0, -1, 0);
+                results = lua.get_top() - top;
+                if live_window.is_some() {
+                    crate::value::window::win_execute_after(&mut window_context);
+                } else if live_buffer.is_some() {
+                    crate::autocmd::context::aucmd_restbuf(&mut context);
+                }
+            }
+            (status, results)
+        })
     });
-    crate::command::ex_docmd_retired::undo_cmdmod(&mut *command_modifiers().cast());
-    ptr::copy_nonoverlapping(
-        saved.0.as_ptr().cast::<u8>(),
-        command_modifiers().cast(),
-        COMMAND_SIZE,
-    );
     if log_level >= 0 {
         reovim_base::editor_globals::set_g_min_log_level(saved_log);
     }
     if status != 0 {
-        lua.rethrow_error();
+        drop(error);
+        return lua.rethrow_error();
     }
-    if error.kind != super::ERROR_NONE {
-        let text = (!error.message.is_null())
-            .then(|| core::ffi::CStr::from_ptr(error.message.cast()));
-        push_errstr(lua, b"", text);
-        (clear_error())(&mut error);
-        lua.rethrow_error();
+    if error.has_error() {
+        push_errstr(lua, b"", error.message());
+        drop(error);
+        return lua.rethrow_error();
     }
     results
-});
+}
 fn add_internal_stack(lua: LuaStack) {
     for (name, func) in internal_functions() {
-        lua.register_raw_fn(-2, name, func);
+        lua.push_cclosure(func, 0);
+        lua.set_field(-2, name);
     }
 }
 /// Adds the functions of the editor to `vim`, the table at the top.
 pub(super) fn add_stdlib(lua: LuaStack, is_thread: bool) {
     if !is_thread {
-        for (name, func) in raw_public_functions() {
-            lua.register_raw_fn(-2, name, func);
-        }
-        for (name, func) in safe_public_functions() {
+        for (name, func) in public_functions() {
             lua.push_cclosure(func, 0);
             lua.set_field(-2, name);
         }
         lua.new_metatable(c"nvim_regex");
-        lua.register_raw_fn(-2, c"__gc", retired::regex_gc);
+        lua.push_cclosure(retired::regex_gc, 0);
+        lua.set_field(-2, c"__gc");
         lua.push_cclosure(reovim_lua_std_regex_tostring, 0);
         lua.set_field(-2, c"__tostring");
-        lua.register_raw_fn(-2, c"match_str", retired::regex_match_str);
-        lua.register_raw_fn(-2, c"match_line", retired::regex_match_line);
+        lua.push_cclosure(retired::regex_match_str, 0);
+        lua.set_field(-2, c"match_str");
+        lua.push_cclosure(retired::regex_match_line, 0);
+        lua.set_field(-2, c"match_line");
         lua.push_value(-1);
         lua.set_field(-2, c"__index");
         lua.pop(1);
@@ -744,15 +665,8 @@ pub(super) fn add_stdlib(lua: LuaStack, is_thread: bool) {
     lua.set_field(-2, c"diff");
     super::json::lua_cjson_new_safe(lua);
     lua.set_field(-2, c"json");
-    if let Some(open) = open_bit().filter(|_| vendor_bit()) {
-        let top = lua.get_top();
-        // SAFETY: The opener of the C module gets a live state.
-        unsafe { open(lua.as_ptr()) };
-        lua.set_top(top);
-    }
 }
-stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
-    let lua = LuaStack::from_raw(state);
+pub(crate) extern "C-unwind" fn reovim_lua_std_iconv(lua: LuaStack) -> i32 {
     if lua.get_top() < 3 {
         lua.raise_error("Expected at least 3 arguments");
     }
@@ -768,7 +682,7 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
         None => lua.push_nil(),
     }
     1
-});
+}
 
 #[cfg(test)]
 mod stdlib_safe_tests {

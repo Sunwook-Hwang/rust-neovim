@@ -125,6 +125,11 @@ pub(crate) fn writable_item_in_dict<'a>(
 }
 
 impl Variables {
+    /// Unwraps the underlying `OwnedDict`.
+    pub(crate) fn into_owned(self) -> OwnedDict {
+        self.0
+    }
+
     /// The dictionary for code that still takes its address. The scope keeps it alive.
     pub(crate) fn as_ptr(&self) -> *mut Dict {
         self.0.as_ptr()

@@ -60,6 +60,7 @@ unsafe extern "C-unwind" {
         lua: bool,
         patterns: &Array,
         all: bool,
+        arena: Option<&mut Arena>,
     ) -> Array;
     pub safe fn reovim_upcall_rt_did_set_runtimepackpath() -> *const u8;
 }
@@ -152,8 +153,7 @@ mod test_stubs {
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
             pub unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
-                // SAFETY: Return types are plain C POD / bool / pointers / unit.
-                unsafe { core::mem::zeroed() }
+                crate::StubDefault::stub_default()
             }
         )*};
     }
@@ -163,6 +163,6 @@ mod test_stubs {
         reovim_upcall_rt_search_path_validate();
         reovim_upcall_rt_runtime_inspect(Option<&mut Arena>) -> Array;
         reovim_upcall_rt_runtime_get_named(bool, &Array, bool, Option<&mut Arena>) -> Array;
-        reovim_upcall_rt_runtime_get_named_thread(bool, &Array, bool) -> Array;
+        reovim_upcall_rt_runtime_get_named_thread(bool, &Array, bool, Option<&mut Arena>) -> Array;
     }
 }

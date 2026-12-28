@@ -160,6 +160,26 @@ impl StubDefault for crate::script::api_object::ApiObject {
         }
     }
 }
+#[cfg(test)]
+impl StubDefault for crate::script::api_object::ApiArray {
+    fn stub_default() -> Self {
+        Self {
+            size: 0,
+            capacity: 0,
+            items: core::ptr::null_mut(),
+        }
+    }
+}
+#[cfg(test)]
+impl StubDefault for crate::script::api_object::ApiDict {
+    fn stub_default() -> Self {
+        Self {
+            size: 0,
+            capacity: 0,
+            items: core::ptr::null_mut(),
+        }
+    }
+}
 
 /// Defines `cfg(test)` link stubs for upcalls whose real definitions live in upper crates, so
 /// `cargo test -p reovim-state` links. A stub returns the safe empty value of its return type; a

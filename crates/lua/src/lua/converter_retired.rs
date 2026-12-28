@@ -16,30 +16,23 @@ pub(super) fn reovim_lua_stack_error(size: i32) {
     report_stack_error(c"E1502: Lua failed to grow stack to %i", size);
 }
 
-// Exported C entry points of the retired file.
-macro_rules! entry_lua {
-    ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $target:path) => {
-        /// # Safety
-        /// Retains the original `lua/converter.c` entry point contract.
-        #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port(state: *mut State, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller provides a live `lua_State*` and valid C entry arguments.
-            unsafe { $target(LuaStack::from_raw(state), $($arg),*) }
-        }
-    };
+// Exported C entry points of the retired file. `LuaStack` is `#[repr(transparent)]` over
+// `NonNull<State>`, preserving the exact `lua_State*` C ABI.
+#[unsafe(export_name = "nlua_pop_typval")]
+pub extern "C-unwind" fn entry_nlua_pop_typval(lua: LuaStack<'_>, output: &mut Value) -> bool {
+    pop_value(lua, output)
 }
-macro_rules! entry_safe {
-    ($name:literal, $port:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $target:path) => {
-        /// # Safety
-        /// Retains the original `lua/converter.c` entry point contract.
-        #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port(state: *mut State, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller provides a live `lua_State*` matching the C entry contract.
-            let lua = unsafe { LuaStack::from_raw(state) };
-            $target(lua, $($arg),*)
-        }
-    };
+
+#[unsafe(export_name = "nlua_push_typval")]
+pub extern "C-unwind" fn entry_nlua_push_typval(
+    lua: LuaStack<'_>,
+    value: &Value,
+    flags: i32,
+) -> bool {
+    push_value(lua, value, flags)
 }
-entry_lua!("nlua_pop_typval", entry_nlua_pop_typval, (output: &mut Value) -> bool, pop_value);
-entry_safe!("nlua_push_typval", entry_nlua_push_typval, (value: &Value, flags: i32) -> bool, push_value);
-entry_safe!("nlua_init_types", entry_nlua_init_types, () -> (), init_types);
+
+#[unsafe(export_name = "nlua_init_types")]
+pub extern "C-unwind" fn entry_nlua_init_types(lua: LuaStack<'_>) {
+    init_types(lua)
+}

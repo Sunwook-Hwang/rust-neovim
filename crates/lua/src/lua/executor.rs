@@ -19,13 +19,11 @@ const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
 /// The state in `slot`, which is null until Lua starts.
-fn state_of(slot: &'static reovim_base::SyncCell<*mut State>) -> Option<LuaStack<'static>> {
+fn state_of(slot: &'static core::sync::atomic::AtomicPtr<State>) -> Option<LuaStack<'static>> {
+    let state = slot.load(Ordering::Acquire);
     // SAFETY: Lua entry points run on the main thread, which owns the slots; what is in them is null or
     // a live state.
-    unsafe {
-        let state = *slot.get();
-        (!state.is_null()).then(|| LuaStack::from_raw(state))
-    }
+    (!state.is_null()).then(|| unsafe { LuaStack::from_raw(state) })
 }
 
 /// The state of the editor; `None` until Lua starts.
@@ -1811,11 +1809,8 @@ fn no_lua(what: &str) {
 /// Makes `vm` the state of the editor, which lives until the process ends.
 fn set_global_state(vm: OwnedLuaState) {
     let state = vm.into_raw();
-    // SAFETY: Only the main thread reads or writes the two, this once at startup.
-    unsafe {
-        *retired::global_lstate.get() = state;
-        *retired::active_lstate.get() = state;
-    }
+    retired::global_lstate.store(state, Ordering::Release);
+    retired::active_lstate.store(state, Ordering::Release);
 }
 
 /// Gives `context` the place of the Lua script that runs, if one does.
@@ -1916,21 +1911,25 @@ extern "C-unwind" fn thread_runtime(lua: LuaStack) -> i32 {
     lua.check_type(-1, BOOLEAN);
     let all = lua.to_bool(-1);
     lua.pop(1);
+    let mut arena = Arena::new();
     let mut error = crate::script::api_own::OwnedError::default();
-    let pattern = reovim_lua_pop_array(lua, None, error.slot());
+    let pattern = reovim_lua_pop_array(lua, Some(&mut arena), error.slot());
     if error.has_error() {
         lua.push_where(1);
         lua.push_cstr(error.message().unwrap_or_default());
         drop(error);
+        drop(arena);
         lua.concat(2);
         return lua.rethrow_error();
     }
-    let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, &pattern, all);
+    let result = crate::runtime::named::reovim_runtime_get_named_thread(
+        is_lua,
+        &pattern,
+        all,
+        Some(&mut arena),
+    );
     reovim_lua_push_array(lua, result, 1);
-    for array in [result, pattern] {
-        // SAFETY: Both arrays were made for this call, on the heap.
-        drop(unsafe { crate::script::api_own::ApiOwned::from_raw(array) });
-    }
+    drop(arena);
     1
 }
 
@@ -2069,10 +2068,13 @@ pub fn ex_luado(command: &crate::value::abi_types::Exarg) {
             break;
         }
         lua.push_value(-1);
-        let old_length = retired::ml_get_buf_len(live_buf.as_ptr(), line);
-        // SAFETY: The line ends with a NUL, and Lua copies it before the buffer can change.
-        let old = unsafe { CStr::from_ptr(retired::ml_get_buf(live_buf.as_ptr(), line).cast()) };
-        lua.set_up_call(|lua| lua.push_cstr(old));
+        let (old, old_length) = crate::storage::memline::with_buf_line(live_buf, line, |raw| {
+            (
+                crate::storage::memline::line_text(raw).to_vec(),
+                raw.len() as i32,
+            )
+        });
+        lua.set_up_call(|lua| lua.push_bytes(&old));
         lua.push_number(f64::from(line));
         if pcall_lua(lua, 2, 1) != 0 {
             report(lua, c"E5111: Lua: %.*s");

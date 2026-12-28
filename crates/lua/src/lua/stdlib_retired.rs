@@ -5,13 +5,12 @@
 //! `static` callbacks live here.
 #![allow(non_upper_case_globals)]
 use super::*;
-pub(super) use crate::api::incoming::{dict_check_writable, reovim_api_direct_api_clear_error};
+pub(super) use crate::api::incoming::dict_check_writable;
 
 pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
 pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;
 pub(super) use super::super::xdiff::entry_nlua_xdl_diff as nlua_xdl_diff;
 pub(super) use crate::ex_eval::retired::c_aborting as aborting;
-pub(super) use crate::startup::globals_retired::cmdmod;
 
 // External C / LuaJIT / vendored library functions.
 pub(super) use crate::mpack::lua::luaopen_mpack;
@@ -41,28 +40,29 @@ pub(super) use super::{
     reovim_lua_std_with as nlua_with,
 };
 
-// Exported C entry points of the retired file.
-macro_rules! entry {
-    ($name:literal, $port:ident, |$state:ident| $body:expr) => {
-        /// # Safety
-        /// Retains the original `lua/stdlib.c` entry point contract.
-        #[unsafe(export_name = $name)]
-        pub unsafe extern "C-unwind" fn $port($state: *mut State) -> i32 {
-            // SAFETY: Caller passes a live `lua_State*` matching the C ABI.
-            unsafe { $body }
-        }
-    };
+// Exported C entry points of the retired file. `LuaStack` is `#[repr(transparent)]` over
+// `NonNull<State>`, preserving the exact `lua_State*` C ABI.
+#[unsafe(export_name = "nlua_str_utfindex")]
+pub extern "C-unwind" fn entry_nlua_str_utfindex(lua: LuaStack<'_>) -> i32 {
+    reovim_lua_std_utfindex(lua)
 }
-entry!("nlua_str_utfindex", entry_nlua_str_utfindex, |s| {
-    reovim_lua_std_utfindex(LuaStack::from_raw(s))
-});
-entry!("nlua_str_byteindex", entry_nlua_str_byteindex, |s| {
-    reovim_lua_std_byteindex(LuaStack::from_raw(s))
-});
-entry!("nlua_regex", entry_nlua_regex, |s| reovim_lua_std_regex(s));
-entry!("nlua_setvar", entry_nlua_setvar, |s| reovim_lua_std_setvar(
-    s
-));
-entry!("nlua_getvar", entry_nlua_getvar, |s| reovim_lua_std_getvar(
-    s
-));
+
+#[unsafe(export_name = "nlua_str_byteindex")]
+pub extern "C-unwind" fn entry_nlua_str_byteindex(lua: LuaStack<'_>) -> i32 {
+    reovim_lua_std_byteindex(lua)
+}
+
+#[unsafe(export_name = "nlua_regex")]
+pub extern "C-unwind" fn entry_nlua_regex(lua: LuaStack<'_>) -> i32 {
+    reovim_lua_std_regex(lua)
+}
+
+#[unsafe(export_name = "nlua_setvar")]
+pub extern "C-unwind" fn entry_nlua_setvar(lua: LuaStack<'_>) -> i32 {
+    reovim_lua_std_setvar(lua)
+}
+
+#[unsafe(export_name = "nlua_getvar")]
+pub extern "C-unwind" fn entry_nlua_getvar(lua: LuaStack<'_>) -> i32 {
+    reovim_lua_std_getvar(lua)
+}
