@@ -1293,7 +1293,11 @@ pub fn modify_fname(modifiers: &[u8], tilde_file: bool, name: &CStr) -> Modified
     let is_sep = |byte: u8| crate::paths::is_pathsep(i32::from(byte));
     let next = |used: usize| {
         let byte = |at: usize| modifiers.get(at).copied().unwrap_or(0);
-        (byte(used) == b':').then(|| byte(used + 1)).unwrap_or(0)
+        if byte(used) == b':' {
+            byte(used + 1)
+        } else {
+            0
+        }
     };
     let c_text = |text: &[u8]| CString::new(text).unwrap_or_default();
     let mut used = 0;
