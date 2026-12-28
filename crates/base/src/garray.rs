@@ -1,6 +1,7 @@
 //! C-owned growing arrays. Allocation and path comparison remain host services.
 use crate::cstr_arg::CStrArg;
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use core::ptr;
 
 pub use crate::array_host::GArray;
@@ -238,18 +239,17 @@ impl GArray {
         self.growsize = clamped;
     }
 }
-/// # Safety
-/// host/gap are live; gap is not an allocated array requiring destruction.
+/// Initializes `gap` to an empty growarray with `itemsize` and `growsize` (`ga_init`).
 #[unsafe(export_name = "ga_init")]
-pub unsafe extern "C" fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
-    // SAFETY: initialization writes the fields without inspecting uninitialized state.
-    unsafe {
-        (*gap).data = ptr::null_mut();
-        (*gap).maxlen = 0;
-        (*gap).len = 0;
-        (*gap).itemsize = itemsize;
-        (*gap).set_growsize(growsize);
-    }
+pub extern "C" fn reovim_ga_init(gap: &mut MaybeUninit<GArray>, itemsize: i32, growsize: i32) {
+    let initialized = gap.write(GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize,
+        growsize: 0,
+        data: ptr::null_mut(),
+    });
+    initialized.set_growsize(growsize);
 }
 /// # Safety
 /// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.

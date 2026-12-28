@@ -137,8 +137,8 @@ const _: fn(JobRequest) -> Result<u64, i64> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_job_start_native;
 const _: fn(bool, Reader) -> Result<u64, &'static core::ffi::CStr> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_from_stdio_native;
-check_upcall_ev!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> ApiDict);
-check_upcall_ev!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Array);
+r!(reovim_upcall_ev_ch_info_native, (u64, Option<&mut Arena>) -> ApiDict);
+r!(reovim_upcall_ev_ch_all_info_native, (Option<&mut Arena>) -> Array);
 const _: fn(bool, &core::ffi::CStr, bool, Reader, i32) -> Result<u64, &'static core::ffi::CStr> =
     reovim_state::upcalls_events::reovim_upcall_ev_ch_connect;
 const _: fn(u64, &core::ffi::CStr, &[reovim_state::event::packer::Item<'_>]) -> bool =

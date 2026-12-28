@@ -354,8 +354,14 @@ mod upcall_exports {
     ) -> Result<u64, &'static core::ffi::CStr> {
         ch::from_stdio(rpc_mode, out)
     }
-    safe_export!(safe reovim_upcall_ev_ch_info_native, ch::info, (id: u64, arena: Option<&mut Arena>) -> ApiDict);
-    safe_export!(safe reovim_upcall_ev_ch_all_info_native, ch::all_info, (arena: Option<&mut Arena>) -> Array);
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict {
+        ch::info(id, arena)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array {
+        ch::all_info(arena)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_ev_ch_connect(
         tcp: bool,

@@ -13,17 +13,10 @@ pub(in crate::runtime_rs::uv) fn run_trampoline(f: impl FnOnce()) {
 }
 
 #[cfg(windows)]
-macro_rules! trampoline {
-    ($name:ident($($arg:ident: $ty:ty),* $(,)?) => $handler:path) => {
-        pub unsafe extern "C" fn $name($($arg: $ty),*) {
-            run_trampoline(|| {
-                // SAFETY: libuv passes this operation's arguments while the editor-owned
-                // handle or request and its data are still live.
-                unsafe { $handler($($arg),*) }
-            });
-        }
-    };
+pub unsafe extern "C" fn win_pty_free_console(console: *mut c_void) {
+    run_trampoline(|| {
+        // SAFETY: libuv passes this operation's arguments while the editor-owned
+        // handle or request and its data are still live.
+        unsafe { crate::os_win_conpty::reovim_os_conpty_free(console) }
+    });
 }
-
-#[cfg(windows)]
-trampoline!(win_pty_free_console(console: *mut c_void) => crate::os_win_conpty::reovim_os_conpty_free);

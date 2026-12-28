@@ -4,10 +4,7 @@ use super::{
     ranges::lines,
 };
 use crate::command::ex_docmd_retired::normal_native;
-use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup, reovim_xstrnsave},
-    value::mbyte::Position,
-};
+use crate::value::mbyte::Position;
 use core::{
     ffi::{CStr, c_void},
     mem,

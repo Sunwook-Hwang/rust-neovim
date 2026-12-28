@@ -88,6 +88,14 @@ unsafe extern "Rust" {
         arena: Option<&mut Arena>,
         reuse: bool,
     ) -> Object;
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
+        arena: Option<&mut Arena>,
+        size: usize,
+    ) -> Dict;
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
+        arena: Option<&mut Arena>,
+        text: String,
+    ) -> String;
     /// Converts `object`; its references are copied.
     pub safe fn reovim_upcall_l6a_reovim_api_object_to_vim_native(
         object: Object,
@@ -151,14 +159,6 @@ unsafe extern "C-unwind" {
         error: &mut Error,
     ) -> i32;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
-    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
-        arena: Option<&mut Arena>,
-        size: usize,
-    ) -> Dict;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
-        arena: Option<&mut Arena>,
-        text: String,
-    ) -> String;
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
@@ -326,6 +326,22 @@ mod rust_test_stubs {
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(_: &[u8], _: &mut Error) -> bool {
         false
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
+        _: Option<&mut Arena>,
+        _: usize,
+    ) -> Dict {
+        crate::script::api_build::empty_dict()
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
+        _: Option<&mut Arena>,
+        _: String,
+    ) -> String {
+        crate::script::api_build::empty_string()
     }
 }
 

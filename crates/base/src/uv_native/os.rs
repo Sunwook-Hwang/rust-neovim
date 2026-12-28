@@ -687,11 +687,18 @@ pub fn uname() -> Result<[CString; 4], i32> {
 
 /// `getcwd(3)` into `buf`; gives the length. It fails with `ERANGE` as soon as the path does not fit.
 pub fn getcwd(buf: &mut [u8]) -> Result<usize, i32> {
-    // SAFETY: `buf` can be written for its whole length.
-    if unsafe { libc_ext::getcwd(buf.as_mut_ptr().cast(), buf.len()) }.is_null() {
-        return Err(last_errno());
+    use std::os::unix::ffi::OsStrExt;
+    if buf.is_empty() {
+        return Err(-EINVAL);
     }
-    Ok(buf.iter().position(|&b| b == 0).unwrap_or(buf.len()))
+    let path = std::env::current_dir().map_err(|err| -err.raw_os_error().unwrap_or(EINVAL))?;
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.len() >= buf.len() {
+        return Err(-ERANGE);
+    }
+    buf[..bytes.len()].copy_from_slice(bytes);
+    buf[bytes.len()] = 0;
+    Ok(bytes.len())
 }
 
 /// The name of the network interface with the number `ifindex`.

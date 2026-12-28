@@ -186,8 +186,16 @@ upcall_export!(
     rust(text: &[u8], highlight: i32, check: bool, history: bool, clear: &mut bool) -> (),
     crate::message::msg_multiline_bytes(text, highlight, check, history, clear)
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, safe, (arena: Option<&mut Arena>, text: String) -> String, super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary,
+    rust(arena: Option<&mut Arena>, size: usize) -> Dict,
+    super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size)
+);
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string,
+    rust(arena: Option<&mut Arena>, text: String) -> String,
+    super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text)
+);
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
     safe,

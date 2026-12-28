@@ -155,13 +155,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_ev_ch_init();
     pub safe fn reovim_upcall_ev_ch_teardown();
     pub safe fn reovim_upcall_ev_ch_job_running_native(id: u64) -> bool;
-    pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
-    pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
 }
 
 // The argument is lent here, so the Rust ABI is used.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_ev_ch_info_native(id: u64, arena: Option<&mut Arena>) -> ApiDict;
+    pub safe fn reovim_upcall_ev_ch_all_info_native(arena: Option<&mut Arena>) -> Array;
     /// Adds `events`, that start with a comma, to 'eventignore'. Gives the old value for
     /// [`reovim_upcall_ev_ac_au_event_restore`].
     pub safe fn reovim_upcall_ev_ac_au_event_disable(events: &core::ffi::CStr)
@@ -508,8 +508,15 @@ mod test_stubs {
         reovim_upcall_ev_ac_may_trigger_vim_suspend_resume(bool);
         reovim_upcall_ev_ac_do_autocmd_uienter(u64, bool);
         reovim_upcall_ev_ac_do_autocmd_focusgained(bool);
-        reovim_upcall_ev_ch_info_native(u64, Option<&mut Arena>) -> ApiDict;
-        reovim_upcall_ev_ch_all_info_native(Option<&mut Arena>) -> Array;
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_info_native(_: u64, _: Option<&mut Arena>) -> ApiDict {
+        crate::script::api_build::empty_dict()
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_ev_ch_all_info_native(_: Option<&mut Arena>) -> Array {
+        crate::script::api_build::empty_array()
     }
 
     #[unsafe(no_mangle)]

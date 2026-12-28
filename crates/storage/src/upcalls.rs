@@ -7,7 +7,6 @@
 
 use crate::paths::identity::FileId;
 use core::ffi::c_void;
-use reovim_base::array_host::GArray;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut};
 
 /// A compiled pattern that paths are compared with.
@@ -119,10 +118,6 @@ unsafe extern "Rust" {
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    /// `ga_init(gap, itemsize, growsize)` of `garray_retired.rs`.
-    pub fn ga_init(gap: *mut GArray, itemsize: i32, growsize: i32);
-    /// `ga_concat_len(gap, s, len)` of `garray_retired.rs`.
-    pub fn ga_concat_len(gap: *mut GArray, s: *const u8, len: usize);
     /// `read_eintr` callback for `memfile`.
     /// `write_eintr` callback for `memfile`.
     /// `os_fsync` callback for `memfile`.

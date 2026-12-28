@@ -126,8 +126,14 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline,
     rust(&[u8], i32, bool, bool, &mut bool) -> ()
 );
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, (Option<&mut Arena>, usize) -> Dict);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, (Option<&mut Arena>, String) -> String);
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary,
+    rust(Option<&mut Arena>, usize) -> Dict
+);
+check_upcall_l6a!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string,
+    rust(Option<&mut Arena>, String) -> String
+);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
     ()

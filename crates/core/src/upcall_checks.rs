@@ -7,7 +7,6 @@ use core::ffi::c_void;
 use reovim_lua::lua::converter::executor;
 use reovim_lua::upcall_targets as lua_retired;
 use reovim_state::allocation::Arena;
-use reovim_state::garray::GArray;
 use reovim_state::script::LuaCommand;
 use reovim_state::script::api_object::{ApiError, ApiObject};
 use reovim_state::upcalls;
@@ -191,15 +190,8 @@ const _: () = {
         crate::value::expression::text::retired::vim_isprintc;
 };
 
-// L2 `reovim-storage` -> higher layers (`garray_retired` + `memfile` upcalls).
+// L2 `reovim-storage` -> higher layers (`memfile` upcalls).
 const _: () = {
-    let _: unsafe extern "C-unwind" fn(*mut GArray, i32, i32) = reovim_storage::upcalls::ga_init;
-    let _: unsafe extern "C" fn(*mut GArray, i32, i32) =
-        crate::foundations::garray_retired::ga_init;
-    let _: unsafe extern "C-unwind" fn(*mut GArray, *const u8, usize) =
-        reovim_storage::upcalls::ga_concat_len;
-    let _: unsafe extern "C" fn(*mut GArray, *const u8, usize) =
-        crate::foundations::garray_retired::ga_concat_len;
     let _: unsafe extern "C-unwind" fn(i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_mf_os_fsync;
     let _: unsafe extern "C-unwind" fn(i32) -> i32 =

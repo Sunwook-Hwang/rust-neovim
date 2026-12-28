@@ -49,6 +49,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_rt_free_autoload_scriptnames();
     pub safe fn reovim_upcall_rt_search_path_validate();
     pub safe fn reovim_upcall_rt_rtp_generation() -> u64;
+    pub safe fn reovim_upcall_rt_did_set_runtimepackpath() -> *const u8;
+}
+// A `List` or `Arena` is a Rust type without a fixed layout, so the Rust ABI is used.
+#[cfg(not(test))]
+unsafe extern "Rust" {
     pub safe fn reovim_upcall_rt_runtime_inspect(arena: Option<&mut Arena>) -> Array;
     pub safe fn reovim_upcall_rt_runtime_get_named(
         lua: bool,
@@ -62,11 +67,6 @@ unsafe extern "C-unwind" {
         all: bool,
         arena: Option<&mut Arena>,
     ) -> Array;
-    pub safe fn reovim_upcall_rt_did_set_runtimepackpath() -> *const u8;
-}
-// A `List` is a Rust type without a fixed layout, so the Rust ABI is used.
-#[cfg(not(test))]
-unsafe extern "Rust" {
     /// `estack_sfile()`: a text for what runs, none where nothing has a name.
     pub safe fn reovim_upcall_rt_estack_sfile(which: SourceName) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_rt_stacktrace_create() -> crate::value::owned::OwnedList;
@@ -161,8 +161,28 @@ mod test_stubs {
     stub_zero! {
         reovim_upcall_rt_free_autoload_scriptnames();
         reovim_upcall_rt_search_path_validate();
-        reovim_upcall_rt_runtime_inspect(Option<&mut Arena>) -> Array;
-        reovim_upcall_rt_runtime_get_named(bool, &Array, bool, Option<&mut Arena>) -> Array;
-        reovim_upcall_rt_runtime_get_named_thread(bool, &Array, bool, Option<&mut Arena>) -> Array;
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_runtime_inspect(_: Option<&mut Arena>) -> Array {
+        crate::script::api_build::empty_array()
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_runtime_get_named(
+        _: bool,
+        _: &Array,
+        _: bool,
+        _: Option<&mut Arena>,
+    ) -> Array {
+        crate::script::api_build::empty_array()
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_rt_runtime_get_named_thread(
+        _: bool,
+        _: &Array,
+        _: bool,
+        _: Option<&mut Arena>,
+    ) -> Array {
+        crate::script::api_build::empty_array()
     }
 }

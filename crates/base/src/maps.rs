@@ -23,7 +23,7 @@ pub struct Map {
     pub values: *mut u8,
 }
 
-use crate::ffi::libc_ext::abort;
+use std::process::abort;
 /// Marker error returned when open-addressing probing visits every bucket without finding a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableFull;

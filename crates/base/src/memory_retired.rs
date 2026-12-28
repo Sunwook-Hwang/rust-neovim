@@ -5,8 +5,6 @@
 //! `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::SyncCell;
-#[cfg(not(test))]
-use crate::allocation::{Block, ReusePool};
 pub use crate::allocation::{
     reovim_alloc_block as alloc_block, reovim_free_block as free_block,
     reovim_try_malloc as try_malloc, reovim_verbose_try_malloc as verbose_try_malloc,
@@ -35,8 +33,6 @@ pub static mem_realloc: SyncCell<MemRealloc> = SyncCell::new(realloc);
 // File-scope `static` state of the retired file.
 #[cfg(not(test))]
 static ALLOCATION_TRYING: AtomicBool = AtomicBool::new(false);
-#[cfg(not(test))]
-static ARENA_REUSE_POOL: ReusePool = ReusePool::new();
 
 #[cfg(not(test))]
 #[inline(always)]
@@ -48,18 +44,6 @@ pub(crate) fn try_enter_free() -> bool {
 #[inline(always)]
 pub(crate) fn leave_free() {
     ALLOCATION_TRYING.store(false, Ordering::Release);
-}
-
-#[cfg(not(test))]
-#[inline(always)]
-pub(crate) fn pop_reuse_block() -> Option<*mut Block> {
-    ARENA_REUSE_POOL.pop()
-}
-
-#[cfg(not(test))]
-#[inline(always)]
-pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
-    ARENA_REUSE_POOL.push(block)
 }
 
 /// Formats the NUL-terminated E342 OOM message into `report`, returning the total byte count

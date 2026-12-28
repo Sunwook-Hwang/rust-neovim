@@ -1,6 +1,5 @@
 //! Dynamic-library calls for VimL libcall() and libcallnr().
 #![allow(dead_code)]
-use crate::allocation::xstrdup;
 use crate::runtime_rs::uv::os::{self, DynamicLibrary};
 use core::{
     ffi::{CStr, c_void},
@@ -54,7 +53,7 @@ pub(crate) fn entry_os_libcall(
             let copied = if matches!(value.addr(), 0 | 1 | usize::MAX) {
                 None
             } else {
-                HeapText::from_raw(xstrdup(value))
+                Some(HeapText::copy_of(CStr::from_ptr(value.cast()).to_bytes()))
             };
             Some(LibcallValue::String(copied))
         } else {

@@ -4314,7 +4314,6 @@ pub mod eval_host {
         crate::value::window::host::curwin_live()
             .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
     }
-    pub(crate) use crate::allocation::reovim_free_block as free_block;
     pub(crate) use crate::autocmd::context::{
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
     };

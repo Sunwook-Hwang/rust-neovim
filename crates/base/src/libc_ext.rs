@@ -275,7 +275,6 @@ unsafe extern "C" {
     #[cfg_attr(windows, link_name = "_strnicmp")]
     pub fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
-    pub fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
     pub fn strnlen(s: *const c_char, limit: usize) -> usize;
     pub fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
     pub fn strtoimax(source: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
@@ -477,13 +476,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn umask(mask: u16) -> u16;
     #[cfg(unix)]
-    pub fn opendir(path: *const u8) -> *mut c_void;
-    #[cfg(unix)]
-    pub fn dirfd(dirp: *mut c_void) -> i32;
-    #[cfg(unix)]
     pub safe fn flock(fd: i32, op: i32) -> i32;
-    #[cfg(unix)]
-    pub fn closedir(dirp: *mut c_void) -> i32;
     #[cfg(unix)]
     pub fn symlink(target: *const u8, linkpath: *const u8) -> i32;
     pub fn getnameinfo(
@@ -642,8 +635,6 @@ unsafe extern "C" {
     pub safe fn clock_gettime(clk_id: c_int, tp: &mut Timespec) -> c_int;
     #[cfg(unix)]
     pub fn gettimeofday(tv: *mut c_void, tz: *mut c_void) -> c_int;
-    #[cfg(unix)]
-    pub fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char;
     #[cfg(unix)]
     pub fn chdir(path: *const c_char) -> c_int;
     #[cfg(unix)]
