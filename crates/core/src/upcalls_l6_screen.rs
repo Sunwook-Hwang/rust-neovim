@@ -23,7 +23,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6s_screen_invalidate_highlights();
     pub safe fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'_>, kind: i32);
     pub safe fn reovim_upcall_l6s_redraw_curbuf_later(kind: i32);
-    pub fn reovim_upcall_l6s_redraw_win_range_later(window: *mut c_void, start: i32, end: i32);
+    pub safe fn reovim_upcall_l6s_redraw_win_range_later(
+        window: LiveWindow<'_>,
+        start: i32,
+        end: i32,
+    );
     pub safe fn reovim_upcall_l6s_redraw_winline(window: LiveWindow<'_>, line: i32);
     pub safe fn reovim_upcall_l6s_redraw_buf_line_later(
         buffer: LiveBuffer<'_>,
@@ -93,7 +97,7 @@ mod link_test_stubs {
         reovim_upcall_l6s_redraw_custom_title_later() -> bool;
         reovim_upcall_l6s_redraw_later(LiveWindow<'_>, i32);
         reovim_upcall_l6s_redraw_statuslines();
-        reovim_upcall_l6s_redraw_win_range_later(*mut c_void, i32, i32);
+        reovim_upcall_l6s_redraw_win_range_later(LiveWindow<'_>, i32, i32);
         reovim_upcall_l6s_redraw_winline(LiveWindow<'_>, i32);
         reovim_upcall_l6s_redrawing() -> bool;
         reovim_upcall_l6s_screen_invalidate_highlights();

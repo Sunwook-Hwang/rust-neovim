@@ -294,11 +294,8 @@ pub fn diff_fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
     super::status::fill_between(win, first, last)
 }
 
-pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
-    // SAFETY: Caller passes null or a live window pointer.
-    let win = LiveWindow::from_raw(wp);
-    let context = reovim_base::editor_globals::diff_context();
-    win.is_some_and(|win| super::reovim_diff_infold(win, lnum, context))
+pub fn diff_infold(win: LiveWindow<'_>, lnum: i32) -> bool {
+    super::reovim_diff_infold(win, lnum, reovim_base::editor_globals::diff_context())
 }
 
 pub extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
@@ -311,8 +308,8 @@ pub extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> 
     })
 }
 
-pub extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
-    LiveWindow::find(wp).map_or(0, |win| super::reovim_diff_lnum_win(lnum, win))
+pub fn diff_lnum_win(lnum: i32, win: LiveWindow<'_>) -> i32 {
+    super::reovim_diff_lnum_win(lnum, win)
 }
 
 pub use functions::f_diff_filler;

@@ -6,6 +6,8 @@ use super::userfunc::{FuncCallError, OwnedXString, empty_value};
 use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
+use crate::decoration::ApiString;
+use crate::script::api_own::{ApiOwned, OwnedObject};
 use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
 use reovim_base::option_text::StringOption;
 use reovim_state::typed_refs::{LiveWindow, win};
@@ -1922,49 +1924,30 @@ pub fn eval_foldexpr(window: LiveWindow<'_>) -> (i32, i32) {
     }
     resolve_foldexpr_value(value.as_value())
 }
-/// `eval_foldtext()`: writes the Object that 'foldtext' of `window` gives to `output`.
-///
-/// # Safety
-/// `window` is a live window, and `output` has room for an Object.
-pub unsafe fn reovim_eval_foldtext(window: *const c_void, output: *mut c_void) {
+/// `eval_foldtext()`: what 'foldtext' of `window` gives, a List as an array and any other value as
+/// a text. `None` when the expression failed.
+pub fn reovim_eval_foldtext(window: LiveWindow<'_>) -> Option<OwnedObject> {
     let e = &EvaluatorFrame::new();
-    // SAFETY: `window` is a live `win_T*` and `output` is a writable `Object*`.
-    unsafe {
-        let window = LiveWindow::from_raw(window.cast_mut());
-        let sandbox = crate::options::was_set_insecurely(window, K_OPT_FOLDTEXT, 2);
-        // The expression can change the option.
-        let source = window
-            .and_then(|w| w.text(win::FOLDTEXT))
-            .map(StringOption::read);
-        with_saved_funccal(|| {
-            let _lock = EvalLockGuard::enter(sandbox, false, None);
-            let _drawn = reovim_base::live_state::DrawnExpression::enter(window);
-            let mut tv = OwnedValue::empty();
-            let source = source.as_deref().unwrap_or_default();
-            let evaluated = with_evaluate_context(|context| {
-                eval0_simple(e, source.into(), tv.as_mut(), Some(context))
-            });
-            if !evaluated {
-                super::retired::hosts::reovim_parser_empty_object(output);
-            } else {
+    let sandbox = crate::options::was_set_insecurely(Some(window), K_OPT_FOLDTEXT, 2);
+    // The expression can change the option.
+    let source = window.text(win::FOLDTEXT).map(StringOption::read);
+    with_saved_funccal(|| {
+        let _lock = EvalLockGuard::enter(sandbox, false, None);
+        let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
+        let mut tv = OwnedValue::empty();
+        let source = source.as_deref().unwrap_or_default();
+        with_evaluate_context(|context| eval0_simple(e, source.into(), tv.as_mut(), Some(context)))
+            .then(|| {
                 if TypvalRef::from_ref(tv.as_value()).kind()
                     == reovim_features::safe_facade::TypvalKind::List
                 {
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
-                        ptr::from_mut(tv.as_mut_value()).cast(),
-                        output,
-                    );
-                } else {
-                    let mut buf = [0u8; 65];
-                    let s = safe_tv::get_string_buf(tv.as_value(), &mut buf).unwrap_or(c"");
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
-                        s.as_ptr().cast(),
-                        output,
-                    );
+                    return OwnedObject::of(tv.as_mut_value());
                 }
-            }
-        });
-    }
+                let mut buf = [0u8; 65];
+                let text = safe_tv::get_string_buf(tv.as_value(), &mut buf).unwrap_or(c"");
+                ApiOwned::<ApiString>::copy_of(text.to_bytes()).into()
+            })
+    })
 }
 /// Pure Safe Rust parser for `foldexpr` string results (`[prefix]<signed-int>`).
 pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {

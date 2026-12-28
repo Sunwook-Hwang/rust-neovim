@@ -1,6 +1,5 @@
 //! Visual endpoints, Vimscript fold numbers and session output use Rust tree owners.
 use super::*;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_put_line as reovim_put_line;
 use crate::value::Value;
 use std::fmt::Write as _;
 fn visual() {
@@ -80,7 +79,7 @@ fn collect_fold_tree_lines(folds: &FoldList, offset: i32, out: &mut Vec<String>)
         let top = i64::from(f.top) + i64::from(offset);
         let bottom = i64::from(f.top + offset + f.len - 1);
         let mut line = String::with_capacity(32);
-        let _ = write!(line, "sil! {top},{bottom}fold\0");
+        let _ = write!(line, "sil! {top},{bottom}fold");
         out.push(line);
     }
 }
@@ -88,12 +87,12 @@ fn collect_fold_tree_lines(folds: &FoldList, offset: i32, out: &mut Vec<String>)
 /// Pure Safe Rust helper appending `<line>` + `sil! normal! z{c|o}` session lines for one fold.
 fn push_open_close_lines(top: i32, offset: i32, state: FoldState, out: &mut Vec<String>) {
     let mut line_cmd = String::with_capacity(16);
-    let _ = write!(line_cmd, "{}\0", top + offset);
+    let _ = write!(line_cmd, "{}", top + offset);
     out.push(line_cmd);
     out.push(if state == FoldState::Closed {
-        "sil! normal! zc\0".to_owned()
+        "sil! normal! zc".to_owned()
     } else {
-        "sil! normal! zo\0".to_owned()
+        "sil! normal! zo".to_owned()
     });
 }
 
@@ -111,9 +110,9 @@ fn collect_open_tree_lines(
         }
         if !f.nested.is_empty() {
             let mut line_cmd = String::with_capacity(16);
-            let _ = write!(line_cmd, "{}\0", i64::from(f.top) + i64::from(offset));
+            let _ = write!(line_cmd, "{}", i64::from(f.top) + i64::from(offset));
             out.push(line_cmd);
-            out.push("sil! normal! zo\0".to_owned());
+            out.push("sil! normal! zo".to_owned());
             collect_open_tree_lines(&f.nested, offset + f.top, foldlevel_limit, level_at, out);
             if f.state == FoldState::Closed {
                 push_open_close_lines(f.top, offset, f.state, out);
@@ -129,41 +128,22 @@ fn collect_open_tree_lines(
     }
 }
 
-fn write_session_lines(file: *mut c_void, lines: &[String]) -> i32 {
-    // SAFETY: Each `line` in `lines` is NUL-terminated and `file` is a valid session `FILE*`.
-    unsafe {
-        for line in lines {
-            if reovim_put_line(file, line.as_ptr().cast_mut()) == 0 {
-                return 0;
-            }
-        }
-        1
-    }
-}
-
-pub(super) fn reovim_fold_put(file: *mut c_void, w: *mut c_void) -> i32 {
-    let Some(win) = reovim_state::typed_refs::LiveWindow::find(w) else {
-        return 1;
-    };
+/// The commands of a session file that make the folds of `win` again, and what they open and close.
+pub fn session_lines(win: LiveWindow<'_>) -> Vec<String> {
+    let mut lines = Vec::new();
     if window_method(win, 3, b'u') {
-        let mut tree_lines = vec!["silent! normal! zE\0".to_owned()];
-        win.read_folds(|folds| collect_fold_tree_lines(folds, 0, &mut tree_lines));
-        tree_lines.push("let &fdl = &fdl\0".to_owned());
-        if write_session_lines(file, &tree_lines) == 0 {
-            return 0;
-        }
+        lines.push("silent! normal! zE".to_owned());
+        win.read_folds(|folds| collect_fold_tree_lines(folds, 0, &mut lines));
+        lines.push("let &fdl = &fdl".to_owned());
     }
     if win.read(reovim_state::typed_refs::win::FOLD_MANUAL) {
         let limit = win.read(reovim_state::typed_refs::win::FOLDLEVEL);
-        let mut open_lines = Vec::new();
         win.read_folds(|folds| {
             let mut level_at = |lnum: i32| level_safe(folds, lnum);
-            collect_open_tree_lines(folds, 0, limit, &mut level_at, &mut open_lines);
+            collect_open_tree_lines(folds, 0, limit, &mut level_at, &mut lines);
         });
-        write_session_lines(file, &open_lines)
-    } else {
-        1
     }
+    lines
 }
 pub fn reovim_fold_visual() {
     visual();
@@ -187,7 +167,7 @@ mod fold_session_tests {
 
         let mut tree_lines = Vec::new();
         collect_fold_tree_lines(&root, 0, &mut tree_lines);
-        assert_eq!(tree_lines, vec!["sil! 7,9fold\0", "sil! 5,14fold\0"]);
+        assert_eq!(tree_lines, vec!["sil! 7,9fold", "sil! 5,14fold"]);
 
         let mut open_lines = Vec::new();
         let mut level_at = |lnum: i32| if lnum >= 7 { 2 } else { 1 };
@@ -195,12 +175,12 @@ mod fold_session_tests {
         assert_eq!(
             open_lines,
             vec![
-                "5\0",
-                "sil! normal! zo\0",
-                "7\0",
-                "sil! normal! zc\0",
-                "5\0",
-                "sil! normal! zc\0",
+                "5",
+                "sil! normal! zo",
+                "7",
+                "sil! normal! zc",
+                "5",
+                "sil! normal! zc",
             ]
         );
     }

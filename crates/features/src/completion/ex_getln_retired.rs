@@ -252,10 +252,7 @@ pub fn c_reovim_cmdline_execute_command() {
 
 /// Sets `v:char` to `key` and triggers `EVENT_CMDLINELEAVEPRE`.
 pub fn c_reovim_cmdline_leave_pre(key: i32, kind: i32) {
-    // SAFETY: Runs on the editor thread where Vim vars and autocmds are initialized.
-    unsafe {
-        set_vim_var_char(key);
-    }
+    set_vim_var_char(key);
     reovim_trigger_cmd_autocmd(kind, EVENT_CMDLINELEAVEPRE);
 }
 

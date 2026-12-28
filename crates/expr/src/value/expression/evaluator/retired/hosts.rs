@@ -177,16 +177,6 @@ pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value 
     get_vim_var_tv(vv_key_or_val(which)).cast()
 }
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
-pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
-    // `*(Object *)out = STRING_OBJ(NULL_STRING);`
-    // SAFETY: Caller supplies writable `ApiObject`-aligned storage for `out`.
-    unsafe {
-        let object = out.cast::<crate::decoration::ApiObject>();
-        ptr::write_bytes(object, 0, 1);
-        (*object).kind = K_OBJECT_TYPE_STRING;
-    }
-}
-
 pub static reovim_parser_host: u8 = 0;
 
 // --- reovim_lvalue_host -----------------------------------------------------------------

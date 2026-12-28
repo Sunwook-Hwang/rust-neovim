@@ -141,9 +141,7 @@ fn name_match(s: &mut State) -> Option<usize> {
     if matched.excludes_start(s.line[0]) {
         return None;
     }
-    let end = memchr::memchr(0, &s.line)?;
-    // SAFETY: `end` is the place of the first NUL.
-    let name = unsafe { CStr::from_bytes_with_nul_unchecked(&s.line[..=end]) };
+    let name = CStr::from_bytes_until_nul(&s.line).ok()?;
     matched
         .is_match(name)
         .then(|| matched.range(0))?

@@ -15,8 +15,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4d_diff_win_options(wp: LiveWindow<'_>, addbuf: B);
     pub safe fn reovim_upcall_l4d_diff_internal() -> N;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: N);
-    pub fn reovim_upcall_l4d_diff_infold(wp: V, lnum: N) -> B;
-    pub fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: V) -> N;
+    pub safe fn reovim_upcall_l4d_diff_infold(wp: LiveWindow<'_>, lnum: N) -> B;
+    pub safe fn reovim_upcall_l4d_diff_lnum_win(lnum: N, wp: LiveWindow<'_>) -> N;
     pub safe fn reovim_upcall_l4d_fuzzy_dump_stats();
     pub safe fn reovim_upcall_l4d_hg_syn_id2attr(id: N) -> N;
     pub safe fn reovim_upcall_l4d_hg_changed();
@@ -157,8 +157,8 @@ mod link_test_stubs {
         reovim_upcall_l4d_diff_win_options(LiveWindow<'_>, B);
         reovim_upcall_l4d_diff_internal() -> N;
         reovim_upcall_l4d_diff_update_line(N);
-        reovim_upcall_l4d_diff_infold(V, N) -> B;
-        reovim_upcall_l4d_diff_lnum_win(N, V) -> N;
+        reovim_upcall_l4d_diff_infold(LiveWindow<'_>, N) -> B;
+        reovim_upcall_l4d_diff_lnum_win(N, LiveWindow<'_>) -> N;
         reovim_upcall_l4d_fuzzy_dump_stats();
         reovim_upcall_l4d_hg_syn_name2id(*const u8) -> N;
         reovim_upcall_l4d_hg_syn_id2attr(N) -> N;

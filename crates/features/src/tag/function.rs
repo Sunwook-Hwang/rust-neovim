@@ -3,7 +3,7 @@ use super::{matches::Collector, search::Search};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
 use core::ptr;
-use reovim_base::typed_refs::buf;
+use reovim_base::typed_refs::{buf, win};
 use reovim_base::{buffer_store::BufferNumber, typed_refs::FieldOffset};
 use std::ffi::CString;
 
@@ -86,119 +86,108 @@ fn stack_user_data() -> Option<CString> {
     })
 }
 
-/// # Safety
-/// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
 pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) -> i32 {
     let flags = search.flags;
-    unsafe {
-        let Some(buffer) = crate::value::window::host::curbuf_live() else {
-            return 0;
-        };
-        // With a reference of its own: the function can set the option.
-        let held = option_callbacks::callback(
-            CallbackOwner::Buffer(BufferNumber::of(buffer)),
-            CallbackUse::Tag,
-        );
-        if buffer.read_cstr_bytes(buf::TAGFUNC).is_empty() || held.is_none() {
-            return 0;
-        }
-        let mut args = [empty_value(); 4];
-        let mut flags_string = [0u8; 4];
-        args[0].set_payload(TypedPayload::Text(
-            search.pattern.as_ptr().cast_mut().cast(),
-        ));
-        args[1].kind = 2;
-        let mut dict = value::owned::OwnedDict::new();
-        dict.lock = 2;
-        if flags & 64 == 0
-            && let Some(data) = stack_user_data()
-        {
-            dict.add_text(b"user_data", Some(&data));
-        }
-        if let Some(filename) = search.filename {
-            dict.add_text(b"buf_ffname", Some(filename));
-        }
-        args[2] = dict.as_value();
-        args[3].kind = 0;
-        let mut n = 0;
-        if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
-            flags_string[n] = b'c';
-            n += 1;
-        }
-        if flags & 64 != 0 {
-            flags_string[n] = b'i';
-            n += 1;
-        }
-        if flags & 4 != 0 {
-            flags_string[n] = b'r';
-        }
-        args[1].set_owned_string(flags_string.as_mut_ptr());
-        let saved = *(reovim_base::live_state::current_window_ptr())
-            .cast::<u8>()
-            .add(WINDOW_CURSOR)
-            .cast::<Position>();
-        let mut returned = empty_value();
-        let ret = &raw mut returned;
-        let called =
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut *ret);
-        drop(held);
-        *(reovim_base::live_state::current_window_ptr())
-            .cast::<u8>()
-            .add(WINDOW_CURSOR)
-            .cast::<Position>() = saved;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
-            crate::value::window::host::curwin(),
-        );
-        drop(dict);
-        if !called {
-            return 0;
-        }
-        if (*ret).kind == 8 && (*ret).data.small == 0 {
-            (*ret).clear();
-            return 2;
-        }
-        if (*ret).kind != 4 || (*ret).list_ptr().is_null() {
-            (*ret).clear();
-            invalid();
-            return 0;
-        }
-        let names_only = flags & 2 != 0;
-        for tv in &*(*ret).list_ptr() {
-            if tv.kind != 5 {
-                invalid();
-                break;
-            }
-            let mut fields: [Option<&[u8]>; 4] = [None; 4];
-            let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
-            for (item, _) in tv.as_dict().into_iter().flat_map(value::Dict::items) {
-                let text = Some(&item.value).filter(|value| value.kind == 2);
-                let Some(text) = text.and_then(Value::as_text) else {
-                    continue;
-                };
-                let val_bytes = text.to_bytes();
-                let key_bytes = item.name().to_bytes();
-                let kind = TagFieldKey::from_bytes(key_bytes);
-                if let Some(slot) = kind.slot() {
-                    fields[slot] = Some(val_bytes);
-                } else if !names_only {
-                    extras.push((key_bytes, val_bytes));
-                }
-            }
-            let (Some(name), Some(fname), Some(cmd)) = (fields[0], fields[1], fields[2]) else {
-                invalid();
-                break;
-            };
-            if names_only {
-                found.push_name(name);
-            } else {
-                // The bucket of a match in another file with the same case.
-                let line = build_tag_line(name, fname, cmd, fields[3], &extras);
-                found.push_line(2, b"", &line);
-            }
-        }
-        (*ret).clear();
-        1
+    let Some(buffer) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    // With a reference of its own: the function can set the option.
+    let held = option_callbacks::callback(
+        CallbackOwner::Buffer(BufferNumber::of(buffer)),
+        CallbackUse::Tag,
+    );
+    if buffer.read_cstr_bytes(buf::TAGFUNC).is_empty() || held.is_none() {
+        return 0;
     }
+    let mut args = [empty_value(); 4];
+    let mut flags_string = [0u8; 4];
+    args[0].set_payload(TypedPayload::Text(
+        search.pattern.as_ptr().cast_mut().cast(),
+    ));
+    args[1].kind = 2;
+    let mut dict = value::owned::OwnedDict::new();
+    dict.lock = 2;
+    if flags & 64 == 0
+        && let Some(data) = stack_user_data()
+    {
+        dict.add_text(b"user_data", Some(&data));
+    }
+    if let Some(filename) = search.filename {
+        dict.add_text(b"buf_ffname", Some(filename));
+    }
+    args[2] = dict.as_value();
+    args[3].kind = 0;
+    let mut n = 0;
+    if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
+        flags_string[n] = b'c';
+        n += 1;
+    }
+    if flags & 64 != 0 {
+        flags_string[n] = b'i';
+        n += 1;
+    }
+    if flags & 4 != 0 {
+        flags_string[n] = b'r';
+    }
+    args[1].set_owned_string(flags_string.as_mut_ptr());
+    let saved = crate::value::window::host::curwin_live().map(|window| window.read(win::CURSOR));
+    let mut returned = empty_value();
+    let called =
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut returned);
+    drop(held);
+    if let Some((mut window, saved)) = crate::value::window::host::curwin_live_mut().zip(saved) {
+        window.write(win::CURSOR, saved);
+    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(crate::value::window::host::curwin());
+    drop(dict);
+    if !called {
+        return 0;
+    }
+    if matches!(returned.payload(), TypedPayload::Special(0)) {
+        returned.clear();
+        return 2;
+    }
+    if returned.as_list().is_none() {
+        returned.clear();
+        invalid();
+        return 0;
+    }
+    let names_only = flags & 2 != 0;
+    for tv in returned.as_list().into_iter().flatten() {
+        if tv.kind != 5 {
+            invalid();
+            break;
+        }
+        let mut fields: [Option<&[u8]>; 4] = [None; 4];
+        let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
+        for (item, _) in tv.as_dict().into_iter().flat_map(value::Dict::items) {
+            let text = Some(&item.value).filter(|value| value.kind == 2);
+            let Some(text) = text.and_then(Value::as_text) else {
+                continue;
+            };
+            let val_bytes = text.to_bytes();
+            let key_bytes = item.name().to_bytes();
+            let kind = TagFieldKey::from_bytes(key_bytes);
+            if let Some(slot) = kind.slot() {
+                fields[slot] = Some(val_bytes);
+            } else if !names_only {
+                extras.push((key_bytes, val_bytes));
+            }
+        }
+        let (Some(name), Some(fname), Some(cmd)) = (fields[0], fields[1], fields[2]) else {
+            invalid();
+            break;
+        };
+        if names_only {
+            found.push_name(name);
+        } else {
+            // The bucket of a match in another file with the same case.
+            let line = build_tag_line(name, fname, cmd, fields[3], &extras);
+            found.push_line(2, b"", &line);
+        }
+    }
+    returned.clear();
+    1
 }
 
 #[cfg(test)]

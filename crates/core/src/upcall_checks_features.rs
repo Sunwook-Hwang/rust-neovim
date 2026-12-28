@@ -19,10 +19,18 @@ macro_rules! check_upcall_feat {
     };
 }
 
-check_upcall_feat!(
-    reovim_upcall_feat_tag_do_tag,
-    (*mut u8, i32, i32, i32, bool)
-);
+const _: () = {
+    type Tagstack =
+        fn(reovim_base::typed_refs::LiveWindow<'_>, &reovim_state::value::Dict, i32) -> i32;
+    let _: fn(&core::ffi::CStr, i32, i32, i32, bool) = decls::reovim_upcall_feat_tag_do_tag;
+    let _: fn(&core::ffi::CStr, i32, i32, i32, bool) = defs::reovim_upcall_feat_tag_do_tag;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &mut reovim_state::value::Dict) =
+        decls::reovim_upcall_feat_tag_get_tagstack;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &mut reovim_state::value::Dict) =
+        defs::reovim_upcall_feat_tag_get_tagstack;
+    let _: Tagstack = decls::reovim_upcall_feat_tag_set_tagstack;
+    let _: Tagstack = defs::reovim_upcall_feat_tag_set_tagstack;
+};
 check_upcall_feat!(reovim_upcall_feat_tag_freematch, ());
 const _: () = {
     let _: fn() -> Vec<std::ffi::CString> = decls::reovim_upcall_feat_tag_files;
@@ -42,11 +50,6 @@ const _: () = {
     let _: fn(&mut reovim_state::value::List, &core::ffi::CStr, Option<&core::ffi::CStr>) =
         defs::reovim_upcall_feat_tag_get_tags;
 };
-check_upcall_feat!(
-    reovim_upcall_feat_tag_get_tagstack,
-    (*mut c_void, &mut reovim_state::value::Dict)
-);
-check_upcall_feat!(reovim_upcall_feat_tag_set_tagstack, (*mut c_void, *const c_void, i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 
 // --- F2: quickfix ---

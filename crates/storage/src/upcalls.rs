@@ -242,7 +242,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
     pub safe fn reovim_upcall_l4d_diff_internal() -> i32;
     pub safe fn reovim_upcall_l4d_diff_update_line(lnum: i32);
-    pub safe fn reovim_upcall_l4d_diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32;
+    pub safe fn reovim_upcall_l4d_diff_lnum_win(
+        lnum: i32,
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> i32;
     pub safe fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
     pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance_force(a: i32) -> i32;

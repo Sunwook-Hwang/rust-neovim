@@ -23,7 +23,6 @@ use reovim_base::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
 type A = *mut Arena;
-type T = *mut Value;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
@@ -160,11 +159,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(
         error: E,
         name: *const u8,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(tv: T, out: V);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
-        text: *const u8,
-        out: V,
     );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
         ret: Object,
@@ -312,8 +306,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(*const u8, V);
         reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(Object, bool, E) -> bool;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, E) -> V;

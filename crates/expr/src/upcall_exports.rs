@@ -149,7 +149,7 @@ pub fn reovim_upcall_l4e_x_get_user_func_name(
 ) -> *mut u8 {
     eu::reovim_user_get_user_func_name(ctx, idx)
 }
-e!(reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
+e!(safe reovim_upcall_l4e_x_set_vim_var_char, (c: N), evv::set_vim_char(c));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_get_user_var_name(
     expand: &reovim_base::expand::Expand,
@@ -371,7 +371,12 @@ mod c6b {
         ee::set_vim_var(index, value);
     }
     e!(reovim_upcall_l4e_e_skip_expr, (a: *mut *mut u8, b: V) -> N, ee::reovim_skip_expr(a, b.cast()));
-    e!(reovim_upcall_l4e_e_eval_foldtext, (a: CV, b: V), ep2::reovim_eval_foldtext(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_eval_foldtext(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+    ) -> Option<crate::script::api_own::OwnedObject> {
+        ep2::reovim_eval_foldtext(window)
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_e_eval_has_provider(feature: &core::ffi::CStr, throw_fast: B) -> B {
         ee::provider::provider_has(feature.to_bytes(), throw_fast)

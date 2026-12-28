@@ -246,36 +246,6 @@ pub fn reovim_profile_function_line_end(function: &Function) {
         Counters(&mut profile).end_line(uv_hrtime(), profile_wait_time());
     }
 }
-/// # Safety
-/// The borrowed editor wait counter remains valid for the call.
-pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: SafeClock) {
-    if wait.is_null() {
-        return;
-    }
-    let now = clock();
-    // SAFETY: Caller passes a writable `wait` pointer.
-    unsafe {
-        *wait = now;
-    }
-}
-/// # Safety
-/// Wait counters represent the paired input-start call on the editor thread.
-pub unsafe extern "C" fn reovim_profile_input_end(
-    input: *mut u64,
-    total: *mut u64,
-    clock: SafeClock,
-) {
-    if input.is_null() || total.is_null() {
-        return;
-    }
-    let now = clock();
-    // SAFETY: Caller passes writable `input`/`total` pointers.
-    unsafe {
-        *input = now.wrapping_sub(*input);
-        *total = (*total).wrapping_add(*input);
-    }
-}
-
 use crate::value::script_table::{self, Profile as Script};
 
 /// Records one completed line execution with `elapsed` total ns and `children` ns.

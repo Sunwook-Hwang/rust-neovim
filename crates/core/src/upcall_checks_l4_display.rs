@@ -76,8 +76,8 @@ c!(reovim_upcall_l4d_diff_invalidate, (V));
 c!(reovim_upcall_l4d_diff_win_options, (LiveWindow<'_>, B));
 c!(reovim_upcall_l4d_diff_internal, () -> N);
 c!(reovim_upcall_l4d_diff_update_line, (N));
-c!(reovim_upcall_l4d_diff_infold, (V, N) -> B);
-c!(reovim_upcall_l4d_diff_lnum_win, (N, V) -> N);
+c!(reovim_upcall_l4d_diff_infold, (LiveWindow<'_>, N) -> B);
+c!(reovim_upcall_l4d_diff_lnum_win, (N, LiveWindow<'_>) -> N);
 
 // L4 display (`fuzzy`) upcalls.
 c!(reovim_upcall_l4d_fuzzy_dump_stats, ());

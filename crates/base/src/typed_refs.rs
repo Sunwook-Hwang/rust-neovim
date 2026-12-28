@@ -2248,6 +2248,10 @@ pub mod win {
     pub const FOLDEXPR_CONTEXT: FieldOffset<WindowTag, oc::OptionContext> = FieldOffset::new(
         oc::WINDOW_SCRIPT_CONTEXTS + 15 * core::mem::size_of::<oc::OptionContext>(),
     );
+    /// Where 'foldtext' was set.
+    pub const FOLDTEXT_CONTEXT: FieldOffset<WindowTag, oc::OptionContext> = FieldOffset::new(
+        oc::WINDOW_SCRIPT_CONTEXTS + 22 * core::mem::size_of::<oc::OptionContext>(),
+    );
     /// The number of the location stack of a window, 0 without one.
     pub const LLIST: FieldOffset<WindowTag, usize> = FieldOffset::new(10928);
     pub const FLOATING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);

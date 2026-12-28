@@ -187,7 +187,9 @@ pub(super) fn put_view(
             && let Some(win_buf) = window.buffer()
             && !win_buf.text_ptr(buf::FULL_NAME).is_null()
             && (win_buf.read_cstr_bytes(buf::BUFTYPE).is_empty() || win_buf.is_help())
-            && super::retired::put_folds(out.as_ptr(), window.as_ptr()) == 0
+            && !crate::fold::finish::session_lines(window)
+                .iter()
+                .all(|line| out.put_line(line))
         {
             return false;
         }

@@ -21,25 +21,30 @@ pub(super) fn indent_level(info: &mut FoldLine) {
     let Some(buffer) = w.buffer() else {
         return;
     };
-    let buf_ptr = buffer.as_ptr();
-    let fdi = w.text_ptr(reovim_state::typed_refs::win::FOLDIGNORE);
+    let ignored = w.read_cstr_bytes(reovim_state::typed_refs::win::FOLDIGNORE);
     let nestmax = w.read(reovim_state::typed_refs::win::FOLDNESTMAX).max(0) as i32;
-    // SAFETY: `buf_ptr` is a live `buf_T` with a NUL-terminated line at `line` and live `foldignore`.
-    unsafe {
-        let mut text = retired::ml_get_buf(buf_ptr, line);
-        while *text == b' ' || *text == b'\t' {
-            text = text.add(1);
-        }
-        if *text == 0 || !retired::vim_strchr(fdi, i32::from(*text)).is_null() {
-            info.level = if line == 1 || line == buffer.line_count() {
-                0
-            } else {
-                -1
-            };
+    let first = crate::storage::memline::with_buf_line(buffer, line, |text| {
+        text.iter()
+            .copied()
+            .find(|byte| !matches!(byte, b' ' | b'\t'))
+    });
+    // As in C, a byte of the line is looked for as the character of that number.
+    let ignores = |byte: u8| {
+        let mut room = [0; 4];
+        let character = char::from(byte).encode_utf8(&mut room).as_bytes();
+        ignored
+            .windows(character.len())
+            .any(|part| part == character)
+    };
+    info.level = if first.is_none_or(ignores) {
+        if line == 1 || line == buffer.line_count() {
+            0
         } else {
-            info.level = retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer);
+            -1
         }
-    }
+    } else {
+        retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer)
+    };
     info.level = info.level.min(nestmax);
 }
 pub(super) fn expr_level(info: &mut FoldLine) {
@@ -128,13 +133,7 @@ pub(super) fn diff_level(info: &mut FoldLine) {
     let Some(window) = info.window.live() else {
         return;
     };
-    // SAFETY: `window` is live, on the editor main thread.
-    unsafe {
-        info.level = i32::from(retired::diff_infold(
-            window.as_ptr(),
-            info.line + info.offset,
-        ));
-    }
+    info.level = i32::from(retired::diff_infold(window, info.line + info.offset));
 }
 fn get_level(getter: Getter, info: &mut FoldLine) {
     match getter {
@@ -685,8 +684,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
             super::retired::changed_window_setting(w);
         }
         if end != bottom {
-            // SAFETY: `w` is live, on the main thread.
-            unsafe { retired::redraw_win_range_later(w.as_ptr(), top, end) };
+            retired::redraw_win_range_later(w, top, end);
         }
     }
     retired::clear_invalid_range();

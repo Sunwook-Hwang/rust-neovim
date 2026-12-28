@@ -13,6 +13,25 @@ use core::ffi::c_void;
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_tag_do_tag(
+        tag: &core::ffi::CStr,
+        kind: i32,
+        count: i32,
+        forceit: i32,
+        verbose: bool,
+    );
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_tag_set_tagstack(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+        dict: &crate::value::Dict,
+        action: i32,
+    ) -> i32;
+    #[cfg(not(test))]
+    pub safe fn reovim_upcall_feat_tag_get_tagstack(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+        retdict: &mut crate::value::Dict,
+    );
     /// Gives the window `to` a copy of the location lists of the window `from`.
     pub safe fn reovim_upcall_feat_qf_copy_loclist_stack(
         from: reovim_base::typed_refs::LiveWindow<'_>,
@@ -136,23 +155,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     #[cfg(not(test))]
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_do_tag(
-        tag: *mut u8,
-        kind: i32,
-        count: i32,
-        forceit: i32,
-        verbose: bool,
-    );
-    #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_freematch();
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_get_tagstack(wp: *mut c_void, retdict: &mut crate::value::Dict);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_tag_set_tagstack(
-        wp: *mut c_void,
-        dict: *const c_void,
-        action: i32,
-    ) -> i32;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_tag_do_tags(eap: *mut c_void);
 
@@ -474,23 +477,16 @@ mod test_stubs {
     ) -> Option<reovim_base::expand::UserCommandMatch> {
         None
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
-        _: *mut u8,
-        _: i32,
-        _: i32,
-        _: i32,
-        _: bool,
-    ) {
-    }
+    pub fn reovim_upcall_feat_tag_do_tag(_: &core::ffi::CStr, _: i32, _: i32, _: i32, _: bool) {}
     pub extern "C-unwind" fn reovim_upcall_feat_tag_freematch() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
-        _: *mut c_void,
+    pub fn reovim_upcall_feat_tag_get_tagstack(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
         _: &mut crate::value::Dict,
     ) {
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(
-        _: *mut c_void,
-        _: *const c_void,
+    pub fn reovim_upcall_feat_tag_set_tagstack(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+        _: &crate::value::Dict,
         _: i32,
     ) -> i32 {
         0

@@ -9,10 +9,9 @@ use core::{cell::Cell, ffi::c_char};
 
 use crate::message::emsg_cstr;
 pub(super) use crate::storage::change::retired::changed_lines;
-pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_get_len};
+pub(super) use crate::storage::memline::native::{ml_get_buf_len, ml_get_len};
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
-pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_infold as diff_infold;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_lnum_win as diff_lnum_win;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
@@ -40,7 +39,7 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_later as redraw_later,
 };
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_fold_level as syn_get_foldlevel;
-pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
+pub(super) use crate::value::mbyte::retired::mb_adjust_cursor;
 
 /// Thread-local runtime state for the folding subsystem (replacing the retired C file-scope globals).
 pub(super) struct FoldRuntimeState {
@@ -187,7 +186,6 @@ pub(super) const W_P_FDI: usize = 864;
 pub(super) const W_P_FDL: usize = 872;
 pub(super) const W_P_FMR: usize = 936;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
-pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
 pub(super) const TV_NUMBER: usize = core::mem::offset_of!(crate::value::Value, data);
 
 const fn s(text: &CStr) -> *const c_char {
@@ -283,7 +281,6 @@ safe_entry!("foldUpdateAfterInsert",entry_foldUpdateAfterInsert,()->(),reovim_fo
 safe_entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count));
 safe_entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 safe_entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w));
-safe_entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));
 
 /// A copy of line `line`: the text of a fold can be saved, and its buffer read, before it is used.
 pub(super) fn line_copy(

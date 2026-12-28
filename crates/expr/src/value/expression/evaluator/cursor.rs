@@ -587,8 +587,7 @@ pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
     let Some(win) = window else {
         return;
     };
-    // SAFETY: `win` and `dict` are live non-null window/dict pointers on the editor main thread.
-    unsafe { funcs_retired::native::get_tagstack(win.as_ptr(), &mut dict) };
+    funcs_retired::native::get_tagstack(win, &mut dict);
 }
 
 pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
@@ -599,7 +598,7 @@ pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_dict_arg(args, 1) {
         return;
     }
-    let Some(d) = TypvalRef::from_ref(&args[1]).as_dict_ptr() else {
+    let Some(d) = args[1].as_dict() else {
         return;
     };
     let mut action = b'r';
@@ -618,10 +617,7 @@ pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
             return;
         }
     }
-    // SAFETY: `win` and `d` are live non-null window/dict pointers on the editor main thread.
-    if unsafe { funcs_retired::native::set_tagstack(win.as_ptr(), d.cast(), i32::from(action)) }
-        == 1
-    {
+    if funcs_retired::native::set_tagstack(win, d, i32::from(action)) == 1 {
         safe_tv::set_number(ret, 0);
     }
 }

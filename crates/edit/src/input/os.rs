@@ -405,41 +405,14 @@ pub(crate) mod os_hf {
         [retired::K_SPECIAL, retired::KS_EXTRA, retired::KE_EVENT]
     }
     #[inline(always)]
-    pub(crate) fn profile_input_wait() -> *mut u64 {
-        crate::profile_retired::reovim_profile_input_wait_time.get()
-    }
-    #[inline(always)]
-    pub(crate) fn profile_total_wait() -> *mut u64 {
-        crate::profile_retired::reovim_profile_wait_time.as_ptr()
-    }
-
-    #[inline(always)]
     pub(crate) fn apply_event(event: i32) {
         crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
     }
     pub(crate) use crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold as trigger_hold;
+    pub(crate) use crate::profile_retired::{
+        prof_input_end as profile_end, prof_input_start as profile_start,
+    };
     pub(crate) use crate::runtime_rs::uv::os::hrtime_ns as clock;
-    #[inline(always)]
-    pub(crate) fn profile_start() {
-        // SAFETY: Single-threaded editor runtime; profile input timer slot is live.
-        unsafe {
-            crate::profile::reovim_profile_input_start(
-                profile_input_wait(),
-                crate::os_time::entry_os_hrtime,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) fn profile_end() {
-        // SAFETY: Single-threaded editor runtime; profile wait timer slots are live.
-        unsafe {
-            crate::profile::reovim_profile_input_end(
-                profile_input_wait(),
-                profile_total_wait(),
-                crate::os_time::entry_os_hrtime,
-            )
-        }
-    }
 }
 
 macro_rules! export {

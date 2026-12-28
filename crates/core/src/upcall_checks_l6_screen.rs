@@ -31,7 +31,7 @@ check_upcall_l6s!(reovim_upcall_l6s_redraw_buf_later, (LiveBuffer<'_>, i32));
 check_upcall_l6s!(reovim_upcall_l6s_redraw_curbuf_later, (i32));
 check_upcall_l6s!(
     reovim_upcall_l6s_redraw_win_range_later,
-    (*mut c_void, i32, i32)
+    (LiveWindow<'_>, i32, i32)
 );
 check_upcall_l6s!(reovim_upcall_l6s_redraw_winline, (LiveWindow<'_>, i32));
 check_upcall_l6s!(

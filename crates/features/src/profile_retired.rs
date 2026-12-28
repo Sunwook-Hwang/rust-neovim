@@ -38,7 +38,7 @@ const EXPAND_CONTEXTS: [i32; 4] = [35, 2, 19, 0];
 /// `proftime_T reovim_profile_wait_time;` (`prof_wait_time`).
 pub static reovim_profile_wait_time: AtomicU64 = AtomicU64::new(0);
 /// `proftime_T reovim_profile_input_wait_time;` (`wait_time`).
-pub static reovim_profile_input_wait_time: SyncCell<u64> = SyncCell::new(0);
+static reovim_profile_input_wait_time: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 pub(crate) fn profile_wait_time() -> u64 {
@@ -255,20 +255,12 @@ pub(crate) fn set_context_in_profile_cmd(
     });
 }
 entry_safe!("prof_input_start", prof_input_start, () -> (), {
-    // SAFETY: Editor-thread input wait counter is initialized and owned by the main thread.
-    unsafe {
-        owner::reovim_profile_input_start(reovim_profile_input_wait_time.get(), os_hrtime);
-    }
+    reovim_profile_input_wait_time.store(os_hrtime(), Ordering::Relaxed);
 });
 entry_safe!("prof_input_end", prof_input_end, () -> (), {
-    // SAFETY: Editor-thread wait counters are initialized and owned by the main thread.
-    unsafe {
-        owner::reovim_profile_input_end(
-            reovim_profile_input_wait_time.get(),
-            reovim_profile_wait_time.as_ptr(),
-            os_hrtime,
-        );
-    }
+    let waited = os_hrtime().wrapping_sub(reovim_profile_input_wait_time.load(Ordering::Relaxed));
+    reovim_profile_input_wait_time.store(waited, Ordering::Relaxed);
+    add_profile_wait_time(waited);
 });
 entry_safe!("prof_def_func", prof_def_func, () -> bool, owner::reovim_profile_script_force());
 entry_safe!("prof_child_enter", prof_child_enter, () -> u64,

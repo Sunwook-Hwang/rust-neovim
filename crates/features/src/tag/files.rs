@@ -64,16 +64,7 @@ pub(super) fn is_current_file(
         return false;
     };
     let fullname = expand(filename, tag_file, true);
-    // SAFETY: both names end with a NUL and are only read.
-    unsafe {
-        super::retired::path_full_compare(
-            fullname.as_ptr().cast_mut().cast(),
-            buffer_file.as_ptr().cast_mut().cast(),
-            true,
-            true,
-        ) & 1
-            != 0
-    }
+    crate::paths::native::full_compare(&fullname, buffer_file, true, true) & 1 != 0
 }
 /// The path of the file of `tag`, which is a line of `tag_file`.
 pub(super) fn full_filename(tag: &TagLine<'_>, tag_file: &CStr) -> CString {

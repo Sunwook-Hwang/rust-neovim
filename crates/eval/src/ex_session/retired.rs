@@ -13,7 +13,6 @@ pub(super) use crate::ffi::libc_ext::fclose;
 pub(super) use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 pub(super) use crate::filesystem::executable::os_chdir;
 pub(super) use crate::filesystem::os_isdir;
-pub(super) use crate::fold::retired::entry_put_folds as put_folds;
 pub(super) use crate::message::emsg_cstr;
 pub(super) use crate::paths::file_search::vim_chdirfile;
 pub(super) use crate::paths::retired::entry_vim_full_name as vim_FullName;

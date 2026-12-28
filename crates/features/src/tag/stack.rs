@@ -7,6 +7,7 @@ use core::{
 };
 use reovim_base::arena::WindowId;
 use reovim_base::tag_stack::{Tag, TagSlot};
+use reovim_base::typed_refs::LiveWindow;
 use std::ffi::CString;
 
 pub(super) const MAX_LINE: i32 = i32::MAX;
@@ -40,8 +41,8 @@ fn details(tag: &Tag, slot: &TagSlot, out: &mut value::DictMut<'_>) {
     });
 }
 
-pub(crate) fn reovim_tag_stack_get(w: *mut c_void, out: &mut Dict) {
-    let Some(window) = WindowId::from_ptr(w) else {
+pub(crate) fn reovim_tag_stack_get(w: LiveWindow<'_>, out: &mut Dict) {
+    let Some(window) = w.id() else {
         return;
     };
     // Making values does not reach window code, so the stack can stay borrowed.
@@ -90,39 +91,35 @@ fn add_list(window: WindowId, list_ref: ListRef<'_>) {
     }
 }
 
-pub(crate) fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
-    let Some(window) = WindowId::from_ptr(w) else {
+pub(crate) fn reovim_tag_stack_set(w: LiveWindow<'_>, d: &Dict, action: i32) -> i32 {
+    let Some(window) = w.id() else {
         return 0;
     };
-    // SAFETY: `d` is a live dict on the editor main thread.
-    unsafe {
-        if super::retired::tfu_in_use() {
-            error(0);
+    if super::retired::tfu_in_use() {
+        error(0);
+        return 0;
+    }
+    let mut list = None;
+    if let Some(items) = d.find_value(b"items") {
+        if TypvalRef::from_ref(items).kind() != TypvalKind::List {
+            error(1);
             return 0;
         }
-        let d = &*d;
-        let mut list = ptr::null_mut();
-        if let Some(items) = d.find_value(b"items") {
-            if TypvalRef::from_ref(items).kind() != TypvalKind::List {
-                error(1);
-                return 0;
-            }
-            list = items.list_ptr();
-        }
-        if let Some(index) = d.find_value(b"curidx") {
-            let idx = (TypvalRef::from_ref(index).get_number_or_zero() as i32).wrapping_sub(1);
-            window.with_tags(|tags| tags.set_index(usize::try_from(idx).unwrap_or(0)));
-        }
-        if action == i32::from(b't') {
-            window.with_tags(|tags| tags.truncate_at_index());
-        }
-        if let Some(list_ref) = ListRef::from_ptr(list) {
-            if action == i32::from(b'r') {
-                window.with_tags(|tags| tags.clear());
-            }
-            add_list(window, list_ref);
-            window.with_tags(|tags| tags.set_index(tags.len()));
-        }
-        1
+        list = items.as_list();
     }
+    if let Some(index) = d.find_value(b"curidx") {
+        let idx = (TypvalRef::from_ref(index).get_number_or_zero() as i32).wrapping_sub(1);
+        window.with_tags(|tags| tags.set_index(usize::try_from(idx).unwrap_or(0)));
+    }
+    if action == i32::from(b't') {
+        window.with_tags(|tags| tags.truncate_at_index());
+    }
+    if let Some(list_ref) = list.map(ListRef::from_ref) {
+        if action == i32::from(b'r') {
+            window.with_tags(|tags| tags.clear());
+        }
+        add_list(window, list_ref);
+        window.with_tags(|tags| tags.set_index(tags.len()));
+    }
+    1
 }

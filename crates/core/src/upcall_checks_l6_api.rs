@@ -17,7 +17,6 @@ use reovim_state::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
 type A = *mut Arena;
-type T = *mut Value;
 macro_rules! check_upcall_l6a {
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
@@ -138,14 +137,6 @@ check_upcall_l6a!(
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name,
     (E, *const u8)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object,
-    (T, V)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object,
-    (*const u8, V)
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (Object, bool, E) -> bool);
 check_upcall_l6a!(

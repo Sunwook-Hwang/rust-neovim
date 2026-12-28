@@ -10,7 +10,6 @@ use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
 type Clock = extern "C" fn() -> u64;
 
@@ -99,7 +98,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
-    pub fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
     pub safe fn reovim_upcall_l4e_e_eval_init();
     pub fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
     pub safe fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
@@ -122,7 +120,7 @@ unsafe extern "C-unwind" {
     // B9: calls from reovim-state into `reovim-expr` (`value::expression`).
     pub safe fn reovim_upcall_l4e_x_isfilec_or_wc(c: N) -> B;
     pub safe fn reovim_upcall_l4e_x_get_copy_id() -> N;
-    pub fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
+    pub safe fn reovim_upcall_l4e_x_set_vim_var_char(c: N);
     pub safe fn reovim_upcall_l4e_highest_patch() -> i32;
     pub fn reovim_upcall_l4e_has_nvim_version(version_str: *const core::ffi::c_char) -> bool;
     pub safe fn reovim_upcall_l4e_has_vim_patch(n: i32, major_minor_version: i32) -> bool;
@@ -130,6 +128,9 @@ unsafe extern "C-unwind" {
 
 // References of callbacks, functions and command arguments: both sides are Rust, so the reference types say what each one needs.
 unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l4e_e_eval_foldtext(
+        window: LiveWindow<'_>,
+    ) -> Option<crate::script::api_own::OwnedObject>;
     /// Takes one window away from `args`.
     pub safe fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args);
     pub safe fn reovim_upcall_l4e_filter_command(

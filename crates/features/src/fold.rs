@@ -774,8 +774,7 @@ fn manual(position: Position, opening: bool, recursive: bool, done: Option<&mut 
                 && window_method(win, 0, b'd')
                 && win.read(reovim_state::typed_refs::win::SCROLLBIND) != 0
             {
-                // SAFETY: `win` is a live diff-mode window and `cursor.line` is the current cursor line.
-                let line = unsafe { retired::diff_lnum_win(cursor.line, win.as_ptr()) };
+                let line = retired::diff_lnum_win(cursor.line, win);
                 if line != 0 {
                     manual_window(win, line, opening, recursive, None);
                 }
@@ -1756,16 +1755,13 @@ pub(super) fn marker_level(info: &mut FoldLine) {
     let Some(buffer) = w.buffer() else {
         return;
     };
-    let buf_ptr = buffer.as_ptr();
     let lnum = info.line + info.offset;
-    // SAFETY: `buf_ptr` is a live `buf_T` with a NUL-terminated line at `lnum`.
-    let scan = unsafe {
-        let line_ptr = retired::ml_get_buf(buf_ptr, lnum);
-        let line_bytes = core::ffi::CStr::from_ptr(line_ptr.cast()).to_bytes();
-        scan_fold_marker_level(line_bytes, start_marker, end_marker, initial, |offset| {
-            retired::utfc_ptr2len(line_ptr.add(offset)) as usize
+    let scan = crate::storage::memline::with_buf_line(buffer, lnum, |line| {
+        let line = crate::storage::memline::line_text(line);
+        scan_fold_marker_level(line, start_marker, end_marker, initial, |offset| {
+            reovim_base::mbyte::cluster_len(&line[offset..])
         })
-    };
+    });
     info.level = scan.level;
     info.next_level = scan.next_level;
     info.start = scan.start;

@@ -29,15 +29,13 @@ pub mod upcall_exports {
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tag")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tag(
-        tag_name: *mut u8,
+    pub fn reovim_upcall_feat_tag_do_tag(
+        tag_name: &core::ffi::CStr,
         kind: i32,
         count: i32,
         forceit: i32,
         verbose: bool,
     ) {
-        // SAFETY: the callers give the NUL-terminated argument of a command, which outlives it.
-        let tag_name = unsafe { core::ffi::CStr::from_ptr(tag_name.cast()) };
         tag::controller::reovim_tag_control(tag_name, kind, count, forceit, verbose);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_freematch")]
@@ -75,19 +73,19 @@ pub mod upcall_exports {
         tag::results::reovim_tag_get_results(list, pattern, filename);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_get_tagstack")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_get_tagstack(
-        wp: *mut c_void,
+    pub fn reovim_upcall_feat_tag_get_tagstack(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
         retdict: &mut crate::value::Dict,
     ) {
         tag::stack::reovim_tag_stack_get(wp, retdict);
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_set_tagstack")]
-    pub extern "C-unwind" fn reovim_upcall_feat_tag_set_tagstack(
-        wp: *mut c_void,
-        dict: *const c_void,
+    pub fn reovim_upcall_feat_tag_set_tagstack(
+        wp: reovim_base::typed_refs::LiveWindow<'_>,
+        dict: &crate::value::Dict,
         action: i32,
     ) -> i32 {
-        tag::stack::reovim_tag_stack_set(wp, dict.cast(), action)
+        tag::stack::reovim_tag_stack_set(wp, dict, action)
     }
     #[unsafe(export_name = "reovim_upcall_feat_tag_do_tags")]
     pub extern "C-unwind" fn reovim_upcall_feat_tag_do_tags(_eap: *mut c_void) {

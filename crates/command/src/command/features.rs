@@ -112,7 +112,7 @@ fn tag_command(ex: &mut ExCommand<'_>, cmd_name: &[u8]) {
     let command = tag_command_kind(cmd_name);
     let count = if ex.addr_count > 0 { ex.line2 } else { 1 };
     reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(
-        ex.arg_start(),
+        ex.argument(),
         command,
         count,
         ex.forceit,

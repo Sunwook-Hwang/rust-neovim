@@ -55,13 +55,14 @@ pub extern "C-unwind" fn reovim_upcall_l6s_redraw_buf_later(buffer: LiveBuffer<'
     super::reovim_redraw_buf_later(buffer.raw(), kind);
 }
 upcall_export!(safe reovim_upcall_l6s_redraw_curbuf_later, (kind: i32), super::reovim_redraw_curbuf_later(kind));
-upcall_export!(
-    raw reovim_upcall_l6s_redraw_win_range_later,
-    (window: *mut c_void, start: i32, end: i32),
-    if let Some(w) = reovim_state::typed_refs::WindowRef::from_raw(window) {
-        super::reovim_redraw_win_range_later(w, start, end);
-    }
-);
+#[unsafe(export_name = "reovim_upcall_l6s_redraw_win_range_later")]
+pub extern "C-unwind" fn reovim_upcall_l6s_redraw_win_range_later(
+    window: LiveWindow<'_>,
+    start: i32,
+    end: i32,
+) {
+    super::reovim_redraw_win_range_later(window.raw(), start, end);
+}
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_winline")]
 pub extern "C-unwind" fn reovim_upcall_l6s_redraw_winline(window: LiveWindow<'_>, line: i32) {
     super::reovim_redraw_winline(window.raw(), line);

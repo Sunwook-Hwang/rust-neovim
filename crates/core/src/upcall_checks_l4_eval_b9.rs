@@ -6,7 +6,6 @@ use core::ffi::c_void;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
 
 macro_rules! r {
@@ -147,7 +146,7 @@ c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));
 c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
 r!(reovim_upcall_l4e_e_eval_foldexpr, (crate::typed_refs::LiveWindow<'_>) -> (i32, i32));
-c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
+r!(reovim_upcall_l4e_e_eval_foldtext, (reovim_base::typed_refs::LiveWindow<'_>) -> Option<crate::script::api_own::OwnedObject>);
 r!(reovim_upcall_l4e_e_eval_has_provider, (&core::ffi::CStr, B) -> B);
 c!(reovim_upcall_l4e_e_eval_init, ());
 c!(reovim_upcall_l4e_e_eval_to_string, (V, B, B) -> V);

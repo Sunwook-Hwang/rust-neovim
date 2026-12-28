@@ -442,13 +442,7 @@ pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
     let _ = crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
-    reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(
-        c"".as_ptr().cast_mut().cast(),
-        DT_POP,
-        count,
-        0,
-        true,
-    );
+    reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(c"", DT_POP, count, 0, true);
 }
 pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
     crate::input::edit::motion::reovim_cursor_up(n, upd_topline)

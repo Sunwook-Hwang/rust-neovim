@@ -3,7 +3,6 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{controller::reovim_tag_control, resources::reovim_tag_option_set};
-pub(super) use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::{
     options::OptionSet,
     startup::globals_retired,
