@@ -1,12 +1,12 @@
 //! End-of-line selection, column highlights and final row submission.
 use super::{
     COMBINE_MODE, CURRENT_LINE_VALID, CURSORCOLUMN_ATTRIBUTE, DIFF_FLAGS, INCREASING_VCOL,
-    attribute, combine, diff_attribute, field, screen_search,
+    attribute, combine, diff_attribute, field,
 };
 use crate::{
     decoration::VirtChunk,
     drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, screen_host},
-    matches::DrawnMatches,
+    matches::{DrawnMatches, Search},
     value::mbyte::Position,
 };
 use reovim_state::typed_refs::LiveWindow;
@@ -22,55 +22,52 @@ pub(super) fn reovim_winline_eol_highlight(
     has_fold: bool,
     eol_pending: bool,
     offset: &mut i32,
+    search: &Search,
     matches: &DrawnMatches,
 ) {
-    // SAFETY: `w` is a window handle, `line` is valid, and screen line buffers are sized for the window width.
-    unsafe {
-        let previous =
-            crate::matches::get_prevcol_hl_flag(w, &*screen_search(), matches, column - 1);
-        if eol_pending
-            && ((area != 0
-                && line.virtual_column == line.from_column
-                && (reovim_base::editor_globals::visual_mode() != 22
-                    || line.line == reovim_base::editor_globals::VISUAL.get().line
-                    || line.line
-                        == crate::value::window::host::curwin_live()
-                            .expect("a current window")
-                            .read(reovim_state::typed_refs::win::CURSOR)
-                            .line))
-                || previous)
-        {
-            crate::grid::controller::with_line_cells(|row| {
-                let past_edge = line.column >= width;
-                if past_edge {
-                    line.offset -= 1;
-                    line.column -= 1;
-                }
-                if area == 0 && !has_fold {
-                    crate::matches::get_search_match_hl(
-                        &*screen_search(),
-                        matches,
-                        column,
-                        &mut line.character_attribute,
-                    );
-                }
-                let attr = if line.cursorline_attribute != 0 {
-                    combine(line.cursorline_attribute, line.character_attribute)
-                } else {
-                    line.character_attribute
-                };
-                if past_edge {
-                    row.recolor(line.offset, attr, line.virtual_column);
-                } else {
-                    let blank = super::super::ascii_cell(b' ');
-                    row.draw(line.offset, blank, attr, line.virtual_column);
-                }
-            });
-            line.column += 1;
-            line.offset += 1;
-            line.virtual_column += 1;
-            *offset = 1;
-        }
+    let previous = crate::matches::get_prevcol_hl_flag(w, search, matches, column - 1);
+    if eol_pending
+        && ((area != 0
+            && line.virtual_column == line.from_column
+            && (reovim_base::editor_globals::visual_mode() != 22
+                || line.line == reovim_base::editor_globals::VISUAL.get().line
+                || line.line
+                    == crate::value::window::host::curwin_live()
+                        .expect("a current window")
+                        .read(reovim_state::typed_refs::win::CURSOR)
+                        .line))
+            || previous)
+    {
+        crate::grid::controller::with_line_cells(|row| {
+            let past_edge = line.column >= width;
+            if past_edge {
+                line.offset -= 1;
+                line.column -= 1;
+            }
+            if area == 0 && !has_fold {
+                crate::matches::get_search_match_hl(
+                    search,
+                    matches,
+                    column,
+                    &mut line.character_attribute,
+                );
+            }
+            let attr = if line.cursorline_attribute != 0 {
+                combine(line.cursorline_attribute, line.character_attribute)
+            } else {
+                line.character_attribute
+            };
+            if past_edge {
+                row.recolor(line.offset, attr, line.virtual_column);
+            } else {
+                let blank = super::super::ascii_cell(b' ');
+                row.draw(line.offset, blank, attr, line.virtual_column);
+            }
+        });
+        line.column += 1;
+        line.offset += 1;
+        line.virtual_column += 1;
+        *offset = 1;
     }
 }
 

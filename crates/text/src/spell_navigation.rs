@@ -42,7 +42,7 @@ pub(crate) fn char_before(line: &core::ffi::CStr, at: usize) -> usize {
 }
 use decor_spell_col as decor_column;
 use syn_can_spell as can_syntax;
-pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
+pub fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {
         let mut block = SpellBlock::of_window(w);
@@ -101,12 +101,12 @@ pub(crate) fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
         result
     }
 }
-pub(crate) fn move_to(
+pub fn move_to(
     mut window: LiveWindowMut<'_>,
     dir: i32,
     behavior: i32,
     current_line: bool,
-    attribute: *mut i32,
+    mut attribute: Option<&mut i32>,
 ) -> usize {
     let w = window.as_ref();
     if characters::no_check(w) {
@@ -222,8 +222,8 @@ pub(crate) fn move_to(
                                     extra: 0,
                                 };
                                 if dir == 1 {
-                                    if !attribute.is_null() {
-                                        *attribute = attr;
+                                    if let Some(attribute) = attribute.as_mut() {
+                                        **attribute = attr;
                                     }
                                     break 'search length;
                                 }
@@ -337,7 +337,7 @@ pub fn expand(pattern: &core::ffi::CStr) -> FoundNames {
 }
 /// Moves the cursor of `window` back to a badly spelled word in its line. Gives the length of that.
 pub fn to_previous_bad_word(window: LiveWindowMut<'_>) -> usize {
-    move_to(window, -1, 0, true, ptr::null_mut())
+    move_to(window, -1, 0, true, None)
 }
 /// # Safety
 /// `w` is null or a live window, `attribute` null or writable; main thread only.
@@ -349,8 +349,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_navigation_move(
     attribute: *mut i32,
 ) -> usize {
     // SAFETY: the caller guarantees it.
-    unsafe { LiveWindowMut::from_raw(w) }
-        .map_or(0, |w| move_to(w, dir, behavior, current_line, attribute))
+    let (window, attribute) = unsafe { (LiveWindowMut::from_raw(w), attribute.as_mut()) };
+    window.map_or(0, |w| move_to(w, dir, behavior, current_line, attribute))
 }
 /// # Safety
 /// `w` is null or a live window with a line `n`; main thread only.

@@ -260,8 +260,9 @@ pub fn without_backslashes(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Writes `<xx>`, the hexadecimal form of `c`, and a NUL to `out`; the length is without the NUL.
 #[inline]
-fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
+pub fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
     let digits = if c > 0xffff {
         6
     } else if c > 255 {

@@ -853,11 +853,18 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_end(start: *mut u8, w: *mut c_
     // SAFETY: Caller passes NUL-terminated `start` and live window `w`.
     unsafe {
         let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let block = SpellBlock::of_window(LiveWindow::from_raw(w).expect("window is not null"));
-        let wt = WindowWordTable::new(&block);
-        let offset = word_end_offset(bytes, wt.arabic, |rest| wt.is_word(rest));
-        start.add(offset)
+        start.add(word_len(
+            LiveWindow::from_raw(w).expect("window is not null"),
+            bytes,
+        ))
     }
+}
+
+/// The length of the word that `text` starts with, by the word characters of `window`.
+pub fn word_len(window: LiveWindow<'_>, text: &[u8]) -> usize {
+    let block = SpellBlock::of_window(window);
+    let wt = WindowWordTable::new(&block);
+    word_end_offset(text, wt.arabic, |rest| wt.is_word(rest))
 }
 
 /// # Safety

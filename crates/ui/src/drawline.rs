@@ -7,6 +7,7 @@ use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, buf, win,
 };
 use std::rc::Rc;
+use winline::text::ExtraText;
 
 #[repr(C)]
 pub struct LineVars {
@@ -33,12 +34,12 @@ pub struct LineVars {
     pub character_attribute: i32,
     pub extra_count: i32,
     pub attribute_count: i32,
-    pub extra_pointer: *mut u8,
+    /// Text for `extra_count` cells or bytes, when `extra_cell` is 0.
+    pub extra: ExtraText,
     pub extra_attribute: i32,
     pub extra_cell: u32,
     pub final_cell: u32,
     pub extra_for_extmark: bool,
-    pub extra: [u8; 11],
     pub diff_highlight: i32,
     pub virtual_line_count: i32,
     pub virtual_below: i32,
@@ -46,7 +47,7 @@ pub struct LineVars {
     pub filler_todo: i32,
     pub sign_attributes: [SignTextAttrs; 9],
     pub need_linebreak: bool,
-    /// The inline virtual text that is drawn; `extra_pointer` can point into it.
+    /// The inline virtual text that is drawn.
     pub inline_text: Option<Rc<VirtText>>,
     pub inline_index: usize,
     pub inline_highlight_mode: i32,
@@ -82,12 +83,11 @@ impl Default for LineVars {
             character_attribute: 0,
             extra_count: 0,
             attribute_count: 0,
-            extra_pointer: ptr::null_mut(),
+            extra: ExtraText::default(),
             extra_attribute: 0,
             extra_cell: 0,
             final_cell: 0,
             extra_for_extmark: false,
-            extra: [0; 11],
             diff_highlight: 0,
             virtual_line_count: 0,
             virtual_below: 0,
@@ -124,33 +124,6 @@ impl LineVars {
         }
     }
 }
-/// Owned scratch buffer for `win_line` extra/tab expansion, replacing the raw
-/// `xmalloc`/`xfree` `extra_buf` + `extra_buf_size` globals.
-struct ExtraLineBuffer {
-    buf: Vec<u8>,
-}
-
-impl ExtraLineBuffer {
-    const MIN_CAPACITY: usize = 64;
-
-    const fn new() -> Self {
-        Self { buf: Vec::new() }
-    }
-
-    fn ensure_size(&mut self, size: usize) -> &mut [u8] {
-        let target = size.max(Self::MIN_CAPACITY);
-        if self.buf.len() < target {
-            self.buf.resize(target, 0);
-        }
-        self.buf.as_mut_slice()
-    }
-
-    fn release(&mut self) {
-        self.buf.clear();
-        self.buf.shrink_to_fit();
-    }
-}
-
 /// Safe Rust cache for `margin_columns_win`, replacing the raw `SyncCell<MarginCache>` global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MarginCache {
@@ -199,8 +172,6 @@ impl MarginCache {
 }
 
 std::thread_local! {
-    static EXTRA_LINE_BUF: core::cell::RefCell<ExtraLineBuffer> =
-        const { core::cell::RefCell::new(ExtraLineBuffer::new()) };
     static MARGIN_CACHE: core::cell::RefCell<MarginCache> =
         const { core::cell::RefCell::new(MarginCache::empty()) };
 }
@@ -544,9 +515,6 @@ pub(crate) fn fill_foldcolumn_core(
             }
         }
     }
-}
-pub(crate) fn reovim_get_extra_buf(size: usize) -> *mut u8 {
-    EXTRA_LINE_BUF.with_borrow_mut(|b| b.ensure_size(size).as_mut_ptr())
 }
 pub(crate) use advance_color as reovim_advance_color_col;
 pub(crate) fn reovim_margin_columns_win(win: LiveWindow<'_>) -> (i32, i32) {
@@ -1127,9 +1095,8 @@ pub(crate) fn reovim_handle_inline_virtual_text(
                 continue;
             };
             let bytes = text.to_bytes();
-            let start = bytes.as_ptr().cast_mut();
             if bytes.is_empty() {
-                line.extra_pointer = start;
+                line.extra.set(bytes);
                 line.extra_count = 0;
                 continue;
             }
@@ -1145,12 +1112,12 @@ pub(crate) fn reovim_handle_inline_virtual_text(
                 |b| slice_string_cells(b) as i32,
                 slice_cells,
             ) else {
-                line.extra_pointer = start;
+                line.extra.set(bytes);
                 line.attribute_count = 0;
                 line.extra_count = 0;
                 continue;
             };
-            line.extra_pointer = bytes[consumed..].as_ptr().cast_mut();
+            line.extra.set(&bytes[consumed..]);
             line.extra_count = (bytes.len() - consumed) as i32;
             line.attribute_count = attr_count;
             debug_assert!(line.extra_count > 0);
@@ -1676,7 +1643,7 @@ pub(crate) fn reovim_draw_statuscol(
 }
 
 pub fn reovim_drawline_free_all_mem() {
-    EXTRA_LINE_BUF.with_borrow_mut(ExtraLineBuffer::release);
+    winline::text::free_scratch();
 }
 
 pub(crate) fn reovim_get_lcs_ext(win: LiveWindow<'_>, insecure: u32) -> u32 {
@@ -1800,19 +1767,6 @@ mod tests {
     }
 
     #[test]
-    fn extra_line_buffer_grows_and_releases() {
-        let mut buf = super::ExtraLineBuffer::new();
-        assert_eq!(buf.ensure_size(10).len(), 64);
-        assert_eq!(buf.ensure_size(64).len(), 64);
-        assert_eq!(buf.ensure_size(120).len(), 120);
-        // Shrinking request preserves existing length.
-        assert_eq!(buf.ensure_size(32).len(), 120);
-        buf.release();
-        assert_eq!(buf.buf.len(), 0);
-        assert_eq!(buf.buf.capacity(), 0);
-    }
-
-    #[test]
     fn margin_cache_resolves_first_and_wrapped_lines_and_caches_hits() {
         let mut cache = super::MarginCache::empty();
         // First screen line (column < width1).
@@ -1847,7 +1801,7 @@ mod tests {
         assert_eq!(vars.to_column, i32::MAX);
         assert_eq!(vars.showbreak_column, -1);
         assert_eq!(vars.previous_number_attribute, -1);
-        assert!(vars.extra_pointer.is_null());
+        assert!(vars.extra.is_done());
         assert!(vars.inline_text.is_none());
         assert!(vars.color_columns.is_empty());
 

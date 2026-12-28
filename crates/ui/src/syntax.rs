@@ -505,6 +505,22 @@ fn with_active_block<R>(f: impl FnOnce(&mut SynBlock) -> R) -> R {
     f(block.expect("syntax_start installs the active SynBlock"))
 }
 
+/// Whether the lines of `window` are still highlighted: no error (`b_syn_error`) and not too slow.
+pub(crate) fn is_highlighting(window: LiveWindow<'_>) -> bool {
+    window_syn_block(window).is_some_and(|block| !block.error.get() && !block.slow)
+}
+
+pub(crate) fn is_too_slow(window: LiveWindow<'_>) -> bool {
+    window_syn_block(window).is_some_and(|block| block.slow)
+}
+
+/// Highlighting a line of `window` gave an error: no other line is tried.
+pub(crate) fn stop_after_error(window: LiveWindow<'_>) {
+    if let Some(block) = window_syn_block(window) {
+        block.error.set(true);
+    }
+}
+
 /// Borrows `window`'s live `SynBlock` (`w_s`), if installed.
 #[inline]
 fn window_syn_block<'a>(window: LiveWindow<'a>) -> Option<&'a SynBlock> {
@@ -611,7 +627,8 @@ impl Default for SynPattern {
 pub struct SynBlock {
     keywords: HashTable,
     keywords_ic: HashTable,
-    error: bool,
+    /// Highlighting gave an error (`b_syn_error`): the window is drawn without it.
+    error: Cell<bool>,
     slow: bool,
     ic: i32,
     foldlevel: i32,
@@ -1829,7 +1846,11 @@ fn syn_finish_line(syncing: bool) -> bool {
     }
     false
 }
-fn get_syntax_attr(column: i32, mut can_spell: Option<&mut bool>, keep_state: bool) -> i32 {
+pub(crate) fn get_syntax_attr(
+    column: i32,
+    mut can_spell: Option<&mut bool>,
+    keep_state: bool,
+) -> i32 {
     let syn_block = with_rt(|rt| rt.syn_block);
     let mut attr = 0;
     if let Some(spell) = can_spell.as_deref_mut() {
@@ -1911,7 +1932,7 @@ fn syn_get_id(
     })
 }
 export!(entry_body "syn_get_id", entry_syn_get_id, reovim_syn_get_id, (window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32, LiveWindowMut::from_raw(window).map_or(0, |mut w| syn_get_id(&mut w, line, column, trans, spell.as_mut(), keep)));
-fn get_syntax_info(sequence: &mut i32) -> i32 {
+pub(crate) fn get_syntax_info(sequence: &mut i32) -> i32 {
     with_rt(|rt| {
         *sequence = rt.current_seqnr;
         rt.current_flags
@@ -1949,7 +1970,7 @@ fn cur_foldlevel(items: &[StateItem]) -> i32 {
 fn syn_get_foldlevel(window: &mut LiveWindowMut<'_>, line: i32) -> i32 {
     let mut level = 0;
     if window_syn_block(window.as_ref())
-        .is_some_and(|block| block.folditems != 0 && !block.error && !block.slow)
+        .is_some_and(|block| block.folditems != 0 && !block.error.get() && !block.slow)
     {
         syntax_start(window, line);
         level = with_rt(|rt| cur_foldlevel(&rt.current_state));
@@ -2821,7 +2842,7 @@ fn syntax_clear(block: &mut SynBlock) {
         )
     });
     let _keywords = clear_keywtab(block);
-    block.error = false;
+    block.error.set(false);
     block.slow = false;
     block.ic = 0;
     block.foldlevel = 0;
@@ -7004,7 +7025,7 @@ mod tests {
                     key: ptr::null_mut(),
                 }; 16],
             },
-            error: false,
+            error: Cell::new(false),
             slow: false,
             ic: 0,
             foldlevel: 0,

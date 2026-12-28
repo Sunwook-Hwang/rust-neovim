@@ -23,7 +23,7 @@ use crate::upcalls::{
     reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
     reovim_upcall_l5i_buf_beep_flush as sugcmd_beep_flush, reovim_upcall_l6u_has as ui_has,
 };
-use core::{ptr, sync::atomic::Ordering};
+use core::sync::atomic::Ordering;
 use reovim_base::{
     Position, editor_globals, live_state,
     typed_refs::{LiveWindowMut, win},
@@ -143,7 +143,7 @@ fn select_word(old_cursor: Position) -> Option<i32> {
         VisualWord::Selected(len) => return Some(len),
         VisualWord::Inactive => {}
     }
-    let found = navigation::move_to(curwin(), FORWARD, SMT_ALL, true, ptr::null_mut());
+    let found = navigation::move_to(curwin(), FORWARD, SMT_ALL, true, None);
     if found == 0 || curwin().read(win::CURSOR).col > old_cursor.col {
         // No bad word, or it starts after the cursor.
         curwin().write(win::CURSOR, old_cursor);

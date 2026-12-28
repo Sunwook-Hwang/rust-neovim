@@ -33,7 +33,6 @@ const UPD_VALID: i32 = 10;
 #[repr(C)]
 pub struct Search {
     pub regexp: MultiMatch,
-    pub buffer: *mut c_void,
     pub line: i32,
     pub attr: i32,
     pub current: i32,
@@ -265,7 +264,6 @@ impl MatchError {
 const fn empty_search() -> Search {
     Search {
         regexp: MultiMatch::new(None, 0),
-        buffer: ptr::null_mut(),
         line: 0,
         attr: 0,
         current: 0,
@@ -278,9 +276,89 @@ const fn empty_search() -> Search {
     }
 }
 
-/// The search highlight of the window that is drawn: the last search pattern with 'hlsearch'.
-pub(crate) static SCREEN_SEARCH: reovim_base::SyncCell<Search> =
-    reovim_base::SyncCell::new(empty_search());
+std::thread_local! {
+    /// The highlight of the last search pattern with 'hlsearch', between the windows of a redraw.
+    static SCREEN_SEARCH: RefCell<Search> = const { RefCell::new(empty_search()) };
+}
+
+/// Makes the last search pattern the one that the windows of this redraw show.
+pub(crate) fn start_screen_search() {
+    // The pattern is compiled into a value of its own: an error message can draw.
+    let mut regexp = SCREEN_SEARCH.with_borrow_mut(|search| {
+        search.regexp.prog = None;
+        core::mem::replace(&mut search.regexp, MultiMatch::new(None, 0))
+    });
+    crate::search::patterns::last_pat_prog(&mut regexp);
+    let deadline = reovim_features::profile::reovim_profile_setlimit(
+        reovim_base::option_values::REDRAWTIME.get(),
+        clock(),
+    );
+    SCREEN_SEARCH.with_borrow_mut(|search| {
+        search.regexp = regexp;
+        search.deadline = deadline;
+    });
+}
+
+pub(crate) fn end_screen_search() {
+    let _program = SCREEN_SEARCH.with_borrow_mut(|search| search.regexp.prog.take());
+}
+
+/// The search highlight in the hands of the window that is drawn. It goes back for the next window
+/// when this is dropped; until then a redraw from inside has no pattern to show.
+pub(crate) struct DrawnSearch {
+    search: Search,
+    is_lent: bool,
+}
+
+impl DrawnSearch {
+    /// Without a pattern, for lines that are not drawn in a redraw.
+    pub(crate) const fn none() -> Self {
+        Self {
+            search: empty_search(),
+            is_lent: false,
+        }
+    }
+
+    pub(crate) fn take() -> Self {
+        Self {
+            search: SCREEN_SEARCH.replace(empty_search()),
+            is_lent: true,
+        }
+    }
+
+    pub(crate) fn any_multiline(&self) -> bool {
+        self.search.regexp.is_multiline()
+    }
+}
+
+impl Default for DrawnSearch {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+impl core::ops::Deref for DrawnSearch {
+    type Target = Search;
+
+    fn deref(&self) -> &Search {
+        &self.search
+    }
+}
+
+impl core::ops::DerefMut for DrawnSearch {
+    fn deref_mut(&mut self) -> &mut Search {
+        &mut self.search
+    }
+}
+
+impl Drop for DrawnSearch {
+    fn drop(&mut self) {
+        if self.is_lent {
+            let _empty =
+                SCREEN_SEARCH.replace(core::mem::replace(&mut self.search, empty_search()));
+        }
+    }
+}
 
 enum SearchTarget<'a> {
     Global(&'a mut Search),
@@ -438,26 +516,20 @@ pub(crate) fn clear_matches(win: &mut LiveWindowMut<'_>) {
 /// Starts the redraw of `win`: the search highlight in `search`, the matches in `matches`, which is
 /// empty before and stays so for a window without matches.
 pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search, matches: &mut DrawnMatches) {
-    let buffer = win.read(win::BUFFER);
-    search.buffer = buffer.as_ptr();
     search.line = 0;
     search.first = 0;
     search.attr = window_attr(win, HLF_L);
     if let Some(of) = matches_of(win) {
         *matches = DrawnMatches {
             below: of.partition_point(|item| item.priority <= 0),
-            list: of
-                .into_iter()
-                .map(|of| draw_match(of, buffer.as_ptr()))
-                .collect(),
+            list: of.into_iter().map(draw_match).collect(),
         };
     }
 }
 
-fn draw_match(of: Rc<Match>, buffer: *mut c_void) -> DrawnMatch {
+fn draw_match(of: Rc<Match>) -> DrawnMatch {
     let last = of.last.get();
     let mut search = empty_search();
-    search.buffer = buffer;
     search.start = last.start;
     search.end = last.end;
     search.positional = last.positional;
@@ -627,75 +699,72 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
             return;
         }
     }
-    // SAFETY: `win` is live, `target` holds a `Search` or a drawn match on the main thread,
-    // and memline/regex/compatibility FFI calls receive valid live pointers.
-    unsafe {
-        loop {
-            let s = target.search_mut();
-            if reovim_features::profile::reovim_profile_passed_limit(s.deadline, clock()) {
+    loop {
+        let s = target.search_mut();
+        if reovim_features::profile::reovim_profile_passed_limit(s.deadline, clock()) {
+            s.line = 0;
+            break;
+        }
+        let col = if s.line == 0 {
+            0
+        } else if !reovim_base::option_values::CPOPTIONS.has_flag(b'c')
+            || (s.regexp.end[0].line == 0 && s.regexp.end[0].col <= s.regexp.start[0].col)
+        {
+            let start = s.regexp.start[0].col;
+            let step = with_line(win, n, |line| {
+                let tail = line_tail(line, start);
+                (!tail.is_empty()).then(|| cluster_len(tail))
+            });
+            let Some(step) = step else {
                 s.line = 0;
                 break;
-            }
-            let col = if s.line == 0 {
-                0
-            } else if !reovim_base::option_values::CPOPTIONS.has_flag(b'c')
-                || (s.regexp.end[0].line == 0 && s.regexp.end[0].col <= s.regexp.start[0].col)
-            {
-                let start = s.regexp.start[0].col;
-                let buffer =
-                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(s.buffer).as_live();
-                let step = memline::with_buf_line(buffer, n, |line| {
-                    let tail = line_tail(line, start);
-                    (!tail.is_empty()).then(|| cluster_len(tail))
-                });
-                let Some(step) = step else {
+            };
+            start.wrapping_add(step)
+        } else {
+            s.regexp.end[0].col
+        };
+        s.line = n;
+        let matched = if is_global
+            && s.regexp.prog.is_some()
+            && let Some(hit) = crate::search::patterns::lookup_hl_match(
+                win.read(win::BUFFER).as_ptr(),
+                n,
+                col,
+                s.regexp.ic,
+            ) {
+            match hit {
+                Some((sc, ec)) => {
+                    s.regexp.start[0] = regex::Pos { line: 0, col: sc };
+                    s.regexp.end[0] = regex::Pos { line: 0, col: ec };
+                    1
+                }
+                None => {
                     s.line = 0;
                     break;
-                };
-                start.wrapping_add(step)
-            } else {
-                s.regexp.end[0].col
-            };
-            s.line = n;
-            let matched = if is_global
-                && s.regexp.prog.is_some()
-                && let Some(hit) =
-                    crate::search::patterns::lookup_hl_match(s.buffer, n, col, s.regexp.ic)
-            {
-                match hit {
-                    Some((sc, ec)) => {
-                        s.regexp.start[0] = regex::Pos { line: 0, col: sc };
-                        s.regexp.end[0] = regex::Pos { line: 0, col: ec };
-                        1
-                    }
-                    None => {
+                }
+            }
+        } else {
+            match &mut target {
+                SearchTarget::Global(s) if s.regexp.prog.is_none() => 0,
+                SearchTarget::Global(s) => {
+                    let Some(matched) = search_line(win, s, n, col, before) else {
+                        s.regexp.prog = None;
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true);
                         s.line = 0;
                         break;
-                    }
+                    };
+                    matched
                 }
-            } else {
-                match &mut target {
-                    SearchTarget::Global(s) if s.regexp.prog.is_none() => 0,
-                    SearchTarget::Global(s) => {
-                        let Some(matched) = search_line(win, s, n, col, before) else {
-                            s.regexp.prog = None;
-                            crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true);
-                            s.line = 0;
-                            break;
-                        };
-                        matched
-                    }
-                    SearchTarget::Match(item) => item.search_line(win, n, col, before),
-                }
-            };
-            let s = target.search_mut();
-            if matched == 0 {
-                s.line = 0;
-                break;
+                SearchTarget::Match(item) => item.search_line(win, n, col, before),
             }
-            if match_reaches_min(s, min, matched) {
-                break;
-            }
+        };
+        let s = target.search_mut();
+        if matched == 0 {
+            s.line = 0;
+            break;
+        }
+        if match_reaches_min(s, min, matched) {
+            break;
         }
     }
 }
@@ -817,7 +886,6 @@ pub(crate) fn prepare_search_hl_line(
     win: LiveWindow<'_>,
     n: i32,
     min: i32,
-    text: &mut *mut u8,
     global: &mut Search,
     matches: &mut DrawnMatches,
     attr: &mut i32,
@@ -832,7 +900,6 @@ pub(crate) fn prepare_search_hl_line(
         }
         next_search_hl(win, target.reborrow(), n, min);
         with_line(win, n, |line_bytes| {
-            *text = line_bytes.as_ptr().cast_mut();
             let s = target.search_mut();
             if s.line != 0 && s.line <= n {
                 apply_prepared_line_bounds(win, s, n, is_global);
@@ -874,7 +941,6 @@ pub(crate) fn update_search_hl(
     win: LiveWindow<'_>,
     n: i32,
     col: i32,
-    text: &mut *mut u8,
     global: &mut Search,
     matches: &mut DrawnMatches,
     concealed: &mut i32,
@@ -933,7 +999,6 @@ pub(crate) fn update_search_hl(
                     next_search_hl(win, target.reborrow(), n, col);
                     progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
                     let continued = with_line(win, n, |line_bytes| {
-                        *text = line_bytes.as_ptr().cast_mut();
                         char_length = None;
                         conceal_group = None;
                         let is_global = target.is_global();
