@@ -4,7 +4,7 @@ use super::*;
 use crate::cursor::mouse::control::Command;
 use crate::input::{buffer, buffer::OperatorArguments, state::InputMode};
 use crate::startup::globals_retired as globals;
-use crate::value::normal_mode::retired::callbacks::{self, read_global, swap_global, write_global};
+use crate::value::normal_mode::retired::callbacks;
 use core::mem::size_of;
 use core::ptr::NonNull;
 

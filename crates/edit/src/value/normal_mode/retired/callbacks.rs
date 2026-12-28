@@ -212,30 +212,6 @@ fn build_showcmd_content(
     }
 }
 
-pub(in crate::value::normal_mode) fn read_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<globals::Align8<N>>,
-) -> T {
-    const { assert!(N >= size_of::<T>() && align_of::<T>() <= 8) };
-    // SAFETY: Single-threaded editor runtime; `slot` is an 8-byte-aligned `Align8<N>` of size >= `T`.
-    unsafe { *slot.get().cast_const().cast::<T>() }
-}
-
-pub(in crate::value::normal_mode) fn swap_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<globals::Align8<N>>,
-    value: T,
-) -> T {
-    const { assert!(N >= size_of::<T>() && align_of::<T>() <= 8) };
-    // SAFETY: Single-threaded editor runtime; `slot` is an 8-byte-aligned `Align8<N>` of size >= `T`.
-    unsafe { slot.get().cast::<T>().replace(value) }
-}
-
-pub(in crate::value::normal_mode) fn write_global<T: Copy, const N: usize>(
-    slot: &reovim_base::SyncCell<globals::Align8<N>>,
-    value: T,
-) {
-    let _ = swap_global(slot, value);
-}
-
 fn emsg_cstr(msg: &CStr) {
     crate::message::emsg_cstr(msg);
 }

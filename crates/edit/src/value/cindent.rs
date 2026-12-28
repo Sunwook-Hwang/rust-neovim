@@ -80,21 +80,9 @@ fn cursor_line_bytes() -> Vec<u8> {
     line_bytes(cursor().line)
 }
 
-fn find_match_limit_raw(initc: i32, flags: i32, maxline: i64) -> Option<(Position, *mut Position)> {
-    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and `findmatchlimit` static slot are live.
-    unsafe {
-        let ptr = retired::findmatchlimit(ptr::null_mut(), initc, flags, maxline);
-        if ptr.is_null() {
-            None
-        } else {
-            Some((*ptr, ptr))
-        }
-    }
-}
-
 #[inline]
 fn find_match_limit(initc: i32, flags: i32, maxline: i64) -> Option<Position> {
-    find_match_limit_raw(initc, flags, maxline).map(|(pos, _)| pos)
+    crate::search::patterns::find_match_limit(None, initc, flags, maxline)
 }
 
 #[inline]
@@ -299,17 +287,14 @@ fn ind_find_start_comment() -> Option<Position> {
     find_start_comment_pos(curbuf_live().read(buf::IND_MAXCOMMENT))
 }
 
-fn find_backward_outside_string_raw(
-    initc: u8,
-    max_lines: i32,
-) -> Option<(Position, *mut Position)> {
+fn find_backward_outside_string(initc: u8, max_lines: i32) -> Option<Position> {
     let cur_line = cursor().line;
     let mut limit = i64::from(max_lines);
     loop {
-        let (pos, raw_ptr) = find_match_limit_raw(i32::from(initc), retired::FM_BACKWARD, limit)?;
+        let pos = find_match_limit(i32::from(initc), retired::FM_BACKWARD, limit)?;
         // Check if the match we found is inside a string; if so, restrict search below it.
         if !is_pos_in_string_bytes(&line_bytes(pos.line), pos.col) {
-            return Some((pos, raw_ptr));
+            return Some(pos);
         }
         limit = i64::from(cur_line - pos.line - 1);
         if limit <= 0 {
@@ -318,16 +303,25 @@ fn find_backward_outside_string_raw(
     }
 }
 
-/// Find the start of a comment, not knowing if we are in a comment right now.
-/// Search starts at w_cursor.lnum and goes backwards.
-/// Return NULL when not inside a comment.
+thread_local! {
+    /// What `find_start_comment()` found last, for its C callers.
+    static START_COMMENT: core::cell::Cell<Position> = const { core::cell::Cell::new(Position { line: 0, col: 0, extra: 0 }) };
+}
+
+/// `find_start_comment()`: the start of the comment that the cursor is in, NULL outside of one. The
+/// position is the caller's until the next call.
 fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
-    find_backward_outside_string_raw(b'*', ind_maxcomment).map_or(ptr::null_mut(), |(_, ptr)| ptr)
+    find_start_comment_pos(ind_maxcomment).map_or(ptr::null_mut(), |found| {
+        START_COMMENT.with(|slot| {
+            slot.set(found);
+            slot.as_ptr()
+        })
+    })
 }
 export!(safe reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mut Position);
 
 fn find_start_comment_pos(ind_maxcomment: i32) -> Option<Position> {
-    find_backward_outside_string_raw(b'*', ind_maxcomment).map(|(pos, _)| pos)
+    find_backward_outside_string(b'*', ind_maxcomment)
 }
 
 /// Find the start of a comment or raw string, not knowing if we are in a
@@ -367,7 +361,7 @@ fn ind_find_start_cors(is_raw: Option<&mut i32>) -> Option<Position> {
 /// Find the start of a raw string, not knowing if we are in one right now.
 /// Search starts at w_cursor.lnum and goes backwards.
 fn find_start_rawstring_pos(ind_maxcomment: i32) -> Option<Position> {
-    find_backward_outside_string_raw(b'R', ind_maxcomment).map(|(pos, _)| pos)
+    find_backward_outside_string(b'R', ind_maxcomment)
 }
 
 /// Pure safe core of `skip_string`: returns the byte offset from `bytes[0]` to the

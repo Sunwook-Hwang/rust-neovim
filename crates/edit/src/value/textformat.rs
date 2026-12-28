@@ -143,420 +143,417 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
     // make sure win_charsize() counts correctly
     curwin_live_mut().write(win::LINEBREAK, 0);
 
-    // SAFETY: Single-threaded editor runtime; current buffer/window, cursor, and insert state are live.
-    unsafe {
-        // When 'ai' is off we don't want a space under the cursor to be
-        // deleted.  Replace it with an 'x' temporarily.
-        if curbuf_live().read(buf::AUTOINDENT) == 0
-            && (reovim_base::live_state::mode_state()) & VREPLACE_FLAG == 0
-        {
-            cc = crate::cursor::reovim_gchar_cursor();
-            if white(cc) {
-                save_char = cc;
-                crate::cursor::reovim_pchar_cursor(b'x');
-            }
+    // When 'ai' is off we don't want a space under the cursor to be
+    // deleted.  Replace it with an 'x' temporarily.
+    if curbuf_live().read(buf::AUTOINDENT) == 0
+        && (reovim_base::live_state::mode_state()) & VREPLACE_FLAG == 0
+    {
+        cc = crate::cursor::reovim_gchar_cursor();
+        if white(cc) {
+            save_char = cc;
+            crate::cursor::reovim_pchar_cursor(b'x');
+        }
+    }
+
+    // Repeat breaking lines, until the current line is not too long.
+    #[allow(clippy::while_immutable_condition)]
+    while !(reovim_base::editor_globals::got_int()) {
+        let mut startcol: i32; // Cursor column at entry
+        let mut foundcol: i32; // column for start of spaces
+        let mut end_foundcol: i32 = 0; // column for start of word
+        let mut orig_col: i32 = 0;
+        let mut col: i32;
+        let mut did_do_comment = false;
+
+        let virtcol = crate::input::edit::ui::reovim_get_nolist_virtcol()
+            + crate::value::expression::text::reovim_char2cells(if c != 0 {
+                c
+            } else {
+                crate::cursor::reovim_gchar_cursor()
+            });
+        if virtcol <= textwidth {
+            break;
         }
 
-        // Repeat breaking lines, until the current line is not too long.
-        #[allow(clippy::while_immutable_condition)]
-        while !(reovim_base::editor_globals::got_int()) {
-            let mut startcol: i32; // Cursor column at entry
-            let mut foundcol: i32; // column for start of spaces
-            let mut end_foundcol: i32 = 0; // column for start of word
-            let mut orig_col: i32 = 0;
-            let mut col: i32;
-            let mut did_do_comment = false;
+        if no_leader {
+            do_comments = false;
+        } else if flags & INSCHAR_FORMAT == 0 && has(b'c') {
+            do_comments = true;
+        }
 
-            let virtcol = crate::input::edit::ui::reovim_get_nolist_virtcol()
-                + crate::value::expression::text::reovim_char2cells(if c != 0 {
-                    c
-                } else {
-                    crate::cursor::reovim_gchar_cursor()
-                });
-            if virtcol <= textwidth {
+        // Don't break until after the comment leader
+        if do_comments {
+            leader_len = with_cursor_line(|line| {
+                let length = current_leader_length(line.to_bytes(), false, true);
+                if length != 0 || curbuf_live().read(buf::CINDENT) == 0 {
+                    return length;
+                }
+                // Check for a line comment after code.
+                let start = check_linecomment(line.to_bytes());
+                let comment = usize::try_from(start)
+                    .ok()
+                    .and_then(|start| line.to_bytes().get(start..));
+                match comment.map_or(0, |text| current_leader_length(text, false, true)) {
+                    0 => 0,
+                    length => length + start,
+                }
+            });
+        } else {
+            leader_len = 0;
+        }
+
+        // If the line doesn't start with a comment leader, then don't
+        // start one in a following broken line.  Avoids that a %word
+        // moved to the start of the next line causes all following lines
+        // to start with %.
+        if leader_len == 0 {
+            no_leader = true;
+        }
+        if flags & INSCHAR_FORMAT == 0 && leader_len == 0 && !has(b't') {
+            break;
+        }
+        startcol = cursor().col;
+        if startcol == 0 {
+            break;
+        }
+
+        // find column of textwidth border
+        let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), textwidth);
+        let wantcol = cursor().col;
+
+        set_cursor_col(startcol);
+        foundcol = 0;
+        let mut skip_pos = 0;
+
+        // Find position to break at.
+        // Stop at first entered white when 'formatoptions' has 'v'
+        loop {
+            let cur = cursor();
+            if !((!fo_ins_blank && !has(b'v'))
+                || flags & INSCHAR_FORMAT != 0
+                || cur.line != reovim_base::editor_globals::INSSTART.get().line
+                || cur.col >= reovim_base::editor_globals::INSSTART.get().col)
+            {
                 break;
             }
-
-            if no_leader {
-                do_comments = false;
-            } else if flags & INSCHAR_FORMAT == 0 && has(b'c') {
-                do_comments = true;
-            }
-
-            // Don't break until after the comment leader
-            if do_comments {
-                leader_len = with_cursor_line(|line| {
-                    let length = current_leader_length(line.to_bytes(), false, true);
-                    if length != 0 || curbuf_live().read(buf::CINDENT) == 0 {
-                        return length;
-                    }
-                    // Check for a line comment after code.
-                    let start = check_linecomment(line.to_bytes());
-                    let comment = usize::try_from(start)
-                        .ok()
-                        .and_then(|start| line.to_bytes().get(start..));
-                    match comment.map_or(0, |text| current_leader_length(text, false, true)) {
-                        0 => 0,
-                        length => length + start,
-                    }
-                });
+            if cur.col == startcol && c != 0 {
+                cc = c;
             } else {
-                leader_len = 0;
+                cc = crate::cursor::reovim_gchar_cursor();
             }
+            if whitechar(cc) {
+                // remember position of blank just before text
+                let end_col = cursor().col;
 
-            // If the line doesn't start with a comment leader, then don't
-            // start one in a following broken line.  Avoids that a %word
-            // moved to the start of the next line causes all following lines
-            // to start with %.
-            if leader_len == 0 {
-                no_leader = true;
-            }
-            if flags & INSCHAR_FORMAT == 0 && leader_len == 0 && !has(b't') {
-                break;
-            }
-            startcol = cursor().col;
-            if startcol == 0 {
-                break;
-            }
+                // find start of sequence of blanks
+                let mut wcc = 0; // counter for whitespace chars
+                while cursor().col > 0 && whitechar(cc) {
+                    crate::cursor::reovim_dec_cursor();
+                    cc = crate::cursor::reovim_gchar_cursor();
 
-            // find column of textwidth border
-            let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), textwidth);
-            let wantcol = cursor().col;
+                    // Increment count of how many whitespace chars in this
+                    // group; we only need to know if it's more than one.
+                    if wcc < 2 {
+                        wcc += 1;
+                    }
+                }
+                if cursor().col == 0 && whitechar(cc) {
+                    break; // only spaces in front of text
+                }
 
-            set_cursor_col(startcol);
-            foundcol = 0;
-            let mut skip_pos = 0;
+                // Don't break after a period when 'formatoptions' has 'p' and
+                // there are less than two spaces.
+                if has(b'p') && cc == i32::from(b'.') && wcc < 2 {
+                    continue;
+                }
 
-            // Find position to break at.
-            // Stop at first entered white when 'formatoptions' has 'v'
-            loop {
-                let cur = cursor();
-                if !((!fo_ins_blank && !has(b'v'))
-                    || flags & INSCHAR_FORMAT != 0
-                    || cur.line != reovim_base::editor_globals::INSSTART.get().line
-                    || cur.col >= reovim_base::editor_globals::INSSTART.get().col)
-                {
+                // Don't break until after the comment leader
+                if cursor().col < leader_len {
                     break;
                 }
-                if cur.col == startcol && c != 0 {
-                    cc = c;
-                } else {
-                    cc = crate::cursor::reovim_gchar_cursor();
-                }
-                if whitechar(cc) {
-                    // remember position of blank just before text
-                    let end_col = cursor().col;
 
-                    // find start of sequence of blanks
-                    let mut wcc = 0; // counter for whitespace chars
-                    while cursor().col > 0 && whitechar(cc) {
-                        crate::cursor::reovim_dec_cursor();
-                        cc = crate::cursor::reovim_gchar_cursor();
-
-                        // Increment count of how many whitespace chars in this
-                        // group; we only need to know if it's more than one.
-                        if wcc < 2 {
-                            wcc += 1;
-                        }
-                    }
-                    if cursor().col == 0 && whitechar(cc) {
-                        break; // only spaces in front of text
-                    }
-
-                    // Don't break after a period when 'formatoptions' has 'p' and
-                    // there are less than two spaces.
-                    if has(b'p') && cc == i32::from(b'.') && wcc < 2 {
-                        continue;
-                    }
-
-                    // Don't break until after the comment leader
-                    if cursor().col < leader_len {
-                        break;
-                    }
-
-                    if has(b'1') {
-                        // do not break after one-letter words
-                        if cursor().col == 0 {
-                            break; // one-letter word at begin
-                        }
-                        // do not break "#a b" when 'tw' is 2
-                        if cursor().col <= leader_len {
-                            break;
-                        }
-                        col = cursor().col;
-                        crate::cursor::reovim_dec_cursor();
-                        cc = crate::cursor::reovim_gchar_cursor();
-
-                        if whitechar(cc) {
-                            continue; // one-letter, continue
-                        }
-                        set_cursor_col(col);
-                    }
-
-                    crate::cursor::reovim_inc_cursor();
-
-                    let cur_col = cursor().col;
-                    end_foundcol = end_col + 1;
-                    foundcol = cur_col;
-                    if cur_col <= wantcol {
-                        break;
-                    }
-                } else if (cc >= 0x100 || !retired::utf_allow_break_before(cc)) && fo_multibyte {
-                    let mut ncc: i32;
-                    let mut allow_break: bool;
-
-                    // Break after or before a multi-byte character.
-                    if cursor().col != startcol {
-                        // Don't break until after the comment leader
-                        if cursor().col < leader_len {
-                            break;
-                        }
-                        col = cursor().col;
-                        crate::cursor::reovim_inc_cursor();
-                        ncc = crate::cursor::reovim_gchar_cursor();
-                        allow_break = retired::utf_allow_break(cc, ncc);
-
-                        // If we have already checked this position, skip!
-                        let cur_col = cursor().col;
-                        if cur_col != skip_pos && allow_break {
-                            foundcol = cur_col;
-                            end_foundcol = foundcol;
-                            if cur_col <= wantcol {
-                                break;
-                            }
-                        }
-                        set_cursor_col(col);
-                    }
-
+                if has(b'1') {
+                    // do not break after one-letter words
                     if cursor().col == 0 {
+                        break; // one-letter word at begin
+                    }
+                    // do not break "#a b" when 'tw' is 2
+                    if cursor().col <= leader_len {
                         break;
                     }
-
-                    ncc = cc;
                     col = cursor().col;
-
                     crate::cursor::reovim_dec_cursor();
                     cc = crate::cursor::reovim_gchar_cursor();
 
                     if whitechar(cc) {
-                        continue; // break with space
+                        continue; // one-letter, continue
                     }
-                    // Don't break until after the comment leader.
+                    set_cursor_col(col);
+                }
+
+                crate::cursor::reovim_inc_cursor();
+
+                let cur_col = cursor().col;
+                end_foundcol = end_col + 1;
+                foundcol = cur_col;
+                if cur_col <= wantcol {
+                    break;
+                }
+            } else if (cc >= 0x100 || !retired::utf_allow_break_before(cc)) && fo_multibyte {
+                let mut ncc: i32;
+                let mut allow_break: bool;
+
+                // Break after or before a multi-byte character.
+                if cursor().col != startcol {
+                    // Don't break until after the comment leader
                     if cursor().col < leader_len {
                         break;
                     }
-
-                    set_cursor_col(col);
-                    skip_pos = col;
-
+                    col = cursor().col;
+                    crate::cursor::reovim_inc_cursor();
+                    ncc = crate::cursor::reovim_gchar_cursor();
                     allow_break = retired::utf_allow_break(cc, ncc);
 
-                    // Must handle this to respect line break prohibition.
-                    if allow_break {
-                        foundcol = col;
+                    // If we have already checked this position, skip!
+                    let cur_col = cursor().col;
+                    if cur_col != skip_pos && allow_break {
+                        foundcol = cur_col;
                         end_foundcol = foundcol;
-                    }
-                    if col <= wantcol {
-                        let ncc_allow_break = retired::utf_allow_break_before(ncc);
-
-                        if allow_break {
+                        if cur_col <= wantcol {
                             break;
                         }
-                        if !ncc_allow_break && !fo_rigor_tw {
-                            // Enable at most 1 punct hang outside of textwidth.
-                            if col == startcol {
-                                // We are inserting a non-breakable char, postpone
-                                // line break check to next insert.
-                                foundcol = 0;
-                                end_foundcol = 0;
-                                break;
-                            }
-
-                            // Neither cc nor ncc is NUL if we are here, so
-                            // it's safe to inc_cursor.
-                            crate::cursor::reovim_inc_cursor();
-                            cc = ncc;
-                            ncc = crate::cursor::reovim_gchar_cursor();
-                            // handle insert
-                            ncc = if ncc != 0 { ncc } else { c };
-
-                            allow_break = retired::utf_allow_break(cc, ncc);
-
-                            if allow_break {
-                                // Break only when we are not at end of line.
-                                foundcol = if ncc == 0 { 0 } else { cursor().col };
-                                end_foundcol = foundcol;
-                                break;
-                            }
-                            set_cursor_col(col);
-                        }
                     }
+                    set_cursor_col(col);
                 }
+
                 if cursor().col == 0 {
                     break;
                 }
+
+                ncc = cc;
+                col = cursor().col;
+
                 crate::cursor::reovim_dec_cursor();
-            }
-
-            if foundcol == 0 {
-                // no spaces, cannot break line
-                set_cursor_col(startcol);
-                break;
-            }
-
-            // Going to break the line, remove any "$" now.
-            crate::input::edit::ui::reovim_undisplay_dollar();
-
-            // Offset between cursor position and line break is used by replace
-            // stack functions.  MODE_VREPLACE does not use this, and backspaces
-            // over the text instead.
-            let is_vreplace = (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0;
-            if is_vreplace {
-                orig_col = startcol; // Will start backspacing from here
-            } else {
-                reovim_base::editor_globals::set_replace_offset(startcol - end_foundcol);
-            }
-
-            // adjust startcol for spaces that will be deleted and
-            // characters that will remain on top line
-            set_cursor_col(foundcol);
-            loop {
                 cc = crate::cursor::reovim_gchar_cursor();
-                if !(whitechar(cc) && (!fo_white_par || cursor().col < startcol)) {
+
+                if whitechar(cc) {
+                    continue; // break with space
+                }
+                // Don't break until after the comment leader.
+                if cursor().col < leader_len {
                     break;
                 }
-                crate::cursor::reovim_inc_cursor();
-            }
-            startcol -= cursor().col;
-            startcol = startcol.max(0);
 
-            let saved_text = if is_vreplace {
-                // In MODE_VREPLACE state, we will backspace over the text to be
-                // wrapped, so save a copy now to put on the next line.
-                let cur_pos = cursor();
-                let bytes =
-                    crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_pos.line, |line| {
-                        let start = (cur_pos.col.max(0) as usize).min(line.len());
-                        let take = (startcol.max(0) as usize).min(line.len() - start);
-                        line[start..start + take].to_vec()
-                    });
-                set_cursor_col(orig_col);
+                set_cursor_col(col);
+                skip_pos = col;
 
-                // Backspace over characters that will move to the next line
-                if !fo_white_par {
-                    crate::input::edit::lifecycle::reovim_backspace_until_column(foundcol);
+                allow_break = retired::utf_allow_break(cc, ncc);
+
+                // Must handle this to respect line break prohibition.
+                if allow_break {
+                    foundcol = col;
+                    end_foundcol = foundcol;
                 }
-                bytes
-            } else {
-                // put cursor after pos. to break line
-                if !fo_white_par {
-                    set_cursor_col(foundcol);
-                }
-                Vec::new()
-            };
+                if col <= wantcol {
+                    let ncc_allow_break = retired::utf_allow_break_before(ncc);
 
-            // Split the line just before the margin.
-            // Only insert/delete lines, but don't really redraw the window.
-            let _ = retired::open_line(
-                retired::FORWARD,
-                OPENLINE_DELSPACES
-                    + OPENLINE_MARKFIX
-                    + if fo_white_par { OPENLINE_KEEPTRAIL } else { 0 }
-                    + if do_comments { OPENLINE_DO_COM } else { 0 }
-                    + OPENLINE_FORMAT
-                    + if flags & INSCHAR_COM_LIST != 0 {
-                        OPENLINE_COM_LIST
-                    } else {
-                        0
-                    },
-                if flags & INSCHAR_COM_LIST != 0 {
-                    second_indent
-                } else {
-                    reovim_base::editor_globals::old_indent()
-                },
-                &raw mut did_do_comment,
-            );
-            if flags & INSCHAR_COM_LIST == 0 {
-                reovim_base::editor_globals::set_old_indent(0);
-            }
-
-            // If a comment leader was inserted, may also do this on a following
-            // line.
-            if did_do_comment {
-                no_leader = false;
-            }
-
-            reovim_base::editor_globals::set_replace_offset(0);
-            if first_line {
-                if flags & INSCHAR_COM_LIST == 0 {
-                    // This section is for auto-wrap of numeric lists.  When not
-                    // in insert mode (i.e. format_lines()), the INSCHAR_COM_LIST
-                    // flag will be set and open_line() will handle it (as seen
-                    // above).  The code here (and in get_number_indent()) will
-                    // recognize comments if needed...
-                    if second_indent < 0 && has(b'n') {
-                        second_indent =
-                            crate::value::indent::reovim_get_number_indent(cursor().line - 1);
+                    if allow_break {
+                        break;
                     }
-                    if second_indent >= 0 {
-                        if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
-                            retired::change_indent(retired::INDENT_SET, second_indent, 0, true);
-                        } else if leader_len > 0 && second_indent - leader_len > 0 {
-                            let padding = second_indent - leader_len;
-
-                            // We started at the first_line of a numbered list
-                            // that has a comment.  the open_line() function has
-                            // inserted the proper comment leader and positioned
-                            // the cursor at the end of the split line.  Now we
-                            // add the additional whitespace needed after the
-                            // comment leader for the numbered list.
-                            for _ in 0..padding {
-                                crate::storage::change::insert_text(b" ");
-                            }
-                        } else {
-                            let _ = crate::value::indent::reovim_set_indent(
-                                second_indent,
-                                retired::SIN_CHANGED,
-                            );
+                    if !ncc_allow_break && !fo_rigor_tw {
+                        // Enable at most 1 punct hang outside of textwidth.
+                        if col == startcol {
+                            // We are inserting a non-breakable char, postpone
+                            // line break check to next insert.
+                            foundcol = 0;
+                            end_foundcol = 0;
+                            break;
                         }
+
+                        // Neither cc nor ncc is NUL if we are here, so
+                        // it's safe to inc_cursor.
+                        crate::cursor::reovim_inc_cursor();
+                        cc = ncc;
+                        ncc = crate::cursor::reovim_gchar_cursor();
+                        // handle insert
+                        ncc = if ncc != 0 { ncc } else { c };
+
+                        allow_break = retired::utf_allow_break(cc, ncc);
+
+                        if allow_break {
+                            // Break only when we are not at end of line.
+                            foundcol = if ncc == 0 { 0 } else { cursor().col };
+                            end_foundcol = foundcol;
+                            break;
+                        }
+                        set_cursor_col(col);
                     }
                 }
-                first_line = false;
             }
+            if cursor().col == 0 {
+                break;
+            }
+            crate::cursor::reovim_dec_cursor();
+        }
 
-            if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
-                // In MODE_VREPLACE state we have backspaced over the text to be
-                // moved, now we re-insert it into the new line.
-                crate::storage::change::insert_bytes(&saved_text);
+        if foundcol == 0 {
+            // no spaces, cannot break line
+            set_cursor_col(startcol);
+            break;
+        }
+
+        // Going to break the line, remove any "$" now.
+        crate::input::edit::ui::reovim_undisplay_dollar();
+
+        // Offset between cursor position and line break is used by replace
+        // stack functions.  MODE_VREPLACE does not use this, and backspaces
+        // over the text instead.
+        let is_vreplace = (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0;
+        if is_vreplace {
+            orig_col = startcol; // Will start backspacing from here
+        } else {
+            reovim_base::editor_globals::set_replace_offset(startcol - end_foundcol);
+        }
+
+        // adjust startcol for spaces that will be deleted and
+        // characters that will remain on top line
+        set_cursor_col(foundcol);
+        loop {
+            cc = crate::cursor::reovim_gchar_cursor();
+            if !(whitechar(cc) && (!fo_white_par || cursor().col < startcol)) {
+                break;
+            }
+            crate::cursor::reovim_inc_cursor();
+        }
+        startcol -= cursor().col;
+        startcol = startcol.max(0);
+
+        let saved_text = if is_vreplace {
+            // In MODE_VREPLACE state, we will backspace over the text to be
+            // wrapped, so save a copy now to put on the next line.
+            let cur_pos = cursor();
+            let bytes =
+                crate::cursor::with_buf_line(crate::cursor::curbuf(), cur_pos.line, |line| {
+                    let start = (cur_pos.col.max(0) as usize).min(line.len());
+                    let take = (startcol.max(0) as usize).min(line.len() - start);
+                    line[start..start + take].to_vec()
+                });
+            set_cursor_col(orig_col);
+
+            // Backspace over characters that will move to the next line
+            if !fo_white_par {
+                crate::input::edit::lifecycle::reovim_backspace_until_column(foundcol);
+            }
+            bytes
+        } else {
+            // put cursor after pos. to break line
+            if !fo_white_par {
+                set_cursor_col(foundcol);
+            }
+            Vec::new()
+        };
+
+        // Split the line just before the margin.
+        // Only insert/delete lines, but don't really redraw the window.
+        let _ = crate::storage::change::open::open_line(
+            retired::FORWARD,
+            OPENLINE_DELSPACES
+                + OPENLINE_MARKFIX
+                + if fo_white_par { OPENLINE_KEEPTRAIL } else { 0 }
+                + if do_comments { OPENLINE_DO_COM } else { 0 }
+                + OPENLINE_FORMAT
+                + if flags & INSCHAR_COM_LIST != 0 {
+                    OPENLINE_COM_LIST
+                } else {
+                    0
+                },
+            if flags & INSCHAR_COM_LIST != 0 {
+                second_indent
             } else {
-                // Check if cursor is not past the NUL off the line, cindent
-                // may have added or removed indent.
-                let len = crate::cursor::reovim_get_cursor_line_len();
-                update_cursor(|cur| cur.col = (cur.col + startcol).min(len));
+                reovim_base::editor_globals::old_indent()
+            },
+            Some(&mut did_do_comment),
+        );
+        if flags & INSCHAR_COM_LIST == 0 {
+            reovim_base::editor_globals::set_old_indent(0);
+        }
+
+        // If a comment leader was inserted, may also do this on a following
+        // line.
+        if did_do_comment {
+            no_leader = false;
+        }
+
+        reovim_base::editor_globals::set_replace_offset(0);
+        if first_line {
+            if flags & INSCHAR_COM_LIST == 0 {
+                // This section is for auto-wrap of numeric lists.  When not
+                // in insert mode (i.e. format_lines()), the INSCHAR_COM_LIST
+                // flag will be set and open_line() will handle it (as seen
+                // above).  The code here (and in get_number_indent()) will
+                // recognize comments if needed...
+                if second_indent < 0 && has(b'n') {
+                    second_indent =
+                        crate::value::indent::reovim_get_number_indent(cursor().line - 1);
+                }
+                if second_indent >= 0 {
+                    if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
+                        retired::change_indent(retired::INDENT_SET, second_indent, 0, true);
+                    } else if leader_len > 0 && second_indent - leader_len > 0 {
+                        let padding = second_indent - leader_len;
+
+                        // We started at the first_line of a numbered list
+                        // that has a comment.  the open_line() function has
+                        // inserted the proper comment leader and positioned
+                        // the cursor at the end of the split line.  Now we
+                        // add the additional whitespace needed after the
+                        // comment leader for the numbered list.
+                        for _ in 0..padding {
+                            crate::storage::change::insert_text(b" ");
+                        }
+                    } else {
+                        let _ = crate::value::indent::reovim_set_indent(
+                            second_indent,
+                            retired::SIN_CHANGED,
+                        );
+                    }
+                }
             }
-
-            haveto_redraw = true;
-            crate::input::edit::reovim_set_can_cindent(true);
-            // moved the cursor, don't autoindent or cindent now
-            reovim_base::editor_globals::set_did_ai(false);
-            reovim_base::editor_globals::set_did_si(false);
-            reovim_base::editor_globals::set_can_si(false);
-            reovim_base::editor_globals::set_can_si_back(false);
-            crate::input::os::reovim_line_breakcheck();
+            first_line = false;
         }
 
-        if save_char != 0 {
-            // put back space after cursor
-            crate::cursor::reovim_pchar_cursor(save_char as u8);
+        if (reovim_base::live_state::mode_state()) & VREPLACE_FLAG != 0 {
+            // In MODE_VREPLACE state we have backspaced over the text to be
+            // moved, now we re-insert it into the new line.
+            crate::storage::change::insert_bytes(&saved_text);
+        } else {
+            // Check if cursor is not past the NUL off the line, cindent
+            // may have added or removed indent.
+            let len = crate::cursor::reovim_get_cursor_line_len();
+            update_cursor(|cur| cur.col = (cur.col + startcol).min(len));
         }
 
-        // Before the topline: its line heights are the ones with 'linebreak'.
-        curwin_live_mut().write(win::LINEBREAK, has_lbr);
+        haveto_redraw = true;
+        crate::input::edit::reovim_set_can_cindent(true);
+        // moved the cursor, don't autoindent or cindent now
+        reovim_base::editor_globals::set_did_ai(false);
+        reovim_base::editor_globals::set_did_si(false);
+        reovim_base::editor_globals::set_can_si(false);
+        reovim_base::editor_globals::set_can_si_back(false);
+        crate::input::os::reovim_line_breakcheck();
+    }
 
-        if !format_only && haveto_redraw {
-            crate::cursor::viewport::scroll::update_topline(crate::cursor::curwin());
-            retired::redraw_curbuf_later(retired::UPD_VALID);
-        }
+    if save_char != 0 {
+        // put back space after cursor
+        crate::cursor::reovim_pchar_cursor(save_char as u8);
+    }
+
+    // Before the topline: its line heights are the ones with 'linebreak'.
+    curwin_live_mut().write(win::LINEBREAK, has_lbr);
+
+    if !format_only && haveto_redraw {
+        crate::cursor::viewport::scroll::update_topline(crate::cursor::curwin());
+        retired::redraw_curbuf_later(retired::UPD_VALID);
     }
 }
 export!(safe reovim_internal_format,internal_format,(textwidth:i32,second_indent:i32,flags:i32,format_only:bool,c:i32) -> ());

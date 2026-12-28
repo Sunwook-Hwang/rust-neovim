@@ -435,18 +435,6 @@ fn set_compl_original(value: StateText) {
     compl_state(|s| s.orig_text.replace(value));
 }
 
-/// # Safety
-/// If `ptr` is non-null, it must point to a NUL-terminated C string valid for `'a`.
-#[inline]
-unsafe fn cstr_bytes_opt<'a>(ptr: *const u8) -> Option<&'a [u8]> {
-    if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: Caller guarantees `ptr` points to a NUL-terminated C string valid for `'a`.
-        Some(unsafe { CStr::from_ptr(ptr.cast()).to_bytes() })
-    }
-}
-
 /// Pure Safe Rust encoder converting wide completion codepoints into UTF-8 bytes via `encode_char`.
 fn encode_wide_chars_into_vec(
     wide: &[i32],
@@ -894,15 +882,13 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn live_ref<'a, Tag>(r: TypedRef<Tag>) -> LiveRef<'a, Tag> {
-        // SAFETY: `TypedRef<Tag>` carries a live native editor pointer on the main thread.
-        unsafe { r.as_live() }
+    pub(super) fn live_buffer<'a>(buffer: BufferRef) -> LiveBuffer<'a> {
+        buffer.live().expect("a completed buffer is open")
     }
 
     #[inline]
-    pub(super) fn live_ref_mut<'a, Tag>(r: TypedRef<Tag>) -> LiveRefMut<'a, Tag> {
-        // SAFETY: `TypedRef<Tag>` carries a live writable native editor pointer on the main thread.
-        unsafe { r.as_live_mut() }
+    pub(super) fn live_window<'a>(window: WindowRef) -> LiveWindow<'a> {
+        window.live().expect("the window of a completion is open")
     }
 
     #[inline]
@@ -1009,8 +995,7 @@ pub(crate) mod host {
         end: i32,
     ) -> Vec<crate::storage::undo::UndoObject> {
         let mut marks = Vec::new();
-        // SAFETY: `BufferRef` guarantees `buffer` is live.
-        let mut buf = unsafe { LiveBufferMut::from_raw(buffer.as_ptr()) }.expect("a live buffer");
+        let mut buf = buffer.live_mut().expect("the completed buffer is open");
         reovim_display::extmark::extmark_splice_delete(
             &mut buf,
             row,
@@ -1080,7 +1065,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) fn scan_buffer_message(buffer: BufferRef) {
         let mut buf = [0u8; 1025];
-        let lb = live_ref(buffer);
+        let lb = live_buffer(buffer);
         let name = lb
             .read_cstr(buf::FNAME)
             .map(|name| lb.read_cstr(buf::SFNAME).unwrap_or(name))
@@ -1169,7 +1154,7 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn changed_line(win: WindowRef) {
         win_flags_and_not(
-            live_ref(win),
+            live_window(win),
             crate::cursor::VALID_WROW
                 | crate::cursor::VALID_WCOL
                 | crate::cursor::VALID_VIRTCOL
@@ -1228,7 +1213,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn with_buf_line<R>(buffer: BufferRef, line: i32, f: impl FnOnce(&[u8]) -> R) -> R {
-        crate::storage::memline::with_buf_line(live_ref(buffer), line, f)
+        crate::storage::memline::with_buf_line(live_buffer(buffer), line, f)
     }
 
     pub(crate) use crate::value::mbyte::reovim_mb_islower as is_lower;
@@ -1317,14 +1302,6 @@ pub(crate) mod host {
     #[inline]
     pub(super) fn delay(ms: u64, ignore_input: bool) {
         crate::os_time::entry_os_delay(ms, ignore_input)
-    }
-
-    #[inline]
-    pub(super) fn xfree(ptr: *mut c_void) {
-        if !ptr.is_null() {
-            // SAFETY: Caller passes an `xmalloc`-owned pointer (or null, handled above).
-            unsafe { crate::allocation::xfree(ptr) }
-        }
     }
 
     #[inline]
@@ -1422,7 +1399,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn validate_cursor(win: WindowRef) {
-        crate::cursor::viewport::validate_cursor_win(live_ref(win));
+        crate::cursor::viewport::validate_cursor_win(live_window(win));
     }
 
     #[inline]
@@ -1483,7 +1460,7 @@ pub(crate) mod host {
         direction: i32,
         pat: &[u8],
     ) -> i32 {
-        let buffer = live_ref(buffer);
+        let buffer = live_buffer(buffer);
         i32::from(crate::search::patterns::search_for_exact_line(
             buffer, pos, direction, pat,
         ))
@@ -1526,7 +1503,7 @@ pub(crate) mod host {
         let mut current = *pos;
         let mut looped = false;
         let whole = super::compl_state(|s| s.mode.get()) == 3;
-        let line_count = host::live_ref(buffer).line_count();
+        let line_count = host::live_buffer(buffer).line_count();
         let end = if buffer == curbuf().raw() {
             start
         } else {
@@ -2357,11 +2334,11 @@ fn ins_compl_update_sequence_numbers() {
 }
 
 pub(super) fn local_function(buffer: BufferRef, index: usize) -> *mut u8 {
-    host::live_ref(buffer).text_ptr(host::buf_func_str(index))
+    host::live_buffer(buffer).text_ptr(host::buf_func_str(index))
 }
 
 fn local_function_bytes(buffer: BufferRef, index: usize) -> reovim_base::option_text::OptionBytes {
-    host::live_ref(buffer).read_cstr_bytes(host::buf_func_str(index))
+    host::live_buffer(buffer).read_cstr_bytes(host::buf_func_str(index))
 }
 
 fn set_option_callback(args: &mut crate::options::OptionSet<'_>, which: CallbackUse) -> *const u8 {
@@ -3523,7 +3500,7 @@ fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
         loop {
             let cur_scan = compl_state(|s| s.scan_window.get());
             let next_win = cur_scan
-                .and_then(|w| host::live_ref(w).next())
+                .and_then(|w| host::live_window(w).next())
                 .map(|w| w.raw())
                 .or_else(|| {
                     crate::value::window::host::windows_live_iter()
@@ -3534,7 +3511,7 @@ fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
             let Some(next_win) = next_win else {
                 break;
             };
-            let lw = host::live_ref(next_win);
+            let lw = host::live_window(next_win);
             let win_buf = lw.buffer();
             let scanned = win_buf.is_some_and(|b| b.read(host::buf_scanned()));
             if next_win == cur_win.raw() || (!scanned && lw.is_focusable()) {
@@ -3546,7 +3523,7 @@ fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
     let mut cur = buffer.get().map(LiveBuffer::raw);
     loop {
         let next = cur
-            .and_then(|b| host::live_ref(b).next())
+            .and_then(|b| host::live_buffer(b).next())
             .or_else(|| host::all_buffers().next())
             .map(|b| b.raw());
         cur = next;
@@ -3554,7 +3531,7 @@ fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
         if bref == cur_buf.raw() {
             return Some(bref);
         }
-        let lb = host::live_ref(bref);
+        let lb = host::live_buffer(bref);
         let listed = lb.read(buf::LISTED) != 0;
         let memline_null = lb.read(host::buf_memline()).is_null();
         let skip = if flag == b'U' as i32 {
@@ -6748,7 +6725,7 @@ fn with_next_word_or_line<R>(
     f: impl FnOnce(NextText<'_>) -> R,
 ) -> Option<R> {
     let col = position.col.max(0) as usize;
-    let line_count = host::live_ref(buffer).line_count();
+    let line_count = host::live_buffer(buffer).line_count();
     let mode = compl_state(|s| s.mode.get());
     let cont = compl_state(|s| s.continuation.get());
     let g = host::ComplGlobals::read();
@@ -6875,7 +6852,7 @@ fn process_next_cpt_value(
         mode = 0;
     } else if !skip && !expired && matches!(source, b'b' | b'u' | b'w' | b'U') {
         let next_buf = ins_compl_next_buf(state.get().buffer, i32::from(source));
-        state.update(|ns| ns.buffer = BufferNumber::of_opt(next_buf.map(host::live_ref)));
+        state.update(|ns| ns.buffer = BufferNumber::of_opt(next_buf.map(host::live_buffer)));
         if next_buf == Some(cur.raw()) {
             let mut scratch = [0u8; 512];
             let (_, consumed) = crate::text::copy_option_part_bytes(&rem_bytes, b",", &mut scratch);
@@ -6884,7 +6861,7 @@ fn process_next_cpt_value(
             state.update(|ns| ns.found_all = true);
             result = 2;
         } else if let Some(bref) = next_buf {
-            let lb = host::live_ref(bref);
+            let lb = host::live_buffer(bref);
             if !lb.read(host::buf_memline()).is_null() {
                 compl_state(|s| s.started.set(true));
                 let lcount = lb.line_count();
@@ -6998,7 +6975,7 @@ fn get_next_default_completion(
     };
     let pattern = compl_pattern();
     let _smart_guard = reovim_base::option_values::SMARTCASE.restore_on_drop();
-    if host::live_ref(buf_ref).read(host::buf_infer_case()) != 0 {
+    if host::live_buffer(buf_ref).read(host::buf_infer_case()) != 0 {
         reovim_base::option_values::SMARTCASE.set(false);
     }
     let _wrap_guard = reovim_base::option_values::WRAPSCAN.restore_on_drop();
@@ -7053,7 +7030,7 @@ fn get_next_default_completion(
         reovim_base::editor_globals::add_msg_silent(1);
         let indexed = index_query.as_ref().and_then(|query| {
             super::word_index::next_match(
-                host::live_ref(buf_ref),
+                host::live_buffer(buf_ref),
                 cur,
                 query,
                 (cur_pos.line, cur_pos.col),
@@ -7090,7 +7067,7 @@ fn get_next_default_completion(
         } else if matches!(mode, 3 | 16) || cont & 16 != 0 {
             host::exact_line_search(buf_ref, &mut cur_pos, dir, &pattern)
         } else {
-            host::word_search(host::live_ref(buf_ref), &mut cur_pos, dir, &pattern)
+            host::word_search(host::live_buffer(buf_ref), &mut cur_pos, dir, &pattern)
         };
         reovim_base::editor_globals::add_msg_silent(-1);
         state.set_cur_pos(cur_pos);
@@ -7130,7 +7107,7 @@ fn get_next_default_completion(
             continue;
         }
         let filename = (!current)
-            .then(|| host::live_ref(buf_ref).read_cstr(buf::SFNAME))
+            .then(|| host::live_buffer(buf_ref).read_cstr(buf::SFNAME))
             .flatten();
         let filename_opt = filename.as_deref().map(CStr::to_bytes);
         let ic_now = host::ComplGlobals::read().ignore_case;
@@ -7241,7 +7218,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
     let mut start = initial;
     if !compl_state(|s| s.started.get()) {
         for lb in host::all_buffers() {
-            host::live_ref_mut(lb.raw()).write(host::buf_scanned(), false);
+            lb.to_mut().write(host::buf_scanned(), false);
         }
         if !compl_state(|s| s.next_state_cleared.replace(true)) {
             state.update(|ns| *ns = NextState::START);
