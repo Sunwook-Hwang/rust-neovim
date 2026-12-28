@@ -65,10 +65,10 @@ impl Value {
 
 /// Gives back one of several references to a container. False when it is the last one, or when the
 /// container has items and this release is already at work on it.
-fn give_back(refs: &mut i32, empty: bool, being_released: bool) -> bool {
-    let shared = *refs > 1 && (empty || !being_released);
+fn give_back(refs: &Cell<i32>, empty: bool, being_released: bool) -> bool {
+    let shared = refs.get() > 1 && (empty || !being_released);
     if shared {
-        *refs -= 1;
+        refs.update(|count| count - 1);
     }
     shared
 }
@@ -87,22 +87,16 @@ fn release_dict(stack: &mut Vec<ClearFrame>, dict: OwnedDict, copy_id: i32) {
     });
 }
 
-/// Gives back the last reference to `list` when none of its values holds another. False, with nothing done,
-/// when one is not. On its own, so that a shared container does not pay for the loop.
+/// Whether none of the values in `list` holds another container. On its own, so that a shared
+/// container does not pay for the loop.
 #[inline(never)]
-fn release_leaves(list: &mut List) -> bool {
-    let flat = list
-        .iter()
+fn is_flat_list(list: &List) -> bool {
+    list.iter()
         .try_each(|value| match value.holds_nothing() {
             true => ControlFlow::Continue(()),
             false => ControlFlow::Break(()),
         })
-        .is_continue();
-    if flat {
-        // SAFETY: the caller gives up its reference to the live list.
-        drop(unsafe { OwnedList::from_raw(list) });
-    }
-    flat
+        .is_continue()
 }
 
 /// Releases a value when that takes no walk over what is below it: a text, a Blob, a flat List,
@@ -118,17 +112,18 @@ fn release_at_once(value: &mut Value, walk: Option<i32>) -> bool {
             TypedPayload::Blob(blob) => drop(OwnedBlob::from_raw(blob)),
             TypedPayload::List(list) => match list.as_mut() {
                 Some(list) if !list.items.is_empty() => {
-                    if !give_back(&mut list.refs, false, walk == Some(list.copy_id.get()))
-                        && !release_leaves(list)
-                    {
-                        return false;
+                    if !give_back(&list.refs, false, walk == Some(list.copy_id.get())) {
+                        if !is_flat_list(list) {
+                            return false;
+                        }
+                        drop(OwnedList::from_raw(list));
                     }
                 }
                 _ => drop(OwnedList::from_raw(list)),
             },
             TypedPayload::Dict(dict) => match dict.as_mut() {
                 Some(dict) if !dict.is_empty() => {
-                    if !give_back(&mut dict.refs, false, walk == Some(dict.copy_id.get())) {
+                    if !give_back(&dict.refs, false, walk == Some(dict.copy_id.get())) {
                         return false;
                     }
                 }
@@ -259,12 +254,12 @@ fn release_graph(value: &mut Value, copy_id: i32) {
                         }
                     }
                     PartialClearStage::Dict => {
-                        if let Some(mut dict) = partial.dict.take() {
+                        if let Some(dict) = partial.dict.take() {
                             let empty = dict.is_empty();
                             let being_released = dict.copy_id.get() == copy_id;
                             // Of a cycle, the frame further up releases the dictionary.
                             let cycle = !empty && being_released;
-                            if cycle || give_back(&mut dict.refs, empty, being_released) {
+                            if cycle || give_back(&dict.refs, empty, being_released) {
                                 dict.into_raw();
                             } else {
                                 release_dict(&mut stack, dict, copy_id);
@@ -320,9 +315,9 @@ mod tests {
             (3, false, true, None),
             (1, true, false, None),
         ] {
-            let mut count = refs;
-            assert_eq!(give_back(&mut count, empty, being_released), left.is_some());
-            assert_eq!(count, left.unwrap_or(refs));
+            let count = Cell::new(refs);
+            assert_eq!(give_back(&count, empty, being_released), left.is_some());
+            assert_eq!(count.get(), left.unwrap_or(refs));
         }
     }
 }

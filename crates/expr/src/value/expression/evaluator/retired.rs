@@ -67,9 +67,16 @@ pub extern "C-unwind" fn timer_teardown() {
 /// # Safety
 /// `arg` points to a cursor into a terminated text; `context` is null or a live evaluation argument.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn skip_expr(arg: *mut *mut u8, context: *mut EvalArg) -> i32 {
-    // SAFETY: the caller keeps the contract above.
-    unsafe { super::reovim_skip_expr(arg, context) }
+pub unsafe extern "C-unwind" fn skip_expr(arg: *mut *mut u8, _context: *mut EvalArg) -> i32 {
+    // SAFETY: the caller keeps the contract above: `*arg` points to a NUL-terminated string,
+    // and `pos <= text.to_bytes().len()`.
+    unsafe {
+        let start = *arg;
+        let text = core::ffi::CStr::from_ptr(start.cast());
+        let (ok, pos) = super::skip_expr_text(text);
+        *arg = start.add(pos);
+        i32::from(ok)
+    }
 }
 /// `eval_foldexpr()` of the retired `eval.c`.
 ///
@@ -117,7 +124,7 @@ pub unsafe extern "C-unwind" fn eval_call_provider(
             core::ffi::CStr::from_ptr(key.cast()),
             (!method.is_null()).then(|| core::ffi::CStr::from_ptr(method.cast())),
             arguments
-                .as_mut()
+                .as_ref()
                 .map(crate::value::owned::OwnedList::share),
         )
     };

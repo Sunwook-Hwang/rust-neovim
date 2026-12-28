@@ -5,9 +5,9 @@
 use crate::SyncCell;
 use crate::typed_refs::{BufferTag, EntitySlot, WindowTag};
 use core::cell::Cell;
-#[cfg(windows)]
-use core::sync::atomic::AtomicU8;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicU64};
+#[cfg(windows)]
+use core::sync::atomic::{AtomicPtr, AtomicU8};
 
 #[repr(C, align(8))]
 pub struct Align8<const N: usize>(pub [u8; N]);
@@ -152,7 +152,7 @@ pub static windowsVersion: Align8<22> = Align8([0; 22]);
 pub static p_ssl: AtomicI32 = AtomicI32::new(0);
 
 #[cfg(windows)]
-pub static p_csl: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub static p_csl: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 
 #[cfg(windows)]
 pub static psepc: AtomicU8 = AtomicU8::new(b'\\');

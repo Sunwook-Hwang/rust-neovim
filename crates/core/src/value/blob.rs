@@ -10,7 +10,7 @@ use core::ptr;
 #[derive(Default)]
 pub struct Blob {
     pub bytes: Vec<u8>,
-    pub refs: i32,
+    pub refs: Cell<i32>,
     pub lock: i32,
 }
 
@@ -44,8 +44,8 @@ impl Blob {
 
 impl Counted for Blob {
     #[inline]
-    fn count(&mut self) -> &Cell<i32> {
-        Cell::from_mut(&mut self.refs)
+    fn count(&self) -> &Cell<i32> {
+        &self.refs
     }
 
     fn dispose(&'static mut self) {

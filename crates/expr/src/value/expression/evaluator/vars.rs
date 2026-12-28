@@ -458,7 +458,7 @@ pub fn vim_var_list(index: i32) -> *mut List {
 }
 /// A reference to the List that a `v:` variable holds; `None` when it holds none.
 pub fn share_vim_list(index: i32) -> Option<OwnedList> {
-    with_vim_value_mut(index, |value| value.as_list_mut().map(OwnedList::share)).flatten()
+    with_vim_value(index, |value| value.as_list().map(OwnedList::share)).flatten()
 }
 /// A reference to the dictionary of `g:`.
 pub fn global_variables() -> OwnedDict {
@@ -471,10 +471,8 @@ pub(super) fn vim_var_dict(index: i32) -> *mut Dict {
 }
 /// A reference to the dictionary of `v:event`.
 pub fn event_dict() -> crate::value::owned::OwnedDict {
-    with_vim_value_mut(retired::reovim_vars_init_indices[4], |event| {
-        event
-            .as_dict_mut()
-            .map(crate::value::owned::OwnedDict::share)
+    with_vim_value(retired::reovim_vars_init_indices[4], |event| {
+        event.as_dict().map(crate::value::owned::OwnedDict::share)
     })
     .flatten()
     .expect("v:event always is a dictionary")

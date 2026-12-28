@@ -368,7 +368,7 @@ impl DictWalk {
             at: usize::MAX,
             left: dict.len(),
             item: 0,
-            freed_by_maker: dict.refs == 0,
+            freed_by_maker: dict.refs.get() == 0,
             lock: dict.lock,
             changed: dict.table.changes(),
             dict: Some(OwnedDict::share(dict)),

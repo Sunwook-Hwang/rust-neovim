@@ -433,12 +433,8 @@ pub(crate) fn func_ref(name: &CStr) {
     if !is_counted_name(bytes) {
         return;
     }
-    match functions::find(bytes) {
-        Some(function) => {
-            function.into_raw();
-        }
-        None if bytes[0].is_ascii_digit() => safe_tv::emit_internal_error(c"func_ref()"),
-        None => {}
+    if !functions::add_name_ref(bytes) && bytes[0].is_ascii_digit() {
+        safe_tv::emit_internal_error(c"func_ref()");
     }
 }
 
@@ -448,14 +444,9 @@ pub(crate) fn func_unref(name: &CStr) {
     if !is_counted_name(bytes) {
         return;
     }
-    match functions::find(bytes) {
-        // The reference of the name, besides the one that `find()` gave.
-        Some(function) => function.refs.update(|refs| refs - 1),
-        None if bytes[0].is_ascii_digit() => {
-            safe_tv::emit_internal_error(c"func_unref()");
-            std::process::abort();
-        }
-        None => {}
+    if !functions::release_name_ref(bytes) && bytes[0].is_ascii_digit() {
+        safe_tv::emit_internal_error(c"func_unref()");
+        std::process::abort();
     }
 }
 
@@ -1215,7 +1206,7 @@ pub fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> CStr
     let function = FunctionRef::from(function);
     functions::list(&function);
     let name = function.name.clone();
-    function.into_raw();
+    functions::add_name_ref(name.to_bytes());
     name
 }
 
@@ -3265,7 +3256,7 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
         }
         if in_dict {
             // The item has the reference: its name is that of the function.
-            function.into_raw();
+            functions::add_name_ref(function.name.to_bytes());
         }
     }
     reovim_base::editor_globals::set_did_emsg(

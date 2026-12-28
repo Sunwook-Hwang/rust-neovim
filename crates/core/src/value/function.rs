@@ -1,7 +1,7 @@
 //! The references that Funcrefs and partials have to the functions which they call.
 use super::abi_types::ScriptContext;
 use super::expr_types::{Function, FunctionProfile};
-use super::owned::{Counted, Owned};
+use crate::allocation::HeapText;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_e_func_ref, reovim_upcall_l4e_e_func_unref,
     reovim_upcall_l4e_x_clear_function,
@@ -9,32 +9,38 @@ use crate::upcalls_l4_eval::{
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
-use core::ptr::NonNull;
+use core::ops::Deref;
 use reovim_base::hash::hash_bytes;
 use reovim_base::table::{Named, Place, Table};
 use std::ffi::CString;
+use std::rc::{Rc, Weak};
 
 /// The name of a function, as a Funcref has it. The name of a numbered function or a lambda counts
 /// as a reference to that function.
-pub struct FunctionName(pub(super) NonNull<u8>);
+pub struct FunctionName(Option<HeapText>);
 
 impl FunctionName {
     #[inline]
     pub fn new(name: &CStr) -> Self {
         reovim_upcall_l4e_e_func_ref(name);
-        Self(NonNull::new(super::duplicate_bytes(name.to_bytes())).expect("a copy"))
+        Self(Some(HeapText::from(name)))
+    }
+
+    /// Wraps an already-owned heap function name.
+    #[inline]
+    pub(super) const fn from_heap(text: HeapText) -> Self {
+        Self(Some(text))
     }
 
     /// Hands the name with its reference to the caller.
     #[inline]
-    pub fn into_raw(self) -> *mut u8 {
-        core::mem::ManuallyDrop::new(self).0.as_ptr()
+    pub fn into_raw(mut self) -> *mut u8 {
+        HeapText::raw_or_null(self.0.take())
     }
 
     #[inline]
     pub fn as_cstr(&self) -> &CStr {
-        // SAFETY: the text is NUL-terminated and lives as long as this.
-        unsafe { CStr::from_ptr(self.0.as_ptr().cast()) }
+        self.0.as_deref().unwrap_or(c"")
     }
 }
 
@@ -54,18 +60,25 @@ impl Clone for FunctionName {
 impl Drop for FunctionName {
     #[inline]
     fn drop(&mut self) {
-        reovim_upcall_l4e_e_func_unref(self.as_cstr());
-        let name = self.0.as_ptr();
-        if !core::ptr::eq(name, super::host::empty()) {
-            // SAFETY: this owns the text, which is on the C heap unless it is the shared empty one.
-            unsafe { crate::allocation::xfree(name.cast()) };
+        if let Some(name) = self.0.take() {
+            reovim_upcall_l4e_e_func_unref(&name);
         }
     }
 }
 
 /// A counted reference to a function, which stays when its name is given to another one. The last
 /// reference frees the function; a call has one of its own.
-pub type FunctionRef = Owned<Function>;
+#[derive(Clone)]
+pub struct FunctionRef(Rc<Function>);
+
+impl Deref for FunctionRef {
+    type Target = Function;
+
+    #[inline]
+    fn deref(&self) -> &Function {
+        &self.0
+    }
+}
 
 impl Function {
     /// A function without arguments and lines, which no table has yet.
@@ -81,7 +94,7 @@ impl Function {
             lua_ref: Cell::new(0),
             profile: RefCell::new(FunctionProfile::NONE),
             script,
-            refs: Cell::new(1),
+            name_refs: Cell::new(0),
             scoped: RefCell::new(None),
             name,
             expanded_name: None,
@@ -95,38 +108,39 @@ impl Function {
     }
 }
 
+impl Drop for Function {
+    #[inline]
+    fn drop(&mut self) {
+        // From here on no name leads to the function.
+        drop(unlist(self));
+        reovim_upcall_l4e_x_clear_function(self);
+    }
+}
+
 impl FunctionRef {
     pub fn name(&self) -> &CStr {
         &self.name
     }
 
+    /// Raw identity address of the underlying function.
+    #[inline]
+    pub fn as_ptr(&self) -> *const Function {
+        Rc::as_ptr(&self.0)
+    }
+
     /// How many references there are besides this one.
     pub fn others(&self) -> i32 {
-        self.refs.get() - 1
+        let name_refs = self.name_refs.get();
+        let total = Rc::strong_count(&self.0) + name_refs - usize::from(name_refs > 0);
+        (total - 1) as i32
     }
 }
 
 impl From<Function> for FunctionRef {
     fn from(function: Function) -> Self {
-        function.refs.set(0);
+        function.name_refs.set(0);
         function.listed.set(false);
-        Self::share(Box::leak(Box::new(function)))
-    }
-}
-
-impl Counted for Function {
-    #[inline]
-    fn count(&mut self) -> &Cell<i32> {
-        &self.refs
-    }
-
-    #[inline]
-    fn dispose(&'static mut self) {
-        // From here on no name leads to the function.
-        drop(unlist(self));
-        reovim_upcall_l4e_x_clear_function(self);
-        // SAFETY: every function is made as a box, and nothing refers to this one any more.
-        drop(unsafe { Box::from_raw(self) });
+        Self(Rc::new(function))
     }
 }
 
@@ -137,31 +151,99 @@ pub const fn is_counted_name(name: &[u8]) -> bool {
     matches!(name, [b'0'..=b'9', ..] | [b'<', b'l', ..])
 }
 
+/// Short inline name storage for counted entries (`123`, `<lambda>42`) so `FUNCTIONS` lookup needs
+/// no heap allocation and no raw pointer into a `Weak<Function>`.
+enum ShortName {
+    Inline(u8, [u8; 23]),
+    Heap(Box<[u8]>),
+}
+
+impl ShortName {
+    fn new(bytes: &[u8]) -> Self {
+        if bytes.len() <= 23 {
+            let mut buf = [0u8; 23];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline(bytes.len() as u8, buf)
+        } else {
+            Self::Heap(bytes.into())
+        }
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Inline(len, buf) => &buf[..usize::from(*len)],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+}
+
 /// A function in the table.
 enum Listed {
     /// The table has a reference of its own.
     Named(FunctionRef),
-    /// A reference that does not count: the function leaves the table when its last other one goes.
-    Counted(ManuallyDrop<FunctionRef>),
+    /// A weak reference: the function leaves the table when its last strong reference goes.
+    /// `held` keeps one strong reference alive while `function.name_refs > 0` (`func_ref`).
+    Counted {
+        name: ShortName,
+        weak: Weak<Function>,
+        held: Option<FunctionRef>,
+    },
 }
 
 impl Listed {
     fn new(function: &FunctionRef) -> Self {
         function.listed.set(true);
         if is_counted_name(function.name.to_bytes()) {
-            let uncounted = function.clone();
-            uncounted.refs.update(|refs| refs - 1);
-            Self::Counted(ManuallyDrop::new(uncounted))
+            let held = (function.name_refs.get() > 0).then(|| function.clone());
+            Self::Counted {
+                name: ShortName::new(function.name.to_bytes()),
+                weak: Rc::downgrade(&function.0),
+                held,
+            }
         } else {
             Self::Named(function.clone())
         }
     }
 
     #[inline]
-    fn function(&self) -> &FunctionRef {
+    fn upgrade(&self) -> Option<FunctionRef> {
         match self {
-            Self::Named(function) => function,
-            Self::Counted(function) => function,
+            Self::Named(function) => Some(function.clone()),
+            Self::Counted { weak, .. } => weak.upgrade().map(FunctionRef),
+        }
+    }
+
+    fn add_name_ref(&mut self) -> bool {
+        match self {
+            Self::Named(_) => true,
+            Self::Counted { weak, held, .. } => {
+                let Some(function) = weak.upgrade().map(FunctionRef) else {
+                    return false;
+                };
+                let refs = function.name_refs.get();
+                function.name_refs.set(refs + 1);
+                if refs == 0 {
+                    *held = Some(function);
+                }
+                true
+            }
+        }
+    }
+
+    fn release_name_ref(&mut self) -> (bool, Option<FunctionRef>) {
+        match self {
+            Self::Named(_) => (true, None),
+            Self::Counted { weak, held, .. } => {
+                let Some(function) = weak.upgrade() else {
+                    return (false, held.take());
+                };
+                let refs = function.name_refs.get();
+                let next = refs.saturating_sub(1);
+                function.name_refs.set(next);
+                let dropped = if next == 0 { held.take() } else { None };
+                (true, dropped)
+            }
         }
     }
 }
@@ -169,7 +251,10 @@ impl Listed {
 impl Named for Listed {
     #[inline]
     fn name(&self) -> &[u8] {
-        self.function().name.to_bytes()
+        match self {
+            Self::Named(function) => function.name.to_bytes(),
+            Self::Counted { name, .. } => name.as_bytes(),
+        }
     }
 }
 
@@ -182,12 +267,41 @@ thread_local! {
 /// The function that has this name now.
 #[inline]
 pub fn find(name: &[u8]) -> Option<FunctionRef> {
-    FUNCTIONS.with_borrow(|table| Some(table.find(name, hash_bytes(name))?.function().clone()))
+    FUNCTIONS.with_borrow(|table| table.find(name, hash_bytes(name))?.upgrade())
 }
 
 #[inline]
 pub fn exists(name: &[u8]) -> bool {
-    FUNCTIONS.with_borrow(|table| table.find(name, hash_bytes(name)).is_some())
+    FUNCTIONS.with_borrow(|table| {
+        table
+            .find(name, hash_bytes(name))
+            .is_some_and(|listed| listed.upgrade().is_some())
+    })
+}
+
+/// Adds one name-based reference (`func_ref`) to the listed function `name`.
+/// Returns `false` if no live function with `name` is in the table.
+pub fn add_name_ref(name: &[u8]) -> bool {
+    let hash = hash_bytes(name);
+    FUNCTIONS.with_borrow_mut(|table| match table.place(name, hash) {
+        Place::Taken(at) => table.get_mut(at).is_some_and(Listed::add_name_ref),
+        Place::Free(_) => false,
+    })
+}
+
+/// Releases one name-based reference (`func_unref`) on the listed function `name`.
+/// Drops any released `FunctionRef` outside the `FUNCTIONS` borrow so `Function::drop` can unlist.
+/// Returns `false` if no live function with `name` was found.
+pub fn release_name_ref(name: &[u8]) -> bool {
+    let hash = hash_bytes(name);
+    let (found, dropped) = FUNCTIONS.with_borrow_mut(|table| match table.place(name, hash) {
+        Place::Taken(at) => table
+            .get_mut(at)
+            .map_or((false, None), Listed::release_name_ref),
+        Place::Free(_) => (false, None),
+    });
+    drop(dropped);
+    found
 }
 
 /// Adds a function to the table. One that has the name already loses its place to it.
@@ -197,7 +311,9 @@ pub fn list(function: &FunctionRef) {
     let listed = Listed::new(function);
     let old = FUNCTIONS.with_borrow_mut(|table| match table.place(name, hash) {
         Place::Taken(at) => table.get_mut(at).map(|old| {
-            old.function().listed.set(false);
+            if let Some(old_fn) = old.upgrade() {
+                old_fn.listed.set(false);
+            }
             core::mem::replace(old, listed)
         }),
         Place::Free(at) => {
@@ -222,7 +338,8 @@ pub fn unlist(function: &Function) -> Option<FunctionRef> {
     });
     match gone {
         Some(Listed::Named(function)) => Some(function),
-        _ => None,
+        Some(Listed::Counted { held, .. }) => held,
+        None => None,
     }
 }
 
@@ -239,8 +356,12 @@ pub fn changes() -> i32 {
 /// The first function at the place `from` or behind it, and the place behind that function.
 pub fn next_from(from: usize) -> Option<(FunctionRef, usize)> {
     FUNCTIONS.with_borrow(|table| {
-        let (at, listed, _) = table.entries_from(from).next()?;
-        Some((listed.function().clone(), at + 1))
+        for (at, listed, _) in table.entries_from(from) {
+            if let Some(function) = listed.upgrade() {
+                return Some((function, at + 1));
+            }
+        }
+        None
     })
 }
 
@@ -307,5 +428,26 @@ mod tests {
         drop(lambda);
         assert!(!exists(b"<lambda>1"));
         assert_ne!(changes(), before);
+    }
+
+    #[test]
+    fn name_refs_keep_counted_function_alive_until_released() {
+        let numbered = function("42");
+        list(&numbered);
+        assert_eq!(numbered.others(), 0);
+        assert!(super::add_name_ref(b"42"));
+        assert_eq!(numbered.others(), 1);
+        assert!(super::add_name_ref(b"42"));
+        assert_eq!(numbered.others(), 2);
+        drop(numbered);
+        assert!(exists(b"42"));
+        let found = find(b"42").expect("kept alive by name_refs");
+        assert_eq!(found.others(), 2);
+        drop(found);
+        assert!(super::release_name_ref(b"42"));
+        assert!(exists(b"42"));
+        assert!(super::release_name_ref(b"42"));
+        assert!(!exists(b"42"));
+        assert!(!super::release_name_ref(b"42"));
     }
 }

@@ -17,7 +17,7 @@ use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
 use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use scope::{VarScope, Variable, find_variable};
-use source::{Cursor, Name, NameError, command_argument, with_cursor};
+use source::{Cursor, Name, NameError, command_argument};
 use std::borrow::Cow;
 use std::ffi::CString;
 pub mod buffer_builtins;
@@ -1340,15 +1340,12 @@ pub fn expression_length(text: LineText<'_>) -> usize {
     skip_expression(&EvaluatorFrame::new(), &mut cursor);
     cursor.pos()
 }
-/// # Safety
-/// `*arg` is NUL-terminated.
-pub unsafe extern "C-unwind" fn reovim_skip_expr(arg: *mut *mut u8, _context: *mut EvalArg) -> i32 {
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        with_cursor(arg, None, |cursor| {
-            i32::from(skip_expression(&EvaluatorFrame::new(), cursor))
-        })
-    }
+/// Moves over one expression at the start of `text`, returning whether it parsed and how many bytes
+/// were consumed.
+pub(super) fn skip_expr_text(text: &CStr) -> (bool, usize) {
+    let mut cursor = Cursor::new(text);
+    let ok = skip_expression(&EvaluatorFrame::new(), &mut cursor);
+    (ok, cursor.pos())
 }
 fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
     if join && tv.kind == LIST {
@@ -3829,8 +3826,7 @@ fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
                     partial.args.extend(more.map(Value::duplicate));
                 }
                 if let Some(d_idx) = plan.dict_index {
-                    let mut value = args[d_idx];
-                    partial.dict = value.as_dict_mut().map(OwnedDict::share);
+                    partial.dict = args[d_idx].as_dict().map(OwnedDict::share);
                 } else if let Some(old) = arg_partial {
                     partial.dict.clone_from(&old.dict);
                     partial.auto = old.auto;

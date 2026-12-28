@@ -245,12 +245,12 @@ pub(super) fn finish(mut call: CallRef) {
 #[inline]
 fn empty_scopes(frame: &mut Call) -> bool {
     let mut emptied = true;
-    if frame.locals.refs == 1 {
+    if frame.locals.refs.get() == 1 {
         frame.locals.clear_variables(true);
     } else {
         emptied = false;
     }
-    if frame.args.refs == 1 {
+    if frame.args.refs.get() == 1 {
         let places = frame.fixed.get();
         match places.filter(|places| frame.args.keep_first(places)) {
             Some([_, list, ..]) => {
@@ -268,7 +268,7 @@ fn empty_scopes(frame: &mut Call) -> bool {
         own_arguments(&mut frame.args);
         emptied = false;
     }
-    if frame.varargs.refs == 1 {
+    if frame.varargs.refs.get() == 1 {
         // They belong to the caller of the function.
         frame.varargs.items = ListItems::default();
     } else {

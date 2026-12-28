@@ -165,29 +165,6 @@ pub(super) fn command_argument(command: &Exarg) -> LineText<'_> {
     command.argument_text()
 }
 
-/// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped. The text may belong to
-/// `command`.
-///
-/// # Safety
-/// `*arg` points to a NUL-terminated string that nothing writes to or frees while `parse` runs.
-#[inline]
-pub(super) unsafe fn with_cursor<R>(
-    arg: *mut *mut u8,
-    command: Option<&Exarg>,
-    parse: impl FnOnce(&mut Cursor<'_>) -> R,
-) -> R {
-    // SAFETY: the caller vouches for the string; the cursor stays inside it.
-    unsafe {
-        let start = *arg;
-        let text = command.and_then(|command| command.text_at(start));
-        let text = text.unwrap_or_else(|| CStr::from_ptr(start.cast()));
-        let mut cursor = Cursor::new(text);
-        let result = parse(&mut cursor);
-        *arg = start.add(cursor.pos());
-        result
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

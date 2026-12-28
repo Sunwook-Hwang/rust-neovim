@@ -12,7 +12,7 @@ use core::ptr::NonNull;
 /// Something that counts the references to it and goes with the last one.
 pub trait Counted: Sized + 'static {
     /// The number of references to this.
-    fn count(&mut self) -> &Cell<i32>;
+    fn count(&self) -> &Cell<i32>;
     /// Frees this, whose last reference is gone.
     fn dispose(&'static mut self);
 }
@@ -36,19 +36,9 @@ pub type OwnedPartial = Owned<Partial>;
 impl<T: Counted> Owned<T> {
     /// Counts one more reference to `container`.
     #[inline]
-    pub fn share(container: &mut T) -> Self {
+    pub fn share(container: &T) -> Self {
         container.count().update(|refs| refs + 1);
         Self(NonNull::from(container).cast(), PhantomData)
-    }
-
-    /// As [`Self::share`], for a pointer. `None` for null.
-    ///
-    /// # Safety
-    /// `container` is null or live.
-    #[inline]
-    pub unsafe fn share_raw(container: *mut T) -> Option<Self> {
-        // SAFETY: see above; the reference is gone before the caller uses its own.
-        unsafe { container.as_mut() }.map(Self::share)
     }
 
     /// Takes over a reference that the caller has. `None` for null.
@@ -75,8 +65,7 @@ impl<T: Counted> Owned<T> {
 
     #[inline]
     fn reference_count(&self) -> &Cell<i32> {
-        // SAFETY: what this refers to is live, and only the editor's main thread uses it.
-        unsafe { &mut *self.as_ptr() }.count()
+        (**self).count()
     }
 
     /// The pointer for code that only borrows what this refers to.
@@ -114,22 +103,19 @@ impl Value {
     /// A reference of its own to the partial that this is.
     #[inline]
     pub fn share_partial(&self) -> Option<OwnedPartial> {
-        // SAFETY: the partial of a value is null or live.
-        unsafe { Owned::share_raw(self.partial_ptr()) }
+        self.as_partial().map(Owned::share)
     }
 
     /// A reference of its own to the dictionary that this is.
     #[inline]
     pub fn share_dict(&self) -> Option<OwnedDict> {
-        let mut same = *self;
-        same.as_dict_mut().map(Owned::share)
+        self.as_dict().map(Owned::share)
     }
 
     /// A reference of its own to the list that this is.
     #[inline]
     pub fn share_list(&self) -> Option<OwnedList> {
-        let mut same = *self;
-        same.as_list_mut().map(Owned::share)
+        self.as_list().map(Owned::share)
     }
 }
 

@@ -1,15 +1,6 @@
 //! Remaining window entry points compose the established Rust window controllers.
 use super::*;
 use reovim_base::arena::TabpageId;
-macro_rules! control {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
- /// # Safety
- /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
- pub unsafe fn $name($($arg:$ty),*)->$ret {
-$body
- }
- };
-}
 
 #[inline]
 fn find_live_window<'a>(target: WindowRef) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
@@ -122,7 +113,12 @@ pub fn enter(window: reovim_base::typed_refs::LiveWindow<'_>) {
 pub fn enter_unsynced(window: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
     super::frame::win_enter_ext(window, 8 | 16);
 }
-control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),{super::frame::win_enter_ext(reovim_base::typed_refs::LiveWindow::find(window),i32::from(sync)|8|16)});
+pub fn reovim_win_enter(window: *mut c_void, sync: bool) {
+    super::frame::win_enter_ext(
+        reovim_base::typed_refs::LiveWindow::find(window),
+        i32::from(sync) | 8 | 16,
+    );
+}
 pub fn reovim_win_locked(window: *mut c_void) -> i32 {
     WindowRef::from_raw(window)
         .and_then(find_live_window)

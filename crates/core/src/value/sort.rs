@@ -407,7 +407,7 @@ fn change_list(
     what: &[u8],
     change: impl FnOnce(&mut OwnedList, &SortBy),
 ) {
-    let mut list = args[0];
+    let list = args[0];
     let TypedPayload::List(_) = list.payload() else {
         crate::message::semsg_fmt(
             c"E686: Argument of %s must be a List",
@@ -420,7 +420,7 @@ fn change_list(
     if refusal::refuse_locked(locked, what) {
         return;
     }
-    let mut list = list.as_list_mut().map(OwnedList::share);
+    let mut list = list.as_list().map(OwnedList::share);
     let returned = list.clone();
     *result = returned.map_or(Value::new(TypedPayload::empty(super::LIST)), Value::from);
     if let Some(list) = &mut list

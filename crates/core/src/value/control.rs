@@ -37,11 +37,11 @@ pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
     change_lock(&mut value.lock, lock);
     let inside = deep.wrapping_sub(1);
     if let Some(blob) = value.as_blob_mut() {
-        if can_mutate_container_lock(blob.refs, check_refs) {
+        if can_mutate_container_lock(blob.refs.get(), check_refs) {
             change_lock(&mut blob.lock, lock);
         }
     } else if let Some(list) = value.as_list_mut() {
-        if can_mutate_container_lock(list.refs, check_refs) {
+        if can_mutate_container_lock(list.refs.get(), check_refs) {
             change_lock(&mut list.lock, lock);
             let mut at = 0;
             while should_recurse_lock(deep)
@@ -52,7 +52,7 @@ pub fn item_lock(value: &mut Value, deep: i32, lock: bool, check_refs: bool) {
             }
         }
     } else if let Some(dict) = value.as_dict_mut()
-        && can_mutate_container_lock(dict.refs, check_refs)
+        && can_mutate_container_lock(dict.refs.get(), check_refs)
     {
         change_lock(&mut dict.lock, lock);
         if should_recurse_lock(deep) {

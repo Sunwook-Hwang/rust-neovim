@@ -173,7 +173,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         }
         // A list only this call holds (not the provider's cache) gives its
         // strings to the register instead of being copied line by line.
-        let held_alone = result.as_list().is_some_and(|list| list.refs == 1);
+        let held_alone = result.as_list().is_some_and(|list| list.refs.get() == 1);
         let lines = if pair.is_some() {
             let first = result.as_list_mut().and_then(|list| list.items.get_mut(0));
             first.and_then(Value::as_list_mut)
@@ -182,7 +182,7 @@ fn provided_register(name: u8, mut motion: i32) -> (YankRegister, bool) {
         };
         let mut texts = Vec::new();
         if let Some(lines) = lines {
-            let owned = held_alone && lines.refs == 1;
+            let owned = held_alone && lines.refs.get() == 1;
             texts.reserve_exact(lines.items.len());
             for index in 0..lines.items.len() {
                 let Some(line) = lines.items.get_mut(index) else {

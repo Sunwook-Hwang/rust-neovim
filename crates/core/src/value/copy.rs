@@ -94,7 +94,7 @@ impl<'a> Copying<'a> {
 
     /// A copy of `source`, or the one that was made already. After CTRL-C it is not complete.
     pub fn list(&mut self, source: &List) -> Option<OwnedList> {
-        let comes_again = self.id != 0 && source.refs != 1;
+        let comes_again = self.id != 0 && source.refs.get() != 1;
         if comes_again
             && source.copy_id.get() == self.id
             && let Some(copy) = self.lists.get(source.copy_at.get())
@@ -123,7 +123,7 @@ impl<'a> Copying<'a> {
 
     /// As [`Self::list`]. `None` after CTRL-C.
     pub fn dict(&mut self, source: &Dict) -> Option<OwnedDict> {
-        let comes_again = self.id != 0 && source.refs != 1;
+        let comes_again = self.id != 0 && source.refs.get() != 1;
         if comes_again
             && source.copy_id.get() == self.id
             && let Some(copy) = self.dicts.get(source.copy_at.get())

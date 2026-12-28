@@ -20,8 +20,7 @@ struct CompleteSlashGuard(*mut u8);
 #[cfg(windows)]
 impl CompleteSlashGuard {
     fn swap(value: *mut u8) -> *mut u8 {
-        // SAFETY: On Windows, `p_csl` is initialized main-thread option storage.
-        unsafe { ptr::replace(funcs_retired::native::p_csl.get(), value) }
+        funcs_retired::native::p_csl.swap(value, core::sync::atomic::Ordering::Relaxed)
     }
 
     fn enter() -> Self {

@@ -343,7 +343,8 @@ impl Value {
             return None;
         };
         self.forget_payload();
-        ptr::NonNull::new(name).map(FunctionName)
+        // SAFETY: a non-null Funcref payload owns a NUL-terminated heap string from `HeapText` or `duplicate_bytes`.
+        unsafe { crate::allocation::HeapText::from_raw(name) }.map(FunctionName::from_heap)
     }
 
     /// The address of the Partial; null for other kinds.
@@ -558,28 +559,44 @@ impl Value {
 
     /// Duplicates strings/functions or increments container refcounts after copying non-scalar payload bits.
     fn dup_non_scalar_payload(&mut self) {
-        // SAFETY: the payload is a copy of one that another value owns: the text is terminated and
-        // a container that is not null is live.
-        unsafe {
-            match self.payload() {
-                TypedPayload::Text(s) if !s.is_null() => {
-                    let text = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-                    self.set_payload(TypedPayload::Text(duplicate_bytes(text)));
+        match self.payload() {
+            TypedPayload::Text(_) => {
+                if let Some(text) = self.as_text() {
+                    let copy = duplicate_bytes(text.to_bytes());
+                    self.set_payload(TypedPayload::Text(copy));
                 }
-                TypedPayload::Func(s) if !s.is_null() => {
-                    let copy = FunctionName::new(core::ffi::CStr::from_ptr(s.cast()));
+            }
+            TypedPayload::Func(_) => {
+                if let Some(name) = self.as_text() {
+                    let copy = FunctionName::new(name);
                     self.set_payload(TypedPayload::Func(copy.into_raw()));
                 }
-                // This value has the reference that is counted here.
-                TypedPayload::Partial(p) => core::mem::forget(OwnedPartial::share_raw(p)),
-                TypedPayload::Blob(b) => core::mem::forget(OwnedBlob::share_raw(b)),
-                TypedPayload::List(l) => core::mem::forget(OwnedList::share_raw(l)),
-                TypedPayload::Dict(d) => core::mem::forget(OwnedDict::share_raw(d)),
-                TypedPayload::Unknown => {
-                    internal_error(c"tv_copy(UNKNOWN)");
-                }
-                _ => {}
             }
+            // This value has the reference that is counted here.
+            TypedPayload::Partial(_) => {
+                if let Some(partial) = self.as_partial() {
+                    partial.count().update(|refs| refs + 1);
+                }
+            }
+            TypedPayload::Blob(_) => {
+                if let Some(blob) = self.as_blob() {
+                    blob.count().update(|refs| refs + 1);
+                }
+            }
+            TypedPayload::List(_) => {
+                if let Some(list) = self.as_list() {
+                    list.count().update(|refs| refs + 1);
+                }
+            }
+            TypedPayload::Dict(_) => {
+                if let Some(dict) = self.as_dict() {
+                    dict.count().update(|refs| refs + 1);
+                }
+            }
+            TypedPayload::Unknown => {
+                internal_error(c"tv_copy(UNKNOWN)");
+            }
+            _ => {}
         }
     }
 
@@ -1130,7 +1147,7 @@ pub struct List {
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
     copy_at: Cell<usize>,
     pub links: chain::Links<List>,
-    pub refs: i32,
+    pub refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub lock: i32,
     pub lua_ref: i32,
@@ -1141,7 +1158,7 @@ impl Default for List {
             items: ListItems::default(),
             copy_at: Cell::new(0),
             links: chain::Links::NONE,
-            refs: 0,
+            refs: Cell::new(0),
             copy_id: Cell::new(0),
             lock: 0,
             lua_ref: 0,
@@ -1151,7 +1168,7 @@ impl Default for List {
 pub struct Dict {
     pub lock: i32,
     pub scope: i32,
-    pub refs: i32,
+    pub refs: Cell<i32>,
     pub copy_id: Cell<i32>,
     pub table: Table<OwnedItem>,
     /// Which copy is its own, while `copy_id` is the one of a copy under way.
@@ -1281,7 +1298,7 @@ impl Dict {
         Self {
             lock: 0,
             scope: 0,
-            refs: 0,
+            refs: Cell::new(0),
             copy_id: Cell::new(0),
             table: Table::EMPTY,
             copy_at: Cell::new(0),
@@ -1307,7 +1324,7 @@ impl Dict {
     /// Makes this the dictionary of a scope of the kind `scope`, at the place where it stays.
     pub fn start_scope(&mut self, scope: i32) {
         self.begin_scope(scope);
-        self.refs = i32::MAX / 2;
+        self.refs.set(i32::MAX / 2);
         self.copy_id.set(0);
     }
 
@@ -1354,19 +1371,19 @@ impl Dict {
     /// Gives back the references that keep the dictionary of a scope alive, but for the one that its
     /// owner has.
     pub(crate) fn end_scope(&mut self) {
-        self.refs -= i32::MAX / 2 - 1;
+        self.refs.update(|refs| refs - (i32::MAX / 2 - 1));
     }
 
     /// Whether something refers to this dictionary of a scope but its owner and the caller.
-    pub(crate) const fn is_scope_shared(&self) -> bool {
-        self.refs > i32::MAX / 2 + 1
+    pub(crate) fn is_scope_shared(&self) -> bool {
+        self.refs.get() > i32::MAX / 2 + 1
     }
 
     /// Allocates a new live Vimscript `Dict` with initial `refs` on the editor main thread.
     #[inline]
     pub fn alloc_new(refs: i32) -> &'static mut Self {
         chain::DICTS.add(Self {
-            refs,
+            refs: Cell::new(refs),
             lua_ref: crate::value::typval_retired::LUA_NOREF,
             ..Self::empty()
         })
@@ -1533,8 +1550,8 @@ fn clear_scalar_ref(tv: &mut Value) -> bool {
 
 impl Counted for List {
     #[inline]
-    fn count(&mut self) -> &Cell<i32> {
-        Cell::from_mut(&mut self.refs)
+    fn count(&self) -> &Cell<i32> {
+        &self.refs
     }
 
     #[inline]
@@ -1664,8 +1681,8 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
 
 impl Counted for Dict {
     #[inline]
-    fn count(&mut self) -> &Cell<i32> {
-        Cell::from_mut(&mut self.refs)
+    fn count(&self) -> &Cell<i32> {
+        &self.refs
     }
 
     #[inline]

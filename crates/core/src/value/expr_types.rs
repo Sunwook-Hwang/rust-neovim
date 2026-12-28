@@ -138,7 +138,7 @@ impl Partial {
 
 impl owned::Counted for Partial {
     #[inline]
-    fn count(&mut self) -> &Cell<i32> {
+    fn count(&self) -> &Cell<i32> {
         &self.refs
     }
 
@@ -226,7 +226,8 @@ pub struct Function {
     pub lua_ref: Cell<i32>,
     pub profile: RefCell<FunctionProfile>,
     pub script: crate::value::abi_types::ScriptContext,
-    pub refs: Cell<i32>,
+    /// Number of string-name references (`func_ref`) currently held for a counted function.
+    pub(super) name_refs: Cell<usize>,
     /// The call in which a closure was made.
     pub scoped: RefCell<Option<CallRef>>,
     pub name: CString,
