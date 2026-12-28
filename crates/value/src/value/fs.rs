@@ -702,7 +702,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     if kind == LIST {
         let list = (*args).list_ptr();
         for value in list.as_ref().map(List::iter).unwrap_or_default() {
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(&*value) {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(value) {
                 return;
             }
         }

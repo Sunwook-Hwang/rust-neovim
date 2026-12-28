@@ -281,11 +281,11 @@ fn configure(params: &mut Params, has_fname: bool) {
     {
         host::os_exit(2);
     }
-    if let Some(scriptout) = &params.scriptout {
-        if !host::entry_open_script_output(scriptout, params.scriptout_append) {
-            host::entry_script_output_error(scriptout);
-            host::os_exit(2);
-        }
+    if let Some(scriptout) = &params.scriptout
+        && !host::entry_open_script_output(scriptout, params.scriptout_append)
+    {
+        host::entry_script_output_error(scriptout);
+        host::os_exit(2);
     }
     reovim_lua_init_defaults();
     host::startup_time_msg(c"init default mappings & autocommands");
