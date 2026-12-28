@@ -169,7 +169,13 @@ pub fn reovim_upcall_opt_reovim_buf_copy_options(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool {
     crate::options::reovim_can_bs(kind)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_check_buf_options, (buffer: *mut c_void), crate::options::reovim_check_buf_options);
+/// Gives the text options of `buffer` that have no value yet the empty one.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_buf_options(
+    buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+) {
+    crate::options::fill_buffer_texts(buffer);
+}
 #[unsafe(export_name = "reovim_upcall_opt_reovim_check_chars_options")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8 {
     crate::options::reovim_check_chars_options()

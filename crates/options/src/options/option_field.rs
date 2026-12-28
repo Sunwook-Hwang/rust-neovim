@@ -90,6 +90,20 @@ pub enum Unset {
 }
 
 impl Unset {
+    /// Gives `slot` this value.
+    pub fn give(self, slot: OptionSlot<'_>) {
+        match (self, slot) {
+            (Self::Never, _) => {}
+            (Self::EmptyText, OptionSlot::Text(option)) => {
+                drop(option.replace(OptionText::unset()))
+            }
+            (Self::Negative, OptionSlot::Boolean(option)) => option.set_tri_state(-1),
+            (Self::Negative, OptionSlot::Number(option)) => option.set(-1),
+            (Self::NoUndolevel, OptionSlot::Number(option)) => option.set(NO_LOCAL_UNDOLEVEL),
+            _ => unreachable!("an unset value of another type"),
+        }
+    }
+
     /// Whether the value in `slot` is this one.
     fn holds(self, slot: OptionSlot<'_>) -> bool {
         match (self, slot) {
@@ -160,6 +174,25 @@ impl<'a> OptionOwners<'a> {
             buffer: reovim_base::live_state::current_buffer(),
             window: reovim_base::live_state::current_window(),
         }
+    }
+}
+
+/// Gives `to` the value of `from`, an option of the same type.
+pub fn copy_value(from: OptionSlot<'_>, to: OptionSlot<'_>) {
+    match (from, to) {
+        (OptionSlot::Boolean(from), OptionSlot::Boolean(to)) => to.set_tri_state(from.tri_state()),
+        (OptionSlot::Number(from), OptionSlot::Number(to)) => to.set(from.get()),
+        (OptionSlot::Text(from), OptionSlot::Text(to)) => drop(to.replace(from.copy_text())),
+        _ => unreachable!("the options have different types"),
+    }
+}
+
+/// Sets a boolean option off, a number to 0 and a text to the empty one.
+pub fn give_zero(slot: OptionSlot<'_>) {
+    match slot {
+        OptionSlot::Boolean(option) => option.set(false),
+        OptionSlot::Number(option) => option.set(0),
+        OptionSlot::Text(option) => drop(option.replace(OptionText::unset())),
     }
 }
 

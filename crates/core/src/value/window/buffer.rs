@@ -974,7 +974,7 @@ fn clear_buffer_string(
 ) {
     super::host::replace_string_option(live_buf, offset, None);
 }
-fn free_buf_options_live(
+pub fn free_buf_options(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     free_file: bool,
 ) {
@@ -1103,18 +1103,13 @@ fn free_buf_options_live(
             clear_buffer_string(live_buf, opt);
         }
 }
-pub fn free_buf_options(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, free_file: bool) {
-    if let Some(mut live_buf) = live_buf {
-        free_buf_options_live(&mut live_buf, free_file);
-    }
-}
 fn free_buffer_stuff_live(b: &mut reovim_base::typed_refs::LiveBufferMut<'_>, flags: i32) {
     use reovim_base::typed_refs::buf;
     // SAFETY: `b` is a live writable `buf_T` being torn down on the editor main thread.
     unsafe {
         if flags & 1 != 0 {
             b.as_ref().with_win_infos(Vec::clear);
-            free_buf_options_live(b, true);
+            free_buf_options(b, true);
             crate::garray::reovim_ga_clear(b.field_ptr(buf::LANGUAGES).cast());
         }
         if let Some(mut variables) = scope_vars::of_buffer(b.as_ref()) {

@@ -12,7 +12,6 @@ use super::*;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
-use crate::value::abi_types::SyncWrap;
 use crate::value::abi_types::{CommandContextRule, CommandKeyRule};
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
@@ -50,14 +49,9 @@ pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
 }
 pub(crate) use crate::autocmd::retired::check_ei;
 pub(crate) use crate::autocmd::retired::do_filetype_autocmd;
-pub(crate) use crate::options::option_retired::buffer_option_operations;
 pub use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub use crate::options::option_retired::c_get_option as get_option;
-pub(crate) use crate::options::option_retired::c_reovim_dependent_option_fields as reovim_dependent_option_fields;
-pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices as reovim_dependent_option_indices;
 pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
-pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
-pub(crate) use crate::options::option_retired::copy_option_state;
 pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
 pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
@@ -103,14 +97,6 @@ pub(crate) static SET_TTY_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025])
 /// Every 'shortmess' flag.
 pub(super) static SHM_ALL: &[u8] = b"rmlwaWtToOsAIcCqFSnfxi";
 
-/// `static int *const reovim_paste_globals[]`: &p_sm, &p_sta, &p_ru, &p_ri, &p_paste.
-pub(crate) static PASTE_GLOBALS: SyncWrap<[*mut i32; 5]> = SyncWrap([
-    reovim_base::option_values::SHOWMATCH.as_ptr().cast(),
-    reovim_base::option_values::SMARTTAB.as_ptr().cast(),
-    reovim_base::option_values::RULER.as_ptr().cast(),
-    reovim_base::option_values::REVINS.as_ptr().cast(),
-    reovim_base::option_values::PASTE.as_ptr().cast(),
-]);
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
 // `CMD_SIZE` = 557).
 const OPTION_COUNT: usize = super::ids::K_OPT_COUNT;
@@ -153,36 +139,6 @@ pub(crate) static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
     super::ids::K_OPT_WILDOPTIONS,
     super::ids::K_OPT_CLIPBOARD,
 ];
-/// `reovim_buffer_strings_before_cino`: offsetof(buf_T,b_p_bh), offsetof(buf_T,b_p_bt),
-/// offsetof(buf_T,b_p_fenc), offsetof(buf_T,b_p_ff), offsetof(buf_T,b_p_def),
-/// offsetof(buf_T,b_p_inc), offsetof(buf_T,b_p_inex), offsetof(buf_T,b_p_inde),
-/// offsetof(buf_T,b_p_indk), offsetof(buf_T,b_p_fp), offsetof(buf_T,b_p_fex),
-/// offsetof(buf_T,b_p_kp), offsetof(buf_T,b_p_mps), offsetof(buf_T,b_p_fo),
-/// offsetof(buf_T,b_p_flp), offsetof(buf_T,b_p_isk), offsetof(buf_T,b_p_com),
-/// offsetof(buf_T,b_p_cms), offsetof(buf_T,b_p_nf), offsetof(buf_T,b_p_qe),
-/// offsetof(buf_T,b_p_syn), offsetof(buf_T,b_s.b_syn_isk), offsetof(buf_T,b_s.b_p_spc),
-/// offsetof(buf_T,b_s.b_p_spf), offsetof(buf_T,b_s.b_p_spl), offsetof(buf_T,b_s.b_p_spo),
-/// offsetof(buf_T,b_p_sua), offsetof(buf_T,b_p_cink), offsetof(buf_T,b_p_cino)
-pub(crate) static BUFFER_STRINGS_BEFORE_CINO: [usize; BUFFER_STRINGS_BEFORE_CINO_COUNT] = [
-    10144, 10152, 10400, 10408, 10456, 10464, 10472, 10488, 10504, 10512, 10520, 10536, 10568,
-    10424, 10432, 10448, 10224, 10232, 10592, 10608, 10688, 12424, 12344, 12360, 12368, 12376,
-    10664, 10200, 10192,
-];
-/// `reovim_buffer_strings_after_cino`: offsetof(buf_T,b_p_lop), offsetof(buf_T,b_p_ft),
-/// offsetof(buf_T,b_p_cinw), offsetof(buf_T,b_p_cinsd), offsetof(buf_T,b_p_cot),
-/// offsetof(buf_T,b_p_cpt), offsetof(buf_T,b_p_cfu), offsetof(buf_T,b_p_ofu),
-/// offsetof(buf_T,b_p_keymap), offsetof(buf_T,b_p_gefm), offsetof(buf_T,b_p_gp),
-/// offsetof(buf_T,b_p_mp), offsetof(buf_T,b_p_efm), offsetof(buf_T,b_p_ep),
-/// offsetof(buf_T,b_p_path), offsetof(buf_T,b_p_tags), offsetof(buf_T,b_p_ffu),
-/// offsetof(buf_T,b_p_tfu), offsetof(buf_T,b_p_tc), offsetof(buf_T,b_p_dict),
-/// offsetof(buf_T,b_p_dia), offsetof(buf_T,b_p_tsr), offsetof(buf_T,b_p_tsrfu),
-/// offsetof(buf_T,b_p_lw), offsetof(buf_T,b_p_bkc), offsetof(buf_T,b_p_menc),
-/// offsetof(buf_T,b_p_vsts), offsetof(buf_T,b_p_vts)
-pub(crate) static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_COUNT] = [
-    10552, 10416, 10208, 10216, 10240, 10256, 10280, 10304, 10792, 10800, 10808, 10816, 10824,
-    10832, 10840, 10856, 10352, 10328, 10864, 10880, 10888, 10896, 10904, 10944, 10120, 10560,
-    10752, 10776,
-];
 /// `reovim_fuzzy_blocked_contexts`: EXPAND_BOOL_SETTINGS, EXPAND_COLORS, EXPAND_COMPILER,
 /// EXPAND_DIRECTORIES, EXPAND_DIRS_IN_CDPATH, EXPAND_FILES, EXPAND_FILES_IN_PATH,
 /// EXPAND_FILETYPE, EXPAND_FILETYPECMD, EXPAND_FINDFUNC, EXPAND_HELP, EXPAND_KEYMAP,
@@ -210,18 +166,6 @@ static COMPLETION_COMMAND_IDS: [i32; 3] = [205, crate::EX_COMMAND_COUNT, 382];
 /// `reovim_option_guard_indices`: kOptSyntax, kOptFiletype
 pub(crate) static OPTION_GUARD_INDICES: [i32; 2] =
     [super::ids::K_OPT_SYNTAX, super::ids::K_OPT_FILETYPE];
-/// `reovim_buffer_help_contexts`: offsetof(buf_T,b_p_script_ctx[kBufOptIskeyword]),
-/// offsetof(buf_T,b_p_script_ctx[kBufOptTabstop]),
-/// offsetof(buf_T,b_p_script_ctx[kBufOptVartabstop]),
-/// offsetof(buf_T,b_p_script_ctx[kBufOptModifiable])
-pub(crate) static BUFFER_HELP_CONTEXTS: [usize; 4] = [9096, 9816, 10056, 9336];
-/// `reovim_buffer_help_indices`: kOptIskeyword, kOptTabstop, kOptVartabstop, kOptModifiable
-pub(crate) static BUFFER_HELP_INDICES: [i32; 4] = [
-    super::ids::K_OPT_ISKEYWORD,
-    super::ids::K_OPT_TABSTOP,
-    super::ids::K_OPT_VARTABSTOP,
-    super::ids::K_OPT_MODIFIABLE,
-];
 /// `reovim_command_mouse_release_keys`: K_LEFTRELEASE, K_RIGHTRELEASE
 static COMMAND_MOUSE_RELEASE_KEYS: [i32; 2] = [-12029, -13565];
 /// `reovim_cmdline_history_keys`: K_UP, K_DOWN, K_S_DOWN, K_PAGEDOWN, K_KPAGEDOWN

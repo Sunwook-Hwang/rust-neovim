@@ -36,7 +36,9 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_or_c_set_init_2(headless: bool);
     pub safe fn reovim_upcall_opt_or_c_set_init_3();
     pub safe fn reovim_upcall_opt_reovim_can_bs(kind: i32) -> bool;
-    pub fn reovim_upcall_opt_reovim_check_buf_options(buffer: *mut c_void);
+    pub safe fn reovim_upcall_opt_reovim_check_buf_options(
+        buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    );
     pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
     pub safe fn reovim_upcall_opt_check_stl_option(
         format: SharedSlice<'_, u8>,

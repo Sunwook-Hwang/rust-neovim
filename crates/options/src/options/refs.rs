@@ -63,12 +63,6 @@ pub(crate) const CHAR_WIDTH_ERROR: *const u8 =
     crate::options::retired::E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR
         .as_ptr()
         .cast();
-/// `reovim_buffer_strings_before_cino`
-pub(crate) const BUFFER_STRINGS_BEFORE_CINO: *const usize =
-    crate::options::retired::BUFFER_STRINGS_BEFORE_CINO.as_ptr();
-/// `reovim_buffer_strings_after_cino`
-pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
-    crate::options::retired::BUFFER_STRINGS_AFTER_CINO.as_ptr();
 /// `opt_bt_values`
 pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
 /// `opt_dip_algorithm_values`
@@ -89,16 +83,6 @@ pub(crate) const SET_VALUE_ERROR: *mut u8 = crate::options::retired::SET_VALUE_E
 pub(crate) const SET_DIRECT_ERROR: *mut u8 = crate::options::retired::SET_DIRECT_ERROR.get().cast();
 /// `reovim_option_set_tty_error`
 pub(crate) const SET_TTY_ERROR: *mut u8 = crate::options::retired::SET_TTY_ERROR.get().cast();
-/// `reovim_paste_globals`
-pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `reovim_option_guard_indices`
 pub(crate) const OPTION_GUARD_INDICES: *const i32 =
     crate::options::retired::OPTION_GUARD_INDICES.as_ptr();
-/// `&cmdmod.cmod_flags`
-pub(crate) const BUFFER_SWAP_FLAGS: *const i32 = crate::options::retired::cmdmod.get().cast();
-/// `reovim_buffer_help_contexts`
-pub(crate) const BUFFER_HELP_CONTEXTS: *const usize =
-    crate::options::retired::BUFFER_HELP_CONTEXTS.as_ptr();
-/// `reovim_buffer_help_indices`
-pub(crate) const BUFFER_HELP_INDICES: *const i32 =
-    crate::options::retired::BUFFER_HELP_INDICES.as_ptr();

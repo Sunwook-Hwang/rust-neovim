@@ -363,10 +363,6 @@ pub const FILL_CHAR_TABLE_COUNT: usize = 21;
 pub const WINDOW_LIST_CHAR_STATE: usize = 200;
 /// `offsetof(win_T,w_p_fcs_chars)`
 pub const WINDOW_FILL_CHAR_STATE: usize = 280;
-/// `ARRAY_SIZE(reovim_buffer_strings_before_cino)`
-pub const BUFFER_STRINGS_BEFORE_CINO_COUNT: usize = 29;
-/// `ARRAY_SIZE(reovim_buffer_strings_after_cino)`
-pub const BUFFER_STRINGS_AFTER_CINO_COUNT: usize = 28;
 /// `MAXPATHL`
 pub const PATH_CAPACITY: usize = 4096;
 /// `kOptModeline`
@@ -525,12 +521,8 @@ pub const CMDLINE_REMAP_NONE: i32 = -1;
 pub const BUFFER_EQUAL_PROGRAM: usize = 10832;
 /// `offsetof(buf_T,b_p_ffu)`
 pub const BUFFER_FIND_FUNCTION: usize = 10352;
-/// `sizeof(((buf_T *)0)->b_p_script_ctx)`
-pub const BUFFER_CONTEXT_BYTES: usize = 2208;
 /// `offsetof(buf_T,b_p_bh)`
 pub const BUFFER_HIDDEN: usize = 10144;
-/// `offsetof(buf_T,b_p_script_ctx[kBufOptSwapfile])`
-pub const BUFFER_SWAP_CONTEXT: usize = 9744;
 /// `CMOD_NOSWAPFILE`
 pub const BUFFER_NO_SWAP: i32 = 8192;
 /// `offsetof(buf_T,b_p_ts)`

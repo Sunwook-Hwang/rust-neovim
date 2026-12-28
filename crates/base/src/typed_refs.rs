@@ -1808,6 +1808,17 @@ pub mod buf {
     pub const UNDO_FILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_UNDO_FILE);
     pub const WARNED: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_WARNED);
     pub const WRAPMARGIN: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_WRAPMARGIN);
+    /// `b_p_ai_nopaste` and the like: the values from before 'paste' was set.
+    pub const AUTOINDENT_NOPASTE: FieldOffset<BufferTag, i32> = FieldOffset::new(10112);
+    pub const EXPANDTAB_NOPASTE: FieldOffset<BufferTag, i32> = FieldOffset::new(10396);
+    pub const SOFT_TABSTOP_NOPASTE: FieldOffset<BufferTag, i64> = FieldOffset::new(10656);
+    pub const TEXTWIDTH_NOPASTE: FieldOffset<BufferTag, i64> = FieldOffset::new(10720);
+    pub const WRAPMARGIN_NOPASTE: FieldOffset<BufferTag, i64> = FieldOffset::new(10744);
+    /// `b_p_et_nobin` and the like: the values from before 'binary' was set.
+    pub const EXPANDTAB_NOBIN: FieldOffset<BufferTag, i32> = FieldOffset::new(10392);
+    pub const MODELINE_NOBIN: FieldOffset<BufferTag, i32> = FieldOffset::new(10580);
+    pub const TEXTWIDTH_NOBIN: FieldOffset<BufferTag, i64> = FieldOffset::new(10712);
+    pub const WRAPMARGIN_NOBIN: FieldOffset<BufferTag, i64> = FieldOffset::new(10736);
     pub const LAST_INSERT_TICK: FieldOffset<BufferTag, i64> =
         FieldOffset::new(window::BUFFER_LAST_INSERT_TICK);
     pub const LAST_TICK: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_LAST_TICK);

@@ -50,7 +50,10 @@ const _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32) =
 const _: fn(&mut reovim_base::typed_refs::LiveBufferMut<'_>, i32) =
     defs::reovim_upcall_opt_reovim_buf_copy_options;
 check_upcall_opt!(reovim_upcall_opt_reovim_can_bs, (i32) -> bool);
-check_upcall_opt!(reovim_upcall_opt_reovim_check_buf_options, (*mut c_void));
+check_upcall_opt!(
+    reovim_upcall_opt_reovim_check_buf_options,
+    (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
+);
 check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_check_stl_option, (SharedSlice<'_, u8>, ErrorRoom<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));

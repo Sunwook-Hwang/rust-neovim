@@ -8,7 +8,6 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     initial::reovim_set_init_default_backupskip();
     initial::reovim_set_init_default_cdpath();
     let indices = &super::option_retired::STARTUP_INDICES;
-    let buffer_sentinels = super::option_retired::STARTUP_SENTINELS.as_ptr();
     let backup=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(c"backup".as_ptr().cast(),2,true);let length=bytes(backup).len();
     let backup=crate::allocation::xrealloc(backup.cast(),length+3).cast::<u8>();
     ptr::copy(backup,backup.add(2),length+1);ptr::copy_nonoverlapping(b".,".as_ptr(),backup,2);
@@ -23,11 +22,14 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
         lifecycle::change_option_default(indices[4],DefaultValue::Text(OptionText::copy_of(&runtime)));
     }
     reovim_set_options_default(0);
-    let cur_buf = BufferRef::from_raw_unchecked(reovim_base::live_state::current_buffer_ptr());
-    cur_buf.write(buf::INITIALIZED, true);
-    for index in 0..3 {*cur_buf.raw_field::<i32>(*buffer_sentinels.add(index)) = -1;}
-    cur_buf.write(buf::UNDOLEVELS, -123456);
-    reovim_check_buf_options(reovim_base::live_state::current_buffer_ptr());
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        buffer.write(buf::OPTIONS_INITIALIZED, true);
+        buffer.write(buf::AUTOCOMPLETE, -1);
+        buffer.write(buf::AUTOREAD, -1);
+        buffer.write(buf::FSYNC, -1);
+        buffer.write(buf::UNDOLEVELS, NO_LOCAL_UNDOLEVEL);
+        fill_buffer_texts(&mut buffer);
+    }
     if let Some(mut window) = reovim_base::live_state::current_window_mut() { window.fill_option_texts(); }
     reovim_check_options();
     crate::value::window::reovim_last_status(false);

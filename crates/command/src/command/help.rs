@@ -239,8 +239,7 @@ pub(super) fn prepare_help_buffer() {
     set_local_string_option(OPT_BUFTYPE, c"help");
     if buffer.read_cstr_bytes(buf::ISKEYWORD) != KEYWORD.to_bytes() {
         set_local_string_option(OPT_ISKEYWORD, KEYWORD);
-        // SAFETY: this is the current buffer, which setting its option does not free.
-        unsafe { crate::options::reovim_check_buf_options(buffer.as_ptr()) };
+        crate::options::reovim_check_buf_options(&mut buffer);
         crate::value::expression::text::buf_init_chartab(&mut buffer, false);
     }
     set_local_string_option(OPT_FOLDMETHOD, c"manual");
