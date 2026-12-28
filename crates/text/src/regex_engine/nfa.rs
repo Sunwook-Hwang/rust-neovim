@@ -475,14 +475,14 @@ fn recursive_regmatch(
         let width = node.val;
         if width <= 0 {
             if rex.multi {
-                rex.to_previous_line();
+                rex.go_to_previous_line();
             }
             rex.col = 0;
         } else {
             let mut at_end = false;
             if rex.multi && rex.col < width {
                 rex.col = 0;
-                at_end = rex.to_previous_line();
+                at_end = rex.go_to_previous_line();
             }
             with_line(rex, |rex, line| {
                 let col = if at_end { rex.length } else { rex.col };

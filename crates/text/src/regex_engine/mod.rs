@@ -531,7 +531,7 @@ impl<'a> Rex<'a> {
     }
 
     /// Goes to the line before this one, or stays when there is none.
-    fn to_previous_line(&mut self) -> bool {
+    fn go_to_previous_line(&mut self) -> bool {
         let exists = self.first + self.line_number > 1;
         self.line_number -= i32::from(exists);
         exists
