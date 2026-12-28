@@ -1378,15 +1378,14 @@ fn ex_marks_live(arg: Option<&CStr>) {
         let pcmark = cw.read(win::PCMARK);
         show_one_mark(i32::from(b'\''), arg, Some(&pcmark), None, true);
     }
-    let Some(cb) = crate::value::window::host::curbuf_live() else {
-        show_one_mark(-1, arg, None, None, false);
-        return;
+    // A row can stop at the more prompt, where an autocommand can change the buffer: each row is
+    // about the buffer that is the current one then.
+    let current = crate::value::window::host::curbuf_live;
+    let show_own = |key: u8, position: Option<Position>| {
+        show_one_mark(i32::from(key), arg, position.as_ref(), None, true);
     };
-    let cur_num = cb.number();
-    for (mark, pos) in BufferMark::named().zip(cb.named_positions()) {
-        if pos.line != 0 {
-            show_one_mark(i32::from(mark.name()), arg, Some(&pos), None, true);
-        }
+    for mark in BufferMark::named() {
+        show_own(mark.name(), current().map(|buf| buf.mark_position(mark)));
     }
     for global in GlobalMarkName::all() {
         let m = global_marks::get(global);
@@ -1401,32 +1400,24 @@ fn ex_marks_live(arg: Option<&CStr>) {
                 arg,
                 Some(&m.mark.position),
                 Some(name_cstr),
-                m.mark.number == cur_num,
+                current().is_some_and(|buf| m.mark.number == buf.number()),
             );
         }
     }
     for mark in SpecialMark::SHOWN {
-        show_one_mark(
-            i32::from(mark.key()),
-            arg,
-            Some(&mark.position(cb)),
-            None,
-            true,
-        );
+        show_own(mark.key(), current().map(|buf| mark.position(buf)));
     }
-    if is_prompt_buf(cb) {
-        let pos = cb.mark_position(BufferMark::PROMPT);
-        show_one_mark(i32::from(b':'), arg, Some(&pos), None, true);
+    if let Some(buf) = current().filter(|&buf| is_prompt_buf(buf)) {
+        show_own(b':', Some(buf.mark_position(BufferMark::PROMPT)));
     }
-    let start = cb.read(buf::VISUAL_START);
-    let end = cb.read(buf::VISUAL_END);
-    let (first_pos, second_pos) = if (less(start, end) || end.line == 0) && start.line != 0 {
-        (start, end)
-    } else {
-        (end, start)
+    let visual = |first: bool| {
+        let buf = current()?;
+        let (start, end) = (buf.read(buf::VISUAL_START), buf.read(buf::VISUAL_END));
+        let in_order = (less(start, end) || end.line == 0) && start.line != 0;
+        Some(if in_order == first { start } else { end })
     };
-    show_one_mark(i32::from(b'<'), arg, Some(&first_pos), None, true);
-    show_one_mark(i32::from(b'>'), arg, Some(&second_pos), None, true);
+    show_own(b'<', visual(true));
+    show_own(b'>', visual(false));
     show_one_mark(-1, arg, None, None, false);
 }
 
