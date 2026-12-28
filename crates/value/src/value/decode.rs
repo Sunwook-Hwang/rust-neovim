@@ -8,23 +8,8 @@ pub(crate) const MP_MAP: i32 = 6;
 pub(crate) const MP_EXT: i32 = 7;
 
 #[inline]
-fn msgpack_type_list_mut(kind: usize) -> Option<&'static mut List> {
-    // SAFETY: `eval_msgpack_type_lists` is initialized on the main thread before decoding.
-    unsafe {
-        (*json::retired::eval_msgpack_type_lists.get())
-            .get(kind)
-            .copied()
-            .unwrap_or(ptr::null())
-            .cast_mut()
-            .as_mut()
-    }
-}
-
-#[inline]
-pub fn msgpack_type_list(kind: usize) -> *const List {
-    msgpack_type_list_mut(kind)
-        .as_deref()
-        .map_or(ptr::null(), ptr::from_ref)
+pub fn msgpack_type_kind(list: &List) -> Option<usize> {
+    crate::value::abi_types::msgpack_type_kind(list)
 }
 
 pub(crate) fn decode_special_list_with(
@@ -34,8 +19,11 @@ pub(crate) fn decode_special_list_with(
     fill: impl FnOnce(&mut List),
 ) {
     let mut dict = OwnedDict::new();
-    if let Some(type_list) = msgpack_type_list_mut(kind as usize) {
-        dict.add_list(b"_TYPE", type_list);
+    if let Some(type_list) = usize::try_from(kind)
+        .ok()
+        .and_then(crate::value::abi_types::share_msgpack_type_list)
+    {
+        dict.insert(b"_TYPE", type_list.into());
     }
     let list = List::alloc_new(len);
     fill(list);
@@ -45,24 +33,18 @@ pub(crate) fn decode_special_list_with(
 
 pub(crate) fn decode_map_parts(length: isize) -> (Value, &'static mut List) {
     let mut dict = OwnedDict::new();
-    if let Some(type_list) = msgpack_type_list_mut(MP_MAP as usize) {
-        dict.add_list(b"_TYPE", type_list);
+    if let Some(type_list) = crate::value::abi_types::share_msgpack_type_list(MP_MAP as usize) {
+        dict.insert(b"_TYPE", type_list.into());
     }
     let list = List::alloc_new(length);
     dict.add_list(b"_VAL", list);
     (dict.into(), list)
 }
 
-/// # Safety
-/// Native decoder output is uninitialized and length obeys list allocation limits.
-pub unsafe extern "C" fn reovim_decode_map(output: *mut Value, length: isize) -> *mut List {
-    // SAFETY: Caller guarantees `output` is a valid writable `Value` (or null).
-    let Some(out) = (unsafe { output.as_mut() }) else {
-        return ptr::null_mut();
-    };
+pub fn decode_map(out: &mut Value, length: isize) -> &'static mut List {
     let (value, list) = decode_map_parts(length);
     *out = value;
-    ptr::from_mut(list)
+    list
 }
 fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
     force_blob || bytes.is_some_and(|slice| slice.contains(&0))

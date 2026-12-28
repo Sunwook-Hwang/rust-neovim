@@ -45,20 +45,17 @@ pub(super) fn fs_scope_error(scope: &core::ffi::CStr) {
 }
 
 pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&core::ffi::CStr>) {
-    // SAFETY: `format` and `name` (if present) are valid NUL-terminated `CStr`s on the main thread.
-    unsafe {
-        let err = UvError(error).message_ptr();
-        match name {
-            None => crate::message::semsg_fmt(format, &[crate::message::FormatArg::from_ptr(err)]),
-            Some(name) => crate::message::semsg_fmt(
-                format,
-                &[
-                    crate::message::FormatArg::Str(name),
-                    crate::message::FormatArg::from_ptr(err),
-                ],
-            ),
-        };
-    }
+    let err = UvError(error).text();
+    match name {
+        None => crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(err)]),
+        Some(name) => crate::message::semsg_fmt(
+            format,
+            &[
+                crate::message::FormatArg::Str(name),
+                crate::message::FormatArg::Str(err),
+            ],
+        ),
+    };
 }
 
 pub(super) fn fs_lua_script() -> bool {

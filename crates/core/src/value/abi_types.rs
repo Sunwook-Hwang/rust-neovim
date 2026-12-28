@@ -373,9 +373,36 @@ pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
 pub static longVersion: SyncCell<*mut u8> =
     SyncCell::new(crate::NVIM_LONG_VERSION.as_ptr().cast_mut().cast());
 
-#[allow(non_upper_case_globals)]
-pub static eval_msgpack_type_lists: SyncCell<[*const crate::value::List; 8]> =
-    SyncCell::new([core::ptr::null(); 8]);
+thread_local! {
+    /// Lists of `v:msgpack_types`, compared by address during encoding and shared by the decoder.
+    /// Kept in `ManuallyDrop` so thread teardown never races with global container shutdown.
+    static MSGPACK_TYPE_LISTS: core::cell::RefCell<
+        core::mem::ManuallyDrop<Option<[crate::value::owned::OwnedList; 8]>>,
+    > = const { core::cell::RefCell::new(core::mem::ManuallyDrop::new(None)) };
+}
+
+/// Records the eight `v:msgpack_types` sentinel lists created at startup.
+pub fn set_msgpack_type_lists(lists: [crate::value::owned::OwnedList; 8]) {
+    MSGPACK_TYPE_LISTS.with_borrow_mut(|slot| {
+        **slot = Some(lists);
+    });
+}
+
+/// Shares a counted reference to the `kind`-th `v:msgpack_types` sentinel list.
+#[inline]
+pub fn share_msgpack_type_list(kind: usize) -> Option<crate::value::owned::OwnedList> {
+    MSGPACK_TYPE_LISTS.with_borrow(|slot| slot.as_ref()?.get(kind).cloned())
+}
+
+/// Returns the `v:msgpack_types` index (`0..8`) matching `list` by identity, if any.
+#[inline]
+pub fn msgpack_type_kind(list: &crate::value::List) -> Option<usize> {
+    MSGPACK_TYPE_LISTS.with_borrow(|slot| {
+        slot.as_ref()?
+            .iter()
+            .position(|entry| core::ptr::eq(entry.as_ptr(), list))
+    })
+}
 
 /// What to go back to after a buffer was entered for its autocommands; by default nothing.
 #[derive(Default)]

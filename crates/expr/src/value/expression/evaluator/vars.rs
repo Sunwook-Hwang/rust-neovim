@@ -431,16 +431,15 @@ pub extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
 /// Runs `f` on the value of the `v:` variable at `index`; `None` when the table has no such index.
 #[inline]
 pub(super) fn with_vim_value<R>(index: i32, f: impl FnOnce(&Value) -> R) -> Option<R> {
-    usize::try_from(index)
-        .ok()
-        .filter(|&index| index < retired::VIMVAR_COUNT)?;
-    // SAFETY: the table has this index, and every variable in it has a value from the start.
-    Some(f(unsafe { &*slot(index) }))
+    Some(Variable::vim(index)?.with(|item| f(&item.value)))
 }
 /// Runs `f`, which runs no script code, on the `v:` variable at `index` to change it; `None` when
 /// the table has no such index.
 #[inline]
-pub(super) fn with_vim_value_mut<R>(index: i32, f: impl FnOnce(&mut Value) -> R) -> Option<R> {
+pub(in crate::value::expression) fn with_vim_value_mut<R>(
+    index: i32,
+    f: impl FnOnce(&mut Value) -> R,
+) -> Option<R> {
     Some(Variable::vim(index)?.with(|item| f(&mut item.value)))
 }
 /// The number that a `v:` variable holds, 0 when it holds none.
@@ -684,10 +683,9 @@ fn init_msgpack_types(index: i32) {
         let mut list = OwnedList::new();
         list.lock = 2;
         types.insert(name.to_bytes(), list.clone().into());
-        list.into_raw().cast_const()
+        list
     });
-    // SAFETY: nothing reads the lists before the end of the start.
-    unsafe { retired::eval_msgpack_type_lists.get().write(lists) };
+    crate::value::abi_types::set_msgpack_type_lists(lists);
     set_vim_var(index, types.into());
 }
 /// Takes `v:startreason` from the environment when `:restart` started this process.

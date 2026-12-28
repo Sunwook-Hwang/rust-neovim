@@ -16,15 +16,12 @@ pub(crate) const SIGINT: i32 = 2;
 
 /// Reports a failed `serverstart()`.
 pub(super) fn builtin_server_error(result: i32) {
-    // SAFETY: Format string and error message pointer are NUL-terminated static strings.
-    unsafe {
-        let text = if result > 0 {
-            c"Unknown system error".as_ptr().cast()
-        } else {
-            UvError(result).message_ptr()
-        };
-        crate::message::semsg_fmt(c"Failed to start server: %s", &[FormatArg::from_ptr(text)]);
-    }
+    let text = if result > 0 {
+        c"Unknown system error"
+    } else {
+        UvError(result).text()
+    };
+    crate::message::semsg_fmt(c"Failed to start server: %s", &[FormatArg::Str(text)]);
 }
 /// `uv_random(NULL, NULL, bytes, size, 0, NULL)`.
 pub(super) fn builtin_random(bytes: &mut [u8]) -> i32 {

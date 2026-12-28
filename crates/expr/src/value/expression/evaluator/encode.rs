@@ -14,7 +14,7 @@ use std::io::Write as _;
 
 use super::next_copy_id;
 use crate::message::{FormatArg, semsg_fmt};
-use crate::value::decode::msgpack_type_list;
+use crate::value::decode::msgpack_type_kind;
 use crate::value::expr_types::Partial;
 use crate::value::expression::safe_tv;
 use crate::value::function::PartialFunction;
@@ -519,8 +519,7 @@ fn path(stack: &[Frame<'_>]) -> Vec<u8> {
 
 /// The msgpack type that a value of `_TYPE` names, as an index of `v:msgpack_types`.
 fn msgpack_type(value: &Value) -> Option<usize> {
-    let list = value.as_list().map(ptr::from_ref)?;
-    (0..8).find(|&kind| ptr::eq(msgpack_type_list(kind), list))
+    msgpack_type_kind(value.as_list()?)
 }
 
 /// What a Dictionary with only `_TYPE` and `_VAL` stands for; `None` when it is an ordinary one.

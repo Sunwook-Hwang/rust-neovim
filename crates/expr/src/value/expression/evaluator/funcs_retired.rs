@@ -143,14 +143,18 @@ pub mod native {
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
 
+    pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
     pub(crate) use crate::event::channel::{
         reovim_channel_create_event_native, reovim_channel_job_start_native,
         reovim_channel_terminal_alloc_native,
     };
+    pub(crate) use crate::filesystem::os_isdir;
     pub(crate) use crate::message::{
         reovim_msg_clr_eos as msg_clr_eos, reovim_msg_ext_set_kind as msg_ext_set_kind,
         reovim_msg_scroll_flush as msg_scroll_flush, reovim_msg_start as msg_start,
     };
+    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
+    pub(crate) use crate::profile_retired::profile_msg;
     pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
@@ -164,6 +168,8 @@ pub mod native {
         reovim_upcall_feat_tag_get_tagstack as get_tagstack,
         reovim_upcall_feat_tag_set_tagstack as set_tagstack,
     };
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_vvcols as vvcols;
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
@@ -172,16 +178,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
-    pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
-        // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.
-        unsafe { crate::value::window::eval_retired::find_win_by_nr_or_id(a0).cast() }
-    }
-    pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
-    pub(crate) use crate::filesystem::os_isdir;
-    pub(crate) use crate::os_libcall::entry_os_libcall as os_libcall;
-    pub(crate) use crate::profile_retired::profile_msg;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;
     pub(crate) use crate::upcalls_l5_input::{
         reovim_upcall_l5i_nm_find_decl as find_decl,
         reovim_upcall_l5i_nm_unadjust_for_sel_inner as unadjust_for_sel_inner,
@@ -196,7 +192,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_stack_item as syn_get_stack_item;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;
-    pub(crate) use crate::value::buffer::retired::entry_find_buffer as find_buffer;
 }
 use native::*;
 

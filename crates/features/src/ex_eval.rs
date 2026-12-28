@@ -1,5 +1,5 @@
 //! Ex exception state and message ownership on Native storage.
-use crate::value::{Value, reovim_tv_free};
+use crate::value::Value;
 use std::rc::Rc;
 /// The exception and error state of the commands that run.
 pub struct ExceptionState {

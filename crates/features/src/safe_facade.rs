@@ -304,12 +304,6 @@ impl<'a> DictRef<'a> {
         self.0.flag(key).unwrap_or(default.into()) != 0
     }
 
-    /// The text under `key`, see [`Dict::text_ptr`].
-    #[inline(always)]
-    pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
-        self.0.text_ptr(key)
-    }
-
     /// What `read` makes of the text under `key`: of "" for a value that has no text, after the
     /// error message.
     #[inline(always)]

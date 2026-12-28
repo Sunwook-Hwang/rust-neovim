@@ -790,28 +790,6 @@ impl<'a> EvalArgs<'a> {
         }
     }
 
-    /// Creates `EvalArgs` from a C `argvars` pointer terminated by a `VAR_UNKNOWN` entry.
-    ///
-    /// # Safety
-    /// If non-null, `argvars` must point to a contiguous array of initialized `Value`s
-    /// terminated by an entry with `kind == UNKNOWN` (within 64 elements).
-    #[inline]
-    pub unsafe fn from_raw(argvars: *mut Value) -> Self {
-        if argvars.is_null() {
-            return Self { args: &[] };
-        }
-        // SAFETY: Caller guarantees `argvars` is `UNKNOWN`-terminated within valid readable memory.
-        unsafe {
-            let mut len = 0usize;
-            while len < 64 && (*argvars.add(len)).kind != UNKNOWN {
-                len += 1;
-            }
-            Self {
-                args: core::slice::from_raw_parts(argvars, len),
-            }
-        }
-    }
-
     /// Number of present arguments before the `UNKNOWN` sentinel.
     #[inline]
     pub const fn len(self) -> usize {
@@ -984,16 +962,6 @@ impl LiveVarsOwner for TabpageId {
 pub struct DictRef<'a>(&'a Dict);
 
 impl<'a> DictRef<'a> {
-    /// Wraps a non-null raw `*const Dict` at an FFI boundary.
-    ///
-    /// # Safety
-    /// If non-null, `ptr` must point to a live `Dict` valid for `'a` on the editor main thread.
-    #[inline]
-    pub unsafe fn from_raw(ptr: *const Dict) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr` is valid for `'a` when non-null.
-        unsafe { ptr.as_ref().map(Self) }
-    }
-
     /// Looks up `key` in the dictionary and returns a borrowed [`ValueRef`] if present.
     #[inline(always)]
     pub fn find_value(self, key: &[u8]) -> Option<ValueRef<'a>> {
@@ -1108,16 +1076,6 @@ impl<'a> ValueMut<'a> {
     #[inline]
     pub fn from_value(value: &'a mut Value) -> Self {
         Self(value)
-    }
-
-    /// Wraps a non-null raw `*mut Value` at an FFI boundary.
-    ///
-    /// # Safety
-    /// `ptr` must be non-null and point to an exclusively accessible, initialized `Value` for `'a`.
-    #[inline]
-    pub unsafe fn from_raw(ptr: *mut Value) -> Self {
-        // SAFETY: Caller guarantees `ptr` is non-null and exclusively writable for `'a`.
-        Self(unsafe { &mut *ptr })
     }
 
     /// Returns the raw `*mut Value` pointer for legacy interop.
@@ -1436,20 +1394,6 @@ impl Dict {
         Some(self.find_value(key)?.get_number(None))
     }
 
-    /// The text under `key`: null without such a key, "" with an error message for a value that has
-    /// no text. A number is written into the one buffer that all calls share, as in nvim, so the
-    /// next call may change it.
-    #[inline(always)]
-    pub fn text_ptr(&self, key: &[u8]) -> *mut u8 {
-        let Some(value) = self.find_value(key) else {
-            return ptr::null_mut();
-        };
-        // SAFETY: the main thread alone uses the buffer, and only here.
-        let buffer = unsafe { &mut *typval_retired::reovim_dictionary_number_buffer.get() };
-        let text = value.text(buffer).unwrap_or_default();
-        text.as_ptr().cast_mut().cast()
-    }
-
     /// What `read` makes of the text under `key`: of "" for a value that has no text, after the error
     /// message.
     #[inline(always)]
@@ -1714,17 +1658,6 @@ pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
     }
 }
 
-/// Clears and frees a value that is on the C heap.
-///
-/// # Safety
-/// `value` is null or such a value, which nothing uses after this.
-pub unsafe fn reovim_tv_free(value: *mut Value) {
-    // SAFETY: see above.
-    unsafe {
-        typval_retired::entry_tv_clear(value);
-        crate::allocation::xfree(value.cast());
-    }
-}
 impl Counted for Dict {
     #[inline]
     fn count(&mut self) -> &Cell<i32> {

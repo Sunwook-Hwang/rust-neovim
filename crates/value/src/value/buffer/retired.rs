@@ -171,15 +171,6 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 21] = [
     NativeCallback(native_clear_undo as *const ()),
 ];
 
-// C entry points of the retired file.
-/// # Safety
-/// Retains `find_buffer()`; same contract as the C function.
-pub unsafe extern "C" fn entry_find_buffer(avar: *mut Value) -> *mut c_void {
-    // SAFETY: `avar` follows the `find_buffer` argument contract.
-    let val = unsafe { super::ValueRef::from_raw(avar) };
-    super::find_buffer_live(val).map_or(ptr::null_mut(), |b| b.as_ptr())
-}
-
 #[cfg(test)]
 mod tests {
     use super::buftype_has_no_filename;

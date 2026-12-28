@@ -23,38 +23,22 @@ use safe_tv::{
     for_each_dict, is_null_container, list_index_err_fmt, list_insert_at, list_lock_val,
     list_values, list_values_from, values_equal, with_blob_mut,
 };
-// Cache addresses only: callbacks may replace values, but the C variable slots
-// remain at fixed addresses. Nested kernels share a frame; reentrant exports
-// receive a fresh frame and never retain a Rust reference to mutable values.
-pub(crate) struct ExpressionFrame {
-    pub(crate) variables: [std::cell::Cell<*mut Value>; 2],
-}
+// Reentrant expression kernels borrow `v:key` / `v:val` transiently through `with_vim_value_mut`
+// and never retain a Rust reference across callbacks.
+pub(crate) struct ExpressionFrame;
 impl ExpressionFrame {
     #[inline]
-    pub(crate) fn new() -> Self {
-        Self {
-            variables: [
-                std::cell::Cell::new(ptr::null_mut()),
-                std::cell::Cell::new(ptr::null_mut()),
-            ],
-        }
-    }
-    #[inline]
-    fn variable(&self, which: usize) -> *mut Value {
-        let slot = &self.variables[which];
-        let mut value = slot.get();
-        if value.is_null() {
-            value = crate::value::expression::evaluator::retired::hosts::reovim_expression_get_var(
-                which as i32,
-            );
-            slot.set(value);
-        }
-        value
+    pub(crate) const fn new() -> Self {
+        Self
     }
     #[inline]
     fn with_var<R>(&self, which: usize, f: impl FnOnce(&mut Value) -> R) -> R {
-        // SAFETY: `self.variable(which)` is a valid live `Value` slot on the main thread.
-        f(unsafe { &mut *self.variable(which) })
+        let index = if which == 0 {
+            evaluator::retired::hosts::VV_KEY
+        } else {
+            evaluator::retired::hosts::VV_VAL
+        };
+        evaluator::vars::with_vim_value_mut(index, f).expect("v:key/v:val initialized")
     }
     #[inline]
     fn read_var(&self, which: usize) -> Value {
@@ -348,16 +332,6 @@ pub extern "C" fn reovim_num_divide(a: i64, b: i64) -> i64 {
 
 pub extern "C" fn reovim_num_modulus(a: i64, b: i64) -> i64 {
     vim_num_modulus(a, b)
-}
-#[inline]
-pub(crate) unsafe fn cluster(_e: &ExpressionFrame, p: *const u8) -> usize {
-    // SAFETY: Caller supplies a NUL-terminated string pointer `p`; global option flags are initialized on the main thread.
-    unsafe {
-        if *p < 0x80 && (*p == 0 || (*p.add(1) < 0x80 && !(*p == b'\r' && *p.add(1) == b'\n'))) {
-            return 1;
-        }
-        reovim_cluster_len(p, 0, false, crate::value::mbyte::arabic_shaping()) as usize
-    }
 }
 #[inline]
 fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
@@ -1942,12 +1916,8 @@ fn filter_map_eval_body<const MODE: i32>(
 ) -> bool {
     *newtv = empty_value();
     let result = if MODE == 3 && expr.kind == STRING {
-        let command = TypvalRef::from_ref(expr).as_str_ptr().map(|text| {
-            // SAFETY: the text of a String value is NUL-terminated and lives as long as `expr`.
-            unsafe { CStr::from_ptr(text.cast()) }
-        });
         crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(
-            command.unwrap_or_default(),
+            expr.as_text().unwrap_or_default(),
         );
         reovim_base::editor_globals::did_emsg() == 0
     } else {

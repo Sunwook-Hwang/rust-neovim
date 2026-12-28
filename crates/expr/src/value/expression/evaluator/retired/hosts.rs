@@ -137,11 +137,6 @@ pub(crate) fn parser_recurse_set(val: i32) {
     PARSER_RECURSE.set(val);
 }
 
-unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
-    // SAFETY: Caller guarantees `base.byte_add(offset)` is valid and aligned for `T`.
-    unsafe { base.byte_add(offset).cast::<T>().read() }
-}
-
 // --- reovim_expression_host -------------------------------------------------------------
 /// Pure Safe Rust bounded single-`%s` formatter into a NUL-terminated buffer `dst`.
 pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
@@ -166,12 +161,6 @@ pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
     pos
 }
 
-fn vv_key_or_val(which: i32) -> i32 {
-    if which == 0 { VV_KEY } else { VV_VAL }
-}
-pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
-    get_vim_var_tv(vv_key_or_val(which)).cast()
-}
 // --- reovim_parser_host / reovim_continuation_host --------------------------------------
 pub static reovim_parser_host: u8 = 0;
 

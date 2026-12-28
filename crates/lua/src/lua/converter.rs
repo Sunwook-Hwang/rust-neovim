@@ -1087,8 +1087,8 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                     } else {
                                         current.special = props.string_with_nul;
                                         if current.special {
-                                            decode::reovim_decode_map(
-                                                current.value,
+                                            decode::decode_map(
+                                                &mut *current.value,
                                                 props.string_keys as isize,
                                             );
                                             current.value = (*(*current.value).dict_ptr())
@@ -1112,11 +1112,7 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                                 }
                                 NIL => {
                                     let msg = value_error_cstr(TABLE);
-                                    (crate::value::typval_retired::reovim_value_message)(
-                                        crate::value::typval_retired::reovim_value_translate(
-                                            msg.as_ptr().cast(),
-                                        ),
-                                    );
+                                    crate::message::emsg_cstr(msg);
                                     success = false;
                                 }
                                 _ => std::process::abort(),
@@ -1135,21 +1131,13 @@ pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
                             (*current.value).set_payload(TypedPayload::Special(SPECIAL_NULL));
                         } else {
                             let msg = value_error_cstr(USERDATA);
-                            (crate::value::typval_retired::reovim_value_message)(
-                                crate::value::typval_retired::reovim_value_translate(
-                                    msg.as_ptr().cast(),
-                                ),
-                            );
+                            crate::message::emsg_cstr(msg);
                             success = false;
                         }
                     }
                     _ => {
                         let msg = value_error_cstr(lua_type);
-                        (crate::value::typval_retired::reovim_value_message)(
-                            crate::value::typval_retired::reovim_value_translate(
-                                msg.as_ptr().cast(),
-                            ),
-                        );
+                        crate::message::emsg_cstr(msg);
                         success = false;
                     }
                 }

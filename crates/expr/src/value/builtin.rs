@@ -197,9 +197,9 @@ pub fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     let Some(mut list) = ret_val.alloc_list(-1) else {
         return;
     };
-    // SAFETY: the list is the one just made, and nothing else borrows it.
-    let list = unsafe { &mut *list.as_ptr() };
-    crate::value::expression::evaluator::funcs_retired::native::get_tags(list, pattern, filename);
+    crate::value::expression::evaluator::funcs_retired::native::get_tags(
+        &mut list, pattern, filename,
+    );
 }
 
 fn mode_bytes(raw: &[u8; 4], full: bool) -> &[u8] {
@@ -369,24 +369,18 @@ pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     let Some(mut outer) = ret_val.alloc_list(-3) else {
         return;
     };
-    let mut unknown0 = Value::unknown();
-    let mut unknown1 = Value::unknown();
     let (arg0, arg1) = match args {
-        [] => (&mut unknown0, &mut unknown1),
-        [a0] => (a0, &mut unknown1),
-        [a0, a1, ..] => (a0, a1),
+        [] => (None, None),
+        [a0] => (Some(ValueRef::from_value(a0)), None),
+        [a0, a1, ..] => (
+            Some(ValueRef::from_value(a0)),
+            Some(ValueRef::from_value(a1)),
+        ),
     };
-    // SAFETY: `arg0`/`arg1` are live `Value` refs; `find_tabwin` returns null or a live `win_T*` on the main thread.
-    let Some(win_ref) = (unsafe {
-        let window = crate::value::window::reovim_find_tabwin(arg0, arg1);
-        let Some(win_ref) = LiveWindow::from_raw(window) else {
-            return;
-        };
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(win_ref, true);
-        Some(win_ref)
-    }) else {
+    let Some(win_ref) = crate::value::window::find_tabwin_live(arg0, arg1) else {
         return;
     };
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(win_ref, true);
     let Some(window) = WindowId::from_ptr(win_ref.as_ptr()) else {
         return;
     };

@@ -3,34 +3,17 @@
 //! now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-use reovim_base::SyncCell;
 
-use crate::upcalls::api_free_luaref;
+use crate::upcalls::reovim_lua_free_ref;
 
 pub const LUA_NOREF: i32 = -2;
-const NUMBUFLEN: usize = 65;
-
-pub static reovim_dictionary_number_buffer: SyncCell<[u8; NUMBUFLEN]> =
-    SyncCell::new([0; NUMBUFLEN]);
 
 /// Gives back the reference to a Lua value, if there is one.
 pub(crate) fn clear_lua(reference: &mut i32) {
     let reference = core::mem::replace(reference, LUA_NOREF);
     if reference != LUA_NOREF {
-        // SAFETY: the reference is taken out of its place, so it is given back once.
-        unsafe { api_free_luaref(reference) };
+        reovim_lua_free_ref(reference);
     }
-}
-
-pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
-    // SAFETY: Caller guarantees `s` is a valid NUL-terminated error message string.
-    unsafe {
-        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(s.cast()));
-    }
-}
-
-pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
-    s
 }
 
 pub mod host_fns {

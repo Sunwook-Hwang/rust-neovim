@@ -295,9 +295,7 @@ pub extern "C" fn mb_adjust_cursor() {
     win_ref.to_mut().write(win::CURSOR, place);
 }
 
-pub use super::{
-    reovim_mb_check_adjust_col as mb_check_adjust_col, reovim_mb_prevptr as mb_prevptr,
-};
+pub use super::reovim_mb_prevptr as mb_prevptr;
 
 pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 C string.
@@ -369,7 +367,7 @@ pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
     let error = mbyte_hf::check_options();
     if !error.is_null() {
         // SAFETY: `error` is a valid NUL-terminated error string from `check_options()`.
-        unsafe { (crate::value::typval_retired::reovim_value_message)(error) };
+        emsg_cstr(unsafe { CStr::from_ptr(error.cast()) });
         let _ = reovim_base::cells::replace_cellwidths(old);
         return;
     }

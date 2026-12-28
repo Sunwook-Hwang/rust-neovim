@@ -421,39 +421,6 @@ fn mpack_exit_map(result: &mut Value, entries: &mut [Value]) {
     });
 }
 
-/// # Safety
-/// Cursor, remaining byte count and result follow unpack_typval's Native contract.
-pub unsafe extern "C" fn reovim_mpack_unpack(
-    data: *mut *const u8,
-    size: *mut usize,
-    result: *mut Value,
-) -> i32 {
-    // SAFETY: `data`, `size`, `*data` (for `*size` bytes), and `result` follow `unpack_typval`'s contract.
-    let (data_ptr, size_ref, mut input, out) = unsafe {
-        let (Some(data_ptr), Some(size_ref), Some(out)) =
-            (data.as_mut(), size.as_mut(), result.as_mut())
-        else {
-            return crate::mpack::MPACK_ERROR;
-        };
-        let input = if (*data_ptr).is_null() || *size_ref == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data_ptr, *size_ref)
-        };
-        (data_ptr, size_ref, input, out)
-    };
-    let orig_len = input.len();
-    let status = mpack_unpack_slice(&mut input, out);
-    let consumed = orig_len - input.len();
-    if consumed != 0 {
-        *data_ptr = input.as_ptr();
-        *size_ref = input.len();
-    }
-    status
-}
-
-pub use reovim_mpack_unpack as unpack_typval;
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -262,12 +262,7 @@ pub fn normalize_reg_var_byte(register: i32) -> u8 {
 #[inline]
 fn fresh_frame() -> EvaluatorFrame {
     EvaluatorFrame {
-        expression: ExpressionFrame {
-            variables: [
-                std::cell::Cell::new(ptr::null_mut()),
-                std::cell::Cell::new(ptr::null_mut()),
-            ],
-        },
+        expression: ExpressionFrame::new(),
     }
 }
 

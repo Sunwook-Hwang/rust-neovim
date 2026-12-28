@@ -21,47 +21,40 @@ pub(crate) fn classify_buffer_name(name: &[u8]) -> BufferNameKind {
 }
 
 pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<LiveBuffer<'a>> {
-    // SAFETY: `tv` is a valid `Value` reference on the editor main thread; the buffer lookups and
-    // the `curbuf`/`lastbuf` slots yield null or a live buffer.
-    unsafe {
-        if let Some(number) = tv.as_number() {
-            return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(number as i32));
-        }
-        if tv.kind != STRING {
-            return None;
-        }
-        let name = tv.text_ptr();
-        if name.is_null() {
+    if let Some(number) = tv.as_number() {
+        return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(number as i32));
+    }
+    if tv.kind != STRING {
+        return None;
+    }
+    let Some(name) = tv.as_text() else {
+        return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
+    };
+    let name_bytes = name.to_bytes();
+    match classify_buffer_name(name_bytes) {
+        BufferNameKind::Current => {
             return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
         }
-        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        match classify_buffer_name(name_bytes) {
-            BufferNameKind::Current => {
-                return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
-            }
-            BufferNameKind::Last => {
-                return LiveBuffer::from_raw(reovim_base::live_state::last_buffer_ptr());
-            }
-            BufferNameKind::Pattern => {}
+        BufferNameKind::Last => {
+            return LiveBuffer::from_raw(reovim_base::live_state::last_buffer_ptr());
         }
-        let saved_magic = reovim_base::option_values::MAGIC.get();
-        reovim_base::option_values::MAGIC.set(true);
-        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
-        let number = funcs_retired::native::buflist_findpat(
-            name_bytes,
-            name_bytes.len(),
-            true,
-            false,
-            current_tab != 0,
-        );
-        let mut buffer = funcs_retired::native::buflist_findnr(number);
-        reovim_base::option_values::MAGIC.set(saved_magic);
-        drop(blank_cpo);
-        if buffer.is_null() {
-            buffer = funcs_retired::native::find_buffer(ptr::from_ref(tv).cast_mut());
-        }
-        LiveBuffer::from_raw(buffer)
+        BufferNameKind::Pattern => {}
     }
+    let saved_magic = reovim_base::option_values::MAGIC.get();
+    reovim_base::option_values::MAGIC.set(true);
+    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    let number = funcs_retired::native::buflist_findpat(
+        name_bytes,
+        name_bytes.len(),
+        true,
+        false,
+        current_tab != 0,
+    );
+    let buffer = funcs_retired::native::buflist_findnr(number);
+    reovim_base::option_values::MAGIC.set(saved_magic);
+    drop(blank_cpo);
+    LiveBuffer::from_raw(buffer)
+        .or_else(|| crate::value::buffer::find_buffer_live(Some(ValueRef::from_value(tv))))
 }
 
 pub(crate) fn reovim_tv_get_buf_from_arg<'a>(tv: &Value) -> Option<LiveBuffer<'a>> {

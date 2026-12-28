@@ -341,14 +341,6 @@ pub fn mb_check_adjust_col(win: reovim_base::typed_refs::LiveWindow<'_>) {
     win.to_mut().write(win_fields::CURSOR, cursor);
 }
 
-/// # Safety
-/// Caller passes a live writable `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
-    if let Some(live_win) = reovim_base::typed_refs::LiveWindow::from_raw(window) {
-        mb_check_adjust_col(live_win);
-    }
-}
-
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
     mb_toupper(c)
@@ -684,10 +676,6 @@ pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *
     }
 }
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
-
-pub mod direct {
-    pub use super::reovim_mb_check_adjust_col as mb_check_adjust_col;
-}
 
 #[cfg(test)]
 mod tests {

@@ -77,12 +77,7 @@ impl EvaluatorFrame {
     #[inline]
     fn new() -> Self {
         Self {
-            expression: ExpressionFrame {
-                variables: [
-                    std::cell::Cell::new(ptr::null_mut()),
-                    std::cell::Cell::new(ptr::null_mut()),
-                ],
-            },
+            expression: ExpressionFrame::new(),
         }
     }
 }

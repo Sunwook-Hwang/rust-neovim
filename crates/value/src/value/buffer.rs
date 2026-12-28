@@ -18,7 +18,7 @@ struct CobState {
     visual: i32,
 }
 
-fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
+pub fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     let arg = arg?;
     if let Some(ScalarSnapshot::Number(n)) = arg.scalar_snapshot() {
         return retired::native_find_nr(n as i32);
@@ -651,86 +651,98 @@ pub fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
         .wrapping_sub(1)
         .max(0);
     let lines_kind = arg1.kind();
-    let lines = arg1.as_ptr();
-    // SAFETY: `live_ro` and `arg1` are live editor objects on the main thread.
-    unsafe {
-        let Some(mut live_buf) = LiveBufferMut::from_raw(live_ro.as_ptr()) else {
-            return;
-        };
-        let list = if lines_kind == LIST {
-            (*lines).list_ptr()
+    let mut live_buf = live_ro.to_mut();
+    let mut owned_list = arg1.value().share_list();
+    let mut replaced_string: Option<Value> = None;
+    let mut concatenated = false;
+    if !live_buf.read(buf::PROMPT_APPEND) {
+        if let Some(first) = owned_list
+            .as_deref_mut()
+            .and_then(|list| list.items.get_mut(0))
+        {
+            concatenated = true;
+            let mut nbuf = [0u8; 65];
+            let right = ValueRef::from_value(first)
+                .str_bytes(&mut nbuf)
+                .unwrap_or(b"");
+            let new = if number > 0 {
+                crate::storage::memline::with_buf_line(live_ro, number, |left| {
+                    concatenate_bytes(left, right)
+                })
+            } else {
+                concatenate_bytes(b"", right)
+            };
+            first.clear();
+            first.set_owned_string(new);
+        } else if lines_kind == STRING {
+            let mut nbuf = [0u8; 65];
+            let right = arg1.str_bytes(&mut nbuf).unwrap_or(b"");
+            let new = if number > 0 {
+                crate::storage::memline::with_buf_line(live_ro, number, |left| {
+                    concatenate_bytes(left, right)
+                })
+            } else {
+                concatenate_bytes(b"", right)
+            };
+            let mut value = Value::unknown();
+            value.set_owned_string(new);
+            replaced_string = Some(value);
+        }
+    }
+    let mut ok = false;
+    if reovim_base::editor_globals::did_emsg() == before {
+        if concatenated
+            && owned_list
+                .as_deref()
+                .is_some_and(|list| list.items.len() > 1)
+        {
+            // A callback of the change may change the list, so the line is a copy.
+            let mut first = owned_list
+                .as_deref()
+                .and_then(|list| list.front())
+                .map_or_else(Value::default, Value::duplicate);
+            ok = set_buffer_lines(live_ro, number, false, ValueRef::from_value(&first), result);
+            first.clear();
+            if ok {
+                if let Some(mut written) = owned_list
+                    .as_deref_mut()
+                    .and_then(|list| list.items.pop_front())
+                {
+                    written.clear();
+                }
+                ok = set_buffer_lines(live_ro, number, true, arg1, result);
+            }
         } else {
-            ptr::null_mut()
+            let lines_arg = replaced_string.as_ref().map_or(arg1, ValueRef::from_value);
+            ok = set_buffer_lines(
+                live_ro,
+                number,
+                live_buf.read(buf::PROMPT_APPEND),
+                lines_arg,
+                result,
+            );
+        }
+    }
+    if ok {
+        live_buf.write(buf::PROMPT_APPEND, false);
+        let tail_target = match lines_kind {
+            LIST => arg1
+                .as_list()
+                .and_then(|list| list.find(-1))
+                .map(ValueRef::from_value),
+            STRING => Some(replaced_string.as_ref().map_or(arg1, ValueRef::from_value)),
+            _ => None,
         };
-        let mut concatenated = false;
-        if !live_buf.read(buf::PROMPT_APPEND) {
-            let target = if lines_kind == LIST {
-                let first = list.as_mut().and_then(|list| list.items.get_mut(0));
-                concatenated = first.is_some();
-                first.map_or(ptr::null_mut(), ptr::from_mut)
-            } else if lines_kind == STRING {
-                lines
-            } else {
-                ptr::null_mut()
-            };
-            if let Some(target_ref) = ValueRef::from_raw(target) {
-                let mut nbuf = [0u8; 65];
-                let right = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
-                let new = if number > 0 {
-                    crate::storage::memline::with_buf_line(live_ro, number, |left| {
-                        concatenate_bytes(left, right)
-                    })
-                } else {
-                    concatenate_bytes(b"", right)
-                };
-                (*target).clear();
-                (*target).set_owned_string(new);
+        if let Some(target_ref) = tail_target {
+            let mut nbuf = [0u8; 65];
+            let bytes = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
+            if bytes.last() == Some(&b'\n') {
+                live_buf.write(buf::PROMPT_APPEND, true);
             }
         }
-        let mut ok = false;
-        if reovim_base::editor_globals::did_emsg() == before {
-            if concatenated && (*list).items.len() > 1 {
-                // A callback of the change may change the list, so the line is a copy.
-                let mut first = (*list)
-                    .front()
-                    .map_or_else(Value::default, Value::duplicate);
-                ok = ValueRef::from_raw(&raw const first)
-                    .is_some_and(|line| set_buffer_lines(live_ro, number, false, line, result));
-                first.clear();
-                if ok {
-                    if let Some(mut written) = (*list).items.pop_front() {
-                        written.clear();
-                    }
-                    ok = set_buffer_lines(live_ro, number, true, arg1, result);
-                }
-            } else {
-                ok = set_buffer_lines(
-                    live_ro,
-                    number,
-                    live_buf.read(buf::PROMPT_APPEND),
-                    arg1,
-                    result,
-                );
-            }
-        }
-        if ok {
-            live_buf.write(buf::PROMPT_APPEND, false);
-            let tail_target = match lines_kind {
-                LIST => arg1
-                    .as_list()
-                    .and_then(|list| list.find(-1))
-                    .map(ValueRef::from_value),
-                STRING => Some(arg1),
-                _ => None,
-            };
-            if let Some(target_ref) = tail_target {
-                let mut nbuf = [0u8; 65];
-                let bytes = target_ref.str_bytes(&mut nbuf).unwrap_or(b"");
-                if bytes.last() == Some(&b'\n') {
-                    live_buf.write(buf::PROMPT_APPEND, true);
-                }
-            }
-        }
+    }
+    if let Some(mut value) = replaced_string {
+        value.clear();
     }
 }
 

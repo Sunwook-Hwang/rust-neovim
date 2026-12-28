@@ -236,8 +236,6 @@ pub(super) static msgpack_type_names: [&CStr; 8] = [
     c"nil", c"boolean", c"integer", c"float", c"string", c"array", c"map", c"ext",
 ];
 
-pub use crate::value::abi_types::eval_msgpack_type_lists;
-
 /// `v:option_new` to `v:option_type`.
 pub(super) const OPTION_VARIABLES: [i32; 6] = [62, 63, 64, 65, 66, 67];
 pub(in crate::value::expression) static reovim_vars_init_indices: [i32; 12] =
