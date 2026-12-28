@@ -205,7 +205,7 @@ pub fn move_to(
                                 0 => allowed = false,
                                 _ => {
                                     if has_syntax {
-                                        allowed = can_syntax(w.as_ptr(), n, col);
+                                        allowed = can_syntax(w, n, col);
                                     }
                                 }
                             }

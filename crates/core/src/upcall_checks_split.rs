@@ -478,16 +478,6 @@ check_upcall_same!(
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock
 );
 check_upcall_same!(
-    reovim_upcall_l3_syn_get_foldlevel,
-    reovim_state::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel,
-    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_get_foldlevel
-);
-check_upcall_same!(
-    reovim_upcall_l3_syntax_clear,
-    reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear,
-    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_clear
-);
-check_upcall_same!(
     reovim_upcall_l4e_cause_errthrow,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow,
     reovim_features::reovim_upcall_l4e_cause_errthrow

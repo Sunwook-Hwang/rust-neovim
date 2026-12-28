@@ -7,5 +7,5 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// Name of the highlight group at `id`, cleared or not.
 pub(super) fn syntax_builtin_name(id: i32) -> *const u8 {
-    get_highlight_name_ext(id, false)
+    get_highlight_name_ext(id, false).map_or(core::ptr::null(), |name| name.as_ptr().cast())
 }

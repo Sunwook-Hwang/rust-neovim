@@ -490,12 +490,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
 }
 /// A copy of the variable `name`: a command that runs later may free the value.
 fn variable_text(name: &CStr) -> Option<CString> {
-    // SAFETY: `name` is NUL-terminated; the value is null or a NUL-terminated string that lives
-    // until the next evaluation.
-    unsafe {
-        let value = crate::value::expression::evaluator::vars::variable_text(name);
-        (!value.is_null()).then(|| CStr::from_ptr(value.cast()).to_owned())
-    }
+    crate::value::expression::evaluator::vars::variable_copy(name)
 }
 
 fn set_variable_text(name: &CStr, value: &CStr) {

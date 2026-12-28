@@ -195,24 +195,13 @@ macro_rules! syn_upcall {
             $body
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
-        /// # Safety
-        /// Link-time downcall into L6 `reovim-ui::syntax`.
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
-            // SAFETY: caller upholds `syntax` FFI preconditions.
-            unsafe { $body }
-        }
-    };
 }
-syn_upcall!(reovim_upcall_l3_syn_get_foldlevel, (window: *mut c_void, line: i32) -> i32, crate::syntax::entry_syn_get_foldlevel(window, line));
 syn_upcall!(
     safe reovim_upcall_l3_reset_expand_highlight,
     (),
     crate::syntax::reovim_reset_expand_highlight()
 );
 syn_upcall!(safe reovim_upcall_l3_reset_synblock, (window: &mut reovim_state::typed_refs::LiveWindowMut<'_>), crate::syntax::reset_synblock(window));
-syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast()));
 /// Sets what the argument of `:echohl` completes to.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_syn_set_context_echohl(
@@ -229,10 +218,39 @@ pub fn reovim_upcall_l6u_syn_set_context_syntax(
 ) {
     crate::syntax::set_context_in_syntax_cmd(xp, argument);
 }
-syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax::entry_get_syntax_info(a0));
-syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::reovim_syn_get_stack_item(a0));
 syn_upcall!(safe reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::reovim_syn_get_sub_char());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_get_id(
+    window: reovim_base::typed_refs::LiveWindow<'_>,
+    line: i32,
+    col: i32,
+    trans: bool,
+    keep: bool,
+) -> i32 {
+    crate::syntax::syn_get_id(&mut window.to_mut(), line, col, trans, None, keep)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_get_info() -> (i32, i32) {
+    let mut sequence = 0;
+    let flags = crate::syntax::get_syntax_info(&mut sequence);
+    (flags, sequence)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_fold_level(
+    window: reovim_base::typed_refs::LiveWindow<'_>,
+    line: i32,
+) -> i32 {
+    crate::syntax::syn_get_foldlevel(&mut window.to_mut(), line)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_match_again() {
+    crate::syntax::match_again();
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_syn_forget(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
+    crate::syntax::forget_buffer(buffer);
+}
 /// Whether text of `window` can have syntax items.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_syn_present(window: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
@@ -257,22 +275,17 @@ syn_upcall!(
     (),
     crate::syntax::reovim_syn_maybe_enable()
 );
-syn_upcall!(reovim_upcall_l6u_syn_stack_free_all, (block: *mut c_void), crate::syntax::entry_syn_stack_free_all(block.cast()));
 
-/// # Safety
-/// Queries syntax spell-check eligibility for `(w, lnum, col)`.
+/// Whether the syntax at byte `col` of line `lnum` of `w` lets the text be spell checked.
 #[unsafe(export_name = "reovim_upcall_l3_syn_can_spell")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
-    w: *mut c_void,
+pub extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
+    w: reovim_base::typed_refs::LiveWindow<'_>,
     lnum: i32,
     col: i32,
 ) -> bool {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe {
-        let mut can = false;
-        crate::syntax::reovim_syn_get_id(w, lnum, col, 0, &mut can, 0);
-        can
-    }
+    let mut can = false;
+    crate::syntax::syn_get_id(&mut w.to_mut(), lnum, col, false, Some(&mut can), false);
+    can
 }
 
 /// Sets what the argument of `:sign` completes to.

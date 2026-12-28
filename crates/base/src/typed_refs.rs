@@ -239,8 +239,6 @@ pub mod synblock {
     pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =
         FieldOffset::new(crate::options_consts::SYNTAX_SPELL_FLAGS);
     pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
-    /// `b_syn_slow`: 'redrawtime' passed while the syntax was searched.
-    pub const SLOW: FieldOffset<SynBlockTag, bool> = FieldOffset::new(593);
     /// The compiled 'spellcapcheck'. Its type is in the text crate.
     pub const CAP_PROGRAM: FieldOffset<SynBlockTag, Option<Rc<Box<dyn core::any::Any>>>> =
         FieldOffset::new(window::SYNTAX_CAP_PROGRAM);
@@ -2047,8 +2045,6 @@ pub mod buf {
     pub const START_FFC: FieldOffset<BufferTag, i32> = FieldOffset::new(11112);
     /// `offsetof(buf_T, b_may_swap)` (`bool`)
     pub const MAY_SWAP: FieldOffset<BufferTag, bool> = FieldOffset::new(11168);
-    /// `offsetof(buf_T, b_s.b_syn_sync_linebreaks)` (`linenr_T` / `i32`)
-    pub const SYN_SYNC_LINEBREAKS: FieldOffset<BufferTag, i32> = FieldOffset::new(11948);
     /// `offsetof(buf_T, b_signcols.last_max)` (`int`)
     pub const SIGNCOLS_LAST_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12436);
     /// `offsetof(buf_T, b_mapped_ctrl_c)` (`int`)
@@ -3327,7 +3323,6 @@ mod tests {
         assert_aligned(buf::IND_HASH_COMMENT);
         assert_aligned(buf::START_FFC);
         assert_aligned(buf::MAY_SWAP);
-        assert_aligned(buf::SYN_SYNC_LINEBREAKS);
         assert_aligned(buf::SIGNCOLS_LAST_MAX);
         assert_aligned(buf::MAPPED_CTRL_C);
         assert_aligned(buf::PREV_LINE_COUNT);

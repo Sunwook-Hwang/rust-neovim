@@ -193,11 +193,7 @@ impl DrawnMatches {
 
 /// Copy of the name of highlight group `id` (empty for an unknown id).
 fn group_name(id: i32) -> Vec<u8> {
-    // SAFETY: the group table is live on the main thread and its names are NUL-terminated;
-    // the name is copied before anything can change the table.
-    unsafe { CStr::from_ptr(boundary::reovim_group_syn_id2name(id).cast()) }
-        .to_bytes()
-        .to_vec()
+    crate::highlight_group::group_name(id).to_bytes().to_vec()
 }
 
 fn redraw_range_later(win: LiveWindow<'_>, top: i32, bottom: i32) {

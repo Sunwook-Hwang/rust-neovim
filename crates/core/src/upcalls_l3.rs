@@ -43,10 +43,8 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;
 
     // --- syntax ---
-    pub fn reovim_upcall_l3_syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
     pub safe fn reovim_upcall_l3_reset_expand_highlight();
     pub safe fn reovim_upcall_l3_reset_synblock(window: &mut LiveWindowMut<'_>);
-    pub fn reovim_upcall_l3_syntax_clear(block: *mut c_void);
 
     // --- quickfix ---
 

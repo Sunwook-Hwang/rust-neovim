@@ -53,20 +53,10 @@ pub fn reovim_f_synID(args: &mut [Value], ret: &mut Value) {
         && col >= 0
         && let Some(cw) = crate::value::window::host::curwin_live()
     {
-        // SAFETY: `cw` is live on the editor main thread and `line`/`col` are bounds-checked.
-        unsafe {
-            if col < funcs_retired::native::ml_get_len(line) {
-                funcs_retired::native::syn_get_id(
-                    cw.as_ptr(),
-                    line,
-                    col,
-                    trans as i32,
-                    ptr::null_mut(),
-                    0,
-                )
-            } else {
-                0
-            }
+        if col < funcs_retired::native::ml_get_len(line) {
+            funcs_retired::native::syn_get_id(cw, line, col, trans != 0, false)
+        } else {
+            0
         }
     } else {
         0
@@ -211,15 +201,8 @@ pub fn reovim_f_synconcealed(args: &mut [Value], ret: &mut Value) {
             // SAFETY: `cw` is live on the main thread and `line` is validated by `in_lines`.
             unsafe {
                 if col <= funcs_retired::native::ml_get_len(line) {
-                    funcs_retired::native::syn_get_id(
-                        cw.as_ptr(),
-                        line,
-                        col,
-                        0,
-                        ptr::null_mut(),
-                        0,
-                    );
-                    flags = funcs_retired::native::get_syntax_info(&mut matchid);
+                    funcs_retired::native::syn_get_id(cw, line, col, false, false);
+                    (flags, matchid) = funcs_retired::native::get_syntax_info();
                     if flags & CONCEAL != 0 && conceallevel < 3 {
                         let mut ch = funcs_retired::native::schar_from_char(
                             funcs_retired::native::syn_get_sub_char(),
@@ -256,24 +239,21 @@ fn collect_synstack(
     line: i32,
     col: i32,
 ) -> Option<Vec<i32>> {
-    // SAFETY: `cw` is live on the main thread and `line` is validated by `in_lines`.
-    unsafe {
-        if col > funcs_retired::native::ml_get_len(line) {
-            return None;
-        }
-        funcs_retired::native::syn_get_id(cw.as_ptr(), line, col, 0, ptr::null_mut(), 1);
-        let mut ids = Vec::new();
-        let mut i = 0;
-        loop {
-            let id = funcs_retired::native::syn_get_stack_item(i);
-            i += 1;
-            if id < 0 {
-                break;
-            }
-            ids.push(id);
-        }
-        Some(ids)
+    if col > funcs_retired::native::ml_get_len(line) {
+        return None;
     }
+    funcs_retired::native::syn_get_id(cw, line, col, false, true);
+    let mut ids = Vec::new();
+    let mut i = 0;
+    loop {
+        let id = funcs_retired::native::syn_get_stack_item(i);
+        i += 1;
+        if id < 0 {
+            break;
+        }
+        ids.push(id);
+    }
+    Some(ids)
 }
 
 pub fn reovim_f_synstack(args: &mut [Value], ret: &mut Value) {

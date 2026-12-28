@@ -167,19 +167,9 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
-    pub fn reovim_upcall_l6u_syn_get_info(a0: *mut i32) -> i32;
-    pub fn reovim_upcall_l6u_syn_get_id(
-        w: *mut c_void,
-        lnum: i32,
-        col: i32,
-        trans: i32,
-        spellp: *mut bool,
-        keep_state: i32,
-    ) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_stack_item(a0: i32) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_sub_char() -> i32;
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
-    pub fn reovim_upcall_l6u_syn_stack_free_all(block: *mut c_void);
     pub safe fn reovim_upcall_l6u_sign_free_all();
     pub safe fn reovim_upcall_l6u_menu_show_popupmenu(
         state: i32,
@@ -195,6 +185,24 @@ pub use ui_client_test_stubs::*;
 // The names that the generic completion asks for one at a time: the completion is lent, so the
 // Rust ABI is used.
 unsafe extern "Rust" {
+    /// The syntax item at byte `col` of `line`. `keep` leaves the items for `syn_get_stack_item`.
+    pub safe fn reovim_upcall_l6u_syn_get_id(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+        col: i32,
+        trans: bool,
+        keep: bool,
+    ) -> i32;
+    /// The flags of the item found last and its number in the line.
+    pub safe fn reovim_upcall_l6u_syn_get_info() -> (i32, i32);
+    pub safe fn reovim_upcall_l6u_syn_fold_level(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+    ) -> i32;
+    /// The text of the current window is matched again.
+    pub safe fn reovim_upcall_l6u_syn_match_again();
+    /// `syntax_clear()` for a buffer that is emptied or goes away.
+    pub safe fn reovim_upcall_l6u_syn_forget(buffer: reovim_base::typed_refs::LiveBuffer<'_>);
     pub safe fn reovim_upcall_l6u_syn_present(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
@@ -226,6 +234,31 @@ unsafe extern "Rust" {
 mod ui_client_test_stubs {
     use super::*;
 
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_get_id(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+        _: i32,
+        _: i32,
+        _: bool,
+        _: bool,
+    ) -> i32 {
+        0
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_get_info() -> (i32, i32) {
+        (0, 0)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_fold_level(
+        _: reovim_base::typed_refs::LiveWindow<'_>,
+        _: i32,
+    ) -> i32 {
+        0
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_match_again() {}
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6u_syn_forget(_: reovim_base::typed_refs::LiveBuffer<'_>) {}
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6u_syn_present(_: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
         false
@@ -366,12 +399,9 @@ mod link_test_stubs {
         reovim_upcall_l6u_refresh();
         reovim_upcall_l6u_rgb_attached() -> B;
         reovim_upcall_l6u_vim_beep(u32);
-        reovim_upcall_l6u_syn_get_info(*mut N) -> N;
-        reovim_upcall_l6u_syn_get_id(V, N, N, N, *mut B, N) -> N;
         reovim_upcall_l6u_syn_get_stack_item(N) -> N;
         reovim_upcall_l6u_syn_get_sub_char() -> N;
         reovim_upcall_l6u_syn_maybe_enable();
-        reovim_upcall_l6u_syn_stack_free_all(V);
         reovim_upcall_l6u_sign_free_all();
         reovim_upcall_l2_buf_has_signs(V) -> B;
         reovim_upcall_l2_get_buffer_signs(V) -> V;
@@ -382,9 +412,7 @@ mod link_test_stubs {
         reovim_upcall_l3_match_clear_matches(V);
         reovim_upcall_l3_reset_expand_highlight();
         reovim_upcall_l3_reset_synblock(&mut reovim_base::typed_refs::LiveWindowMut<'_>);
-        reovim_upcall_l3_syn_can_spell(V, N, N) -> B;
-        reovim_upcall_l3_syn_get_foldlevel(V, N) -> N;
-        reovim_upcall_l3_syntax_clear(V);
+        reovim_upcall_l3_syn_can_spell(reovim_base::typed_refs::LiveWindow<'_>, N, N) -> B;
     }
     crate::upcall_link_test_stubs! {
         safe:

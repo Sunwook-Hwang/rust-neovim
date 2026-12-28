@@ -260,7 +260,6 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_win_cursorline_standout as win_cursorline_standout;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_msg_showcmd as ui_call_msg_showcmd;
-use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_stack_free_all as syn_stack_free_all;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 pub(super) use crate::value::expression::evaluator::parser::reovim_set_reg_var as set_reg_var;
 pub(super) use crate::value::expression::evaluator::parser::reovim_set_vcount as set_vcount;

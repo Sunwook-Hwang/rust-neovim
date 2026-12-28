@@ -435,20 +435,7 @@ pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
     crate::value::window::reovim_fileinfo(fullname, 0, true);
 }
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
-    use reovim_state::typed_refs::{FieldOffset, SynBlockTag, win};
-    let cur_syn = with_curwin(|w| w.read(win::SYNTAX));
-    // SAFETY: `cur_syn` is `curwin`'s live syntax block.
-    unsafe {
-        syn_stack_free_all(cur_syn.as_ptr().cast());
-    }
-    // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
-    let mut win_opt = crate::value::window::host::firstwin_live_mut();
-    while let Some(mut w) = win_opt {
-        if let Some(mut syn) = w.linked_mut::<SynBlockTag>(win::SYNTAX) {
-            syn.write(synblock::SLOW, false);
-        }
-        win_opt = w.into_next();
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_syn_match_again();
     redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {

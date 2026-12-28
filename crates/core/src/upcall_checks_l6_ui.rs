@@ -105,10 +105,6 @@ const _: unsafe extern "C-unwind" fn(*mut c_void) =
 const _: unsafe extern "C-unwind" fn(*mut c_void) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches;
 
-const _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
-    reovim_state::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel;
-const _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
-    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_get_foldlevel;
 const _: unsafe extern "C-unwind" fn() =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight;
 const _: unsafe extern "C-unwind" fn() =
@@ -117,10 +113,6 @@ const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock;
 const _: extern "C-unwind" fn(&mut reovim_base::typed_refs::LiveWindowMut<'_>) =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock;
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
-    reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear;
-const _: unsafe extern "C-unwind" fn(*mut c_void) =
-    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_clear;
 r!(
     reovim_upcall_l6u_syn_set_context_echohl,
     (&reovim_base::expand::Expand, &core::ffi::CStr)
@@ -129,18 +121,26 @@ r!(
     reovim_upcall_l6u_syn_set_context_syntax,
     (&reovim_base::expand::Expand, &core::ffi::CStr)
 );
-c!(reovim_upcall_l6u_syn_get_info, (*mut i32) -> i32);
-c!(reovim_upcall_l6u_syn_get_id, (*mut c_void, i32, i32, i32, *mut bool, i32) -> i32);
+r!(reovim_upcall_l6u_syn_get_info, () -> (i32, i32));
+r!(
+    reovim_upcall_l6u_syn_get_id,
+    (reovim_base::typed_refs::LiveWindow<'_>, i32, i32, bool, bool) -> i32
+);
+r!(reovim_upcall_l6u_syn_fold_level, (reovim_base::typed_refs::LiveWindow<'_>, i32) -> i32);
+r!(reovim_upcall_l6u_syn_match_again, ());
+r!(
+    reovim_upcall_l6u_syn_forget,
+    (reovim_base::typed_refs::LiveBuffer<'_>)
+);
 c!(reovim_upcall_l6u_syn_get_stack_item, (i32) -> i32);
 c!(reovim_upcall_l6u_syn_get_sub_char, () -> i32);
 r!(reovim_upcall_l6u_syn_present, (reovim_base::typed_refs::LiveWindow<'_>) -> bool);
 r!(reovim_upcall_l6u_syn_get_syntax_name, (&reovim_base::expand::Expand, i32) -> *mut u8);
 r!(reovim_upcall_l6u_syn_get_syntime_arg, (&reovim_base::expand::Expand, i32) -> *mut u8);
 c!(reovim_upcall_l6u_syn_maybe_enable, ());
-c!(reovim_upcall_l6u_syn_stack_free_all, (*mut c_void));
-const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
+const _: extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
     reovim_text::upcalls::reovim_upcall_l3_syn_can_spell;
-const _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
+const _: extern "C-unwind" fn(reovim_base::typed_refs::LiveWindow<'_>, i32, i32) -> bool =
     reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_can_spell;
 
 const _: fn(&reovim_base::expand::Expand, &core::ffi::CStr) =

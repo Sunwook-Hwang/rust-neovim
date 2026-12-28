@@ -584,6 +584,11 @@ pub fn string_variable(variable: StringVariable) -> Vec<u8> {
 pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
     set_vim_string(variable as i32, text);
 }
+/// `get_var_value()`: a copy of the text of the variable `name`, `None` when there is no such variable.
+pub fn variable_copy(name: &CStr) -> Option<CString> {
+    find_variable(name.to_bytes(), true)
+        .map(|variable| variable.with(|item| safe_tv::get_string(&item.value).to_owned()))
+}
 /// `get_var_value()`: the text of the variable `name`, valid until the next text made from a value;
 /// null when there is no such variable.
 pub fn variable_text(name: &CStr) -> *mut u8 {

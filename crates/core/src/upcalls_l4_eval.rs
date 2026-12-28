@@ -346,6 +346,10 @@ unsafe extern "Rust" {
     /// The dictionary of `v:event`.
     pub safe fn reovim_upcall_l4e_v_event() -> crate::value::owned::OwnedDict;
     pub safe fn reovim_upcall_l4e_p_do_unlet(name: &core::ffi::CStr, force: B) -> B;
+    /// A copy of the text of the variable `name`, `None` when there is no such variable.
+    pub safe fn reovim_upcall_l4e_v_variable_text(
+        name: &core::ffi::CStr,
+    ) -> Option<std::ffi::CString>;
     pub safe fn reovim_upcall_l4e_e_cb_from_tv(value: &Tv) -> Option<Cb>;
     pub safe fn reovim_upcall_l4e_e_cb_copy(from: &Cb) -> Cb;
     pub safe fn reovim_upcall_l4e_x_get_return_cmd(value: Option<&Tv>) -> Vec<u8>;
@@ -747,6 +751,10 @@ mod link_test_stubs {
 
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_e_user_add_defer(_: &core::ffi::CStr, _: &[Tv]) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_v_variable_text(_: &core::ffi::CStr) -> Option<std::ffi::CString> {
+        None
+    }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_p_do_unlet(_: &core::ffi::CStr, _: B) -> B {
         false

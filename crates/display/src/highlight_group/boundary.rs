@@ -1,19 +1,15 @@
 //! Complete highlight-group entry points reuse the existing Rust group controllers.
 use super::*;
-/// Frees the thread-local highlight group table, lookup map, and owned name buffers.
+/// Frees the thread-local highlight group table and lookup map.
 pub extern "C" fn reovim_group_free_highlight() {
     super::retired::clear_groups();
     super::retired::clear_highlight_unames();
-    super::retired::clear_highlight_names();
 }
 pub fn reovim_group_get_highlight_name(
     _expand: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
-    reovim_get_highlight_name_ext(index, true).cast_mut()
-}
-pub extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
-    super::get_group(index).name
+    highlight_name_ext(index, true).map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
 }
 pub extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
     super::group_link(index)
@@ -44,22 +40,14 @@ pub extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
     syn_ns_id2attr_ref(-1, id, &mut optional)
 }
 pub extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
-    if id <= 0 || id > super::groups_len() {
-        c"".as_ptr().cast::<u8>().cast_mut()
-    } else {
-        super::get_group(id - 1).name
-    }
+    super::group_name(id).as_ptr().cast_mut().cast()
 }
 /// Returns the borrowed highlight group name and its byte length for `id`.
 pub(crate) fn syn_id2name_api_string(id: i32) -> crate::decoration::ApiString {
-    if id <= 0 || id > super::groups_len() {
-        crate::decoration::ApiString {
-            data: c"".as_ptr().cast::<u8>().cast_mut(),
-            size: 0,
-        }
-    } else {
-        let (data, size) = super::retired::group_name_ptr_len(id - 1);
-        crate::decoration::ApiString { data, size }
+    let name = super::group_name(id);
+    crate::decoration::ApiString {
+        data: name.as_ptr().cast_mut().cast(),
+        size: name.count_bytes(),
     }
 }
 /// # Safety

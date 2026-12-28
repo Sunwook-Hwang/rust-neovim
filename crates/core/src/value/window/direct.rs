@@ -913,14 +913,7 @@ pub mod host_fns {
 
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
     pub(crate) use crate::upcalls_l3::reovim_upcall_l3_reset_synblock as reset_syntax;
-    #[inline]
-    pub(crate) fn clear_buffer_syntax(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
-        let syn = buffer.field_ptr(reovim_base::typed_refs::buf::SYNBLOCK);
-        // SAFETY: `buffer` is a live `buf_T` on the main thread; `syn` points to its `b_s` synblock.
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn.cast());
-        }
-    }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_forget as clear_buffer_syntax;
     #[inline]
     pub(crate) fn regex_compile(
         pattern: &CStr,

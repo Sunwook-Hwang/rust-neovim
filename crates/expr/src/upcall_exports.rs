@@ -273,11 +273,6 @@ mod c6b {
         ev::heredoc(command, at, script)
     }
     e!(reovim_upcall_l4e_v_get_global_dict, () -> crate::value::DictHandle, crate::value::DictHandle::new(ev::reovim_vars_get_global_dict()));
-    #[unsafe(no_mangle)]
-    pub fn reovim_upcall_l4e_v_internal_str(name: &CStr, text: &CStr) {
-        ev::set_variable_text(name, text);
-    }
-
     e!("Rust" reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, ev::spell_expr(CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())));
     e!("Rust" reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, match ev::spellword(a.as_ref()) {
         Some((word, score)) => {
@@ -286,6 +281,14 @@ mod c6b {
         }
         None => -1,
     });
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_variable_text(name: &core::ffi::CStr) -> Option<std::ffi::CString> {
+        ev::variable_copy(name)
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_v_internal_str(name: &core::ffi::CStr, text: &core::ffi::CStr) {
+        ev::set_variable_text(name, text);
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l4e_p_do_unlet(name: &core::ffi::CStr, force: B) -> B {
         ep2::unlet_variable(name, force)

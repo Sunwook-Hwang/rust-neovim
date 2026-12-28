@@ -13,7 +13,6 @@ pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
-pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_infold as diff_infold;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_lnum_win as diff_lnum_win;
 pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
@@ -40,6 +39,7 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
 };
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_fold_level as syn_get_foldlevel;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 
 /// Thread-local runtime state for the folding subsystem (replacing the retired C file-scope globals).

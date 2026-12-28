@@ -114,17 +114,13 @@ pub(super) fn syntax_level(info: &mut FoldLine) {
         return;
     };
     let line_count = window.buffer().map_or(0, |b| b.line_count());
-    let window = window.as_ptr();
     info.start = 0;
-    // SAFETY: `window` is a live `win_T` with a live buffer on the editor main thread.
-    unsafe {
-        info.level = retired::syn_get_foldlevel(window, line);
-        if line < line_count {
-            let next = retired::syn_get_foldlevel(window, line + 1);
-            if next > info.level {
-                info.start = next - info.level;
-                info.level = next;
-            }
+    info.level = retired::syn_get_foldlevel(window, line);
+    if line < line_count {
+        let next = retired::syn_get_foldlevel(window, line + 1);
+        if next > info.level {
+            info.start = next - info.level;
+            info.level = next;
         }
     }
 }

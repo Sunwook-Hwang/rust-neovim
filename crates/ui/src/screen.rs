@@ -1990,7 +1990,7 @@ pub(crate) fn reovim_win_update_modified_range(
         if *modified_top == 0 || *modified_top > top {
             *modified_top = top;
             if crate::syntax::reovim_syntax_present(win.as_ref()) {
-                *modified_top = (*modified_top - buffer.read(buf::SYN_SYNC_LINEBREAKS)).max(1);
+                *modified_top = (*modified_top - crate::syntax::sync_linebreaks(buffer)).max(1);
             }
         }
         let bottom = buffer.read(buf::MOD_BOT);

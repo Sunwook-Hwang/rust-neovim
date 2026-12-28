@@ -605,14 +605,10 @@ pub fn get_nth_sign_name(index: i32) -> *mut u8 {
 
 /// Copy of the name of highlight group `id`, `NONE` when it has none.
 fn highlight_name(id: i32) -> Vec<u8> {
-    let name = highlight_group::reovim_get_highlight_name_ext(id - 1, false);
-    if name.is_null() {
-        b"NONE".to_vec()
-    } else {
-        // SAFETY: Non-null pointer returned by `reovim_get_highlight_name_ext` is a live
-        // NUL-terminated highlight group name on the main editor thread; copied immediately.
-        unsafe { CStr::from_ptr(name.cast()).to_bytes().to_vec() }
-    }
+    highlight_group::highlight_name_ext(id - 1, false)
+        .unwrap_or(c"NONE")
+        .to_bytes()
+        .to_vec()
 }
 
 pub(crate) fn sign_get_info_dict(sign: &DefinedSign) -> value::DictMut<'static> {

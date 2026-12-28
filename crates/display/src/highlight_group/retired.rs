@@ -59,43 +59,11 @@ const WIN_NS_HL_ACTIVE: usize = 32;
 
 // Thread-local highlight-group state previously held in `static mut` globals.
 
-#[derive(Clone, Copy)]
-pub(crate) struct NameSpan {
-    block: usize,
-    start: usize,
-    len: usize,
-}
-
-impl NameSpan {
-    pub(super) const fn empty() -> Self {
-        Self {
-            block: 0,
-            start: 0,
-            len: 0,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct GroupSlot {
-    group: Group,
-    name_span: NameSpan,
-}
-
-impl GroupSlot {
-    const fn zeroed() -> Self {
-        Self {
-            group: Group::zeroed(),
-            name_span: NameSpan::empty(),
-        }
-    }
-}
-
 thread_local! {
-    /// Blocks of NUL-terminated names. A block never grows, so its names stay in place.
-    static HIGHLIGHT_NAMES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    /// The free rest of the block that the names of groups are put in. The blocks are never freed.
+    static NAME_SPACE: Cell<&'static mut [u8]> = const { Cell::new(&mut []) };
     static HIGHLIGHT_UNAMES: RefCell<HashMap<Box<[u8]>, i32>> = RefCell::new(HashMap::new());
-    static HIGHLIGHT_GROUPS: RefCell<Vec<GroupSlot>> = const { RefCell::new(Vec::new()) };
+    static HIGHLIGHT_GROUPS: RefCell<Vec<Group>> = const { RefCell::new(Vec::new()) };
     static COLOR_SCRATCH: UnsafeCell<[u8; 20]> = const { UnsafeCell::new([0; 20]) };
     static HAD_BOTH: Cell<bool> = const { Cell::new(false) };
     static LOADING_COLORS: Cell<bool> = const { Cell::new(false) };
@@ -103,40 +71,17 @@ thread_local! {
 
 const NAME_BLOCK_SIZE: usize = 4096;
 
-/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`,
-/// returning both the stable C pointer and its safe `NameSpan` index.
-pub(super) fn alloc_name_span(bytes: &[u8]) -> (*mut u8, NameSpan) {
+/// Keeps a copy of `bytes`, which hold no NUL, for as long as the editor runs.
+pub(super) fn keep_name(bytes: &[u8]) -> &'static CStr {
     let size = bytes.len() + 1;
-    HIGHLIGHT_NAMES.with_borrow_mut(|blocks| {
-        if blocks
-            .last()
-            .is_none_or(|block| block.capacity() - block.len() < size)
-        {
-            blocks.push(Vec::with_capacity(size.max(NAME_BLOCK_SIZE)));
-        }
-        let block_idx = blocks.len() - 1;
-        let block = blocks.last_mut().expect("a block was just added");
-        let start = block.len();
-        block.extend_from_slice(bytes);
-        block.push(0);
-        (
-            block.as_mut_ptr().wrapping_add(start),
-            NameSpan {
-                block: block_idx,
-                start,
-                len: bytes.len(),
-            },
-        )
-    })
-}
-
-/// Stores a copy of `bytes` with a NUL behind it until `clear_highlight_names`.
-pub(super) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
-    alloc_name_span(bytes).0
-}
-
-pub(super) fn clear_highlight_names() {
-    HIGHLIGHT_NAMES.take();
+    let mut space = NAME_SPACE.take();
+    if space.len() < size {
+        space = Vec::leak(vec![0; size.max(NAME_BLOCK_SIZE)]);
+    }
+    let (name, rest) = space.split_at_mut(size);
+    NAME_SPACE.set(rest);
+    name[..bytes.len()].copy_from_slice(bytes);
+    CStr::from_bytes_until_nul(name).expect("the block is filled with NULs")
 }
 
 pub(super) fn groups_len() -> i32 {
@@ -144,50 +89,26 @@ pub(super) fn groups_len() -> i32 {
 }
 
 pub(super) fn get_group(index: i32) -> Group {
-    HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize].group)
-}
-
-pub(super) fn group_name_ptr_len(index: i32) -> (*mut u8, usize) {
-    HIGHLIGHT_GROUPS.with(|g| {
-        let slot = g.borrow()[index as usize];
-        (slot.group.name, slot.name_span.len)
-    })
-}
-
-/// Copies group `index`'s name into `buf` (highlight names are capped at 200 bytes),
-/// releasing all thread-local borrows before returning so callers can invoke callbacks safely.
-pub(super) fn copy_group_name(index: i32, buf: &mut [u8; 200]) -> &[u8] {
-    let span = HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize].name_span);
-    if span.len == 0 {
-        return &[];
-    }
-    let len = span.len.min(buf.len());
-    HIGHLIGHT_NAMES.with_borrow(|blocks| {
-        buf[..len].copy_from_slice(&blocks[span.block][span.start..span.start + len]);
-    });
-    &buf[..len]
+    HIGHLIGHT_GROUPS.with(|g| g.borrow()[index as usize])
 }
 
 pub(super) fn set_group(index: i32, value: Group) {
     HIGHLIGHT_GROUPS.with(|g| {
-        g.borrow_mut()[index as usize].group = value;
+        g.borrow_mut()[index as usize] = value;
     });
 }
 
 pub(super) fn update_group<R>(index: i32, f: impl FnOnce(&mut Group) -> R) -> R {
-    HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize].group))
+    HIGHLIGHT_GROUPS.with(|g| f(&mut g.borrow_mut()[index as usize]))
 }
 
-pub(super) fn push_group_with_name_span(value: Group, name_span: NameSpan) -> i32 {
+pub(super) fn push_group(value: Group) -> i32 {
     HIGHLIGHT_GROUPS.with(|g| {
         let mut groups = g.borrow_mut();
         if groups.is_empty() {
             groups.reserve(450);
         }
-        groups.push(GroupSlot {
-            group: value,
-            name_span,
-        });
+        groups.push(value);
         groups.len() as i32
     })
 }
@@ -196,7 +117,7 @@ pub(super) fn ensure_group_len(min_len: usize) {
     HIGHLIGHT_GROUPS.with(|g| {
         let mut groups = g.borrow_mut();
         if groups.len() < min_len {
-            groups.resize(min_len, GroupSlot::zeroed());
+            groups.resize(min_len, Group::zeroed());
         }
     });
 }
@@ -3391,32 +3312,16 @@ pub(super) mod host_fns {
         K_OPT_BACKGROUND
     }
     #[inline(always)]
-    pub(crate) fn alloc_name_bytes(bytes: &[u8]) -> *mut u8 {
-        super::alloc_name_bytes(bytes)
-    }
-    #[inline(always)]
-    pub(crate) fn alloc_name_span(bytes: &[u8]) -> (*mut u8, super::NameSpan) {
-        super::alloc_name_span(bytes)
-    }
-    #[inline(always)]
-    pub(crate) fn group_name_ptr_len(index: i32) -> (*mut u8, usize) {
-        super::group_name_ptr_len(index)
-    }
-    #[inline(always)]
-    pub(crate) fn copy_group_name(index: i32, buf: &mut [u8; 200]) -> &[u8] {
-        super::copy_group_name(index, buf)
+    pub(crate) fn keep_name(bytes: &[u8]) -> &'static core::ffi::CStr {
+        super::keep_name(bytes)
     }
 }
 
 // Live C entry points of `highlight_group.c` re-exported for cross-module callers.
 pub use super::{
-    boundary::{
-        reovim_group_get_highlight_name as get_highlight_name,
-        reovim_group_syn_get_final_id as syn_get_final_id,
-    },
-    name_to_ctermcolor_bytes, reovim_do_highlight as do_highlight,
-    reovim_get_highlight_name_ext as get_highlight_name_ext,
-    reovim_highlight_attr_set_all as highlight_attr_set_all,
+    boundary::reovim_group_syn_get_final_id as syn_get_final_id,
+    highlight_name_ext as get_highlight_name_ext, name_to_ctermcolor_bytes,
+    reovim_do_highlight as do_highlight, reovim_highlight_attr_set_all as highlight_attr_set_all,
     reovim_highlight_changed as highlight_changed, reovim_highlight_color as highlight_color,
     reovim_highlight_has_attr as highlight_has_attr, reovim_load_colors as load_colors,
     reovim_set_context_in_highlight_cmd as set_context_in_highlight_cmd,
@@ -3474,21 +3379,16 @@ mod tests {
     }
 
     #[test]
-    fn highlight_names_and_group_slots_track_lengths_and_clear() {
+    fn a_group_keeps_its_name() {
         clear_groups();
-        clear_highlight_names();
-        let mut g = Group::zeroed();
-        let (ptr_in, span) = alloc_name_span(b"Comment");
-        g.name = ptr_in;
-        let id = push_group_with_name_span(g, span);
-        assert_eq!(id, 1);
-        let (ptr, len) = group_name_ptr_len(0);
-        assert_eq!(ptr, g.name);
-        assert_eq!(len, 7);
-        let mut name_buf = [0u8; 200];
-        assert_eq!(copy_group_name(0, &mut name_buf), b"Comment");
+        let mut group = Group::zeroed();
+        group.name = keep_name(b"Comment");
+        let long = [b'x'; 2 * NAME_BLOCK_SIZE];
+        assert_eq!(keep_name(&long).to_bytes(), long);
+        assert_eq!(keep_name(b"Next"), c"Next");
+        assert_eq!(push_group(group), 1);
+        assert_eq!(get_group(0).name, c"Comment");
         clear_groups();
-        clear_highlight_names();
         assert_eq!(groups_len(), 0);
     }
 }

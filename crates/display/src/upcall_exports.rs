@@ -112,7 +112,7 @@ pub fn reovim_upcall_l4d_fuzzy_score(text: &[u8], pattern: &[u8]) -> Option<N> {
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4d_hg_get_name(xp: &reovim_base::expand::Expand, idx: N) -> *mut u8 {
-    crate::highlight_group::retired::get_highlight_name(xp, idx)
+    crate::highlight_group::boundary::reovim_group_get_highlight_name(xp, idx)
 }
 
 // Moved L2 highlight::core upcall exports.

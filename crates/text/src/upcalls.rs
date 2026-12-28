@@ -153,7 +153,11 @@ unsafe extern "C-unwind" {
         w: reovim_base::typed_refs::LiveWindow<'_>,
         kind: i32,
     );
-    pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
+    pub safe fn reovim_upcall_l3_syn_can_spell(
+        w: reovim_base::typed_refs::LiveWindow<'_>,
+        lnum: i32,
+        col: i32,
+    ) -> bool;
     pub fn reovim_upcall_l3_decor_spell_col(
         w: *mut c_void,
         lnum: i32,
