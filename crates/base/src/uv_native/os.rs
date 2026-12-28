@@ -131,7 +131,11 @@ impl Default for Passwd {
 
 #[cfg(target_os = "macos")]
 use crate::ffi::libc_ext::{
-    clock_gettime_nsec_np, host_statistics64, mach_host_self, sysctl, task_info, task_self_trap,
+    HOST_VM_INFO64, MIB_LEN_2, NULL_PTR, OwnedMachThreadPort, SysctlTimevalLen, SysctlTimevalMib,
+    SysctlU64Len, SysctlU64Mib, TASK_BASIC_INFO_64, THREAD_BASIC_INFO, TaskBasicInfo64,
+    TaskBasicInfo64Count, ThreadBasicInfo, ThreadBasicInfoCount, VmStat64, VmStat64Count, ZERO_LEN,
+    clock_gettime_nsec_np, host_vm_info64, mach_host_self, sysctl_timeval, sysctl_u64,
+    task_basic_info64, task_self_trap, thread_basic_info,
 };
 use crate::ffi::libc_ext::{
     gethostname, getloadavg, getppid, getpriority, if_indextoname, setenv, setpriority, sysconf,
@@ -175,22 +179,16 @@ pub fn uv_sleep(msec: u32) {
 pub fn uv_get_total_memory() -> u64 {
     #[cfg(target_os = "macos")]
     {
-        const CTL_HW: c_int = 6;
-        const HW_MEMSIZE: c_int = 24;
-        let mib = [CTL_HW, HW_MEMSIZE];
         let mut info: u64 = 0;
-        let mut size = core::mem::size_of::<u64>();
-        // SAFETY: `mib` has 2 ints, `info` is writable for `size` bytes.
-        let rc = unsafe {
-            sysctl(
-                mib.as_ptr(),
-                2,
-                (&raw mut info).cast(),
-                &mut size,
-                ptr::null_mut(),
-                0,
-            )
-        };
+        let mut size = SysctlU64Len::new();
+        let rc = sysctl_u64(
+            &SysctlU64Mib::HW_MEMSIZE,
+            MIB_LEN_2,
+            &mut info,
+            &mut size,
+            NULL_PTR,
+            ZERO_LEN,
+        );
         if rc == 0 { info } else { 0 }
     }
     #[cfg(target_os = "linux")]
@@ -210,28 +208,10 @@ pub fn uv_get_total_memory() -> u64 {
 pub fn uv_get_free_memory() -> u64 {
     #[cfg(target_os = "macos")]
     {
-        const HOST_VM_INFO64: c_int = 4;
         const SC_PAGESIZE: c_int = 29;
-        #[repr(C)]
-        #[derive(Default)]
-        struct VmStat64 {
-            free_count: u32,
-            active_count: u32,
-            inactive_count: u32,
-            wire_count: u32,
-            rest: [u64; 24],
-        }
         let mut stat = VmStat64::default();
-        let mut count = (core::mem::size_of::<VmStat64>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `stat` is large enough for `vm_statistics64_data_t`.
-        let ok = unsafe {
-            host_statistics64(
-                mach_host_self(),
-                HOST_VM_INFO64,
-                (&raw mut stat).cast(),
-                &mut count,
-            ) == 0
-        };
+        let mut count = VmStat64Count::new();
+        let ok = host_vm_info64(mach_host_self(), HOST_VM_INFO64, &mut stat, &mut count) == 0;
         if !ok {
             return 0;
         }
@@ -313,32 +293,9 @@ pub fn resident_set_memory() -> Result<usize, i32> {
     #[cfg(target_os = "macos")]
     {
         // libuv 1.52.1 (pinned by 0.12.6): `task_info(TASK_BASIC_INFO)` and its `resident_size`.
-        // `TASK_BASIC_INFO` on LP64: `TASK_BASIC_INFO_64`, which arm64 defines as `_64_2` (18).
-        const TASK_BASIC_INFO_64: c_uint = if cfg!(target_arch = "aarch64") { 18 } else { 5 };
-        #[repr(C, packed(4))]
-        #[derive(Default)]
-        struct TaskBasicInfo64 {
-            suspend_count: i32,
-            virtual_size: u64,
-            resident_size: u64,
-            user_time: [i32; 2],
-            system_time: [i32; 2],
-            policy: i32,
-        }
-        const _: () = assert!(core::mem::size_of::<TaskBasicInfo64>() == 40);
         let mut info = TaskBasicInfo64::default();
-        let mut count =
-            (core::mem::size_of::<TaskBasicInfo64>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `info` is `task_basic_info_64_data_t` (packed to 4, 10 words) and `count` is
-        // `TASK_BASIC_INFO_64_COUNT`.
-        let kr = unsafe {
-            task_info(
-                task_self_trap(),
-                TASK_BASIC_INFO_64,
-                (&raw mut info).cast(),
-                &mut count,
-            )
-        };
+        let mut count = TaskBasicInfo64Count::new();
+        let kr = task_basic_info64(task_self_trap(), TASK_BASIC_INFO_64, &mut info, &mut count);
         if kr != 0 {
             return Err(-EINVAL);
         }
@@ -368,35 +325,27 @@ pub fn resident_set_memory() -> Result<usize, i32> {
 pub fn uptime() -> Result<f64, i32> {
     #[cfg(target_os = "macos")]
     {
-        const CTL_KERN: c_int = 1;
-        const KERN_BOOTTIME: c_int = 21;
-        let mib = [CTL_KERN, KERN_BOOTTIME];
         let mut boottime = Timeval {
             tv_sec: 0,
             tv_usec: 0,
         };
-        let mut size = core::mem::size_of::<Timeval>();
-        let mut now = Timeval {
-            tv_sec: 0,
-            tv_usec: 0,
-        };
-        // SAFETY: `boottime` and `now` are valid writable `Timeval` buffers.
-        let ok = unsafe {
-            sysctl(
-                mib.as_ptr(),
-                2,
-                (&raw mut boottime).cast(),
-                &mut size,
-                ptr::null_mut(),
-                0,
-            ) == 0
-                && libc_ext::gettimeofday((&raw mut now).cast(), ptr::null_mut()) == 0
-        };
-        if !ok {
+        let mut size = SysctlTimevalLen::new();
+        if sysctl_timeval(
+            &SysctlTimevalMib::KERN_BOOTTIME,
+            MIB_LEN_2,
+            &mut boottime,
+            &mut size,
+            NULL_PTR,
+            ZERO_LEN,
+        ) != 0
+        {
             return Err(last_errno());
         }
-        let diff = (now.tv_sec - boottime.tv_sec) as f64
-            + (now.tv_usec - boottime.tv_usec) as f64 / 1_000_000.0;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| -EINVAL)?;
+        let diff = (now.as_secs() as i64 - boottime.tv_sec) as f64
+            + (i64::from(now.subsec_micros()) - i64::from(boottime.tv_usec)) as f64 / 1_000_000.0;
         Ok(diff.max(0.0))
     }
     #[cfg(target_os = "linux")]
@@ -612,36 +561,10 @@ pub fn thread_rusage() -> Result<UvRusage, i32> {
     }
     #[cfg(target_os = "macos")]
     {
-        const THREAD_BASIC_INFO: c_uint = 3;
-        #[repr(C)]
-        #[derive(Default)]
-        struct MachTimeValue {
-            seconds: i32,
-            microseconds: i32,
-        }
-        #[repr(C)]
-        #[derive(Default)]
-        struct ThreadBasicInfo {
-            user_time: MachTimeValue,
-            system_time: MachTimeValue,
-            cpu_usage: i32,
-            policy: i32,
-            run_state: i32,
-            flags: i32,
-            suspend_count: i32,
-            sleep_time: i32,
-        }
+        let thread = OwnedMachThreadPort::current();
         let mut ti = ThreadBasicInfo::default();
-        let mut count =
-            (core::mem::size_of::<ThreadBasicInfo>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `ti` matches `thread_basic_info_data_t`; `thread` is deallocated before return.
-        let kr = unsafe {
-            let thread = libc_ext::mach_thread_self();
-            let kr =
-                libc_ext::thread_info(thread, THREAD_BASIC_INFO, (&raw mut ti).cast(), &mut count);
-            let _ = libc_ext::mach_port_deallocate(libc_ext::task_self_trap(), thread);
-            kr
-        };
+        let mut count = ThreadBasicInfoCount::new();
+        let kr = thread_basic_info(thread.raw(), THREAD_BASIC_INFO, &mut ti, &mut count);
         if kr != 0 {
             return Err(-EINVAL);
         }

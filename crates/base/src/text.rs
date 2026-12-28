@@ -568,8 +568,7 @@ pub fn leading_number(text: &[u8], what: i32) -> i64 {
 pub fn leading_float(text: &core::ffi::CStr) -> (f64, usize) {
     let start = text.as_ptr().cast::<u8>();
     let mut end = core::ptr::null_mut();
-    // SAFETY: `text` ends with a NUL and `end` is ours.
-    let value = unsafe { crate::ffi::libc_ext::strtod(start, &mut end) };
+    let value = crate::ffi::libc_ext::strtod(CStrArg::new(text), &mut end);
     (value, end.addr() - start.addr())
 }
 

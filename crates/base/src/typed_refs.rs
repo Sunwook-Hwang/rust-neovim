@@ -654,19 +654,6 @@ impl<Tag: AddressedRecord> TypedRef<Tag> {
 }
 
 impl<Tag> TypedRef<Tag> {
-    /// Wraps the address of a block without looking it up.
-    ///
-    /// # Safety
-    /// `ptr` must be the address of a block of `Tag`.
-    #[inline(always)]
-    pub unsafe fn from_raw_unchecked(ptr: *mut c_void) -> Self {
-        Self {
-            // SAFETY: Caller guarantees `ptr` is the address of a block, which is not null.
-            ptr: unsafe { NonNull::new_unchecked(ptr) },
-            _tag: PhantomData,
-        }
-    }
-
     /// Returns the underlying raw `*mut c_void` pointer.
     #[inline(always)]
     pub fn as_ptr(self) -> *mut c_void {

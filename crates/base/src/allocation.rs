@@ -870,12 +870,6 @@ mod tests {
     }
 }
 
-/// `mi_option_purge_delay` in mimalloc v2's `mi_option_t` (`include/mimalloc.h`).
-/// libmimalloc-sys 0.1.44 binds no constant for it; the test below pins it.
-const MI_OPTION_PURGE_DELAY: i32 = 15;
-/// `mi_option_arena_reserve` in mimalloc v2's `mi_option_t`, in KiB.
-const MI_OPTION_ARENA_RESERVE: i32 = 23;
-
 const ENOMEM: i32 = 12;
 const EOVERFLOW: i32 = if cfg!(windows) {
     132
@@ -945,19 +939,17 @@ fn exit_on_capacity_overflow() {
 
 /// Configures mimalloc before the editor's first Rust allocations; the caller is the editor thread.
 pub fn configure_startup_allocator() {
+    use crate::ffi::libc_ext::{MiOption, NULL_PTR};
     ON_FAILURE.set(OnFailure::PreserveExit);
     exit_on_capacity_overflow();
-    // SAFETY: Sets mimalloc integer options at startup before worker threads spawn.
-    unsafe {
-        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            // A 1 GiB reservation costs each QEMU user-mode process about 6 MiB
-            // in host bookkeeping. Zero lets mimalloc obtain segments as needed.
-            crate::ffi::libc_ext::mi_option_set_default(MI_OPTION_ARENA_RESERVE, 0);
-        }
-        // Return freed pages immediately rather than after the default 10 ms.
-        crate::ffi::libc_ext::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
-        crate::ffi::libc_ext::mi_register_error(Some(allocation_failed), ptr::null_mut());
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        // A 1 GiB reservation costs each QEMU user-mode process about 6 MiB
+        // in host bookkeeping. Zero lets mimalloc obtain segments as needed.
+        crate::ffi::libc_ext::mi_option_set_default(MiOption::ARENA_RESERVE, 0);
     }
+    // Return freed pages immediately rather than after the default 10 ms.
+    crate::ffi::libc_ext::mi_option_set(MiOption::PURGE_DELAY, 0);
+    crate::ffi::libc_ext::mi_register_error(Some(allocation_failed), NULL_PTR);
 }
 
 /// Returns the Rust heap pages freed during startup to the OS.
@@ -973,7 +965,7 @@ mod mimalloc_option_tests {
     fn purge_delay_index_names_purge_delay() {
         // purge_delay defaults to 10 ms; options 14 and 16 around it default to 1 and 0.
         assert_eq!(
-            crate::ffi::libc_ext::mi_option_get(super::MI_OPTION_PURGE_DELAY),
+            crate::ffi::libc_ext::mi_option_get(crate::ffi::libc_ext::MiOption::PURGE_DELAY),
             10
         );
     }

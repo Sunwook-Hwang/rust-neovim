@@ -222,6 +222,347 @@ pub const LOCALE_PART_CAP: LocalePartCap = LocalePartCap(40);
 #[repr(transparent)]
 pub struct LocalePartBuf(pub [u8; 50]);
 
+/// Typed mimalloc v2 `mi_option_t` selector (`include/mimalloc.h`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MiOption(i32);
+
+impl MiOption {
+    /// `mi_option_purge_delay` in mimalloc v2 (`include/mimalloc.h`).
+    pub const PURGE_DELAY: Self = Self(15);
+    /// `mi_option_arena_reserve` in mimalloc v2, in KiB.
+    pub const ARENA_RESERVE: Self = Self(23);
+}
+
+/// Typed null `void *` for C functions that accept an unused opaque pointer.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct NullPtr(*mut c_void);
+
+pub const NULL_PTR: NullPtr = NullPtr(core::ptr::null_mut());
+
+/// Compile-time zero length paired with [`NULL_PTR`] for read-only `sysctl` queries.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ZeroLen(usize);
+
+#[cfg(target_os = "macos")]
+pub const ZERO_LEN: ZeroLen = ZeroLen(0);
+
+/// Compile-time MIB length `2` for two-element `sysctl` queries.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct MibLen2(u32);
+
+#[cfg(target_os = "macos")]
+pub const MIB_LEN_2: MibLen2 = MibLen2(2);
+
+/// Two-element macOS `sysctl` MIB guaranteed to return a single `u64`.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SysctlU64Mib([c_int; 2]);
+
+#[cfg(target_os = "macos")]
+impl SysctlU64Mib {
+    /// `CTL_HW` (6), `HW_MEMSIZE` (24).
+    pub const HW_MEMSIZE: Self = Self([6, 24]);
+}
+
+/// Byte-length token (`sizeof(u64)`) for [`sysctl_u64`].
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct SysctlU64Len(usize);
+
+#[cfg(target_os = "macos")]
+impl SysctlU64Len {
+    #[inline]
+    pub const fn new() -> Self {
+        Self(core::mem::size_of::<u64>())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for SysctlU64Len {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Two-element macOS `sysctl` MIB guaranteed to return a `Timeval`.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SysctlTimevalMib([c_int; 2]);
+
+#[cfg(target_os = "macos")]
+impl SysctlTimevalMib {
+    /// `CTL_KERN` (1), `KERN_BOOTTIME` (21).
+    pub const KERN_BOOTTIME: Self = Self([1, 21]);
+}
+
+/// Byte-length token (`sizeof(Timeval)`) for [`sysctl_timeval`].
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct SysctlTimevalLen(usize);
+
+#[cfg(target_os = "macos")]
+impl SysctlTimevalLen {
+    #[inline]
+    pub const fn new() -> Self {
+        Self(core::mem::size_of::<Timeval>())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for SysctlTimevalLen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// macOS `vm_statistics64_data_t` output buffer for [`host_vm_info64`].
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+pub struct VmStat64 {
+    pub free_count: u32,
+    pub active_count: u32,
+    pub inactive_count: u32,
+    pub wire_count: u32,
+    rest: [u64; 24],
+}
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct HostVmInfo64Flavor(c_int);
+
+#[cfg(target_os = "macos")]
+pub const HOST_VM_INFO64: HostVmInfo64Flavor = HostVmInfo64Flavor(4);
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct VmStat64Count(c_uint);
+
+#[cfg(target_os = "macos")]
+impl VmStat64Count {
+    #[inline]
+    pub const fn new() -> Self {
+        Self((core::mem::size_of::<VmStat64>() / core::mem::size_of::<u32>()) as c_uint)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for VmStat64Count {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// macOS `task_basic_info_64_data_t` output buffer for [`task_basic_info64`].
+#[cfg(target_os = "macos")]
+#[repr(C, packed(4))]
+#[derive(Default)]
+pub struct TaskBasicInfo64 {
+    pub suspend_count: i32,
+    pub virtual_size: u64,
+    pub resident_size: u64,
+    pub user_time: [i32; 2],
+    pub system_time: [i32; 2],
+    pub policy: i32,
+}
+
+#[cfg(target_os = "macos")]
+const _: () = assert!(core::mem::size_of::<TaskBasicInfo64>() == 40);
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct TaskBasicInfo64Flavor(c_uint);
+
+/// `TASK_BASIC_INFO_64` on LP64 (`TASK_BASIC_INFO_64_2` = 18 on arm64, 5 on x86_64).
+#[cfg(target_os = "macos")]
+pub const TASK_BASIC_INFO_64: TaskBasicInfo64Flavor =
+    TaskBasicInfo64Flavor(if cfg!(target_arch = "aarch64") { 18 } else { 5 });
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct TaskBasicInfo64Count(c_uint);
+
+#[cfg(target_os = "macos")]
+impl TaskBasicInfo64Count {
+    #[inline]
+    pub const fn new() -> Self {
+        Self((core::mem::size_of::<TaskBasicInfo64>() / core::mem::size_of::<u32>()) as c_uint)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for TaskBasicInfo64Count {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+pub struct MachTimeValue {
+    pub seconds: i32,
+    pub microseconds: i32,
+}
+
+/// macOS `thread_basic_info_data_t` output buffer for [`thread_basic_info`].
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+pub struct ThreadBasicInfo {
+    pub user_time: MachTimeValue,
+    pub system_time: MachTimeValue,
+    pub cpu_usage: i32,
+    pub policy: i32,
+    pub run_state: i32,
+    pub flags: i32,
+    pub suspend_count: i32,
+    pub sleep_time: i32,
+}
+
+#[cfg(target_os = "macos")]
+const _: () = assert!(core::mem::size_of::<ThreadBasicInfo>() == 40);
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ThreadBasicInfoFlavor(c_uint);
+
+#[cfg(target_os = "macos")]
+pub const THREAD_BASIC_INFO: ThreadBasicInfoFlavor = ThreadBasicInfoFlavor(3);
+
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+pub struct ThreadBasicInfoCount(c_uint);
+
+#[cfg(target_os = "macos")]
+impl ThreadBasicInfoCount {
+    #[inline]
+    pub const fn new() -> Self {
+        Self((core::mem::size_of::<ThreadBasicInfo>() / core::mem::size_of::<u32>()) as c_uint)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for ThreadBasicInfoCount {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Linear Mach thread port send right obtained from `mach_thread_self` and released once on drop.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+struct MachPortRight(c_uint);
+
+/// Owns a Mach thread port send right for the calling thread; deallocates it on drop.
+#[cfg(target_os = "macos")]
+pub struct OwnedMachThreadPort(Option<MachPortRight>);
+
+#[cfg(target_os = "macos")]
+impl OwnedMachThreadPort {
+    #[inline]
+    pub fn current() -> Self {
+        Self(Some(mach_thread_self()))
+    }
+
+    #[inline]
+    pub fn raw(&self) -> c_uint {
+        self.0.as_ref().expect("Mach port is live until drop").0
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for OwnedMachThreadPort {
+    fn drop(&mut self) {
+        if let Some(port) = self.0.take() {
+            let _ = mach_port_deallocate(task_self_trap(), port);
+        }
+    }
+}
+
+/// Linear token for an open `dlopen` handle, consumed once by `dlclose` in [`DynamicLibrary::drop`].
+#[cfg(unix)]
+#[repr(transparent)]
+struct OwnedDlHandle(core::ptr::NonNull<c_void>);
+
+/// Borrowed view of an open [`DynamicLibrary`] for `dlsym`.
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct DlHandle<'a>(
+    core::ptr::NonNull<c_void>,
+    core::marker::PhantomData<&'a DynamicLibrary>,
+);
+
+/// A shared library that is open (`uv_dlopen`/`uv_dlsym`/`uv_dlclose`); dropping it closes it.
+#[cfg(unix)]
+pub struct DynamicLibrary(Option<OwnedDlHandle>);
+
+#[cfg(unix)]
+impl DynamicLibrary {
+    /// # Safety
+    /// Opening a library runs its initializers in this process.
+    pub unsafe fn open(path: &core::ffi::CStr) -> Result<Self, std::ffi::CString> {
+        const RTLD_LAZY: c_int = 1;
+        dl_last_error();
+        // SAFETY: the path ends with a NUL, and the caller answers for the initializers.
+        let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY) };
+        core::ptr::NonNull::new(handle)
+            .map(|raw| Self(Some(OwnedDlHandle(raw))))
+            .ok_or_else(|| dl_last_error().unwrap_or_else(|| c"no error".to_owned()))
+    }
+
+    #[inline]
+    fn as_handle(&self) -> DlHandle<'_> {
+        let raw = self
+            .0
+            .as_ref()
+            .expect("DynamicLibrary is open until drop")
+            .0;
+        DlHandle(raw, core::marker::PhantomData)
+    }
+
+    /// The address of `name`. A symbol may have the address NULL: only the error text says that it is missing.
+    pub fn symbol(&self, name: &core::ffi::CStr) -> Result<*mut c_void, std::ffi::CString> {
+        dl_last_error();
+        let address = dlsym(self.as_handle(), crate::cstr_arg::CStrArg::new(name));
+        dl_last_error().map_or(Ok(address), Err)
+    }
+
+    /// Leaves the library open to the end of the process.
+    pub fn keep_loaded(self) {
+        core::mem::forget(self);
+    }
+}
+
+#[cfg(unix)]
+impl Drop for DynamicLibrary {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            let _ = dlclose(handle);
+        }
+    }
+}
+
+/// Takes the pending `dl*` error text; the system clears it with this call.
+#[cfg(unix)]
+fn dl_last_error() -> Option<std::ffi::CString> {
+    let text = dlerror();
+    // SAFETY: `dlerror` returns NULL or a NUL-terminated C string valid until the next `dl*` call on this thread.
+    (!text.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(text) }.to_owned())
+}
+
 /// Owned, initialized `pthread_attr_t` that destroys itself on drop.
 #[cfg(unix)]
 #[repr(C, align(8))]
@@ -361,7 +702,7 @@ unsafe extern "C" {
     pub fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     pub fn strnlen(s: *const c_char, limit: usize) -> usize;
-    pub fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
+    pub safe fn strtod(text: crate::cstr_arg::CStrArg<'_>, end: &mut *mut u8) -> f64;
     pub fn strtoimax(source: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
     pub fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
@@ -591,13 +932,13 @@ unsafe extern "C-unwind" {
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
     pub safe fn mi_collect(force: bool);
-    pub fn mi_register_error(
+    pub safe fn mi_register_error(
         handler: Option<extern "C" fn(error: i32, argument: *mut c_void)>,
-        argument: *mut c_void,
+        argument: NullPtr,
     );
-    pub fn mi_option_set(option: i32, value: core::ffi::c_long);
-    pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);
-    pub safe fn mi_option_get(option: i32) -> core::ffi::c_long;
+    pub safe fn mi_option_set(option: MiOption, value: core::ffi::c_long);
+    pub safe fn mi_option_set_default(option: MiOption, value: core::ffi::c_long);
+    pub safe fn mi_option_get(option: MiOption) -> core::ffi::c_long;
     pub fn putc(character: i32, file: *mut c_void) -> i32;
     #[cfg(not(windows))]
     pub safe fn killpg(pid: i32, signal: i32) -> i32;
@@ -617,6 +958,26 @@ unsafe extern "C" {
         len: *mut usize,
         new: *mut c_void,
         new_len: usize,
+    ) -> i32;
+    #[cfg(target_os = "macos")]
+    #[link_name = "sysctl"]
+    pub safe fn sysctl_u64(
+        mib: &SysctlU64Mib,
+        count: MibLen2,
+        old: &mut u64,
+        len: &mut SysctlU64Len,
+        new: NullPtr,
+        new_len: ZeroLen,
+    ) -> i32;
+    #[cfg(target_os = "macos")]
+    #[link_name = "sysctl"]
+    pub safe fn sysctl_timeval(
+        mib: &SysctlTimevalMib,
+        count: MibLen2,
+        old: &mut Timeval,
+        len: &mut SysctlTimevalLen,
+        new: NullPtr,
+        new_len: ZeroLen,
     ) -> i32;
     #[cfg(not(windows))]
     pub safe fn sigemptyset(set: &mut SigSet) -> i32;
@@ -714,13 +1075,13 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn if_indextoname(ifindex: c_uint, ifname: &mut IfNameBuf) -> *mut c_char;
     #[cfg(unix)]
-    pub fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     #[cfg(unix)]
-    pub fn dlclose(handle: *mut c_void) -> c_int;
+    safe fn dlclose(handle: OwnedDlHandle) -> c_int;
     #[cfg(unix)]
-    pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    safe fn dlsym(handle: DlHandle<'_>, symbol: crate::cstr_arg::CStrArg<'_>) -> *mut c_void;
     #[cfg(unix)]
-    pub fn dlerror() -> *const c_char;
+    safe fn dlerror() -> *const c_char;
     pub fn strdup(s: *const c_char) -> *mut c_char;
     #[cfg(unix)]
     pub safe fn clock_gettime(clk_id: c_int, tp: &mut Timespec) -> c_int;
@@ -766,23 +1127,31 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub safe fn mach_host_self() -> c_uint;
     #[cfg(target_os = "macos")]
-    pub fn host_statistics64(
+    #[link_name = "host_statistics64"]
+    pub safe fn host_vm_info64(
         host: c_uint,
-        flavor: c_int,
-        info: *mut c_void,
-        count: *mut c_uint,
+        flavor: HostVmInfo64Flavor,
+        info: &mut VmStat64,
+        count: &mut VmStat64Count,
     ) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn task_info(task: c_uint, flavor: c_uint, info: *mut c_void, count: *mut c_uint) -> c_int;
+    #[link_name = "task_info"]
+    pub safe fn task_basic_info64(
+        task: c_uint,
+        flavor: TaskBasicInfo64Flavor,
+        info: &mut TaskBasicInfo64,
+        count: &mut TaskBasicInfo64Count,
+    ) -> c_int;
     #[cfg(target_os = "macos")]
-    pub safe fn mach_thread_self() -> c_uint;
+    safe fn mach_thread_self() -> MachPortRight;
     #[cfg(target_os = "macos")]
-    pub fn thread_info(
+    #[link_name = "thread_info"]
+    pub safe fn thread_basic_info(
         target_act: c_uint,
-        flavor: c_uint,
-        info: *mut c_void,
-        count: *mut c_uint,
+        flavor: ThreadBasicInfoFlavor,
+        info: &mut ThreadBasicInfo,
+        count: &mut ThreadBasicInfoCount,
     ) -> c_int;
     #[cfg(target_os = "macos")]
-    pub fn mach_port_deallocate(task: c_uint, name: c_uint) -> c_int;
+    safe fn mach_port_deallocate(task: c_uint, name: MachPortRight) -> c_int;
 }
