@@ -1,6 +1,8 @@
 //! Unix pseudoterminal lifetime and window size.
 use crate::event::proc::{ChildPid, Pty, PtyStart, StartedPty};
-use crate::ffi::libc_ext::{ioctl, killpg, ptsname};
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::{POLL_ONE, PollFd, poll_one};
+use crate::ffi::libc_ext::{PTSNAME_CAP, PtsNameBuf, ioctl, killpg, ptsname_r};
 use core::{
     cell::RefCell,
     ffi::{CStr, c_ulong},
@@ -55,19 +57,12 @@ impl Pty for UnixPty {
     fn flush_master(&self) {
         #[cfg(target_os = "linux")]
         if let Some(master) = &*self.master.borrow() {
-            #[repr(C)]
-            struct PollFd {
-                fd: i32,
-                events: i16,
-                revents: i16,
-            }
             let mut fd = PollFd {
                 fd: master.as_raw_fd(),
                 events: 1,
                 revents: 0,
             };
-            // SAFETY: One record of `struct pollfd` is lent for the call.
-            while unsafe { crate::ffi::libc_ext::poll((&raw mut fd).cast(), 1, 0) } < 0
+            while poll_one(&mut fd, POLL_ONE, 0) < 0
                 && std::io::Error::last_os_error().raw_os_error()
                     == Some(reovim_unix_pty.interrupted)
             {}
@@ -80,10 +75,11 @@ impl Pty for UnixPty {
 
     fn tty_name(&self) -> Option<CString> {
         let master = self.master.borrow();
-        // SAFETY: The descriptor is open.
-        let name = unsafe { ptsname(master.as_ref()?.as_raw_fd()) };
-        // SAFETY: The name is a text of the C library that stays until the next call, or null.
-        (!name.is_null()).then(|| unsafe { CStr::from_ptr(name.cast()) }.to_owned())
+        let mut buf = PtsNameBuf([0u8; 128]);
+        if ptsname_r(master.as_ref()?.as_raw_fd(), &mut buf, PTSNAME_CAP) != 0 {
+            return None;
+        }
+        CStr::from_bytes_until_nul(&buf.0).ok().map(CStr::to_owned)
     }
 
     fn close(&self, closed: Box<dyn FnOnce()>) {

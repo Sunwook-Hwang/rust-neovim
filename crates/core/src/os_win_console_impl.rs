@@ -3,43 +3,61 @@ use crate::runtime_rs::uv::legacy;
 use crate::{allocation::xfree, environment::access::getenv_bytes, filesystem::os_path_exists};
 use core::{
     ffi::{CStr, c_void},
-    ptr,
+    ptr::{self, NonNull},
     sync::atomic::{AtomicPtr, Ordering},
 };
+use reovim_base::cstr_arg::CStrArg;
 use std::sync::Mutex;
 
 type Handle = *mut c_void;
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct Hwnd(NonNull<c_void>);
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct NullPtr(*mut c_void);
+
+const NULL_PTR: NullPtr = NullPtr(ptr::null_mut());
+
+#[repr(transparent)]
+struct ConsoleTitleBuf([u8; 256]);
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ConsoleTitleCap(u32);
+
+const CONSOLE_TITLE_CAP: ConsoleTitleCap = ConsoleTitleCap(256);
+
 static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static SMALL_ICON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static BIG_ICON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static ORIGINAL_TITLE: Mutex<[u8; 256]> = Mutex::new([0; 256]);
+static ORIGINAL_TITLE: Mutex<ConsoleTitleBuf> = Mutex::new(ConsoleTitleBuf([0; 256]));
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetConsoleWindow() -> Handle;
-    fn FreeConsole() -> i32;
-    fn AllocConsole() -> i32;
-    fn SetConsoleCtrlHandler(
-        handler: Option<unsafe extern "system" fn(u32) -> i32>,
-        add: i32,
-    ) -> i32;
-    fn CreateFileA(
-        name: *const u8,
+    safe fn GetConsoleWindow() -> Option<Hwnd>;
+    safe fn FreeConsole() -> i32;
+    safe fn AllocConsole() -> i32;
+    safe fn SetConsoleCtrlHandler(handler: NullPtr, add: i32) -> i32;
+    safe fn CreateFileA(
+        name: CStrArg<'_>,
         access: u32,
         share: u32,
-        security: *mut c_void,
+        security: NullPtr,
         creation: u32,
         flags: u32,
-        template: Handle,
+        template: NullPtr,
     ) -> Handle;
-    fn GetConsoleTitleA(dst: *mut u8, len: u32) -> u32;
-    fn SetConsoleTitleA(title: *const u8) -> i32;
+    safe fn GetConsoleTitleA(dst: &mut ConsoleTitleBuf, len: ConsoleTitleCap) -> u32;
+    safe fn SetConsoleTitleA(title: CStrArg<'_>) -> i32;
     fn GetConsoleMode(h: Handle, mode: *mut u32) -> i32;
     fn SetConsoleMode(h: Handle, mode: u32) -> i32;
 }
 #[link(name = "user32")]
 unsafe extern "system" {
-    fn ShowWindow(window: Handle, show: i32) -> i32;
+    safe fn ShowWindow(window: Hwnd, show: i32) -> i32;
     fn LoadImageA(
         instance: Handle,
         name: *const u8,
@@ -54,25 +72,13 @@ use crate::ffi::libc_ext::snprintf;
 
 use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
 fn device(name: &CStr) -> Handle {
-    unsafe {
-        // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
-        let h = CreateFileA(
-            name.as_ptr().cast(),
-            0xc0000000,
-            3,
-            ptr::null_mut(),
-            3,
-            0,
-            ptr::null_mut(),
-        );
-        debug_assert_ne!(h as isize, -1);
-        h
-    }
+    // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+    let h = CreateFileA(CStrArg::new(name), 0xc0000000, 3, NULL_PTR, 3, 0, NULL_PTR);
+    debug_assert_ne!(h as isize, -1);
+    h
 }
 pub(crate) extern "C" fn reovim_os_enable_ctrl_c() {
-    unsafe {
-        SetConsoleCtrlHandler(None, 0);
-    }
+    SetConsoleCtrlHandler(NULL_PTR, 0);
 }
 pub(crate) extern "C" fn reovim_os_open_conin_fd() -> i32 {
     let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
@@ -98,14 +104,14 @@ pub(crate) extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
     }
 }
 pub(crate) extern "C" fn reovim_os_swap_to_hidden_console() {
-    unsafe {
-        FreeConsole();
-        AllocConsole();
-        ShowWindow(GetConsoleWindow(), 0);
-        reovim_os_enable_ctrl_c();
-        reovim_os_replace_stdin_to_conin();
-        reovim_os_replace_stdout_and_stderr_to_conout();
+    FreeConsole();
+    AllocConsole();
+    if let Some(window) = GetConsoleWindow() {
+        ShowWindow(window, 0);
     }
+    reovim_os_enable_ctrl_c();
+    reovim_os_replace_stdin_to_conin();
+    reovim_os_replace_stdout_and_stderr_to_conout();
 }
 pub(crate) extern "C" fn reovim_os_clear_hwnd() {
     WINDOW.store(ptr::null_mut(), Ordering::Relaxed);
@@ -124,12 +130,12 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
+    let window = GetConsoleWindow().map_or(ptr::null_mut(), |w| w.0.as_ptr());
+    WINDOW.store(window, Ordering::Relaxed);
+    if window.is_null() {
+        return;
+    }
     unsafe {
-        let window = GetConsoleWindow();
-        WINDOW.store(window, Ordering::Relaxed);
-        if window.is_null() {
-            return;
-        }
         if let Some(runtime) = getenv_bytes(c"VIMRUNTIME") {
             let icon = [runtime.as_slice(), b"/neovim.ico"].concat();
             reovim_base::text::strlcpy_bytes(core::slice::from_raw_parts_mut(buffer, size), &icon);
@@ -156,16 +162,13 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
 }
 pub(crate) extern "C" fn reovim_os_title_save() {
     let mut title = ORIGINAL_TITLE.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: `title` is a writable 256-byte buffer.
-    unsafe {
-        GetConsoleTitleA(title.as_mut_ptr(), title.len() as u32);
-    }
+    GetConsoleTitleA(&mut title, CONSOLE_TITLE_CAP);
+    title.0[255] = 0;
 }
-pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
+pub(crate) extern "C" fn reovim_os_title_reset() {
     let title = ORIGINAL_TITLE.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: `title` is a NUL-terminated 256-byte buffer.
-    unsafe {
-        SetConsoleTitleA(title.as_ptr());
+    if let Ok(text) = CStr::from_bytes_until_nul(&title.0) {
+        SetConsoleTitleA(CStrArg::new(text));
     }
 }
 pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(

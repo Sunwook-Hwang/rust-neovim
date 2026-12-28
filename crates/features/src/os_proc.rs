@@ -347,12 +347,20 @@ pub(crate) use win::os_proc_info;
 
 #[cfg(windows)]
 mod win {
-    use core::{ffi::c_void, ptr::NonNull};
+    use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
 
     use super::*;
     use crate::{allocation::Arena, decoration::ApiDict, script::api_object as vim};
 
     type Handle = *mut c_void;
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct ProcessRef<'a>(NonNull<c_void>, PhantomData<&'a ProcessHandle>);
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct SnapshotRef<'a>(NonNull<c_void>, PhantomData<&'a Snapshot>);
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -394,11 +402,11 @@ mod win {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-        fn Process32First(h: Handle, entry: *mut Process) -> i32;
-        fn Process32Next(h: Handle, entry: *mut Process) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        fn TerminateProcess(h: Handle, status: u32) -> i32;
+        safe fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        safe fn Process32First(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
+        safe fn Process32Next(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
+        safe fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        safe fn TerminateProcess(h: ProcessRef<'_>, status: u32) -> i32;
         fn CloseHandle(h: Handle) -> i32;
     }
 
@@ -406,23 +414,6 @@ mod win {
     const TH32CS_SNAPPROCESS: u32 = 2;
 
     struct OwnedHandle(NonNull<c_void>);
-
-    impl OwnedHandle {
-        fn open_process(pid: u32) -> Option<Self> {
-            // SAFETY: `OpenProcess` is a standard Win32 syscall taking a PID integer.
-            let h = unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) };
-            NonNull::new(h).map(Self)
-        }
-
-        fn as_raw(&self) -> Handle {
-            self.0.as_ptr()
-        }
-
-        fn terminate(&self, exit_code: u32) -> bool {
-            // SAFETY: `self.0` is a valid open process handle owned by `Self`.
-            unsafe { TerminateProcess(self.0.as_ptr(), exit_code) != 0 }
-        }
-    }
 
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
@@ -433,15 +424,30 @@ mod win {
         }
     }
 
+    struct ProcessHandle(OwnedHandle);
+
+    impl ProcessHandle {
+        fn open(pid: u32) -> Option<Self> {
+            NonNull::new(OpenProcess(PROCESS_ALL_ACCESS, 0, pid)).map(|ptr| Self(OwnedHandle(ptr)))
+        }
+
+        fn terminate(&self, exit_code: u32) -> bool {
+            TerminateProcess(ProcessRef(self.0.0, PhantomData), exit_code) != 0
+        }
+    }
+
     struct Snapshot(OwnedHandle);
 
     impl Snapshot {
         fn new() -> Option<Self> {
-            // SAFETY: `CreateToolhelp32Snapshot` takes constant flags and returns INVALID_HANDLE_VALUE on error.
-            let h = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+            let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             NonNull::new(h)
                 .filter(|ptr| ptr.addr().get() != usize::MAX)
                 .map(|ptr| Self(OwnedHandle(ptr)))
+        }
+
+        fn as_ref(&self) -> SnapshotRef<'_> {
+            SnapshotRef(self.0.0, PhantomData)
         }
 
         fn iter(&self) -> SnapshotIter<'_> {
@@ -463,23 +469,18 @@ mod win {
         type Item = Process;
 
         fn next(&mut self) -> Option<Self::Item> {
-            let step: unsafe extern "system" fn(Handle, *mut Process) -> i32 = if !self.started {
+            let ok = if !self.started {
                 self.started = true;
-                Process32First
+                Process32First(self.snap.as_ref(), &mut self.entry)
             } else {
-                Process32Next
+                Process32Next(self.snap.as_ref(), &mut self.entry)
             };
-            // SAFETY: `self.snap.0` is a valid open Toolhelp32 snapshot handle and
-            // `self.entry` is initialized with `size == size_of::<Process>()`.
-            if unsafe { step(self.snap.0.as_raw(), &mut self.entry) == 0 } {
-                return None;
-            }
-            Some(self.entry)
+            (ok != 0).then_some(self.entry)
         }
     }
 
     pub(super) fn kill_tree(pid: u32, sig: i32) -> bool {
-        let Some(proc) = OwnedHandle::open_process(pid) else {
+        let Some(proc) = ProcessHandle::open(pid) else {
             return false;
         };
         if pid != 0

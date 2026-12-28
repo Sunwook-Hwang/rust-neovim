@@ -16,7 +16,7 @@ type TimeT = core::ffi::c_long;
 type TimeT = i64;
 
 #[cfg(windows)]
-use crate::ffi::libc_ext::_localtime64;
+use crate::ffi::libc_ext::_localtime64_s;
 use crate::ffi::libc_ext::{Tm, strftime};
 #[cfg(unix)]
 use crate::ffi::libc_ext::{localtime_r, mktime, strptime, tzset};
@@ -124,9 +124,8 @@ impl LocalTime {
     #[cfg(windows)]
     pub fn of(seconds: i64) -> Option<Self> {
         let raw = seconds as TimeT;
-        // SAFETY: the answer is null or the record of this thread, nine `int`, which is copied here.
-        let fields = unsafe { _localtime64(&raw).cast::<[i32; 9]>().as_ref() }?;
-        Some(Self(Tm::from_fields(*fields)))
+        let mut time = Tm::zeroed();
+        (_localtime64_s(&mut time, &raw) == 0).then_some(Self(time))
     }
 
     pub fn now() -> Option<Self> {

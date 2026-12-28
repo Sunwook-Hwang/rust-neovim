@@ -7,8 +7,8 @@ use crate::ffi::libc_ext::_NSGetEnviron;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, TermiosBuf, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill, setsid, signal,
-    waitpid,
+    _exit, SignalAction, TermiosBuf, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill,
+    setsid, signal, waitpid,
 };
 use crate::runtime_rs::uv::{
     error::UvError,
@@ -205,8 +205,7 @@ fn init_child(start: &PtyStart<'_>, mut program: Program) -> ! {
     // Only touch process-local state in the child of forkpty.
     setsid();
     for sig in h.reset_signals {
-        // SAFETY: 0 is the default action of a signal.
-        let _ = unsafe { signal(sig, 0) };
+        let _ = signal(sig, SignalAction::DEFAULT);
     }
     if let Some(cwd) = start.cwd
         && let Err(why) = os::chdir(cwd)

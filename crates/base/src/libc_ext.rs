@@ -36,18 +36,6 @@ impl Tm {
         Self(raw)
     }
 
-    #[cfg(windows)]
-    #[inline]
-    pub const fn from_fields(fields: [i32; 9]) -> Self {
-        let mut raw = [0; 16];
-        let mut i = 0;
-        while i < 9 {
-            raw[i] = fields[i];
-            i += 1;
-        }
-        Self(raw)
-    }
-
     #[inline]
     pub const fn as_ptr(&self) -> *const c_void {
         (&raw const self.0).cast()
@@ -626,6 +614,51 @@ impl SigSet {
     }
 }
 
+/// POSIX `struct pollfd`.
+#[cfg(not(windows))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PollFd {
+    pub fd: i32,
+    pub events: i16,
+    pub revents: i16,
+}
+
+/// Guaranteed count token `1` for [`poll_one`].
+#[cfg(not(windows))]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct PollOne(c_ulong);
+
+#[cfg(not(windows))]
+pub const POLL_ONE: PollOne = PollOne(1);
+
+/// 128-byte buffer for `ptsname_r`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[repr(transparent)]
+pub struct PtsNameBuf(pub [u8; 128]);
+
+/// Guaranteed buffer length token `128` for [`ptsname_r`].
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct PtsNameCap(usize);
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub const PTSNAME_CAP: PtsNameCap = PtsNameCap(128);
+
+/// Standard POSIX signal disposition (`SIG_DFL` or `SIG_IGN`) for [`signal`].
+#[cfg(unix)]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SignalAction(usize);
+
+#[cfg(unix)]
+impl SignalAction {
+    pub const DEFAULT: Self = Self(0);
+    pub const IGNORE: Self = Self(1);
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(target_os = "macos", link(name = "iconv"))]
 unsafe extern "C" {
@@ -741,8 +774,8 @@ unsafe extern "C" {
     pub safe fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     #[cfg(unix)]
     pub fn open(path: *const c_char, flags: i32, ...) -> i32;
-    #[cfg(unix)]
-    pub fn ptsname(fd: i32) -> *const u8;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub safe fn ptsname_r(fd: i32, buf: &mut PtsNameBuf, len: PtsNameCap) -> i32;
     #[cfg(unix)]
     pub fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     #[cfg(unix)]
@@ -758,7 +791,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn waitpid(pid: i32, status: Option<&mut i32>, opts: i32) -> i32;
     #[cfg(unix)]
-    pub fn signal(sig: i32, handler: usize) -> usize;
+    pub safe fn signal(sig: i32, handler: SignalAction) -> usize;
     #[cfg(target_os = "macos")]
     pub safe fn cfsetispeed(termios: &mut TermiosBuf, speed: c_ulong) -> i32;
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -943,7 +976,8 @@ unsafe extern "C" {
     #[cfg(not(windows))]
     pub safe fn killpg(pid: i32, signal: i32) -> i32;
     #[cfg(not(windows))]
-    pub fn poll(fds: *mut c_void, count: c_ulong, timeout: i32) -> i32;
+    #[link_name = "poll"]
+    pub safe fn poll_one(fd: &mut PollFd, count: PollOne, timeout: i32) -> i32;
     #[cfg(any(
         target_vendor = "apple",
         target_os = "freebsd",
@@ -1061,7 +1095,7 @@ unsafe extern "C" {
         out: &mut Tm,
     ) -> *mut u8;
     #[cfg(windows)]
-    pub fn _localtime64(clock: *const i64) -> *mut c_void;
+    pub safe fn _localtime64_s(result: &mut Tm, clock: &i64) -> i32;
     pub fn vsnprintf(
         out: *mut u8,
         size: usize,

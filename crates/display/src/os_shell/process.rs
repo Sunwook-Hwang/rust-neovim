@@ -138,34 +138,28 @@ mod windows {
     use std::ffi::CString;
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetConsoleOutputCP() -> u32;
-        fn GetConsoleCP() -> u32;
-        fn SetConsoleOutputCP(cp: u32) -> i32;
-        fn SetConsoleCP(cp: u32) -> i32;
+        safe fn GetConsoleOutputCP() -> u32;
+        safe fn GetConsoleCP() -> u32;
+        safe fn SetConsoleOutputCP(cp: u32) -> i32;
+        safe fn SetConsoleCP(cp: u32) -> i32;
     }
     const NAME: &core::ffi::CStr = c"NoDefaultCurrentDirectoryInExePath";
     pub(super) fn prepare() -> (Option<CString>, u32, u32) {
         let old = getenv_bytes(NAME).and_then(|value| CString::new(value).ok());
         os_setenv(NAME, c"1", true);
-        // SAFETY: Queries/updates Windows console codepage and env var on the main thread.
-        unsafe {
-            let output = GetConsoleOutputCP();
-            let input = GetConsoleCP();
-            SetConsoleOutputCP(65001);
-            SetConsoleCP(65001);
-            (old, output, input)
-        }
+        let output = GetConsoleOutputCP();
+        let input = GetConsoleCP();
+        SetConsoleOutputCP(65001);
+        SetConsoleCP(65001);
+        (old, output, input)
     }
     pub(super) fn restore((old, output, input): (Option<CString>, u32, u32)) {
         match old {
             Some(old) => os_setenv(NAME, &old, true),
             None => os_unsetenv(NAME),
         };
-        // SAFETY: Restores the Windows console codepages saved by `prepare`.
-        unsafe {
-            SetConsoleOutputCP(output);
-            SetConsoleCP(input);
-        }
+        SetConsoleOutputCP(output);
+        SetConsoleCP(input);
     }
 }
 pub(super) fn run_system(
