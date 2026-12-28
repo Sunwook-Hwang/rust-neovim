@@ -10,6 +10,7 @@ use super::{
 };
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
+use core::mem::ManuallyDrop;
 use core::ptr;
 use std::ffi::CString;
 
@@ -72,13 +73,26 @@ pub(super) enum DebugMsg<'a> {
     Plain(&'a CStr),
 }
 
+/// What the check before each command looks at.
+struct NextCommand {
+    /// The breakpoint to stop at.
+    breakpoint: Cell<Option<Rc<CStr>>>,
+    /// The debugger would have stopped at the last command, which did not run.
+    skipped: Cell<bool>,
+}
+
 thread_local! {
+    /// The end of the thread drops nothing.
+    static NEXT_COMMAND: ManuallyDrop<NextCommand> = const {
+        ManuallyDrop::new(NextCommand {
+            breakpoint: Cell::new(None),
+            skipped: Cell::new(false),
+        })
+    };
     static DEBUG_GREEDY: Cell<bool> = const { Cell::new(false) };
     static DEBUG_OLDVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
     static DEBUG_NEWVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
-    static DEBUG_BREAKPOINT_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static DEBUG_BREAKPOINT_LNUM: Cell<i32> = const { Cell::new(0) };
-    static DEBUG_SKIPPED: Cell<bool> = const { Cell::new(false) };
     static DEBUG_SKIPPED_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
     static LAST_BREAKP: Cell<i32> = const { Cell::new(0) };
     static HAS_EXPR_BREAKPOINT: Cell<bool> = const { Cell::new(false) };
@@ -130,13 +144,17 @@ pub(super) fn set_debug_newval(val: Option<CString>) {
 pub(super) fn take_debug_newval() -> Option<CString> {
     DEBUG_NEWVAL.with(|cell| cell.borrow_mut().take())
 }
+/// Nothing was skipped yet for the command that comes. Gives the breakpoint to stop at.
 #[inline]
-pub(super) fn debug_breakpoint_name_take() -> Option<Rc<CStr>> {
-    DEBUG_BREAKPOINT_NAME.take()
+pub(super) fn debug_start_command() -> Option<Rc<CStr>> {
+    NEXT_COMMAND.with(|next| {
+        next.skipped.set(false);
+        next.breakpoint.take()
+    })
 }
 #[inline]
 pub(super) fn debug_breakpoint_name_set(v: Option<Rc<CStr>>) {
-    DEBUG_BREAKPOINT_NAME.set(v);
+    NEXT_COMMAND.with(|next| next.breakpoint.set(v));
 }
 #[inline]
 pub(super) fn debug_breakpoint_lnum_get() -> i32 {
@@ -148,11 +166,11 @@ pub(super) fn debug_breakpoint_lnum_set(v: i32) {
 }
 #[inline]
 pub(super) fn debug_skipped_get() -> bool {
-    DEBUG_SKIPPED.get()
+    NEXT_COMMAND.with(|next| next.skipped.get())
 }
 #[inline]
 pub(super) fn debug_skipped_set(v: bool) {
-    DEBUG_SKIPPED.set(v);
+    NEXT_COMMAND.with(|next| next.skipped.set(v));
 }
 #[inline]
 pub(super) fn debug_skipped_name_take() -> Option<Rc<CStr>> {

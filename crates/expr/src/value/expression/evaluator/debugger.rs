@@ -8,7 +8,7 @@ use super::*;
 use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
 use retired::DebugMsg;
-use std::ffi::CString;
+use std::{ffi::CString, rc::Rc};
 use userfunc::Exarg as CommandRecord;
 pub mod retired;
 
@@ -250,15 +250,20 @@ pub(crate) fn reovim_debug_breakpoint(name: &CStr, line: i32) {
     retired::debug_breakpoint_lnum_set(line);
 }
 
+#[inline]
 pub fn reovim_debug_check_breakpoint(command: &CommandRecord) {
-    retired::debug_skipped_set(false);
-    let name = retired::debug_breakpoint_name_take();
+    let name = retired::debug_start_command();
     let should_break = name.is_some()
         || reovim_base::editor_globals::ex_nesting_level()
             <= reovim_base::editor_globals::debug_break_level();
-    if !should_break {
-        return;
+    if should_break {
+        stop_at_command(command, name);
     }
+}
+
+/// Lets the user look at `command`, at the breakpoint `name` or at the next step.
+#[cold]
+fn stop_at_command(command: &CommandRecord, name: Option<Rc<CStr>>) {
     if command.skip != 0 {
         retired::debug_skipped_set(true);
         retired::debug_skipped_name_set(name);
