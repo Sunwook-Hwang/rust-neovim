@@ -1919,24 +1919,29 @@ fn eval_statusline(
             ));
         }
         for r in &records {
-            let group_str = if r.user_highlight == 0 {
-                default_str
+            let (group_cstr, group_str): (Option<&CStr>, String) = if r.user_highlight == 0 {
+                (Some(default), default_str)
             } else if r.user_highlight < 0 {
-                helpers::lent(crate::highlight_group::group_name(-r.user_highlight).to_bytes())
+                let name = crate::highlight_group::group_name(-r.user_highlight);
+                (Some(name), helpers::lent(name.to_bytes()))
             } else {
                 let name = format!("User{}", r.user_highlight);
-                helpers::arena_bytes(arena.as_deref_mut(), name.as_bytes())
+                (
+                    None,
+                    helpers::arena_bytes(arena.as_deref_mut(), name.as_bytes()),
+                )
             };
-            let combine = if r.item == b's' as i32 {
-                let name = crate::highlight_group::group_name(scl_id);
-                let combine_str = helpers::lent(name.to_bytes());
-                (helpers::string_bytes(&combine_str) != helpers::string_bytes(&group_str))
-                    .then_some(combine_str)
-            } else if r.item == b'C' as i32 {
+            let combine = if r.item == b'C' as i32 {
                 None
             } else {
-                (helpers::string_bytes(&default_str) != helpers::string_bytes(&group_str))
-                    .then_some(default_str)
+                let combine_cstr = if r.item == b's' as i32 {
+                    crate::highlight_group::group_name(scl_id)
+                } else {
+                    default
+                };
+                let same_name_object = group_cstr
+                    .is_some_and(|group| core::ptr::eq(combine_cstr.as_ptr(), group.as_ptr()));
+                (!same_name_object).then(|| helpers::lent(combine_cstr.to_bytes()))
             };
             values.push(statusline_highlight(
                 arena.as_deref_mut(),
