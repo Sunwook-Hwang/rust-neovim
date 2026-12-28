@@ -1,7 +1,7 @@
 //! The open `:if`, `:while`, `:for` and `:try` commands of one command loop.
 use super::lifecycle::Exception;
 use crate::value::Value;
-use core::ffi::CStr;
+use reovim_base::line_source::LineText;
 use std::rc::Rc;
 
 /// What a [`Conditional`] is and how far it ran.
@@ -52,7 +52,7 @@ pub mod pending {
 /// The items `:for` walks.
 pub trait LoopItems {
     /// Gives the variables of `header` the next item; false when there is none or that failed.
-    fn assign_next(&mut self, header: &CStr) -> bool;
+    fn assign_next(&mut self, header: LineText<'_>) -> bool;
 }
 
 /// One open `:if`, `:while`, `:for` or `:try`.

@@ -599,7 +599,7 @@ pub fn variable_text(name: &CStr) -> *mut u8 {
 }
 /// Tells the lambda being parsed, if any, that its body names the variable or function in the first
 /// `length` bytes of `text`.
-pub(super) fn note_local_use(text: &CStr, length: usize) {
+pub(super) fn note_local_use(text: LineText<'_>, length: usize) {
     let Some(name) = text.to_bytes().get(..length) else {
         return;
     };
@@ -873,7 +873,7 @@ pub(super) struct TargetCount {
 
 /// Assigns `input` to the one target in `text`, or its items to those in `[...]`.
 pub(super) fn let_vars(
-    text: &CStr,
+    text: LineText<'_>,
     input: &mut Value,
     origin: Option<&ListWalk>,
     copy: bool,
@@ -956,7 +956,7 @@ enum VarAction {
 /// Applies `action` to every name in `text` and returns the offset where the command ends: that of
 /// the name that is wrong after an error, `None` when a `$` has no name, after which no other
 /// command runs. With `skip` the names are only passed over.
-fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<usize> {
+fn unletlock(text: LineText<'_>, skip: bool, flags: i32, action: VarAction) -> Option<usize> {
     let mut cursor = Cursor::new(text);
     let mut failed = skip;
     loop {
@@ -1019,7 +1019,7 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
 pub fn ex_let(mut command: ExCommand<'_>) {
     let constant = command.cmdidx == retired::CMD_CONST;
     let skip = command.skip != 0;
-    let text = command.arg_cstr();
+    let text = super::command_argument(&command);
     let Some((count, end)) = skip_targets(text, false) else {
         return;
     };
@@ -1051,7 +1051,7 @@ pub fn ex_let(mut command: ExCommand<'_>) {
         let (complete, next) =
             eval0_of_command(&frame, cursor.rest(), value.as_mut(), Some(&mut context));
         if let Some(next) = next {
-            let next = next.map(|next| text.count_bytes() - next.count_bytes());
+            let next = next.map(|next| text.to_bytes().len() - next.to_bytes().len());
             command.set_next_in_arg(next);
         }
         if !complete {
@@ -1066,7 +1066,7 @@ pub fn ex_let(mut command: ExCommand<'_>) {
     };
     if !skip {
         let_vars(
-            command.arg_cstr(),
+            super::command_argument(&command),
             value.as_mut(),
             None,
             false,
@@ -1078,7 +1078,7 @@ pub fn ex_let(mut command: ExCommand<'_>) {
 
 /// `:let` without an assignment lists the variables it names, or all of them. Returns where in `text`
 /// the next command starts.
-fn list_variables(text: &CStr, skip: bool) -> Option<usize> {
+fn list_variables(text: LineText<'_>, skip: bool) -> Option<usize> {
     let mut first = 1;
     let mut end = 0;
     let kind = text.to_bytes_with_nul()[0];
@@ -1273,14 +1273,14 @@ pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<O
         safe_tv::emit_error(c"E991: Cannot use =<< here");
         return None;
     }
-    let header = &command.arg_cstr()[at..];
+    let header = super::command_argument(command).after(at);
     let parsed = match parse_heredoc_header_bytes(header.to_bytes(), script) {
         Ok(parsed) => parsed,
         Err(error) => {
             match error {
                 HeredocHeaderError::TrailingArg(offset) => safe_tv::emit_string_error(
                     reovim_base::errors::E_TRAILING_ARG,
-                    &header[offset..],
+                    header.after(offset),
                 ),
                 HeredocHeaderError::LowercaseMarker => {
                     safe_tv::emit_error(c"E221: Marker cannot start with lower case letter")
@@ -1373,7 +1373,7 @@ fn append_text(value: &mut Value, text: &[u8]) {
 }
 
 /// `list_arg_vars()`: lists the variables that `text` names. Returns where in `text` it stopped.
-fn list_arguments(text: &CStr, skip: bool, first: &mut i32) -> usize {
+fn list_arguments(text: LineText<'_>, skip: bool, first: &mut i32) -> usize {
     let frame = EvaluatorFrame::new();
     let mut cursor = Cursor::new(text);
     let mut error = false;
@@ -1411,11 +1411,11 @@ fn list_arguments(text: &CStr, skip: bool, first: &mut i32) -> usize {
 fn list_argument(
     frame: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
-    (text, start): (&CStr, usize),
+    (text, start): (LineText<'_>, usize),
     found: &Name<'_>,
     first: &mut i32,
 ) -> bool {
-    let name = found.as_cstr();
+    let name = found.text();
     let mut value = lvalue::OwnedValue::empty();
     let Some(variable) = parser::variable_or_error(found.bytes()) else {
         return false;
@@ -1494,7 +1494,12 @@ fn adopt_option_context(which: usize) {
 /// Evaluates the text of an option; false after an error.
 fn evaluate_option(expression: &CStr, value: &mut Value) -> bool {
     super::with_evaluate_context(|context| {
-        super::eval0_simple(&EvaluatorFrame::new(), expression, value, Some(context))
+        super::eval0_simple(
+            &EvaluatorFrame::new(),
+            expression.into(),
+            value,
+            Some(context),
+        )
     })
 }
 /// `eval_charconvert()`: whether 'charconvert' converted the file `input` to `output`.
@@ -1658,20 +1663,20 @@ pub fn ex_unlet(mut command: ExCommand<'_>) {
     let force = command.forceit != 0;
     let flags = if force { retired::GLV_QUIET } else { 0 };
     let skip = command.skip != 0;
-    let arg = command.arg_cstr();
+    let arg = super::command_argument(&command);
     if let Some(end) = unletlock(arg, skip, flags, VarAction::Unlet { force }) {
         let next = next_offset(arg, end);
         command.set_next_in_arg(next);
     }
 }
 /// Where in `arg` the command after the bar at `end` starts, if there is one.
-fn next_offset(arg: &CStr, end: usize) -> Option<usize> {
-    super::next_command(&arg[end..]).map(|next| arg.count_bytes() - next.count_bytes())
+fn next_offset(arg: LineText<'_>, end: usize) -> Option<usize> {
+    super::next_command(arg.after(end)).map(|next| arg.to_bytes().len() - next.to_bytes().len())
 }
 /// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
 #[unsafe(no_mangle)]
 pub fn ex_lockvar(mut command: ExCommand<'_>) {
-    let arg = command.arg_cstr();
+    let arg = super::command_argument(&command);
     let mut cursor = Cursor::new(arg);
     let deep = if command.forceit != 0 {
         -1
@@ -1721,10 +1726,10 @@ mod vars_safe_tests {
 
     #[test]
     fn the_next_command_starts_after_the_bar() {
-        assert_eq!(next_offset(c"x | y", 2), Some(3));
-        assert_eq!(next_offset(c"x\ny", 1), Some(2));
-        assert_eq!(next_offset(c"x", 1), None);
-        assert_eq!(next_offset(c"x \" note", 2), None);
+        assert_eq!(next_offset(c"x | y".into(), 2), Some(3));
+        assert_eq!(next_offset(c"x\ny".into(), 1), Some(2));
+        assert_eq!(next_offset(c"x".into(), 1), None);
+        assert_eq!(next_offset(c"x \" note".into(), 2), None);
     }
 
     #[test]

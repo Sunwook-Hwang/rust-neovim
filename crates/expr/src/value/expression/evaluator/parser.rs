@@ -368,7 +368,7 @@ fn eval_name(
     let Ok(name) = read_name(e, cursor, evaluate, true) else {
         return false;
     };
-    let (text, len) = (name.as_cstr(), name.len());
+    let (text, len) = (name.text(), name.len());
     if cursor.peek_after_white() == b'(' {
         cursor.skip_white();
         return eval_func(e, cursor, context, (text, len), ret, None);
@@ -404,7 +404,7 @@ pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> boo
     true
 }
 /// Tells the lambda being parsed, if any, that its body names this variable or function.
-fn note_local_use(text: &CStr, len: usize) {
+fn note_local_use(text: LineText<'_>, len: usize) {
     vars::note_local_use(text, len);
 }
 /// Calls the function `name` with the arguments at the cursor; `base` is a method's receiver.
@@ -412,7 +412,7 @@ fn eval_func(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     context: Option<&mut EvalArg>,
-    (text, len): (&CStr, usize),
+    (text, len): (LineText<'_>, usize),
     ret: &mut Value,
     base: Option<&mut Value>,
 ) -> bool {
@@ -420,7 +420,7 @@ fn eval_func(
     if !evaluate {
         note_local_use(text, len);
     }
-    let bytes = &text.to_bytes()[..len];
+    let bytes = &text.to_bytes_with_nul()[..len];
     let called = deref_func_name(bytes, !evaluate);
     // A copy: the arguments can free the variable that holds the name.
     let name = called
@@ -698,7 +698,7 @@ pub(super) fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName
     let (skip, scope) = parse_option_scope_prefix(end.bytes());
     end.advance(skip);
     let start = end;
-    let first = start.rest().as_ptr().cast::<u8>();
+    let first = start.rest().to_bytes_with_nul().as_ptr();
     let mut index = 0;
     // SAFETY: `first` starts a NUL-terminated string; the end found is NULL or inside it.
     let len = unsafe {
@@ -1948,7 +1948,7 @@ pub unsafe fn reovim_eval_foldtext(window: *const c_void, output: *mut c_void) {
             let mut tv = OwnedValue::empty();
             let source = source.as_deref().unwrap_or_default();
             let evaluated = with_evaluate_context(|context| {
-                eval0_simple(e, source, tv.as_mut(), Some(context))
+                eval0_simple(e, source.into(), tv.as_mut(), Some(context))
             });
             if !evaluated {
                 super::retired::hosts::reovim_parser_empty_object(output);
@@ -2026,7 +2026,7 @@ fn find_method_open_paren(bytes: &[u8]) -> Option<usize> {
 }
 
 /// Whether a call's `(` is at the cursor, right behind the function `name`.
-fn at_call_paren(cursor: &Cursor<'_>, name: &CStr, verbose: bool) -> bool {
+fn at_call_paren(cursor: &Cursor<'_>, name: LineText<'_>, verbose: bool) -> bool {
     let paren = cursor.peek() == b'(';
     let adjacent = !matches!(cursor.previous(), b' ' | b'\t');
     if verbose && !paren {
@@ -2134,8 +2134,8 @@ fn eval_method_call(
         target = found;
     }
     let (text, len) = match &target {
-        Some(target) => (target.as_c_str(), target.as_bytes().len()),
-        None => (name.as_cstr(), name.len()),
+        Some(target) => (target.into(), target.as_bytes().len()),
+        None => (name.text(), name.len()),
     };
     at_call_paren(cursor, text, verbose)
         && eval_func(e, cursor, context, (text, len), ret, Some(base))

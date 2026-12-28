@@ -7,24 +7,23 @@
 //! the text.
 use super::userfunc::Exarg;
 use core::ffi::CStr;
+use reovim_base::line_source::LineText;
 use std::ffi::CString;
 
 /// A place in the expression text. Reading at the end yields the terminating NUL, and the cursor
 /// cannot move past it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Cursor<'a> {
-    text: &'a CStr,
-    /// The bytes of `text` with the terminating NUL.
+    /// The text with the terminating NUL.
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
     #[inline]
-    pub(super) const fn new(text: &'a CStr) -> Self {
+    pub(super) fn new(text: impl Into<LineText<'a>>) -> Self {
         Self {
-            text,
-            bytes: text.to_bytes_with_nul(),
+            bytes: text.into().to_bytes_with_nul(),
             pos: 0,
         }
     }
@@ -96,8 +95,8 @@ impl<'a> Cursor<'a> {
 
     /// The text from the cursor on, as error messages quote it.
     #[inline]
-    pub(super) fn rest(&self) -> &'a CStr {
-        &self.text[self.pos..]
+    pub(super) fn rest(&self) -> LineText<'a> {
+        LineText::new(&self.bytes[self.pos..])
     }
 
     /// The bytes from the cursor to the end.
@@ -117,7 +116,7 @@ impl<'a> Cursor<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Name<'a> {
     /// Spelled out in the source: the first `len` bytes of `text`.
-    Source { text: &'a CStr, len: usize },
+    Source { text: LineText<'a>, len: usize },
     /// Built from a `name{expr}` in the source.
     Expanded(CString),
 }
@@ -126,10 +125,10 @@ impl Name<'_> {
     /// The name in C form: a [`Name::Source`] goes on with the rest of the expression, so use it
     /// together with [`Name::len`].
     #[inline]
-    pub(super) fn as_cstr(&self) -> &CStr {
+    pub(super) fn text(&self) -> LineText<'_> {
         match self {
-            Self::Source { text, .. } => text,
-            Self::Expanded(name) => name,
+            Self::Source { text, .. } => *text,
+            Self::Expanded(name) => name.as_c_str().into(),
         }
     }
 
@@ -143,7 +142,7 @@ impl Name<'_> {
 
     #[inline]
     pub(super) fn bytes(&self) -> &[u8] {
-        &self.as_cstr().to_bytes()[..self.len()]
+        &self.text().to_bytes_with_nul()[..self.len()]
     }
 
     #[inline]
@@ -162,8 +161,8 @@ pub(super) enum NameError {
 }
 
 /// The argument of `command`.
-pub(super) fn command_argument(command: &Exarg) -> &CStr {
-    command.argument()
+pub(super) fn command_argument(command: &Exarg) -> LineText<'_> {
+    command.argument_text()
 }
 
 /// Runs `parse` on the text at `*arg` and moves `*arg` to where it stopped. The text may belong to
@@ -206,7 +205,7 @@ mod tests {
             (b'b', 0, 0, 2)
         );
         c.advance_white(9);
-        assert_eq!((c.pos(), c.rest(), c.bytes()), (2, c"", &b""[..]));
+        assert_eq!((c.pos(), c.rest(), c.bytes()), (2, c"".into(), &b""[..]));
     }
 
     #[test]
@@ -215,9 +214,9 @@ mod tests {
         assert_eq!(c.peek_after_white(), b'\n');
         assert_eq!(c.pos(), 0);
         c.skip_white();
-        assert_eq!((c.pos(), c.rest()), (2, c"\n x"));
+        assert_eq!((c.pos(), c.rest()), (2, c"\n x".into()));
         c.advance_white(1);
-        assert_eq!(c.rest(), c"x");
+        assert_eq!(c.rest(), c"x".into());
     }
 
     #[test]
@@ -233,17 +232,17 @@ mod tests {
     #[test]
     fn names_know_their_length() {
         let source = Name::Source {
-            text: c"foo(1)",
+            text: c"foo(1)".into(),
             len: 3,
         };
         assert_eq!(
-            (source.len(), source.as_cstr(), source.is_expanded()),
-            (3, c"foo(1)", false)
+            (source.len(), source.text(), source.is_expanded()),
+            (3, c"foo(1)".into(), false)
         );
         let built = Name::Expanded(c"foobar".to_owned());
         assert_eq!(
-            (built.len(), built.as_cstr(), built.is_expanded()),
-            (6, c"foobar", true)
+            (built.len(), built.text(), built.is_expanded()),
+            (6, c"foobar".into(), true)
         );
     }
 }

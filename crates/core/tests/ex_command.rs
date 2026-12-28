@@ -150,7 +150,6 @@ fn the_words_of_an_argument_follow_a_replacement() {
 fn a_backslash_before_a_separator_is_taken_out_of_the_line() {
     let mut raw = exarg();
     let mut command = ExCommand::with_line(&mut raw, b"x a\\|b\0".to_vec(), 2).unwrap();
-    command.find_end();
     assert!(!command.drop_backslash_before(1));
     assert!(command.drop_backslash_before(2));
     assert_eq!((command.arg(), command.cmd()), (&b"a|b"[..], &b"x a|b"[..]));
@@ -165,4 +164,44 @@ fn a_text_that_stands_in_for_the_command_is_told_from_a_typed_one() {
     assert_eq!(command.cmd(), b"+");
     command.advance_cmd(1, None);
     assert!(command.is_at_constant(1));
+}
+
+#[test]
+fn the_end_of_the_next_command_stays_known_through_every_edit() {
+    let line = |edit: &dyn Fn(&mut ExCommand<'_>)| {
+        let mut raw = exarg();
+        let text = b"edit a\\|b % |echo|x\0".to_vec();
+        let mut command = ExCommand::with_line(&mut raw, text, 5).unwrap();
+        edit(&mut command);
+        let (text, next, end) = raw.take_line();
+        let (next, end) = (next.unwrap(), end.unwrap());
+        assert_eq!((text[end], text[next..end].contains(&0)), (0, false));
+        text[next..end].to_vec()
+    };
+    let cut = |command: &mut ExCommand<'_>, at| command.end_arg_before_next(at);
+    assert_eq!(line(&|command| cut(command, 7)), b"echo|x");
+    assert_eq!(
+        line(&|command| {
+            assert!(command.drop_backslash_before(2));
+            cut(command, 6);
+            command.trim_arg_end();
+            assert_eq!(command.arg(), b"a|b %");
+            command.replace_in_arg(4, 1, b"name");
+            assert_eq!(command.arg(), b"a|b name");
+            command.set_cmd_constant(c"+");
+        }),
+        b"echo|x"
+    );
+    assert_eq!(
+        line(&|command| {
+            command.drop_arg_byte(1);
+            command.edit_arg(|text| {
+                text[2] = 0;
+                ((), 3)
+            });
+            assert_eq!(command.arg(), b" % |echo|x");
+            cut(command, 3);
+        }),
+        b"echo|x"
+    );
 }

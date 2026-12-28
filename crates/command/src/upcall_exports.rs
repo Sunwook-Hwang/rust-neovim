@@ -108,7 +108,7 @@ pub fn reovim_upcall_l4e_get_address(
     text: &core::ffi::CStr,
     request: &crate::value::ex_command::AddressRequest,
 ) -> Result<(i32, usize), Option<&'static core::ffi::CStr>> {
-    cp::reovim_get_address(text, request)
+    cp::reovim_get_address(text.into(), request)
 }
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_append_redir(line: &mut [u8], opt: &[u8], name: &[u8]) {

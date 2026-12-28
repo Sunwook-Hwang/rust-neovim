@@ -1,6 +1,7 @@
 //! Where the command-line loop reads its lines, and what it knows about the script or the function
 //! whose lines it runs.
 use core::{any::Any, cell::Cell, ffi::CStr, ops::Deref};
+use std::ffi::CString;
 
 /// What a source reads, for the commands that behave differently in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,79 @@ impl Deref for SourceLine {
 
     fn deref(&self) -> &CStr {
         CStr::from_bytes_until_nul(&self.0).unwrap_or_default()
+    }
+}
+
+/// A text that ends in a NUL whose place is known, as a part of a command line is: the rest of the line
+/// from any place on costs nothing. A `CStr` of it is made only for a message, as that reads all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineText<'a>(&'a [u8]);
+
+impl<'a> LineText<'a> {
+    /// The text of `bytes`, whose last byte is the NUL that ends it; an empty text when it is not.
+    #[inline]
+    #[must_use]
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        match bytes {
+            [.., 0] => Self(bytes),
+            _ => Self(b"\0"),
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn to_bytes_with_nul(self) -> &'a [u8] {
+        self.0
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn to_bytes(self) -> &'a [u8] {
+        &self.0[..self.0.len() - 1]
+    }
+
+    /// The first byte; 0 when the text is empty.
+    #[inline]
+    #[must_use]
+    pub const fn first(self) -> u8 {
+        self.0[0]
+    }
+
+    /// The text from byte `at` on.
+    ///
+    /// # Panics
+    /// When the text is shorter than `at`.
+    #[inline]
+    #[must_use]
+    pub fn after(self, at: usize) -> Self {
+        assert!(at < self.0.len());
+        Self(&self.0[at..])
+    }
+}
+
+impl<'a> From<&'a CStr> for LineText<'a> {
+    #[inline]
+    fn from(text: &'a CStr) -> Self {
+        Self(text.to_bytes_with_nul())
+    }
+}
+
+impl<'a> From<&'a CString> for LineText<'a> {
+    #[inline]
+    fn from(text: &'a CString) -> Self {
+        Self(text.as_bytes_with_nul())
+    }
+}
+
+impl AsRef<CStr> for LineText<'_> {
+    fn as_ref(&self) -> &CStr {
+        (*self).into()
+    }
+}
+
+impl<'a> From<LineText<'a>> for &'a CStr {
+    fn from(text: LineText<'a>) -> Self {
+        CStr::from_bytes_until_nul(text.0).unwrap_or_default()
     }
 }
 

@@ -134,7 +134,7 @@ fn next_items(
     if skip {
         return None;
     }
-    let header = command.arg_cstr();
+    let header = command.argument_text();
     let assigned = items
         .as_mut()
         .is_some_and(|items| items.assign_next(header));

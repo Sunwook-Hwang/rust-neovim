@@ -27,7 +27,7 @@ use core::{ffi::CStr, mem::MaybeUninit, ptr};
 use reovim_base::{
     errors::E_INVRANGE,
     ex_scan::{skip_colon_white, skip_ex_range},
-    line_source::SourceKind,
+    line_source::{LineText, SourceKind},
     window_cursor,
 };
 use reovim_features::ex_command::ExCommand;
@@ -138,7 +138,7 @@ fn parse_some_modifiers(
     skip_only: bool,
 ) -> Result<bool, Option<&'static CStr>> {
     const VISUAL: &[u8] = b"'<,'>";
-    let text = e.cmd_cstr();
+    let text = e.cmd_text();
     let bytes = text.to_bytes();
     let visual = bytes
         .strip_prefix(VISUAL)
@@ -194,7 +194,7 @@ pub(crate) fn skip_modifiers(e: &mut ExCommand<'_>) {
 /// Moves `at` along `text`, the command line of `e`, past the modifiers.
 fn scan_modifiers(
     e: &ExCommand<'_>,
-    text: &CStr,
+    text: LineText<'_>,
     at: &mut usize,
     ends: &mut Option<(usize, usize)>,
     mods: &mut Modifiers,
@@ -262,7 +262,8 @@ fn scan_modifiers(
                 if ends_command(byte(from)) {
                     return AfterModifiers::Command;
                 }
-                let Some(pattern) = find_vimgrep_pattern(&text[from..], !skip_only) else {
+                let Some(pattern) = find_vimgrep_pattern(text.after(from).into(), !skip_only)
+                else {
                     return AfterModifiers::Command;
                 };
                 if !skip_only && from + pattern.end < bytes.len() {
@@ -314,7 +315,7 @@ fn scan_modifiers(
                         to_other_file: false,
                         count: 1,
                     };
-                    let (nr, len) = match reovim_get_address(&text[*at..], &tabs) {
+                    let (nr, len) = match reovim_get_address(text.after(*at), &tabs) {
                         Ok(address) => address,
                         Err(error) => return AfterModifiers::BadTab(error),
                     };
@@ -440,9 +441,9 @@ pub(crate) fn reovim_parse_address(
     e: &mut ExCommand<'_>,
     silent: bool,
 ) -> Result<(), Option<&'static CStr>> {
-    let text = e.cmd_cstr();
-    let mut at = skipwhite_offset(text.to_bytes());
-    if e.addr_count == 0 && text.to_bytes().get(at).is_some_and(u8::is_ascii_alphabetic) {
+    let text = e.cmd();
+    let mut at = skipwhite_offset(text);
+    if e.addr_count == 0 && text.get(at).is_some_and(u8::is_ascii_alphabetic) {
         // No address starts with a letter: the range is the default one.
         let line = reovim_cmd_default_range(e);
         if at != 0 {
@@ -458,7 +459,7 @@ pub(crate) fn reovim_parse_address(
         count: e.addr_count,
         cursor_moved: false,
     };
-    let result = parse_addresses(e, text, &mut at, &mut range, silent);
+    let result = parse_addresses(e, e.cmd_text(), &mut at, &mut range, silent);
     if at != 0 {
         e.advance_cmd(at, None);
     }
@@ -473,7 +474,7 @@ pub(crate) fn reovim_parse_address(
 
 fn parse_addresses(
     e: &ExCommand<'_>,
-    text: &CStr,
+    text: LineText<'_>,
     at: &mut usize,
     range: &mut AddressRange,
     silent: bool,
@@ -495,7 +496,7 @@ fn parse_addresses(
         request.to_other_file = range.count == 0;
         request.count += 1;
         let len;
-        (number, len) = reovim_get_address(&text[*at..], &request)?;
+        (number, len) = reovim_get_address(text.after(*at), &request)?;
         *at += len;
         let next = bytes.get(*at);
         if number != i32::MAX {
@@ -709,7 +710,7 @@ fn end_after_expressions(e: &mut ExCommand<'_>) {
     let mut at = 0;
     while !matches!(e.arg().get(at), None | Some(b'|' | b'\n')) {
         reovim_base::editor_globals::add_emsg_skip(1);
-        let length = expression_length(&e.arg_cstr()[at..]);
+        let length = expression_length(e.argument_text().after(at));
         reovim_base::editor_globals::add_emsg_skip(-1);
         at += length.max(1);
     }
@@ -759,7 +760,7 @@ fn last_address(cmdidx: Option<i32>, domain: Option<AddrDomain>) -> Option<i32> 
 /// there is none, and its length with the blanks around it. A failure without text has already
 /// been reported, or is reported by nobody.
 pub(crate) fn reovim_get_address(
-    text: &CStr,
+    text: LineText<'_>,
     request: &AddressRequest,
 ) -> Result<(i32, usize), Option<&'static CStr>> {
     let AddressRequest {
@@ -827,10 +828,15 @@ pub(crate) fn reovim_get_address(
                 at += 1;
                 only_lines()?;
                 if skip {
-                    at += skip_pattern(&text[at..], delimiter, crate::options::magic_isset());
+                    at += skip_pattern(
+                        text.after(at).into(),
+                        delimiter,
+                        crate::options::magic_isset(),
+                    );
                     at += usize::from(byte(at) == delimiter);
                 } else {
-                    let (found, len) = search_address(&text[at..], delimiter, line, silent)?;
+                    let (found, len) =
+                        search_address(text.after(at).into(), delimiter, line, silent)?;
                     line = found;
                     at += len;
                 }

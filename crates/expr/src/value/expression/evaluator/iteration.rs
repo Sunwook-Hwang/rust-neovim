@@ -4,7 +4,6 @@ use super::userfunc::OwnedXString;
 use super::vars::{LetMode, TargetCount};
 use super::*;
 use crate::value::list_walk::ListWalk;
-use core::ffi::CStr;
 use reovim_features::ex_command::ExCommand;
 use reovim_features::ex_eval::conditionals::LoopItems;
 use reovim_features::safe_facade::TypvalKind;
@@ -50,7 +49,7 @@ pub(crate) fn reovim_iteration_eval(
 ) -> Option<Box<ForInfo>> {
     let mut fi = Box::new(ForInfo::new());
     let context = &mut EvalArg::for_command(skip);
-    let arg = command.arg_cstr();
+    let arg = command_argument(command);
     let (targets, end) = skip_targets(arg, false)?;
     fi.targets = targets;
     let mut cursor = Cursor::new(arg);
@@ -101,7 +100,7 @@ pub(crate) fn reovim_iteration_eval(
 }
 
 impl LoopItems for ForInfo {
-    fn assign_next(&mut self, arg: &CStr) -> bool {
+    fn assign_next(&mut self, arg: LineText<'_>) -> bool {
         let mut value = if let Some(walk) = &mut self.walk {
             let Some(value) = walk.step(OwnedValue::copy_of) else {
                 return false;

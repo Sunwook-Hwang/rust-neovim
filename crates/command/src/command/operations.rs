@@ -662,7 +662,7 @@ pub(crate) fn reovim_ex_copymove(e: &mut ExCommand<'_>) {
         to_other_file: false,
         count: 1,
     };
-    let n = match super::parser::reovim_get_address(e.arg_cstr(), &request) {
+    let n = match super::parser::reovim_get_address(e.argument_text(), &request) {
         Ok((line, len)) => {
             e.advance_arg(len);
             line

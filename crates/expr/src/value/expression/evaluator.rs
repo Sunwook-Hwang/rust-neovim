@@ -13,7 +13,7 @@ use crate::value::owned::{OwnedDict, OwnedPartial};
 use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
-use reovim_base::line_source::{LineSource, SourceLine};
+use reovim_base::line_source::{LineSource, LineText, SourceLine};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use scope::{VarScope, Variable, find_variable};
 use source::{Cursor, Name, NameError, command_argument, with_cursor};
@@ -552,8 +552,8 @@ fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
 }
 
 #[inline]
-fn cluster_at(base: &CStr, offset: usize) -> usize {
-    let bytes_with_nul = base.to_bytes_with_nul();
+fn cluster_at(text: LineText<'_>, offset: usize) -> usize {
+    let bytes_with_nul = text.to_bytes_with_nul();
     let clamped = offset.min(bytes_with_nul.len().saturating_sub(1));
     cluster_len_cstr(&bytes_with_nul[clamped..])
 }
@@ -570,7 +570,7 @@ fn is_evaluating(arg: Option<&EvalArg>) -> bool {
 /// whether it is and where parsing stopped; a failure that nothing has reported yet is.
 fn eval0_text(
     e: &EvaluatorFrame,
-    text: &CStr,
+    text: LineText<'_>,
     ret: &mut Value,
     context: Option<&mut EvalArg>,
 ) -> (bool, usize) {
@@ -600,14 +600,14 @@ fn eval0_text(
 /// [`eval0_text`] with the shortcut for a lone `name()`.
 fn eval0_simple(
     e: &EvaluatorFrame,
-    text: &CStr,
+    text: LineText<'_>,
     ret: &mut Value,
     context: Option<&mut EvalArg>,
 ) -> bool {
     simple_func_call(text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
 }
 /// The text after the bar or line break that ends a command at the start of `rest`, if one does.
-fn next_command(rest: &CStr) -> Option<&CStr> {
+fn next_command(rest: LineText<'_>) -> Option<LineText<'_>> {
     let mut at = Cursor::new(rest);
     at.skip_white();
     matches!(at.peek(), b'|' | b'\n').then(|| {
@@ -622,19 +622,20 @@ fn next_pointer(next: Option<&CStr>) -> *mut u8 {
 /// [`eval0_text`] for a command: the second value, if any, is the next command it gets.
 fn eval0_of_command<'t>(
     e: &EvaluatorFrame,
-    text: &'t CStr,
+    text: LineText<'t>,
     ret: &mut Value,
     context: Option<&mut EvalArg>,
-) -> (bool, Option<Option<&'t CStr>>) {
+) -> (bool, Option<Option<LineText<'t>>>) {
     let (complete, end) = eval0_text(e, text, ret, context);
-    let next = next_command(&text[end..]);
+    let next = next_command(text.after(end));
     // After an error in `a || b` the rest of the expression is not a command.
-    let known = complete || next.is_some_and(|text| text.to_bytes_with_nul()[0] != b'|');
+    let known = complete || next.is_some_and(|text| text.first() != b'|');
     (complete, known.then_some(next))
 }
 /// Where `rest`, a part of the argument of `command`, starts in it.
-fn offset_in_argument(command: &userfunc::Exarg, rest: Option<&CStr>) -> Option<usize> {
-    rest.map(|rest| rest.as_ptr().addr() - command.argument().as_ptr().addr())
+fn offset_in_argument(command: &userfunc::Exarg, rest: Option<LineText<'_>>) -> Option<usize> {
+    let length = command_argument(command).to_bytes().len();
+    rest.map(|rest| length - rest.to_bytes().len())
 }
 /// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
 /// is skipped, and notes where the next command starts.
@@ -656,7 +657,7 @@ fn read_argument(
     ret: &mut Value,
 ) -> bool {
     let mut context = EvalArg::for_command(skip);
-    let text = &command_argument(command)[start..];
+    let text = command_argument(command).after(start);
     let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
     if let Some(next) = next {
         let next = offset_in_argument(command, next);
@@ -705,9 +706,14 @@ fn take_condition(mut value: Value) -> Option<bool> {
 pub fn text_value(text: &CStr) -> Option<Value> {
     let mut ret = empty_value();
     let mut context = EvalArg::for_command(false);
-    eval0_text(&EvaluatorFrame::new(), text, &mut ret, Some(&mut context))
-        .0
-        .then_some(ret)
+    eval0_text(
+        &EvaluatorFrame::new(),
+        text.into(),
+        &mut ret,
+        Some(&mut context),
+    )
+    .0
+    .then_some(ret)
 }
 /// `eval_to_bool()`: whether `text` is true; `None` after an error.
 fn text_condition(text: &CStr) -> Option<bool> {
@@ -756,7 +762,7 @@ fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
 }
 
 /// Calls the function when `text` is just `name()`; `None` when it has to be parsed.
-fn simple_func_call(text: &CStr, ret: &mut Value) -> Option<bool> {
+fn simple_func_call(text: LineText<'_>, ret: &mut Value) -> Option<bool> {
     let bytes = text.to_bytes();
     match classify_simple_func_call(bytes)? {
         SimpleFuncCallKind::Lua {
@@ -1281,7 +1287,11 @@ fn eval_number(
     let bytes = cursor.bytes();
     match classify_number_literal(bytes, want_string) {
         NumberLiteralPrefix::Float => {
-            let (value, len) = read_float(cursor.rest());
+            let part =
+                |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-');
+            let end = bytes.iter().position(|byte| !part(byte));
+            let number = &bytes[..end.unwrap_or(bytes.len())];
+            let (value, len) = lvalue::with_terminated(number, read_float);
             cursor.advance(len);
             if evaluate {
                 safe_tv::set_float(ret, value);
@@ -1329,7 +1339,7 @@ fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
     eval1(e, cursor, &mut empty_value(), None)
 }
 /// How many bytes of `text` the expression at its start has. It is not evaluated.
-pub fn expression_length(text: &CStr) -> usize {
+pub fn expression_length(text: LineText<'_>) -> usize {
     let mut cursor = Cursor::new(text);
     skip_expression(&EvaluatorFrame::new(), &mut cursor);
     cursor.pos()
@@ -1414,7 +1424,7 @@ enum LitStringOutcome {
     MissingQuote,
 }
 
-fn parse_lit_string_cstr(input: &CStr, evaluate: bool, interpolate: bool) -> LitStringOutcome {
+fn parse_lit_string(input: LineText<'_>, evaluate: bool, interpolate: bool) -> LitStringOutcome {
     let bytes = input.to_bytes();
     let start = usize::from(!interpolate);
     let mut pos = start;
@@ -1487,7 +1497,7 @@ fn read_lit_string<'a>(
     interpolate: bool,
 ) -> Option<Cow<'a, [u8]>> {
     let input = cursor.rest();
-    match parse_lit_string_cstr(input, evaluate, interpolate) {
+    match parse_lit_string(input, evaluate, interpolate) {
         LitStringOutcome::StrayCurly => {
             safe_tv::emit_string_error(STRAY_CURLY, input);
             None
@@ -1799,7 +1809,7 @@ pub fn eval_to_number(text: &CStr, simple: bool) -> i64 {
     let mut ret = empty_value();
     let _emsg_off = EmsgOffGuard::enter();
     let called = if simple {
-        simple_func_call(text, &mut ret)
+        simple_func_call(text.into(), &mut ret)
     } else {
         None
     };
@@ -1820,9 +1830,9 @@ fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: boo
     let mut ret = empty_value();
     let mut context = EvalArg::for_command(false);
     let evaluated = if simple {
-        eval0_simple(e, text, &mut ret, Some(&mut context))
+        eval0_simple(e, text.into(), &mut ret, Some(&mut context))
     } else {
-        eval0_text(e, text, &mut ret, Some(&mut context)).0
+        eval0_text(e, text.into(), &mut ret, Some(&mut context)).0
     };
     if !evaluated {
         return ptr::null_mut();
@@ -2383,7 +2393,7 @@ fn skip_var_list_bytes(
 
 /// Skips the target of `:let` or `:for` at the start of `text`, or the `[a, b; rest]` with several:
 /// how many there are and where they end. `silent` leaves out the message when that is not one.
-fn skip_targets(text: &CStr, silent: bool) -> Option<(vars::TargetCount, usize)> {
+fn skip_targets(text: LineText<'_>, silent: bool) -> Option<(vars::TargetCount, usize)> {
     let (mut names, mut semicolon) = (0, 0);
     match skip_var_list_bytes(text.to_bytes_with_nul(), &mut names, &mut semicolon) {
         Ok(end) => {
@@ -2395,7 +2405,7 @@ fn skip_targets(text: &CStr, silent: bool) -> Option<(vars::TargetCount, usize)>
             safe_tv::emit_error(c"E452: Double ; in list of variables");
         }
         Err(SkipVarListError::InvArg(at)) => {
-            safe_tv::emit_string_error(c"E475: Invalid argument: %s", &text[at..]);
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", text.after(at));
         }
     }
     None
@@ -2718,7 +2728,7 @@ pub fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
         if !ok && !safe_tv::is_aborting() {
             safe_tv::emit_string_error(INVALID_EXPRESSION, start);
         }
-        end = cursor.rest();
+        end = cursor.rest().into();
         ok
     });
     if !evaluated {
@@ -2736,7 +2746,7 @@ pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
     let mut number = Cursor::new(s);
     let (negative, offset) = str2float_prefix(number.bytes());
     number.advance(offset);
-    let (mut val, _) = super::read_float(number.rest());
+    let (mut val, _) = super::read_float(number.rest().into());
     if negative {
         val *= -1.0;
     }
@@ -3192,7 +3202,7 @@ pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
 }
 /// Locks or unlocks `lv`, `deep` levels down. False when there is nothing to lock there.
 fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
-    let name = lv.name.as_cstr();
+    let name = lv.name.text();
     let lock_slot = |slot: lvalue::Slot<'_>| {
         slot.with(|value| item_lock(value, deep, lock, false));
     };
@@ -3862,7 +3872,7 @@ pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
         column = if m_end > pos {
             0
         } else {
-            cluster_at(text_cstr, m_end) as i32
+            cluster_at(text_cstr.into(), m_end) as i32
         };
         pos = m_end;
     }
@@ -4242,7 +4252,7 @@ fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kin
                     break;
                 }
                 let begin_off = caps[0].map_or(start_offset, |(s, _)| s);
-                let step = cluster_at(text_cstr, begin_off);
+                let step = cluster_at(text_cstr.into(), begin_off);
                 let next_off = begin_off + step;
                 if next_off > text_bytes.len() || step == 0 {
                     break;
@@ -4607,7 +4617,7 @@ mod plain_name_tests {
     fn eval5_lhs_and_lit_string_and_common_func_arg_plan_helpers() {
         use super::{
             BLOB, CommonFuncArgError, CommonFuncArgsPlan, FLOAT, LIST, LitStringOutcome, NUMBER,
-            STRING, TypedPayload, Value, eval5_check_lhs, parse_lit_string_cstr,
+            STRING, TypedPayload, Value, eval5_check_lhs, parse_lit_string,
             plan_common_function_args,
         };
 
@@ -4626,7 +4636,7 @@ mod plain_name_tests {
         assert!(eval5_check_lhs(&flt, b'.'));
 
         assert_eq!(
-            parse_lit_string_cstr(c"'hello'", true, false),
+            parse_lit_string(c"'hello'".into(), true, false),
             LitStringOutcome::Parsed {
                 consumed: 7,
                 start: 1,
@@ -4635,7 +4645,7 @@ mod plain_name_tests {
             }
         );
         assert_eq!(
-            parse_lit_string_cstr(c"'a''b'", true, false),
+            parse_lit_string(c"'a''b'".into(), true, false),
             LitStringOutcome::Parsed {
                 consumed: 6,
                 start: 1,
@@ -4644,11 +4654,11 @@ mod plain_name_tests {
             }
         );
         assert_eq!(
-            parse_lit_string_cstr(c"'unterminated", true, false),
+            parse_lit_string(c"'unterminated".into(), true, false),
             LitStringOutcome::MissingQuote
         );
         assert_eq!(
-            parse_lit_string_cstr(c"a{{b}}c{d}", true, true),
+            parse_lit_string(c"a{{b}}c{d}".into(), true, true),
             LitStringOutcome::Parsed {
                 consumed: 7,
                 start: 0,
@@ -4657,7 +4667,7 @@ mod plain_name_tests {
             }
         );
         assert_eq!(
-            parse_lit_string_cstr(c"bad}brace'", true, true),
+            parse_lit_string(c"bad}brace'".into(), true, true),
             LitStringOutcome::StrayCurly
         );
 
@@ -4693,9 +4703,9 @@ mod plain_name_tests {
 
         assert_eq!(cluster_len_cstr(b""), 0);
         assert_eq!(cluster_len_cstr(b"\0"), 1);
-        assert_eq!(cluster_at(c"abc", 0), 1);
-        assert_eq!(cluster_at(c"abc", 99), 1);
-        assert_eq!(cluster_at(c"e\u{0301}x", 0), 3);
+        assert_eq!(cluster_at(c"abc".into(), 0), 1);
+        assert_eq!(cluster_at(c"abc".into(), 99), 1);
+        assert_eq!(cluster_at(c"e\u{0301}x".into(), 0), 3);
 
         let simple = find_name_end_bytes(b"g:foo#bar + 1\0", 3);
         assert_eq!(simple.end, 9);

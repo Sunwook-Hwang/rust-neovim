@@ -63,13 +63,13 @@ pub(super) fn reovim_do_one_cmd(
 ) {
     let frame = CommandFrame::enter();
     let mut record = Exarg::new();
-    record.line1 = 1;
-    record.line2 = 1;
     record.set_line(
         core::mem::take(&mut line.text),
         line.next.unwrap_or_default(),
         line.end,
     );
+    record.line1 = 1;
+    record.line2 = 1;
     let mut e = ExCommand::new(&mut record, source, Some(stack));
     let saved_mods = replace_modifiers(super::ex_docmd_retired::empty_native_modifiers());
     count_down_quit_more(source);

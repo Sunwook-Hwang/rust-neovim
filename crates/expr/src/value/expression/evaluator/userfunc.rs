@@ -663,11 +663,11 @@ impl ParsedFuncArgs {
     }
 }
 
-fn one_function_arg(arg: &CStr, parsed: Option<&mut ParsedFuncArgs>, skip: bool) -> usize {
+fn one_function_arg(arg: LineText<'_>, parsed: Option<&mut ParsedFuncArgs>, skip: bool) -> usize {
     let arg_bytes = arg.to_bytes();
     let Some(length) = validate_func_arg_name(arg_bytes) else {
         if !skip {
-            argument_error(FuncArgError::IllegalArg, Some(arg));
+            argument_error(FuncArgError::IllegalArg, Some(arg.into()));
         }
         return 0;
     };
@@ -731,7 +731,7 @@ fn get_function_args(
                 }
                 if matches!(p.peek(), b' ' | b'\t') && p.peek_after_white() == b',' {
                     if !skip {
-                        argument_error(FuncArgError::WhitespaceBeforeComma, Some(p.rest()));
+                        argument_error(FuncArgError::WhitespaceBeforeComma, Some(p.rest().into()));
                         break 'list false;
                     }
                     p.skip_white();
@@ -745,7 +745,7 @@ fn get_function_args(
             p.skip_white();
             if must_end && p.peek() != end {
                 if !skip {
-                    argument_error(FuncArgError::InvalidArg, Some(start.rest()));
+                    argument_error(FuncArgError::InvalidArg, Some(start.rest().into()));
                 }
                 break;
             }
@@ -1509,7 +1509,7 @@ fn trans_function_name(
                 let name = super::find_name_end_bytes(text.to_bytes_with_nul(), 1);
                 cursor.advance(start + name.end);
             } else if other.is_ok() {
-                argument_error(FuncArgError::InvalidArg, Some(text));
+                argument_error(FuncArgError::InvalidArg, Some(text.into()));
             }
             return None;
         }
@@ -1517,7 +1517,7 @@ fn trans_function_name(
     if lv.is_value() {
         return function_of_value(cursor, &lv, source, (skip, flags), dict, partial);
     }
-    let expanded = lv.name.is_expanded().then(|| lv.name.as_cstr().to_bytes());
+    let expanded = lv.name.is_expanded().then(|| lv.name.text().to_bytes());
     let called = match expanded {
         Some(name) => Some(name),
         None if flags & 8 == 0 => Some(&all[..end]),
@@ -1572,7 +1572,7 @@ fn trans_function_name(
         // `g:a:b` ends the name at "a"; the colon after it still makes it a scope.
         let scoped = from.get(at + 1) == Some(&b':');
         if flags & 1 == 0 && !scoped && parser::is_builtin_function_bytes(checked) {
-            argument_error(FuncArgError::InvalidFuncNameStart, Some(text));
+            argument_error(FuncArgError::InvalidFuncNameStart, Some(text.into()));
             return None;
         }
         Vec::new()
@@ -1581,7 +1581,7 @@ fn trans_function_name(
         && flags & (2 | 8) == 0
         && has_disallowed_colon(&checked[..checked.len().min(name.len())])
     {
-        argument_error(FuncArgError::ColonInFuncName, Some(text));
+        argument_error(FuncArgError::ColonInFuncName, Some(text.into()));
         return None;
     }
     *cursor = source;
@@ -2428,7 +2428,7 @@ unsafe fn get_function_body(
                 };
                 if let Some(targets) = targets_at
                     && let Some((_, end)) =
-                        skip_targets(CStr::from_ptr(line.add(targets).cast()), true)
+                        skip_targets(CStr::from_ptr(line.add(targets).cast()).into(), true)
                 {
                     let value = &line_bytes[targets + end..];
                     let value = &value[skip_ascii_ws(value)..];
@@ -3230,7 +3230,10 @@ pub fn ex_function(cmd: &mut ExCommand<'_>) {
             };
             if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {
                 show = true;
-                retired::ui_ext_cmdline_block_append(0, cmd.cmd_cstr().as_ptr().cast());
+                retired::ui_ext_cmdline_block_append(
+                    0,
+                    cmd.cmd_text().to_bytes_with_nul().as_ptr().cast(),
+                );
             }
             let cursor_bytes = CStr::from_ptr(cursor.cast()).to_bytes();
             let (mut flags, consumed, closure_err) =

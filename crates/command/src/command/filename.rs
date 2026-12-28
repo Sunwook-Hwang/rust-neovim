@@ -544,7 +544,6 @@ fn is_nextcmd_separator(
 
 /// Ends the argument of `e` before the next command, which it finds.
 pub fn reovim_separate_nextcmd(e: &mut ExCommand<'_>) {
-    e.find_end();
     let mut at = skip_grep_pattern(e);
     // Every other byte, also each byte of a longer character, is passed.
     let special = |byte: &u8| matches!(*byte, 22 | b'`' | b'"' | b'|' | b'\n');
@@ -564,7 +563,7 @@ pub fn reovim_separate_nextcmd(e: &mut ExCommand<'_>) {
         } else if byte == b'`' && e.arg().get(at + 1) == Some(&b'=') && e.argt & id(20) as u32 != 0
         {
             at += 2;
-            at += expression_length(&e.arg_cstr()[at..]);
+            at += expression_length(e.argument_text().after(at));
             if at == e.arg().len() {
                 break;
             }
@@ -622,7 +621,7 @@ pub fn reovim_expand_filename(e: &mut ExCommand<'_>) -> Result<(), Option<&'stat
         if e.arg()[at] == b'`' {
             if e.arg().get(at + 1) == Some(&b'=') {
                 at += 2;
-                at += expression_length(&e.arg_cstr()[at..]);
+                at += expression_length(e.argument_text().after(at));
                 if e.arg().get(at) != Some(&b'`') {
                     continue;
                 }

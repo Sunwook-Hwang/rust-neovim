@@ -118,7 +118,7 @@ pub(super) enum LvalueError {
 /// One `.key` or `[...]`.
 enum Subscript<'a> {
     /// `.key`: the first `len` bytes of `text`.
-    Key { text: &'a CStr, len: usize },
+    Key { text: LineText<'a>, len: usize },
     /// `[first]`, `[first:]` or `[first:last]`; without `first` it counts from 0.
     Index {
         first: Option<OwnedValue>,
@@ -136,15 +136,15 @@ enum RangeEnd {
 impl Subscript<'_> {
     /// The key this is in a Dictionary, and the text that messages about it quote: that of a
     /// `.key` goes on after the key.
-    fn key<'k>(&'k self, buffer: &'k mut [u8; 65]) -> (&'k CStr, &'k [u8]) {
+    fn key<'k>(&'k self, buffer: &'k mut [u8; 65]) -> (LineText<'k>, &'k [u8]) {
         match self {
-            Subscript::Key { text, len } => (*text, &text.to_bytes()[..*len]),
+            Subscript::Key { text, len } => (*text, &text.to_bytes_with_nul()[..*len]),
             Subscript::Index { first, .. } => {
                 let text = first
                     .as_ref()
                     .and_then(|first| safe_tv::get_string_buf(first.as_ref(), buffer))
                     .unwrap_or(c"");
-                (text, text.to_bytes())
+                (text.into(), text.to_bytes())
             }
         }
     }
@@ -614,7 +614,7 @@ fn variable_place(
         return Err(invalid(quiet, || {
             safe_tv::emit_string_error(
                 c"E121: Undefined variable: %s",
-                &CString::new(name.bytes()).unwrap_or_default(),
+                CString::new(name.bytes()).unwrap_or_default(),
             );
         }));
     };
@@ -825,11 +825,11 @@ pub(super) fn with_terminated<R>(name: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
 }
 
 /// Reports a locked container or value; `name` is quoted to its end.
-fn is_locked(lock: i32, name: &CStr) -> bool {
+fn is_locked(lock: i32, name: LineText<'_>) -> bool {
     let Some(message) = crate::value::refusal::lock_error(lock, true) else {
         return false;
     };
-    variable_error(message, VarErrName::CStr(name));
+    variable_error(message, VarErrName::CStr(name.into()));
     true
 }
 
@@ -881,9 +881,9 @@ impl LValue<'_> {
     /// Runs `f` on the name without the text that follows it in the source.
     pub(super) fn with_terminated_name<R>(&self, f: impl FnOnce(&CStr) -> R) -> R {
         let Name::Source { text, len } = &self.name else {
-            return f(self.name.as_cstr());
+            return f(self.name.text().into());
         };
-        let name = &text.to_bytes()[..*len];
+        let name = &text.to_bytes_with_nul()[..*len];
         with_terminated(name, f)
     }
 
@@ -892,7 +892,7 @@ impl LValue<'_> {
     pub(super) fn assign(&self, result: &mut Value, copy: bool, constant: bool, op: Option<&CStr>) {
         let compound = op.filter(|op| is_compound_op(op.to_bytes().first().copied()));
         // Messages quote the command to its end, except for a variable or a Blob.
-        let name = self.name.as_cstr();
+        let name = self.name.text();
         match &self.target {
             Target::Whole | Target::Environment => self.with_terminated_name(|name| {
                 assign_variable(name, result, copy, constant, compound);
@@ -935,7 +935,7 @@ impl LValue<'_> {
                     *first as i32,
                     last.map(|last| last as i32),
                     op,
-                    name,
+                    name.into(),
                 );
             }
             Target::NewKey { dict, key } => {
@@ -959,7 +959,7 @@ fn assign_slot(
     copy: bool,
     constant: bool,
     compound: Option<&CStr>,
-    name: &CStr,
+    name: LineText<'_>,
 ) {
     if slot
         .with(|value| value.lock)
@@ -1059,7 +1059,7 @@ fn assign_variable(
     }
     // The copy has the containers of the variable, but not its own lock.
     let lock = item.with(|item| item.value.lock);
-    if is_locked(lock, name) || is_locked(container_lock(value.as_ref()), name) {
+    if is_locked(lock, name.into()) || is_locked(container_lock(value.as_ref()), name.into()) {
         return;
     }
     if executor::mod_op_value(value.as_mut(), result, op) == 1 {
@@ -1080,7 +1080,7 @@ fn assign_blob(
         safe_tv::emit_string_error(reovim_base::errors::E_LETWRONG, op);
         return;
     }
-    if is_locked(blob.lock, name) {
+    if is_locked(blob.lock, name.into()) {
         return;
     }
     if let Some(last) = last

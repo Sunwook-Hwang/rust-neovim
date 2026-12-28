@@ -386,7 +386,11 @@ pub(crate) fn random_seed_u32() -> u32 {
 
 /// Emits a `%s`-formatted string error message on the editor main thread.
 #[inline]
-pub(crate) fn emit_string_error(fmt: &CStr, arg: &CStr) {
+pub(crate) fn emit_string_error(fmt: &CStr, arg: impl AsRef<CStr>) {
+    string_error(fmt, arg.as_ref());
+}
+
+fn string_error(fmt: &CStr, arg: &CStr) {
     let mut buf = [0u8; 1025];
     let formatted = format_error_cstr(&mut buf, fmt.to_bytes(), ErrorArg::String(arg.to_bytes()));
     crate::message::emsg_cstr(formatted);
