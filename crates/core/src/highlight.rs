@@ -313,3 +313,18 @@ mod tests {
         assert_eq!(out.hl_blend, -1);
     }
 }
+
+/// What is wrong with a highlight that an API function was given.
+#[derive(Clone, Copy, Debug)]
+pub enum HighlightError<'a> {
+    /// No attribute has this number.
+    Attribute(i64),
+    /// No color has this name; `None` for a null string.
+    Color(Option<&'a [u8]>),
+    /// The value of this key is neither a name nor a number.
+    ColorType(&'a ::core::ffi::CStr),
+    /// 'blend' is not in 0 to 100.
+    Blend,
+    /// The key of a link where none can be.
+    Link(&'a ::core::ffi::CStr),
+}

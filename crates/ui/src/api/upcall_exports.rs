@@ -2,14 +2,12 @@
 #![allow(non_snake_case)]
 use crate::allocation::Arena;
 use crate::event::unpacker::Handler;
-use crate::highlight::core::dictionary::KeyHighlight;
 use crate::script::ScriptEngine;
 use crate::script::api_object::ApiArray as Array;
 use crate::script::api_object::ApiDict as Dict;
 use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
-use crate::script::api_object::HlAttrs;
 use crate::value::Dict as VimDict;
 use crate::value::Value;
 use crate::value::abi_types::ScriptContext;
@@ -81,6 +79,16 @@ upcall_export!(
     super::converter::vim_to_object(tv, arena, reuse)
 );
 upcall_export!(
+    reovim_upcall_l6a_dict_to_key,
+    rust(options: &mut dyn super::keyset::KeyDict, values: Dict, err: &mut Error) -> bool,
+    super::helpers::dict_to_key(options, values, err)
+);
+upcall_export!(
+    reovim_upcall_l6a_highlight_error,
+    rust(err: &mut Error, problem: reovim_state::highlight::HighlightError<'_>) -> (),
+    super::helpers::highlight_error(err, problem)
+);
+upcall_export!(
     reovim_upcall_l6a_reovim_api_dispatch_native,
     rust(name: &[u8], err: &mut Error) -> Handler,
     super::dispatch::lookup(name, err)
@@ -98,8 +106,6 @@ upcall_export!(
     rust(vt: &[VirtChunk], hl_name: bool, arena: Option<&mut Arena>) -> Array,
     super::extmark::virtual_to_array(vt, hl_name, arena)
 );
-upcall_export!(reovim_upcall_l6a_hl_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight>(), values, &mut *err));
-upcall_export!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (dict: *mut c_void, values: Dict, err: *mut Error) -> bool, super::helpers::dict_to_key(&mut *dict.cast::<super::keyset::KeyDict_highlight_cterm>(), values, &mut *err));
 upcall_export!(reovim_upcall_l6a_entry_api_metadata_raw, safe, () -> String, super::helpers::entry_api_metadata_raw());
 upcall_export!(reovim_upcall_l6a_entry_find_buffer_by_handle, safe, (id: i32, e: &mut Error) -> *mut c_void, super::helpers::entry_find_buffer_by_handle(id, e));
 upcall_export!(reovim_upcall_l6a_reovim_api_api_metadata_native, safe, () -> Object, super::helpers::reovim_api_api_metadata_native());
@@ -118,9 +124,6 @@ upcall_export!(
     super::vimscript::run_for_output(command, error)
 );
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed, (keys: *const u8, flags: *const u8), super::incoming::reovim_api_indirect_reovim_evaluator_input_feed(keys, flags));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error, (error: *mut Error, code: i32, key: *const u8, text: *const u8), super::incoming::reovim_api_indirect_reovim_hl_dictionary_error(error, code, key, text));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute, (error: *mut Error, id: i64), super::incoming::reovim_api_indirect_reovim_hl_invalid_attribute(error, id));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define, (remote: *mut c_void, id: i64, rgb: HlAttrs, cterm: HlAttrs, info: Array), super::incoming::reovim_api_indirect_reovim_hl_remote_define(remote, id, rgb, cterm, info));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable, (dict: crate::value::DictHandle, name: *const u8, value: i64, error: *mut Error), super::incoming::reovim_api_indirect_reovim_job_set_variable(dict.ptr(), name, value, error));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6a_echo_progress(
@@ -156,7 +159,6 @@ upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_wind
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_for_float(handle, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_preview_buffer(handle, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error, (error: *mut Error, last: bool), super::incoming::reovim_api_indirect_reovim_window_float_error(error, last));
-upcall_export!(reovim_upcall_l6a_remote_ui_hl_group_set, (ui: *mut c_void, name: String, id: i64), super::ui::remote_ui_hl_group_set(ui.cast(), name, id));
 upcall_export!(
     reovim_upcall_l6a_remote_ui_wait_for_attach,
     safe,

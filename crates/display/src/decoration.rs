@@ -508,10 +508,6 @@ pub extern "C" fn reovim_decor_provider_invalidate_hl() {
         let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
     }
 }
-/// `namespace` is any number: `nvim_set_hl()` takes one that was never created, as nvim does.
-pub extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
-    crate::decoration_provider::get_or_insert_provider_ptr(namespace, force)
-}
 /// Resets (or creates) the decoration provider for `namespace`, freeing any prior Lua refs
 /// outside the provider lock and installing the new refs from `refs`.
 pub fn reset_decor_provider(namespace: i32, refs: &mut [i32; 9]) {

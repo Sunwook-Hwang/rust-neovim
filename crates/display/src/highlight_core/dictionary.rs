@@ -1,26 +1,11 @@
 //! Highlight key dictionaries retain Native optional-key masks and error ordering.
 use super::*;
+use reovim_state::highlight::HighlightError;
 pub use reovim_state::highlight::core::dictionary::KeyHighlight;
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct KeyTerm {
-    pub bold: bool,
-    pub standout: bool,
-    pub strikethrough: bool,
-    pub underline: bool,
-    pub undercurl: bool,
-    pub underdouble: bool,
-    pub underdotted: bool,
-    pub underdashed: bool,
-    pub italic: bool,
-    pub reverse: bool,
-    pub altfont: bool,
-    pub dim: bool,
-    pub blink: bool,
-    pub conceal: bool,
-    pub overline: bool,
-    pub nocombine: bool,
-}
+use reovim_state::script::{
+    api_value::{ApiValue, string_bytes, text_bytes, text_or_null},
+    keyset::KeyDict_highlight_cterm as KeyTerm,
+};
 pub(super) fn empty_key_highlight() -> KeyHighlight {
     KeyHighlight::default()
 }
@@ -127,54 +112,35 @@ fn key_term_to_mask(t: &KeyTerm) -> i32 {
 fn has(d: &KeyHighlight, index: usize) -> bool {
     d.present & super::retired::MASKS[index] != 0
 }
-/// # Safety
-/// Object strings are NUL-terminated; error and group services follow Native contracts.
-pub unsafe extern "C" fn object_to_color(
-    value: ApiObject,
-    key: *const u8,
+/// The color that `value`, given for `key`, names: -1 for none of them. With `rgb` false a color of the
+/// terminal.
+pub fn object_to_color(
+    value: &ApiObject,
+    key: &::core::ffi::CStr,
     rgb: bool,
-    error: *mut ApiError,
+    error: &mut ApiError,
 ) -> i32 {
-    // SAFETY: Caller passes a valid `ApiObject`, NUL-terminated `key`, and writable `error`.
-    unsafe {
-        match value.kind {
-            2 => value.data.integer as i32,
-            4 => {
-                let text = value.data.string;
-                let text_bytes = if text.size == 0 || text.data.is_null() {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(text.data, text.size)
-                };
-                if is_none_color_name(text_bytes) {
-                    return -1;
-                }
-                // Like the C string, the name ends at its first NUL.
-                let name = text_bytes.split(|&b| b == 0).next().unwrap_or_default();
-                let color = if rgb {
-                    crate::highlight_group::color_by_name(name).0
-                } else {
-                    crate::highlight_group::retired::name_to_ctermcolor_bytes(name)
-                };
-                if color < 0 {
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                        error,
-                        0,
-                        c"highlight color".as_ptr().cast(),
-                        text.data,
-                    );
-                }
-                color
+    match ApiValue::decode(value) {
+        Some(ApiValue::Integer(number)) => number as i32,
+        Some(ApiValue::String(text)) => {
+            if is_none_color_name(string_bytes(text)) {
+                return -1;
             }
-            _ => {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    1,
-                    key,
-                    ptr::null(),
-                );
-                0
+            // Like the C string, the name ends at its first NUL.
+            let name = text_bytes(text);
+            let color = if rgb {
+                crate::highlight_group::color_by_name(name).0
+            } else {
+                crate::highlight_group::retired::name_to_ctermcolor_bytes(name)
+            };
+            if color < 0 {
+                highlight_error(error, HighlightError::Color(text_or_null(text)));
             }
+            color
+        }
+        _ => {
+            highlight_error(error, HighlightError::ColorType(key));
+            0
         }
     }
 }
@@ -229,127 +195,109 @@ fn build_hlattrs(parsed: ParsedHighlightColors) -> HlAttrs {
     result
 }
 
-/// # Safety
-/// Key dictionary/base/error are Native-compatible and valid through conversion callbacks.
-pub unsafe extern "C" fn dict2hlattrs(
-    d: *mut KeyHighlight,
+/// The attributes that the definition `d` describes, on top of `base`. A link goes to `link`; without
+/// one it is an error.
+pub fn dict2hlattrs(
+    d: &KeyHighlight,
     rgb: bool,
-    link: *mut i32,
-    base: *const HlAttrs,
-    error: *mut ApiError,
+    link: Option<&mut i32>,
+    base: Option<&HlAttrs>,
+    error: &mut ApiError,
 ) -> HlAttrs {
-    // SAFETY: Caller passes a valid `KeyHighlight` borrowed for this call, plus valid `link`/`base`/`error`.
-    unsafe {
-        let d: &KeyHighlight = &*d;
-        let empty = empty_attrs();
-        let b = if base.is_null() { empty } else { *base };
-        let (mut fg, mut bg, mut sp, mut blend) =
-            (b.rgb_fg_color, b.rgb_bg_color, b.rgb_sp_color, b.hl_blend);
-        let mut termfg = decode_cterm_color(b.cterm_fg_color);
-        let mut termbg = decode_cterm_color(b.cterm_bg_color);
-        let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
-        mask = apply_highlight_flags(mask, d, rgb);
-        for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
-            let (value, key) = match short {
-                19 => {
-                    if has(d, short) {
-                        (d.fg, c"fg")
-                    } else {
-                        (d.foreground, c"foreground")
-                    }
+    let empty = empty_attrs();
+    let b = base.copied().unwrap_or(empty);
+    let (mut fg, mut bg, mut sp, mut blend) =
+        (b.rgb_fg_color, b.rgb_bg_color, b.rgb_sp_color, b.hl_blend);
+    let mut termfg = decode_cterm_color(b.cterm_fg_color);
+    let mut termbg = decode_cterm_color(b.cterm_bg_color);
+    let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
+    mask = apply_highlight_flags(mask, d, rgb);
+    for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
+        let (value, key) = match short {
+            19 => {
+                if has(d, short) {
+                    (&d.fg, c"fg")
+                } else {
+                    (&d.foreground, c"foreground")
                 }
-                21 => {
-                    if has(d, short) {
-                        (d.bg, c"bg")
-                    } else {
-                        (d.background, c"background")
-                    }
+            }
+            21 => {
+                if has(d, short) {
+                    (&d.bg, c"bg")
+                } else {
+                    (&d.background, c"background")
                 }
-                _ => {
-                    if has(d, short) {
-                        (d.sp, c"sp")
-                    } else {
-                        (d.special, c"special")
-                    }
+            }
+            _ => {
+                if has(d, short) {
+                    (&d.sp, c"sp")
+                } else {
+                    (&d.special, c"special")
                 }
-            };
-            if has(d, short) || has(d, long) {
-                *target = object_to_color(value, key.as_ptr().cast(), rgb || short == 23, error);
             }
-            if (*error).kind != -1 {
-                return empty;
-            }
+        };
+        if has(d, short) || has(d, long) {
+            *target = object_to_color(value, key, rgb || short == 23, error);
         }
-        if has(d, 25) {
-            if !(0..=100).contains(&d.blend) {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    2,
-                    c"blend".as_ptr().cast(),
-                    ptr::null(),
-                );
-                return empty;
-            }
-            blend = d.blend as i32;
+        if error.kind != -1 {
+            return empty;
         }
-        if has(d, 26) || has(d, 27) {
-            if link.is_null() {
-                let key = if has(d, 27) { c"link_global" } else { c"link" };
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    3,
-                    key.as_ptr().cast(),
-                    ptr::null(),
-                );
-                return empty;
-            }
-            if has(d, 27) {
-                *link = d.link_global as i32;
-                mask |= 0x4000;
-            } else {
-                *link = d.link as i32;
-            }
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        let provided = has(d, 28);
-        if provided {
-            let mut t = KeyTerm::default();
-            if !super::retired::reovim_hl_cterm_definition(
-                ptr::addr_of_mut!(t).cast(),
-                d.cterm,
-                error,
-            ) {
-                return empty;
-            }
-            termmask = key_term_to_mask(&t);
-        }
-        if has(d, 29) {
-            termfg = object_to_color(d.ctermfg, c"ctermfg".as_ptr().cast(), false, error);
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        if has(d, 30) {
-            termbg = object_to_color(d.ctermbg, c"ctermbg".as_ptr().cast(), false, error);
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        build_hlattrs(ParsedHighlightColors {
-            rgb,
-            has_cterm_flags: provided,
-            mask,
-            termmask,
-            fg,
-            bg,
-            sp,
-            blend,
-            termfg,
-            termbg,
-        })
     }
+    if has(d, 25) {
+        if !(0..=100).contains(&d.blend) {
+            highlight_error(error, HighlightError::Blend);
+            return empty;
+        }
+        blend = d.blend as i32;
+    }
+    if has(d, 26) || has(d, 27) {
+        let Some(link) = link else {
+            let key = if has(d, 27) { c"link_global" } else { c"link" };
+            highlight_error(error, HighlightError::Link(key));
+            return empty;
+        };
+        if has(d, 27) {
+            *link = d.link_global as i32;
+            mask |= 0x4000;
+        } else {
+            *link = d.link as i32;
+        }
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    let provided = has(d, 28);
+    if provided {
+        let mut t = KeyTerm::default();
+        if !super::retired::dict_to_key(&mut t, d.cterm, error) {
+            return empty;
+        }
+        termmask = key_term_to_mask(&t);
+    }
+    if has(d, 29) {
+        termfg = object_to_color(&d.ctermfg, c"ctermfg", false, error);
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    if has(d, 30) {
+        termbg = object_to_color(&d.ctermbg, c"ctermbg", false, error);
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    build_hlattrs(ParsedHighlightColors {
+        rgb,
+        has_cterm_flags: provided,
+        mask,
+        termmask,
+        fg,
+        bg,
+        sp,
+        blend,
+        termfg,
+        termbg,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,13 +307,14 @@ enum HlDictValue {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct HlDictEntry {
-    to_attrs: bool,
+pub(crate) struct HlDictEntry {
+    /// Whether it is one of the flags, which can have a dictionary of their own.
+    pub(crate) to_attrs: bool,
     key: &'static ::core::ffi::CStr,
     value: HlDictValue,
 }
 
-struct HlDictEntries {
+pub(crate) struct HlDictEntries {
     items: [HlDictEntry; 24],
     len: usize,
 }
@@ -392,8 +341,14 @@ impl HlDictEntries {
         self.len += 1;
     }
 
-    fn as_slice(&self) -> &[HlDictEntry] {
+    pub(crate) fn as_slice(&self) -> &[HlDictEntry] {
         &self.items[..self.len]
+    }
+}
+
+impl HlDictEntry {
+    pub(crate) fn pair(&self) -> ApiPair {
+        self.value.pair(self.key)
     }
 }
 
@@ -465,7 +420,8 @@ fn for_each_hlattrs_entry(
     }
 }
 
-fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
+/// The `hlattrs2dict` entries of `value`, in the order of the dictionary.
+pub(crate) fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
     let mut entries = HlDictEntries::new();
     for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
         entries.push(to_attrs, key, value);
@@ -516,9 +472,11 @@ fn write_hlattrs_to_slices(
 /// The slots of a dictionary with room for the entries, and how many are taken.
 type HlDictSlots<'a> = (&'a mut [mem::MaybeUninit<ApiPair>], &'a mut usize);
 
+/// The C entry of this name; Rust code takes [`collect_hlattrs_entries`].
+///
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
-pub unsafe extern "C" fn hlattrs2dict(
+pub(super) unsafe extern "C" fn hlattrs2dict(
     dict: *mut ApiDict,
     attrs: *mut ApiDict,
     value: HlAttrs,

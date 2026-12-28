@@ -363,24 +363,14 @@ fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
             url: -1,
         };
     }
-    // SAFETY: `key` and `err` are valid stack locals; `key.url.data` is valid when `url` is set.
-    unsafe {
-        let mut attrs = crate::highlight::core::abi::reovim_hlcore_dict2hlattrs(
-            &mut key,
-            rgb,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut err,
-        );
-        if url {
-            attrs.url = if key.url.data.is_null() {
-                -1
-            } else {
-                crate::tui::add_url(&crate::logging::cstr_lossy(key.url.data))
-            };
-        }
-        attrs
+    let mut attrs =
+        crate::highlight::core::dictionary::dict2hlattrs(&key, rgb, None, None, &mut err);
+    if url {
+        attrs.url = crate::script::api_value::text_or_null(&key.url).map_or(-1, |url| {
+            crate::tui::add_url(&std::string::String::from_utf8_lossy(url))
+        });
     }
+    attrs
 }
 /// `bytes` up to the NUL.
 fn text_of(bytes: &[u8]) -> &[u8] {

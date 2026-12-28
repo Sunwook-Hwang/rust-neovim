@@ -9,7 +9,7 @@ use crate::{
     api::{helpers::clear_error, variables::Variables},
     autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
-    highlight::core::abi::direct::hl_add_url,
+    highlight::core::hl_add_url_bytes,
     screen::status_redraw_buf,
     value::expression::evaluator::{provider, vars::set_vim_string},
 };
@@ -259,8 +259,7 @@ pub(super) fn collect(
                 *uri = Some(if url.is_empty() {
                     0
                 } else {
-                    // SAFETY: `url` is the end of `payload`, so the NUL follows it.
-                    unsafe { hl_add_url(0, url.as_ptr()) }
+                    hl_add_url_bytes(0, url)
                 });
             }
         }

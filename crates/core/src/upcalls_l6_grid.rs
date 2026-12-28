@@ -16,6 +16,8 @@ type V = *mut c_void;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// How many cells `text` takes in a message or a status line.
+    pub safe fn reovim_upcall_l6g_stl_string_width(text: &[u8]) -> i32;
     /// Puts the place and the size of the popup menu in `dict`, when it is shown.
     pub safe fn reovim_upcall_l6g_pum_set_event_info(dict: Option<&mut crate::value::Dict>);
     /// Gives `grid` cells for `rows` and `cols`, with what it showed when `copy` is set.
@@ -154,7 +156,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
     pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
-    pub fn reovim_upcall_l6g_stl_string_width(p0: *const u8) -> i32;
     pub fn reovim_upcall_l6g_stl_global_attribute(p0: i32) -> i32;
     pub safe fn reovim_upcall_l6g_pum_visible() -> bool;
     pub safe fn reovim_upcall_l6g_pum_drawn() -> bool;
@@ -333,7 +334,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_schar_from_char(i32) -> u32;
         reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;
-        reovim_upcall_l6g_stl_string_width(*const u8) -> i32;
         reovim_upcall_l6g_terminal_check_refresh();
         reovim_upcall_l6g_terminal_enter() -> bool;
     }

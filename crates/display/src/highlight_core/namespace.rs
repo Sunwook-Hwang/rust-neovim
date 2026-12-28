@@ -1,11 +1,10 @@
 //! Namespace/provider caches and per-window attribute state.
 use super::*;
-use crate::decoration;
+use crate::decoration::NO_REF;
+use crate::decoration_provider::with_or_insert_provider_mut;
+use crate::script::{api_own::OwnedError, api_value::ApiValue};
 use reovim_base::group_attributes::{self, GLOBAL};
 use reovim_base::typed_refs::{LiveWindow, LiveWindowMut, win};
-fn provider(id: i32) -> *mut decoration::Provider {
-    decoration::reovim_get_decor_provider(id, true)
-}
 fn empty_color() -> ColorItem {
     ColorItem {
         attr: -1,
@@ -92,28 +91,17 @@ fn resolve_dynamic_fallback(dict: &dictionary::KeyHighlight, link: i32) -> (bool
     (fallback, temporary)
 }
 
-/// # Safety
-/// Namespace/group/dictionary and provider storage obey Native definition lifetimes.
-pub unsafe extern "C" fn ns_hl_def(
-    ns: i32,
-    id: i32,
-    attrs: HlAttrs,
-    link: i32,
-    dict: *mut dictionary::KeyHighlight,
-) {
-    // SAFETY: Caller passes valid `dict` (when `ns == 0`); namespace/provider storage is live.
-    unsafe {
-        if ns == 0 {
-            debug_assert!(!dict.is_null());
-            crate::highlight_group::retired::set_hl_group(id, attrs, dict.cast(), link);
-            return;
-        }
+/// Defines group `id` in the namespace `ns`, the global one when it is 0. `dict` is the definition
+/// that `attrs` and `link` were read from.
+pub fn ns_hl_def(ns: i32, id: i32, attrs: HlAttrs, link: i32, dict: &dictionary::KeyHighlight) {
+    if ns == 0 {
+        crate::highlight_group::set_hl_group(id, attrs, dict, link);
+    } else {
+        define_in_namespace(ns, id, attrs, link);
     }
-    define_in_namespace(ns, id, attrs, link);
 }
 /// Defines group `id` in the namespace `ns`, which is not the global one.
-fn define_in_namespace(ns: i32, id: i32, attrs: HlAttrs, link: i32) {
-    use crate::decoration_provider::with_or_insert_provider_mut;
+pub(super) fn define_in_namespace(ns: i32, id: i32, attrs: HlAttrs, link: i32) {
     if attrs.rgb_ae_attr & 0x2000 != 0 && super::ns_contains_color(ns, id) {
         return;
     }
@@ -163,9 +151,7 @@ pub(crate) fn lookup_runs_lua() -> bool {
 #[cold]
 fn provider_defines(namespace: i32) -> bool {
     super::namespace_recursive_load() == 0
-        && crate::decoration_provider::with_or_insert_provider_mut(namespace, |provider| {
-            provider.highlight != crate::decoration::NO_REF
-        })
+        && with_or_insert_provider_mut(namespace, |provider| provider.highlight != NO_REF)
 }
 
 /// Runs `lookup` without the `_on_hl_def` of a namespace.
@@ -186,70 +172,42 @@ pub fn ns_get_hl(ns: &mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
         *ns = reovim_base::editor_globals::ns_hl_active();
     }
     let namespace = *ns;
-    // SAFETY: Provider and group tables are live on the main editor thread; provider pointer is
-    // reacquired after definition/UI callbacks that may relocate the provider array.
-    let (item, valid) = unsafe {
-        let p = provider(namespace);
-        let mut item = super::ns_get_color(namespace, id, empty_color());
-        let mut valid = item.version >= (*p).hl_valid;
-        if !valid
-            && (*p).highlight != crate::decoration::NO_REF
-            && super::namespace_recursive_load() == 0
-        {
-            let mut arguments = [
-                integer(i64::from(namespace)),
-                super::group_name_object(id),
-                boolean(link),
-            ];
-            let array = ApiArray {
-                size: 3,
-                capacity: 3,
-                items: arguments.as_mut_ptr(),
-            };
-            let mut error = ApiError {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            let reference = (*p).highlight;
-            let ret = {
-                let _guard = super::NamespaceRecursiveGuard::enter();
-                call_definition(reference, array, &mut error)
-            };
-            let mut fallback = true;
-            let mut temporary = false;
-            let mut attrs = empty_attrs();
-            if ret.get().kind == 6 {
-                let mut dict = dictionary::empty_key_highlight();
-                if crate::highlight::core::retired::reovim_hl_convert_definition(
-                    ptr::addr_of_mut!(dict).cast(),
-                    ret.get().data.dict,
-                    &mut error,
-                ) {
-                    attrs = dictionary::dict2hlattrs(
-                        &mut dict,
-                        true,
-                        &mut item.link,
-                        ptr::null(),
-                        &mut error,
-                    );
-                    (fallback, temporary) = resolve_dynamic_fallback(&dict, item.link);
-                }
+    let (oldest_valid, reference) =
+        with_or_insert_provider_mut(namespace, |p| (p.hl_valid, p.highlight));
+    let mut item = super::ns_get_color(namespace, id, empty_color());
+    let mut valid = item.version >= oldest_valid;
+    if !valid && reference != NO_REF && super::namespace_recursive_load() == 0 {
+        let arguments = [
+            integer(i64::from(namespace)),
+            super::group_name_object(id),
+            boolean(link),
+        ];
+        let mut error = OwnedError::default();
+        let definition = without_provider(|| call_definition(reference, &arguments, error.slot()));
+        let mut fallback = true;
+        let mut temporary = false;
+        let mut attrs = empty_attrs();
+        if let Some(ApiValue::Dict(definition)) = ApiValue::decode(definition.get()) {
+            let mut dict = dictionary::empty_key_highlight();
+            if super::retired::dict_to_key(&mut dict, *definition, error.slot()) {
+                attrs =
+                    dictionary::dict2hlattrs(&dict, true, Some(&mut item.link), None, error.slot());
+                (fallback, temporary) = resolve_dynamic_fallback(&dict, item.link);
             }
-            item.attr = if fallback {
-                -1
-            } else {
-                super::hl_get_syn_attr_safe(namespace, id, attrs)
-            };
-            // Definition/UI callbacks may have grown the provider array: reacquire before reading version.
-            let p = provider(namespace);
-            item.version = (*p).hl_valid - i32::from(temporary);
-            item.default = attrs.rgb_ae_attr & 0x2000 != 0;
-            item.global = attrs.rgb_ae_attr & 0x4000 != 0;
-            super::ns_put_color(namespace, id, item);
-            valid = true;
         }
-        (item, valid)
-    };
+        item.attr = if fallback {
+            -1
+        } else {
+            super::hl_get_syn_attr_safe(namespace, id, attrs)
+        };
+        // The definition can have changed the provider.
+        item.version =
+            with_or_insert_provider_mut(namespace, |p| p.hl_valid) - i32::from(temporary);
+        item.default = attrs.rgb_ae_attr & 0x2000 != 0;
+        item.global = attrs.rgb_ae_attr & 0x4000 != 0;
+        super::ns_put_color(namespace, id, item);
+        valid = true;
+    }
     let (result, reset_global) = resolve_ns_get_hl(item, valid, link, nodefault);
     if reset_global {
         *ns = 0;
@@ -283,50 +241,30 @@ pub fn win_check_ns_hl(window: Option<LiveWindow<'_>>) -> bool {
     reovim_base::editor_globals::set_ns_hl_win(ns);
     hl_check_ns()
 }
-/// # Safety
-/// Optional/attrs outputs are writable and group/namespace services are live.
-pub unsafe extern "C" fn hl_ns_get_attrs(
-    ns: i32,
-    id: i32,
-    optional: *mut bool,
-    attrs: *mut HlAttrs,
-) -> bool {
-    // SAFETY: Caller passes null or writable `optional` and a valid writable `attrs` pointer.
-    unsafe {
-        let mut opt = optional.is_null() || *optional;
-        let result = crate::highlight_group::syn_ns_id2attr_ref(ns, id, &mut opt);
-        if !optional.is_null() {
-            *optional = opt;
-        }
-        if result <= 0 {
-            return false;
-        }
-        *attrs = super::syn_attr2entry_safe(result);
-        true
-    }
+/// The attributes of group `id` in the namespace `ns`, or `None` when it has none there. `optional`
+/// becomes false when a link of the namespace leads elsewhere.
+pub fn ns_group_attrs(ns: i32, id: i32, optional: &mut bool) -> Option<HlAttrs> {
+    let attribute = crate::highlight_group::syn_ns_id2attr_ref(ns, id, optional);
+    (attribute > 0).then(|| super::syn_attr2entry_safe(attribute))
 }
 pub extern "C" fn update_ns_hl(ns: i32) {
     if ns <= 0 {
         return;
     }
-    // SAFETY: Main-thread provider and namespace attribute tables have `HLF_COUNT` slots.
-    unsafe {
-        let p = provider(ns);
-        if (*p).hl_cached {
-            return;
-        }
-        let attrs = super::ns_get_or_alloc_attrs(ns);
-        for (index, name) in super::HLF_NAMES.iter().enumerate() {
-            let Some(name) = name else { continue };
-            let id = crate::highlight_group::check_group(name.to_bytes());
-            let idx_i32 = index as i32;
-            let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
-            attrs.set(idx_i32, hl_get_ui_attr(ns, idx_i32, id, optional));
-        }
-        let id = crate::highlight_group::check_group(b"Normal");
-        attrs.set(0, hl_get_ui_attr(ns, -1, id, true));
-        (*provider(ns)).hl_cached = true;
+    if with_or_insert_provider_mut(ns, |provider| provider.hl_cached) {
+        return;
     }
+    let attrs = super::ns_get_or_alloc_attrs(ns);
+    for (index, name) in super::HLF_NAMES.iter().enumerate() {
+        let Some(name) = name else { continue };
+        let id = crate::highlight_group::check_group(name.to_bytes());
+        let idx_i32 = index as i32;
+        let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
+        attrs.set(idx_i32, hl_get_ui_attr(ns, idx_i32, id, optional));
+    }
+    let id = crate::highlight_group::check_group(b"Normal");
+    attrs.set(0, hl_get_ui_attr(ns, -1, id, true));
+    with_or_insert_provider_mut(ns, |provider| provider.hl_cached = true);
 }
 /// Computes the attributes `live` is drawn with, when its namespace changed or something else asks
 /// for it.

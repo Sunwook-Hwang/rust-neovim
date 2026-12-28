@@ -927,7 +927,7 @@ pub unsafe fn reovim_ui_attach_impl(ui: *mut FullRemoteUi, channel: u64) {
             sent = crate::highlight::core::abi::reovim_hlcore_highlight_use_hlstate();
         }
         if !sent {
-            crate::highlight::core::abi::reovim_hlcore_ui_send_all_hls(attached.as_ptr().cast());
+            crate::api::ui::send_all_highlights(&mut *attached.as_ptr());
         }
         refresh();
         retired::do_autocmd_uienter(channel, true);

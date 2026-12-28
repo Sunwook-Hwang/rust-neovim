@@ -254,8 +254,7 @@ pub use crate::value::abi_types::SyncWrap;
 // `reovim_message_core_host` is defined in `message::retired`; this is the one
 // re-export the rest of the crate names it through.
 
-/// Heap-pinned `Provider` slot so `*mut Provider` handles returned by `get_decor_provider`
-/// stay at a stable address even if Lua callbacks reentrantly grow the outer `Vec`.
+/// A provider, in a box so that the list of them stays short.
 pub(crate) struct OwnedProvider(Box<Provider>);
 
 impl OwnedProvider {
@@ -271,11 +270,6 @@ impl OwnedProvider {
     #[inline]
     pub(crate) fn as_mut(&mut self) -> &mut Provider {
         &mut self.0
-    }
-
-    #[inline]
-    fn as_mut_ptr(&mut self) -> *mut Provider {
-        self.0.as_mut() as *mut Provider
     }
 }
 
@@ -301,6 +295,8 @@ impl ProviderRegistry {
         self.items.get_mut(index).map(OwnedProvider::as_mut)
     }
 
+    /// The provider of `namespace`, which can be any number: `nvim_set_hl()` takes one that was never
+    /// created, as nvim does.
     pub(crate) fn get_or_insert_mut(&mut self, namespace: i32) -> &mut Provider {
         if let Some(pos) = self
             .items
@@ -311,19 +307,6 @@ impl ProviderRegistry {
         }
         self.items.push(OwnedProvider::new(namespace));
         self.items.last_mut().expect("just pushed").as_mut()
-    }
-
-    pub(crate) fn get_or_insert_ptr(&mut self, namespace: i32, force: bool) -> *mut Provider {
-        for item in &mut self.items {
-            if item.as_ref().namespace == namespace {
-                return item.as_mut_ptr();
-            }
-        }
-        if !force {
-            return core::ptr::null_mut();
-        }
-        self.items.push(OwnedProvider::new(namespace));
-        self.items.last_mut().expect("just pushed").as_mut_ptr()
     }
 
     pub(crate) fn invalidate_hl_caches(&mut self) {
@@ -376,10 +359,6 @@ pub(crate) fn with_or_insert_provider_mut<R>(
     f(lock_providers().get_or_insert_mut(namespace))
 }
 
-pub(crate) fn get_or_insert_provider_ptr(namespace: i32, force: bool) -> *mut Provider {
-    lock_providers().get_or_insert_ptr(namespace, force)
-}
-
 pub(crate) fn invalidate_all_provider_hl_caches() {
     lock_providers().invalidate_hl_caches();
 }
@@ -398,8 +377,7 @@ pub(crate) fn drain_all_providers() -> Vec<OwnedProvider> {
 
 pub use crate::decoration::{
     reovim_decor_free_all_mem as decor_free_all_mem,
-    reovim_decor_provider_invalidate_hl as decor_provider_invalidate_hl,
-    reovim_get_decor_provider as get_decor_provider, reset_decor_provider,
+    reovim_decor_provider_invalidate_hl as decor_provider_invalidate_hl, reset_decor_provider,
 };
 
 #[cfg(test)]
@@ -483,18 +461,15 @@ mod tests {
     fn provider_registry_keeps_addresses_stable_and_tracks_active_flags() {
         let mut reg = ProviderRegistry::new();
         assert_eq!(reg.len(), 0);
-        assert!(reg.get_or_insert_ptr(10, false).is_null());
-
-        let p1 = reg.get_or_insert_ptr(10, true);
-        assert!(!p1.is_null());
+        reg.get_or_insert_mut(10).hl_valid = 7;
         assert_eq!(reg.len(), 1);
-        assert_eq!(reg.get_or_insert_ptr(10, false), p1);
 
-        // Grow well past initial Vec capacity; Box<Provider> address must not move.
         for ns in 11..40 {
-            let _ = reg.get_or_insert_ptr(ns, true);
+            let _ = reg.get_or_insert_mut(ns);
         }
-        assert_eq!(reg.get_or_insert_ptr(10, false), p1);
+        assert_eq!(reg.len(), 30);
+        assert_eq!(reg.get_or_insert_mut(10).hl_valid, 7);
+        assert_eq!(reg.len(), 30);
 
         assert!(!reg.has_active_line_or_range());
         assert!(!reg.has_active_conceal_line());

@@ -716,13 +716,8 @@ pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAt
     }
     let mut rgb_items = [empty_pair(); 24];
     let mut cterm_items = [empty_pair(); 24];
-    let url = if rgb.url >= 0 {
-        // SAFETY: `rgb.url >= 0` is a live URL-table index returning a NUL-terminated string.
-        let url_cstr = unsafe { CStr::from_ptr(highlight::hl_get_url(rgb.url as u32).cast()) };
-        Some(api_string(url_cstr))
-    } else {
-        None
-    };
+    let url = u32::try_from(rgb.url).ok().and_then(highlight::hl_url);
+    let url = url.as_deref().map(api_string);
     let rd = fill_hlattrs_dict(rgb, true, url, &mut rgb_items);
     let cd = fill_hlattrs_dict(rgb, false, None, &mut cterm_items);
     let mut args = [
@@ -736,6 +731,32 @@ pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAt
         }),
     ];
     push(ui, c"hl_attr_define", borrowed_array(&mut args));
+}
+
+/// Sends every attribute and the attributes of the built-in groups to `ui`, which is new.
+pub(crate) fn send_all_highlights(ui: &mut RemoteUi) {
+    let mut id = 1;
+    while (id as usize) < highlight::attr_table_len() {
+        let attrs = highlight::syn_attr2entry_safe(id);
+        if ui.extensions[7] {
+            helpers::with_scratch_arena(|arena| {
+                let info = highlight::hl_inspect_safe(id, Some(arena));
+                attr_define(ui, i64::from(id), attrs, attrs, info);
+            });
+        } else {
+            attr_define(ui, i64::from(id), attrs, attrs, helpers::empty_array());
+        }
+        id += 1;
+    }
+    for (index, name) in highlight::HLF_NAMES.iter().enumerate() {
+        let attribute = reovim_base::group_attributes::GLOBAL.get(index as i32);
+        let name = name.map_or_else(crate::script::api_object::empty_string, api_string);
+        push_event(
+            ui,
+            c"hl_group_set",
+            &mut [object_string(name), integer(i64::from(attribute))],
+        );
+    }
 }
 
 fn fill_hlattrs_dict_by_id(id: i32, rgb: bool, items: &mut [Pair; 24]) -> Dict {
@@ -1867,6 +1888,7 @@ entry!(remote_ui_grid_clear,(ui:*mut RemoteUi,grid:i64)->(),grid_clear(&mut *ui,
 entry!(remote_ui_grid_resize,(ui:*mut RemoteUi,grid:i64,width:i64,height:i64)->(),grid_resize(&mut *ui,grid,width,height));
 entry!(remote_ui_grid_scroll,(ui:*mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->(),grid_scroll(&mut *ui,grid,top,bottom,left,right,rows,cols));
 entry!(remote_ui_default_colors_set,(ui:*mut RemoteUi,fg:i64,bg:i64,sp:i64,cterm_fg:i64,cterm_bg:i64)->(),colors(&mut *ui,fg,bg,sp,cterm_fg,cterm_bg));
+entry!(ui_send_all_hls,(ui:*mut RemoteUi)->(),send_all_highlights(&mut *ui));
 entry!(remote_ui_hl_attr_define,(ui:*mut RemoteUi,id:i64,rgb:HlAttrs,cterm:HlAttrs,info:Array)->(),attr_define(&mut *ui,id,rgb,cterm,info));
 entry!(remote_ui_highlight_set,(ui:*mut RemoteUi,id:i32)->(),highlight_set(&mut *ui,id));
 entry!(remote_ui_grid_cursor_goto,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->(),grid_cursor(&mut *ui,grid,row,col));

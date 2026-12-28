@@ -10,7 +10,6 @@ use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
-type CV = *const c_void;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -93,7 +92,6 @@ e!(safe reovim_upcall_l6u_rgb_attached, () -> B, ur::ui_rgb_attached());
 e!(safe reovim_upcall_l6u_gui_attached, () -> B, ur::ui_gui_attached());
 e!(safe reovim_upcall_l6u_active, () -> usize, ur::ui_active());
 e!(safe reovim_upcall_l6u_vim_beep, (val: u32), ur::vim_beep(val));
-e!(reovim_upcall_l6u_remote_ui_has_hlstate, (ui: CV) -> B, (*ui.cast::<u::RemoteUi>()).extensions[7]);
 #[unsafe(export_name = "reovim_upcall_l6u_line")]
 pub fn reovim_upcall_l6u_line(
     grid: &ScreenGrid,
@@ -114,7 +112,10 @@ e!(safe reovim_upcall_l6u_c_error_exit, (st: I), ur::ui_call_error_exit(st));
 e!(safe reovim_upcall_l6u_c_grid_destroy, (g: I), ur::ui_call_grid_destroy(g));
 e!(safe reovim_upcall_l6u_c_grid_resize, (g: I, w: I, h: I), ur::ui_call_grid_resize(g, w, h));
 e!(safe reovim_upcall_l6u_c_grid_scroll, (g: I, t: I, b: I, l: I, r: I, rows: I, cols: I), ur::ui_call_grid_scroll(g, t, b, l, r, rows, cols));
-e!(raw reovim_upcall_l6u_c_hl_attr_define, (id: N, attrs: HlAttrs), ur::ui_call_hl_attr_define(id, attrs));
+#[unsafe(export_name = "reovim_upcall_l6u_c_hl_attr_define")]
+pub fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs) {
+    ur::ui_call_hl_attr_define(id, attrs);
+}
 e!(raw reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
 e!(raw reovim_upcall_l6u_c_option_set, (n: S, v: O), ur::ui_call_option_set(n, v));
 e!(raw reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));

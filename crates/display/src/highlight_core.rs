@@ -1,7 +1,8 @@
 //! Attribute ID tables, composition caches, inspection and UI publication.
 //! Storage remains Native owned; table slots never survive a publishing callback.
 use crate::script::api_build::{arena_array_of, arena_dict_of};
-use crate::script::{Call, Keep, api_own::OwnedObject, api_value::array_items};
+use crate::script::{Call, Keep, api_own::OwnedObject};
+use crate::upcalls_l6_api::reovim_upcall_l6a_highlight_error as highlight_error;
 use crate::{
     allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
@@ -10,16 +11,15 @@ use crate::{
     options::field,
 };
 use ::core::{
-    ffi::c_void,
     hash::{BuildHasherDefault, Hasher},
     mem, ptr,
     sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
 };
 use reovim_base::group_attributes::GroupAttributes;
-use reovim_state::highlight::{HlAttrs, blend, combine, force_colors};
+use reovim_state::highlight::{HighlightError, HlAttrs, blend, combine, force_colors};
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 /// Monotonic counter bumped whenever `clear_hl_tables` resets/recycles attr IDs.
@@ -370,11 +370,11 @@ pub mod namespace;
 pub mod retired;
 pub use reovim_state::highlight::core::{ColorItem, ColorKey, Entry};
 /// Safe Rust URL interner backing `hl_add_url` / `hl_get_url`.
-/// Each interned URL is stored as a heap-allocated `CString` so `*const u8` pointers
+/// Each interned URL has an allocation of its own, so that the `*const u8` pointers
 /// remain valid across `Vec` reallocations until `clear()`.
 struct UrlInterner {
     by_bytes: HashMap<Box<[u8]>, u32>,
-    entries: Vec<std::ffi::CString>,
+    entries: Vec<Arc<::core::ffi::CStr>>,
 }
 
 impl UrlInterner {
@@ -391,7 +391,7 @@ impl UrlInterner {
         }
         let idx = self.entries.len() as u32;
         let cstr = std::ffi::CString::new(bytes).expect("URL CStr contains no interior NUL");
-        self.entries.push(cstr);
+        self.entries.push(cstr.into());
         self.by_bytes.insert(bytes.into(), idx);
         idx
     }
@@ -411,7 +411,7 @@ impl UrlInterner {
 static URL_TABLE: LazyLock<Mutex<UrlInterner>> = LazyLock::new(|| Mutex::new(UrlInterner::new()));
 /// Built-in highlight group names (`hlf_names[]`) indexed by `HLF_*`;
 /// `HLF_NONE` (index 0) has no group.
-pub(crate) const HLF_NAMES: [Option<&::core::ffi::CStr>; retired::HLF_COUNT as usize] = [
+pub const HLF_NAMES: [Option<&::core::ffi::CStr>; retired::HLF_COUNT as usize] = [
     None,
     Some(c"SpecialKey"),
     Some(c"EndOfBuffer"),
@@ -532,7 +532,8 @@ fn read_entry(id: i32) -> Entry {
         .unwrap_or_else(|e| e.into_inner())
         .read(id)
 }
-fn attr_table_len() -> usize {
+/// How many attributes there are, with the empty one of number 0.
+pub fn attr_table_len() -> usize {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 fn empty_dict() -> ApiDict {
@@ -668,8 +669,7 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
                 retried = true;
             }
             InsertOutcome::Inserted(id) => {
-                // SAFETY: Main-thread UI attribute publication; `value.attr` was just stored as `id`.
-                unsafe { crate::highlight::core::retired::reovim_hl_define(id, value.attr) };
+                crate::highlight::core::retired::reovim_hl_define(id, value.attr);
                 return id;
             }
         }
@@ -677,45 +677,6 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
 }
 pub extern "C" fn get_attr_entry(value: Entry) -> i32 {
     get_attr_entry_safe(value)
-}
-/// # Safety
-/// UI and host remain alive during each synchronous attribute event.
-pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
-    // SAFETY: Main-thread UI publication while `ui` and global highlight tables are live.
-    unsafe {
-        let mut index = 1usize;
-        while index < attr_table_len() {
-            let mut arena = Arena::new();
-            let inspect =
-                if crate::upcalls_l6_ui::reovim_upcall_l6u_remote_ui_has_hlstate(ui.cast()) {
-                    hl_inspect_safe(index as i32, Some(&mut arena))
-                } else {
-                    ApiArray {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    }
-                };
-            let attrs = read_entry(index as i32).attr;
-            crate::highlight::core::retired::hl_remote_define(
-                ui,
-                index as i64,
-                attrs,
-                attrs,
-                inspect,
-            );
-            index += 1;
-        }
-        for i in 0..reovim_base::group_attributes::GROUPS {
-            let attr = reovim_base::group_attributes::GLOBAL.get(i as i32);
-            let object = hlf_name_object(i);
-            crate::highlight::core::retired::reovim_hl_remote_group(
-                ui.cast(),
-                object.data.string,
-                i64::from(attr),
-            );
-        }
-    }
 }
 #[inline]
 fn has_syn_attrs(ns: i32, attrs: &HlAttrs) -> bool {
@@ -740,12 +701,9 @@ pub fn hl_get_syn_attr_safe(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
 pub extern "C" fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
     hl_get_syn_attr_safe(ns, id, attrs)
 }
-/// # Safety
-/// Attribute pointer references initialized Native attributes.
-pub unsafe extern "C" fn hl_get_term_attr(attrs: *mut HlAttrs) -> i32 {
-    // SAFETY: Caller guarantees `attrs` points to an initialized `HlAttrs`.
-    let value = unsafe { *attrs };
-    get_attr_entry_safe(entry(value, 3, 0, 0))
+/// The attribute of a cell of `:terminal` with `attrs`.
+pub fn term_attr(attrs: HlAttrs) -> i32 {
+    get_attr_entry_safe(entry(attrs, 3, 0, 0))
 }
 /// Safe lookup of `HlAttrs` for a highlight ID.
 #[inline]
@@ -770,8 +728,7 @@ pub fn hl_get_attr_by_id_safe(
         return empty_dict();
     }
     if id < 0 || id as usize >= attr_table_len() {
-        // SAFETY: `error` is a live, exclusively borrowed `ApiError`.
-        unsafe { crate::highlight::core::retired::hl_invalid_attribute(error, id) };
+        highlight_error(error, HighlightError::Attribute(id));
         return empty_dict();
     }
     let pairs: Vec<ApiPair> =
@@ -779,22 +736,19 @@ pub fn hl_get_attr_by_id_safe(
     arena_dict_of(arena, 24, &pairs)
 }
 pub extern "C" fn hl_get_ui_attr(ns: i32, index: i32, final_id: i32, mut optional: bool) -> i32 {
-    let mut attrs = empty_attrs();
-    // SAFETY: `optional`/`attrs` are live stack references; `pum_drawn` is a main-thread query.
-    let available = unsafe {
-        let available =
-            final_id > 0 && namespace::hl_ns_get_attrs(ns, final_id, &mut optional, &mut attrs);
-        if self::constants()[2] <= index && index <= self::constants()[3] {
-            if attrs.hl_blend == -1 && reovim_base::option_values::PUMBLEND.get() > 0 {
-                attrs.hl_blend = reovim_base::option_values::PUMBLEND.get() as i32;
-            }
-            if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
-                reovim_base::editor_globals::set_must_redraw_pum(true);
-            }
+    let found = (final_id > 0)
+        .then(|| namespace::ns_group_attrs(ns, final_id, &mut optional))
+        .flatten();
+    let mut attrs = found.unwrap_or_else(empty_attrs);
+    if self::constants()[2] <= index && index <= self::constants()[3] {
+        if attrs.hl_blend == -1 && reovim_base::option_values::PUMBLEND.get() > 0 {
+            attrs.hl_blend = reovim_base::option_values::PUMBLEND.get() as i32;
         }
-        available
-    };
-    if optional && !available {
+        if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
+            reovim_base::editor_globals::set_must_redraw_pum(true);
+        }
+    }
+    if optional && found.is_none() {
         return 0;
     }
     get_attr_entry_safe(entry(attrs, 1, index, final_id))
@@ -935,13 +889,6 @@ pub fn hl_blend_attrs_safe(back: i32, front: i32, through: &mut bool) -> i32 {
     }
     id
 }
-/// # Safety
-/// IDs, through flag and cache storage are live; callbacks may rebuild the table.
-pub unsafe extern "C" fn hl_blend_attrs(back: i32, front: i32, through: *mut bool) -> i32 {
-    // SAFETY: Caller passes a valid mutable `through` pointer.
-    let through_ref = unsafe { &mut *through };
-    hl_blend_attrs_safe(back, front, through_ref)
-}
 /// Safe implementation of `hl_get_underline`.
 pub fn hl_get_underline_safe() -> i32 {
     let mut attrs = empty_attrs();
@@ -963,12 +910,14 @@ pub fn hl_add_url_bytes(id: i32, bytes: &[u8]) -> i32 {
     let added = get_attr_entry_safe(entry(attrs, 1, 0, 0));
     hl_combine_attr_safe(id, added)
 }
-/// # Safety
-/// URL is NUL-terminated; host owns the URL set and attribute caches.
-pub unsafe extern "C" fn hl_add_url(id: i32, url: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated URL C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(url.cast()) }.to_bytes();
-    hl_add_url_bytes(id, bytes)
+/// The address with the number `index`, or `None` when the attributes were cleared since.
+pub fn hl_url(index: u32) -> Option<Arc<::core::ffi::CStr>> {
+    URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entries
+        .get(index as usize)
+        .cloned()
 }
 pub extern "C" fn hl_get_url(index: u32) -> *const u8 {
     URL_TABLE
@@ -1070,8 +1019,8 @@ pub extern "C" fn hl_invalidate_blends() {
     }
 }
 
-fn call_definition(reference: i32, args: ApiArray, error: &mut ApiError) -> OwnedObject {
-    Call::named(c"hl_def", array_items(&args), Keep::First).function(reference, Some(error))
+fn call_definition(reference: i32, args: &[ApiObject], error: &mut ApiError) -> OwnedObject {
+    Call::named(c"hl_def", args, Keep::First).function(reference, Some(error))
 }
 
 #[cfg(test)]

@@ -9,7 +9,9 @@ pub fn reovim_group_get_highlight_name(
     _expand: &reovim_base::expand::Expand,
     index: i32,
 ) -> *mut u8 {
-    highlight_name_ext(index, true).map_or(ptr::null_mut(), |name| name.as_ptr().cast_mut().cast())
+    highlight_name_ext(index, true).map_or(core::ptr::null_mut(), |name| {
+        name.as_ptr().cast_mut().cast()
+    })
 }
 pub extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
     super::group_link(index)
@@ -64,12 +66,6 @@ pub fn syn_name_attr(name: &[u8]) -> i32 {
         return 0;
     }
     syn_ns_id2attr_ref(-1, id, &mut false)
-}
-/// # Safety
-/// Name is Native NUL-terminated text and namespace callbacks obey Native lifetimes.
-pub unsafe extern "C" fn reovim_group_syn_name2attr(name: *const u8) -> i32 {
-    // SAFETY: Caller supplies valid NUL-terminated `name` text.
-    syn_name_attr(unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_bytes())
 }
 /// The highlight group `name`; the lookup of a name with an `@` can add its parent groups.
 pub fn reovim_group_syn_name2id(name: &core::ffi::CStr) -> i32 {

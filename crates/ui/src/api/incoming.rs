@@ -67,26 +67,8 @@ fn format_bounded_c_prefix(prefix: &[u8], text: &[u8]) -> Vec<u8> {
     out
 }
 
-fn format_single_percent_s(template: &[u8], arg: Option<&[u8]>) -> Vec<u8> {
-    let Some(pos) = template.windows(2).position(|w| w == b"%s") else {
-        return template.to_vec();
-    };
-    let arg = arg.unwrap_or(b"");
-    let mut out = Vec::with_capacity(template.len() - 2 + arg.len());
-    out.extend_from_slice(&template[..pos]);
-    out.extend_from_slice(arg);
-    out.extend_from_slice(&template[pos + 2..]);
-    out
-}
-
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&mut *error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{reovim_base::errors::E_CMDWIN.as_ptr().cast()};helpers::set_error(&mut *error,0,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{helpers::set_error(&mut *error,0,format!("Invalid attribute id: {id}").as_bytes())});
-callback!(reovim_api_indirect_reovim_hl_dictionary_error,(error:*mut Error,code:i32,key:*const u8,text:*const u8)->(),{match code{
-0=>helpers::invalid_cstr(&mut *error,c"highlight color",(!text.is_null()).then(||helpers::bytes(text)),0,true),
-1=>helpers::set_expected_bytes(&mut *error,helpers::bytes(key),b"String or Integer",None),
-2=>helpers::set_out_of_range(&mut *error,c"blend"),
-3=>{let msg=format_single_percent_s(b"Invalid Key: '%s'",Some(helpers::bytes(key)));helpers::set_error(&mut *error,1,&msg)},_=>()}});
 callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
 callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
 callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Error,name:*const u8)->(),{helpers::invalid_cstr(&mut *error,c"option (not found)",(!name.is_null()).then(||helpers::bytes(name)),0,true)});
@@ -94,7 +76,6 @@ callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i6
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"'redraw' cannot be sent as a request")});
 
 callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,error:*mut Error)->(),{let _=vim::paste(crate::api::helpers::helpers_hf::internal_lua(),text,false,-1,arena.as_mut(),&mut *error);});
-callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_void,id:i64,rgb:crate::highlight::HlAttrs,cterm:crate::highlight::HlAttrs,info:Array)->(),{ui::attr_define(&mut *remote.cast(),id,rgb,cterm,info)});
 callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),highlight,check,history,&mut *clear)});
 
 callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*const u8,value:i64,error:*mut Error)->(),{let key=String{data:name.cast_mut(),size:core::ffi::CStr::from_ptr(name.cast()).to_bytes().len()};let object=Object{kind:2,data:ApiData{integer:value}};if let Some(mut variables)=crate::value::owned::OwnedDict::share_raw(dict).map(Variables::from){variables.set(&key,object,false,None,&mut *error);}});
@@ -110,7 +91,7 @@ callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clea
 
 #[cfg(test)]
 mod incoming_safe_tests {
-    use super::{format_bounded_c_prefix, format_single_percent_s};
+    use super::format_bounded_c_prefix;
 
     #[test]
     fn bounded_prefix_stops_at_nul() {
@@ -120,18 +101,5 @@ mod incoming_safe_tests {
             b"invalid key: foo"
         );
         assert_eq!(format_bounded_c_prefix(b"on_hunk: ", b""), b"on_hunk: ");
-    }
-
-    #[test]
-    fn single_percent_s_substitutes_or_preserves() {
-        assert_eq!(
-            format_single_percent_s(b"Invalid Key: '%s'", Some(b"bg")),
-            b"Invalid Key: 'bg'"
-        );
-        assert_eq!(
-            format_single_percent_s(b"Invalid (empty) LHS", None),
-            b"Invalid (empty) LHS"
-        );
-        assert_eq!(format_single_percent_s(b"LHS: %s", None), b"LHS: ");
     }
 }

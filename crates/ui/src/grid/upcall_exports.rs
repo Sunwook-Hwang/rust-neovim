@@ -89,7 +89,11 @@ pub fn reovim_upcall_l6g_schar_text(character: u32, out: &mut [u8; 32]) -> usize
 upcall_export!(safe reovim_upcall_l6g_schar_high, (sc: u32) -> bool, abi::reovim_grid_schar_high(sc));
 upcall_export!(safe reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i32, abi::reovim_grid_schar_get_first_codepoint(sc));
 upcall_export!(safe reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
-upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, if text.is_null() { 0 } else { stl::string_width(core::ffi::CStr::from_ptr(text.cast()).to_bytes()) });
+/// How many cells `text` takes in a message or a status line.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6g_stl_string_width(text: &[u8]) -> i32 {
+    stl::string_width(text)
+}
 /// The name of `buffer` for the status line, without characters that cannot be printed.
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6g_trans_bufname(

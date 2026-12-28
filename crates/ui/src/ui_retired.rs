@@ -672,7 +672,11 @@ pub fn ui_call_hl_attr_define(id: i32, attrs: HlAttrs) {
     });
 }
 
-pub fn ui_call_hl_group_set(name: ApiString, id: i64) {
+pub fn ui_call_hl_group_set(name: &core::ffi::CStr, id: i64) {
+    let name = ApiString {
+        data: name.as_ptr().cast_mut().cast(),
+        size: name.count_bytes(),
+    };
     broadcast_remote_ui(UiBroadcastTarget::All, c"hl_group_set", |ui| {
         remote_ui::push_event(ui, c"hl_group_set", &mut [api_str(name), api_int(id)]);
     });

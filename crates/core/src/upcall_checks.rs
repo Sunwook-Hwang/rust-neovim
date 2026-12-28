@@ -697,6 +697,6 @@ const _: () = {
     check_upcall_l6_ui!(
         reovim_upcall_l6u_c_hl_group_set,
         l6u,
-        unsafe extern "C-unwind" fn(reovim_state::script::api_object::ApiString, i64)
+        fn(&core::ffi::CStr, i64)
     );
 };

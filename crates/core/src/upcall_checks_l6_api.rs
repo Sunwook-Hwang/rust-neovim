@@ -8,7 +8,6 @@ use crate::script::api_object::ApiDict as Dict;
 use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
-use crate::script::api_object::HlAttrs;
 use crate::upcalls_l6_api as decls;
 use crate::value::Value;
 use crate::value::abi_types::ScriptContext;
@@ -63,6 +62,14 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_vim_to_object_native,
     rust(&mut Value, Option<&mut Arena>, bool) -> Object
 );
+check_upcall_l6a!(
+    reovim_upcall_l6a_dict_to_key,
+    rust(&mut dyn reovim_state::script::keyset::KeyDict, Dict, &mut Error) -> bool
+);
+check_upcall_l6a!(
+    reovim_upcall_l6a_highlight_error,
+    rust(&mut Error, reovim_state::highlight::HighlightError<'_>) -> ()
+);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, rust (&[u8], &mut Error) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
@@ -75,8 +82,6 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_virt_text_to_array_native,
     rust(&[VirtChunk], bool, Option<&mut Arena>) -> Array
 );
-check_upcall_l6a!(reovim_upcall_l6a_hl_dict_to_keydict, (V, Dict, E) -> bool);
-check_upcall_l6a!(reovim_upcall_l6a_hl_cterm_dict_to_keydict, (V, Dict, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_entry_api_metadata_raw, () -> String);
 check_upcall_l6a!(reovim_upcall_l6a_entry_find_buffer_by_handle, (i32, &mut Error) -> V);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_api_metadata_native, () -> Object);
@@ -111,18 +116,6 @@ check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, rust
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed,
     (*const u8, *const u8)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error,
-    (E, i32, *const u8, *const u8)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute,
-    (E, i64)
-);
-check_upcall_l6a!(
-    reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define,
-    (V, i64, HlAttrs, HlAttrs, Array)
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable,
@@ -171,7 +164,6 @@ check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error,
     (E, bool)
 );
-check_upcall_l6a!(reovim_upcall_l6a_remote_ui_hl_group_set, (V, String, i64));
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut u8, E) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());

@@ -87,9 +87,8 @@ const _: () = {
     let _: fn(&[u8]) -> N = defs::reovim_upcall_l4d_hg_check_group;
 };
 r!(reovim_upcall_l4d_hg_syn_name2id, (&core::ffi::CStr) -> N);
-c!(reovim_upcall_l4d_hg_syn_name2id_len, (*const u8, usize) -> N);
+r!(reovim_upcall_l4d_hg_lookup, (&[u8]) -> N);
 c!(reovim_upcall_l4d_hg_syn_id2attr, (N) -> N);
-c!(reovim_upcall_l4d_hg_syn_ns_id2attr, (N, N, *mut B) -> N);
 c!(reovim_upcall_l4d_hg_changed, ());
 c!(reovim_upcall_l4d_hg_init, (B, B));
 c!(reovim_upcall_l4d_hg_free_all, ());

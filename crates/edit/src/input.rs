@@ -116,7 +116,6 @@ fn history_title(name: &CStr) {
 }
 
 pub(crate) use crate::text::entry_xstrlcpy as string_copy;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width as string_width;
 
 pub(crate) use crate::allocation::reovim_xfree as free;
 pub(crate) use crate::allocation::reovim_xmalloc as allocate;

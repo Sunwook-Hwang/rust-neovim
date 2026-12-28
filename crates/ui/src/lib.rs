@@ -49,7 +49,7 @@ pub mod ui_client;
 /// Link-time downcall shims for `tui` and `ui_client` (called by `reovim-state`).
 #[allow(improper_ctypes_definitions)]
 pub mod upcall_exports {
-    use crate::script::api_object::{ApiError, ApiString};
+    use crate::script::api_object::ApiError;
     use crate::tui::{retired as tuir, with_active};
     use crate::ui_client as uc;
     use crate::ui_client::retired as ucr;
@@ -141,7 +141,7 @@ pub mod upcall_exports {
         crate::terminal::reovim_terminal_teardown();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {
+    pub fn reovim_upcall_l6u_c_hl_group_set(name: &core::ffi::CStr, id: i64) {
         crate::ui::retired::ui_call_hl_group_set(name, id);
     }
 }

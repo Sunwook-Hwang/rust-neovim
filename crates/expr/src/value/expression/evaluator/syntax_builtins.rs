@@ -133,21 +133,17 @@ fn query_highlight_attr(id: i32, what: &CStr, mode: i32) -> Option<Vec<u8>> {
     if matches!(query, SynAttrQuery::Unknown) {
         return None;
     }
-    // SAFETY: `what` is a valid NUL-terminated `CStr`; highlight lookup returns null or a valid NUL-terminated string.
-    unsafe {
-        let result = match query {
-            SynAttrQuery::Color => {
-                funcs_retired::native::highlight_color(id, what.as_ptr().cast(), mode)
-            }
-            SynAttrQuery::Name => {
-                syntax_builtins_funcs_retired::syntax_builtin_name(id.wrapping_sub(1))
-            }
-            SynAttrQuery::AttrFlag(flag) => {
-                funcs_retired::native::highlight_has_attr(id, ATTRIBUTES[flag], mode)
-            }
-            SynAttrQuery::Unknown => ptr::null(),
-        };
-        (!result.is_null()).then(|| CStr::from_ptr(result.cast()).to_bytes().to_vec())
+    match query {
+        SynAttrQuery::Color => funcs_retired::native::highlight_color(id, what.to_bytes(), mode),
+        SynAttrQuery::Name => {
+            funcs_retired::native::get_highlight_name_ext(id.wrapping_sub(1), false)
+                .map(|name| name.to_bytes().to_vec())
+        }
+        SynAttrQuery::AttrFlag(flag) => {
+            funcs_retired::native::highlight_has_attr(id, ATTRIBUTES[flag], mode)
+                .then(|| b"1".to_vec())
+        }
+        SynAttrQuery::Unknown => None,
     }
 }
 

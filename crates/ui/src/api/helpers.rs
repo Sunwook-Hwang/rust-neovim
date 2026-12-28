@@ -118,6 +118,27 @@ pub(crate) fn set_expected_bytes(err: &mut Error, name: &[u8], want: &[u8], actu
     let out = format_expected_error(name, want, actual);
     set_error(err, 1, &out);
 }
+/// Reports what is wrong with a highlight.
+pub(crate) fn highlight_error(
+    err: &mut Error,
+    problem: reovim_state::highlight::HighlightError<'_>,
+) {
+    use reovim_state::highlight::HighlightError;
+    match problem {
+        HighlightError::Attribute(id) => {
+            set_error(err, 0, format!("Invalid attribute id: {id}").as_bytes());
+        }
+        HighlightError::Color(name) => invalid_cstr(err, c"highlight color", name, 0, true),
+        HighlightError::ColorType(key) => {
+            set_expected_bytes(err, key.to_bytes(), b"String or Integer", None);
+        }
+        HighlightError::Blend => set_out_of_range(err, c"blend"),
+        HighlightError::Link(key) => {
+            let message = [b"Invalid Key: '", key.to_bytes(), b"'"].concat();
+            set_error(err, 1, &message);
+        }
+    }
+}
 pub(crate) fn set_required(err: &mut Error, name: &CStr) {
     let out = format_required_error(name.to_bytes());
     set_error(err, 1, &out);

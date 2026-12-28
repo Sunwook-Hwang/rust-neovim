@@ -3671,10 +3671,7 @@ safe_export!(reovim_ui_ext_cmdline_show, (line:&CommandLine) -> (), {
     } else if !chunks.is_empty() {
         content=Slots::objects(Some(&mut arena),chunks.len());
         for chunk in &chunks {
-            let attribute=if chunk.highlight==0 { 0 } else {
-                let mut optional=false;
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_ns_id2attr(-1,chunk.highlight,&mut optional)
-            };
+            let attribute=if chunk.highlight==0 { 0 } else { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(chunk.highlight) };
             assert!(chunk.end>=chunk.start);
             let text=ApiString{data:line.text_ptr().add(chunk.start as usize).cast_mut(),size:(chunk.end-chunk.start) as usize};
             content.push(command_content_item(&mut arena,attribute,text,chunk.highlight));
@@ -4440,7 +4437,7 @@ safe_export!(reovim_color_expr_cmdline, (line:&CommandLine) -> Vec<CommandColor>
         let chunk=colors.items.add(index).read();
         assert!(chunk.start<i32::MAX as usize);assert!(chunk.end<i32::MAX as usize);
         if chunk.start!=previous { command_color_push(&mut output,previous as i32,chunk.start as i32,0); }
-        let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id_len(chunk.group,bytes(chunk.group).len());
+        let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_lookup(bytes(chunk.group));
         command_color_push(&mut output,chunk.start as i32,chunk.end as i32,highlight);
         previous=chunk.end;
     }
@@ -4597,7 +4594,7 @@ safe_export!(reovim_color_cmdline, (line:&CommandLine) -> bool, {
             previous=end;
             let mut number=[0u8;65];
             let Some(group) = third_tv.to_cstr_ptr(&mut number) else { failed=true;break 'work; };
-            let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2id_len(group,bytes(group).len());
+            let highlight=crate::upcalls_l4_display::reovim_upcall_l4d_hg_lookup(bytes(group));
             command_color_push(&mut chunks,start as i32,end as i32,highlight);
         }
         let length=line.length.get();

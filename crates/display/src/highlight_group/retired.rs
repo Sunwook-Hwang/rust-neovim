@@ -6,13 +6,13 @@
 
 use super::{ColorName, Group};
 use crate::{
-    decoration::ApiString, startup::globals_retired,
+    startup::globals_retired,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::ScriptContext,
 };
 use core::{
-    cell::{Cell, RefCell, UnsafeCell},
+    cell::{Cell, RefCell},
     ffi::{CStr, c_long, c_void},
     slice,
 };
@@ -64,7 +64,6 @@ thread_local! {
     static NAME_SPACE: Cell<&'static mut [u8]> = const { Cell::new(&mut []) };
     static HIGHLIGHT_UNAMES: RefCell<HashMap<Box<[u8]>, i32>> = RefCell::new(HashMap::new());
     static HIGHLIGHT_GROUPS: RefCell<Vec<Group>> = const { RefCell::new(Vec::new()) };
-    static COLOR_SCRATCH: UnsafeCell<[u8; 20]> = const { UnsafeCell::new([0; 20]) };
     static HAD_BOTH: Cell<bool> = const { Cell::new(false) };
     static LOADING_COLORS: Cell<bool> = const { Cell::new(false) };
 }
@@ -142,10 +141,6 @@ pub(super) fn clear_highlight_unames() {
         map.clear();
         map.shrink_to_fit();
     });
-}
-
-fn color_scratch_ptr() -> *mut u8 {
-    COLOR_SCRATCH.with(|buf| buf.get().cast::<u8>())
 }
 
 pub static color_name_table: [ColorName; 707] = [
@@ -3195,9 +3190,8 @@ pub(crate) fn reovim_highlight_source_colors(pattern: &CStr) -> i32 {
     c_source_runtime_vim_lua(pattern, DIP_START + DIP_OPT)
 }
 
-pub(crate) fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
-    // SAFETY: Caller passes a valid `ApiString` highlight group name.
-    unsafe { ui_call_hl_group_set(name, i64::from(attribute)) };
+pub(crate) fn reovim_highlight_group_event(name: &CStr, attribute: i32) {
+    ui_call_hl_group_set(name, i64::from(attribute));
 }
 
 // SAFETY: both host tables are immutable and their pointers name process-lifetime objects.
@@ -3227,22 +3221,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn numbers_256() -> &'static [i32] {
         &color_numbers_256
-    }
-    #[inline(always)]
-    pub(crate) fn color_scratch() -> *mut u8 {
-        color_scratch_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn dict_fields() -> [usize; 8] {
-        [346, 347, 88, 152, 280, 56, 120, 248]
-    }
-    #[inline(always)]
-    pub(crate) fn dict_masks() -> [u64; 4] {
-        [1u64 << 13, 1u64 << 2, 1u64 << 1, 1u64 << 3]
-    }
-    #[inline(always)]
-    pub(crate) fn dict_keys() -> usize {
-        0
     }
     #[inline(always)]
     pub(crate) fn had_both() -> bool {
@@ -3301,13 +3279,6 @@ pub(super) mod host_fns {
         HLATTRS_DICT_SIZE
     }
     #[inline(always)]
-    pub(crate) fn make_dict(
-        a0: Option<&mut crate::allocation::Arena>,
-        a1: usize,
-    ) -> crate::decoration::ApiDict {
-        crate::script::api_build::arena_dict_of(a0, a1, &[])
-    }
-    #[inline(always)]
     pub(crate) fn background_index() -> i32 {
         K_OPT_BACKGROUND
     }
@@ -3319,14 +3290,11 @@ pub(super) mod host_fns {
 
 // Live C entry points of `highlight_group.c` re-exported for cross-module callers.
 pub use super::{
-    boundary::reovim_group_syn_get_final_id as syn_get_final_id,
-    highlight_name_ext as get_highlight_name_ext, name_to_ctermcolor_bytes,
+    boundary::reovim_group_syn_get_final_id as syn_get_final_id, highlight_color,
+    highlight_has_attr, highlight_name_ext as get_highlight_name_ext, name_to_ctermcolor_bytes,
     reovim_do_highlight as do_highlight, reovim_highlight_attr_set_all as highlight_attr_set_all,
-    reovim_highlight_changed as highlight_changed, reovim_highlight_color as highlight_color,
-    reovim_highlight_has_attr as highlight_has_attr, reovim_load_colors as load_colors,
+    reovim_highlight_changed as highlight_changed, reovim_load_colors as load_colors,
     reovim_set_context_in_highlight_cmd as set_context_in_highlight_cmd,
-    reovim_set_hl_group as set_hl_group, reovim_syn_name2id_len as syn_name2id_len,
-    reovim_syn_ns_id2attr as syn_ns_id2attr,
 };
 
 #[cfg(test)]

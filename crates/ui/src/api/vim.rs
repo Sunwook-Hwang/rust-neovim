@@ -557,24 +557,15 @@ fn set_highlight(
         );
         return;
     }
-    // SAFETY: `opts` is a live keyset; highlight definition runs on the main thread.
-    unsafe {
-        let mut link = -1;
-        let mut base_attrs = highlight::core::empty_attrs();
-        let base = if opts.present & vim_hf::hl_update_bit() != 0
-            && opts.update
-            && hlcore::namespace::hl_ns_get_attrs(ns as i32, hl, ptr::null_mut(), &mut base_attrs)
-        {
-            &base_attrs as *const _
-        } else {
-            ptr::null()
-        };
-        let attrs = hlcore::dictionary::dict2hlattrs(opts, true, &mut link, base, err);
-        if err.kind == -1 {
-            let saved = helpers::sctx(id);
-            hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts);
-            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
-        }
+    let base = (opts.present & vim_hf::hl_update_bit() != 0 && opts.update)
+        .then(|| hlcore::namespace::ns_group_attrs(ns as i32, hl, &mut true))
+        .flatten();
+    let mut link = -1;
+    let attrs = hlcore::dictionary::dict2hlattrs(opts, true, Some(&mut link), base.as_ref(), err);
+    if err.kind == -1 {
+        let saved = helpers::sctx(id);
+        hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts);
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
     }
 }
 fn get_highlight_ns(opts: &NamespaceOptions, err: &mut Error) -> i64 {

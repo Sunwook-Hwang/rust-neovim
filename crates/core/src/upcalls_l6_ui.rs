@@ -34,6 +34,10 @@ unsafe extern "Rust" {
         exepath: &core::ffi::CStr,
         args: &[std::ffi::CString],
     ) -> u64;
+    /// Tells the attached UIs which attribute the built-in group `name` has.
+    pub safe fn reovim_upcall_l6u_c_hl_group_set(name: &core::ffi::CStr, attribute: I);
+    /// Tells the attached UIs about the new attribute `id`.
+    pub safe fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs);
     pub safe fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>);
     pub safe fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>);
     /// The modes of the menu command `command`, by its prefix.
@@ -108,7 +112,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_gui_attached() -> B;
     pub safe fn reovim_upcall_l6u_active() -> usize;
     pub safe fn reovim_upcall_l6u_vim_beep(a: u32);
-    pub fn reovim_upcall_l6u_remote_ui_has_hlstate(a: CV) -> B;
     pub fn reovim_upcall_l6u_c_chdir(a: S);
     pub fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
     pub fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
@@ -118,7 +121,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_grid_destroy(a: I);
     pub safe fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
     pub safe fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
-    pub fn reovim_upcall_l6u_c_hl_attr_define(a: N, b: HlAttrs);
     pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
     pub fn reovim_upcall_l6u_c_option_set(a: S, b: O);
     pub fn reovim_upcall_l6u_c_restart(a: S);
@@ -166,7 +168,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
     #[cfg(not(test))]
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
     pub safe fn reovim_upcall_l6u_syn_get_stack_item(a0: i32) -> i32;
     pub safe fn reovim_upcall_l6u_syn_get_sub_char() -> i32;
     pub safe fn reovim_upcall_l6u_syn_maybe_enable();
@@ -326,7 +327,8 @@ mod ui_client_test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
         false
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(_: S, _: I) {}
+    pub fn reovim_upcall_l6u_c_hl_group_set(_: &core::ffi::CStr, _: I) {}
+    pub fn reovim_upcall_l6u_c_hl_attr_define(_: N, _: HlAttrs) {}
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -373,7 +375,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_destroy(I);
         reovim_upcall_l6u_c_grid_resize(I, I, I);
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
-        reovim_upcall_l6u_c_hl_attr_define(N, HlAttrs);
         reovim_upcall_l6u_c_msg_set_pos(I, I, B, u32, I, I);
         reovim_upcall_l6u_c_msg_showcmd(A);
         reovim_upcall_l6u_c_option_set(S, O);

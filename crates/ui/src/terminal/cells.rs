@@ -16,7 +16,7 @@ use crate::{
     grid::controller::{schar_len, schar_write_into},
     highlight::{
         HlAttrs,
-        core::{abi::direct::hl_get_term_attr, hl_combine_attr_safe},
+        core::{hl_combine_attr_safe, term_attr},
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
@@ -504,8 +504,7 @@ pub fn reovim_terminal_get_line_attributes(
         let mut start = 0usize;
         for &(end, spec) in &runs {
             let mut id = match spec.to_hl_attrs() {
-                // SAFETY: the attributes are a local value, read during the call.
-                Some(mut a) => unsafe { hl_get_term_attr(&raw mut a) },
+                Some(attrs) => term_attr(attrs),
                 None => 0,
             };
             if spec.uri > 0 {
