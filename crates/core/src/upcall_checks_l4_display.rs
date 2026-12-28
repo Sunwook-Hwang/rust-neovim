@@ -168,5 +168,6 @@ c!(
     reovim_upcall_l4d_os_call_shell,
     rust(Option<&core::ffi::CStr>, N, Option<&core::ffi::CStr>) -> N
 );
-const _: fn(Vec<std::ffi::CString>, Vec<u8>) -> (i32, Vec<u8>) =
+type StatusAndOutput = (N, Vec<u8>);
+const _: fn(Vec<std::ffi::CString>, Vec<u8>) -> StatusAndOutput =
     reovim_state::upcalls_l4_display::reovim_upcall_l4d_os_system;

@@ -125,8 +125,8 @@ check_upcall_ev!(reovim_upcall_ev_ch_job_running_native, (u64) -> bool);
 const _: fn(u64) -> bool = reovim_state::upcalls_events::reovim_upcall_ev_ch_incref_native;
 const _: fn(u64) = reovim_state::upcalls_events::reovim_upcall_ev_ch_decref_native;
 const _: fn(u64) -> Option<ChannelFacts> = reovim_state::upcalls_events::reovim_upcall_ev_ch_facts;
-const _: fn(&mut dyn FnMut(&Callback, Option<&OwnedDict>)) =
-    reovim_state::upcalls_events::reovim_upcall_ev_ch_for_each_callback;
+type Visitor<'a> = &'a mut dyn FnMut(&Callback, Option<&OwnedDict>);
+const _: fn(Visitor<'_>) = reovim_state::upcalls_events::reovim_upcall_ev_ch_for_each_callback;
 const _: fn(i32) -> u64 = reovim_state::upcalls_events::reovim_upcall_ev_ch_open_internal;
 const _: fn(u64) -> Option<i32> = reovim_state::upcalls_events::reovim_upcall_ev_ch_internal_input;
 const _: fn(u64, reovim_base::terminal_id::TerminalId) =
