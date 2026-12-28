@@ -1352,7 +1352,7 @@ fn init_global_chartab(chartab: &mut [u8; 256], uhex: bool) {
     }
 }
 
-fn parse_isopt_entries_default(slice: &[u8]) -> Option<Vec<IsOptEntry>> {
+fn parse_isopt_entries_default(slice: &[u8]) -> (Vec<IsOptEntry>, bool) {
     parse_isopt_bytes(slice, |rest| {
         (
             crate::utf8::decode_with_length_slice(rest).1,
@@ -1390,11 +1390,12 @@ fn init_chartab_tables(
     ];
     let start = if opts.global { 0 } else { 3 };
     for &(target, opt_bytes) in &targets[start..] {
-        let Some(entries) = parse_isopt_entries_default(opt_bytes) else {
-            return false;
-        };
+        let (entries, valid) = parse_isopt_entries_default(opt_bytes);
         let kw = (target == IsOptTarget::Keyword).then_some(&mut *keyword);
         apply_isopt_entries(&entries, target, chartab, kw, opts.uhex, &letters);
+        if !valid {
+            return false;
+        }
     }
     true
 }
@@ -1502,11 +1503,22 @@ struct IsOptEntry {
     alpha: bool,
 }
 
-/// Pure Safe Rust parser for Vim `'iskeyword'`/`'isident'`/`'isprint'`/`'isfname'` option strings.
+/// Pure Safe Rust parser for Vim `'iskeyword'`/`'isident'`/`'isprint'`/`'isfname'` option strings:
+/// the entries up to the first that is not valid, and whether all are valid. nvim fills its table
+/// while it reads, and `:syntax iskeyword` keeps what came before the mistake.
 fn parse_isopt_bytes(
     option: &[u8],
     decode_char: impl Fn(&[u8]) -> (i32, usize),
-) -> Option<Vec<IsOptEntry>> {
+) -> (Vec<IsOptEntry>, bool) {
+    let mut entries = Vec::new();
+    let valid = parse_isopt_into(option, decode_char, &mut entries).is_some();
+    (entries, valid)
+}
+fn parse_isopt_into(
+    option: &[u8],
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+    entries: &mut Vec<IsOptEntry>,
+) -> Option<()> {
     let parse_atom = |slice: &[u8]| -> Option<(i32, usize)> {
         if slice.first().is_some_and(u8::is_ascii_digit) {
             let (val, consumed, overflow) = parse_decimal_i64(slice)?;
@@ -1520,7 +1532,6 @@ fn parse_isopt_bytes(
         }
     };
 
-    let mut entries = Vec::new();
     let mut i = 0usize;
     while i < option.len() {
         let mut exclude = false;
@@ -1563,7 +1574,7 @@ fn parse_isopt_bytes(
             alpha,
         });
     }
-    Some(entries)
+    Some(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1633,7 +1644,7 @@ fn apply_isopt_entries(
 }
 /// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
 pub fn valid_isopt(text: &[u8]) -> bool {
-    parse_isopt_entries_default(text).is_some()
+    parse_isopt_entries_default(text).1
 }
 
 /// Pure Safe Rust in-place control/non-printable character translator (`trans_characters`).
@@ -2677,7 +2688,8 @@ mod text_safe_tests {
     #[test]
     fn parse_isopt_bytes_parses_ranges_exclusions_and_rejects_invalid() {
         let decode_ascii = |s: &[u8]| (i32::from(s[0]), 1usize);
-        let entries = parse_isopt_bytes(b"@,48-57,_,^a-c", decode_ascii).unwrap();
+        let (entries, valid) = parse_isopt_bytes(b"@,48-57,_,^a-c", decode_ascii);
+        assert!(valid);
         assert_eq!(
             entries,
             vec![
@@ -2707,10 +2719,12 @@ mod text_safe_tests {
                 },
             ]
         );
-        assert_eq!(parse_isopt_bytes(b"57-48", decode_ascii), None);
-        assert_eq!(parse_isopt_bytes(b"a,", decode_ascii), None);
-        assert_eq!(parse_isopt_bytes(b"256", decode_ascii), None);
-        assert_eq!(parse_isopt_bytes(b"0", decode_ascii), None);
+        assert!(!parse_isopt_bytes(b"57-48", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"a,", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"256", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"0", decode_ascii).1);
+        let (entries, valid) = parse_isopt_bytes(b"@,,,", decode_ascii);
+        assert_eq!((entries.len(), valid), (1, false));
     }
 
     #[test]
