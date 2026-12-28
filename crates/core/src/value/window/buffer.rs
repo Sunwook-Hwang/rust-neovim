@@ -3627,6 +3627,9 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
         let alt_fnum = super::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM));
         let is_alternate = alt_fnum == live_buf.number();
         let changed = super::host::is_buffer_changed(live_buf);
+        let number = live_buf.number();
+        // A new buffer can be in the place of one that was wiped.
+        let same_buffer = || LiveBuffer::find(buffer).filter(|found| found.number() == number);
         let state = BufListEntryState::from_live_buffer(
             live_buf,
             is_current,
@@ -3642,7 +3645,6 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
                 {
                     super::host::list_message_newline();
                 }
-                let number = live_buf.number();
                 let [listed_ch, selected_ch, active_ch, readonly_ch, changed_ch] =
                     state.indicator_chars();
                 let mut io_buf = [0; 1025];
@@ -3659,14 +3661,19 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
                 .min(1005);
                 let width = crate::value::mbyte::screen_size(until_nul(&io_buf));
                 length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
-                let used = live_buf.read(buf::LAST_USED);
+                // While the more prompt waited an autocommand can have wiped the buffer: the row then
+                // shows what was read before, and no line.
+                let shown = same_buffer();
+                let used = shown.map_or(0, |live_buf| live_buf.read(buf::LAST_USED));
                 if eap.argument().to_bytes().contains(&b't') && used != 0 {
                     eval_retired::reovim_buffer_list_format_time(&mut io_buf[length..], used);
                 } else {
                     let line = if is_current {
                         super::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
                     } else {
-                        buflist_findfmark(Some(live_buf)).position.line
+                        shown.map_or(0, |live_buf| {
+                            buflist_findfmark(Some(live_buf)).position.line
+                        })
                     };
                     super::host::list_format_line(&mut io_buf[length..], i64::from(line));
                 }
@@ -3674,15 +3681,21 @@ pub fn reovim_buflist_list(eap: &crate::value::abi_types::Exarg) {
                 super::host::list_poll();
             }
         }
-        if time_order {
+        let next = if time_order {
             index += 1;
-            buffer = sorted
-                .get(index)
-                .copied()
-                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+            let mut rest = sorted.iter().skip(index);
+            rest.find_map(|later| {
+                let found = LiveBuffer::find(later.as_ptr());
+                index += usize::from(found.is_none());
+                found
+            })
+        } else if let Some(live_buf) = same_buffer() {
+            live_buf.next()
         } else {
-            buffer = live_buf.next().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-        }
+            // The buffers are in the order of their numbers.
+            super::host::buffers_live_iter().find(|later| later.number() > number)
+        };
+        buffer = next.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
     }
 }
 

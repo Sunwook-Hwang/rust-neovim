@@ -222,7 +222,22 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
         .filter(|tab| tab.slot().is_some())
         .and_then(|tab| tab.current_win())
         .map_or(ptr::null_mut(), |win| win.as_ptr());
-    for (count, tab) in (1..).zip(TabpageId::all()) {
+    // The more prompt runs autocommands, which can close windows and tab pages. After a tab page that
+    // is gone comes the next one that is left.
+    let listed: Vec<_> = TabpageId::all().collect();
+    let mut last_tab = None;
+    let tabs = core::iter::from_fn(|| {
+        last_tab = match last_tab {
+            None => listed.first().copied(),
+            Some(tab) if TabpageId::is_live(tab) => tab.next(),
+            Some(tab) => {
+                let mut later = listed.iter().copied().skip_while(|other| *other != tab);
+                later.find(|later| later.is_live())
+            }
+        };
+        last_tab
+    });
+    for (count, tab) in (1..).zip(tabs) {
         if reovim_base::editor_globals::got_int() {
             break;
         }
@@ -239,11 +254,13 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
             false,
         );
         os_breakcheck();
-        // The more prompt runs autocommands, which can close windows. So what a window has is
-        // taken before anything of it is shown.
+        if !tab.is_live() {
+            continue;
+        }
+        // What a window has is taken before anything of it is shown.
         let handles: Vec<i32> = tab.windows().map(|win| win.handle()).collect();
         for handle in handles {
-            if reovim_base::editor_globals::got_int() {
+            if reovim_base::editor_globals::got_int() || !tab.is_live() {
                 break;
             }
             let Some(win_ref) = tab.windows().find(|win| win.handle() == handle) else {
