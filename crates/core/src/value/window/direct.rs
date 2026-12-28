@@ -186,12 +186,15 @@ pub mod host_fns {
     pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
         #[cfg(windows)]
         {
+            use reovim_base::option_text::OptionText;
             use reovim_base::typed_refs::buf as bf;
-            for name in [buf.read(bf::FULL_NAME), buf.read(bf::SFNAME)] {
-                if !name.is_null() {
-                    // SAFETY: `name` is a live writable NUL-terminated buffer filename owned by `buf`.
-                    unsafe {
-                        crate::paths::native::slash_adjust(name);
+            for field in [bf::FULL_NAME, bf::SFNAME] {
+                if let Some(current) = buf.read_cstr(field) {
+                    let mut bytes = current.to_bytes().to_vec();
+                    crate::paths::native::adjust_slashes_bytes(&mut bytes);
+                    if bytes != current.to_bytes() {
+                        buf.to_mut()
+                            .set_text(field, Some(OptionText::copy_of(&bytes)));
                     }
                 }
             }
@@ -972,15 +975,9 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn show_api_error_ref(e: &mut ApiError) {
-        if !e.message.is_null() {
-            // SAFETY: `e.message` is an owned NUL-terminated error message allocated by `xstrdup`.
-            unsafe {
-                crate::message::emsg_cstr(core::ffi::CStr::from_ptr(e.message.cast()));
-                crate::allocation::xfree(e.message.cast());
-            }
-            e.message = ptr::null_mut();
+        if let Some(msg) = crate::script::api_own::take_error_cstr(e) {
+            crate::message::emsg_cstr(&msg);
         }
-        e.kind = super::ERROR_NONE;
     }
     #[inline]
     pub(crate) fn write_readonly_message(cpoption: bool) -> &'static str {
@@ -1155,12 +1152,8 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn copy_file_xattr(name: &CStr, backup: &CStr) {
         #[cfg(target_os = "linux")]
-        // SAFETY: `name` and `backup` are valid NUL-terminated C path strings.
-        unsafe {
-            crate::filesystem::attributes::os_copy_xattr(
-                name.as_ptr().cast_mut().cast(),
-                backup.as_ptr().cast_mut().cast(),
-            );
+        {
+            crate::filesystem::attributes::os_copy_xattr(name, backup);
         }
         #[cfg(not(target_os = "linux"))]
         {

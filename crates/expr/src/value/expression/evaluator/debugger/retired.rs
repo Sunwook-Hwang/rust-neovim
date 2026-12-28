@@ -8,7 +8,6 @@ use super::{
     BreakKind, BreakTable, BreakpointEntry, no_breakpoints, reovim_debug_breakpoint,
     reovim_debug_find_breakpoint, reovim_debug_loop,
 };
-use crate::allocation::HeapText;
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
 use core::mem::ManuallyDrop;
@@ -17,7 +16,6 @@ use std::ffi::CString;
 
 use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
 use crate::message::emsg_cstr;
-use crate::paths::retired::entry_fix_fname as fix_fname;
 use crate::runtime::retired::estack_sfile;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
@@ -324,9 +322,7 @@ pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
     if second.to_bytes().first() == Some(&b'*') {
         return Some(second);
     }
-    // SAFETY: `second` ends with a NUL, and the answer is null or an allocated text that is taken over.
-    let fixed = unsafe { HeapText::from_raw(fix_fname(second.as_ptr().cast_mut().cast())) }?;
-    Some((*fixed).to_owned())
+    Some(crate::paths::native::fix_name_text(&second))
 }
 
 /// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.

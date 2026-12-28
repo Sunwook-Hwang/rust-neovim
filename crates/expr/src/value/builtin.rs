@@ -136,25 +136,14 @@ pub fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
     };
-    // SAFETY: `last_csearch*` query main-thread search globals and return a NUL-terminated static/owned string.
-    let (ch, forward, until) = unsafe {
-        let ptr = crate::value::expression::evaluator::funcs_retired::native::last_csearch();
-        let ch = if ptr.is_null() {
-            c""
-        } else {
-            CStr::from_ptr(ptr.cast())
-        };
-        (
-            ch,
-            i64::from(
-                crate::value::expression::evaluator::funcs_retired::native::last_csearch_forward(),
-            ),
-            i64::from(
-                crate::value::expression::evaluator::funcs_retired::native::last_csearch_until(),
-            ),
-        )
-    };
-    safe_tv::dict_add_cstr(&mut dict, b"char", ch);
+    let forward = i64::from(
+        crate::value::expression::evaluator::funcs_retired::native::last_csearch_forward(),
+    );
+    let until =
+        i64::from(crate::value::expression::evaluator::funcs_retired::native::last_csearch_until());
+    crate::search::patterns::state::with_last_character(|ch| {
+        safe_tv::dict_add_cstr(&mut dict, b"char", ch);
+    });
     dict.add_number(b"forward", forward);
     dict.add_number(b"until", until);
 }
@@ -321,13 +310,7 @@ pub fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let path = safe_tv::get_string(&args[0]);
-    // SAFETY: `path` is a valid NUL-terminated CStr and `dict` is a live `Dict`.
-    unsafe {
-        crate::value::expression::evaluator::funcs_retired::native::swapfile_dict(
-            path.as_ptr().cast(),
-            dict.as_ptr(),
-        );
-    }
+    crate::storage::memline::discovery::swap_dictionary(Some(path), dict.dict_mut());
 }
 
 fn append_mark_dict(

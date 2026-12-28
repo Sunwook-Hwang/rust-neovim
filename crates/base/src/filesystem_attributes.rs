@@ -13,7 +13,7 @@ pub fn reovim_os_free_acl(_acl: *mut c_void) {}
 use crate::libc_ext::{__errno_location, getxattr, listxattr, setxattr};
 
 #[cfg(target_os = "linux")]
-pub unsafe fn os_copy_xattr(from: *const u8, to: *const u8) {
+pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
     const E2BIG: i32 = 7;
     const ENOTSUP: i32 = 95;
     const EACCES: i32 = 13;
@@ -23,10 +23,9 @@ pub unsafe fn os_copy_xattr(from: *const u8, to: *const u8) {
     const E_XATTR_ERANGE: &[u8] = b"E1536: Failed to copy xattrs: buffer too small\0";
     const E_XATTR_OTHER: &[u8] = b"E1537: Failed to copy xattrs\0";
 
+    let (from, to) = (from.as_ptr().cast::<u8>(), to.as_ptr().cast::<u8>());
+    // SAFETY: `from` and `to` are NUL-terminated path strings for Linux xattr syscalls.
     unsafe {
-        if from.is_null() {
-            return;
-        }
         let capacity = listxattr(from, ptr::null_mut(), 0);
         if capacity <= 0 {
             return;

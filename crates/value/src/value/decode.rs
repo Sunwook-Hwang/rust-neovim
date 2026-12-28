@@ -1,7 +1,7 @@
 //! Decoder value construction shares Native list/dictionary and byte ownership.
 use super::*;
 use crate::value::TypedPayload;
-use crate::value::owned::OwnedDict;
+use crate::value::owned::{OwnedDict, OwnedList};
 /// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
 pub(crate) const MP_INTEGER: i32 = 2;
 pub(crate) const MP_MAP: i32 = 6;
@@ -31,20 +31,17 @@ pub(crate) fn decode_special_list_with(
     *out = dict.into();
 }
 
-pub(crate) fn decode_map_parts(length: isize) -> (Value, &'static mut List) {
+pub(crate) fn wrap_special_map(list: OwnedList) -> Value {
     let mut dict = OwnedDict::new();
     if let Some(type_list) = crate::value::abi_types::share_msgpack_type_list(MP_MAP as usize) {
         dict.insert(b"_TYPE", type_list.into());
     }
-    let list = List::alloc_new(length);
-    dict.add_list(b"_VAL", list);
-    (dict.into(), list)
+    dict.insert(b"_VAL", list.into());
+    dict.into()
 }
 
-pub fn decode_map(out: &mut Value, length: isize) -> &'static mut List {
-    let (value, list) = decode_map_parts(length);
-    *out = value;
-    list
+pub fn decode_map(out: &mut Value, length: isize) {
+    *out = wrap_special_map(OwnedList::with_capacity(length));
 }
 fn should_decode_as_blob(bytes: Option<&[u8]>, force_blob: bool) -> bool {
     force_blob || bytes.is_some_and(|slice| slice.contains(&0))

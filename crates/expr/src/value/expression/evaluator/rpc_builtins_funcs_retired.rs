@@ -6,7 +6,7 @@ use super::funcs_retired::Data;
 pub(super) use super::*;
 pub(super) use crate::decoration::ApiString;
 pub(super) use crate::message::FormatArg;
-use crate::script::{Call, Keep, api_value::array_items};
+use crate::script::{Call, Keep};
 pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -49,8 +49,12 @@ pub(super) fn reovim_rpc_error(
     };
 }
 /// The peers `vim._core.server` lists.
-pub(super) fn server_peers(args: ApiArray, arena: &mut Arena, err: &mut ApiError) -> ApiObject {
-    Call::new(array_items(&args), Keep::First).chunk_in(
+pub(super) fn server_peers(
+    args: &[ApiObject],
+    arena: &mut Arena,
+    err: &mut crate::decoration::ApiError,
+) -> ApiObject {
+    Call::new(args, Keep::First).chunk_in(
         b"return require('vim._core.server').serverlist(...)",
         Some(arena),
         err,

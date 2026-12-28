@@ -998,6 +998,12 @@ impl<'a> DictMut<'a> {
         self.0 as *mut Dict
     }
 
+    /// Borrows the underlying [`Dict`] mutably.
+    #[inline]
+    pub fn dict_mut(&mut self) -> &mut Dict {
+        self.0
+    }
+
     /// Adds a string entry (`key -> value`) to the dictionary, copying `value` into an owned buffer.
     #[inline(always)]
     pub fn add_string(&mut self, key: &[u8], value: &[u8]) -> bool {
@@ -1507,8 +1513,7 @@ fn internal_error(place: &core::ffi::CStr) {
 
 #[inline]
 pub fn duplicate_bytes(bytes: &[u8]) -> *mut u8 {
-    // SAFETY: `bytes` is a valid readable byte slice; `reovim_xmemdupz` allocates a NUL-terminated copy.
-    unsafe { crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+    reovim_base::heap_text::HeapText::copy_of(bytes).into_raw()
 }
 /// A copy of `bytes` up to the first NUL.
 #[inline]
@@ -1707,21 +1712,18 @@ impl Chained for Dict {
 }
 /// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
 /// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
-/// The pointer is one count of an `Rc<CString>`, kept raw because a callback is a field of structs
-/// that the `extern "C-unwind"` upcalls name.
 #[repr(transparent)]
 #[derive(Debug)]
-pub struct FuncName(*const c_void);
+pub struct FuncName(ManuallyDrop<std::rc::Rc<std::ffi::CString>>);
 
 impl FuncName {
     /// Holds `name` without taking a reference on the function.
     pub fn new(name: &core::ffi::CStr) -> Self {
-        Self(std::rc::Rc::into_raw(std::rc::Rc::new(name.to_owned())).cast())
+        Self(ManuallyDrop::new(std::rc::Rc::new(name.to_owned())))
     }
 
     pub fn as_cstr(&self) -> &core::ffi::CStr {
-        // SAFETY: `self` holds one count of the `Rc<CString>`, so the name is live.
-        unsafe { &*self.0.cast::<std::ffi::CString>() }
+        &self.0
     }
 
     /// Takes the reference on the function that `release` gives back.
@@ -1730,18 +1732,12 @@ impl FuncName {
         self
     }
 
-    /// The `Rc` whose count `self` holds; giving that count back is up to `release`.
-    fn shared(&self) -> core::mem::ManuallyDrop<std::rc::Rc<std::ffi::CString>> {
-        // SAFETY: the pointer is from `Rc::into_raw` and `self` holds one count.
-        core::mem::ManuallyDrop::new(unsafe { std::rc::Rc::from_raw(self.0.cast()) })
-    }
-
     pub fn retained(&self) -> Self {
-        Self(std::rc::Rc::into_raw(std::rc::Rc::clone(&self.shared())).cast())
+        Self(ManuallyDrop::new(std::rc::Rc::clone(&self.0)))
     }
 
     pub fn release(self) {
-        let name = core::mem::ManuallyDrop::into_inner(self.shared());
+        let name = ManuallyDrop::into_inner(self.0);
         if let Some(name) = std::rc::Rc::into_inner(name) {
             crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(&name);
         }

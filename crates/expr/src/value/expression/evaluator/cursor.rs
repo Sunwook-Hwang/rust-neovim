@@ -106,9 +106,7 @@ fn check_cursor_win(win: LiveWindow<'_>) {
 }
 
 fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mut i32>) -> i32 {
-    let off_ptr = offset.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `buf` is a live `buf_T*` on the editor main thread.
-    unsafe { funcs_retired::native::ml_find_line_or_offset(buf.as_ptr(), line, off_ptr, false) }
+    crate::storage::memline::find_line_or_offset(buf, line, offset, false)
 }
 
 /// Pure Safe Rust grapheme cluster length at the start of `bytes` (`utfc_ptr2len` equivalent).

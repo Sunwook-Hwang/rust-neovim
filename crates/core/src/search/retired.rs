@@ -391,6 +391,10 @@ pub fn last_char() -> &'static AtomicU8 {
 pub fn char_bytes() -> *mut u8 {
     lastc_bytes.with(|cell| cell.as_ptr().cast())
 }
+/// Borrows the last character search string as a `&CStr` (always NUL-terminated).
+pub(super) fn with_last_character_cstr<R>(f: impl FnOnce(&CStr) -> R) -> R {
+    lastc_bytes.with_borrow(|buf| f(CStr::from_bytes_until_nul(buf).unwrap_or(c"")))
+}
 /// Keeps the bytes of one character and gives their number. The last byte of the buffer stays NUL;
 /// what an earlier, longer character left behind the new one stays too, as in nvim.
 pub(super) fn set_last_char_bytes(character: &[u8]) -> usize {

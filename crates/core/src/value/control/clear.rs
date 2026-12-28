@@ -208,101 +208,93 @@ fn release_graph(value: &mut Value, copy_id: i32) {
     release(&mut stack, value, copy_id);
     // What a failed call left in a container has no kind. It is reported once.
     let mut reported = false;
-    // SAFETY: every frame has a reference to its container, so the container and the items that the
-    // frame points to live until the frame ends.
-    unsafe {
-        while let Some(frame) = stack.last_mut() {
-            let mut arg;
-            let leaf = match frame {
-                ClearFrame::Dict {
-                    dict,
-                    at,
-                    saved_copy_id,
-                } => {
-                    let place = {
-                        let mut entries = dict.table.entries_from(*at);
-                        entries
-                            .find(|(_, item, _)| !item.value.is_leaf())
-                            .map(|entry| entry.0)
-                    };
-                    let Some(item) = place.and_then(|place| dict.item_at_mut(place)) else {
-                        dict.copy_id.set(*saved_copy_id);
-                        stack.pop();
-                        continue;
-                    };
-                    *at = place.map_or(0, |place| place + 1);
-                    &raw mut item.value
-                }
-                ClearFrame::List {
-                    list,
-                    at,
-                    saved_copy_id,
-                } => {
-                    // The value stays where it is until its own release is over: this frame has the
-                    // last reference to the list, so nothing changes the list in between.
-                    let items = &mut list.items;
-                    let skip = items.iter_from(*at).position(|value| !value.is_leaf());
-                    let place = skip.map(|skip| *at + skip);
-                    let Some((place, cur)) = place.and_then(|at| Some((at, items.get_mut(at)?)))
-                    else {
-                        list.copy_id.set(*saved_copy_id);
-                        stack.pop();
-                        continue;
-                    };
-                    *at = place + 1;
-                    ptr::from_mut(cur)
-                }
-                ClearFrame::Partial { partial, stage } => {
-                    let cur_stage = *stage;
-                    if let Some(next_stage) = cur_stage.next() {
-                        *stage = next_stage;
-                    }
-                    match cur_stage {
-                        PartialClearStage::Args => {
-                            let args = core::mem::take(&mut partial.args);
-                            if !args.is_empty() {
-                                stack.push(ClearFrame::Arguments(args.into_iter()));
-                            }
-                        }
-                        PartialClearStage::Dict => {
-                            if let Some(mut dict) = partial.dict.take() {
-                                let empty = dict.is_empty();
-                                let being_released = dict.copy_id.get() == copy_id;
-                                // Of a cycle, the frame further up releases the dictionary.
-                                let cycle = !empty && being_released;
-                                if cycle || give_back(&mut dict.refs, empty, being_released) {
-                                    dict.into_raw();
-                                } else {
-                                    release_dict(&mut stack, dict, copy_id);
-                                }
-                            }
-                        }
-                        PartialClearStage::End => {
-                            assert!(partial.refs.get() <= 1);
-                            stack.pop();
-                        }
-                    }
+    while let Some(frame) = stack.last_mut() {
+        let mut cur = match frame {
+            ClearFrame::Dict {
+                dict,
+                at,
+                saved_copy_id,
+            } => {
+                let place = {
+                    let mut entries = dict.table.entries_from(*at);
+                    entries
+                        .find(|(_, item, _)| !item.value.is_leaf())
+                        .map(|entry| entry.0)
+                };
+                let Some(item) = place.and_then(|place| dict.item_at_mut(place)) else {
+                    dict.copy_id.set(*saved_copy_id);
+                    stack.pop();
                     continue;
+                };
+                *at = place.map_or(0, |place| place + 1);
+                core::mem::replace(&mut item.value, Value::new(TypedPayload::Number(0)))
+            }
+            ClearFrame::List {
+                list,
+                at,
+                saved_copy_id,
+            } => {
+                let items = &mut list.items;
+                let skip = items.iter_from(*at).position(|value| !value.is_leaf());
+                let place = skip.map(|skip| *at + skip);
+                let Some((place, slot)) = place.and_then(|at| Some((at, items.get_mut(at)?)))
+                else {
+                    list.copy_id.set(*saved_copy_id);
+                    stack.pop();
+                    continue;
+                };
+                *at = place + 1;
+                core::mem::replace(slot, Value::new(TypedPayload::Number(0)))
+            }
+            ClearFrame::Partial { partial, stage } => {
+                let cur_stage = *stage;
+                if let Some(next_stage) = cur_stage.next() {
+                    *stage = next_stage;
                 }
-                ClearFrame::Arguments(args) => {
-                    let Some(next) = args.next() else {
+                match cur_stage {
+                    PartialClearStage::Args => {
+                        let args = core::mem::take(&mut partial.args);
+                        if !args.is_empty() {
+                            stack.push(ClearFrame::Arguments(args.into_iter()));
+                        }
+                    }
+                    PartialClearStage::Dict => {
+                        if let Some(mut dict) = partial.dict.take() {
+                            let empty = dict.is_empty();
+                            let being_released = dict.copy_id.get() == copy_id;
+                            // Of a cycle, the frame further up releases the dictionary.
+                            let cycle = !empty && being_released;
+                            if cycle || give_back(&mut dict.refs, empty, being_released) {
+                                dict.into_raw();
+                            } else {
+                                release_dict(&mut stack, dict, copy_id);
+                            }
+                        }
+                    }
+                    PartialClearStage::End => {
+                        assert!(partial.refs.get() <= 1);
                         stack.pop();
-                        continue;
-                    };
-                    arg = next;
-                    &raw mut arg
-                }
-            };
-            // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
-            if (*leaf).kind == UNKNOWN {
-                if !core::mem::replace(&mut reported, true) {
-                    let place = c"_typval_encode_nothing_convert_one_value()";
-                    crate::message::internal_error(place);
+                    }
                 }
                 continue;
             }
-            one(&mut stack, &mut *leaf, copy_id);
+            ClearFrame::Arguments(args) => {
+                let Some(next) = args.next() else {
+                    stack.pop();
+                    continue;
+                };
+                next
+            }
+        };
+        // Frame borrow is dropped before calling `one` so `stack` may reallocate freely.
+        if cur.kind == UNKNOWN {
+            if !core::mem::replace(&mut reported, true) {
+                let place = c"_typval_encode_nothing_convert_one_value()";
+                crate::message::internal_error(place);
+            }
+            continue;
         }
+        one(&mut stack, &mut cur, copy_id);
     }
 }
 

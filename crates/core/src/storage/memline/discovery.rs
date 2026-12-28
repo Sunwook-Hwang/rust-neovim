@@ -156,39 +156,46 @@ pub(super) fn reovim_storage_swap_exists(
         SwapExistsChoice::from_v_swapchoice(choice.to_bytes_with_nul()[0])
     }
 }
+/// Populates `dict` with metadata from swapfile `name` (`swapfile_dict`).
+pub fn swap_dictionary(name: Option<&CStr>, dict: &mut Dict) {
+    let error = match name.map(native::read_zero_block) {
+        None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
+        Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
+        Some(Ok(block)) => {
+            if !zero_block_has_valid_id(&block) {
+                Some(c"Not a swap file")
+            } else if zero_block_magic_wrong(&block) != 0 {
+                Some(c"Magic number mismatch")
+            } else {
+                let process = lifecycle::reovim_storage_process_running(&block, name);
+                dict.add_bytes(b"version", &block.version);
+                dict.add_bytes(b"user", &block.user);
+                dict.add_bytes(b"host", &block.hostname);
+                dict.add_bytes(b"fname", &block.filename);
+                dict.add_number(b"pid", i64::from(process));
+                dict.add_number(b"mtime", le4_to_long(block.mtime));
+                dict.add_number(b"dirty", i64::from(block.filename[899] != 0));
+                dict.add_number(b"inode", le4_to_long(block.inode));
+                None
+            }
+        }
+    };
+    if let Some(error) = error {
+        dict.add_text(b"error", Some(error));
+    }
+}
+
 /// # Safety
 /// Name is terminated; dictionary is live for allocation and insertion services.
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
     // SAFETY: Caller passes a NUL-terminated path and a live mutable `Dict` on the main thread.
-    unsafe {
-        let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        let dict = &mut *d;
-        let error = match name_cstr.map(native::read_zero_block) {
-            None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
-            Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
-            Some(Ok(block)) => {
-                if !zero_block_has_valid_id(&block) {
-                    Some(c"Not a swap file")
-                } else if zero_block_magic_wrong(&block) != 0 {
-                    Some(c"Magic number mismatch")
-                } else {
-                    let process = lifecycle::reovim_storage_process_running(&block, name_cstr);
-                    dict.add_bytes(b"version", &block.version);
-                    dict.add_bytes(b"user", &block.user);
-                    dict.add_bytes(b"host", &block.hostname);
-                    dict.add_bytes(b"fname", &block.filename);
-                    dict.add_number(b"pid", i64::from(process));
-                    dict.add_number(b"mtime", le4_to_long(block.mtime));
-                    dict.add_number(b"dirty", i64::from(block.filename[899] != 0));
-                    dict.add_number(b"inode", le4_to_long(block.inode));
-                    None
-                }
-            }
-        };
-        if let Some(error) = error {
-            dict.add_text(b"error", Some(error));
-        }
-    }
+    let (name_cstr, dict) = unsafe {
+        (
+            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
+            &mut *d,
+        )
+    };
+    swap_dictionary(name_cstr, dict);
 }
 /// Counts the swap files of `filename`, or all without one. They are also shown if `listing`, or else
 /// added to `list`. With an `ordinal` that swap file, counted from 1, is put in `chosen` instead.

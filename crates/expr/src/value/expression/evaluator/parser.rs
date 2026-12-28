@@ -1093,13 +1093,6 @@ pub fn classify_variable_bytes(source: &[u8]) -> i32 {
     }
 }
 
-/// `source` is a valid NUL-terminated C string per the caller contract.
-pub unsafe extern "C-unwind" fn classify_variable(source: *const u8) -> i32 {
-    // SAFETY: `source` is a valid NUL-terminated C string per the caller contract.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
-    classify_variable_bytes(bytes)
-}
-pub use classify_variable as reovim_var_flavour;
 /// `call_func_retstr()`: the text that the function `name` gives for all of `args` but the last, which
 /// has no value.
 pub(crate) fn call_for_text(name: &CStr, args: &mut [Value]) -> Option<CString> {
@@ -2144,7 +2137,7 @@ pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
 }
 
 pub mod direct {
-    pub use super::{reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour};
+    pub use super::reovim_set_reg_var as set_reg_var;
 }
 
 #[cfg(test)]

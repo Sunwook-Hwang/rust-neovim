@@ -32,14 +32,3 @@ pub fn f_keys(args: &mut [Value], result: &mut Value) {
 pub fn f_values(args: &mut [Value], result: &mut Value) {
     crate::upcalls_l4_eval::reovim_upcall_l4e_x_tv_dict2list(args, result, 1);
 }
-
-/// Clears a value that is only known by its address.
-///
-/// # Safety
-/// `value` is null or a live value.
-pub unsafe fn entry_tv_clear(value: *mut Value) {
-    // SAFETY: see above.
-    if let Some(value) = unsafe { value.as_mut() } {
-        value.clear();
-    }
-}

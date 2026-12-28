@@ -50,7 +50,7 @@ pub(super) enum BreakTable {
     Profiling,
 }
 
-/// RAII owner of a heap-allocated Vimscript `Value`; frees via `reovim_tv_free` on drop.
+/// RAII owner of a Vimscript `Value`; clears it via `Value::clear` on drop.
 pub(super) struct OwnedTv(Value);
 
 impl Drop for OwnedTv {

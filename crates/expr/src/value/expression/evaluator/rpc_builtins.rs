@@ -3,6 +3,7 @@ use self::rpc_builtins_funcs_retired::*;
 use super::builtin_table::ApiCall;
 use super::*;
 use crate::script::api_own::{OwnedError, OwnedObject};
+use crate::script::api_value::{self, ApiValue};
 use crate::upcalls_l6_api::{
     reovim_upcall_l6a_reovim_api_object_to_vim_native as object_to_vim,
     reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as object_to_vim_take,
@@ -10,7 +11,7 @@ use crate::upcalls_l6_api::{
 use crate::value::execution_stack;
 use crate::{
     allocation::{self, Arena},
-    decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
+    decoration::{ApiArray, ApiData, ApiObject, ApiString},
     script::api_object::{self, ApiArena},
     value::expression::safe_tv,
 };
@@ -18,7 +19,6 @@ use reovim_features::safe_facade::TypvalRef;
 
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
 const API_OBJECT_ARRAY: i32 = 5;
-const API_OBJECT_STRING: i32 = 4;
 
 fn parse_rpc_channel(args: &[Value], allow_zero: bool) -> Option<u64> {
     let min = i64::from(!allow_zero);
@@ -97,8 +97,7 @@ pub(crate) fn reovim_rpc_api(
 }
 
 pub fn reovim_rpc_api_info(result: &mut Value) {
-    // SAFETY: the metadata is built once and lives as long as the editor.
-    let metadata = unsafe { funcs_retired::native::reovim_api_api_metadata_native() };
+    let metadata = funcs_retired::native::reovim_api_api_metadata_native();
     object_to_vim(metadata, result);
 }
 
@@ -217,70 +216,45 @@ pub fn reovim_rpc_serverlist(args: &mut [Value], result: &mut Value) {
             list.append_bytes(address.to_bytes());
         }
     }
-    // SAFETY: the arguments point into `addresses`, which outlives the call that reads them, and the answer
-    // lives in `arena` until the end of the block.
-    unsafe {
-        if include_peers && let Some(list_mut) = list.as_mut() {
-            let mut api_items: Vec<ApiObject> = addresses
-                .iter()
-                .map(|address| {
-                    api_object::string(ApiString {
-                        data: address.as_ptr().cast_mut().cast(),
-                        size: address.count_bytes(),
-                    })
+    if include_peers && let Some(list_mut) = list.as_mut() {
+        let mut api_items: Vec<ApiObject> = addresses
+            .iter()
+            .map(|address| {
+                api_object::string(ApiString {
+                    data: address.as_ptr().cast_mut().cast(),
+                    size: address.count_bytes(),
                 })
-                .collect();
-            let mut arg = ApiObject {
-                kind: API_OBJECT_ARRAY,
-                data: ApiData {
-                    array: ApiArray {
-                        size: api_items.len(),
-                        capacity: api_items.capacity(),
-                        items: if api_items.is_empty() {
-                            ptr::null_mut()
-                        } else {
-                            api_items.as_mut_ptr()
-                        },
+            })
+            .collect();
+        let arg = ApiObject {
+            kind: API_OBJECT_ARRAY,
+            data: ApiData {
+                array: ApiArray {
+                    size: api_items.len(),
+                    capacity: api_items.capacity(),
+                    items: if api_items.is_empty() {
+                        ptr::null_mut()
+                    } else {
+                        api_items.as_mut_ptr()
                     },
                 },
-            };
-            let arguments = ApiArray {
-                size: 1,
-                capacity: 1,
-                items: &mut arg,
-            };
-            let mut error = ApiError {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            let mut arena = ApiArena::new();
-            let object =
-                rpc_builtins_funcs_retired::server_peers(arguments, arena.arena_mut(), &mut error);
-            if error.kind != -1 {
-                let msg = if error.message.is_null() {
-                    c""
-                } else {
-                    core::ffi::CStr::from_ptr(error.message.cast())
-                };
-                rpc_builtins_funcs_retired::server_log_error(msg);
-            } else if object.kind == API_OBJECT_ARRAY {
-                let array = object.data.array;
-                if !array.items.is_null() && array.size > 0 {
-                    for item in core::slice::from_raw_parts(array.items, array.size) {
-                        if item.kind == API_OBJECT_STRING {
-                            let s = item.data.string;
-                            let bytes = if s.data.is_null() || s.size == 0 {
-                                &[][..]
-                            } else {
-                                let raw = core::slice::from_raw_parts(s.data, s.size);
-                                raw.split(|&b| b == 0).next().unwrap_or(raw)
-                            };
-                            list_mut.append_bytes(bytes);
-                        }
-                    }
+            },
+        };
+        let mut error = OwnedError::default();
+        let mut arena = ApiArena::new();
+        let object = rpc_builtins_funcs_retired::server_peers(
+            core::slice::from_ref(&arg),
+            arena.arena_mut(),
+            error.slot(),
+        );
+        if let Some(msg) = error.message() {
+            rpc_builtins_funcs_retired::server_log_error(msg);
+        } else if let Some(ApiValue::Array(array)) = ApiValue::decode(&object) {
+            for item in api_value::array_items(array) {
+                if let Some(ApiValue::String(s)) = ApiValue::decode(item) {
+                    list_mut.append_bytes(api_value::text_bytes(s));
                 }
             }
-            // Native does not clear this error here; preserve its existing cleanup ownership.
         }
     }
 }

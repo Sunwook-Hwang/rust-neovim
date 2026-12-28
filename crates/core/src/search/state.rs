@@ -57,6 +57,9 @@ pub(super) fn ignorecase(pattern: &CStr) -> i32 {
 pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()
 }
+pub fn with_last_character<R>(f: impl FnOnce(&CStr) -> R) -> R {
+    super::retired::with_last_character_cstr(f)
+}
 pub fn reovim_search_character_forward() -> i32 {
     i32::from(super::retired::last_direction().load(Ordering::Relaxed) == 1)
 }

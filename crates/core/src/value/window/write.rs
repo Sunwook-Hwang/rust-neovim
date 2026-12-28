@@ -446,41 +446,40 @@ fn get_fileinfo_os(
     }
     #[cfg(not(unix))]
     {
-        let fname_ptr = filename.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast::<u8>());
-        // SAFETY: `fname_ptr` is null or a valid NUL-terminated path and `previous_info` is writable `Stat` storage.
-        unsafe {
-            let kind = if fname_ptr.is_null() {
-                super::NODE_OTHER
-            } else {
-                super::host::node_type(fname_ptr) as u8 as i8 as i32
-            };
-            let mut error_kind = None;
-            if kind == super::NODE_OTHER {
-                error_kind = Some(0);
-            } else if kind == super::NODE_WRITABLE {
+        use crate::filesystem::executable::{NodeType, os_nodetype};
+        let Some(fname) = filename else {
+            error.set_numbered("E503", super::host::write_error_message(0));
+            return 0;
+        };
+        match os_nodetype(fname) {
+            NodeType::Other => {
+                error.set_numbered("E503", super::host::write_error_message(0));
+                return 0;
+            }
+            NodeType::Writable => {
                 *device = true;
                 *new_file = true;
                 *permissions = -1;
-            } else {
-                *permissions = super::host::get_permissions(fname_ptr);
-                if *permissions < 0 {
+            }
+            NodeType::Normal => match crate::runtime_rs::uv::fs::stat(fname) {
+                Ok(stat) => {
+                    *permissions = stat.mode as i32;
+                    if *permissions < 0 {
+                        *new_file = true;
+                    } else if stat.is_dir() {
+                        error.set_numbered("E502", super::host::write_error_message(1));
+                        return 0;
+                    }
+                    *previous_info = stat;
+                }
+                Err(err) => {
+                    *permissions = err.0;
                     *new_file = true;
-                } else if super::host::is_directory(fname_ptr) {
-                    error_kind = Some(1);
+                    *previous_info = crate::filesystem::Stat::default();
                 }
-                if error_kind.is_none() {
-                    super::host::file_info(fname_ptr, previous_info);
-                }
-            }
-            if let Some(kind) = error_kind {
-                error.set_numbered(
-                    if kind == 0 { "E503" } else { "E502" },
-                    super::host::write_error_message(kind),
-                );
-                return 0;
-            }
-            1
+            },
         }
+        1
     }
 }
 fn check_mtime(

@@ -199,12 +199,12 @@ fn release_reference(owned: &Owned) {
     }
 }
 pub fn clear_error(e: &mut ApiError) {
-    if e.kind != -1 {
-        // SAFETY: `e.message` is heap-allocated or null when `e.kind != -1`.
+    if !e.message.is_null() {
+        // SAFETY: `e.message` is heap-allocated (`xstrdup`/`alloc_nul_bytes`) when non-null.
         unsafe { allocation::reovim_xfree(e.message.cast()) };
         e.message = ptr::null_mut();
-        e.kind = -1;
     }
+    e.kind = -1;
 }
 /// A copy of `o` in `arena` (the editor heap when `None`), with its own Lua and script references.
 pub fn copy_value(o: &ApiObject, arena: Option<&mut Arena>) -> ApiObject {
@@ -257,17 +257,20 @@ pub fn copy_pairs(d: &ApiDict, mut arena: Option<&mut Arena>) -> ApiDict {
     }
     copies.into_dict()
 }
-pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::String {
-    let msg = if !err.message.is_null() {
+/// Takes the raw C error message out of `err` (preserving arbitrary non-UTF8 bytes) and clears `err`.
+pub fn take_error_cstr(err: &mut ApiError) -> Option<std::ffi::CString> {
+    let msg = (!err.message.is_null()).then(|| {
         // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        fallback.to_owned()
-    };
+        unsafe { CStr::from_ptr(err.message.cast()) }.to_owned()
+    });
     clear_error(err);
     msg
+}
+pub fn take_error_message(err: &mut ApiError, fallback: &str) -> std::string::String {
+    take_error_cstr(err).map_or_else(
+        || fallback.to_owned(),
+        |msg| msg.to_string_lossy().into_owned(),
+    )
 }
 pub fn set_error(err: &mut ApiError, kind: i32, message: &[u8]) {
     assert_ne!(kind, -1);

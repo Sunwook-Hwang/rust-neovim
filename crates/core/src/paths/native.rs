@@ -61,6 +61,26 @@ pub fn text_in_directory<'a>(full: &'a CStr, dir: &CStr) -> Option<&'a CStr> {
 
 pub fn adjust_slashes(_path: *mut u8) {}
 
+/// Adjusts path separators in `bytes` in place on platforms that rewrite slashes (`slash_adjust`).
+pub fn adjust_slashes_bytes(_bytes: &mut [u8]) {
+    #[cfg(windows)]
+    {
+        if _bytes.len() > 2 && _bytes[0] == b'`' && _bytes[_bytes.len() - 1] == b'`' {
+            return;
+        }
+        if _bytes.windows(3).any(|w| w == b"://") {
+            return;
+        }
+        let normal = PATHSEP_BYTE;
+        let opposite = if normal == b'\\' { b'/' } else { b'\\' };
+        for b in _bytes {
+            if *b == opposite {
+                *b = normal;
+            }
+        }
+    }
+}
+
 pub fn backslash_filenames() -> bool {
     PLATFORM & super::BACKSLASH != 0
 }

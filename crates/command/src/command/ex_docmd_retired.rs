@@ -283,7 +283,6 @@ pub(super) use crate::upcalls_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend
 pub(super) use crate::upcalls_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 use crate::value::mbyte::retired::get_encoding_name;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
-pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 #[inline]
 pub(super) fn add_current_win_cmd_modifiers(buf: &mut [u8; 1024], multi_mods: &mut bool) -> usize {
     // SAFETY: `buf` is a writable `MAX_MOD_LEN`-sized buffer, `cmdmod` holds the modifiers of

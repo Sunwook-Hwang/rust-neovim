@@ -139,7 +139,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
     pub safe fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
     pub safe fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
-    pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
+    pub safe fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
     pub safe fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
     pub fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
@@ -339,17 +339,17 @@ mod link_test_stubs {
     crate::upcall_link_test_stubs! {
         safe:
         reovim_upcall_l6a_dump_dispatch_stats();
+        reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, &mut Error) -> V;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(&mut Error, bool);
     }
     crate::upcall_link_test_stubs! {
         reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
-        reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
         reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
         reovim_upcall_l6a_reovim_api_create_namespace_native(String) -> i64;
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
-        reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, E) -> V;
-        reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(E, bool);
                 reovim_upcall_l6a_reovim_api_win_config_winborder(*mut u8, E) -> bool;
     }
 }

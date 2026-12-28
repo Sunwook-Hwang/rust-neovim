@@ -88,10 +88,7 @@ impl StackEntry {
 enum ContainerKind {
     List(OwnedList),
     Dict(OwnedDict),
-    SpecialMap {
-        outer: Value,
-        list: &'static mut List,
-    },
+    SpecialMap(OwnedList),
 }
 
 impl ContainerKind {
@@ -100,14 +97,14 @@ impl ContainerKind {
     }
 
     fn is_dict(&self) -> bool {
-        matches!(self, Self::Dict(_) | Self::SpecialMap { .. })
+        matches!(self, Self::Dict(_) | Self::SpecialMap(_))
     }
 
     fn is_empty(&self) -> bool {
         match self {
             Self::List(list) => list.is_empty(),
             Self::Dict(dict) => dict.is_empty(),
-            Self::SpecialMap { list, .. } => list.is_empty(),
+            Self::SpecialMap(list) => list.is_empty(),
         }
     }
 
@@ -115,7 +112,7 @@ impl ContainerKind {
         match self {
             Self::List(list) => list.into(),
             Self::Dict(dict) => dict.into(),
-            Self::SpecialMap { outer, .. } => outer,
+            Self::SpecialMap(list) => wrap_special_map(list),
         }
     }
 }
@@ -193,9 +190,7 @@ impl<'a> JsonDecoder<'a> {
                 }
                 key.value.clear();
             }
-            ContainerKind::SpecialMap { list, .. }
-                if container.index == stack_len.wrapping_sub(2) =>
-            {
+            ContainerKind::SpecialMap(list) if container.index == stack_len.wrapping_sub(2) => {
                 if !object.colon {
                     self.slice_error_at(
                         c"E474: Expected colon before dictionary value: %.*s",
@@ -252,7 +247,7 @@ impl<'a> JsonDecoder<'a> {
                 }
                 self.stack.push(StackEntry::Value(object));
             }
-            ContainerKind::SpecialMap { .. } => {
+            ContainerKind::SpecialMap(_) => {
                 if !object.special && object.value.kind != STRING {
                     self.slice_error_at(c"E474: Expected string key: %.*s", self.pos);
                     object.value.clear();
@@ -892,8 +887,7 @@ pub fn decode_json_slice(buf: &[u8], result: &mut Value) -> i32 {
                 b'{' => {
                     let kind = if dec.next {
                         dec.next = false;
-                        let (outer, list) = decode_map_parts(-3);
-                        ContainerKind::SpecialMap { outer, list }
+                        ContainerKind::SpecialMap(OwnedList::with_capacity(-3))
                     } else {
                         ContainerKind::Dict(OwnedDict::new())
                     };
