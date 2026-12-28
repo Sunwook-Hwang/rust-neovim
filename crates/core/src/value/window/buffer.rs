@@ -1172,57 +1172,52 @@ fn read_buffer(
     };
     let silent = super::host::fileinfo_silent();
     let mut count = cur_buf.line_count();
-    let full_ptr = if stdin {
-        ptr::null_mut()
+    // Kept while the file is read: the autocommands can give the buffer another name.
+    let (full, name) = if stdin {
+        (None, None)
     } else {
-        cur_buf.text_ptr(buf::FULL_NAME)
+        (
+            cur_buf.read_cstr(buf::FULL_NAME),
+            cur_buf.read_cstr(buf::FNAME),
+        )
     };
-    let fname_ptr = if stdin {
-        ptr::null_mut()
+    let mut status = eval_retired::reovim_buffer_read_file(
+        full.as_deref(),
+        name.as_deref(),
+        count,
+        args,
+        flags,
+        silent,
+    );
+    if status == 1 {
+        loop {
+            count -= 1;
+            if count < 0 {
+                break;
+            }
+            super::host::delete_buffer_line(1);
+        }
     } else {
-        cur_buf.text_ptr(buf::FNAME)
-    };
-    // SAFETY: Main-thread read into `curbuf` via `reovim_buffer_read_file`.
-    unsafe {
-        let mut status = eval_retired::reovim_buffer_read_file(
-            (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
-            (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
-            count,
-            args,
-            flags,
-            silent,
-        );
-        if status == 1 {
-            loop {
-                count -= 1;
-                if count < 0 {
-                    break;
-                }
-                super::host::delete_buffer_line(1);
-            }
-        } else {
-            while super::host::curbuf_live().is_some_and(|b| b.line_count() > count) {
-                super::host::delete_buffer_line(count);
-            }
+        while super::host::curbuf_live().is_some_and(|b| b.line_count() > count) {
+            super::host::delete_buffer_line(count);
         }
-        if let Some(mut cw) = super::host::curwin_live_mut() {
-            let mut cursor = cw.read(win::CURSOR);
-            cursor.line = 1;
-            cursor.col = 0;
-            cw.write(win::CURSOR, cursor);
-        }
-        if stdin && let Some(cur_live) = super::host::curbuf_live() {
-            if !reovim_base::editor_globals::readonlymode()
-                && !super::host::is_buffer_empty(cur_live)
-            {
-                super::host::mark_buffer_changed(cur_live.as_ptr());
-            } else if status != 0 {
-                super::host::unchanged_buffer_full(cur_live, false, true);
-            }
-            super::host::stdin_post(&mut status);
-        }
-        status
     }
+    if let Some(mut cw) = super::host::curwin_live_mut() {
+        let mut cursor = cw.read(win::CURSOR);
+        cursor.line = 1;
+        cursor.col = 0;
+        cw.write(win::CURSOR, cursor);
+    }
+    if stdin && let Some(cur_live) = super::host::curbuf_live() {
+        if !reovim_base::editor_globals::readonlymode() && !super::host::is_buffer_empty(cur_live)
+        {
+            super::host::mark_buffer_changed(cur_live.as_ptr());
+        } else if status != 0 {
+            super::host::unchanged_buffer_full(cur_live, false, true);
+        }
+        super::host::stdin_post(&mut status);
+    }
+    status
 }
 static MODELINE_ENTERED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);

@@ -26,24 +26,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
     unsafe { crate::paths::retired::entry_full_name_save(fname, force) }
 }
 
-/// # Safety
-/// `line_count`/`is_binary` must be non-null writable.
-#[unsafe(export_name = "reovim_upcall_l2_fileio_decode_context")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
-    line_count: *mut i32,
-    is_binary: *mut bool,
-) {
-    // SAFETY: reads `buf::LINES` and `buf::BINARY` from the active buffer.
-    unsafe {
-        if let Some(live_b) = reovim_base::typed_refs::LiveBuffer::from_raw(
-            reovim_base::live_state::current_buffer_ptr(),
-        ) {
-            *line_count = live_b.read(reovim_base::typed_refs::buf::LINES);
-            *is_binary = live_b.read(reovim_base::typed_refs::buf::BINARY) != 0;
-        }
-    }
-}
-
 /// Forwards `filesystem::operations::os_file_mkdir` for `reovim-storage::filesystem_buffered`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_os_file_mkdir")]
 pub fn reovim_upcall_l2_fs_os_file_mkdir(path: &core::ffi::CStr, mode: i32) -> i32 {
@@ -119,13 +101,12 @@ pub extern "C-unwind" fn reovim_upcall_l2_ml_open_buffer() -> i32 {
 
 /// Runs `'charconvert'` conversion for `reovim-storage::fileio_read_stream`.
 #[unsafe(export_name = "reovim_upcall_l2_fileio_convert")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_convert(
-    name: *mut u8,
-    enc: *mut u8,
-    fd: *mut i32,
-) -> *mut u8 {
-    // SAFETY: Caller passes valid file name, encoding name, and fd pointer.
-    unsafe { crate::fileio::read_support::convert(name, enc, fd) }
+pub fn reovim_upcall_l2_fileio_convert(
+    name: &CStr,
+    encoding: &CStr,
+    fd: &mut i32,
+) -> Option<std::ffi::CString> {
+    crate::fileio::read_support::convert(name, encoding, fd)
 }
 
 /// Whether the program `name` can be run, for `reovim-storage::paths`.

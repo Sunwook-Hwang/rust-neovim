@@ -76,14 +76,6 @@ pub extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
     );
 }
 
-/// # Safety
-/// `name` is a C string. The caller of `reovim-storage` frees the canonical name.
-#[unsafe(export_name = "reovim_upcall_l3_enc_canonize")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8 {
-    // SAFETY: the caller gives a C string.
-    unsafe { crate::value::mbyte::reovim_enc_canonize(name.cast_mut()) }
-}
-
 /// Shows `text` as a message.
 #[unsafe(export_name = "reovim_upcall_l3_smsg")]
 pub fn reovim_upcall_l3_smsg(text: &[u8]) {

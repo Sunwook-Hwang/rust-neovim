@@ -1,19 +1,17 @@
 //! Buffer renaming, character conversion fallback and line preservation during reads.
-#[cfg(windows)]
-use crate::ffi::libc_ext::_close as close;
-#[cfg(not(windows))]
-use crate::ffi::libc_ext::close;
 use crate::{
-    allocation::reovim_xfree,
     autocmd::{dispatch::reovim_autocmd_do, groups::reovim_autocmd_group_exists},
-    filesystem::{open_path, operations::os_remove},
+    filesystem::{
+        descriptors::reovim_os_close as close, open_path, operations::os_remove, tempdir,
+    },
     storage::memline::{append_current_line, line_text, reovim_ml_delete_current, with_buf_line},
     upcalls_features::reovim_upcall_feat_ex_aborting,
     value::window::{reovim_do_modelines, setfname},
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{LiveBuffer, buf};
+use std::ffi::CString;
 
 #[inline(always)]
 pub(super) const fn events() -> [i32; 4] {
@@ -25,40 +23,36 @@ pub(super) const fn events() -> [i32; 4] {
     ]
 }
 
-pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated `name`/`enc` and writable `fd` on the main thread.
-    unsafe {
-        let mut temp = crate::filesystem::tempdir::tempname();
-        let error = if temp.is_null() {
-            Some(0)
-        } else {
+/// `readfile_charconvert()`: the file that 'charconvert' made of `name`, opened as `fd`. After an
+/// error, which is only a message, `fd` is `name` again.
+pub(crate) fn convert(name: &CStr, encoding: &CStr, fd: &mut i32) -> Option<CString> {
+    let open = |file: &CStr| open_path(file, super::retired::O_RDONLY, 0);
+    let mut temp = tempdir::next_name();
+    let error = match &temp {
+        None => Some(0),
+        Some(temp) => {
             close(*fd);
             *fd = -1;
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
-                CStr::from_ptr(enc.cast()),
-                c"utf-8",
-                CStr::from_ptr(name.cast()),
-                CStr::from_ptr(temp.cast()),
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
+                encoding, c"utf-8", name, temp,
             ) {
-                Some(1)
-            } else {
-                *fd = open_path(CStr::from_ptr(temp.cast()), super::retired::O_RDONLY, 0);
+                *fd = open(temp);
                 (*fd < 0).then_some(2)
-            }
-        };
-        if let Some(code) = error {
-            crate::message::msg_cstr(super::retired::read_conversion_error(code), 0);
-            if !temp.is_null() {
-                os_remove(CStr::from_ptr(temp.cast()));
-                reovim_xfree(temp.cast());
-                temp = ptr::null_mut();
+            } else {
+                Some(1)
             }
         }
-        if *fd < 0 {
-            *fd = open_path(CStr::from_ptr(name.cast()), super::retired::O_RDONLY, 0);
+    };
+    if let Some(code) = error {
+        crate::message::msg_cstr(super::retired::read_conversion_error(code), 0);
+        if let Some(temp) = temp.take() {
+            os_remove(&temp);
         }
-        temp
     }
+    if *fd < 0 {
+        *fd = open(name);
+    }
+    temp
 }
 pub(crate) fn set_name(name: Option<&CStr>, short: Option<&CStr>) -> bool {
     let renamed = BufferNumber::of_opt(crate::value::window::host::curbuf_live());

@@ -25,6 +25,13 @@ pub type EachName<'a> = &'a mut dyn FnMut(&core::ffi::CStr) -> bool;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim-core`.
 unsafe extern "Rust" {
     pub safe fn reovim_upcall_l3_smsg(text: &[u8]);
+    /// The file with the text of `name` in UTF-8 that 'charconvert' made, opened as `fd`. Without
+    /// one `fd` is the file `name` again, or below 0.
+    pub safe fn reovim_upcall_l2_fileio_convert(
+        name: &core::ffi::CStr,
+        encoding: &core::ffi::CStr,
+        fd: &mut i32,
+    ) -> Option<std::ffi::CString>;
     /// Screen cells of the character at the start of `text` at column `column`.
     pub safe fn reovim_upcall_l5c_win_chartabsize(
         window: reovim_base::typed_refs::LiveWindow<'_>,
@@ -143,8 +150,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
     pub safe fn reovim_upcall_opt_reovim_set_fileformat(format: i32, flags: i32);
-    /// Read current buffer line count and binary flag for `fileio_read_decode`.
-    pub fn reovim_upcall_l2_fileio_decode_context(line_count: *mut i32, is_binary: *mut bool);
     pub safe fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
     pub safe fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;
     #[cfg(unix)]
@@ -161,15 +166,8 @@ unsafe extern "C-unwind" {
     // PR A4i (`memline` core)
     pub fn reovim_upcall_l2_ml_error(kind: i32, b: *mut c_void, arg: i64);
     pub safe fn reovim_upcall_l2_ml_open_buffer() -> i32;
-    pub fn reovim_upcall_opt_reovim_get_fileformat(buf: *const c_void) -> i32;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    pub fn reovim_upcall_l3_enc_canonize(name: *const u8) -> *mut u8;
-    pub fn reovim_upcall_opt_reovim_get_fileformat_force(
-        buf: *const c_void,
-        eap: *const c_void,
-    ) -> i32;
     pub safe fn reovim_upcall_l5i_os_breakcheck();
-    pub fn reovim_upcall_l2_fileio_convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut u8;
     // PR A4k (`paths` core 9 modules)
     pub fn reovim_upcall_l4e_e_eval_to_string(a: *mut c_void, b: bool, c: bool) -> *mut c_void;
     pub fn reovim_upcall_l2_path_get_cmd_output(

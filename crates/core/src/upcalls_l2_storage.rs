@@ -23,7 +23,7 @@ unsafe extern "C-unwind" {
     // --- change ---
     pub safe fn reovim_upcall_l2s_change_save_format(buffer: &mut LiveBufferMut<'_>);
     pub safe fn reovim_upcall_l2s_change_line_marks(line: i32, count: i32, delete: bool);
-    pub fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
+    pub safe fn reovim_upcall_l2s_change_modified(buffer: *mut c_void);
     pub safe fn reovim_upcall_l2s_appended_lines_mark(lnum: i32, count: i32);
     pub safe fn reovim_upcall_l2s_deleted_lines_mark(lnum: i32, count: i32);
     pub safe fn reovim_upcall_l2s_inserted_bytes(

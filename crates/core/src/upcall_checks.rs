@@ -225,10 +225,6 @@ const _: () = {
     #[cfg(windows)]
     let _: unsafe extern "C-unwind" fn(*const u16, i32, *mut *mut u8) -> i32 =
         crate::upcall_exports_l0::reovim_upcall_l0_utf16_to_utf8;
-    let _: unsafe extern "C-unwind" fn(*mut i32, *mut bool) =
-        reovim_storage::upcalls::reovim_upcall_l2_fileio_decode_context;
-    let _: unsafe extern "C-unwind" fn(*mut i32, *mut bool) =
-        crate::upcall_exports_l2::reovim_upcall_l2_fileio_decode_context;
     let _: fn(&core::ffi::CStr, i32) -> i32 =
         reovim_storage::upcalls::reovim_upcall_l2_fs_os_file_mkdir;
     let _: fn(&core::ffi::CStr, i32) -> i32 =
@@ -268,14 +264,10 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_ml_open_buffer;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_ml_open_buffer;
-    let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_opt_reovim_get_fileformat;
     // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
-    let _: unsafe extern "C-unwind" fn(*const c_void, *const c_void) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_opt_reovim_get_fileformat_force;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut i32) -> Option<std::ffi::CString> =
         reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
-    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
+    let _: fn(&core::ffi::CStr, &core::ffi::CStr, &mut i32) -> Option<std::ffi::CString> =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_convert;
     // PR A4k (`paths` core 9 modules)
     let _: fn(&core::ffi::CStr, bool) -> bool =
@@ -341,10 +333,6 @@ const _: () = {
     let _: fn(&core::ffi::CStr) -> bool = reovim_text::upcalls::reovim_upcall_l3_directory_exists;
     let _: fn(&core::ffi::CStr) -> bool =
         crate::upcall_exports_l3::reovim_upcall_l3_directory_exists;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
-        reovim_storage::upcalls::reovim_upcall_l3_enc_canonize;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
-        crate::upcall_exports_l3::reovim_upcall_l3_enc_canonize;
     let _: fn(&[u8]) = reovim_storage::upcalls::reovim_upcall_l3_smsg;
     let _: fn(&[u8]) = reovim_text::upcalls::reovim_upcall_l3_smsg;
     let _: fn(&[u8]) = crate::upcall_exports_l3::reovim_upcall_l3_smsg;

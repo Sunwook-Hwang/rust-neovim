@@ -1,7 +1,7 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
 pub(crate) use reovim_storage::fileio_encoding;
 mod encoding {
-    use crate::{allocation::reovim_xfree, value::mbyte::reovim_enc_canonize};
+    use reovim_storage::fileio_encoding::canonical;
 
     fn build_enc_cmd(enc: &[u8]) -> Vec<u8> {
         let mut cmd = Vec::with_capacity(8 + enc.len());
@@ -70,13 +70,8 @@ mod encoding {
         let Some(name) = e.forced_encoding() else {
             return;
         };
-        // SAFETY: The name ends in a NUL; the canonical one is freed here.
-        unsafe {
-            let name = reovim_enc_canonize(name.as_ptr().cast_mut().cast());
-            let encoding = GivenValue::Text(core::ffi::CStr::from_ptr(name.cast()));
-            set_direct(id, encoding, 2, 0);
-            reovim_xfree(name.cast());
-        }
+        let name = canonical(name.to_bytes());
+        set_direct(id, GivenValue::Text(&name), 2, 0);
     }
 
     #[cfg(test)]

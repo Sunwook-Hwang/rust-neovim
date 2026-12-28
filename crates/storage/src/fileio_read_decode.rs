@@ -1,10 +1,8 @@
 //! Decode one readfile input block and preserve incomplete code units across reads.
-use crate::allocation::xrealloc;
 use crate::fileio_read_block::Block;
-use crate::upcalls::reovim_upcall_l2_fileio_decode_context;
-use core::{ptr, slice};
 use reovim_base::conversion::{Iconv, Stop};
 use reovim_base::mbyte::{char_value, head_off};
+use reovim_base::typed_refs::buf;
 use reovim_base::{
     grapheme::reovim_utf_byte2len,
     unicode::char2bytes_slice,
@@ -147,146 +145,115 @@ impl Decoder {
     }
 
     fn with_iconv(&self, block: &mut Block, iconv: &Iconv) -> bool {
-        // SAFETY: Caller provides a valid `Block` buffer with `cursor..cursor + capacity` writable. The text
-        // lies in front of the room for the result.
-        unsafe {
-            let mut input = block.cursor.cast_const();
-            let mut left = block.size as usize;
-            block.cursor = block.cursor.add(left);
-            let mut output = block.cursor;
-            let mut room = block.capacity as usize - left;
-            loop {
-                let step = iconv.step(
-                    slice::from_raw_parts(input, left),
-                    slice::from_raw_parts_mut(output, room),
-                );
-                input = input.add(step.read);
-                left -= step.read;
-                output = output.add(step.written);
-                room -= step.written;
-                if matches!(step.stop, None | Some(Stop::Incomplete)) && left <= block.carry.len() {
-                    break;
+        // The text lies in front of the room for the result.
+        let mut input = block.cursor;
+        let result = block.cursor + block.size as usize;
+        let mut output = result;
+        let mut room = block.capacity - block.size as usize;
+        loop {
+            let (text, target) = block.text.split_at_mut(result);
+            let at = output - result;
+            let step = iconv.step(&text[input..], &mut target[at..at + room]);
+            input += step.read;
+            output += step.written;
+            room -= step.written;
+            let left = result - input;
+            if matches!(step.stop, None | Some(Stop::Incomplete)) && left <= block.carry.len() {
+                break;
+            }
+            if self.retry {
+                return true;
+            }
+            if block.conv_error == 0 {
+                block.conv_error = self.line_in(&block.text[result..output]);
+            }
+            if left == 0 {
+                break;
+            }
+            if self.bad != DROP {
+                if room == 0 {
+                    // A platform converter can fill the reserved output area before an
+                    // invalid byte. Preserve the previous line, unread input and output.
+                    room = left.max(64);
+                    block.grow_to(output + room + 1);
                 }
+                block.text[output] = if self.bad == KEEP {
+                    block.text[input]
+                } else {
+                    self.bad as u8
+                };
+                output += 1;
+                room -= 1;
+            }
+            input += 1;
+        }
+        block.carry_len = result - input;
+        block.carry[..block.carry_len].copy_from_slice(&block.text[input..result]);
+        block.size = (output - result) as isize;
+        block.join_rest(result);
+        false
+    }
+
+    fn unicode(&self, block: &mut Block, flags: i32) -> bool {
+        let size = block.size as usize;
+        let little = flags & LITTLE != 0;
+        // The characters are read from the back and written to the end of the room, so that none is
+        // overwritten before it is read.
+        let limit = block.capacity;
+        let text = &mut block.text[block.cursor..block.cursor + limit];
+        let mut end = complete_prefix_len(&text[..size], flags, |b| {
+            reovim_utf_byte2len(i32::from(b)) as usize
+        });
+        if end < size {
+            block.carry_len = size - end;
+            block.carry[..size - end].copy_from_slice(&text[end..size]);
+        }
+        let mut dest = limit;
+        while end > 0 {
+            let mut invalid = false;
+            let mut code = if flags & LATIN1 != 0 {
+                end -= 1;
+                u32::from(text[end])
+            } else if flags & (UTF16 | UCS2) != 0 {
+                let (cp, inv) =
+                    decode_utf16_or_ucs2_back(&text[..size], &mut end, flags & UTF16 != 0, little);
+                invalid = inv;
+                cp
+            } else if flags & UCS4 != 0 {
+                decode_ucs4_back(&text[..size], &mut end, little)
+            } else {
+                end -= 1;
+                if text[end] < 0x80 {
+                    u32::from(text[end])
+                } else {
+                    let head = head_off(&text[..size], end);
+                    end -= head;
+                    invalid = head == 0;
+                    char_value(&text[end..size]) as u32
+                }
+            };
+            if invalid {
                 if self.retry {
                     return true;
                 }
                 if block.conv_error == 0 {
-                    let produced = if output > block.cursor {
-                        slice::from_raw_parts(
-                            block.cursor,
-                            output.offset_from(block.cursor) as usize,
-                        )
-                    } else {
-                        &[]
-                    };
-                    block.conv_error = self.line_in(produced);
+                    block.conv_error = self.line_in(&text[..end]);
                 }
-                if left == 0 {
-                    break;
+                if self.bad == DROP {
+                    continue;
                 }
-                if self.bad != DROP {
-                    if room == 0 {
-                        // A platform converter can fill the reserved output area before an
-                        // invalid byte. Preserve the previous line, unread input and output.
-                        let input_at = input.offset_from_unsigned(block.buffer);
-                        let start_at = block.cursor.offset_from_unsigned(block.buffer);
-                        let output_at = output.offset_from_unsigned(block.buffer);
-                        room = left.max(64);
-                        block.buffer = xrealloc(block.buffer.cast(), output_at + room + 1).cast();
-                        block.start = block.buffer;
-                        block.cursor = block.buffer.add(start_at);
-                        input = block.buffer.add(input_at);
-                        output = block.buffer.add(output_at);
-                    }
-                    output.write(if self.bad == KEEP {
-                        *input
-                    } else {
-                        self.bad as u8
-                    });
-                    output = output.add(1);
-                    room -= 1;
+                if self.bad != KEEP {
+                    code = self.bad as u32;
                 }
-                input = input.add(1);
-                left -= 1;
             }
-            ptr::copy(input, block.carry.as_mut_ptr(), left);
-            block.carry_len = left as i32;
-            block.start = block.cursor.sub(block.linerest as usize);
-            ptr::copy(block.buffer, block.start, block.linerest as usize);
-            block.size = output.offset_from(block.cursor);
-            false
+            let mut encoded = [0u8; 6];
+            let n = char2bytes_slice(code as i32, &mut encoded);
+            dest -= n;
+            text[dest..dest + n].copy_from_slice(&encoded[..n]);
         }
-    }
-
-    fn unicode(&self, block: &mut Block, flags: i32) -> bool {
-        // SAFETY: Caller provides a valid `Block` with `cursor..cursor + capacity` writable and `size <= capacity`.
-        unsafe {
-            let base = block.cursor;
-            let size = block.size as usize;
-            let little = flags & LITTLE != 0;
-            let input_slice = slice::from_raw_parts(base, size);
-            let mut end = complete_prefix_len(input_slice, flags, |b| {
-                reovim_utf_byte2len(i32::from(b)) as usize
-            });
-            if end < size {
-                let tail = size - end;
-                block.carry[..tail].copy_from_slice(&input_slice[end..size]);
-                block.carry_len = tail as i32;
-            }
-            let limit = base.add(block.capacity as usize);
-            let mut dest = limit;
-            while end > 0 {
-                let mut invalid = false;
-                let mut code = if flags & LATIN1 != 0 {
-                    end -= 1;
-                    u32::from(input_slice[end])
-                } else if flags & (UTF16 | UCS2) != 0 {
-                    let (cp, inv) = decode_utf16_or_ucs2_back(
-                        input_slice,
-                        &mut end,
-                        flags & UTF16 != 0,
-                        little,
-                    );
-                    invalid = inv;
-                    cp
-                } else if flags & UCS4 != 0 {
-                    decode_ucs4_back(input_slice, &mut end, little)
-                } else {
-                    end -= 1;
-                    if input_slice[end] < 0x80 {
-                        u32::from(input_slice[end])
-                    } else {
-                        let head = head_off(input_slice, end);
-                        end -= head;
-                        invalid = head == 0;
-                        char_value(&input_slice[end..]) as u32
-                    }
-                };
-                if invalid {
-                    if self.retry {
-                        return true;
-                    }
-                    if block.conv_error == 0 {
-                        block.conv_error = self.line_in(slice::from_raw_parts(base, end));
-                    }
-                    if self.bad == DROP {
-                        continue;
-                    }
-                    if self.bad != KEEP {
-                        code = self.bad as u32;
-                    }
-                }
-                let mut encoded = [0u8; 6];
-                let n = char2bytes_slice(code as i32, &mut encoded);
-                dest = dest.sub(n);
-                ptr::copy_nonoverlapping(encoded.as_ptr(), dest, n);
-            }
-            block.start = dest.sub(block.linerest as usize);
-            ptr::copy(block.buffer, block.start, block.linerest as usize);
-            block.cursor = dest;
-            block.size = limit.offset_from(dest);
-            false
-        }
+        block.size = (limit - dest) as isize;
+        block.join_rest(block.cursor + dest);
+        false
     }
 
     fn validate_slice(
@@ -309,7 +276,7 @@ impl Decoder {
             if len > left && !incomplete {
                 incomplete = pos > 0 || filesize > 0;
                 if pos > 0 {
-                    block.carry_len = left as i32;
+                    block.carry_len = left;
                     block.carry[..left].copy_from_slice(&bytes[pos..active_len]);
                     block.size -= left as isize;
                     break;
@@ -347,38 +314,88 @@ pub(crate) fn decode(
     filesize: i64,
     linecnt: i32,
 ) -> bool {
-    // SAFETY: Caller provides a valid `Block` and valid editor state.
-    unsafe {
-        let mut current_line_count = 0i32;
-        let mut is_binary = false;
-        reovim_upcall_l2_fileio_decode_context(&mut current_line_count, &mut is_binary);
-        let reader = Decoder {
-            lines_before: linecnt,
-            current_line_count,
-            retry: can_retry,
-            bad,
-        };
-        if iconv.is_some_and(|iconv| reader.with_iconv(block, iconv)) {
-            return true;
-        }
-        if flags != 0 {
-            reader.unicode(block, flags)
-        } else if !is_binary {
-            let bytes = if block.size <= 0 {
-                &mut []
-            } else {
-                slice::from_raw_parts_mut(block.cursor, block.size as usize)
-            };
-            reader.validate_slice(bytes, block, iconv.is_some(), filesize)
-        } else {
-            false
-        }
+    let (current_line_count, is_binary) = reovim_base::live_state::current_buffer()
+        .map_or((0, false), |current| {
+            (current.read(buf::LINES), current.read(buf::BINARY) != 0)
+        });
+    let reader = Decoder {
+        lines_before: linecnt,
+        current_line_count,
+        retry: can_retry,
+        bad,
+    };
+    if iconv.is_some_and(|iconv| reader.with_iconv(block, iconv)) {
+        return true;
+    }
+    if flags != 0 {
+        reader.unicode(block, flags)
+    } else if !is_binary {
+        // The text is out of the block while it is checked: the carry and the counts are changed.
+        let mut text = core::mem::take(&mut block.text);
+        let unread = block.cursor..block.cursor + block.size.max(0) as usize;
+        let retry = reader.validate_slice(&mut text[unread], block, iconv.is_some(), filesize);
+        block.text = text;
+        retry
+    } else {
+        false
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decoder(bad: i32) -> Decoder {
+        Decoder {
+            lines_before: 1,
+            current_line_count: 1,
+            retry: false,
+            bad,
+        }
+    }
+
+    /// A block with the incomplete line `rest` and `read` behind it.
+    fn block(rest: &[u8], read: &[u8], capacity: usize) -> Block {
+        let mut text = [rest, read].concat();
+        text.resize(rest.len() + capacity + 1, 0);
+        Block {
+            text,
+            cursor: rest.len(),
+            size: read.len() as isize,
+            capacity,
+            linerest: rest.len(),
+            ..Block::default()
+        }
+    }
+
+    fn line(block: &Block) -> &[u8] {
+        &block.text[block.start..block.cursor + block.size as usize]
+    }
+
+    #[test]
+    fn unicode_joins_the_incomplete_line_and_carries_half_a_character() {
+        let mut latin1 = block(b"rest", b"a\xe9", 4);
+        assert!(!decoder(KEEP).unicode(&mut latin1, LATIN1));
+        assert_eq!(line(&latin1), "restaé".as_bytes());
+
+        let mut utf16 = block(b"x", &[0x41, 0, 0x3d, 0xd8], 6);
+        assert!(!decoder(KEEP).unicode(&mut utf16, UTF16 | LITTLE));
+        assert_eq!(line(&utf16), b"xA");
+        assert_eq!(&utf16.carry[..utf16.carry_len], &[0x3d, 0xd8]);
+    }
+
+    #[test]
+    fn iconv_joins_the_incomplete_line_and_grows_for_a_bad_byte() {
+        let iconv = Iconv::open(b"utf-8", b"euc-jp").expect("the C library knows EUC-JP");
+        let mut good = block(b"rest", b"\xa4\xa2\n", 24);
+        assert!(!decoder(i32::from(b'?')).with_iconv(&mut good, &iconv));
+        assert_eq!(line(&good), "restあ\n".as_bytes());
+
+        let mut bad = block(b"r", b"\xff", 1);
+        assert!(!decoder(i32::from(b'?')).with_iconv(&mut bad, &iconv));
+        assert_eq!(line(&bad), b"r?");
+        assert_eq!(bad.conv_error, 1);
+    }
 
     #[test]
     fn complete_prefix_len_handles_utf8_utf16_ucs4() {

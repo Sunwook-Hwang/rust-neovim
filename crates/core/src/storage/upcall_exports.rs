@@ -66,7 +66,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_change_save_format(
     super::change::change_save_format(buffer);
 }
 upcall_export!(safe reovim_upcall_l2s_change_line_marks, (line: i32, count: i32, delete: bool), super::change::reovim_change_line_marks(line, count, delete));
-upcall_export!(reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::change::notify::reovim_change_modified(buffer));
+upcall_export!(safe reovim_upcall_l2s_change_modified, (buffer: *mut c_void), super::change::notify::reovim_change_modified(buffer));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l2s_changed_lines(
     buf: LiveBuffer<'_>,

@@ -1,6 +1,7 @@
 //! Input encoding selection and Unicode byte-order marks.
-use crate::upcalls::reovim_upcall_l3_enc_canonize;
 use core::ffi::CStr;
+use reovim_base::encoding;
+use std::ffi::CString;
 
 pub const LATIN1: i32 = 1;
 pub const UTF8: i32 = 2;
@@ -54,23 +55,22 @@ pub(crate) fn detect_bom(prefix: &[u8], flags: i32) -> (Option<&'static CStr>, i
     }
 }
 
-/// nvim's `get_fio_flags()`: how the encoding `name` is read and written; the one of 'encoding' when
-/// it is empty.
+/// `get_fio_flags()`: how text in the encoding `name` is converted while it is read and written. The
+/// empty name is 'encoding'.
 pub fn encoding_flags(name: &CStr) -> i32 {
-    let props = if name.is_empty() {
-        reovim_base::encoding::props(reovim_base::option_values::ENCODING.read().to_bytes())
+    encoding_flags_from_props(if name.is_empty() {
+        encoding::props(reovim_base::option_values::ENCODING.read().to_bytes())
     } else {
-        reovim_base::encoding::props(name.to_bytes())
-    };
-    encoding_flags_from_props(props)
+        encoding::props(name.to_bytes())
+    })
 }
 
-/// nvim's `need_conversion()`: whether a file in the encoding `name` is not read as it is.
+/// `need_conversion()`: whether text in the encoding `name` is another one than the editor keeps.
 pub fn need_conversion(name: &CStr) -> bool {
-    let enc = reovim_base::option_values::ENCODING.read();
+    let own = reovim_base::option_values::ENCODING.read();
     !name.is_empty()
-        && name != &*enc
-        && conversion_needed(encoding_flags(&enc), encoding_flags(name))
+        && *name != *own
+        && conversion_needed(encoding_flags(&own), encoding_flags(name))
 }
 
 /// Splits the next comma-separated encoding prefix from `bytes`, returning
@@ -85,24 +85,16 @@ fn split_next_encoding(bytes: &[u8]) -> Option<(&[u8], usize)> {
     }
 }
 
-pub(crate) fn next_encoding_from_list(list: &CStr, offset: &mut usize) -> Option<*mut u8> {
-    let bytes = list.to_bytes().get(*offset..)?;
-    let (part, advance) = split_next_encoding(bytes)?;
-    let owned = if part.len() < bytes.len() {
-        let mut portion = Vec::with_capacity(part.len() + 1);
-        portion.extend_from_slice(part);
-        portion.push(0);
-        Some(portion)
-    } else {
-        None
-    };
-    let ptr = match &owned {
-        Some(portion) => portion.as_ptr(),
-        None => list.to_bytes_with_nul()[*offset..].as_ptr(),
-    };
+/// The canonical name of the encoding at `offset` of the option value `list`, or `None` at its end.
+pub(crate) fn next_encoding_from_list(list: &CStr, offset: &mut usize) -> Option<CString> {
+    let (part, advance) = split_next_encoding(list.to_bytes().get(*offset..)?)?;
     *offset += advance;
-    // SAFETY: `ptr` points to a NUL-terminated byte slice (`owned` or a suffix of `list`).
-    Some(unsafe { reovim_upcall_l3_enc_canonize(ptr) })
+    Some(canonical(part))
+}
+
+/// `enc_canonize()` as a C string.
+pub fn canonical(name: &[u8]) -> CString {
+    CString::new(encoding::canonize(name)).unwrap_or_default()
 }
 
 #[cfg(test)]

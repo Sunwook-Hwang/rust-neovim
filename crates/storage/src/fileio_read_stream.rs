@@ -5,20 +5,16 @@ use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
 use crate::filesystem_descriptors::read_eintr_slice;
 use crate::memline::{
-    ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, reovim_ml_get,
-    reovim_ml_length,
+    ml_append_bulk_current, ml_attach_large_file_current, reovim_ml_delete_current, with_buf_line,
 };
 use crate::undo::metadata::has_undofile;
 use crate::upcalls::{
-    reovim_upcall_l2_fileio_convert, reovim_upcall_l3_enc_canonize as reovim_enc_canonize,
-    reovim_upcall_l3_os_remove as reovim_os_remove, reovim_upcall_l5i_os_breakcheck,
-    reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat,
-    reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force,
+    reovim_upcall_l2_fileio_convert, reovim_upcall_l3_os_remove as reovim_os_remove,
+    reovim_upcall_l5i_os_breakcheck,
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
 use reovim_base::conversion::Iconv;
 use reovim_base::{
-    allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     sha256::{Context, reovim_sha256_start},
     typed_refs::{LiveBuffer, LiveBufferMut, buf},
 };
@@ -31,10 +27,8 @@ fn read_rewind(fd: i32) -> bool {
     seek_fd(fd, 0) == 0
 }
 
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
+use std::{borrow::Cow, ffi::CString};
 const UCS_BOM: i32 = 0x4000;
 
 /// Copies a memline slice into a raw read buffer, restoring embedded NUL bytes from `b'\n'`.
@@ -46,7 +40,10 @@ fn copy_memline_chunk_to_raw(src: &[u8], dst: &mut [u8]) {
 
 /// Returns `true` when `size + linerest + 1` would overflow `isize` or exceed `i32::MAX`.
 #[inline]
-fn block_size_overflows(size: isize, linerest: isize) -> bool {
+fn block_size_overflows(size: isize, linerest: usize) -> bool {
+    let Ok(linerest) = isize::try_from(linerest) else {
+        return true;
+    };
     size < 0
         || size
             .checked_add(linerest)
@@ -110,11 +107,10 @@ pub struct ForcedReading {
     /// `++ff`, or 0.
     pub format: i32,
     /// `++enc`
-    pub encoding: Option<std::ffi::CString>,
+    pub encoding: Option<CString>,
 }
-pub struct Input {
-    pub name: *mut u8,
-    pub cmd: *mut c_void,
+pub struct Input<'a> {
+    pub name: Option<&'a CStr>,
     pub forced: ForcedReading,
     pub from: i32,
     pub skip: i32,
@@ -125,7 +121,7 @@ pub struct Input {
     pub formats: Formats,
     pub set_options: bool,
 }
-impl Input {
+impl Input<'_> {
     pub fn newfile(&self) -> bool {
         self.flags & 1 != 0
     }
@@ -142,12 +138,13 @@ impl Input {
         self.flags & 0x40 != 0
     }
 }
-#[repr(C)]
+/// What the read left behind. The last line, when it has no end, is `start..cursor` of `text`, which
+/// has at least one byte more.
 pub struct Output {
-    pub buffer: *mut u8,
-    pub cursor: *mut u8,
-    pub start: *mut u8,
-    pub tail: isize,
+    pub text: Vec<u8>,
+    pub cursor: usize,
+    pub start: usize,
+    pub tail: usize,
     pub fd: i32,
     pub line: i32,
     pub remaining: i32,
@@ -158,11 +155,11 @@ pub struct Output {
     pub illegal: i32,
     pub bad: i32,
     pub bytes: i64,
-    pub encoding: *mut u8,
-    pub temp: *mut u8,
+    pub encoding: Cow<'static, CStr>,
+    /// The file that 'charconvert' made.
+    pub temp: Option<CString>,
     pub iconv: Option<Iconv>,
     pub error: bool,
-    pub owned: bool,
     pub converted: bool,
     pub not_converted: bool,
     pub read_undo: bool,
@@ -171,9 +168,9 @@ pub struct Output {
 impl Default for Output {
     fn default() -> Self {
         Self {
-            buffer: ptr::null_mut(),
-            cursor: ptr::null_mut(),
-            start: ptr::null_mut(),
+            text: Vec::new(),
+            cursor: 0,
+            start: 0,
             tail: 0,
             fd: 0,
             line: 0,
@@ -185,11 +182,10 @@ impl Default for Output {
             illegal: 0,
             bad: 0,
             bytes: 0,
-            encoding: ptr::null_mut(),
-            temp: ptr::null_mut(),
+            encoding: Cow::Borrowed(c""),
+            temp: None,
             iconv: None,
             error: false,
-            owned: false,
             converted: false,
             not_converted: false,
             read_undo: false,
@@ -213,28 +209,85 @@ impl PendingEncodings {
         matches!(self, Self::Empty)
     }
 
-    fn next(&mut self, fileencodings: &CStr) -> (*mut u8, bool) {
-        let maybe = match self {
+    fn next(&mut self, fileencodings: &CStr) -> Cow<'static, CStr> {
+        let next = match self {
             Self::Empty => None,
             Self::Static(list, offset) => next_encoding_from_list(list, offset),
             Self::FileEncodings(offset) => next_encoding_from_list(fileencodings, offset),
         };
-        match maybe {
-            Some(enc) => (enc, true),
-            None => {
+        next.map_or_else(
+            || {
                 *self = Self::Empty;
-                (c"".as_ptr().cast_mut().cast(), false)
-            }
-        }
+                Cow::Borrowed(c"")
+            },
+            Cow::Owned,
+        )
     }
 }
 
-pub struct Stream<'a> {
-    input: &'a mut Input,
+/// `get_fileformat()` of a buffer that is not binary.
+fn format_named_by(first_byte: u8) -> i32 {
+    match first_byte {
+        b'u' => read_lines::UNIX,
+        b'm' => read_lines::MAC,
+        _ => read_lines::DOS,
+    }
+}
+
+/// The text of the current buffer as the bytes of a file, which `:recover` and a filter read.
+struct BufferText {
+    line: i32,
+    col: usize,
+    /// The last line to read.
+    last: i32,
+}
+
+impl BufferText {
+    fn rewind(&mut self) {
+        self.line = 1;
+        self.col = 0;
+    }
+
+    fn fill(&mut self, out: &mut [u8]) -> isize {
+        if self.line > self.last || out.is_empty() {
+            return 0;
+        }
+        let current = reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
+        let mut total = 0;
+        loop {
+            let dst = &mut out[total..];
+            let (left, take) = with_buf_line(current, self.line, |line| {
+                let src = &line[self.col..];
+                let take = src.len().min(dst.len());
+                copy_memline_chunk_to_raw(&src[..take], &mut dst[..take]);
+                (src.len(), take)
+            });
+            let full = left >= dst.len();
+            total += take;
+            if full {
+                self.col += take;
+                break;
+            }
+            out[total] = b'\n';
+            total += 1;
+            self.col = 0;
+            self.line += 1;
+            if self.line > self.last {
+                if current.read(buf::EOL) == 0 {
+                    total -= 1;
+                }
+                break;
+            }
+        }
+        total as isize
+    }
+}
+
+pub struct Stream<'a, 'n> {
+    input: &'a mut Input<'n>,
     state: Output,
     block: Block,
-    buffer_line: i32,
-    buffer_col: i32,
+    buffer_text: BufferText,
     skip: i32,
     /// Keeps `'fileencodings'` pinned across retries even if `'charconvert'` mutates the option.
     fileencodings: reovim_base::option_values::OptionTextRef,
@@ -248,16 +301,10 @@ pub struct Stream<'a> {
     reuse: bool,
 }
 #[cfg(unix)]
-enum FastPathEnc {
-    Unchanged,
-    Static(&'static CStr),
-    Owned(Vec<u8>),
-}
-
-#[cfg(unix)]
 struct FastPathEncoding {
     bom_len: usize,
-    enc: FastPathEnc,
+    /// The encoding to go on with, when it is not the one that was tried.
+    enc: Option<Cow<'static, CStr>>,
     next_cursor: PendingEncodings,
     /// `++enc=ucs-bom` of a text without BOM: there is nothing to convert from.
     not_converted: bool,
@@ -276,33 +323,17 @@ struct LargeFilePlan {
 
 #[cfg(unix)]
 impl FastPathEncoding {
-    fn commit(self, stream: &mut Stream<'_>, current: &mut LiveBufferMut<'_>) {
+    fn commit(self, stream: &mut Stream<'_, '_>, current: &mut LiveBufferMut<'_>) {
         if self.bom_len > 0 && stream.input.set_options {
             current.write(buf::BOM, 1);
             current.write(buf::START_BOM, 1);
         }
         stream.state.not_converted |= self.not_converted;
-        // SAFETY: `reovim_xmemdupz` / `reovim_xfree` transfer ownership of NUL-terminated
-        // `stream.state.encoding` buffers on the editor main thread.
-        unsafe {
-            let updated = match self.enc {
-                FastPathEnc::Unchanged => None,
-                FastPathEnc::Static(cstr) => Some((cstr.as_ptr().cast_mut().cast(), false)),
-                FastPathEnc::Owned(bytes) => Some((
-                    reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast(),
-                    true,
-                )),
-            };
-            if let Some((enc_ptr, owned)) = updated {
-                if stream.state.owned {
-                    reovim_xfree(stream.state.encoding.cast());
-                }
-                stream.state.encoding = enc_ptr;
-                stream.state.owned = owned;
-                stream.next = self.next_cursor;
-                stream.fio = 0;
-                stream.state.converted = false;
-            }
+        if let Some(encoding) = self.enc {
+            stream.state.encoding = encoding;
+            stream.next = self.next_cursor;
+            stream.fio = 0;
+            stream.state.converted = false;
         }
     }
 }
@@ -313,361 +344,271 @@ enum Action {
     Retry,
     Stop,
 }
-impl<'a> Stream<'a> {
-    /// # Safety
-    /// Caller constructs `Stream` on the editor main thread with a valid `Input` and live current buffer.
-    pub unsafe fn new(input: &'a mut Input) -> Self {
-        // SAFETY: Upheld by caller; current buffer and global pointers are live on the main thread.
-        unsafe {
-            let mut current =
-                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
-            let mut state = Output {
-                fd: input.fd,
-                line: input.from,
-                format_error: read_lines::UNKNOWN,
-                iconv: None,
-                bad: i32::from(b'?'),
-                ..Output::default()
-            };
-            if input.forced.bad_char != 0 {
-                state.bad = input.forced.bad_char;
-                if input.set_options {
-                    current.write(buf::BAD_CHAR, state.bad);
-                }
-            } else {
-                current.write(buf::BAD_CHAR, 0);
+
+/// Whether a text in this encoding can start with a byte order mark that says more.
+fn may_have_bom(encoding: &CStr) -> bool {
+    matches!(encoding.to_bytes().first(), None | Some(b'u'))
+}
+
+impl<'a, 'n> Stream<'a, 'n> {
+    pub fn new(input: &'a mut Input<'n>) -> Self {
+        let mut current =
+            reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
+        let mut state = Output {
+            fd: input.fd,
+            line: input.from,
+            format_error: read_lines::UNKNOWN,
+            iconv: None,
+            bad: i32::from(b'?'),
+            ..Output::default()
+        };
+        if input.forced.bad_char != 0 {
+            state.bad = input.forced.bad_char;
+            if input.set_options {
+                current.write(buf::BAD_CHAR, state.bad);
             }
-            let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
-            let mut next = PendingEncodings::Empty;
-            let forced = input.forced.encoding.is_some();
-            if let Some(name) = &input.forced.encoding {
-                state.encoding = reovim_enc_canonize(name.as_ptr().cast_mut().cast());
-                state.owned = true;
-            } else if current.read(buf::BINARY) != 0 {
-                state.encoding = c"".as_ptr().cast_mut().cast();
-            } else if current.read(buf::HELP) {
-                next = PendingEncodings::Static(c"latin1", 0);
-                state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if fileencodings.is_empty() {
-                state.encoding = current.text_ptr(buf::FILEENCODING);
-            } else {
-                next = PendingEncodings::FileEncodings(0);
-                let (enc, owned) = next.next(&fileencodings);
-                state.encoding = enc;
-                state.owned = owned;
+        } else {
+            current.write(buf::BAD_CHAR, 0);
+        }
+        let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
+        let mut next = PendingEncodings::Empty;
+        let forced = input.forced.encoding.is_some();
+        if let Some(name) = &input.forced.encoding {
+            state.encoding = Cow::Owned(canonical(name.to_bytes()));
+        } else if current.read(buf::BINARY) != 0 {
+            state.encoding = Cow::Borrowed(c"");
+        } else if current.read(buf::HELP) {
+            next = PendingEncodings::Static(c"latin1", 0);
+            state.encoding = Cow::Borrowed(c"utf-8");
+        } else if fileencodings.is_empty() {
+            if let Some(name) = current.read_cstr(buf::FILEENCODING) {
+                state.encoding = Cow::Owned(CStr::to_owned(&name));
             }
-            Self {
-                input,
-                state,
-                block: Block::default(),
-                buffer_line: 1,
-                buffer_col: 0,
-                skip: 0,
-                fileencodings,
-                next,
-                fio: 0,
-                forced,
-                advance: false,
-                tried_iconv: false,
-                rewind: false,
-                keep_format: false,
-                reuse: false,
-            }
+        } else {
+            next = PendingEncodings::FileEncodings(0);
+            state.encoding = next.next(&fileencodings);
+        }
+        let buffer_text = BufferText {
+            line: 1,
+            col: 0,
+            last: input.from,
+        };
+        Self {
+            input,
+            state,
+            block: Block::default(),
+            buffer_text,
+            skip: 0,
+            fileencodings,
+            next,
+            fio: 0,
+            forced,
+            advance: false,
+            tried_iconv: false,
+            rewind: false,
+            keep_format: false,
+            reuse: false,
         }
     }
     fn prepare(&mut self) -> Action {
-        // SAFETY: `Stream` was constructed on the main thread with a live current buffer and valid `Input`.
-        unsafe {
-            let mut curbuf =
-                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
-            let s = &mut self.state;
-            let i = &self.input;
-            if self.rewind {
-                if i.buffer() {
-                    self.buffer_line = 1;
-                    self.buffer_col = 0;
-                } else if i.stdin() || !read_rewind(s.fd) {
-                    s.error = true;
-                    return Action::Stop;
-                }
-                while s.line > i.from {
-                    reovim_ml_delete_current(s.line, 0);
-                    s.line -= 1;
-                }
-                self.rewind = false;
-                if i.set_options {
-                    curbuf.write(buf::BOM, 0);
-                    curbuf.write(buf::START_BOM, 0);
-                }
+        let mut curbuf =
+            reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
+        let s = &mut self.state;
+        let i = &self.input;
+        if self.rewind {
+            if i.buffer() {
+                self.buffer_text.rewind();
+            } else if i.stdin() || !read_rewind(s.fd) {
+                s.error = true;
+                return Action::Stop;
+            }
+            while s.line > i.from {
+                reovim_ml_delete_current(s.line, 0);
+                s.line -= 1;
+            }
+            self.rewind = false;
+            if i.set_options {
+                curbuf.write(buf::BOM, 0);
+                curbuf.write(buf::START_BOM, 0);
+            }
+            self.block.conv_error = 0;
+        }
+        if self.keep_format {
+            self.keep_format = false;
+        } else if i.forced.format != 0 {
+            // get_fileformat_force(): `++ff` counts before a binary buffer.
+            s.format = format_named_by(u8::try_from(i.forced.format).unwrap_or(0));
+            self.input.formats = Formats {
+                unix: 0,
+                dos: 0,
+                mac: 0,
+            };
+        } else if curbuf.read(buf::BINARY) != 0 {
+            s.format = read_lines::UNIX;
+        } else if reovim_base::option_values::FILEFORMATS.first_byte() == 0 {
+            s.format = format_named_by(curbuf.as_ref().first_byte(buf::FORMAT));
+        } else {
+            s.format = read_lines::UNKNOWN;
+        }
+        s.iconv = None;
+        if self.advance {
+            self.advance = false;
+            if self.forced {
+                s.not_converted = true;
                 self.block.conv_error = 0;
             }
-            if self.keep_format {
-                self.keep_format = false;
-            } else if i.forced.format != 0 {
-                s.format = reovim_get_fileformat_force(curbuf.as_ptr(), i.cmd);
-                self.input.formats = Formats {
-                    unix: 0,
-                    dos: 0,
-                    mac: 0,
-                };
-            } else if curbuf.read(buf::BINARY) != 0 {
-                s.format = read_lines::UNIX;
-            } else if reovim_base::option_values::FILEFORMATS.first_byte() == 0 {
-                s.format = reovim_get_fileformat(curbuf.as_ptr());
+            s.encoding = if self.forced || self.next.is_empty() {
+                Cow::Borrowed(c"")
             } else {
-                s.format = read_lines::UNKNOWN;
+                self.next.next(&self.fileencodings)
+            };
+            if let Some(temp) = s.temp.take() {
+                reovim_os_remove(&temp);
             }
-            s.iconv = None;
-            if self.advance {
-                self.advance = false;
-                if s.owned {
-                    reovim_xfree(s.encoding.cast());
-                }
-                if self.forced {
-                    s.not_converted = true;
-                    self.block.conv_error = 0;
-                }
-                if self.forced || self.next.is_empty() {
-                    s.encoding = c"".as_ptr().cast_mut().cast();
-                    s.owned = false;
-                } else {
-                    let (enc, owned) = self.next.next(&self.fileencodings);
-                    s.encoding = enc;
-                    s.owned = owned;
-                }
-                if !s.temp.is_null() {
-                    reovim_os_remove(CStr::from_ptr(s.temp.cast()));
-                    reovim_xfree(s.temp.cast());
-                    s.temp = ptr::null_mut();
-                }
+        }
+        self.fio = 0;
+        s.converted = need_conversion(&s.encoding);
+        if s.converted {
+            self.fio = if *s.encoding == *c"ucs-bom" {
+                UCS_BOM
+            } else {
+                encoding_flags(&s.encoding)
+            };
+            if self.fio == 0 && !self.tried_iconv {
+                s.iconv = Iconv::open(b"utf-8", s.encoding.to_bytes());
             }
-            self.fio = 0;
-            s.converted = need_conversion(CStr::from_ptr(s.encoding.cast()));
-            if s.converted {
-                self.fio = if CStr::from_ptr(s.encoding.cast()) == c"ucs-bom" {
-                    UCS_BOM
-                } else {
-                    encoding_flags(CStr::from_ptr(s.encoding.cast()))
-                };
-                if self.fio == 0 && !self.tried_iconv {
-                    s.iconv = Iconv::open(
-                        b"utf-8",
-                        core::ffi::CStr::from_ptr(s.encoding.cast()).to_bytes(),
-                    );
-                }
-                if self.fio == 0 && s.iconv.is_none() {
-                    if !self.input.stdin()
-                        && !self.input.buffer()
-                        && reovim_base::option_values::CHARCONVERT.first_byte() != 0
-                        && !self.input.fifo()
-                    {
-                        self.tried_iconv = false;
-                        if s.temp.is_null() {
-                            s.temp = reovim_upcall_l2_fileio_convert(
-                                self.input.name,
-                                s.encoding,
-                                &mut s.fd,
-                            );
-                        }
-                        if !s.temp.is_null() {
-                            return Action::Run;
-                        }
-                        if s.fd < 0 {
-                            reovim_base::upcalls::emsg_cstr(
-                                c"E202: Conversion made file unreadable!",
-                            );
-                            s.error = true;
-                            return Action::Stop;
-                        }
+            if self.fio == 0 && s.iconv.is_none() {
+                if !self.input.stdin()
+                    && !self.input.buffer()
+                    && reovim_base::option_values::CHARCONVERT.first_byte() != 0
+                    && !self.input.fifo()
+                {
+                    self.tried_iconv = false;
+                    if s.temp.is_none() {
+                        s.temp = reovim_upcall_l2_fileio_convert(
+                            self.input.name.unwrap_or_default(),
+                            &s.encoding,
+                            &mut s.fd,
+                        );
                     }
-                    self.advance = true;
-                    return Action::Retry;
-                }
-            }
-            Action::Run
-        }
-    }
-    fn fill_from_buffer(&mut self, out: &mut [u8]) -> isize {
-        if self.buffer_line > self.input.from || out.is_empty() {
-            return 0;
-        }
-
-        // SAFETY: Current buffer memline is live on the editor main thread.
-        unsafe {
-            let mut total = 0;
-            loop {
-                let line_len = reovim_ml_length(self.buffer_line) as usize;
-                let line_bytes =
-                    core::slice::from_raw_parts(reovim_ml_get(self.buffer_line), line_len);
-                let src = &line_bytes[self.buffer_col as usize..];
-                let dst = &mut out[total..];
-                let take = src.len().min(dst.len());
-                copy_memline_chunk_to_raw(&src[..take], &mut dst[..take]);
-                total += take;
-                if src.len() >= dst.len() {
-                    self.buffer_col += take as i32;
-                    break;
-                }
-                out[total] = b'\n';
-                total += 1;
-                self.buffer_col = 0;
-                self.buffer_line += 1;
-                if self.buffer_line > self.input.from {
-                    let curbuf =
-                        reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
-                    if curbuf.read(buf::EOL) == 0 {
-                        total -= 1;
+                    if s.temp.is_some() {
+                        return Action::Run;
                     }
-                    break;
+                    if s.fd < 0 {
+                        reovim_base::upcalls::emsg_cstr(c"E202: Conversion made file unreadable!");
+                        s.error = true;
+                        return Action::Stop;
+                    }
                 }
+                self.advance = true;
+                return Action::Retry;
             }
-            total as isize
         }
+        Action::Run
     }
     fn refill(&mut self, can_retry: bool) -> Action {
-        // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
-        unsafe {
-            let mut curbuf =
-                reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
-            let b = &mut self.block;
-            if !self.reuse {
-                b.size = (BLOCK + b.linerest).min(0x100000);
+        let mut curbuf =
+            reovim_base::live_state::current_buffer_mut().expect("curbuf must be non-null");
+        let b = &mut self.block;
+        if !self.reuse {
+            b.size = (BLOCK + b.linerest as isize).min(0x100000);
+        }
+        if block_size_overflows(b.size, b.linerest) {
+            self.state.splits += 1;
+            b.split_line();
+        } else if !self.reuse {
+            if !b.make_room() {
+                self.state.error = true;
+                return Action::Stop;
             }
-            if block_size_overflows(b.size, b.linerest) {
-                self.state.splits += 1;
-                *b.cursor = b'\n';
-                b.size = 1;
-            } else if !self.reuse {
-                let min_size = 10.max(b.carry_len as isize + 1);
-                let mut allocation = ptr::null_mut::<u8>();
-                while b.size >= min_size {
-                    allocation =
-                        reovim_verbose_try_malloc((b.size + b.linerest + 1) as usize).cast();
-                    if !allocation.is_null() {
-                        break;
-                    }
-                    b.size /= 2;
-                }
-                if allocation.is_null() {
-                    self.state.error = true;
-                    return Action::Stop;
-                }
-                let linerest = b.linerest as usize;
-                let alloc_len = (b.size + b.linerest + 1) as usize;
-                let alloc_buf = core::slice::from_raw_parts_mut(allocation, alloc_len);
-                if linerest != 0 {
-                    let prev_tail =
-                        core::slice::from_raw_parts(b.cursor.offset(-b.linerest), linerest);
-                    alloc_buf[..linerest].copy_from_slice(prev_tail);
-                }
-                reovim_xfree(b.buffer.cast());
-                b.buffer = allocation;
-                b.start = allocation;
-                b.capacity = b.size as i32;
-                let read_budget = scaled_read_budget(b.size, self.state.iconv.is_some(), self.fio);
-                let carry_len = b.carry_len as usize;
-                if carry_len > 0 {
-                    alloc_buf[linerest..linerest + carry_len]
-                        .copy_from_slice(&b.carry[..carry_len]);
-                }
-                let read_len = (read_budget - carry_len as isize).max(0) as usize;
-                let read_dst =
-                    &mut alloc_buf[linerest + carry_len..linerest + carry_len + read_len];
-                let size = if self.input.buffer() {
-                    self.fill_from_buffer(read_dst)
-                } else {
-                    read_eintr_slice(self.state.fd, read_dst)
-                };
-                let b = &mut self.block;
-                b.cursor = allocation.add(linerest + carry_len);
-                b.size = size;
-                if size < 0 {
-                    self.state.error = true;
-                } else if size == 0 && b.carry_len > 0 {
-                    let converting = self.fio != 0 || self.state.iconv.is_some();
-                    let line = curbuf.read(buf::LINES) - self.input.lines_before + 1;
-                    if converting {
-                        if can_retry {
-                            return Action::Retry;
-                        }
-                        if b.conv_error == 0 {
-                            b.conv_error = line;
-                        }
-                    } else if b.illegal == 0 {
-                        b.illegal = line;
-                    }
-                    let carry_len = b.carry_len as usize;
-                    let carry_slice =
-                        core::slice::from_raw_parts_mut(b.cursor.sub(carry_len), carry_len);
-                    let action = resolve_eof_carry(carry_slice, self.state.bad, converting);
-                    if action == EofCarryAction::Drop {
-                        b.carry_len = 0;
-                    } else {
-                        if action == EofCarryAction::ReplaceAndClear {
-                            b.cursor = b.cursor.sub(carry_len);
-                            b.carry_len = 0;
-                        }
-                        self.fio = 0;
-                        self.state.iconv = None;
-                    }
-                }
+            let read_budget = scaled_read_budget(b.size, self.state.iconv.is_some(), self.fio);
+            let carry_len = b.carry_len;
+            if carry_len > 0 {
+                b.text[b.cursor..b.cursor + carry_len].copy_from_slice(&b.carry[..carry_len]);
+                b.cursor += carry_len;
             }
-            self.reuse = false;
-            let b = &mut self.block;
-            let s = &mut self.state;
-            if s.bytes == 0
-                && (self.fio == UCS_BOM
-                    || (curbuf.read(buf::BOM) == 0
-                        && s.temp.is_null()
-                        && matches!(*s.encoding, b'u' | 0)))
-            {
-                let (name, len) = if b.size < 2 || curbuf.read(buf::BINARY) != 0 {
-                    (None, 0)
-                } else {
-                    let prefix = core::slice::from_raw_parts(b.cursor, b.size.clamp(0, 4) as usize);
-                    detect_bom(
-                        prefix,
-                        if self.fio == UCS_BOM {
-                            -1
-                        } else {
-                            encoding_flags(CStr::from_ptr(s.encoding.cast()))
-                        },
-                    )
-                };
-                if name.is_some() {
-                    let bom_len = len as usize;
-                    let buf_slice = core::slice::from_raw_parts_mut(b.cursor, b.size as usize);
-                    shift_bom_prefix(buf_slice, bom_len);
-                    s.bytes += i64::from(len);
-                    b.size -= len as isize;
-                    if self.input.set_options {
-                        curbuf.write(buf::BOM, 1);
-                        curbuf.write(buf::START_BOM, 1);
-                    }
-                }
-                if self.fio == UCS_BOM {
-                    match name {
-                        None => self.advance = true,
-                        Some(cstr) => {
-                            if s.owned {
-                                reovim_xfree(s.encoding.cast());
-                            }
-                            s.encoding = cstr.as_ptr().cast_mut().cast();
-                            s.owned = false;
-                        }
-                    }
-                    self.reuse = true;
-                    return Action::Retry;
-                }
-            }
-            b.cursor = b.cursor.sub(b.carry_len as usize);
-            b.size += b.carry_len as isize;
-            b.carry_len = 0;
-            if b.size <= 0 {
-                Action::Stop
+            let read_len = (read_budget as usize).saturating_sub(carry_len);
+            let read_dst = &mut b.text[b.cursor..b.cursor + read_len];
+            b.size = if self.input.buffer() {
+                self.buffer_text.fill(read_dst)
             } else {
-                Action::Run
+                read_eintr_slice(self.state.fd, read_dst)
+            };
+            if b.size < 0 {
+                self.state.error = true;
+            } else if b.size == 0 && b.carry_len > 0 {
+                let converting = self.fio != 0 || self.state.iconv.is_some();
+                let line = curbuf.read(buf::LINES) - self.input.lines_before + 1;
+                if converting {
+                    if can_retry {
+                        return Action::Retry;
+                    }
+                    if b.conv_error == 0 {
+                        b.conv_error = line;
+                    }
+                } else if b.illegal == 0 {
+                    b.illegal = line;
+                }
+                let carry = &mut b.text[b.cursor - carry_len..b.cursor];
+                let action = resolve_eof_carry(carry, self.state.bad, converting);
+                if action == EofCarryAction::Drop {
+                    b.carry_len = 0;
+                } else {
+                    if action == EofCarryAction::ReplaceAndClear {
+                        b.cursor -= carry_len;
+                        b.carry_len = 0;
+                    }
+                    self.fio = 0;
+                    self.state.iconv = None;
+                }
             }
+        }
+        self.reuse = false;
+        let b = &mut self.block;
+        let s = &mut self.state;
+        if s.bytes == 0
+            && (self.fio == UCS_BOM
+                || (curbuf.read(buf::BOM) == 0 && s.temp.is_none() && may_have_bom(&s.encoding)))
+        {
+            let (name, len) = if b.size < 2 || curbuf.read(buf::BINARY) != 0 {
+                (None, 0)
+            } else {
+                let unread = b.unread();
+                detect_bom(
+                    &unread[..unread.len().min(4)],
+                    if self.fio == UCS_BOM {
+                        -1
+                    } else {
+                        encoding_flags(&s.encoding)
+                    },
+                )
+            };
+            if name.is_some() {
+                let unread = b.cursor..b.cursor + b.size as usize;
+                shift_bom_prefix(&mut b.text[unread], len as usize);
+                s.bytes += i64::from(len);
+                b.size -= len as isize;
+                if self.input.set_options {
+                    curbuf.write(buf::BOM, 1);
+                    curbuf.write(buf::START_BOM, 1);
+                }
+            }
+            if self.fio == UCS_BOM {
+                match name {
+                    None => self.advance = true,
+                    Some(name) => s.encoding = Cow::Borrowed(name),
+                }
+                self.reuse = true;
+                return Action::Retry;
+            }
+        }
+        b.cursor -= b.carry_len;
+        b.size += b.carry_len as isize;
+        b.carry_len = 0;
+        if b.size <= 0 {
+            Action::Stop
+        } else {
+            Action::Run
         }
     }
     fn retry_encoding(&mut self) {
@@ -696,83 +637,58 @@ impl<'a> Stream<'a> {
     ) -> Option<FastPathEncoding> {
         let mut enc = FastPathEncoding {
             bom_len: 0,
-            enc: FastPathEnc::Unchanged,
+            enc: None,
             next_cursor: self.next,
             not_converted: false,
         };
         let has_bom = current.read(buf::BOM) == 0;
-        // SAFETY: `self.state.encoding` is a valid NUL-terminated C string on the main thread.
-        unsafe {
-            let check_bom =
-                self.fio == UCS_BOM || (has_bom && matches!(*self.state.encoding, b'u' | 0));
-            if check_bom {
-                let (bom_name, blen) = detect_bom(
-                    &head[..head.len().min(4)],
-                    if self.fio == UCS_BOM {
-                        -1
-                    } else {
-                        encoding_flags(CStr::from_ptr(self.state.encoding.cast()))
-                    },
-                );
-                if let Some(cstr) = bom_name {
-                    if need_conversion(cstr) {
-                        return None;
-                    }
-                    enc.bom_len = blen as usize;
-                    if self.fio == UCS_BOM {
-                        enc.enc = FastPathEnc::Static(cstr);
-                    }
-                } else if self.fio == UCS_BOM {
-                    enc.not_converted = self.forced;
-                    if self.forced || enc.next_cursor.is_empty() {
-                        if need_conversion(c"") {
-                            return None;
-                        }
-                        enc.enc = FastPathEnc::Static(c"");
-                    } else {
-                        let (raw, owned) = enc.next_cursor.next(&self.fileencodings);
-                        let needs_conv = need_conversion(CStr::from_ptr(raw.cast()));
-                        let copied = if !needs_conv && owned {
-                            Some(CStr::from_ptr(raw.cast()).to_bytes().to_vec())
-                        } else {
-                            None
-                        };
-                        if owned {
-                            reovim_xfree(raw.cast());
-                        }
-                        if needs_conv {
-                            return None;
-                        }
-                        enc.enc = match copied {
-                            Some(bytes) => FastPathEnc::Owned(bytes),
-                            None => FastPathEnc::Static(c""),
-                        };
-                    }
+        if self.fio == UCS_BOM || (has_bom && may_have_bom(&self.state.encoding)) {
+            let (bom_name, blen) = detect_bom(
+                &head[..head.len().min(4)],
+                if self.fio == UCS_BOM {
+                    -1
+                } else {
+                    encoding_flags(&self.state.encoding)
+                },
+            );
+            if let Some(name) = bom_name {
+                if need_conversion(name) {
+                    return None;
                 }
+                enc.bom_len = blen as usize;
+                if self.fio == UCS_BOM {
+                    enc.enc = Some(Cow::Borrowed(name));
+                }
+            } else if self.fio == UCS_BOM {
+                enc.not_converted = self.forced;
+                let next = if self.forced || enc.next_cursor.is_empty() {
+                    Cow::Borrowed(c"")
+                } else {
+                    enc.next_cursor.next(&self.fileencodings)
+                };
+                if need_conversion(&next) {
+                    return None;
+                }
+                enc.enc = Some(next);
             }
-            Some(enc)
         }
+        Some(enc)
     }
 
     #[cfg(unix)]
     fn install_tail_buffer(&mut self, tail: &[u8]) {
-        if tail.is_empty() {
-            self.block.linerest = 0;
+        let mut text = Vec::new();
+        if reovim_base::allocation::fallible(|| text.try_reserve_exact(tail.len() + 1)).is_err() {
+            reovim_base::allocation::reovim_do_outofmem_msg(tail.len() + 1);
+            self.state.error = true;
             return;
         }
-        // SAFETY: Allocates `tail.len() + 1` bytes and copies `tail` into `self.block`.
-        unsafe {
-            let tail_buf = reovim_verbose_try_malloc(tail.len() + 1).cast::<u8>();
-            if tail_buf.is_null() {
-                self.state.error = true;
-                return;
-            }
-            core::slice::from_raw_parts_mut(tail_buf, tail.len()).copy_from_slice(tail);
-            self.block.buffer = tail_buf;
-            self.block.start = tail_buf;
-            self.block.cursor = tail_buf.add(tail.len());
-            self.block.linerest = tail.len() as isize;
-        }
+        text.extend_from_slice(tail);
+        text.push(0);
+        self.block.text = text;
+        self.block.start = 0;
+        self.block.cursor = tail.len();
+        self.block.linerest = tail.len();
     }
 
     #[cfg(unix)]
@@ -807,7 +723,7 @@ impl<'a> Stream<'a> {
             || self.input.count != i32::MAX
             || self.state.fd < 0
             || self.state.iconv.is_some()
-            || !self.state.temp.is_null()
+            || self.state.temp.is_some()
             || (self.fio != 0 && self.fio != UCS_BOM)
             || (self.fio == 0 && self.state.converted)
         {
@@ -977,142 +893,126 @@ impl<'a> Stream<'a> {
     }
 
     /// Runs the stream read loop to completion.
-    ///
-    /// Main-thread and `Input` validity invariants are established by [`Stream::new`].
     pub fn run(mut self) -> Output {
-        // SAFETY: `Stream::new` establishes valid fd/buffer/main-thread invariants across the read loop.
-        unsafe {
-            let mut tried_fast_path = false;
-            'retry: loop {
-                match self.prepare() {
-                    Action::Stop => break,
-                    Action::Retry => continue,
+        let mut tried_fast_path = false;
+        'retry: loop {
+            match self.prepare() {
+                Action::Stop => break,
+                Action::Retry => continue,
+                Action::Run => {}
+            }
+            let can_retry = !self.state.encoding.is_empty()
+                && !self.input.stdin()
+                && !self.forced
+                && !self.input.fifo();
+            if !self.reuse {
+                self.block.linerest = 0;
+                self.state.bytes = 0;
+                self.skip = self.input.skip;
+                self.state.remaining = self.input.count;
+                self.block.carry_len = 0;
+                let curbuf =
+                    reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
+                self.state.read_undo = self.input.newfile()
+                    && self.input.flags & 0x20 == 0
+                    && curbuf.read(buf::UNDO_FILE) != 0
+                    && !self.input.filter()
+                    && !self.input.fifo()
+                    && !self.input.stdin()
+                    && !self.input.buffer()
+                    && curbuf
+                        .read_cstr(buf::FULL_NAME)
+                        .is_some_and(|name| has_undofile(&name));
+                if self.state.read_undo {
+                    reovim_sha256_start(&mut self.state.hash);
+                }
+            }
+            if !tried_fast_path {
+                tried_fast_path = true;
+                if self.try_bulk_fast_path() {
+                    break 'retry;
+                }
+            }
+            while !self.state.error && !reovim_base::editor_globals::got_int() {
+                match self.refill(can_retry) {
+                    Action::Stop => break 'retry,
+                    Action::Retry => {
+                        if !self.reuse {
+                            self.retry_encoding();
+                        }
+                        continue 'retry;
+                    }
                     Action::Run => {}
                 }
-                let can_retry = *self.state.encoding != 0
-                    && !self.input.stdin()
-                    && !self.forced
-                    && !self.input.fifo();
-                if !self.reuse {
-                    self.block.linerest = 0;
-                    self.state.bytes = 0;
-                    self.skip = self.input.skip;
-                    self.state.remaining = self.input.count;
-                    self.block.carry_len = 0;
-                    let curbuf =
-                        reovim_base::live_state::current_buffer().expect("curbuf must be non-null");
-                    let b_ffname = curbuf.text_ptr(buf::FULL_NAME);
-                    self.state.read_undo = self.input.newfile()
-                        && self.input.flags & 0x20 == 0
-                        && !b_ffname.is_null()
-                        && curbuf.read(buf::UNDO_FILE) != 0
-                        && !self.input.filter()
-                        && !self.input.fifo()
-                        && !self.input.stdin()
-                        && !self.input.buffer()
-                        && has_undofile(CStr::from_ptr(b_ffname.cast()));
-                    if self.state.read_undo {
-                        reovim_sha256_start(&mut self.state.hash);
-                    }
+                if read_decode::decode(
+                    &mut self.block,
+                    self.fio,
+                    self.state.iconv.as_ref(),
+                    can_retry,
+                    self.state.bad,
+                    self.state.bytes,
+                    self.input.lines_before,
+                ) {
+                    self.retry_encoding();
+                    continue 'retry;
                 }
-                if !tried_fast_path {
-                    tried_fast_path = true;
-                    if self.try_bulk_fast_path() {
-                        break 'retry;
-                    }
+                let b = &mut self.block;
+                let s = &mut self.state;
+                s.bytes += b.size as i64;
+                if s.format == read_lines::UNKNOWN {
+                    s.format = self
+                        .input
+                        .formats
+                        .detect(b.unread(), self.input.set_options);
                 }
-                while !self.state.error && !reovim_base::editor_globals::got_int() {
-                    match self.refill(can_retry) {
-                        Action::Stop => break 'retry,
-                        Action::Retry => {
-                            if !self.reuse {
-                                self.retry_encoding();
-                            }
-                            continue 'retry;
-                        }
-                        Action::Run => {}
-                    }
-                    if read_decode::decode(
-                        &mut self.block,
-                        self.fio,
-                        self.state.iconv.as_ref(),
-                        can_retry,
-                        self.state.bad,
-                        self.state.bytes,
-                        self.input.lines_before,
-                    ) {
-                        self.retry_encoding();
-                        continue 'retry;
-                    }
-                    let b = &mut self.block;
-                    let s = &mut self.state;
-                    s.bytes += b.size as i64;
-                    if s.format == read_lines::UNKNOWN {
-                        let detect_bytes = if b.size <= 0 {
-                            &[]
-                        } else {
-                            core::slice::from_raw_parts(b.cursor, b.size as usize)
-                        };
-                        s.format = self
-                            .input
-                            .formats
-                            .detect(detect_bytes, self.input.set_options);
-                    }
-                    let start_ptr = b.start;
-                    let initial_cursor = b.cursor.offset_from(start_ptr) as usize;
-                    let scan_len = initial_cursor + b.size.max(0) as usize;
-                    let scan_buf = if scan_len == 0 {
-                        &mut []
-                    } else {
-                        core::slice::from_raw_parts_mut(start_ptr, scan_len)
-                    };
-                    let mut lines = LineBlock {
-                        cursor: initial_cursor,
-                        start: 0,
-                        size: b.size,
-                        line: s.line,
-                        skip: self.skip,
-                        remaining: s.remaining,
-                        format: s.format,
-                        format_error: s.format_error,
-                    };
-                    let mut input = LineInput {
-                        new_file: self.input.newfile(),
-                        try_unix: self.input.formats.unix != 0,
-                        stdin: self.input.stdin(),
-                        buffer: self.input.buffer(),
-                        set_options: self.input.set_options,
-                        fd: s.fd,
-                        hash: s.read_undo.then_some(&mut s.hash),
-                        rewind: read_rewind,
-                    };
-                    let result = lines.scan(scan_buf, &mut input);
-                    b.cursor = start_ptr.add(lines.cursor);
-                    b.start = start_ptr.add(lines.start);
-                    b.size = lines.size;
-                    s.line = lines.line;
-                    self.skip = lines.skip;
-                    s.remaining = lines.remaining;
-                    s.format = lines.format;
-                    s.format_error = lines.format_error;
-                    if matches!(result, ScanResult::Retry) {
-                        self.rewind = true;
-                        self.keep_format = true;
-                        continue 'retry;
-                    }
-                    s.error = matches!(result, ScanResult::Stop);
-                    b.linerest = b.cursor.offset_from(b.start);
-                    reovim_upcall_l5i_os_breakcheck();
+                let mut lines = LineBlock {
+                    cursor: b.cursor,
+                    start: b.start,
+                    size: b.size,
+                    line: s.line,
+                    skip: self.skip,
+                    remaining: s.remaining,
+                    format: s.format,
+                    format_error: s.format_error,
+                };
+                let mut input = LineInput {
+                    new_file: self.input.newfile(),
+                    try_unix: self.input.formats.unix != 0,
+                    stdin: self.input.stdin(),
+                    buffer: self.input.buffer(),
+                    set_options: self.input.set_options,
+                    fd: s.fd,
+                    hash: s.read_undo.then_some(&mut s.hash),
+                    rewind: read_rewind,
+                };
+                let result = lines.scan(&mut b.text, &mut input);
+                b.cursor = lines.cursor;
+                b.start = lines.start;
+                b.size = lines.size;
+                s.line = lines.line;
+                self.skip = lines.skip;
+                s.remaining = lines.remaining;
+                s.format = lines.format;
+                s.format_error = lines.format_error;
+                if matches!(result, ScanResult::Retry) {
+                    self.rewind = true;
+                    self.keep_format = true;
+                    continue 'retry;
                 }
-                break;
+                s.error = matches!(result, ScanResult::Stop);
+                b.linerest = b.cursor - b.start;
+                reovim_upcall_l5i_os_breakcheck();
             }
-            self.state.buffer = self.block.buffer;
-            self.state.cursor = self.block.cursor;
-            self.state.start = self.block.start;
-            self.state.tail = self.block.linerest;
-            self.state.conv_error = self.block.conv_error;
-            self.state.illegal = self.block.illegal;
-            self.state
+            break;
+        }
+        Output {
+            text: self.block.text,
+            cursor: self.block.cursor,
+            start: self.block.start,
+            tail: self.block.linerest,
+            conv_error: self.block.conv_error,
+            illegal: self.block.illegal,
+            ..self.state
         }
     }
 }
@@ -1197,7 +1097,7 @@ mod tests {
     fn block_size_overflows_checks_bounds() {
         assert!(block_size_overflows(-1, 0));
         assert!(block_size_overflows(isize::MAX, 1));
-        assert!(block_size_overflows(100, i32::MAX as isize - 100));
+        assert!(block_size_overflows(100, i32::MAX as usize - 100));
         assert!(!block_size_overflows(0x10000, 128));
     }
 
@@ -1214,8 +1114,7 @@ mod tests {
     #[test]
     fn input_flag_predicates_decode_bitmask() {
         let input = Input {
-            name: ptr::null_mut(),
-            cmd: ptr::null_mut(),
+            name: None,
             forced: super::ForcedReading::default(),
             from: 0,
             skip: 0,
@@ -1278,13 +1177,13 @@ mod tests {
     #[test]
     fn output_default_zero_initializes_all_fields() {
         let out = Output::default();
-        assert!(out.buffer.is_null() && out.cursor.is_null() && out.start.is_null());
-        assert!(out.encoding.is_null() && out.temp.is_null() && out.iconv.is_none());
+        assert!(out.text.is_empty() && out.cursor == 0 && out.start == 0);
+        assert!(out.encoding.is_empty() && out.temp.is_none() && out.iconv.is_none());
         assert_eq!(
             (out.fd, out.line, out.format_error, out.bad, out.bytes),
             (0, 0, 0, 0, 0)
         );
-        assert!(!out.error && !out.owned && !out.converted && !out.not_converted && !out.read_undo);
+        assert!(!out.error && !out.converted && !out.not_converted && !out.read_undo);
         assert_eq!(out.hash.total, [0; 2]);
         assert_eq!(out.hash.state, [0; 8]);
         assert_eq!(out.hash.buffer, [0; 64]);
