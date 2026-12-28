@@ -372,7 +372,10 @@ pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     debug_assert!(id > 0);
     let mut success = DEAD_IDS.with_borrow(|ids| ids.contains(&id));
     let idle = reovim_base::editor_globals::autocmd_busy() == 0;
-    for event in 0..COUNT {
+    // Most events have none: one look at the table finds the others.
+    let used: [bool; COUNT as usize] =
+        TABLE.with_borrow(|table| core::array::from_fn(|event| !table[event].is_empty()));
+    for event in (0..COUNT).filter(|&event| used[event as usize]) {
         let mut start = 0;
         while let Some(place) = delete_next(event, start, |ac| ac.id == id) {
             success = true;
