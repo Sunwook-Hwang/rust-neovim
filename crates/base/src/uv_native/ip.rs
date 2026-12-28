@@ -1,142 +1,55 @@
-//! Pure Rust IPv4/IPv6 address conversion (`uv_ip4_addr`, `uv_ip6_addr`).
+//! Pure Rust IPv4/IPv6 address conversion matching libuv `uv_ip4_addr` / `uv_ip6_addr`.
 
-use core::ffi::{CStr, c_char, c_void};
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::ffi::CStr;
+use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 const EINVAL: i32 = 22;
-const AF_INET: u8 = 2;
-#[cfg(target_os = "macos")]
-const AF_INET6: u8 = 30;
-#[cfg(target_os = "linux")]
-const AF_INET6: u16 = 10;
 
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Default)]
-struct SockaddrIn {
-    sin_len: u8,
-    sin_family: u8,
-    sin_port: u16,
-    sin_addr: u32,
-    sin_zero: [u8; 8],
-}
-
-#[cfg(target_os = "linux")]
-#[repr(C)]
-#[derive(Default)]
-struct SockaddrIn {
-    sin_family: u16,
-    sin_port: u16,
-    sin_addr: u32,
-    sin_zero: [u8; 8],
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Default)]
-struct SockaddrIn6 {
-    sin6_len: u8,
-    sin6_family: u8,
-    sin6_port: u16,
-    sin6_flowinfo: u32,
-    sin6_addr: [u8; 16],
-    sin6_scope_id: u32,
-}
-
-#[cfg(target_os = "linux")]
-#[repr(C)]
-#[derive(Default)]
-struct SockaddrIn6 {
-    sin6_family: u16,
-    sin6_port: u16,
-    sin6_flowinfo: u32,
-    sin6_addr: [u8; 16],
-    sin6_scope_id: u32,
-}
-
+#[cfg(unix)]
+use crate::cstr_arg::CStrArg;
+#[cfg(unix)]
 use crate::ffi::libc_ext::if_nametoindex;
 
-fn parse_ip4_addr(text: &str, port: i32) -> Option<SockaddrIn> {
+fn parse_ip4_socket(text: &str, port: i32) -> Option<SocketAddrV4> {
     let parsed = text.parse::<Ipv4Addr>().ok()?;
-    Some(SockaddrIn {
-        #[cfg(target_os = "macos")]
-        sin_len: core::mem::size_of::<SockaddrIn>() as u8,
-        #[cfg(target_os = "macos")]
-        sin_family: AF_INET,
-        #[cfg(target_os = "linux")]
-        sin_family: u16::from(AF_INET),
-        sin_port: (port as u16).to_be(),
-        sin_addr: u32::from_ne_bytes(parsed.octets()),
-        sin_zero: [0; 8],
-    })
+    Some(SocketAddrV4::new(parsed, port as u16))
 }
 
-fn parse_ip6_addr(text: &str, port: i32) -> Option<SockaddrIn6> {
+fn parse_ip6_socket(text: &str, port: i32) -> Option<SocketAddrV6> {
     let (host, scope_id) = match text.split_once('%') {
         Some((h, zone)) => {
             // Match libuv Unix `uv_ip6_addr`: resolve interface name via `if_nametoindex`,
             // leaving `sin6_scope_id = 0` on empty/unknown/numeric zone without failing EINVAL.
+            #[cfg(unix)]
             let idx = std::ffi::CString::new(zone)
-                .map(|c_zone| {
-                    // SAFETY: `c_zone` is NUL-terminated.
-                    unsafe { if_nametoindex(c_zone.as_ptr()) }
-                })
+                .map(|c_zone| if_nametoindex(CStrArg::new(&c_zone)))
                 .unwrap_or(0);
+            #[cfg(not(unix))]
+            let idx = {
+                let _ = zone;
+                0
+            };
             (h, idx)
         }
         None => (text, 0),
     };
     let parsed = host.parse::<Ipv6Addr>().ok()?;
-    Some(SockaddrIn6 {
-        #[cfg(target_os = "macos")]
-        sin6_len: core::mem::size_of::<SockaddrIn6>() as u8,
-        #[cfg(target_os = "macos")]
-        sin6_family: AF_INET6,
-        #[cfg(target_os = "linux")]
-        sin6_family: AF_INET6,
-        sin6_port: (port as u16).to_be(),
-        sin6_flowinfo: 0,
-        sin6_addr: parsed.octets(),
-        sin6_scope_id: scope_id,
-    })
+    Some(SocketAddrV6::new(parsed, port as u16, 0, scope_id))
 }
 
-/// # Safety
-/// `ip` must be a valid NUL-terminated string; `addr` must point to properly aligned, writable `sockaddr_in`.
-pub unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
-    if ip.is_null() || addr.is_null() {
-        return -EINVAL;
+/// Parses an IPv4 or IPv6 literal with libuv's `uv_ip4_addr` / `uv_ip6_addr` semantics
+/// (wrapping `port` as `u16`, resolving IPv6 `%zone` via `if_nametoindex` with fallback `0`).
+pub fn parse_socket_addr(ip: &CStr, port: i32) -> Result<SocketAddr, i32> {
+    let Ok(text) = ip.to_str() else {
+        return Err(-EINVAL);
+    };
+    if let Some(v4) = parse_ip4_socket(text, port) {
+        return Ok(SocketAddr::V4(v4));
     }
-    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string and `addr` is writable for `SockaddrIn`.
-    unsafe {
-        let Ok(text) = CStr::from_ptr(ip).to_str() else {
-            return -EINVAL;
-        };
-        let Some(value) = parse_ip4_addr(text, port) else {
-            return -EINVAL;
-        };
-        addr.cast::<SockaddrIn>().write(value);
+    if let Some(v6) = parse_ip6_socket(text, port) {
+        return Ok(SocketAddr::V6(v6));
     }
-    0
-}
-
-/// # Safety
-/// `ip` must be a valid NUL-terminated string; `addr` must point to properly aligned, writable `sockaddr_in6`.
-pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
-    if ip.is_null() || addr.is_null() {
-        return -EINVAL;
-    }
-    // SAFETY: Caller guarantees `ip` is a NUL-terminated C string and `addr` is writable for `SockaddrIn6`.
-    unsafe {
-        let Ok(text) = CStr::from_ptr(ip).to_str() else {
-            return -EINVAL;
-        };
-        let Some(value) = parse_ip6_addr(text, port) else {
-            return -EINVAL;
-        };
-        addr.cast::<SockaddrIn6>().write(value);
-    }
-    0
+    Err(-EINVAL)
 }
 
 #[cfg(test)]
@@ -145,30 +58,33 @@ mod tests {
 
     #[test]
     fn ip4_and_ip6_parse() {
-        let s4 = parse_ip4_addr("127.0.0.1", 8080).unwrap();
-        assert_eq!(u16::from_be(s4.sin_port), 8080);
-        assert_eq!(
-            Ipv4Addr::from(s4.sin_addr.to_ne_bytes()),
-            Ipv4Addr::LOCALHOST
-        );
+        let s4 = parse_ip4_socket("127.0.0.1", 8080).unwrap();
+        assert_eq!(s4.port(), 8080);
+        assert_eq!(*s4.ip(), Ipv4Addr::LOCALHOST);
 
-        let s6 = parse_ip6_addr("::1", 443).unwrap();
-        assert_eq!(u16::from_be(s6.sin6_port), 443);
-        assert_eq!(Ipv6Addr::from(s6.sin6_addr), Ipv6Addr::LOCALHOST);
+        let s6 = parse_ip6_socket("::1", 443).unwrap();
+        assert_eq!(s6.port(), 443);
+        assert_eq!(*s6.ip(), Ipv6Addr::LOCALHOST);
 
-        assert!(parse_ip4_addr("999.0.0.1", 80).is_none());
+        assert!(parse_ip4_socket("999.0.0.1", 80).is_none());
 
         // Match libuv C: out-of-range ports wrap via `htons((uint16_t)port)`.
-        let s4_hi = parse_ip4_addr("127.0.0.1", 70000).unwrap();
-        assert_eq!(u16::from_be(s4_hi.sin_port), 70000u32 as u16);
+        let s4_hi = parse_ip4_socket("127.0.0.1", 70000).unwrap();
+        assert_eq!(s4_hi.port(), 70000u32 as u16);
 
-        let s4_neg = parse_ip4_addr("127.0.0.1", -1).unwrap();
-        assert_eq!(u16::from_be(s4_neg.sin_port), u16::MAX);
+        let s4_neg = parse_ip4_socket("127.0.0.1", -1).unwrap();
+        assert_eq!(s4_neg.port(), u16::MAX);
 
-        let s6_num_zone = parse_ip6_addr("fe80::1%1", 80).unwrap();
-        assert_eq!(s6_num_zone.sin6_scope_id, 0);
+        let s6_num_zone = parse_ip6_socket("fe80::1%1", 80).unwrap();
+        assert_eq!(s6_num_zone.scope_id(), 0);
 
-        let s6_empty_zone = parse_ip6_addr("fe80::1%", 80).unwrap();
-        assert_eq!(s6_empty_zone.sin6_scope_id, 0);
+        let s6_empty_zone = parse_ip6_socket("fe80::1%", 80).unwrap();
+        assert_eq!(s6_empty_zone.scope_id(), 0);
+
+        assert_eq!(
+            parse_socket_addr(c"127.0.0.1", 8080),
+            Ok(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8080)))
+        );
+        assert_eq!(parse_socket_addr(c"not-an-ip", 80), Err(-EINVAL));
     }
 }

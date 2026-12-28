@@ -9,8 +9,8 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{
     ffi::{
-        self, Async, DoneReq, Fresh, Handle, Idle, Loop, Native, Open, Pipe, Process, ReadyReq,
-        Signal, Stream, Tcp, Timer, Tty,
+        self, Async, ConnectReq, DoneReq, Fresh, GetAddrInfoReq, Handle, Idle, Loop, Native, Open,
+        Pipe, Process, ReadyReq, Signal, Stream, Tcp, Timer, Tty, WriteReq,
     },
     raw_main_loop,
 };
@@ -471,43 +471,67 @@ fn dispatch<T>(
     });
 }
 
-pub struct Request<T> {
-    _raw: Storage,
-    pub data: T,
+pub(in crate::runtime_rs::uv) trait ReqMeta {
+    const KIND: i32;
 }
 
-impl<T: 'static> Request<T> {
-    /// Allocates and submits a libuv request. On synchronous submission failure, returns the
+impl ReqMeta for ConnectReq {
+    const KIND: i32 = 2;
+}
+impl ReqMeta for WriteReq {
+    const KIND: i32 = 3;
+}
+impl ReqMeta for GetAddrInfoReq {
+    const KIND: i32 = 8;
+}
+
+pub(super) enum RequestPayload {
+    Write {
+        bytes: Rc<Vec<u8>>,
+        done: Box<dyn FnOnce(i32)>,
+    },
+    Connect(Box<dyn FnOnce(i32)>),
+    TcpConnect(Box<dyn FnOnce(UvResult<()>)>),
+    Dns(super::os::DnsCompletion),
+}
+
+pub(super) struct Request {
+    _raw: Storage,
+    data: RequestPayload,
+}
+
+impl Request {
+    /// Allocates and submits a typed libuv request. On synchronous submission failure, returns the
     /// payload alongside the error so the caller can drop it outside any `MAIN` registry borrow.
-    pub fn submit(
-        kind: i32,
-        data: T,
-        call: impl FnOnce(ReadyReq<'_>) -> i32,
-    ) -> Result<(), (UvError, T)> {
-        let raw = Storage::new(ffi::uv_req_size(kind));
+    pub(super) fn submit<K: ReqMeta>(
+        data: RequestPayload,
+        call: impl FnOnce(ReadyReq<'_, K>) -> i32,
+    ) -> Result<(), (UvError, RequestPayload)> {
+        let raw = Storage::new(ffi::uv_req_size(K::KIND));
         let boxed = Box::new(Self { _raw: raw, data });
         let req = boxed._raw.non_null();
         let data = Box::into_raw(boxed);
-        // SAFETY: `req` is freshly allocated with `uv_req_size(kind)` bytes and lives until its
+        // SAFETY: `req` is freshly allocated with `uv_req_size(K::KIND)` bytes and lives until its
         // completion callback runs or submission fails below.
-        let ready = unsafe { ReadyReq::from_raw(req) };
+        let ready = unsafe { ReadyReq::<K>::from_raw(req) };
         ffi::uv_req_set_data_typed(ready.as_req(), data.cast());
         let result = status(call(ready));
         if let Err(error) = result {
             // SAFETY: libuv does not deliver the callback on submission failure.
-            let boxed = unsafe { Self::take(DoneReq::from_raw(req)) };
-            return Err((error, boxed.data));
+            let done = unsafe { DoneReq::from_raw(req) };
+            return Err((error, Self::take(done)));
         }
         Ok(())
     }
 
-    /// Reclaims the owned [`Request`] from a completed libuv request.
+    /// Reclaims the owned [`RequestPayload`] from a completed libuv request.
     ///
-    /// # Safety
-    /// `req` must have been submitted via [`Request::<T>::submit`] with this exact payload type `T`.
-    pub unsafe fn take(req: DoneReq<'_>) -> Box<Self> {
+    /// Safe because `DoneReq` is non-`Copy`, consumed once, and every `ReadyReq` originates from
+    /// [`Request::submit`] storing a `Box<Request>` in `uv_req_set_data`.
+    pub(super) fn take(req: DoneReq<'_>) -> RequestPayload {
         let data = ffi::uv_req_get_data_typed(req.as_req());
         // SAFETY: `DoneReq` is consumed by value once, and `submit` wrote this exact `Box<Self>`.
-        unsafe { Box::from_raw(data.cast()) }
+        let boxed = unsafe { Box::<Self>::from_raw(data.cast()) };
+        boxed.data
     }
 }

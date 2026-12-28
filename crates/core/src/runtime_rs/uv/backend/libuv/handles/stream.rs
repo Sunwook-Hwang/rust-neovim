@@ -1,26 +1,17 @@
 use super::{
-    HandleKind, INVALID, Request, can_dispatch, close_handle, fast_callback_boundary,
-    ffi::{self, DoneReq, Tcp},
+    HandleKind, Request, RequestPayload, can_dispatch, close_handle, fast_callback_boundary,
+    ffi::{self, ConnectReq, DoneReq, Tcp},
     register_handle, status, with_active_open,
 };
-use crate::runtime_rs::uv::{error::UvResult, registry::HandleId};
+use crate::runtime_rs::uv::{
+    error::{UvError, UvResult},
+    registry::HandleId,
+};
 use core::ffi::CStr;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TcpId(pub(in crate::runtime_rs::uv) HandleId);
-
-struct Completion(Box<dyn FnOnce(UvResult<()>)>);
-
-impl Completion {
-    fn finish(self, code: i32) {
-        if can_dispatch() {
-            (self.0)(status(code));
-        }
-    }
-}
-
-const UV_CONNECT: i32 = 2;
 
 #[repr(C, align(16))]
 pub(crate) struct SocketStorage([u8; 128]);
@@ -134,25 +125,16 @@ pub fn tcp_new() -> UvResult<TcpId> {
 }
 
 pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
-    let mut storage = SocketStorage([0; 128]);
-    let address = storage.0.as_mut_ptr().cast();
-    // SAFETY: the host is a C string and the buffer is valid for either sockaddr type.
-    let len = unsafe {
-        if ffi::uv_ip4_addr(host.as_ptr(), port, address) == 0 {
-            16
-        } else {
-            status(ffi::uv_ip6_addr(host.as_ptr(), port, address))?;
-            28
-        }
-    };
-    decode_sockaddr_bytes(&storage.0[..len]).ok_or(INVALID)
+    ffi::parse_socket_addr(host, port).map_err(UvError)
 }
 
 extern "C" fn completed(request: DoneReq<'_>, code: i32) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv completes each successfully submitted `Completion` request once.
-        let request = unsafe { Request::<Completion>::take(request) };
-        request.data.finish(code);
+        if let RequestPayload::TcpConnect(callback) = Request::take(request)
+            && can_dispatch()
+        {
+            callback(status(code));
+        }
     });
 }
 
@@ -163,7 +145,7 @@ pub fn tcp_connect(
 ) -> UvResult<()> {
     let address = SocketStorage::for_address(address);
     let result = with_active_open::<Tcp, _>(id.0, |handle| {
-        Request::submit(UV_CONNECT, Completion(Box::new(callback)), |request| {
+        Request::submit::<ConnectReq>(RequestPayload::TcpConnect(Box::new(callback)), |request| {
             ffi::uv_tcp_connect(request, handle, &address, completed)
         })
     });

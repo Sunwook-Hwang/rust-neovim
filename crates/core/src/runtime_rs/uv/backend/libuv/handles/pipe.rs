@@ -5,8 +5,8 @@
 //! a callback.
 
 use super::{
-    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, close_handle_then,
-    ffi::{self, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty},
+    Entry, HandleKind, HandleMeta, INVALID, MAIN, Request, RequestPayload, close_handle_then,
+    ffi::{self, ConnectReq, DoneReq, Fresh, Idle, Loop, Native, Pipe, Stream, Tcp, Tty, WriteReq},
     handle_id, handle_ptr, register_handle,
     stream::SocketStorage,
     with_active, with_active_accept, with_active_native, with_active_open, with_active_stream,
@@ -213,10 +213,9 @@ impl StreamHandle {
 
     /// Writes what fits right now, and answers how many bytes that were or an error.
     pub fn try_write(self, bytes: &[u8]) -> i32 {
-        let buf = Buffer::new(bytes.as_ptr().cast_mut(), bytes.len());
+        let buf = ffi::ReadSlice::new_clamped(bytes);
         with_active_stream(self.id, self.kind, |stream| {
-            // SAFETY: an active pipe or socket; libuv only reads the bytes, before it returns.
-            unsafe { ffi::uv_try_write(stream, &raw const buf, 1) }
+            ffi::uv_try_write(stream, &buf, ffi::ONE_BUF)
         })
         .unwrap_or(INVALID.0)
     }
@@ -229,12 +228,12 @@ impl StreamHandle {
         }
         let rest = &bytes[from..];
         let buf = Buffer::new(rest.as_ptr().cast_mut(), rest.len());
-        let write = Write {
+        let write = RequestPayload::Write {
             bytes,
             done: Box::new(done),
         };
         submitted(with_active_stream(self.id, self.kind, |stream| {
-            Request::submit(UV_WRITE, write, |request| {
+            Request::submit::<WriteReq>(write, |request| {
                 // SAFETY: an active pipe or socket. The request owns the bytes until `written`
                 // takes it, and libuv copies the buffer record synchronously.
                 unsafe { ffi::uv_write_typed(request, stream, &raw const buf, 1, Some(written)) }
@@ -249,7 +248,7 @@ impl StreamHandle {
         }
         let address = SocketStorage::for_address(address);
         submitted(with_active_open::<Tcp, _>(self.id, |socket| {
-            Request::submit(UV_CONNECT, Connect(Box::new(done)), |request| {
+            Request::submit::<ConnectReq>(RequestPayload::Connect(Box::new(done)), |request| {
                 ffi::uv_tcp_connect(request, socket, &address, connected)
             })
         }))
@@ -262,7 +261,7 @@ impl StreamHandle {
         }
         let name = CStrArg::new(name);
         submitted(with_active_open::<Pipe, _>(self.id, |pipe| {
-            Request::submit(UV_CONNECT, Connect(Box::new(done)), |request| {
+            Request::submit::<ConnectReq>(RequestPayload::Connect(Box::new(done)), |request| {
                 ffi::uv_pipe_connect(request, pipe, name, connected);
                 0
             })
@@ -368,31 +367,20 @@ fn submitted<T>(result: UvResult<Result<(), (UvError, T)>>) -> i32 {
     }
 }
 
-const UV_CONNECT: i32 = 2;
-const UV_WRITE: i32 = 3;
-
-/// A write that libuv has not finished: the bytes it reads from, and what runs when it is done with them.
-struct Write {
-    bytes: Rc<Vec<u8>>,
-    done: Box<dyn FnOnce(i32)>,
-}
-
-struct Connect(Box<dyn FnOnce(i32)>);
-
 extern "C" fn written(request: DoneReq<'_>, status: i32) {
     run_trampoline(|| {
-        // SAFETY: libuv completes each `Write` request that `write` submitted exactly once.
-        let write = unsafe { Request::<Write>::take(request) }.data;
-        drop(write.bytes);
-        (write.done)(status);
+        if let RequestPayload::Write { bytes, done } = Request::take(request) {
+            drop(bytes);
+            done(status);
+        }
     });
 }
 
 extern "C" fn connected(request: DoneReq<'_>, status: i32) {
     run_trampoline(|| {
-        // SAFETY: libuv completes each `Connect` request that a connect submitted exactly once.
-        let connect = unsafe { Request::<Connect>::take(request) }.data;
-        (connect.0)(status);
+        if let RequestPayload::Connect(done) = Request::take(request) {
+            done(status);
+        }
     });
 }
 

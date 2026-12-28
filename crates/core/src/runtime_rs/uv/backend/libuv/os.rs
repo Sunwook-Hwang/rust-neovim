@@ -1,9 +1,10 @@
 //! OS operations whose native types and storage are private to libuv.
 
 use super::{
-    ffi,
+    ffi::{self, GetAddrInfoReq},
     handles::{
-        Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr_bytes, with_loop,
+        Request, RequestPayload, can_dispatch, fast_callback_boundary,
+        stream::decode_sockaddr_bytes, with_loop,
     },
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
@@ -421,21 +422,11 @@ impl Drop for ResolvedAddresses {
 }
 
 impl AddrHints {
-    fn native(self) -> NativeAddrinfo {
-        NativeAddrinfo {
-            flags: 0,
-            family: 0,
-            socket_type: if self.stream { SOCK_STREAM } else { 0 },
-            protocol: 0,
-            length: 0,
-            canonname: ptr::null(),
-            address: ptr::null(),
-            next: ptr::null(),
-        }
+    fn native(self) -> ffi::AddrHintsNative {
+        ffi::AddrHintsNative::new(0, 0, if self.stream { SOCK_STREAM } else { 0 }, 0)
     }
 }
 
-const GETADDRINFO_REQUEST: i32 = 8;
 const SOCK_STREAM: i32 = 1;
 #[derive(Clone)]
 pub struct DnsRequest(Rc<Cell<bool>>);
@@ -454,7 +445,7 @@ pub struct AddrInfo {
 }
 
 type DnsCallback = Box<dyn FnOnce(UvResult<Vec<AddrInfo>>)>;
-struct DnsCompletion {
+pub(super) struct DnsCompletion {
     request: DnsRequest,
     callback: Option<DnsCallback>,
 }
@@ -487,24 +478,13 @@ pub fn getaddrinfo_details(
     let node = node.map(reovim_base::cstr_arg::CStrArg::new);
     let service = service.map(reovim_base::cstr_arg::CStrArg::new);
     let request = DnsRequest(Rc::new(Cell::new(true)));
-    let data = DnsCompletion {
+    let data = RequestPayload::Dns(DnsCompletion {
         request: request.clone(),
         callback: Some(Box::new(callback)),
-    };
+    });
     let submitted = with_loop(|loop_| {
-        Ok(Request::submit(GETADDRINFO_REQUEST, data, |req| {
-            // SAFETY: req is a UV_GETADDRINFO request. libuv copies the optional names and hints
-            // before returning from submission and calls dns_complete on the loop owner thread.
-            unsafe {
-                ffi::uv_getaddrinfo_async(
-                    loop_,
-                    req,
-                    dns_complete,
-                    node,
-                    service,
-                    (&raw const hints).cast(),
-                )
-            }
+        Ok(Request::submit::<GetAddrInfoReq>(data, |req| {
+            ffi::uv_getaddrinfo_async(loop_, req, dns_complete, node, service, &hints)
         }))
     })?;
     if let Err((error, completion)) = submitted {
@@ -516,16 +496,17 @@ pub fn getaddrinfo_details(
 
 extern "C" fn dns_complete(request: ffi::DoneReq<'_>, status: i32, addresses: *mut c_void) {
     fast_callback_boundary(|| {
-        // SAFETY: libuv completes the submitted `DnsCompletion` request once; take transfers it back to Rust.
-        let mut request = unsafe { Request::<DnsCompletion>::take(request) };
-        request.data.request.0.set(false);
+        let RequestPayload::Dns(mut completion) = Request::take(request) else {
+            return;
+        };
+        completion.request.0.set(false);
         let addresses = ResolvedAddresses(addresses);
         if !can_dispatch() {
             return;
         }
         let result = UvError::from_status(status).map(|_| addresses.decode());
         drop(addresses);
-        if let Some(callback) = request.data.callback.take() {
+        if let Some(callback) = completion.callback.take() {
             callback(result);
         }
     });

@@ -1,6 +1,6 @@
 //! Native stream buffers and request storage borrowed from editor streams and sockets.
 
-use super::super::{handles::stream::decode_sockaddr_bytes, raw_main_loop};
+use super::super::{FsRequest, handles::stream::decode_sockaddr_bytes, raw_main_loop};
 use super::{ffi, lookup_native_addresses, run_loop, write_native_buffers};
 use core::{
     ffi::{CStr, c_void},
@@ -70,44 +70,34 @@ impl Buffer {
 
 /// Reads a block of a file, and answers how many bytes that were or an error.
 pub fn read_file(fd: i32, space: &mut [u8], position: i64) -> isize {
-    let buf = Buffer::new(space.as_mut_ptr().cast(), space.len());
-    // SAFETY: Without a callback libuv does not use the loop, and it writes into `space` before it returns.
-    unsafe {
-        let mut req = [0u64; 55];
-        ffi::uv_fs_read(
-            raw_main_loop(),
-            req.as_mut_ptr().cast(),
-            fd,
-            (&raw const buf).cast_mut().cast(),
-            1,
-            position,
-            ptr::null(),
-        );
-        let result = ffi::uv_fs_get_result(req.as_ptr().cast());
-        ffi::uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        result
-    }
+    let mut buf = ffi::WriteSlice::new_clamped(space);
+    let mut req = FsRequest::new();
+    ffi::uv_fs_read_sync(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        fd,
+        &mut buf,
+        ffi::ONE_BUF,
+        position,
+        ffi::SYNC_NULL,
+    );
+    req.result()
 }
 
 /// Writes a block of a file: the error of the call, and how many bytes were written.
 pub fn write_file(fd: i32, bytes: &[u8], position: i64) -> (i32, isize) {
-    let buf = Buffer::new(bytes.as_ptr().cast_mut().cast(), bytes.len());
-    // SAFETY: Without a callback libuv does not use the loop, and it only reads the bytes, before it returns.
-    unsafe {
-        let mut req = [0u64; 55];
-        let error = ffi::uv_fs_write(
-            raw_main_loop(),
-            req.as_mut_ptr().cast(),
-            fd,
-            (&raw const buf).cast(),
-            1,
-            position,
-            ptr::null(),
-        );
-        let result = ffi::uv_fs_get_result(req.as_ptr().cast());
-        ffi::uv_fs_req_cleanup(req.as_mut_ptr().cast());
-        (error, result)
-    }
+    let buf = ffi::ReadSlice::new_clamped(bytes);
+    let mut req = FsRequest::new();
+    let error = ffi::uv_fs_write_sync(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        fd,
+        &buf,
+        ffi::ONE_BUF,
+        position,
+        ffi::SYNC_NULL,
+    );
+    (error, req.result())
 }
 
 /// The stream addresses of a host and port, in the order of the resolver. Without a port theirs is 0. A

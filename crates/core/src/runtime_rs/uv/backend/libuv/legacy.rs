@@ -34,18 +34,7 @@ pub use crate::runtime_rs::uv::native::helpers::{
     uv_guess_handle as guess_handle,
 };
 
-use ffi::{
-    uv_getaddrinfo as lookup_native_addresses, uv_stream_set_blocking as set_stream_blocking,
-    uv_write as write_native_buffers,
-};
-
-fn loop_size() -> usize {
-    ffi::uv_loop_size()
-}
-
-fn handle_size(kind: i32) -> usize {
-    ffi::uv_handle_size(kind)
-}
+use ffi::{uv_getaddrinfo as lookup_native_addresses, uv_write as write_native_buffers};
 
 pub fn reset_tty_mode() -> i32 {
     ffi::uv_tty_reset_mode()
@@ -61,41 +50,6 @@ pub fn raw_loop(owner: *mut c_void) -> *mut c_void {
     owner
 }
 
-fn scratch_words(bytes: usize) -> usize {
-    bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
-}
-
 pub unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
-    const PIPE_HANDLE: i32 = 7;
-    const RUN_NOWAIT: i32 = 2;
-    let mut loop_storage = vec![0u128; scratch_words(loop_size())];
-    let mut pipe_storage = vec![0u128; scratch_words(handle_size(PIPE_HANDLE))];
-    let loop_ptr = loop_storage.as_mut_ptr().cast();
-    let pipe_ptr = pipe_storage.as_mut_ptr().cast();
-    // SAFETY: Buffer sizes come from libuv and u128 supplies native alignment. Both loop and
-    // pipe are initialized and closed before the backing Vecs are dropped.
-    unsafe {
-        init_loop(loop_ptr);
-        init_pipe(loop_ptr, pipe_ptr, 0);
-        open_pipe(pipe_ptr, fd);
-        let result = set_stream_blocking(pipe_ptr, i32::from(blocking));
-        close_handle(pipe_ptr, None);
-        run_loop(loop_ptr, RUN_NOWAIT);
-        close_loop(loop_ptr);
-        result
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::scratch_words;
-
-    #[test]
-    fn scratch_words_rounds_up_to_16_byte_alignment() {
-        assert_eq!(scratch_words(0), 1);
-        assert_eq!(scratch_words(1), 1);
-        assert_eq!(scratch_words(16), 1);
-        assert_eq!(scratch_words(17), 2);
-        assert_eq!(scratch_words(1024), 64);
-    }
+    super::terminal_output::set_pipe_blocking(fd, blocking)
 }

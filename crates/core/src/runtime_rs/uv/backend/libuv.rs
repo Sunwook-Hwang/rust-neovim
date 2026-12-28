@@ -3,11 +3,8 @@
 use super::super::error::{UvError, UvResult};
 use crate::ffi::libuv as ffi;
 use crate::filesystem::{Stat, operations::Owner};
-use core::{
-    ffi::{CStr, c_void},
-    mem::MaybeUninit,
-    ptr,
-};
+use core::ffi::{CStr, c_void};
+use reovim_base::cstr_arg::CStrArg;
 use std::path::Path;
 
 fn cstr_to_path(path: &CStr) -> UvResult<&Path> {
@@ -30,57 +27,64 @@ fn io_to_uv_error(err: std::io::Error) -> UvError {
     }
 }
 
-#[repr(C, align(16))]
-struct Request([MaybeUninit<u8>; 1024]);
+/// Owned stack storage for one synchronous `uv_fs_*` request; cleans up via `uv_fs_req_cleanup` on drop.
+pub(super) struct FsRequest(ffi::FsReqBuf);
 
-// SAFETY: the caller must initialize the request via one synchronous uv_fs call and consume
-// any borrowed output before returning. Upstream fs.c checks the storage size and alignment.
-unsafe fn with_request<T>(call: impl FnOnce(*mut c_void) -> T) -> T {
-    let mut storage = MaybeUninit::<Request>::uninit();
-    let req = storage.as_mut_ptr().cast();
-    let result = call(req);
-    // SAFETY: the synchronous call above initialized req, including on a libuv error.
-    unsafe { ffi::uv_fs_req_cleanup(req) };
-    result
+impl FsRequest {
+    pub(super) fn new() -> Self {
+        Self(ffi::FsReqBuf::zeroed())
+    }
+
+    pub(super) fn raw_mut(&mut self) -> &mut ffi::FsReqBuf {
+        &mut self.0
+    }
+
+    pub(super) fn result(&self) -> isize {
+        ffi::uv_fs_get_result(&self.0)
+    }
+
+    pub(super) fn statbuf(&self) -> Stat {
+        *ffi::uv_fs_get_statbuf(&self.0)
+    }
+}
+
+impl Drop for FsRequest {
+    fn drop(&mut self) {
+        ffi::uv_fs_req_cleanup(&mut self.0);
+    }
 }
 
 pub fn translate_sys_error(error: i32) -> i32 {
     ffi::uv_translate_sys_error(error)
 }
 
-fn metadata(call: impl FnOnce(*mut c_void) -> i32) -> UvResult<Stat> {
-    // SAFETY: call is one of the synchronous stat operations below. On success libuv provides
-    // an initialized stat with the editor's checked FileInfo layout.
-    unsafe {
-        with_request(|req| {
-            UvError::from_status(call(req))?;
-            Ok(ffi::uv_fs_get_statbuf(req).read())
-        })
-    }
+fn metadata(call: impl FnOnce(&mut ffi::FsReqBuf) -> i32) -> UvResult<Stat> {
+    let mut req = FsRequest::new();
+    UvError::from_status(call(req.raw_mut()))?;
+    Ok(req.statbuf())
 }
 
 pub fn stat(path: &CStr) -> UvResult<Stat> {
-    // SAFETY: path is NUL-terminated and the request lives through the synchronous call.
-    metadata(|req| unsafe { ffi::uv_fs_stat(ptr::null_mut(), req, path.as_ptr().cast(), None) })
+    metadata(|req| ffi::uv_fs_stat(ffi::SYNC_NULL, req, CStrArg::new(path), ffi::SYNC_NULL))
 }
 
 pub fn lstat(path: &CStr) -> UvResult<Stat> {
-    // SAFETY: path is NUL-terminated and the request lives through the synchronous call.
-    metadata(|req| unsafe { ffi::uv_fs_lstat(ptr::null_mut(), req, path.as_ptr().cast(), None) })
+    metadata(|req| ffi::uv_fs_lstat(ffi::SYNC_NULL, req, CStrArg::new(path), ffi::SYNC_NULL))
 }
 
 pub fn fstat(fd: i32) -> UvResult<Stat> {
-    // SAFETY: fd is a scalar checked by libuv and metadata supplies the request.
-    metadata(|req| unsafe { ffi::uv_fs_fstat(ptr::null_mut(), req, fd, None) })
+    metadata(|req| ffi::uv_fs_fstat(ffi::SYNC_NULL, req, fd, ffi::SYNC_NULL))
 }
 
 pub fn access(path: &CStr, mode: i32) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_access(ptr::null_mut(), req, path.as_ptr().cast(), mode, None)
-        })
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_access(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        CStrArg::new(path),
+        mode,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn chmod(path: &CStr, mode: i32) -> UvResult<i32> {
@@ -124,40 +128,47 @@ pub fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
 }
 
 pub fn close(fd: i32) -> UvResult<i32> {
-    // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_close(ptr::null_mut(), req, fd, None))
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_close(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        fd,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn copyfile(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_copyfile(
-                ptr::null_mut(),
-                req,
-                from.as_ptr().cast(),
-                to.as_ptr().cast(),
-                flags,
-                None,
-            )
-        })
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_copyfile(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        CStrArg::new(from),
+        CStrArg::new(to),
+        flags,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn fchown(fd: i32, uid: Owner, gid: Owner) -> UvResult<i32> {
-    // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_fchown(ptr::null_mut(), req, fd, uid, gid, None))
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_fchown(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        fd,
+        uid,
+        gid,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn fsync(fd: i32) -> UvResult<i32> {
-    // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| ffi::uv_fs_fsync(ptr::null_mut(), req, fd, None))
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_fsync(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        fd,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
@@ -176,19 +187,15 @@ pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
 }
 
 pub fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_open(
-                ptr::null_mut(),
-                req,
-                path.as_ptr().cast(),
-                flags,
-                mode,
-                None,
-            )
-        })
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_open(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        CStrArg::new(path),
+        flags,
+        mode,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
@@ -210,19 +217,15 @@ pub fn unlink(path: &CStr) -> UvResult<i32> {
 }
 
 pub fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
-    // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
-    UvError::from_status(unsafe {
-        with_request(|req| {
-            ffi::uv_fs_utime(
-                ptr::null_mut(),
-                req,
-                path.as_ptr().cast(),
-                atime,
-                mtime,
-                None,
-            )
-        })
-    })
+    let mut req = FsRequest::new();
+    UvError::from_status(ffi::uv_fs_utime(
+        ffi::SYNC_NULL,
+        req.raw_mut(),
+        CStrArg::new(path),
+        atime,
+        mtime,
+        ffi::SYNC_NULL,
+    ))
 }
 
 pub fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> {

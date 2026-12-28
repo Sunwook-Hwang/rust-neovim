@@ -436,7 +436,7 @@ unsafe extern "C" {
     pub fn isdigit(c: i32) -> i32;
     // Consolidated libuv native stateless OS / IP / dl bindings.
     #[cfg(unix)]
-    pub fn if_nametoindex(ifname: *const c_char) -> u32;
+    pub safe fn if_nametoindex(ifname: crate::cstr_arg::CStrArg<'_>) -> u32;
     #[cfg(unix)]
     pub fn if_indextoname(ifindex: c_uint, ifname: *mut c_char) -> *mut c_char;
     #[cfg(unix)]

@@ -158,27 +158,170 @@ impl<'l> FreshLoop<'l> {
     }
 }
 
+/// Marker types for libuv request kinds checked at compile time.
+pub enum ConnectReq {}
+pub enum WriteReq {}
+pub enum GetAddrInfoReq {}
+
 /// Borrowed view of a libuv request header (for `uv_req_set_data` / `uv_req_get_data`).
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct Req<'r>(NonNull<c_void>, PhantomData<&'r c_void>);
 
-/// Freshly allocated libuv request storage ready for one submission.
+/// Freshly allocated libuv request storage of kind `K` ready for one submission.
 #[repr(transparent)]
-pub struct ReadyReq<'r>(NonNull<c_void>, PhantomData<&'r mut c_void>);
+pub struct ReadyReq<'r, K>(NonNull<c_void>, PhantomData<&'r mut c_void>, PhantomData<K>);
 
-impl<'r> ReadyReq<'r> {
+impl<'r, K> ReadyReq<'r, K> {
     /// # Safety
-    /// `raw` points to storage of the required `uv_req_size` that stays pinned until the request's
-    /// completion callback runs or submission fails synchronously.
+    /// `raw` points to storage of at least `uv_req_size(K)` bytes that stays pinned until the
+    /// request's completion callback runs or submission fails synchronously.
     #[inline]
     pub const unsafe fn from_raw(raw: NonNull<c_void>) -> Self {
-        Self(raw, PhantomData)
+        Self(raw, PhantomData, PhantomData)
     }
 
     #[inline]
     pub const fn as_req(&self) -> Req<'_> {
         Req(self.0, PhantomData)
+    }
+}
+
+/// Null pointer token for synchronous `uv_fs_*` calls (`loop_ = NULL`, `cb = NULL`).
+/// Private field prevents safe code from passing a non-null loop or callback.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct SyncNull(*const c_void);
+
+pub const SYNC_NULL: SyncNull = SyncNull(core::ptr::null());
+
+/// Buffer-count token guaranteed to equal `1`, paired with `&ReadSlice` / `&mut WriteSlice`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct OneBuf(u32);
+
+pub const ONE_BUF: OneBuf = OneBuf(1);
+
+/// Borrowed read-only `uv_buf_t` for synchronous libuv write operations (`uv_try_write`, `uv_fs_write`).
+#[repr(C)]
+pub struct ReadSlice<'a> {
+    #[cfg(windows)]
+    len: u32,
+    base: *const u8,
+    #[cfg(unix)]
+    len: usize,
+    _borrow: PhantomData<&'a [u8]>,
+}
+
+impl<'a> ReadSlice<'a> {
+    #[inline]
+    pub fn try_new(bytes: &'a [u8]) -> Option<Self> {
+        #[cfg(windows)]
+        let len = u32::try_from(bytes.len()).ok()?;
+        #[cfg(unix)]
+        let len = bytes.len();
+        Some(Self {
+            #[cfg(windows)]
+            len,
+            base: bytes.as_ptr(),
+            #[cfg(unix)]
+            len,
+            _borrow: PhantomData,
+        })
+    }
+
+    #[inline]
+    pub fn new_clamped(bytes: &'a [u8]) -> Self {
+        #[cfg(windows)]
+        let len = bytes.len().min(u32::MAX as usize) as u32;
+        #[cfg(unix)]
+        let len = bytes.len();
+        Self {
+            #[cfg(windows)]
+            len,
+            base: bytes.as_ptr(),
+            #[cfg(unix)]
+            len,
+            _borrow: PhantomData,
+        }
+    }
+}
+
+/// Borrowed writable `uv_buf_t` for synchronous libuv read operations (`uv_fs_read`).
+#[repr(C)]
+pub struct WriteSlice<'a> {
+    #[cfg(windows)]
+    len: u32,
+    base: *mut u8,
+    #[cfg(unix)]
+    len: usize,
+    _borrow: PhantomData<&'a mut [u8]>,
+}
+
+impl<'a> WriteSlice<'a> {
+    #[inline]
+    pub fn new_clamped(bytes: &'a mut [u8]) -> Self {
+        #[cfg(windows)]
+        let len = bytes.len().min(u32::MAX as usize) as u32;
+        #[cfg(unix)]
+        let len = bytes.len();
+        Self {
+            #[cfg(windows)]
+            len,
+            base: bytes.as_mut_ptr(),
+            #[cfg(unix)]
+            len,
+            _borrow: PhantomData,
+        }
+    }
+}
+
+/// Zero-initialized, aligned `uv_fs_t` storage for synchronous filesystem calls.
+/// Private field ensures `uv_fs_req_cleanup` and `uv_fs_get_statbuf` only ever see valid storage.
+#[repr(C, align(16))]
+pub struct FsReqBuf([u8; 1024]);
+
+impl FsReqBuf {
+    #[inline]
+    pub fn zeroed() -> Self {
+        const UV_FS: i32 = 6;
+        debug_assert!(uv_req_size(UV_FS) <= core::mem::size_of::<Self>());
+        Self([0; 1024])
+    }
+}
+
+/// Safe `struct addrinfo` hints block whose pointer fields are permanently null.
+#[repr(C)]
+pub struct AddrHintsNative {
+    flags: i32,
+    family: i32,
+    socket_type: i32,
+    protocol: i32,
+    #[cfg(windows)]
+    length: usize,
+    #[cfg(not(windows))]
+    length: u32,
+    #[cfg(not(target_os = "linux"))]
+    canonname: *const core::ffi::c_char,
+    address: *const c_void,
+    #[cfg(target_os = "linux")]
+    canonname: *const core::ffi::c_char,
+    next: *const Self,
+}
+
+impl AddrHintsNative {
+    #[inline]
+    pub const fn new(flags: i32, family: i32, socket_type: i32, protocol: i32) -> Self {
+        Self {
+            flags,
+            family,
+            socket_type,
+            protocol,
+            length: 0,
+            canonname: core::ptr::null(),
+            address: core::ptr::null(),
+            next: core::ptr::null(),
+        }
     }
 }
 
@@ -219,56 +362,70 @@ unsafe extern "C" {
         callback: FsCallback,
     ) -> i32;
     pub fn uv_req_get_type(req: *const c_void) -> i32;
-    pub fn uv_try_write(stream: Native<'_, Stream>, buffers: *const Buffer, count: u32) -> i32;
+    pub safe fn uv_try_write(
+        stream: Native<'_, Stream>,
+        buffer: &ReadSlice<'_>,
+        count: OneBuf,
+    ) -> i32;
     pub safe fn uv_tty_set_vterm_state(state: i32);
     pub safe fn uv_tty_get_vterm_state(state: &mut i32) -> i32;
-    pub fn uv_fs_access(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+    pub safe fn uv_fs_access(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        path: CStrArg<'_>,
         mode: i32,
-        callback: FsCallback,
+        callback: SyncNull,
     ) -> i32;
-    pub fn uv_fs_copyfile(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
+    pub safe fn uv_fs_copyfile(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        from: CStrArg<'_>,
+        to: CStrArg<'_>,
         flags: i32,
-        callback: FsCallback,
+        callback: SyncNull,
     ) -> i32;
-    pub fn uv_fs_fchown(
-        loop_: *mut c_void,
-        req: *mut c_void,
+    pub safe fn uv_fs_fchown(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
         fd: i32,
         uid: crate::filesystem::operations::Owner,
         gid: crate::filesystem::operations::Owner,
-        callback: FsCallback,
+        callback: SyncNull,
     ) -> i32;
-    pub fn uv_fs_fstat(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: FsCallback) -> i32;
-    pub fn uv_fs_fsync(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: FsCallback) -> i32;
+    pub safe fn uv_fs_fstat(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        fd: i32,
+        callback: SyncNull,
+    ) -> i32;
+    pub safe fn uv_fs_fsync(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        fd: i32,
+        callback: SyncNull,
+    ) -> i32;
     pub fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
-    pub fn uv_fs_get_statbuf(req: *mut c_void) -> *mut crate::filesystem::Stat;
-    pub fn uv_fs_lstat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        callback: FsCallback,
+    pub safe fn uv_fs_get_statbuf(req: &FsReqBuf) -> &crate::filesystem::Stat;
+    pub safe fn uv_fs_lstat(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        path: CStrArg<'_>,
+        callback: SyncNull,
     ) -> i32;
-    pub fn uv_fs_req_cleanup(req: *mut c_void);
-    pub fn uv_fs_stat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        callback: FsCallback,
+    pub safe fn uv_fs_req_cleanup(req: &mut FsReqBuf);
+    pub safe fn uv_fs_stat(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        path: CStrArg<'_>,
+        callback: SyncNull,
     ) -> i32;
-    pub fn uv_fs_utime(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+    pub safe fn uv_fs_utime(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
+        path: CStrArg<'_>,
         atime: f64,
         mtime: f64,
-        callback: FsCallback,
+        callback: SyncNull,
     ) -> i32;
     pub fn uv_fileno(handle: *const c_void, fd: *mut c_void) -> i32;
     pub fn uv_pipe_init(loop_: *mut c_void, pipe: *mut c_void, ipc: i32) -> i32;
@@ -343,7 +500,7 @@ unsafe extern "C" {
     ) -> i32;
     #[link_name = "uv_write"]
     pub fn uv_write_typed(
-        req: ReadyReq<'_>,
+        req: ReadyReq<'_, WriteReq>,
         handle: Native<'_, Stream>,
         bufs: *const Buffer,
         nbufs: u32,
@@ -364,23 +521,25 @@ unsafe extern "C" {
     #[link_name = "uv_req_get_data"]
     pub safe fn uv_req_get_data_typed(req: Req<'_>) -> *mut c_void;
     pub fn uv_freeaddrinfo(ai: *mut c_void);
-    pub fn uv_fs_read(
-        loop_: *mut c_void,
-        req: *mut c_void,
+    #[link_name = "uv_fs_read"]
+    pub safe fn uv_fs_read_sync(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
         file: i32,
-        bufs: *const c_void,
-        nbufs: core::ffi::c_uint,
+        buf: &mut WriteSlice<'_>,
+        nbufs: OneBuf,
         offset: i64,
-        cb: *const c_void,
+        cb: SyncNull,
     ) -> i32;
-    pub fn uv_fs_write(
-        loop_: *mut c_void,
-        req: *mut c_void,
+    #[link_name = "uv_fs_write"]
+    pub safe fn uv_fs_write_sync(
+        loop_: SyncNull,
+        req: &mut FsReqBuf,
         file: i32,
-        bufs: *const c_void,
-        nbufs: core::ffi::c_uint,
+        buf: &ReadSlice<'_>,
+        nbufs: OneBuf,
         offset: i64,
-        cb: *const c_void,
+        cb: SyncNull,
     ) -> i32;
     pub fn uv_getaddrinfo(
         loop_: *mut c_void,
@@ -391,13 +550,13 @@ unsafe extern "C" {
         hints: *const c_void,
     ) -> i32;
     #[link_name = "uv_getaddrinfo"]
-    pub fn uv_getaddrinfo_async(
+    pub safe fn uv_getaddrinfo_async(
         loop_: Loop<'_>,
-        req: ReadyReq<'_>,
+        req: ReadyReq<'_, GetAddrInfoReq>,
         cb: extern "C" fn(DoneReq<'_>, i32, *mut c_void),
         node: Option<CStrArg<'_>>,
         service: Option<CStrArg<'_>>,
-        hints: *const c_void,
+        hints: &AddrHintsNative,
     ) -> i32;
     pub safe fn uv_handle_size(kind: i32) -> usize;
     pub safe fn uv_idle_init(loop_: Loop<'_>, handle: Fresh<'_, Idle>) -> i32;
@@ -415,7 +574,7 @@ unsafe extern "C" {
         flags: u32,
     ) -> i32;
     pub safe fn uv_pipe_connect(
-        req: ReadyReq<'_>,
+        req: ReadyReq<'_, ConnectReq>,
         handle: Open<'_, Pipe>,
         name: CStrArg<'_>,
         cb: OnDone,
@@ -435,14 +594,15 @@ unsafe extern "C" {
     pub fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
     pub safe fn uv_stop(loop_: Loop<'_>);
     pub safe fn uv_stream_get_write_queue_size(handle: Native<'_, Stream>) -> usize;
-    pub fn uv_stream_set_blocking(handle: *mut c_void, blocking: i32) -> i32;
+    #[link_name = "uv_stream_set_blocking"]
+    pub safe fn uv_stream_set_blocking_typed(handle: Native<'_, Stream>, blocking: i32) -> i32;
     pub(crate) safe fn uv_tcp_bind(
         handle: Native<'_, Tcp>,
         addr: &SocketStorage,
         flags: u32,
     ) -> i32;
     pub(crate) safe fn uv_tcp_connect(
-        req: ReadyReq<'_>,
+        req: ReadyReq<'_, ConnectReq>,
         handle: Open<'_, Tcp>,
         addr: &SocketStorage,
         cb: OnDone,
@@ -464,15 +624,15 @@ unsafe extern "C" {
     pub safe fn uv_timer_stop(handle: Native<'_, Timer>) -> i32;
     pub safe fn uv_unref(handle: Native<'_>);
     pub safe fn uv_walk(loop_: Loop<'_>, cb: OnWalk, arg: *mut c_void);
-    pub fn uv_fs_open(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
+    pub safe fn uv_fs_open(
+        l: SyncNull,
+        req: &mut FsReqBuf,
+        path: CStrArg<'_>,
         flags: i32,
         mode: i32,
-        cb: FsCallback,
+        cb: SyncNull,
     ) -> i32;
-    pub fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: FsCallback) -> i32;
+    pub safe fn uv_fs_close(l: SyncNull, req: &mut FsReqBuf, fd: i32, cb: SyncNull) -> i32;
 
     // Clock and diagnostics helpers used by `logging` and `matches`.
     pub fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
@@ -492,7 +652,7 @@ unsafe extern "C" {
     pub fn uv_free_interface_addresses(addresses: *mut c_void, count: i32);
 
     pub fn uv_fs_get_type(req: *const c_void) -> i32;
-    pub fn uv_fs_get_result(req: *const c_void) -> isize;
+    pub safe fn uv_fs_get_result(req: &FsReqBuf) -> isize;
     pub fn uv_queue_work(
         loop_: *mut c_void,
         request: *mut c_void,
