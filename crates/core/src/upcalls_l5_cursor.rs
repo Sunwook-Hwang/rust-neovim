@@ -32,10 +32,8 @@ unsafe extern "C-unwind" {
         cursor: Option<&mut N>,
         end: Option<&mut N>,
     );
-    pub fn reovim_upcall_l5c_getvvcol(a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N);
     pub safe fn reovim_upcall_l5c_plines_m_win_fill(a: W<'_>, b: N, c: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_nofold(a: W<'_>, b: N) -> N;
-    pub fn reovim_upcall_l5c_text_cells(a: W<'_>, b: N, c: U, d: N) -> N;
     pub safe fn reovim_upcall_l5c_linetabsize_eol(a: W<'_>, b: N) -> N;
     pub safe fn reovim_upcall_l5c_plines_win(a: W<'_>, b: N, c: B) -> N;
     pub safe fn reovim_upcall_l5c_plines_win_col(a: W<'_>, b: N, c: isize) -> N;
@@ -90,6 +88,10 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N;
     /// Screen cells of the character at the start of `text` at column `column`.
     pub safe fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8], column: N) -> N;
+    /// The first and the last cell of the character at `pos` in the line, with `virtualedit`.
+    pub safe fn reovim_upcall_l5c_vvcols(win: W<'_>, pos: &mut Position) -> (N, N);
+    /// Cells of the first `limit` bytes of `text`, which is line `line` of `win`. Reads no line.
+    pub safe fn reovim_upcall_l5c_text_cells(win: W<'_>, line: N, text: &[u8], limit: N) -> N;
     /// Moves the cursor, or what is dragged, to the mouse; `inclusive` is set when the character
     /// under the mouse belongs to the text.
     pub safe fn reovim_upcall_l5c_jump_to_mouse(
@@ -104,6 +106,14 @@ unsafe extern "Rust" {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5c_vvcols(_: W<'_>, _: &mut Position) -> (N, N) {
+        (0, 0)
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5c_text_cells(_: W<'_>, _: N, _: &[u8], _: N) -> N {
+        0
+    }
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5c_jump_to_mouse(_: N, _: Option<&mut B>, _: N) -> N {
         0
@@ -137,10 +147,8 @@ mod link_test_stubs {
         reovim_upcall_l5c_get_cursor_pos_ptr() -> *mut u8;
         reovim_upcall_l5c_getvcol(W<'_>, &mut Position, Option<&mut N>, Option<&mut N>, Option<&mut N>);
         reovim_upcall_l5c_getviscol() -> N;
-        reovim_upcall_l5c_getvvcol(V, *mut Position, *mut N, *mut N, *mut N);
         reovim_upcall_l5c_invalidate_botline_win(W<'_>);
         reovim_upcall_l5c_linetabsize_col(N, *mut u8) -> N;
-        reovim_upcall_l5c_text_cells(W<'_>, N, U, N) -> N;
         reovim_upcall_l5c_linetabsize_eol(W<'_>, N) -> N;
         reovim_upcall_l5c_mouse_find_win_inner(*mut N, *mut N, *mut N) -> V;
         reovim_upcall_l5c_parse_shape_opt(N) -> U;

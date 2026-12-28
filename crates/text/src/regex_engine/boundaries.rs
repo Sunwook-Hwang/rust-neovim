@@ -11,5 +11,8 @@ pub fn reovim_regex_cpo_flags() {
 }
 /// Whether `character` is a word character in the current buffer, where a pattern is compiled.
 pub fn reovim_regex_word(character: i32) -> bool {
-    super::reovim_regex_is_word_buf(character, reovim_base::live_state::current_buffer_ptr())
+    super::is_keyword(
+        &super::keywords_of(reovim_base::live_state::current_buffer()),
+        character,
+    )
 }

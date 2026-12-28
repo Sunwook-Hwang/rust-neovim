@@ -27,9 +27,7 @@ fn resolve_virtcol_bounds(
     let buf_line_count = buf_ref.line_count();
     let buf_number = buf_ref.number();
 
-    // SAFETY: `window` and `buf_ref` are live editor handles on the main thread; `getvvcol`
-    // writes into stack locals `first` and `last`.
-    let computed = unsafe {
+    let computed = {
         if check_win_cursor {
             funcs_retired::native::check_cursor(window);
         }
@@ -43,13 +41,12 @@ fn resolve_virtcol_bounds(
                 crate::storage::memline::native::ml_get_buf_len(buf_ref.as_ptr(), pos_val.line)
             };
             pos_val.column = clamp_column(pos_val.column, len);
-            funcs_retired::native::getvvcol(
-                window.as_ptr().cast(),
-                ptr::from_mut(&mut pos_val).cast(),
-                &mut first,
-                ptr::null_mut(),
-                &mut last,
-            );
+            let mut pos = reovim_base::Position {
+                line: pos_val.line,
+                col: pos_val.column,
+                extra: pos_val.added,
+            };
+            (first, last) = funcs_retired::native::vvcols(window, &mut pos);
             true
         } else {
             false

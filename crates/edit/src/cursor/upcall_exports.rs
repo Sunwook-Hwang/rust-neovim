@@ -60,7 +60,6 @@ e!(safe reovim_upcall_l5c_get_cursor_pos_ptr, () -> *mut u8, cr::entry_get_curso
 e!(safe reovim_upcall_l5c_getviscol, () -> N, cr::entry_getviscol());
 e!(safe reovim_upcall_l5c_gchar_cursor, () -> N, c::reovim_gchar_cursor());
 e!(safe reovim_upcall_l5c_getvcol, (a: W<'_>, b: &mut Position, c: Option<&mut N>, d: Option<&mut N>, e: Option<&mut N>), pl::vcol(a, b, c, d, e));
-e!(reovim_upcall_l5c_getvvcol, (a: V, b: *mut Position, c: *mut N, d: *mut N, e: *mut N), pr::entry_getvvcol(a, b, c, d, e));
 e!(safe reovim_upcall_l5c_plines_m_win_fill, (a: W<'_>, b: N, c: N) -> N, pl::plines_range_fill(a, b, c));
 e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_limited(a, b, None));
 /// The cells that `text` takes when it begins at column `col`.
@@ -68,7 +67,6 @@ e!(safe reovim_upcall_l5c_plines_win_nofold, (a: W<'_>, b: N) -> N, pl::nofold_l
 pub fn reovim_upcall_l5c_linetabsize_col(col: N, text: &core::ffi::CStr) -> N {
     pl::linetabsize_col(col, text)
 }
-e!(reovim_upcall_l5c_text_cells, (a: W<'_>, b: N, c: U, d: N) -> N, pl::text_cells(a, b, c, d));
 e!(safe reovim_upcall_l5c_linetabsize_eol, (a: W<'_>, b: N) -> N, pl::linetabsize_eol(a, b));
 #[unsafe(export_name = "reovim_upcall_l5c_win_chartabsize")]
 pub extern "Rust" fn reovim_upcall_l5c_win_chartabsize(window: W<'_>, text: &[u8], column: N) -> N {
@@ -141,6 +139,18 @@ e!(
     ms::reovim_reset_dragwin()
 );
 e!(reovim_upcall_l5c_mouse_find_win_inner, (a: *mut N, b: *mut N, c: *mut N) -> V, ms::inner(&mut *a, &mut *b, &mut *c).map_or(core::ptr::null_mut(), |w| w.as_ptr()));
+/// The first and the last cell of the character at `pos` in the line, with `virtualedit`. `pos` can
+/// be moved to the start of the character, as `getvcol()` does it.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5c_vvcols(win: W<'_>, pos: &mut Position) -> (N, N) {
+    let (mut start, mut end) = (0, 0);
+    pl::vvcol(win, pos, Some(&mut start), None, Some(&mut end));
+    (start, end)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5c_text_cells(win: W<'_>, line: N, text: &[u8], limit: N) -> N {
+    pl::text_cells(win, line, text, limit)
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l5c_jump_to_mouse(flags: N, inclusive: Option<&mut B>, button: N) -> N {
     ms::jump::reovim_jump_to_mouse(flags, inclusive, button)

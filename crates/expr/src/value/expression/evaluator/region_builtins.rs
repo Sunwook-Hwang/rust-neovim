@@ -298,22 +298,10 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
                 }
             }
             RegionKind::Blockwise { width } => {
-                let (mut start1, mut end1, mut start2, mut end2) = (0, 0, 0, 0);
+                let curwin = crate::value::window::host::curwin_live()?;
                 let saved = funcs_retired::native::reset_lbr();
-                funcs_retired::native::getvvcol(
-                    curwin_ptr.cast(),
-                    ptr::from_mut(&mut first).cast(),
-                    &mut start1,
-                    ptr::null_mut(),
-                    &mut end1,
-                );
-                funcs_retired::native::getvvcol(
-                    curwin_ptr.cast(),
-                    ptr::from_mut(&mut last).cast(),
-                    &mut start2,
-                    ptr::null_mut(),
-                    &mut end2,
-                );
+                let (start1, end1) = funcs_retired::native::vvcols(curwin, &mut first);
+                let (start2, end2) = funcs_retired::native::vvcols(curwin, &mut last);
                 funcs_retired::native::restore_lbr(saved);
                 operator.motion = 2;
                 operator.inclusive = true;

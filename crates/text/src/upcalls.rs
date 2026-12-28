@@ -21,6 +21,24 @@ unsafe extern "Rust" {
         lnum: i32,
         read: &mut dyn FnMut(&[u8]),
     );
+    /// The first and the last cell of the character at `pos` in the line, with 'virtualedit'.
+    pub safe fn reovim_upcall_l5c_vvcols(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        pos: &mut reovim_base::Position,
+    ) -> (i32, i32);
+    /// Cells of the first `limit` bytes of `text`, which is line `line` of `win`. Reads no line.
+    pub safe fn reovim_upcall_l5c_text_cells(
+        win: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+        text: &[u8],
+        limit: i32,
+    ) -> i32;
+    /// The place of the mark `name` in `(buf, win)`. Can read lines of the buffer.
+    pub safe fn reovim_upcall_l3_regex_mark_position(
+        buf: reovim_base::typed_refs::BufferRef,
+        win: Option<reovim_base::typed_refs::WindowRef>,
+        name: i32,
+    ) -> Option<reovim_base::Position>;
     pub safe fn reovim_upcall_l6u_syn_present(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> bool;
@@ -157,13 +175,6 @@ unsafe extern "C-unwind" {
         use_sandbox: bool,
         use_curwin: bool,
     ) -> *mut u8;
-    pub fn reovim_upcall_l5c_getvvcol(
-        w: *mut c_void,
-        pos: *mut c_void,
-        start: *mut i32,
-        cursor: *mut i32,
-        end: *mut i32,
-    );
     pub fn reovim_upcall_l5e_i_native_message(msg: *const u8);
     pub fn reovim_upcall_l5e_i_native_message_arg(msg: *const u8, arg: *const u8);
     pub safe fn reovim_upcall_l5e_i_native_tabstop() -> i32;
@@ -172,13 +183,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(p: *const u8, buf: *const c_void) -> bool;
-    pub fn reovim_upcall_l3_regex_mark_position(
-        buf: *mut c_void,
-        win: *mut c_void,
-        name: i32,
-        line_out: *mut i32,
-        col_out: *mut i32,
-    ) -> bool;
     pub safe fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
     pub fn reovim_upcall_l3_regex_tv_list_append_string(
         list: *mut c_void,
@@ -186,12 +190,6 @@ unsafe extern "C-unwind" {
         len: isize,
     );
     pub fn reovim_upcall_l2s_ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    pub fn reovim_upcall_l3_regex_virtual_width(
-        win: *mut c_void,
-        line: i32,
-        text: *const u8,
-        col: i32,
-    ) -> i32;
     pub fn reovim_upcall_l3_regex_sub_eval_expr(expr: *mut c_void, found: *const c_void)
     -> *mut u8;
     // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.

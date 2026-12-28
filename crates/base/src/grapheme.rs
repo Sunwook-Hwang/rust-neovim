@@ -86,7 +86,7 @@ pub fn composes_with(
 pub fn cluster_len_slice<const BOUNDED: bool>(
     bytes: &[u8],
     arabic: bool,
-    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+    breaks: impl FnMut(i32, i32, &mut i32) -> bool,
 ) -> usize {
     let Some(&first_byte) = bytes.first() else {
         return 0;
@@ -94,7 +94,7 @@ pub fn cluster_len_slice<const BOUNDED: bool>(
     if first_byte == 0 {
         return 0;
     }
-    let (mut len, mut previous) = if BOUNDED {
+    let first = if BOUNDED {
         let Some(first) = decode_bounded_slice(bytes) else {
             return 1;
         };
@@ -102,7 +102,20 @@ pub fn cluster_len_slice<const BOUNDED: bool>(
     } else {
         decode_with_length_slice(bytes)
     };
-    if len == 1 && first_byte >= 128 {
+    continue_cluster::<BOUNDED>(bytes, first, arabic, breaks)
+}
+
+/// [`cluster_len_slice`] of a text whose first character is known: `first` is its length and the
+/// character.
+#[inline(always)]
+pub fn continue_cluster<const BOUNDED: bool>(
+    bytes: &[u8],
+    first: (usize, i32),
+    arabic: bool,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> usize {
+    let (mut len, mut previous) = first;
+    if len == 1 && bytes.first().is_some_and(|&byte| byte >= 128) {
         return 1;
     }
     let mut state = 0;

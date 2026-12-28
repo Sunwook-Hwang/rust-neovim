@@ -371,31 +371,14 @@ pub extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
     crate::value::mbyte::reovim_mb_tolower(c)
 }
 
-/// # Safety
-/// Resolves mark `name` in `(buf, win)` into `(line_out, col_out)`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_mark_position")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
-    buf: *mut c_void,
-    win: *mut c_void,
+/// The place of the mark `name` in `(buf, win)`. Can read lines of the buffer.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l3_regex_mark_position(
+    buf: reovim_base::typed_refs::BufferRef,
+    win: Option<reovim_base::typed_refs::WindowRef>,
     name: i32,
-    line_out: *mut i32,
-    col_out: *mut i32,
-) -> bool {
-    // SAFETY: caller guarantees writable `line_out`/`col_out` and live `buf`/`win`.
-    unsafe {
-        let mark = crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(
-            reovim_base::typed_refs::BufferRef::from_raw_unchecked(buf),
-            reovim_base::typed_refs::WindowRef::from_raw(win),
-            0,
-            name,
-        );
-        let Some(mark) = mark else {
-            return false;
-        };
-        *line_out = mark.position.line;
-        *col_out = mark.position.col;
-        true
-    }
+) -> Option<reovim_base::Position> {
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(buf, win, 0, name).map(|mark| mark.position)
 }
 
 /// Allocates a list with one reference for `reovim-text::regex_engine`.
@@ -422,22 +405,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
         } else {
             list.append_bytes(core::slice::from_raw_parts(s, len as usize));
         }
-    }
-}
-
-/// # Safety
-/// Computes virtual column width of the first `col` bytes of `text`, line `line` of `win`.
-#[unsafe(export_name = "reovim_upcall_l3_regex_virtual_width")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
-    win: *mut c_void,
-    line: i32,
-    text: *const u8,
-    col: i32,
-) -> i32 {
-    // SAFETY: the caller gives a live window and the NUL-terminated text of its line.
-    unsafe {
-        let win = reovim_base::typed_refs::LiveWindow::from_raw(win).expect("live window pointer");
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_text_cells(win, line, text, col)
     }
 }
 

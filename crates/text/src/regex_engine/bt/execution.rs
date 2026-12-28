@@ -169,8 +169,10 @@ pub(super) fn step(
                 {
                     n = 1;
                 }
-                let v =
-                    crate::regex_engine::reovim_regex_virtual_width(win, n, rex.line, rex.column());
+                let text = CStr::from_ptr(rex.line.cast()).to_bytes();
+                let v = rex.live_window().map_or(0, |win| {
+                    crate::upcalls::reovim_upcall_l5c_text_cells(win, n, text, rex.column())
+                });
                 let bytes = core::slice::from_raw_parts(scan, 8);
                 if re_num_cmp(v as u32 + 1, bytes) == 0 {
                     status = NO;

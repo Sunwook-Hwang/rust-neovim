@@ -623,22 +623,9 @@ fn buffer_line_cells(win: LiveWindow<'_>, n: i32, inline: bool) -> i32 {
     })
 }
 /// Cells of the first `limit` bytes of `text`, which is line `n` of `win`.
-///
-/// # Safety
-/// `text` is NUL-terminated.
-pub unsafe fn text_cells(win: LiveWindow<'_>, n: i32, text: *const u8, limit: i32) -> i32 {
+pub fn text_cells(win: LiveWindow<'_>, n: i32, text: &[u8], limit: i32) -> i32 {
     let mut ctx = crate::input::empty_character_size_context(win);
     let fast_type = init(&mut ctx, n);
-    // A pattern asks this for one column after the other: a plain line is read up to the limit only,
-    // another one as far as 'linebreak' looks.
-    let most = match usize::try_from(limit) {
-        Ok(limit) if fast_type => limit.saturating_add(16),
-        _ => usize::MAX,
-    };
-    // SAFETY: the caller gives a NUL-terminated text; the slice ends at its NUL or before.
-    let text = unsafe {
-        core::slice::from_raw_parts(text, crate::ffi::libc_ext::strnlen(text.cast(), most))
-    };
     linesize(&mut ctx, fast_type, text, 0, limit)
 }
 fn tabsize_eol(win: LiveWindow<'_>, n: i32) -> i32 {

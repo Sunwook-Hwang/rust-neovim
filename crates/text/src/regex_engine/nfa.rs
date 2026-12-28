@@ -145,153 +145,150 @@ fn expand_state(
     let here = off_arg <= -10;
     let off = if here { 0 } else { off_arg };
     let index = -(off_arg + 10);
-    // SAFETY: `state` and `rex` belong to the active NFA execution frame.
-    unsafe {
-        let list_index = nfa_ll_index_get() as usize;
-        loop {
-            if depth >= 5000 {
-                return false;
+    let list_index = nfa_ll_index_get() as usize;
+    loop {
+        if depth >= 5000 {
+            return false;
+        }
+        let node = state.node();
+        let c = node.c;
+        let hidden = matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
+            || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
+            || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
+        if !hidden {
+            if matches!(c, NFA_BOL | NFA_BOF)
+                && rex.col > 0
+                && rex.col < rex.length
+                && end_position_get().is_none_or(|end| rex.line_number == end.line)
+            {
+                return true;
             }
-            let node = state.node();
-            let c = node.c;
-            let hidden = matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
-                || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
-                || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
-            if !hidden {
-                if matches!(c, NFA_BOL | NFA_BOF)
-                    && rex.input > rex.line
-                    && *rex.input != 0
-                    && end_position_get().is_none_or(|end| rex.line_number == end.line)
-                {
-                    return true;
-                }
-                if off_arg != -1 && execution::ends_at(node, l.at, rex.ic) {
-                    // Only the thread is missing, its marks are there.
-                    node.last[list_index].set(l.id);
-                    l.left_out = true;
-                    return true;
-                }
-                if node.last[list_index].get() == l.id && c != NFA_SKIP {
-                    if rex.backref == 0 && pim.is_none() && l.has_pim == 0 && c != NFA_MATCH {
-                        let found = here
-                            && l.threads
-                                .iter()
-                                .take(index.max(0) as usize)
-                                .any(|t| t.state == state.id());
-                        if !here || found {
-                            return true;
-                        }
-                    }
-                    if has_state_with_pos(rex, l, state.id(), subs, pim) {
+            if off_arg != -1 && execution::ends_at(node, l.at, rex.ic) {
+                // Only the thread is missing, its marks are there.
+                node.last[list_index].set(l.id);
+                l.left_out = true;
+                return true;
+            }
+            if node.last[list_index].get() == l.id && c != NFA_SKIP {
+                if rex.backref == 0 && pim.is_none() && l.has_pim == 0 && c != NFA_MATCH {
+                    let found = here
+                        && l.threads
+                            .iter()
+                            .take(index.max(0) as usize)
+                            .any(|t| t.state == state.id());
+                    if !here || found {
                         return true;
                     }
                 }
-                if l.threads.len() == l.len as usize && !grow_state_threads(l) {
+                if has_state_with_pos(rex, l, state.id(), subs, pim) {
+                    return true;
+                }
+            }
+            if l.threads.len() == l.len as usize && !grow_state_threads(l) {
+                return false;
+            }
+            node.last[list_index].set(l.id);
+            add_thread(rex, l, state.id(), subs, pim, rex.zgroups != 0);
+        }
+        match c {
+            NFA_SPLIT => {
+                if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
                     return false;
                 }
-                node.last[list_index].set(l.id);
-                add_thread(rex, l, state.id(), subs, pim, rex.zgroups != 0);
+                state = state.at(node.out1);
             }
-            match c {
-                NFA_SPLIT => {
-                    if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
-                        return false;
-                    }
-                    state = state.at(node.out1);
+            NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => state = state.at(node.out),
+            c if c == NFA_ZSTART
+                || (NFA_MOPEN..=NFA_MOPEN9).contains(&c)
+                || (NFA_ZOPEN..=NFA_ZOPEN9).contains(&c) =>
+            {
+                let syntax = (NFA_ZOPEN..=NFA_ZOPEN9).contains(&c);
+                let idx = if c == NFA_ZSTART {
+                    0
+                } else if syntax {
+                    c - NFA_ZOPEN
+                } else {
+                    c - NFA_MOPEN
+                } as usize;
+                let sub = if syntax {
+                    &mut subs.syntax
+                } else {
+                    &mut subs.normal
+                };
+                let saved = sub.positions[idx];
+                let saved_used = if idx < sub.used as usize {
+                    -1
+                } else {
+                    sub.used
+                };
+                if saved_used != -1 {
+                    sub.positions[sub.used as usize..idx].fill(Capture::UNSET);
+                    sub.used = idx as i32 + 1;
                 }
-                NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => state = state.at(node.out),
-                c if c == NFA_ZSTART
-                    || (NFA_MOPEN..=NFA_MOPEN9).contains(&c)
-                    || (NFA_ZOPEN..=NFA_ZOPEN9).contains(&c) =>
-                {
-                    let syntax = (NFA_ZOPEN..=NFA_ZOPEN9).contains(&c);
-                    let idx = if c == NFA_ZSTART {
-                        0
-                    } else if syntax {
-                        c - NFA_ZOPEN
-                    } else {
-                        c - NFA_MOPEN
-                    } as usize;
-                    let sub = if syntax {
-                        &mut subs.syntax
-                    } else {
-                        &mut subs.normal
-                    };
-                    let saved = sub.positions[idx];
-                    let saved_used = if idx < sub.used as usize {
-                        -1
-                    } else {
-                        sub.used
-                    };
-                    if saved_used != -1 {
-                        sub.positions[sub.used as usize..idx].fill(Capture::UNSET);
-                        sub.used = idx as i32 + 1;
-                    }
-                    let group = &mut sub.positions[idx];
-                    group.start = place_after(rex, off);
-                    if rex.multi {
-                        group.end = Pos::UNSET;
-                    }
-                    if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
-                        return false;
-                    }
-                    let sub = if syntax {
-                        &mut subs.syntax
-                    } else {
-                        &mut subs.normal
-                    };
-                    if saved_used == -1 {
-                        sub.positions[idx] = saved;
-                    } else {
-                        sub.used = saved_used;
-                    }
-                    return true;
+                let group = &mut sub.positions[idx];
+                group.start = place_after(rex, off);
+                if rex.multi {
+                    group.end = Pos::UNSET;
                 }
-                c if c == NFA_ZEND
-                    || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
-                    || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c) =>
-                {
-                    let preserve = c == NFA_MCLOSE
-                        && rex.zend != 0
-                        && subs.normal.positions[0].end.line != Pos::UNSET.line;
-                    if preserve {
-                        state = state.at(node.out);
-                        depth += 1;
-                        continue;
-                    }
-                    let syntax = (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
-                    let idx = if c == NFA_ZEND {
-                        0
-                    } else if syntax {
-                        c - NFA_ZCLOSE
-                    } else {
-                        c - NFA_MCLOSE
-                    } as usize;
-                    let sub = if syntax {
-                        &mut subs.syntax
-                    } else {
-                        &mut subs.normal
-                    };
-                    let saved_used = sub.used;
-                    sub.used = sub.used.max(idx as i32 + 1);
-                    let saved = sub.positions[idx];
-                    sub.positions[idx].end = place_after(rex, off);
-                    if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
-                        return false;
-                    }
-                    let sub = if syntax {
-                        &mut subs.syntax
-                    } else {
-                        &mut subs.normal
-                    };
+                if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
+                    return false;
+                }
+                let sub = if syntax {
+                    &mut subs.syntax
+                } else {
+                    &mut subs.normal
+                };
+                if saved_used == -1 {
                     sub.positions[idx] = saved;
+                } else {
                     sub.used = saved_used;
-                    return true;
                 }
-                _ => return true,
+                return true;
             }
-            depth += 1;
+            c if c == NFA_ZEND
+                || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
+                || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c) =>
+            {
+                let preserve = c == NFA_MCLOSE
+                    && rex.zend != 0
+                    && subs.normal.positions[0].end.line != Pos::UNSET.line;
+                if preserve {
+                    state = state.at(node.out);
+                    depth += 1;
+                    continue;
+                }
+                let syntax = (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
+                let idx = if c == NFA_ZEND {
+                    0
+                } else if syntax {
+                    c - NFA_ZCLOSE
+                } else {
+                    c - NFA_MCLOSE
+                } as usize;
+                let sub = if syntax {
+                    &mut subs.syntax
+                } else {
+                    &mut subs.normal
+                };
+                let saved_used = sub.used;
+                sub.used = sub.used.max(idx as i32 + 1);
+                let saved = sub.positions[idx];
+                sub.positions[idx].end = place_after(rex, off);
+                if !expand_state(rex, l, state.at(node.out), subs, pim, off_arg, depth + 1) {
+                    return false;
+                }
+                let sub = if syntax {
+                    &mut subs.syntax
+                } else {
+                    &mut subs.normal
+                };
+                sub.positions[idx] = saved;
+                sub.used = saved_used;
+                return true;
+            }
+            _ => return true,
         }
+        depth += 1;
     }
 }
 pub(super) fn addstate_here(
@@ -332,9 +329,23 @@ fn place_after(rex: &Rex, off: i32) -> Pos {
     } else {
         Pos {
             line: rex.line_number,
-            col: rex.column() + off,
+            col: rex.col + off,
         }
     }
+}
+/// Compares the group of the back-reference `state` with the text at the input: its length, or -1
+/// when it differs. The comparison has addresses, and a group of several lines moves the input.
+fn match_group_text(rex: &mut Rex<'_>, state: i32, sub: &Sub) -> i32 {
+    rex.line = matched_line(rex, rex.line_number);
+    rex.input = rex.line.wrapping_offset(rex.col as isize);
+    let mut length = 0;
+    let same = if state <= NFA_BACKREF9 {
+        match_backref(rex, sub, state - NFA_BACKREF1 + 1, &mut length)
+    } else {
+        match_zref(rex, state - NFA_ZREF1 + 1, &mut length)
+    };
+    rex.col = rex.column();
+    if same != 0 { length } else { -1 }
 }
 fn match_backref(rex: &mut Rex<'_>, sub: &Sub, idx: i32, length: &mut i32) -> i32 {
     // SAFETY: `rex` and `sub` capture positions refer to live editor-thread buffer lines.
@@ -388,7 +399,7 @@ fn match_zref(rex: &mut Rex<'_>, idx: i32, length: &mut i32) -> i32 {
 pub(super) fn nfa_regtry(rex: &mut Rex<'_>, prog: &NfaProgram, col: i32) -> i32 {
     // SAFETY: `prog` is a live `NfaProg` and `rex` holds active match state for `col`.
     unsafe {
-        rex.input = rex.line.offset(col as isize);
+        rex.col = col;
         rex.time_count = 0;
         let mut subs = Subs::default();
         let mut m = Subs::default();
@@ -410,7 +421,7 @@ pub(super) fn nfa_regtry(rex: &mut Rex<'_>, prog: &NfaProgram, col: i32) -> i32 
             rex.start[0] = Pos { line: 0, col };
         }
         if rex.end[0].line < 0 {
-            rex.end[0] = rex.here();
+            rex.end[0] = rex.place();
         } else {
             rex.line_number = rex.end[0].line;
         }
@@ -432,99 +443,81 @@ pub(super) fn nfa_regtry(rex: &mut Rex<'_>, prog: &NfaProgram, col: i32) -> i32 
         1 + rex.line_number
     }
 }
-#[allow(clippy::too_many_arguments)]
+/// Executes the look-around at `state`, which was put off at `from`, or else at the input. The
+/// place of the match is the same afterwards. No line is lent here.
 fn recursive_regmatch(
     rex: &mut Rex<'_>,
     state: StateId,
-    pim: *mut Pim,
+    from: Option<Pos>,
     prog: &NfaProgram,
-    submatch: *mut Subs,
-    m: *mut Subs,
+    submatch: &mut Subs,
+    m: &mut Subs,
     ids: &mut Vec<i32>,
 ) -> i32 {
-    // SAFETY: `state`, `pim`, `prog`, `submatch`, `m`, and `ids` belong to the active NFA match frame.
-    unsafe {
-        let col = rex.column();
-        let line = rex.line_number;
-        let matched = matched_get();
-        let listid = rex.listid;
-        let saved_end = end_position_get();
-        if !pim.is_null() {
-            rex.input = rex.line.offset((*pim).end.col as isize);
-        }
-        let mut end = None;
-        if matches!(
-            prog.states[state].c,
-            NFA_START_INVISIBLE_BEFORE
-                | NFA_START_INVISIBLE_BEFORE_FIRST
-                | NFA_START_INVISIBLE_BEFORE_NEG
-                | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
-        ) {
-            end = Some(if pim.is_null() {
-                rex.here()
-            } else {
-                (*pim).end
-            });
-            if prog.states[state].val <= 0 {
-                if rex.multi {
-                    rex.line_number -= 1;
-                    rex.line = super::line(rex, rex.line_number);
-                    if rex.line.is_null() {
-                        rex.line_number += 1;
-                        rex.line = super::line(rex, rex.line_number);
-                    }
-                }
-                rex.input = rex.line;
-            } else {
-                if rex.multi && rex.column() < prog.states[state].val {
-                    rex.line_number -= 1;
-                    rex.line = super::line(rex, rex.line_number);
-                    if rex.line.is_null() {
-                        rex.line_number += 1;
-                        rex.line = super::line(rex, rex.line_number);
-                        rex.input = rex.line;
-                    } else {
-                        let len = super::line_len(rex, rex.line_number);
-                        rex.input = rex.line.offset(len as isize);
-                    }
-                }
-                if rex.column() >= prog.states[state].val {
-                    rex.input = rex.input.offset(-(prog.states[state].val as isize));
-                    rex.input = rex
-                        .input
-                        .offset(-(super::reovim_regex_head_off(rex.line, rex.input) as isize));
-                } else {
-                    rex.input = rex.line;
-                }
-            }
-        }
-        let restore = nfa_ll_index_get() == 1;
-        if restore {
-            nfa_save_listids(prog, ids);
-        } else {
-            nfa_ll_index_inc();
-            rex.listid = rex.listid.max(rex.alt_listid);
-        }
-        end_position_set(end);
-        let result = execution::nfa_regmatch(rex, prog, prog.states[state].out, submatch, m);
-        if restore {
-            nfa_restore_listids(prog, ids);
-        } else {
-            nfa_ll_index_dec();
-            rex.alt_listid = rex.listid;
-        }
-        rex.line_number = line;
-        if rex.multi {
-            rex.line = super::line(rex, line);
-        }
-        rex.input = rex.line.offset(col as isize);
-        if result != -1 {
-            super::matched_set(matched);
-            rex.listid = listid;
-        }
-        end_position_set(saved_end);
-        result
+    let place = rex.place();
+    let matched = matched_get();
+    let listid = rex.listid;
+    let saved_end = end_position_get();
+    if let Some(from) = from {
+        rex.col = from.col;
     }
+    let node = &prog.states[state];
+    let mut end = None;
+    if matches!(
+        node.c,
+        NFA_START_INVISIBLE_BEFORE
+            | NFA_START_INVISIBLE_BEFORE_FIRST
+            | NFA_START_INVISIBLE_BEFORE_NEG
+            | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
+    ) {
+        end = Some(from.unwrap_or(rex.place()));
+        // How far before the input the text can start, not known for 0.
+        let width = node.val;
+        if width <= 0 {
+            if rex.multi {
+                rex.to_previous_line();
+            }
+            rex.col = 0;
+        } else {
+            let mut at_end = false;
+            if rex.multi && rex.col < width {
+                rex.col = 0;
+                at_end = rex.to_previous_line();
+            }
+            with_line(rex, |rex, line| {
+                let col = if at_end { rex.length } else { rex.col };
+                rex.col = if col >= width {
+                    let col = col - width;
+                    col - reovim_base::mbyte::head_off(line, col as usize) as i32
+                } else {
+                    0
+                };
+            });
+        }
+    }
+    let restore = nfa_ll_index_get() == 1;
+    if restore {
+        nfa_save_listids(prog, ids);
+    } else {
+        nfa_ll_index_inc();
+        rex.listid = rex.listid.max(rex.alt_listid);
+    }
+    end_position_set(end);
+    let result = execution::nfa_regmatch(rex, prog, node.out, submatch, m);
+    if restore {
+        nfa_restore_listids(prog, ids);
+    } else {
+        nfa_ll_index_dec();
+        rex.alt_listid = rex.listid;
+    }
+    rex.line_number = place.line;
+    rex.col = place.col;
+    if result != -1 {
+        super::matched_set(matched);
+        rex.listid = listid;
+    }
+    end_position_set(saved_end);
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -848,7 +841,7 @@ fn check_char_class(rex: &Rex<'_>, cls: i32, c: i32) -> i32 {
             NFA_CLASS_PRINT => is_print(c),
             NFA_CLASS_UPPER => is_upper(c),
             NFA_CLASS_IDENT => is_ident(c),
-            NFA_CLASS_KEYWORD => super::reovim_regex_is_word_buf(c, rex.buffer_ptr()),
+            NFA_CLASS_KEYWORD => rex.is_keyword(c),
             NFA_CLASS_FNAME => super::reovim_regex_is_file(c),
             _ => {
                 let msg = format!("E877: (NFA regexp) Invalid character class: {}", cls as i64);

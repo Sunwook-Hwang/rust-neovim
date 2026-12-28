@@ -162,7 +162,7 @@ pub mod native {
         reovim_upcall_feat_tag_set_tagstack as set_tagstack,
     };
     pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
-    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol as getvvcol;
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_vvcols as vvcols;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep as block_prep;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep as charwise_block_prep;
     #[inline]

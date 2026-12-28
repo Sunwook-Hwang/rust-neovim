@@ -488,10 +488,13 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_is_file;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_expr::upcall_exports::reovim_upcall_l3_regex_is_file;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
+    type MarkPosition = fn(
+        reovim_base::typed_refs::BufferRef,
+        Option<reovim_base::typed_refs::WindowRef>,
+        i32,
+    ) -> Option<reovim_base::Position>;
+    let _: MarkPosition = reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
+    let _: MarkPosition = crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
     let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
         reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_alloc;
     let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
@@ -500,10 +503,10 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_append_string;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, isize) =
         crate::upcall_exports_l3::reovim_upcall_l3_regex_tv_list_append_string;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_regex_virtual_width;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8, i32) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_regex_virtual_width;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, i32, &[u8], i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l5c_text_cells;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &mut reovim_base::Position) -> (i32, i32) =
+        reovim_text::upcalls::reovim_upcall_l5c_vvcols;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_regex_sub_eval_expr;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *const c_void) -> *mut u8 =
