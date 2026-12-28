@@ -2233,7 +2233,7 @@ pub use frame::{
     WriteName, append_arg_number, bt_dontwrite, bt_nofilename, buf_close_terminal,
     buf_contents_changed, buf_ensure_loaded, buf_hide, buf_jump_open_win, buf_open_scratch,
     buf_set_changedtick, buf_set_name_checked, buf_spname, buffer_name_with_home, buflist_add,
-    buflist_findfmark_live, buflist_findname_exp, buflist_findpat, buflist_new, buflist_nr2name,
+    buflist_findfmark, buflist_findname_exp, buflist_findpat, buflist_new, buflist_nr2name,
     buflist_setfpos, check_colorcolumn, close_buffer, close_windows, displayed_buffer_name,
     expand_buffer_names, free_buf_options, free_tabpage, get_rel_pos, goto_tabpage_tp,
     goto_tabpage_win, otherfile_buf, read_buffer_into, reovim_buf_clear, reovim_buf_valid,
@@ -2242,17 +2242,18 @@ pub use frame::{
     reovim_command_height, reovim_curbuf_reusable, reovim_do_buffer_ext, reovim_do_modelines,
     reovim_fileinfo, reovim_getaltfname, reovim_goto_tabpage, reovim_goto_tabpage_lastused,
     reovim_last_status, reovim_maketitle, reovim_may_make_initial_scroll_size_snapshot,
-    reovim_may_trigger_win_scrolled_resized, reovim_set_winbar, reovim_set_winbar_win,
-    reovim_tabpage_move, reovim_win_float_create_preview, reovim_win_float_find_preview,
+    reovim_may_trigger_win_scrolled_resized, reovim_set_winbar, reovim_tabpage_move,
+    reovim_win_float_create_preview, reovim_win_float_find_preview,
     reovim_win_float_update_statusline, reovim_win_new_screen_rows, reovim_win_new_screensize,
     reovim_win_set_minimal_style, reovim_win_split, reovim_win_ui_flush, reovim_win_valid_any_tab,
-    reovim_window_layout_locked_err, scroll_to_fraction, setfname, swbuf_goto_win_with_buf,
-    win_append, win_check_anchored_floats, win_close, win_comp_scroll, win_config_float,
-    win_drag_status_line, win_drag_vsep_line, win_enter_ext, win_equal, win_fdccol_count,
-    win_float_find_altwin, win_goto, win_move_after, win_new_float, win_new_tabpage,
-    win_place_float_again, win_remove, win_set_buf, win_set_inner_size, win_setheight_win,
-    win_setwidth_win, win_size_restore, win_size_save, win_split_ins, winframe_find_altwin,
-    winframe_remove, winframe_restore, wipe_buffer, wipe_command_window_buffer, write_buffer_name,
+    reovim_window_layout_locked_err, scroll_to_fraction, set_winbar_win, setfname,
+    swbuf_goto_win_with_buf, win_append, win_check_anchored_floats, win_close, win_comp_scroll,
+    win_config_float, win_drag_status_line, win_drag_vsep_line, win_enter_ext, win_equal,
+    win_fdccol_count, win_float_find_altwin, win_goto, win_move_after, win_new_float,
+    win_new_tabpage, win_place_float_again, win_remove, win_set_buf, win_set_inner_size,
+    win_setheight_win, win_setwidth_win, win_size_restore, win_size_save, win_split_ins,
+    winframe_find_altwin, winframe_remove, winframe_restore, wipe_buffer,
+    wipe_command_window_buffer, write_buffer_name,
 };
 pub(crate) use reovim_buf_valid as buf_valid_native;
 
@@ -2659,13 +2660,6 @@ pub mod host {
     #[inline]
     pub fn is_window_aucmd(w: reovim_base::typed_refs::LiveWindow<'_>) -> bool {
         super::eval_retired::reovim_window_aucmd(w.as_ptr())
-    }
-
-    #[inline]
-    pub fn default_fmark_live<'a>() -> reovim_base::typed_refs::LiveFMark<'a> {
-        // SAFETY: `default_fmark()` returns a thread-local initialized `Mark` (`fmark_T`) pointer.
-        unsafe { reovim_base::typed_refs::LiveFMark::from_raw(default_fmark()) }
-            .expect("default fmark is non-null")
     }
 }
 

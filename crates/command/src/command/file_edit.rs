@@ -12,7 +12,7 @@ use reovim_base::arena::WindowId;
 use reovim_base::buffer_store::{self, BufferNumber};
 use reovim_base::command_window::{self, CommandWindow};
 use reovim_base::typed_refs::Link;
-use reovim_base::typed_refs::{LiveBuffer, LiveWindow, SynBlockTag, buf, fmark, synblock, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, SynBlockTag, buf, synblock, win};
 use reovim_base::window_cursor::{
     current_mut, cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -226,8 +226,8 @@ pub fn do_ecmd(
                 }
             }
             if (old_buffer && new_line == 0) || new_line == -1 {
-                let position = crate::storage::buffer_retired::buflist_findfmark_live(buffer.get())
-                    .read(fmark::POSITION);
+                let position =
+                    crate::storage::buffer_retired::buflist_findfmark(buffer.get()).position;
                 new_line = position.line;
                 saved_column = position.col;
             }

@@ -31,7 +31,7 @@ use crate::{
 use reovim_base::live_state::{mode_state, replace_mode_state};
 use reovim_base::option_text::OptionText;
 use reovim_state::typed_refs::{
-    BufferTag, FieldOffset, LiveWindow, LiveWindowMut, WinInfoTag, WindowTag, buf, win, wininfo,
+    BufferTag, FieldOffset, LiveWindow, LiveWindowMut, WindowTag, buf, win,
 };
 use std::rc::Rc;
 
@@ -135,22 +135,20 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
             window.write(win::SCROLLOFF, options.so);
             window.write(win::SIDESCROLLOFF, options.siso);
         } else if let Some(buffer) = number.get() {
-            let mut found = false;
-            refresh::for_each_info(buffer, |mut info| {
-                if found
-                    || info.read(wininfo::WINDOW) != window.as_ptr()
-                    || !info.read(wininfo::OPTSET)
-                {
+            buffer.with_win_infos(|infos| {
+                let own = infos
+                    .iter_mut()
+                    .find(|info| info.window == window.as_ptr() && info.options.is_some());
+                let Some(kept) = own.and_then(|info| info.options.as_deref_mut()) else {
                     return;
-                }
-                found = true;
+                };
                 if let Some(own) = culopt.take() {
-                    info.set_text(win::CURSORLINE_OPTION.in_wininfo(), Some(own));
+                    kept.cursorlineopt = own;
                 }
-                info.write(win::CURSORLINE.in_wininfo(), options.cul);
-                info.write(win::CURSORCOLUMN.in_wininfo(), options.cuc);
-                info.write(win::SCROLLOFF.in_wininfo(), options.so);
-                info.write(win::SIDESCROLLOFF.in_wininfo(), options.siso);
+                kept.cursorline = options.cul;
+                kept.cursorcolumn = options.cuc;
+                kept.scrolloff = options.so;
+                kept.sidescrolloff = options.siso;
             });
         }
     }

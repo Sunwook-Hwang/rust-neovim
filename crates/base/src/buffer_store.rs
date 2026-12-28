@@ -26,6 +26,7 @@ use crate::typed_refs::{
     self, BufferRef, BufferTag, FieldOffset, Link, LiveBuffer, LiveBufferMut, LiveWindow,
     LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
+use crate::win_info::WinInfo;
 use crate::{Mark, Position, live_state, tabpage_store};
 
 /// Bytes of `buf_T` in nvim's layout.
@@ -64,6 +65,8 @@ struct BufferState {
     changes: RefCell<ChangeList>,
     marks: RefCell<BufferMarks>,
     extmarks: RefCell<Extmarks>,
+    /// What windows remember of the buffer, the last used one first.
+    win_infos: RefCell<Vec<WinInfo>>,
     /// What a newer version wrote about the buffer to the buffer list of the ShaDa file.
     listed_extra: RefCell<Option<ExtraFields>>,
     /// The windows that show this buffer and are in the window list of a tab page. `b_nwindows` counts
@@ -84,6 +87,7 @@ impl BufferState {
             changes,
             marks,
             extmarks,
+            win_infos,
             listed_extra,
             windows,
         } = self;
@@ -94,6 +98,7 @@ impl BufferState {
         changes.take();
         marks.borrow_mut().clear();
         extmarks.take();
+        win_infos.take();
         listed_extra.take();
     }
 }
@@ -210,6 +215,13 @@ impl LiveBuffer<'_> {
             report_stale("buffer state used", id);
         }
         access(&BufferState::default())
+    }
+
+    /// Runs `access` on what windows remember of the buffer; it must not call anything that looks at
+    /// it. The folds and options in there run no code when they are dropped.
+    #[track_caller]
+    pub fn with_win_infos<R>(self, access: impl FnOnce(&mut Vec<WinInfo>) -> R) -> R {
+        self.with_state(|state| access(&mut state.win_infos.borrow_mut()))
     }
 
     /// Runs `access` on the extended marks; it must not call anything that looks at them.

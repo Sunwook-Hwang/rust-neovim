@@ -10,8 +10,8 @@ use reovim_base::global_marks::{self, GlobalMark, GlobalMarkName};
 use reovim_base::jump_list::{Jump, JumpList};
 use reovim_base::line_shift::LineShift;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWinInfoMut, LiveWindow,
-    LiveWindowMut, WindowRef, WindowTag, buf, win, wininfo,
+    BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
+    WindowRef, WindowTag, buf, win,
 };
 
 #[inline]
@@ -105,23 +105,6 @@ fn buf_live_mut<'a>(b: BufferRef) -> LiveBufferMut<'a> {
 #[inline]
 fn win_live_mut<'a>(w: WindowRef) -> LiveWindowMut<'a> {
     w.live_mut().expect("the window of a mark is open")
-}
-
-fn for_each_wininfo_mut(b: &LiveBufferMut<'_>, mut f: impl FnMut(LiveWinInfoMut<'_>)) {
-    let infos_len = b.as_ref().read(buf::INFOS_SIZE);
-    let infos_ptr = b.as_ref().read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-    if infos_len == 0 || infos_ptr.is_null() {
-        return;
-    }
-    // SAFETY: `b_wininfo.items` holds `infos_len` initialized `wininfo_T*` entries.
-    unsafe {
-        let items = core::slice::from_raw_parts(infos_ptr, infos_len);
-        for &raw_info in items {
-            if let Some(info) = LiveWinInfoMut::from_raw(raw_info) {
-                f(info);
-            }
-        }
-    }
 }
 
 #[inline]
@@ -1845,11 +1828,11 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
     if let Some(buffer) = BufferRef::from_raw(b_ptr) {
         reovim_display::diff::diff_mark_adjust(buffer, first, last, amount, after);
     }
-    for_each_wininfo_mut(&live_b, |mut info| {
-        let mut pos = info.read(wininfo::POSITION);
-        if !term || pos.line < buf_lines {
-            shift.shift_cursor(&mut pos);
-            info.write(wininfo::POSITION, pos);
+    live_b.as_ref().with_win_infos(|infos| {
+        for info in infos {
+            if !term || info.position.line < buf_lines {
+                shift.shift_cursor(&mut info.position);
+            }
         }
     });
 }

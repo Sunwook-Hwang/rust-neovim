@@ -5,9 +5,7 @@ use crate::value::{
     window::{buf_set_changedtick, buflist_setfpos, otherfile_buf, reovim_do_buffer_ext},
 };
 use core::ffi::c_void;
-use reovim_base::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, fmark, win,
-};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
 
 // `buf::TICK_VALUE` is the header of a value and `buf::CHANGEDTICK` its
 // number payload; readers of the number must use `CHANGEDTICK` (`changedtick()`), never the header.
@@ -86,8 +84,8 @@ pub extern "C" fn reovim_buffer_alt_position(w: *mut c_void) {
 pub unsafe extern "C" fn reovim_buffer_find_line(b: *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
     let buffer = LiveBuffer::find(b);
-    crate::value::window::frame::buflist_findfmark_live(buffer)
-        .read(fmark::POSITION)
+    crate::value::window::frame::buflist_findfmark(buffer)
+        .position
         .line
 }
 

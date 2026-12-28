@@ -19,12 +19,8 @@ pub use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_win_viewport as ui_call_win_viewport,
     reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
-use core::{
-    ffi::c_void,
-    mem::{offset_of, size_of},
-    ptr,
-};
-use reovim_base::typed_refs::{LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo};
+use core::{ffi::c_void, mem::offset_of, ptr};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
 #[repr(C)]
@@ -35,7 +31,7 @@ pub(crate) struct CmdModHeader {
 }
 
 /// C-compatible layout of `kvec_t(T)` (`size`, `capacity`, `items`), used for
-/// `aucmd_win_vec` and `buf_T.b_wininfo`.
+/// `aucmd_win_vec`.
 #[repr(C)]
 pub(crate) struct KVec<T> {
     pub size: usize,
@@ -111,11 +107,6 @@ fn dirchanged_scope(scope: i32) -> i32 {
         1 => CD_SCOPE_TABPAGE,
         _ => CD_SCOPE_GLOBAL,
     }
-}
-
-#[inline]
-fn next_history_capacity(current: usize) -> usize {
-    if current != 0 { current << 1 } else { 8 }
 }
 
 #[inline]
@@ -285,30 +276,6 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
 pub(crate) extern "C" fn reovim_window_view_quickfix() {
     qf_view_result(true)
 }
-pub(crate) fn reovim_buffer_history_push(live_buf: &mut LiveBufferMut<'_>) {
-    // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
-    let size = live_buf.read(buf::INFOS_SIZE);
-    let cap = live_buf.read(buf::INFOS_CAPACITY);
-    if size == cap {
-        let next_cap = next_history_capacity(cap);
-        live_buf.write(buf::INFOS_CAPACITY, next_cap);
-        let old_items = live_buf.read(buf::INFOS_ITEMS);
-        // SAFETY: `b_wininfo.items` is owned by `xmalloc`/`xrealloc` on the editor main thread.
-        let new_items = unsafe { xrealloc(old_items, size_of::<*mut c_void>() * next_cap) };
-        live_buf.write(buf::INFOS_ITEMS, new_items);
-    }
-    live_buf.write(buf::INFOS_SIZE, size + 1);
-}
-pub(crate) fn reovim_buffer_history_view(
-    info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
-    live_win: LiveWindow<'_>,
-) {
-    let mark: LiveFMark<'_> = info.as_ref().sub_ref(wininfo::MARK);
-    let pos = mark.read(fmark::POSITION);
-    let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win, pos);
-    info.write(wininfo::VIEW, view);
-}
-pub use didset_window_options as reovim_buffer_didset_options;
 pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
     // SAFETY: `live_buf` has a live `b_terminal` slot on the editor main thread.
     unsafe { terminal_close(live_buf.field_ptr(buf::TERMINAL).cast(), -1) }
@@ -447,7 +414,6 @@ pub use crate::autocmd::retired::{
 #[cfg(windows)]
 use crate::filesystem::windows_links::os_resolve_shortcut;
 pub use crate::message::reovim_msg_start as msg_start;
-pub use crate::options::option_retired::c_didset_window_options as didset_window_options;
 pub(crate) use crate::paths::file_search::grab_file_name;
 use crate::paths::file_search::reovim_file_search_cd_event as do_autocmd_dirchanged;
 pub use crate::paths::retired::entry_fix_fname as fix_fname;
@@ -554,11 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn kvec_growth_and_langmap_helpers() {
-        assert_eq!(next_history_capacity(0), 8);
-        assert_eq!(next_history_capacity(8), 16);
-        assert_eq!(next_history_capacity(16), 32);
-
+    fn langmap_helpers() {
         assert_eq!(langmap_key_in_ascii_table(-1), None);
         assert_eq!(langmap_key_in_ascii_table(0), Some(0));
         assert_eq!(langmap_key_in_ascii_table(255), Some(255));

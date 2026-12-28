@@ -141,7 +141,7 @@ pub use frame::reovim_buflist_slash_adjust as buflist_slash_adjust;
 pub use frame::{
     bt_dontwrite, bt_dontwrite_msg, bt_nofilename_opt as bt_nofilename, buf_clear_file,
     buf_close_terminal, buf_ensure_loaded, buf_freeall, buf_hide, buf_name_changed,
-    buf_open_scratch, buf_spname, buflist_add, buflist_findfmark_live, buflist_findname,
+    buf_open_scratch, buf_spname, buflist_add, buflist_findfmark, buflist_findname,
     buflist_findname_exp, buflist_findpat, buflist_new, close_buffer, do_bufdel, fname_expand,
     get_winopts, no_write_message_buf, open_buffer, reovim_buf_valid as buf_valid,
     reovim_buflist_findnr as buflist_findnr, reovim_buflist_getfile as buflist_getfile,

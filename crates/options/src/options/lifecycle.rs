@@ -59,8 +59,6 @@ pub fn check_blending(window: &mut LiveWindowMut<'_>) {
         || (window.read(win::FLOATING) && window.read(win::BORDER_LOOK).shadow);
     window.as_ref().grid().blending.set(blending);
 }
-option_cb!(reovim_check_win_options,(window:*mut c_void)->(),{let win=WindowRef::from_raw_unchecked(window);reovim_check_winopt(win.field(win::OPTIONS));reovim_check_winopt(win.field(win::ALL_OPTIONS))});
-option_cb!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),{let (from,to)=(WindowRef::from_raw_unchecked(from),WindowRef::from_raw_unchecked(to));reovim_copy_winopt(from.field(win::OPTIONS),to.field(win::OPTIONS));reovim_copy_winopt(from.field(win::ALL_OPTIONS),to.field(win::ALL_OPTIONS));reovim_didset_window_options(to.as_ptr(),true)});
 /// Makes the title and the icon text again, but not before the screen is up.
 pub fn did_set_title() {
     if reovim_base::editor_globals::starting() != NO_SCREEN {

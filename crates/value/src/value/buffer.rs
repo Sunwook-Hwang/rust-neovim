@@ -6,7 +6,7 @@ use reovim_base::arena::TabpageId;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveWinInfo, LiveWindow, LiveWindowMut, buf, win,
+    LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, WindowRef, buf, win,
 };
 pub mod retired;
 pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
@@ -43,22 +43,11 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
 }
 
 fn find_win_for_buf<'a>(target: LiveBuffer<'a>) -> Option<LiveWindow<'a>> {
-    let n = target.read(buf::INFOS_SIZE);
-    let items = target.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-    if n == 0 || items.is_null() {
-        return None;
-    }
-    // SAFETY: `b_wininfo` holds `n` initialized `wininfo_T*` entries on the editor main thread.
-    unsafe {
-        for &raw_info in core::slice::from_raw_parts(items, n) {
-            if let Some(win) = LiveWinInfo::from_raw(raw_info).and_then(LiveWinInfo::window)
-                && win.buffer() == Some(target)
-            {
-                return Some(win);
-            }
-        }
-    }
-    None
+    let windows: Vec<_> = target.with_win_infos(|infos| infos.iter().map(|i| i.window).collect());
+    windows
+        .into_iter()
+        .filter_map(|window| WindowRef::from_raw(window.as_ptr())?.live())
+        .find(|window| window.buffer() == Some(target))
 }
 /// RAII guard that temporarily switches `curbuf`/`curwin` to another loaded buffer
 /// and restores the original buffer/window/visual state on drop.

@@ -144,8 +144,10 @@ pub mod yank_register;
 /// Single-source-of-truth count of Ex commands (matches `reovim_state::EX_COMMAND_COUNT`).
 pub(crate) const EX_COMMAND_COUNT: i32 = 557;
 
+pub mod win_info;
 #[path = "../../core/src/value/window/consts.rs"]
 pub mod window_consts;
+pub mod window_options;
 
 /// Buffer cursor/match position (`pos_T` ABI: 1-based `line`, 0-based byte `col`, `coladd`).
 #[repr(C)]
@@ -157,7 +159,7 @@ pub struct Position {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct MarkView {
     pub top_offset: i32,
     pub skipcol: i32,

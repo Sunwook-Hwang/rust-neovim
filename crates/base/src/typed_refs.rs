@@ -174,22 +174,6 @@ pub type LiveWindow<'a> = LiveRef<'a, WindowTag>;
 /// Borrowed live mutable view of a `win_T`.
 pub type LiveWindowMut<'a> = LiveRefMut<'a, WindowTag>;
 
-/// Marker tag for Neovim `wininfo_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WinInfoTag;
-/// Borrowed live read-only view of a `wininfo_T`.
-pub type LiveWinInfo<'a> = LiveRef<'a, WinInfoTag>;
-/// Borrowed live mutable view of a `wininfo_T`.
-pub type LiveWinInfoMut<'a> = LiveRefMut<'a, WinInfoTag>;
-
-/// Marker tag for Neovim `fmark_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FMarkTag;
-/// Borrowed live read-only view of an `fmark_T`.
-pub type LiveFMark<'a> = LiveRef<'a, FMarkTag>;
-/// Borrowed live mutable view of an `fmark_T`.
-pub type LiveFMarkMut<'a> = LiveRefMut<'a, FMarkTag>;
-
 /// Marker tag for Neovim `FileInfo` (`stat`-derived metadata) pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileInfoTag;
@@ -282,43 +266,6 @@ pub mod aucmd_win {
         FieldOffset::new(window::AUCMD_WINDOW);
 }
 
-/// Typed `wininfo_T` field offsets.
-pub mod wininfo {
-    use super::{FMarkTag, FieldOffset, Inline, Link, WinInfoTag, WindowTag};
-    use crate::window_consts as window;
-    use core::ffi::c_void;
-
-    pub const WINDOW: FieldOffset<WinInfoTag, Link<WindowTag>> =
-        FieldOffset::new(window::INFO_WINDOW);
-    pub const MARK: FieldOffset<WinInfoTag, Inline<FMarkTag>> = FieldOffset::new(window::INFO_MARK);
-    /// The parts of [`MARK`].
-    pub const WHOLE_MARK: FieldOffset<WinInfoTag, crate::Mark> =
-        FieldOffset::new(window::INFO_MARK);
-    pub const POSITION: FieldOffset<WinInfoTag, crate::Position> =
-        FieldOffset::new(window::INFO_MARK + super::fmark::POSITION.offset);
-    pub const VIEW: FieldOffset<WinInfoTag, crate::MarkView> =
-        FieldOffset::new(window::INFO_MARK + super::fmark::VIEW.offset);
-    pub const OPTSET: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_OPTSET);
-    pub const OPTIONS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_OPTIONS);
-    pub const DIFF: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_DIFF);
-    pub const MANUAL: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_MANUAL);
-    /// The folds the window had when it left the buffer.
-    pub const FOLDS: FieldOffset<WinInfoTag, Option<Box<crate::folds::FoldList>>> =
-        FieldOffset::new(window::INFO_FOLDS);
-    pub const CHANGE: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_CHANGE);
-}
-
-/// Typed `fmark_T` field offsets.
-pub mod fmark {
-    use super::{FMarkTag, FieldOffset};
-    use crate::window_consts as window;
-
-    pub const POSITION: FieldOffset<FMarkTag, crate::Position> =
-        FieldOffset::new(window::FMARK_POSITION);
-    /// `offsetof(fmark_T, view)`.
-    pub const VIEW: FieldOffset<FMarkTag, crate::MarkView> = FieldOffset::new(24);
-}
-
 /// Compile-time typed field descriptor pairing a byte offset with its owner tag and value type.
 pub struct FieldOffset<Tag, T> {
     offset: usize,
@@ -397,11 +344,6 @@ impl<T> FieldOffset<WindowTag, T> {
     pub const fn for_new_windows(self) -> Self {
         Self::new(win::ALL_OPTIONS.offset + self.in_window_options())
     }
-
-    /// Where a wininfo keeps the window option.
-    pub const fn in_wininfo(self) -> FieldOffset<WinInfoTag, T> {
-        FieldOffset::new(wininfo::OPTIONS.offset + self.in_window_options())
-    }
 }
 
 /// A field that names another record, or none.
@@ -447,6 +389,12 @@ impl<Tag> PartialEq<Link<Tag>> for *mut c_void {
 impl<Tag> core::fmt::Debug for Link<Tag> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl<Tag> Default for Link<Tag> {
+    fn default() -> Self {
+        Self::NONE
     }
 }
 
@@ -1486,18 +1434,6 @@ impl<'a> LiveWindow<'a> {
     }
 }
 
-impl<'a> LiveWinInfo<'a> {
-    #[inline(always)]
-    pub fn window(self) -> Option<LiveWindow<'a>> {
-        self.read_linked(wininfo::WINDOW)
-    }
-
-    #[inline(always)]
-    pub fn mark(self) -> LiveFMark<'a> {
-        self.sub_ref(wininfo::MARK)
-    }
-}
-
 impl<'a> LiveWindowMut<'a> {
     #[inline(always)]
     pub fn set_height(&mut self, height: i32) {
@@ -1884,10 +1820,6 @@ pub mod buf {
     pub const UNDO_FILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_UNDO_FILE);
     pub const WARNED: FieldOffset<BufferTag, bool> = FieldOffset::new(oc::BUFFER_WARNED);
     pub const WRAPMARGIN: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_WRAPMARGIN);
-    pub const INFOS_SIZE: FieldOffset<BufferTag, usize> =
-        FieldOffset::new(window::BUFFER_INFOS_SIZE);
-    pub const INFOS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(window::BUFFER_INFOS_ITEMS);
     pub const LAST_INSERT_TICK: FieldOffset<BufferTag, i64> =
         FieldOffset::new(window::BUFFER_LAST_INSERT_TICK);
     pub const LAST_TICK: FieldOffset<BufferTag, i64> = FieldOffset::new(window::BUFFER_LAST_TICK);
@@ -1907,8 +1839,6 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_FILE_ID);
     pub const FILE_ID_VALID: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_FILE_ID_VALID);
-    pub const INFOS_CAPACITY: FieldOffset<BufferTag, usize> =
-        FieldOffset::new(window::BUFFER_INFOS_CAPACITY);
     pub const KEYMAP_STATE: FieldOffset<BufferTag, i16> =
         FieldOffset::new(window::BUFFER_KEYMAP_STATE);
     pub const KEYWORDS: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_KEYWORDS);
@@ -2379,8 +2309,26 @@ pub mod win {
         FieldOffset::new(oc::WINDOW_NRWIDTH_LINES);
     pub const OPTIONS: FieldOffset<WindowTag, c_void> =
         FieldOffset::new(window::WIN_ONEBUF_OPTIONS);
-    pub const OPTION_DIFF_SAVED: FieldOffset<WindowTag, i32> =
-        FieldOffset::new(oc::WINDOW_OPTION_DIFF_SAVED);
+    /// Whether diff mode keeps the [`saved`] options.
+    pub const OPTION_DIFF_SAVED: FieldOffset<WindowTag, i32> = in_record(292);
+    /// What the options were before diff mode changed them.
+    pub mod saved {
+        use super::{FieldOffset, StringOption, WindowTag, in_record};
+
+        pub const FOLDCOLUMN: FieldOffset<WindowTag, StringOption> = in_record(40);
+        pub const FOLDENABLE: FieldOffset<WindowTag, i32> = in_record(52);
+        pub const FOLDLEVEL: FieldOffset<WindowTag, i64> = in_record(72);
+        pub const FOLDMETHOD: FieldOffset<WindowTag, StringOption> = in_record(88);
+        pub const SCROLLBIND: FieldOffset<WindowTag, i32> = in_record(296);
+        pub const WRAP: FieldOffset<WindowTag, i32> = in_record(304);
+        pub const CURSORBIND: FieldOffset<WindowTag, i32> = in_record(332);
+    }
+    const fn in_record<T>(place: usize) -> FieldOffset<WindowTag, T> {
+        FieldOffset::new(window::WIN_ONEBUF_OPTIONS + place)
+    }
+    /// Where each option was set.
+    pub(crate) const ALL_CONTEXTS: FieldOffset<WindowTag, [oc::OptionContext; 51]> =
+        FieldOffset::new(oc::WINDOW_SCRIPT_CONTEXTS);
     pub const PREVIEW: FieldOffset<WindowTag, i32> = FieldOffset::new(oc::WINDOW_PREVIEW);
     pub const SCRIPT_CONTEXTS: FieldOffset<WindowTag, oc::OptionContext> =
         FieldOffset::new(oc::WINDOW_SCRIPT_CONTEXTS);
@@ -2880,22 +2828,12 @@ mod tests {
         assert_eq!(win::BLEND.offset(), crate::options_consts::WINDOW_BLEND);
 
         // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
-        assert_aligned(buf::INFOS_SIZE);
-        assert_aligned(buf::INFOS_ITEMS);
         assert_aligned(buf::LAST_INSERT_TICK);
         assert_aligned(buf::LAST_TICK);
         assert_aligned(buf::LAST_USED);
         assert_aligned(buf::NOEOL_LINE);
         assert_aligned(buf::PROMPT_INSERT);
         assert_aligned(buf::READ_LOCK);
-        assert_eq!(
-            buf::INFOS_SIZE.offset(),
-            crate::window_consts::BUFFER_INFOS_SIZE
-        );
-        assert_eq!(
-            buf::INFOS_ITEMS.offset(),
-            crate::window_consts::BUFFER_INFOS_ITEMS
-        );
         assert_eq!(
             buf::LAST_INSERT_TICK.offset(),
             crate::window_consts::BUFFER_LAST_INSERT_TICK
@@ -3011,7 +2949,6 @@ mod tests {
         // Wave 2 storage/features/command/core buffer & window descriptors: alignment + single-source parity.
         assert_aligned(buf::DID_FILETYPE);
         assert_aligned(buf::FILE_ID_VALID);
-        assert_aligned(buf::INFOS_CAPACITY);
         assert_aligned(buf::KEYMAP_STATE);
         assert_aligned(buf::LAST_POPUP_TICK);
         assert_aligned(buf::MODELINE);
@@ -3040,10 +2977,6 @@ mod tests {
         assert_eq!(
             buf::FILE_ID_VALID.offset(),
             crate::window_consts::BUFFER_FILE_ID_VALID
-        );
-        assert_eq!(
-            buf::INFOS_CAPACITY.offset(),
-            crate::window_consts::BUFFER_INFOS_CAPACITY
         );
         assert_eq!(
             buf::KEYMAP_STATE.offset(),

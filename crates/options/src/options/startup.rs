@@ -28,7 +28,7 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     for index in 0..3 {*cur_buf.raw_field::<i32>(*buffer_sentinels.add(index)) = -1;}
     cur_buf.write(buf::UNDOLEVELS, -123456);
     reovim_check_buf_options(reovim_base::live_state::current_buffer_ptr());
-    lifecycle::reovim_check_win_options(reovim_base::live_state::current_window_ptr());
+    if let Some(mut window) = reovim_base::live_state::current_window_mut() { window.fill_option_texts(); }
     reovim_check_options();
     crate::value::window::reovim_last_status(false);
     reovim_didset_options();

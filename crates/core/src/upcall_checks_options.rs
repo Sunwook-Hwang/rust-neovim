@@ -29,17 +29,9 @@ check_upcall_opt!(
     reovim_upcall_opt_lc_reovim_set_iminsert_global,
     (*mut c_void)
 );
-check_upcall_opt!(
-    reovim_upcall_opt_lc_reovim_win_copy_options,
-    (*mut c_void, *mut c_void)
-);
 check_upcall_opt!(reovim_upcall_opt_lc_set_init_tablocal, ());
 check_upcall_opt!(reovim_upcall_opt_or_c_buf_copy_options, (*mut c_void, i32));
 check_upcall_opt!(reovim_upcall_opt_or_c_csh_like_shell, () -> i32);
-check_upcall_opt!(
-    reovim_upcall_opt_or_c_didset_window_options,
-    (*mut c_void, bool)
-);
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> &'static VimOption);
 check_upcall_opt!(reovim_upcall_opt_or_c_is_option_hidden, (i32) -> bool);
@@ -63,11 +55,6 @@ check_upcall_opt!(reovim_upcall_opt_reovim_check_buf_options, (*mut c_void));
 check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_check_stl_option, (SharedSlice<'_, u8>, ErrorRoom<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));
-check_upcall_opt!(reovim_upcall_opt_reovim_clear_winopt, (*mut c_void));
-check_upcall_opt!(
-    reovim_upcall_opt_reovim_copy_winopt,
-    (*mut c_void, *mut c_void)
-);
 check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_did_set_cedit, (&mut OptionSet<'_>) -> *const u8);
 check_upcall_opt!(reovim_upcall_opt_reovim_do_set, (*mut u8, i32) -> i32);
@@ -89,6 +76,10 @@ check_upcall_opt!(reovim_upcall_opt_reovim_object_as_optval, (crate::script::api
 check_upcall_opt!(reovim_upcall_opt_reovim_option_has_scope, (i32, i32) -> bool);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_as_object, (OptionValue) -> crate::script::api_object::ApiObject);
 check_upcall_opt!(reovim_upcall_opt_reovim_optval_free, (OptionValue));
+check_upcall_opt!(
+    reovim_upcall_opt_didset_window_options,
+    (&mut reovim_base::typed_refs::LiveWindowMut<'_>, bool)
+);
 check_upcall_opt!(
     reovim_upcall_opt_read_winhighlight,
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>)

@@ -226,7 +226,7 @@ pub struct FillChars {
 }
 pub type OptionGetter = fn(&crate::expand::Expand, i32) -> *mut u8;
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct OptionContext {
     pub id: i32,
     pub sequence: i32,
@@ -469,12 +469,6 @@ pub const OPTION_COMMAND_VAR: i32 = 66;
 pub const OPTION_OLD_LOCAL_VAR: i32 = 64;
 /// `VV_OPTION_OLDGLOBAL`
 pub const OPTION_OLD_GLOBAL_VAR: i32 = 65;
-/// `ARRAY_SIZE(reovim_window_option_copy_fields)`
-pub const WINDOW_COPY_COUNT: usize = 61;
-/// `ARRAY_SIZE(reovim_window_option_string_fields)`
-pub const WINDOW_STRING_COUNT: usize = 23;
-/// `offsetof(winopt_T,wo_diff_saved)`
-pub const WINDOW_OPTION_DIFF_SAVED: usize = 292;
 /// `offsetof(buf_T,b_p_udf)`
 pub const BUFFER_UNDO_FILE: usize = 10936;
 /// `kOptWindow`

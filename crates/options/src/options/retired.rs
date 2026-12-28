@@ -127,9 +127,6 @@ const fn number(kind: u8, minimum: i64, maximum: i64) -> NumberRule {
 const fn context(action: i32, context: i32) -> CommandContextRule {
     CommandContextRule { action, context }
 }
-const fn copy(offset: usize, size: usize, kind: u8) -> OptionCopyField {
-    OptionCopyField { offset, size, kind }
-}
 const fn key(key: i32, action: i32) -> CommandKeyRule {
     CommandKeyRule { key, action }
 }
@@ -185,19 +182,6 @@ pub(crate) static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_C
     10552, 10416, 10208, 10216, 10240, 10256, 10280, 10304, 10792, 10800, 10808, 10816, 10824,
     10832, 10840, 10856, 10352, 10328, 10864, 10880, 10888, 10896, 10904, 10944, 10120, 10560,
     10752, 10776,
-];
-/// `reovim_window_option_string_fields`: offsetof(winopt_T,wo_fdc),
-/// offsetof(winopt_T,wo_fdc_save), offsetof(winopt_T,wo_fdi), offsetof(winopt_T,wo_fdm),
-/// offsetof(winopt_T,wo_fdm_save), offsetof(winopt_T,wo_fde), offsetof(winopt_T,wo_fdt),
-/// offsetof(winopt_T,wo_fmr), offsetof(winopt_T,wo_eiw), offsetof(winopt_T,wo_scl),
-/// offsetof(winopt_T,wo_rlc), offsetof(winopt_T,wo_sbr), offsetof(winopt_T,wo_stl),
-/// offsetof(winopt_T,wo_culopt), offsetof(winopt_T,wo_cc), offsetof(winopt_T,wo_cocu),
-/// offsetof(winopt_T,wo_briopt), offsetof(winopt_T,wo_winhl), offsetof(winopt_T,wo_lcs),
-/// offsetof(winopt_T,wo_fcs), offsetof(winopt_T,wo_ve), offsetof(winopt_T,wo_wbr),
-/// offsetof(winopt_T,wo_stc)
-pub(crate) static WINDOW_OPTION_STRING_FIELDS: [usize; WINDOW_STRING_COUNT] = [
-    24, 40, 56, 80, 88, 112, 120, 128, 32, 336, 208, 256, 272, 240, 248, 312, 8, 360, 368, 376,
-    152, 280, 264,
 ];
 /// `reovim_fuzzy_blocked_contexts`: EXPAND_BOOL_SETTINGS, EXPAND_COLORS, EXPAND_COMPILER,
 /// EXPAND_DIRECTORIES, EXPAND_DIRS_IN_CDPATH, EXPAND_FILES, EXPAND_FILES_IN_PATH,
@@ -509,69 +493,6 @@ pub static COMPLETION_CONTEXT_RULES: [CommandContextRule; COMMAND_COUNT] = {
     t[552] = context(2, 63); // CMD_equal
     t
 };
-pub(crate) static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT] = [
-    copy(0, 4, 0),
-    copy(140, 4, 0),
-    copy(368, 8, 1),
-    copy(376, 8, 1),
-    copy(144, 4, 0),
-    copy(148, 4, 0),
-    copy(152, 8, 1),
-    copy(160, 4, 0),
-    copy(168, 8, 0),
-    copy(200, 4, 0),
-    copy(208, 8, 1),
-    copy(256, 8, 1),
-    copy(272, 8, 1),
-    copy(280, 8, 1),
-    copy(300, 4, 0),
-    copy(304, 4, 0),
-    copy(136, 4, 0),
-    copy(4, 4, 0),
-    copy(8, 8, 1),
-    copy(288, 4, 0),
-    copy(296, 4, 0),
-    copy(224, 4, 0),
-    copy(328, 4, 0),
-    copy(332, 4, 0),
-    copy(344, 8, 0),
-    copy(352, 8, 0),
-    copy(228, 4, 0),
-    copy(232, 4, 0),
-    copy(236, 4, 0),
-    copy(240, 8, 1),
-    copy(248, 8, 1),
-    copy(16, 4, 0),
-    copy(292, 4, 0),
-    copy(32, 8, 1),
-    copy(312, 8, 1),
-    copy(320, 8, 0),
-    copy(24, 8, 1),
-    copy(40, 8, 2),
-    copy(48, 4, 0),
-    copy(52, 4, 0),
-    copy(56, 8, 1),
-    copy(96, 8, 0),
-    copy(64, 8, 0),
-    copy(72, 8, 0),
-    copy(80, 8, 1),
-    copy(88, 8, 2),
-    copy(104, 8, 0),
-    copy(112, 8, 1),
-    copy(120, 8, 1),
-    copy(128, 8, 1),
-    copy(336, 8, 1),
-    copy(192, 8, 0),
-    copy(360, 8, 1),
-    copy(384, 8, 0),
-    copy(264, 8, 1),
-    copy(392, 4, 0),
-    copy(396, 4, 0),
-    copy(400, 4, 0),
-    copy(404, 4, 0),
-    copy(408, 4, 0),
-    copy(416, 1224, 0),
-];
 static CMDLINE_KEY_RULES: [CommandKeyRule; CMDLINE_KEY_RULE_COUNT] = [
     key(-25195, 1),
     key(8, 1),

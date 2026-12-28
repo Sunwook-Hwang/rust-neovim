@@ -96,6 +96,16 @@ impl OptionText {
     }
 }
 
+impl Clone for OptionText {
+    fn clone(&self) -> Self {
+        if self.is_empty() {
+            Self::unset()
+        } else {
+            Self::copy_of(self.to_bytes())
+        }
+    }
+}
+
 impl Deref for OptionText {
     type Target = CStr;
 
@@ -332,6 +342,15 @@ impl StringOption {
     pub fn copy(&self) -> (OptionText, usize) {
         let text = self.0.to_bytes();
         (OptionText::copy_of(text), text.len())
+    }
+
+    /// The value for another option: no copy of an empty one.
+    pub fn copy_text(&self) -> OptionText {
+        if self.is_empty() {
+            OptionText::unset()
+        } else {
+            self.copy().0
+        }
     }
 
     #[inline]

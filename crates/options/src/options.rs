@@ -2639,23 +2639,27 @@ export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:
     if flags & (1<<9) != 0 && let Some(buffer) = LiveBuffer::from_raw(buffer) { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40); }
     if all { crate::options::host::all_redraw(40); }
 });
-export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) -> (), {
-    if let Some(mut live) = LiveWindowMut::from_raw(window) {
-        if live.read(win::WRAP) != 0 { live.write(win::LEFTCOL, 0); } else { live.write(win::SKIPCOL, 0); }
-        // An invalid value cannot be stored, so there is no error to report.
-        let _ = crate::value::window::check_colorcolumn(None, Some(&mut live));
-        crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(None, Some(&mut live));
-        fill_culopt_flags(None, &mut live);
-        let _ = set_window_chars(&mut live, CharsOption::Fill);
-        let _ = set_window_chars(&mut live, CharsOption::List);
-        parse_winhighlight(None, Some(&mut live));
-        lifecycle::check_blending(&mut live);
-        crate::value::window::reovim_set_winbar_win(window,false,valid_cursor);
-        check_signcolumn(None, Some(&mut live));
-        let blended = live.read(win::BLEND) > 0;
-        live.as_ref().grid().blending.set(blended);
+/// `window` got other options: computes what is derived from them. The cursor may be used if
+/// `valid_cursor`.
+pub fn didset_window_options(window: &mut LiveWindowMut<'_>, valid_cursor: bool) {
+    if window.read(win::WRAP) != 0 {
+        window.write(win::LEFTCOL, 0);
+    } else {
+        window.write(win::SKIPCOL, 0);
     }
-});
+    // An invalid value cannot be stored, so there is no error to report.
+    let _ = crate::value::window::check_colorcolumn(None, Some(window));
+    crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(None, Some(window));
+    fill_culopt_flags(None, window);
+    let _ = set_window_chars(window, CharsOption::Fill);
+    let _ = set_window_chars(window, CharsOption::List);
+    parse_winhighlight(None, Some(window));
+    lifecycle::check_blending(window);
+    crate::value::window::set_winbar_win(window, false, valid_cursor);
+    check_signcolumn(None, Some(window));
+    let blended = window.read(win::BLEND) > 0;
+    window.as_ref().grid().blending.set(blended);
+}
 /// Reads the widths in the option `text` of `buffer` into `columns`. A wrong value was reported when
 /// it was set; it sets no widths.
 fn read_tabstops(
@@ -3475,44 +3479,8 @@ export!(reovim_set_option_value_handle_tty, (name:*const u8, index:i32, value:Op
     set_owned_value(index,reovim_optval_copy(value),flags)
 });
 
-#[repr(C)]
-pub struct OptionCopyField {
-    pub offset: usize,
-    pub size: usize,
-    pub kind: u8,
-}
 export!(reovim_copy_option_val, (value:*const u8) -> *mut u8, {
     if value.is_null() || value == crate::options::host::empty().cast_const() { value.cast_mut() } else { duplicate_option_text(bytes(value)) }
-});
-export!(reovim_check_winopt, (options:*mut c_void) -> (), {
-    for &offset in &crate::options::retired::WINDOW_OPTION_STRING_FIELDS {
-        let value = field::<*mut u8>(options, offset);
-        if (*value).is_null() { *value = crate::options::host::empty(); }
-    }
-});
-export!(reovim_clear_winopt, (options:*mut c_void) -> (), {
-    for &offset in &crate::options::retired::WINDOW_OPTION_STRING_FIELDS {
-        reovim_clear_string_option(field(options, offset));
-    }
-});
-export!(reovim_copy_winopt, (from:*mut c_void, to:*mut c_void) -> (), {
-    for entry in &crate::options::retired::WINDOW_OPTION_COPY_FIELDS {
-        let source = field::<u8>(from,entry.offset);
-        let destination = field::<u8>(to,entry.offset);
-        match entry.kind {
-            0=>ptr::copy(source,destination,entry.size),
-            1=>destination.cast::<*mut u8>().write(reovim_copy_option_val(source.cast::<*const u8>().read())),
-            2=>{
-                let value = if WindowRef::from_raw_unchecked(from).read(win::OPTION_DIFF_SAVED) != 0 {
-                    let source = source.cast::<*const u8>().read();
-                    if source.is_null() { ptr::null_mut() } else { duplicate_option_text(bytes(source)) }
-                } else { crate::options::host::empty() };
-                destination.cast::<*mut u8>().write(value);
-            },
-            _=>unreachable!(),
-        }
-    }
-    reovim_check_winopt(to);
 });
 pub extern "C" fn reovim_did_set_xhistory(args: &mut OptionSet<'_>) -> *const u8 {
     let size = args.number().get() as i32;
@@ -4115,7 +4083,7 @@ export!(reovim_didset_options, () -> (), {
     crate::upcalls_l3::reovim_upcall_l3_spell_option();
     store_cedit_key();
     store_breakat();
-    reovim_didset_window_options(reovim_base::live_state::current_window_ptr(),true);
+    if let Some(mut window) = reovim_base::live_state::current_window_mut() { didset_window_options(&mut window, true); }
 });
 option_cb!(reovim_did_set_arabic, (args:&mut OptionSet<'_>) -> *const u8, {
     let window = args.window.as_ptr();

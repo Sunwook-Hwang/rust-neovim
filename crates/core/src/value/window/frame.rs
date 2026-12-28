@@ -12,7 +12,9 @@ use reovim_base::option_text::OptionText;
 use reovim_base::typed_refs::Link;
 use reovim_base::typed_refs::{
     BufferRef, BufferTypeKind, FrameLayout, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef,
+    WindowTag,
 };
+use reovim_base::win_info::WinInfo;
 use reovim_base::window_store::replace_config;
 use std::ffi::CString;
 
@@ -685,7 +687,7 @@ fn last_status(more: bool) {
 pub extern "C" fn reovim_last_status(more: bool) {
     last_status(more);
 }
-fn set_winbar_win_live(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool) -> i32 {
+pub fn set_winbar_win(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool) -> i32 {
     use reovim_base::typed_refs::win;
     let has_local = !live_wp.read_cstr_bytes(win::LOCALBAR).is_empty();
     let bar = desired_winbar_height(
@@ -716,21 +718,10 @@ fn set_winbar_win_live(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool)
     1
 }
 
-/// # Safety
-/// `wp` must be null or a live writable `win_T*` on the editor main thread.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_set_winbar_win(wp: *mut c_void, room: bool, valid: bool) -> i32 {
-    // SAFETY: Caller passes null or a live writable `win_T*` on the editor main thread.
-    let Some(mut live_wp) = ({ LiveWindowMut::find(wp) }) else {
-        return 0;
-    };
-    set_winbar_win_live(&mut live_wp, room, valid)
-}
-
 fn set_winbar(room: bool) {
     let mut cur = super::host::firstwin_live_mut();
     while let Some(mut wp) = cur {
-        if set_winbar_win_live(&mut wp, room, true) == 0 {
+        if set_winbar_win(&mut wp, room, true) == 0 {
             break;
         }
         cur = wp.into_next();
@@ -2508,17 +2499,12 @@ pub fn win_init_empty(live_win: Option<LiveWindowMut<'_>>) {
 }
 fn win_init_some_live(live_new: &mut LiveWindowMut<'_>, live_old: LiveWindow<'_>) {
     use reovim_base::typed_refs::win;
-    let old = live_old.as_ptr();
-    let new = live_new.as_ptr();
     if let Some(arguments) = live_old.args() {
         arguments.share();
         live_new.set_args(&arguments);
     }
     live_new.write(win::ARG_INDEX, live_old.read(win::ARG_INDEX));
-    // SAFETY: `old` and `new` are live `win_T` pointers on the editor main thread.
-    unsafe {
-        super::host::copy_win_options(old, new);
-    }
+    super::host::copy_win_options(live_old, live_new);
 }
 pub fn free_tabpage(tab: TabpageId) {
     for index in 0..super::SNAPSHOT_COUNT {
@@ -2570,19 +2556,20 @@ fn win_free_mem(
     }
     alternate
 }
-fn free_wininfo(live_info: Option<reovim_base::typed_refs::LiveWinInfoMut<'_>>) {
-    use reovim_base::typed_refs::wininfo;
-    let Some(mut live_info) = live_info else {
+/// `window` closes: what it remembers of a buffer is kept without it. Only one such entry is of use.
+fn window_forgotten(infos: &mut Vec<WinInfo>, window: Link<WindowTag>, minimal: bool) {
+    let closed = infos.iter().rposition(|info| info.window.is_null());
+    let Some(own) = infos.iter().rposition(|info| info.window == window) else {
         return;
     };
-    let info = live_info.as_ptr();
-    super::host::drop_saved_folds(&mut live_info);
-    // SAFETY: `live_info` is a heap-allocated `wininfo_T` on the main thread.
-    unsafe {
-        if live_info.read(wininfo::OPTSET) {
-            super::host::clear_options(live_info.field_ptr(wininfo::OPTIONS));
-        }
-        crate::allocation::xfree(info);
+    let info = &mut infos[own];
+    info.window = Link::NONE;
+    if minimal && info.options.is_some() {
+        info.options = None;
+        info.folds.clear();
+    }
+    if let Some(closed) = closed {
+        infos.remove(closed.max(own));
     }
 }
 /// Frees the cells of the grid of a window. One that starts anew (`reinit`) keeps the grid; else the
@@ -4079,7 +4066,7 @@ fn current_tab_forgets(closed: LiveWindow<'_>) {
 }
 
 fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
-    use reovim_base::typed_refs::{LiveBufferMut, LiveWinInfoMut, buf, win, wininfo};
+    use reovim_base::typed_refs::{LiveBufferMut, buf, win};
 
     let Some(mut live_win) = live_win else {
         return;
@@ -4093,9 +4080,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         eval_retired::reovim_window_unlink_alist(live_win.read(win::ALIST));
         crate::value::window::eval_retired::reovim_window_block(true);
         drop(live_win.replace(win::NAMESPACES, None));
-        for opt_field in [win::OPTIONS, win::ALL_OPTIONS] {
-            super::host::clear_options(live_win.field_ptr(opt_field));
-        }
+        live_win.clear_option_texts();
         let variables = live_win.read(win::VARS).cast::<Dict>();
         (*variables).clear_variables(true);
         drop((*variables).leave_scope());
@@ -4113,48 +4098,12 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
             live_win.set_text(dir_field, None);
         }
         let win_style = live_win.as_ref().float_facts().style;
+        let link = Link::from(live_win.as_ref());
         let mut buffer = LiveBufferMut::find(reovim_base::live_state::first_buffer_ptr());
-        while let Some(mut live_buf) = buffer {
-            let count = live_buf.read(buf::INFOS_SIZE);
-            let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-            let mut matched = ptr::null_mut();
-            let mut matched_index = count;
-            let mut null_index = count;
-            if count > 0 && !items.is_null() {
-                let infos = core::slice::from_raw_parts(items, count);
-                for (index, &raw_info) in infos.iter().enumerate() {
-                    if let Some(wi) = reovim_base::typed_refs::LiveWinInfo::from_raw(raw_info) {
-                        let owner = wi.read(wininfo::WINDOW);
-                        if owner == window {
-                            matched = raw_info;
-                            matched_index = index;
-                        } else if owner.is_null() {
-                            null_index = index;
-                        }
-                    }
-                }
-            }
-            if let Some(mut wi) = LiveWinInfoMut::from_raw(matched) {
-                wi.write(wininfo::WINDOW, Link::NONE);
-                if win_style == WinStyle::Minimal && wi.read(wininfo::OPTSET) {
-                    super::host::clear_options(wi.field_ptr(wininfo::OPTIONS));
-                    super::host::drop_saved_folds(&mut wi);
-                    wi.write(wininfo::OPTSET, false);
-                }
-                let cur_len = live_buf.read(buf::INFOS_SIZE);
-                let cur_items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-                if null_index < cur_len && !cur_items.is_null() {
-                    let removed = null_index.max(matched_index);
-                    let victim = core::slice::from_raw_parts(cur_items, cur_len)[removed];
-                    free_wininfo(reovim_base::typed_refs::LiveWinInfoMut::from_raw(victim));
-                    let new_len = cur_len - 1;
-                    live_buf.write(buf::INFOS_SIZE, new_len);
-                    if removed < new_len {
-                        let infos_mut = core::slice::from_raw_parts_mut(cur_items, cur_len);
-                        infos_mut.copy_within((removed + 1)..cur_len, removed);
-                    }
-                }
-            }
+        while let Some(live_buf) = buffer {
+            live_buf.as_ref().with_win_infos(|infos| {
+                window_forgotten(infos, link, win_style == WinStyle::Minimal);
+            });
             buffer = live_buf.into_linked_mut(buf::NEXT);
         }
         super::host::clear_matches(window);

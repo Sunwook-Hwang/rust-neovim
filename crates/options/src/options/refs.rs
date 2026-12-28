@@ -89,13 +89,6 @@ pub(crate) const SET_VALUE_ERROR: *mut u8 = crate::options::retired::SET_VALUE_E
 pub(crate) const SET_DIRECT_ERROR: *mut u8 = crate::options::retired::SET_DIRECT_ERROR.get().cast();
 /// `reovim_option_set_tty_error`
 pub(crate) const SET_TTY_ERROR: *mut u8 = crate::options::retired::SET_TTY_ERROR.get().cast();
-/// `reovim_window_option_copy_fields`
-pub(crate) const WINDOW_COPY_FIELDS: *const OptionCopyField =
-    crate::options::retired::WINDOW_OPTION_COPY_FIELDS.as_ptr();
-/// `reovim_window_option_string_fields`
-pub(crate) const WINDOW_STRING_FIELDS: *const usize =
-    crate::options::retired::WINDOW_OPTION_STRING_FIELDS.as_ptr();
-
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `reovim_option_guard_indices`

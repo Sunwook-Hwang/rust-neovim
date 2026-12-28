@@ -89,8 +89,8 @@ pub(super) fn native_ensure_loaded(b: reovim_base::typed_refs::LiveBuffer<'_>) {
     crate::value::window::buf_ensure_loaded(Some(b));
 }
 pub(super) fn native_find_lnum(b: reovim_base::typed_refs::LiveBuffer<'_>) -> i32 {
-    crate::value::window::buflist_findfmark_live(Some(b))
-        .read(reovim_base::typed_refs::fmark::POSITION)
+    crate::value::window::buflist_findfmark(Some(b))
+        .position
         .line
 }
 pub(super) fn native_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) -> bool {

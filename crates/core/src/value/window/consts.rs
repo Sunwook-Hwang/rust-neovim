@@ -88,12 +88,6 @@ pub const WIN_SYNTAX: usize = 16;
 pub const BUF_SYNTAX: usize = 11264;
 /// `offsetof(alist_T,al_refcount)`
 pub const ALIST_REFS: usize = 24;
-/// `offsetof(WinInfo,wi_optset)`
-pub const INFO_OPTSET: usize = 48;
-/// `offsetof(WinInfo,wi_opt)`
-pub const INFO_OPTIONS: usize = 56;
-/// `offsetof(WinInfo,wi_folds)`
-pub const INFO_FOLDS: usize = 1704;
 /// `SNAP_COUNT`
 pub const SNAPSHOT_COUNT: i32 = 3;
 /// `offsetof(win_T,w_p_cc)`
@@ -158,8 +152,6 @@ pub const WIN_SIDESCROLLOFF: usize = 1152;
 pub const WIN_ALL_SIDESCROLLOFF: usize = 2792;
 /// `offsetof(win_T,w_allbuf_opt)`
 pub const WIN_ALLBUF_OPTIONS: usize = 2448;
-/// `offsetof(WinInfo,wi_win)`
-pub const INFO_WINDOW: usize = 0;
 /// `0x04`
 pub const ENTER_NEW: i32 = 4;
 /// `EVENT_TABNEW`
@@ -220,28 +212,18 @@ pub const WIN_SIGNCOLUMN: usize = 1144;
 pub const WIN_HIGHLIGHT_UPDATE: usize = 100;
 /// `offsetof(buf_T,b_prev)`
 pub const BUFFER_PREV: usize = 128;
-/// `offsetof(WinInfo,wi_opt.wo_diff)`
-pub const INFO_DIFF: usize = 72;
-/// `offsetof(WinInfo,wi_mark)`
-pub const INFO_MARK: usize = 8;
 /// `CMOD_HIDE`
 pub const HIDE_FLAG: i32 = 32;
 /// `kOptJopFlagView`
 pub const JUMP_VIEW: u32 = 2;
 /// `offsetof(buf_T,b_p_bt)`
 pub const BUFFER_BUFTYPE: usize = 10152;
-/// `offsetof(WinInfo,wi_fold_manual)`
-pub const INFO_MANUAL: usize = 1696;
-/// `offsetof(WinInfo,wi_changelistidx)`
-pub const INFO_CHANGE: usize = 1728;
 /// `offsetof(win_T,w_fold_manual)`
 pub const WINDOW_MANUAL: usize = 664;
 /// `offsetof(win_T,w_foldinvalid)`
 pub const WINDOW_FOLDINVALID: usize = 665;
 /// `offsetof(win_T,w_folds)`
 pub const WINDOW_FOLDS: usize = 640;
-/// `sizeof(WinInfo)`
-pub const INFO_SIZE: usize = 1736;
 /// `EVENT_BUFADD`
 pub const EVENT_BUFADD: i32 = 0;
 /// `EVENT_BUFDELETE`
@@ -308,8 +290,6 @@ pub const EVENT_BUFWIPEOUT: i32 = 18;
 pub const READ_ERROR_FLAG: i32 = 64;
 /// `offsetof(buf_T,b_prompt_text)`
 pub const BUFFER_PROMPT_TEXT: usize = 11176;
-/// `offsetof(buf_T,b_wininfo.capacity)`
-pub const BUFFER_INFOS_CAPACITY: usize = 296;
 /// `sizeof(fmark_T)`
 pub const FMARK_SIZE: usize = 40;
 /// `sizeof(((buf_T *)0)->b_changelist)`
@@ -670,10 +650,6 @@ pub const WIN_CURSORBIND: usize = 1136;
 pub const WIN_ONEBUF_OPTIONS: usize = 808;
 /// `offsetof(buf_T,b_next)`
 pub const BUFFER_NEXT: usize = 120;
-/// `offsetof(buf_T,b_wininfo.size)`
-pub const BUFFER_INFOS_SIZE: usize = 288;
-/// `offsetof(buf_T,b_wininfo.items)`
-pub const BUFFER_INFOS_ITEMS: usize = 304;
 /// `0x01`
 pub const ENTER_UNDO: i32 = 1;
 /// `EVENT_WINNEW`

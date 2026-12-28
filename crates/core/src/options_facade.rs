@@ -69,8 +69,6 @@ pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
 pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
 pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
-pub use up::reovim_upcall_opt_reovim_clear_winopt as reovim_clear_winopt;
-pub use up::reovim_upcall_opt_reovim_copy_winopt as reovim_copy_winopt;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
 pub use up::reovim_upcall_opt_reovim_did_set_cedit as reovim_did_set_cedit;
 pub use up::reovim_upcall_opt_reovim_do_set as reovim_do_set;
@@ -96,6 +94,7 @@ pub unsafe extern "C-unwind" fn reovim_get_vimoption(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { up::reovim_upcall_opt_reovim_get_vimoption(name, flags, buffer, window, arena, error) }
 }
+pub use up::reovim_upcall_opt_didset_window_options as didset_window_options;
 pub use up::reovim_upcall_opt_read_winhighlight as read_winhighlight;
 pub use up::reovim_upcall_opt_reovim_get_winbuf_options as reovim_get_winbuf_options;
 pub use up::reovim_upcall_opt_reovim_magic_isset as reovim_magic_isset;
@@ -131,7 +130,6 @@ pub mod lifecycle {
     pub use up::reovim_upcall_opt_lc_reovim_option_was_set as reovim_option_was_set;
     pub use up::reovim_upcall_opt_lc_reovim_reset_option_was_set as reovim_reset_option_was_set;
     pub use up::reovim_upcall_opt_lc_reovim_set_iminsert_global as reovim_set_iminsert_global;
-    pub use up::reovim_upcall_opt_lc_reovim_win_copy_options as reovim_win_copy_options;
     pub use up::reovim_upcall_opt_lc_set_init_tablocal as set_init_tablocal;
 }
 
@@ -148,7 +146,6 @@ pub mod option_retired {
     pub use up::reovim_upcall_opt_lc_reovim_get_ve_flags as c_get_ve_flags;
     pub use up::reovim_upcall_opt_or_c_buf_copy_options as c_buf_copy_options;
     pub use up::reovim_upcall_opt_or_c_csh_like_shell as c_csh_like_shell;
-    pub use up::reovim_upcall_opt_or_c_didset_window_options as c_didset_window_options;
     pub use up::reovim_upcall_opt_or_c_fish_like_shell as c_fish_like_shell;
     pub use up::reovim_upcall_opt_or_c_get_option as c_get_option;
     pub use up::reovim_upcall_opt_or_c_is_option_hidden as c_is_option_hidden;

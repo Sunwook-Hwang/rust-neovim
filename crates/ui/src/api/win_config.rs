@@ -880,7 +880,7 @@ fn minimal_style(wref: LiveWindow<'_>) {
     // SAFETY: `wref` is a live `WindowRef` on the main thread.
     unsafe {
         window::reovim_win_set_minimal_style(win);
-        crate::value::window::eval_retired::reovim_buffer_didset_options(win, true);
+        crate::options::didset_window_options(&mut wref.to_mut(), true);
         crate::cursor::viewport::changed_window_setting(wref);
     }
 }

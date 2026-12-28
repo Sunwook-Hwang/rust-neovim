@@ -28,7 +28,7 @@ use reovim_base::buffer_marks::BufferMark;
 use reovim_base::{
     Position,
     buffer_store::BufferNumber,
-    typed_refs::{LiveBuffer, LiveFMarkMut, LiveWinInfoMut, buf, fmark, win, wininfo},
+    typed_refs::{LiveBuffer, buf, win},
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -46,17 +46,6 @@ thread_local! {
 /// Changes the look of the cursor in terminal mode.
 pub(super) fn with_shape<R>(access: impl FnOnce(&mut Entry) -> R) -> R {
     crate::cursor::shape::change_mode_shape(SHAPE_IDX_TERM, access).expect("terminal mode is a row")
-}
-
-/// Runs `visit` on what each window that showed `buffer` remembers of it.
-pub(super) fn for_each_info(buffer: LiveBuffer<'_>, mut visit: impl FnMut(LiveWinInfoMut<'_>)) {
-    let count = buffer.read(buf::INFOS_SIZE);
-    let items = buffer.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-    for index in 0..count {
-        // SAFETY: the array holds `count` pointers to live entries, or null.
-        let info = unsafe { LiveWinInfoMut::from_raw(*items.add(index)) };
-        info.into_iter().for_each(&mut visit);
-    }
 }
 
 const REFRESH_DELAY_MS: u64 = 10;
@@ -144,14 +133,6 @@ fn decide_refresh_timer_action(
         return (Some(TimerAction::PromoteImmediate), true, false);
     }
     (None, pending, waiting_on_non_damage)
-}
-
-fn bump_fmark_line(mut mark: LiveFMarkMut<'_>, n: i32, added: i32) {
-    let mut pos = mark.as_ref().read(fmark::POSITION);
-    if n == pos.line + added {
-        pos.line = n;
-        mark.write(fmark::POSITION, pos);
-    }
 }
 
 pub(crate) fn reovim_terminal_init() {
@@ -393,11 +374,11 @@ pub(super) fn reovim_terminal_adjust_topline_cursor(
             }
         });
     }
-    for_each_info(buffer, |info| {
-        // SAFETY: the mark is a part of the live entry.
-        if let Some(mark) = unsafe { LiveFMarkMut::from_raw(info.field_ptr(wininfo::MARK).cast()) }
-        {
-            bump_fmark_line(mark, n, added);
+    buffer.with_win_infos(|infos| {
+        for info in infos {
+            if n == info.position.line + added {
+                info.position.line = n;
+            }
         }
     });
 }

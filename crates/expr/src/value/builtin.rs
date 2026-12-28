@@ -7,9 +7,7 @@ use core::ffi::CStr;
 use reovim_base::arena::WindowId;
 use reovim_features::safe_facade::TypvalKind;
 use reovim_features::safe_facade::TypvalRef;
-use reovim_state::typed_refs::{
-    FieldOffset, LiveBuffer, LiveWinInfo, LiveWindow, buf, win, wininfo,
-};
+use reovim_state::typed_refs::{FieldOffset, LiveBuffer, LiveWindow, buf, win};
 
 const SEARCH_KEEP: i32 = 0x400;
 const COMMAND_MODE: i32 = 8;
@@ -407,23 +405,10 @@ pub fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
 }
 
 fn find_win_change_index(buf_ref: LiveBuffer<'_>, win_ptr: *mut c_void, default: i32) -> i32 {
-    let info_len = buf_ref.read(buf::INFOS_SIZE);
-    let info_items = buf_ref.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
-    if info_len == 0 || info_items.is_null() {
-        return default;
-    }
-    // SAFETY: `b_wininfo` holds `info_len` live `wininfo_T*` pointers on the editor main thread.
-    unsafe {
-        let infos = core::slice::from_raw_parts(info_items, info_len);
-        for &raw_info in infos {
-            if let Some(info) = LiveWinInfo::from_raw(raw_info)
-                && info.read(wininfo::WINDOW) == win_ptr
-            {
-                return info.read(wininfo::CHANGE);
-            }
-        }
-    }
-    default
+    buf_ref.with_win_infos(|infos| {
+        let own = infos.iter().find(|info| info.window == win_ptr);
+        own.map_or(default, |info| info.change_index)
+    })
 }
 
 pub fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) {

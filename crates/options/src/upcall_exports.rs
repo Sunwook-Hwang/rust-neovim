@@ -60,7 +60,6 @@ pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index:
     crate::options::lifecycle::reovim_reset_option_was_set(index)
 }
 upcall_opt!(reovim_upcall_opt_lc_reovim_set_iminsert_global, (buffer: *mut c_void), crate::options::lifecycle::reovim_set_iminsert_global);
-upcall_opt!(reovim_upcall_opt_lc_reovim_win_copy_options, (from: *mut c_void, o: *mut c_void), crate::options::lifecycle::reovim_win_copy_options);
 #[unsafe(export_name = "reovim_upcall_opt_lc_set_init_tablocal")]
 pub extern "C-unwind" fn reovim_upcall_opt_lc_set_init_tablocal() {
     crate::options::lifecycle::reovim_set_init_tablocal()
@@ -70,7 +69,13 @@ upcall_opt_host!(reovim_upcall_opt_or_c_buf_copy_options, (buffer: *mut c_void, 
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_csh_like_shell() -> i32 {
     crate::options::option_retired::c_csh_like_shell()
 }
-upcall_opt_host!(reovim_upcall_opt_or_c_didset_window_options, (window: *mut c_void, valid_cursor: bool), crate::options::reovim_didset_window_options);
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn reovim_upcall_opt_didset_window_options(
+    window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+    valid_cursor: bool,
+) {
+    crate::options::didset_window_options(window, valid_cursor);
+}
 #[unsafe(export_name = "reovim_upcall_opt_or_c_fish_like_shell")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_fish_like_shell() -> bool {
     crate::options::option_retired::c_fish_like_shell()
@@ -171,8 +176,6 @@ pub extern "C-unwind" fn reovim_upcall_opt_check_stl_option(
     crate::options::check_stl_option(format.get(), error)
 }
 upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_string_option, (value: *mut *mut u8), crate::options::reovim_clear_string_option);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_winopt, (options: *mut c_void), crate::options::reovim_clear_winopt);
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_copy_winopt, (from: *mut c_void, o: *mut c_void), crate::options::reovim_copy_winopt);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_default_fileformat")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_default_fileformat() -> i32 {
     crate::options::reovim_default_fileformat()

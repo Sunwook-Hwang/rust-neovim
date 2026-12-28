@@ -19,11 +19,13 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_lc_reovim_option_was_set(index: i32) -> bool;
     pub safe fn reovim_upcall_opt_lc_reovim_reset_option_was_set(index: i32);
     pub fn reovim_upcall_opt_lc_reovim_set_iminsert_global(buffer: *mut c_void);
-    pub fn reovim_upcall_opt_lc_reovim_win_copy_options(from: *mut c_void, o: *mut c_void);
     pub safe fn reovim_upcall_opt_lc_set_init_tablocal();
     pub fn reovim_upcall_opt_or_c_buf_copy_options(buffer: *mut c_void, flags: i32);
     pub safe fn reovim_upcall_opt_or_c_csh_like_shell() -> i32;
-    pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
+    pub safe fn reovim_upcall_opt_didset_window_options(
+        window: &mut LiveWindowMut<'_>,
+        valid_cursor: bool,
+    );
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> &'static VimOption;
     pub safe fn reovim_upcall_opt_or_c_is_option_hidden(index: i32) -> bool;
@@ -43,8 +45,6 @@ unsafe extern "C-unwind" {
         error: ErrorRoom<'_>,
     ) -> *const u8;
     pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
-    pub fn reovim_upcall_opt_reovim_clear_winopt(options: *mut c_void);
-    pub fn reovim_upcall_opt_reovim_copy_winopt(from: *mut c_void, o: *mut c_void);
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     pub fn reovim_upcall_opt_reovim_did_set_cedit(_arguments: &mut OptionSet<'_>) -> *const u8;
     pub fn reovim_upcall_opt_reovim_do_set(argument: *mut u8, flags: i32) -> i32;
@@ -205,13 +205,11 @@ mod link_test_stubs_split {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_opt_lc_reovim_get_ve_flags(*mut c_void) -> u32;
-        reovim_upcall_opt_or_c_didset_window_options(*mut c_void, bool);
         reovim_upcall_opt_reovim_get_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_buf_copy_options(*mut c_void, i32, *const c_void);
-        reovim_upcall_opt_reovim_clear_winopt(*mut c_void, *const c_void);
-        reovim_upcall_opt_reovim_copy_winopt(*mut c_void, *mut c_void, *const c_void);
         reovim_upcall_opt_reovim_do_set(*mut u8, i32, *const c_void) -> i32;
         reovim_upcall_opt_reovim_get_fileformat_force(*const c_void, *const c_void, *const c_void) -> i32;
+        reovim_upcall_opt_didset_window_options(&mut LiveWindowMut<'_>, bool);
         reovim_upcall_opt_read_winhighlight(&mut LiveWindowMut<'_>);
 
         reovim_upcall_opt_st_reovim_free_string_option(*mut u8);

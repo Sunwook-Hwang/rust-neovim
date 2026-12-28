@@ -119,7 +119,7 @@ fn emit_fmt_msg(msg: impl AsRef<[u8]>, is_err: bool) {
 pub mod host_fns {
     use super::*;
     use crate::value::abi_types::AutoCommandSave;
-    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, fmark};
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut};
     // --- Window-internal circular callbacks ---
     pub(crate) use super::frame::buf_hide as buffer_hide;
     pub(crate) use super::frame::reovim_do_autochdir as autochdir;
@@ -699,9 +699,18 @@ pub mod host_fns {
             crate::options::set_value_or_report(option, value, OPT_LOCAL);
         }
     }
-    pub(crate) use crate::options::lifecycle::reovim_win_copy_options as copy_win_options;
-    pub(crate) use crate::options::reovim_clear_winopt as clear_options;
-    pub(crate) use crate::options::reovim_copy_winopt as copy_options_raw;
+    pub(crate) use crate::options::didset_window_options;
+    /// `target` gets both records of options of `source`.
+    pub(crate) fn copy_win_options(
+        source: reovim_base::typed_refs::LiveWindow<'_>,
+        target: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    ) {
+        use reovim_base::window_options::OptionRecord;
+        for record in [OptionRecord::Window, OptionRecord::NewWindows] {
+            target.set_options(record, source.options(record));
+        }
+        didset_window_options(target, true);
+    }
     #[inline]
     pub(crate) fn window_was_set() -> bool {
         crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW)
@@ -744,13 +753,13 @@ pub mod host_fns {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
     }
     #[inline]
-    pub(crate) fn restore_mark_view(m: reovim_base::typed_refs::LiveFMark<'_>) {
+    pub(crate) fn restore_mark_view(position: reovim_base::Position, view: reovim_base::MarkView) {
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(Some(
             &crate::value::abi_types::Mark {
-                position: m.read(fmark::POSITION),
+                position,
                 number: 0,
                 timestamp: 0,
-                view: m.read(fmark::VIEW),
+                view,
                 additional: ptr::null_mut(),
             },
         ))
@@ -782,28 +791,6 @@ pub mod host_fns {
     ) {
         let copy = source.with_folds(|folds| folds.clone());
         target.with_folds(|folds| *folds = copy);
-    }
-    /// The window record keeps a copy of the folds of `source`.
-    pub(crate) fn save_folds(
-        source: reovim_base::typed_refs::LiveWindow<'_>,
-        info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
-    ) {
-        let copy = source.with_folds(|folds| Box::new(folds.clone()));
-        info.replace(reovim_base::typed_refs::wininfo::FOLDS, Some(copy));
-    }
-    /// `target` gets a copy of the folds that the window record keeps.
-    pub(crate) fn restore_folds(
-        info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>,
-        target: reovim_base::typed_refs::LiveWindow<'_>,
-    ) {
-        let kept = info.replace(reovim_base::typed_refs::wininfo::FOLDS, None);
-        let copy = kept.as_deref().cloned().unwrap_or_default();
-        info.replace(reovim_base::typed_refs::wininfo::FOLDS, kept);
-        target.with_folds(|folds| *folds = copy);
-    }
-    /// The window record keeps no folds any more.
-    pub(crate) fn drop_saved_folds(info: &mut reovim_base::typed_refs::LiveWinInfoMut<'_>) {
-        info.replace(reovim_base::typed_refs::wininfo::FOLDS, None);
     }
     pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_update_all as update_all_folds;
 
@@ -1364,13 +1351,6 @@ pub mod host_fns {
             view: crate::value::abi_types::MarkView::NONE,
             additional: ptr::null_mut(),
         }
-    }
-    #[inline]
-    pub(crate) fn default_fmark() -> *mut c_void {
-        std::thread_local! {
-            static DEFAULT_FMARK: crate::value::abi_types::Mark = const { default_fmark_value() };
-        }
-        DEFAULT_FMARK.with(|mark| core::ptr::from_ref(mark).cast_mut().cast())
     }
     #[inline]
     pub(crate) fn emit_write_error(
