@@ -13,14 +13,22 @@ use std::rc::Rc;
 /// slabs into `rest`.
 type ArenaBlock = Rc<[UnsafeCell<MaybeUninit<u64>>]>;
 
+/// Heap-owned block chain kept behind `Arena`'s single pointer word so `Arena` keeps C's
+/// 3-word (`cur_blk`, `pos`, `size`) layout and zero-initialized representation.
+struct Chain {
+    head: ArenaBlock,
+    rest: Vec<ArenaBlock>,
+}
+
 const ARENA_BLOCK_SIZE: usize = 4096;
 const ARENA_BLOCK_WORDS: usize = ARENA_BLOCK_SIZE / core::mem::size_of::<u64>();
 const ARENA_OVERSIZE_THRESHOLD: usize = ARENA_BLOCK_SIZE >> 1;
 const REUSE_MAX: usize = 4;
 
 std::thread_local! {
-    /// The free 4 KiB arena blocks kept for the next arena on this thread (Neovim's `REUSE_MAX = 4`).
-    static REUSE_POOL: RefCell<Vec<ArenaBlock>> = const { RefCell::new(Vec::new()) };
+    /// Free `Box<Chain>` entries (each holding a 4 KiB `head` slab and an empty `rest`) kept for
+    /// the next arena on this thread (Neovim's `REUSE_MAX = 4`).
+    static REUSE_POOL: RefCell<Vec<Box<Chain>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn alloc_arena_words(words: usize) -> ArenaBlock {
@@ -34,18 +42,18 @@ fn block_base_ptr(block: &ArenaBlock) -> *mut u8 {
     UnsafeCell::raw_get(block.as_ptr()).cast::<u8>()
 }
 
-fn pop_reuse_block() -> Option<ArenaBlock> {
+fn pop_reuse_chain() -> Option<Box<Chain>> {
     REUSE_POOL.with(|pool| pool.borrow_mut().pop())
 }
 
-fn push_reuse_block(block: ArenaBlock) {
+fn push_reuse_chain(chain: Box<Chain>) {
     let overflow = REUSE_POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
         if pool.len() < REUSE_MAX {
-            pool.push(block);
+            pool.push(chain);
             None
         } else {
-            Some(block)
+            Some(chain)
         }
     });
     drop(overflow);
@@ -59,11 +67,15 @@ fn reuse_pool_count() -> usize {
 /// Memory for values that go together: owned 8-byte-aligned slabs, of which `head` is being
 /// bump-filled. The blocks go when the arena does; the borrow checker keeps every slice of
 /// [`Arena::slots`] inside of that time. A raw pointer made from one is dead then, as with any owner.
+#[repr(C)]
 pub struct Arena {
-    head: Option<ArenaBlock>,
+    chain: Option<Box<Chain>>,
     position: usize,
-    rest: Vec<ArenaBlock>,
+    size: usize,
 }
+const _: () = assert!(core::mem::size_of::<Arena>() == 3 * core::mem::size_of::<usize>());
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<Arena>() == 24);
 impl Default for Arena {
     fn default() -> Self {
         Self::new()
@@ -72,7 +84,7 @@ impl Default for Arena {
 impl Drop for Arena {
     #[inline]
     fn drop(&mut self) {
-        if self.head.is_some() || !self.rest.is_empty() {
+        if self.chain.is_some() {
             self.release_blocks();
         }
     }
@@ -82,15 +94,15 @@ impl Arena {
     #[inline]
     pub const fn new() -> Self {
         Self {
-            head: None,
+            chain: None,
             position: 0,
-            rest: Vec::new(),
+            size: 0,
         }
     }
 
     /// Whether no block belongs to the arena.
     pub const fn is_empty(&self) -> bool {
-        self.head.is_none() && self.rest.is_empty()
+        self.chain.is_none()
     }
 
     /// `count` slots for a `T`, not initialized.
@@ -110,11 +122,11 @@ impl Arena {
     /// The address of `size` new bytes in the arena.
     #[inline]
     fn place(&mut self, size: usize, align: bool) -> *mut u8 {
-        if let Some(head) = &self.head
-            && let Some(placement) = try_bump_place(self.position, ARENA_BLOCK_SIZE, size, align)
+        if let Some(chain) = &self.chain
+            && let Some(placement) = try_bump_place(self.position, self.size, size, align)
         {
             self.position = placement.next_position;
-            return block_base_ptr(head).wrapping_add(placement.offset);
+            return block_base_ptr(&chain.head).wrapping_add(placement.offset);
         }
         self.place_slow(size, align)
     }
@@ -122,44 +134,52 @@ impl Arena {
     #[cold]
     #[inline(never)]
     fn place_slow(&mut self, size: usize, align: bool) -> *mut u8 {
+        if self.chain.is_none() {
+            let chain = pop_reuse_chain().unwrap_or_else(|| {
+                ops::inc_allocated();
+                Box::new(Chain {
+                    head: alloc_arena_words(ARENA_BLOCK_WORDS),
+                    rest: Vec::new(),
+                })
+            });
+            self.chain = Some(chain);
+            self.position = 0;
+            self.size = ARENA_BLOCK_SIZE;
+        }
+        let chain = self.chain.as_mut().expect("chain initialized above");
         if size > ARENA_OVERSIZE_THRESHOLD {
             ops::inc_allocated();
             let block = alloc_arena_words(size.div_ceil(core::mem::size_of::<u64>()));
             let ptr = block_base_ptr(&block);
-            self.rest.push(block);
+            chain.rest.push(block);
             return ptr;
         }
-        if let Some(head) = &self.head
-            && let Some(placement) = try_bump_place(self.position, ARENA_BLOCK_SIZE, size, align)
-        {
+        if let Some(placement) = try_bump_place(self.position, self.size, size, align) {
             self.position = placement.next_position;
-            return block_base_ptr(head).wrapping_add(placement.offset);
+            return block_base_ptr(&chain.head).wrapping_add(placement.offset);
         }
-        let ptr = block_base_ptr(self.start_block());
+        let fresh = pop_reuse_chain()
+            .map(|reused| reused.head)
+            .unwrap_or_else(|| {
+                ops::inc_allocated();
+                alloc_arena_words(ARENA_BLOCK_WORDS)
+            });
+        let previous = core::mem::replace(&mut chain.head, fresh);
+        chain.rest.push(previous);
+        let ptr = block_base_ptr(&chain.head);
         self.position = size;
+        self.size = ARENA_BLOCK_SIZE;
         ptr
-    }
-
-    /// Puts a fresh 4 KiB block at `head`, moving any prior `head` into `rest`.
-    fn start_block(&mut self) -> &ArenaBlock {
-        if let Some(previous) = self.head.take() {
-            self.rest.push(previous);
-        }
-        let block = pop_reuse_block().unwrap_or_else(|| {
-            ops::inc_allocated();
-            alloc_arena_words(ARENA_BLOCK_WORDS)
-        });
-        self.position = 0;
-        self.head.insert(block)
     }
 
     #[inline(never)]
     fn release_blocks(&mut self) {
-        if let Some(head) = self.head.take() {
-            push_reuse_block(head);
+        if let Some(mut chain) = self.chain.take() {
+            chain.rest.clear();
+            push_reuse_chain(chain);
         }
         self.position = 0;
-        self.rest.clear();
+        self.size = 0;
     }
 }
 /// `count` slots for a `T`, not initialized, in `arena`, or on the editor heap when there is none:
