@@ -641,13 +641,10 @@ pub fn otherfile_buf(
     if fname.to_bytes().is_empty() {
         return true;
     }
-    let full = b.text_ptr(buf::FULL_NAME);
-    if full.is_null() {
+    let Some(full) = b.read_cstr(buf::FULL_NAME) else {
         return true;
-    }
-    let filename_ptr = fname.as_ptr().cast_mut().cast();
-        // SAFETY: both are NUL-terminated: a `CStr` and the full name of the buffer.
-        if unsafe { super::host::compare_filename(filename_ptr, full) } == 0 {
+    };
+        if super::host::same_name(fname, &full) {
             return false;
         }
         let mut local = BufferFileId::default();

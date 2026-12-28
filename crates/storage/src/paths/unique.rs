@@ -1,5 +1,5 @@
 //! Remove duplicate search results and shorten each match against the others.
-use super::compare::{fnamecmp_cstr, fnamencmp_cstr};
+use super::compare::{fnamecmp, fnamencmp};
 use super::directory::directory_end;
 use super::file_search::CBytes;
 use super::identity::simplify;
@@ -60,7 +60,7 @@ pub(super) fn reovim_path_uniquefy(
             && pattern_bytes.starts_with(b"**")
             && separator(i32::from(pattern_bytes[2]), platform, true);
         let arabic = crate::upcalls::arabic_shaping();
-        let mut cmp_eq = |a: &CStr, b: &CStr| fnamecmp_cstr(a, b, platform) == 0;
+        let mut cmp_eq = |a: &CStr, b: &CStr| fnamecmp(a.to_bytes(), b.to_bytes(), platform) == 0;
 
         for (i, current_slot) in current.iter_mut().enumerate() {
             if reovim_base::editor_globals::got_int() {
@@ -68,7 +68,7 @@ pub(super) fn reovim_path_uniquefy(
             }
             let dir_len = directory_end(paths[i].as_bytes(), platform, arabic);
             if dir_len == cwd.count_bytes()
-                && fnamencmp_cstr(cwd, paths[i].as_c_str(), dir_len, platform) == 0
+                && fnamencmp(cwd.to_bytes(), paths[i].as_bytes(), dir_len, platform) == 0
             {
                 *current_slot = Some(paths[i].clone());
             }

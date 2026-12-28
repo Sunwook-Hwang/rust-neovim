@@ -1,7 +1,7 @@
 //! The names a search has seen and the directories where it stops.
 use super::{CBytes, FileId, MAX_PATH, VisitedEntry, VisitedList};
 use crate::paths::{
-    compare::{fnamecmp_cstr, fnamencmp_cstr, ignore_case},
+    compare::{fnamecmp, fnamencmp, ignore_case},
     reovim_path_separator,
     retired::{PLATFORM, os_fileid},
     with_url_bytes,
@@ -14,7 +14,7 @@ use reovim_base::utf8::decode_with_length_slice;
 pub fn get_or_insert_list(name: &CStr, lists: &mut Vec<VisitedList>) -> usize {
     let known = lists
         .iter()
-        .position(|list| fnamecmp_cstr(name, list.name.as_c_str(), PLATFORM) == 0);
+        .position(|list| fnamecmp(name.to_bytes(), list.name.as_bytes(), PLATFORM) == 0);
     known.unwrap_or_else(|| {
         lists.push(VisitedList {
             name: CBytes::from_bytes(name.to_bytes()),
@@ -90,7 +90,7 @@ pub fn visit_entry(visited: &mut Vec<VisitedEntry>, name: &CStr, wild: Option<&[
     let wild_cstr = wild_cbytes.as_ref().map(CBytes::as_c_str);
     for entry in visited.iter() {
         let same = if url {
-            fnamecmp_cstr(entry.name.as_c_str(), stored_name.as_c_str(), PLATFORM) == 0
+            fnamecmp(entry.name.as_bytes(), stored_name.as_bytes(), PLATFORM) == 0
         } else {
             entry.valid && entry.id == id
         };
@@ -127,7 +127,7 @@ pub fn in_stoplist(path: &CBytes, len: usize, stops: &[CBytes], platform: u32) -
         return true;
     }
     stops.iter().any(|s| {
-        fnamencmp_cstr(s.as_c_str(), path.as_c_str(), trimmed, platform) == 0
+        fnamencmp(s.as_bytes(), path.as_bytes(), trimmed, platform) == 0
             && stop_boundary_matches(s.as_bytes(), trimmed, platform)
     })
 }

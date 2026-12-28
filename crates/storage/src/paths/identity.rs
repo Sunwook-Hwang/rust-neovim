@@ -1,5 +1,5 @@
 //! Path comparisons and rewrites that depend on filesystem identity.
-use super::compare::fnamecmp_cstr;
+use super::compare::fnamecmp;
 use super::resolve::full_name_into;
 use super::retired::{MAXPATHL, expand_env_save_opt, os_fileid, os_scandir, path_link_id};
 use super::{BACKSLASH, UNIX, ends_with_separator, next_offset, separator};
@@ -88,8 +88,8 @@ pub fn full_compare(a: &CStr, b: &CStr, check_name: bool, expand: bool, flags: u
             let (mut full_a, mut full_b) = ([0u8; MAXPATHL], [0u8; MAXPATHL]);
             full_name_into(expanded, &mut full_a, false, flags);
             full_name_into(b, &mut full_b, false, flags);
-            let full = |name| CStr::from_bytes_until_nul(name).unwrap_or_default();
-            fnamecmp_cstr(full(&full_a), full(&full_b), flags) == 0
+            let full = |name| CStr::from_bytes_until_nul(name).map_or(&[][..], CStr::to_bytes);
+            fnamecmp(full(&full_a), full(&full_b), flags) == 0
         },
     )
 }

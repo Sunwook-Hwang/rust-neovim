@@ -1,7 +1,7 @@
 //! Resume a depth-first file search and ascend to each permitted parent directory.
 use super::{CBytes, Context, MAX_PATH, PATHSEPSTR, StackFrame, init::needs_separator, state::*};
 use crate::paths::{
-    compare::fnamecmp_cstr,
+    compare::fnamecmp,
     expand::expand_wildcards,
     identity::simplify,
     is_abs_name_bytes,
@@ -256,7 +256,7 @@ fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
         return;
     };
     for dir in names.iter().skip(stack.index) {
-        if star && fnamecmp_cstr(dir.as_c_str(), stack.fixed.as_c_str(), PLATFORM) == 0 {
+        if star && fnamecmp(dir.as_bytes(), stack.fixed.as_bytes(), PLATFORM) == 0 {
             continue;
         }
         if os_isdir(dir.as_c_str()) {

@@ -5,6 +5,7 @@ use super::retired::_getdrive;
 use super::{BACKSLASH, WINDOWS, separator, tail_bytes, tail_sep_bytes};
 use core::ffi::CStr;
 use reovim_base::grapheme::cluster_len_slice;
+use reovim_base::mbyte::compare;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use reovim_base::utf8::decode_with_length_slice;
 use reovim_base::utf8proc::grapheme_break_stateful;
@@ -163,17 +164,6 @@ pub fn path_compare(a: &CStr, b: &CStr, max: i32, flags: u32) -> i32 {
     path_compare_inline(a.to_bytes(), b.to_bytes(), max, flags, ignore_case())
 }
 
-pub unsafe extern "C" fn reovim_path_compare(
-    a: *const u8,
-    b: *const u8,
-    max: i32,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings.
-    let (a, b) = unsafe { (CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())) };
-    path_compare(a, b, max, flags)
-}
-
 /// Whether the files `first` and `second` are in the same directory. `second` is a full name;
 /// `full` has room for that of `first`.
 pub fn same_directory(first: &CStr, second: &CStr, full: &mut [u8], flags: u32) -> bool {
@@ -187,33 +177,9 @@ pub fn same_directory(first: &CStr, second: &CStr, full: &mut [u8], flags: u32) 
         && path_compare_inline(first, second, length as i32, flags, ignore_case()) == 0
 }
 
-pub unsafe extern "C" fn reovim_path_with_extension(name: *const u8, extension: *const u8) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated `name` and `extension` strings.
-    unsafe {
-        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        extension_offset(bytes).is_some_and(|ext_off| {
-            crate::upcalls::reovim_upcall_l2_path_mb_strcmp_ic(
-                ignore_case(),
-                name.add(ext_off),
-                extension,
-            ) == 0
-        })
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_match_suffix(
-    name: *const u8,
-    option: *mut u8,
-    flags: u32,
-) -> bool {
-    // SAFETY: Caller passes valid NUL-terminated `name` and suffix `option` strings.
-    unsafe {
-        has_listed_suffix(
-            CStr::from_ptr(name.cast()).to_bytes(),
-            CStr::from_ptr(option.cast()).to_bytes(),
-            flags,
-        )
-    }
+/// Whether `extension` is what follows the last dot of `name` (`path_with_extension()`).
+pub fn has_extension(name: &[u8], extension: &[u8]) -> bool {
+    extension_offset(name).is_some_and(|at| compare(ignore_case(), &name[at..], extension).is_eq())
 }
 
 /// Whether the file `name` ends with one of the suffixes that `option` (`'suffixes'`) lists. An
@@ -243,39 +209,18 @@ pub fn has_listed_suffix(name: &[u8], option: &[u8], flags: u32) -> bool {
     false
 }
 
-pub unsafe extern "C" fn reovim_path_fnamecmp(a: *const u8, b: *const u8, flags: u32) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings `a` and `b`.
-    unsafe {
-        if flags & BACKSLASH != 0 {
-            let la = CStr::from_ptr(a.cast()).to_bytes().len();
-            let lb = CStr::from_ptr(b.cast()).to_bytes().len();
-            reovim_path_fnamencmp(a, b, la.max(lb), flags)
-        } else {
-            crate::upcalls::reovim_upcall_l2_path_mb_strcmp_ic(ignore_case(), a, b)
-        }
+/// Compares two file names, with 'fileignorecase' and the separators of `flags`
+/// (`path_fnamecmp()`).
+pub fn fnamecmp(a: &[u8], b: &[u8], flags: u32) -> i32 {
+    if flags & BACKSLASH != 0 {
+        fnamencmp(a, b, a.len().max(b.len()), flags)
+    } else {
+        compare(ignore_case(), a, b) as i32
     }
-}
-
-/// [`reovim_path_fnamecmp`] for two owned path strings.
-pub fn fnamecmp_cstr(a: &CStr, b: &CStr, flags: u32) -> i32 {
-    // SAFETY: both arguments are NUL-terminated.
-    unsafe { reovim_path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast(), flags) }
 }
 
 /// Compares at most `len` bytes of two file names, with 'fileignorecase' and the separators of `flags`.
-pub fn fnamencmp_cstr(a: &CStr, b: &CStr, len: usize, flags: u32) -> i32 {
-    if flags & BACKSLASH == 0 && ignore_case() {
-        let prefix = |text: &'_ CStr| text.to_bytes_with_nul().len().min(len);
-        return reovim_base::text_unicode::utf_casecmp(
-            &a.to_bytes_with_nul()[..prefix(a)],
-            &b.to_bytes_with_nul()[..prefix(b)],
-        );
-    }
-    fnamencmp_bytes(a.to_bytes(), b.to_bytes(), len, flags)
-}
-
-/// [`fnamencmp_cstr`] for names without a NUL.
-pub fn fnamencmp_bytes(a: &[u8], b: &[u8], len: usize, flags: u32) -> i32 {
+pub fn fnamencmp(a: &[u8], b: &[u8], len: usize, flags: u32) -> i32 {
     let ignore = ignore_case();
     if flags & BACKSLASH == 0 {
         if !ignore {
@@ -357,17 +302,6 @@ fn fnamencmp_backslash_bytes<'a>(
         ib += cluster(&b[ib..]);
     }
     fold(ca) - fold(cb)
-}
-
-pub unsafe extern "C" fn reovim_path_fnamencmp(
-    a: *const u8,
-    b: *const u8,
-    len: usize,
-    flags: u32,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings `a` and `b`.
-    let (a, b) = unsafe { (CStr::from_ptr(a.cast()), CStr::from_ptr(b.cast())) };
-    fnamencmp_cstr(a, b, len, flags)
 }
 
 #[cfg(test)]

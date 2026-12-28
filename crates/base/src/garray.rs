@@ -11,8 +11,7 @@ mod ops {
 
     #[inline(always)]
     pub(super) fn ga_compare(a: &core::ffi::CStr, b: &core::ffi::CStr) -> i32 {
-        // SAFETY: `a` and `b` are valid NUL-terminated path C strings.
-        unsafe { crate::upcalls::path_fnamecmp(a.as_ptr().cast(), b.as_ptr().cast()) }
+        crate::upcalls::reovim_upcall_l0_compare_names(a.to_bytes(), b.to_bytes())
     }
 
     #[inline(always)]

@@ -1,5 +1,5 @@
 //! Recursive directory scans for wildcard path components.
-use super::compare::reovim_path_fnamencmp;
+use super::compare::fnamencmp;
 use super::retired::{MAXPATHL, os_isdir, path_breakcheck, sort_added};
 #[cfg(not(unix))]
 use super::retired::{os_file_is_readable, os_scandir};
@@ -318,12 +318,7 @@ impl Expansion<'_> {
                 };
                 if !matched
                     && (self.flags & NOTWILD == 0
-                        || reovim_path_fnamencmp(
-                            path_ptr.add(start),
-                            component,
-                            size,
-                            self.platform,
-                        ) != 0)
+                        || fnamencmp(&path_bytes[start..], name_bytes, size, self.platform) != 0)
                 {
                     return;
                 }

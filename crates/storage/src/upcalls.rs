@@ -191,7 +191,6 @@ unsafe extern "C-unwind" {
 
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
-    pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
     // PR A4m (`storage/undo` 11 files, 112 KB) — reuse existing Track C + L2 undo upcalls
     pub safe fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;

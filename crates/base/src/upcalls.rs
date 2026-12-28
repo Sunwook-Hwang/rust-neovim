@@ -11,6 +11,8 @@ use core::ffi::c_char;
 unsafe extern "Rust" {
     /// The value of an environment variable, `None` when it is unset or empty.
     pub safe fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>>;
+    /// How two file names compare, with 'fileignorecase' and the separators of this system.
+    pub safe fn reovim_upcall_l0_compare_names(first: &[u8], second: &[u8]) -> i32;
 }
 
 unsafe extern "C-unwind" {
@@ -23,8 +25,6 @@ unsafe extern "C-unwind" {
     /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or
     /// unwinds, so calling it through a `C-unwind` declaration is sound.
     pub fn preserve_exit(errmsg: *const c_char) -> !;
-    /// `path_fnamecmp(a, b)` of `paths/retired.rs`.
-    pub fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
     /// `WLOG(...)` callback for `garray_retired::reovim_array_warn`.
     pub safe fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
     /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.

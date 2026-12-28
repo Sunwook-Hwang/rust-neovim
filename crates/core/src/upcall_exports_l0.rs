@@ -43,6 +43,11 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, le
     }
 }
 
+#[unsafe(export_name = "reovim_upcall_l0_compare_names")]
+pub fn reovim_upcall_l0_compare_names(first: &[u8], second: &[u8]) -> i32 {
+    crate::paths::native::compare_names(first, second)
+}
+
 /// # Safety
 /// The value of an environment variable for `reovim-base::environment_users`.
 #[unsafe(no_mangle)]

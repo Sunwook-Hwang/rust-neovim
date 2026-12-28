@@ -138,19 +138,19 @@ pub unsafe fn full_name(name: *const u8, force: bool) -> *mut u8 {
     unsafe { super::resolve::reovim_path_save_full_name(name, force, PLATFORM) }
 }
 
+/// How two file names compare, with the rules of this system for case and separators.
+pub fn compare_names(first: &[u8], second: &[u8]) -> i32 {
+    super::compare::fnamecmp(first, second, PLATFORM)
+}
+
 /// Whether two file names are equal, with the rules of this system for case and separators.
 pub fn same_name(first: &CStr, second: &CStr) -> bool {
-    super::compare::fnamecmp_cstr(first, second, PLATFORM) == 0
+    compare_names(first.to_bytes(), second.to_bytes()) == 0
 }
 
 /// Whether two paths are equal; the kind of separator and one at the end do not count.
 pub fn same_path(first: &CStr, second: &CStr) -> bool {
     super::compare::path_compare(first, second, -1, PLATFORM) == 0
-}
-
-pub unsafe fn fnamecmp(first: *const u8, second: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated path strings.
-    unsafe { super::compare::reovim_path_fnamecmp(first, second, PLATFORM) }
 }
 
 /// The names that `patterns` expand to, whatever `'wildignore'` and `'suffixes'` say.
@@ -162,8 +162,6 @@ pub fn gen_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames
 pub fn has_listed_suffix(name: &[u8], option: &[u8]) -> bool {
     super::compare::has_listed_suffix(name, option, PLATFORM)
 }
-
-pub use super::compare::reovim_path_with_extension as path_with_extension;
 
 pub fn is_separator(byte: u8) -> bool {
     is_pathsep(i32::from(byte))
@@ -183,12 +181,12 @@ pub unsafe fn character_len(path: *const u8) -> usize {
 
 /// Compares at most `len` bytes of two file names, with the rules of this system.
 pub fn fnamencmp(a: &CStr, b: &CStr, len: usize) -> i32 {
-    super::compare::fnamencmp_cstr(a, b, len, PLATFORM)
+    super::compare::fnamencmp(a.to_bytes(), b.to_bytes(), len, PLATFORM)
 }
 
 /// Whether two parts of file names, of the same length, are the same name.
 pub fn same_name_part(first: &[u8], second: &[u8]) -> bool {
-    super::compare::fnamencmp_bytes(first, second, second.len(), PLATFORM) == 0
+    super::compare::fnamencmp(first, second, second.len(), PLATFORM) == 0
 }
 
 pub unsafe fn concat_fnames(a: *const u8, b: *const u8) -> *mut u8 {

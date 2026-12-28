@@ -156,7 +156,7 @@ pub mod host_fns {
     pub(crate) fn chdir(path: &CStr) -> bool {
         crate::filesystem::executable::reovim_os_chdir(path, 0).is_ok()
     }
-    pub(crate) use crate::paths::native::fnamecmp as compare_filename;
+    pub(crate) use crate::paths::native::same_name;
     #[inline]
     pub(crate) fn full_name(name: &CStr) -> Option<std::ffi::CString> {
         // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread;

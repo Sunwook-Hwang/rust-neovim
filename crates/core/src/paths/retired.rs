@@ -99,10 +99,10 @@ native::shorten_dir(
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
     super::native::directory_exists(core::ffi::CStr::from_ptr(fname.cast())));
 entry!("path_fnamecmp", entry_path_fnamecmp, (f1: *const u8, f2: *const u8) -> i32,
-    compare::reovim_path_fnamecmp(f1, f2, PLATFORM));
+    compare::fnamecmp(CStr::from_ptr(f1.cast()).to_bytes(), CStr::from_ptr(f2.cast()).to_bytes(), PLATFORM));
 entry!("path_fnamencmp", entry_path_fnamencmp,
     (f1: *const u8, f2: *const u8, len: usize) -> i32,
-    compare::reovim_path_fnamencmp(f1, f2, len, PLATFORM));
+    compare::fnamencmp(CStr::from_ptr(f1.cast()).to_bytes(), CStr::from_ptr(f2.cast()).to_bytes(), len, PLATFORM));
 entry!("concat_fnames", entry_concat_fnames,
     (f1: *const u8, f2: *const u8, sep: bool) -> *mut u8,
     directory::reovim_path_concat(f1, f2, sep, PLATFORM, PATHSEP_CHAR));
@@ -132,7 +132,7 @@ entry!("path_with_url", entry_path_with_url, (fname: *const u8) -> i32,
     with_url_bytes(CStr::from_ptr(fname.cast()).to_bytes()));
 entry!("path_with_extension", entry_path_with_extension,
     (path: *const u8, extension: *const u8) -> bool,
-    native::path_with_extension(path, extension));
+    compare::has_extension(CStr::from_ptr(path.cast()).to_bytes(), CStr::from_ptr(extension.cast()).to_bytes()));
 entry!("vim_FullName", entry_vim_full_name,
     (fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32,
     resolve::reovim_path_full_name(fname, buf, len, force, PLATFORM));
@@ -155,7 +155,7 @@ pub(crate) fn same_directory(first: &CStr, second: &CStr) -> bool {
     compare::same_directory(first, second, &mut [0u8; MAXPATHL], PLATFORM)
 }
 entry!("pathcmp", entry_pathcmp, (p: *const u8, q: *const u8, maxlen: i32) -> i32,
-    compare::reovim_path_compare(p, q, maxlen, PLATFORM));
+    compare::path_compare(CStr::from_ptr(p.cast()), CStr::from_ptr(q.cast()), maxlen, PLATFORM));
 /// Where the part of the full name `file` after the current directory begins; 0 when it is not in it.
 pub fn offset_in_current_directory(file: &CStr) -> usize {
     search::offset_in_current_directory(file, PLATFORM)
@@ -171,7 +171,7 @@ entry!("path_shorten_fname", entry_path_shorten_fname,
     native::name_in_directory(full_path, CStr::from_ptr(dir_name.cast())));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
     let su = reovim_base::option_values::SUFFIXES.read();
-    compare::reovim_path_match_suffix(fname, su.as_ptr().cast_mut().cast(), PLATFORM)
+    compare::has_listed_suffix(CStr::from_ptr(fname.cast()).to_bytes(), su.to_bytes(), PLATFORM)
 });
 entry!("path_full_dir_name", entry_path_full_dir_name,
 (directory: *mut u8, buffer: *mut u8, len: usize) -> i32,

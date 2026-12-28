@@ -1209,12 +1209,9 @@ pub fn buf_write(
             return 0;
         };
         let (short, short_text) = short_text.unwrap_or_else(|| (full, full_text.clone()));
-        let original_name = live_buf.text_ptr(buf::FULL_NAME);
-        let overwriting = !original_name.is_null()
-            && super::host::compare_filename(
-                full_text.as_ptr().cast_mut().cast(),
-                original_name,
-            ) == 0;
+        let overwriting = live_buf
+            .read_cstr(buf::FULL_NAME)
+            .is_some_and(|original| super::host::same_name(&full_text, &original));
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let original_start = live_buf.read(buf::OP_START);
         let original_end = live_buf.read(buf::OP_END);

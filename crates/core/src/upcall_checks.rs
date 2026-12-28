@@ -178,10 +178,8 @@ const _: () = {
         reovim_base::upcalls::preserve_exit;
     let _: unsafe extern "C" fn(*const core::ffi::c_char) -> ! =
         crate::startup::main_retired::preserve_exit;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
-        reovim_base::upcalls::path_fnamecmp;
-    let _: unsafe extern "C" fn(*const u8, *const u8) -> i32 =
-        crate::paths::retired::entry_path_fnamecmp;
+    let _: fn(&[u8], &[u8]) -> i32 = reovim_base::upcalls::reovim_upcall_l0_compare_names;
+    let _: fn(&[u8], &[u8]) -> i32 = crate::upcall_exports_l0::reovim_upcall_l0_compare_names;
     let _: unsafe extern "C-unwind" fn(i32, usize, usize) =
         reovim_base::upcalls::reovim_upcall_l0_array_warn;
     let _: unsafe extern "C-unwind" fn(i32, usize, usize) =
@@ -333,10 +331,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_mb_isalpha;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         crate::upcall_exports_l2::reovim_upcall_l2_path_mb_isalpha;
-    let _: unsafe extern "C-unwind" fn(bool, *const u8, *const u8) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_path_mb_strcmp_ic;
-    let _: unsafe extern "C-unwind" fn(bool, *const u8, *const u8) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_path_mb_strcmp_ic;
 };
 
 const _: () = {

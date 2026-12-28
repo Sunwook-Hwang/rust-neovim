@@ -209,23 +209,6 @@ pub extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {
     crate::value::mbyte::reovim_mb_isalpha(c)
 }
 
-/// Case-insensitive string compare for `reovim-storage::paths::compare`.
-#[unsafe(export_name = "reovim_upcall_l2_path_mb_strcmp_ic")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_strcmp_ic(
-    ic: bool,
-    a: *const u8,
-    b: *const u8,
-) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated strings.
-    let (a, b) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(a.cast()),
-            core::ffi::CStr::from_ptr(b.cast()),
-        )
-    };
-    reovim_base::mbyte::compare(ic, a.to_bytes(), b.to_bytes()) as i32
-}
-
 struct CompiledPath {
     compiled: crate::regex::Program,
     matched: crate::regex::Match,

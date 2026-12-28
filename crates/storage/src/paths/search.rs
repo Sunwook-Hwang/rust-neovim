@@ -1,5 +1,5 @@
 //! Expand search directories and find the shortest distinguishing path suffix.
-use super::compare::fnamencmp_cstr;
+use super::compare::fnamencmp;
 use super::file_search::CBytes;
 use super::retired::MAXPATHL;
 use super::{WINDOWS, is_absolute_bytes, separator, shorten_offset, tail_bytes, with_url_bytes};
@@ -93,7 +93,7 @@ pub(super) fn cutoff_offset(
 /// Where the name of `file` in the directory `dir` starts; `None` when the file is not in it.
 pub fn offset_in_directory(file: &CStr, dir: &CStr, flags: u32) -> Option<usize> {
     let dir_bytes = dir.to_bytes();
-    if fnamencmp_cstr(dir, file, dir_bytes.len(), flags) != 0 {
+    if fnamencmp(dir_bytes, file.to_bytes(), dir_bytes.len(), flags) != 0 {
         return None;
     }
     shorten_offset(file.to_bytes(), dir_bytes, flags, |b| {
