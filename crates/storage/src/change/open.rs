@@ -277,7 +277,11 @@ fn current_indent(buf: LiveBuffer<'_>) -> i32 {
 
 /// A copy of the cursor line.
 fn cursor_text() -> Vec<u8> {
-    memline::ml_get_line_bytes(&mut super::curbuf_mut(), cursor().line).to_vec()
+    memline::line_text(memline::ml_get_line_bytes(
+        &mut super::curbuf_mut(),
+        cursor().line,
+    ))
+    .to_vec()
 }
 
 fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, do_si: bool) {
@@ -577,7 +581,11 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
     if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
         let line = cursor().line;
         next = Some(if line < reovim_base::editor_globals::orig_line_count() {
-            memline::ml_get_line_bytes(&mut super::curbuf_mut(), line + 1).to_vec()
+            memline::line_text(memline::ml_get_line_bytes(
+                &mut super::curbuf_mut(),
+                line + 1,
+            ))
+            .to_vec()
         } else {
             Vec::new()
         });
