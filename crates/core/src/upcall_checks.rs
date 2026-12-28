@@ -15,6 +15,7 @@ use reovim_state::value::Value;
 use reovim_state::value::abi_types::Exarg;
 use reovim_state::value::abi_types::ScriptContext;
 
+type ReadLine = fn(reovim_base::typed_refs::LiveBuffer<'_>, i32, &mut dyn FnMut(&[u8]));
 type SuggestionFile = fn(&core::ffi::CStr, &core::ffi::CStr, &mut dyn FnMut(&[u8], i32));
 
 macro_rules! check_upcall {
@@ -516,8 +517,7 @@ const _: () = {
     // PR A3r (`spell_output`)
     let _: fn(i32, &core::ffi::CStr) -> bool =
         reovim_text::upcalls::reovim_upcall_l2s_ml_append_current;
-    let _: fn(reovim_base::typed_refs::LiveBuffer<'_>, i32, &mut dyn FnMut(&[u8])) =
-        reovim_text::upcalls::reovim_upcall_l2s_ml_with_line;
+    let _: ReadLine = reovim_text::upcalls::reovim_upcall_l2s_ml_with_line;
     let _: unsafe extern "C-unwind" fn(i32, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l2s_ml_delete_current;
     let _: fn(i32, &core::ffi::CStr) -> bool =

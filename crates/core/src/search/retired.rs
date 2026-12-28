@@ -619,8 +619,6 @@ pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _
 }
 
 /// # Safety
-/// Retains the C entry point of the retired `search.c`; same contract as the C function.
-
 #[cfg(test)]
 mod tests {
     use super::*;

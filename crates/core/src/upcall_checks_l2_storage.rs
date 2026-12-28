@@ -106,7 +106,8 @@ check_upcall_l2s!(
     unsafe extern "C-unwind" fn(*mut Position) -> i32
 );
 // The crate text declares this one; `upcall_checks` compares that with the same type.
-const _: fn(LiveBuffer<'_>, i32, &mut dyn FnMut(&[u8])) = defs::reovim_upcall_l2s_ml_with_line;
+type ReadLine<'a> = &'a mut dyn FnMut(&[u8]);
+const _: fn(LiveBuffer<'_>, i32, ReadLine<'_>) = defs::reovim_upcall_l2s_ml_with_line;
 check_upcall_l2s!(
     reovim_upcall_l2s_ml_append_current,
     fn(i32, &core::ffi::CStr) -> bool
