@@ -85,7 +85,7 @@ pub(super) struct FsMut<'r>(NonNull<c_void>, PhantomData<&'r mut c_void>);
 enum Use {
     Idle,
     /// By libuv.
-    InUse,
+    Lent,
     /// By the one `FsResult`, or for good when its result was taken.
     Read,
 }
@@ -110,7 +110,7 @@ pub(super) struct Request {
 
 impl Drop for Request {
     fn drop(&mut self) {
-        if self.state.get() == Use::InUse {
+        if self.state.get() == Use::Lent {
             mem::forget(self.storage.take());
             mem::forget(mem::replace(self.kept.get_mut(), Kept::Nothing));
         }
@@ -165,7 +165,7 @@ impl Request {
 
     fn lend(&self, is_async: bool, op: impl for<'r> FnOnce(Ready<'r>) -> Submitted<'r>) -> i32 {
         assert!(self.state.get() == Use::Idle, "a request is used once");
-        self.state.set(Use::InUse);
+        self.state.set(Use::Lent);
         let Submitted(status, _) = op(Ready(self.raw, PhantomData));
         if status < 0 || !is_async {
             self.state.set(Use::Idle);
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(request.submit(|r| r.refuse(-5)), -5);
         assert!(request.state.get() == Use::Idle);
         assert_eq!(request.submit(|_| Submitted::accepted()), 0);
-        assert!(request.state.get() == Use::InUse);
+        assert!(request.state.get() == Use::Lent);
         assert!(FsResult::open(&request).is_none());
     }
 
