@@ -157,14 +157,15 @@ pub(crate) fn reovim_system_save_string(
 
 pub(crate) fn reovim_system_argv(
     tv: &Value,
-    command: Option<&mut *const u8>,
+    command: Option<&mut std::ffi::CString>,
     executable: Option<&mut bool>,
 ) -> *mut *mut u8 {
     let mut buf = [0u8; 65];
     if tv.kind == STRING {
         let text = TypvalRef::from_ref(tv).to_cstr_or_empty(&mut buf);
         if let Some(cmd_out) = command {
-            *cmd_out = text;
+            // SAFETY: `text` ends in a NUL and lives as long as `tv` and `buf`.
+            *cmd_out = unsafe { CStr::from_ptr(text.cast()) }.to_owned();
         }
         // SAFETY: `text` is a valid NUL-terminated command string on the editor main thread.
         return unsafe { hosts::shell_build_argv(text, ptr::null()) };
@@ -199,7 +200,7 @@ pub(crate) fn reovim_system_argv(
     unsafe {
         let resolved = duplicate_bytes(program.to_bytes());
         if let Some(cmd_out) = command {
-            *cmd_out = resolved;
+            *cmd_out = program.to_owned();
         }
         let argv = crate::allocation::xcalloc(count as usize + 1, core::mem::size_of::<*mut u8>())
             .cast::<*mut u8>();

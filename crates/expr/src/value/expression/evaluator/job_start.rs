@@ -80,7 +80,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
     }
     // SAFETY: `args` and `result` are valid references on the editor main thread.
     unsafe {
-        let mut command = ptr::null();
+        // The channel takes `argv`, and frees it with the process.
+        let mut command = CString::default();
         let mut executable = true;
         let argv = system::reovim_system_argv(&args[0], Some(&mut command), Some(&mut executable));
         if argv.is_null() {
@@ -104,6 +105,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         let mut stderr = empty_callback_reader();
         let mut exit = Callback::None;
         let mut cwd: *const u8 = ptr::null();
+        // An autocommand can change the options before the last use of the directory.
+        let own_cwd;
         let mut environment = None;
         if let Some(arg1) = args.get(1)
             && let Some(dict_ptr) = TypvalRef::from_ref(arg1).as_dict_ptr()
@@ -145,7 +148,8 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
             }
             let directory = opts_ref.text_ptr(b"cwd");
             if !directory.is_null() && *directory != 0 {
-                cwd = directory;
+                own_cwd = core::ffi::CStr::from_ptr(directory.cast()).to_owned();
+                cwd = own_cwd.as_ptr().cast();
                 if !funcs_retired::native::os_isdir(core::ffi::CStr::from_ptr(cwd.cast())) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         0,
@@ -297,8 +301,7 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
                 core::ffi::CStr::from_bytes_until_nul(&name).ok(),
                 HOST_IO_SIZE,
             );
-            let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
-            format_terminal_bufname(&mut name, &shown_cwd, pid, cmd_slice);
+            format_terminal_bufname(&mut name, &shown_cwd, pid, command.to_bytes());
             funcs_retired::native::setfname(
                 reovim_base::buffer_store::BufferNumber::of(buf_mut.as_ref()).get_mut(),
                 core::ffi::CStr::from_bytes_until_nul(&name).ok(),
