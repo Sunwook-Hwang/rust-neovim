@@ -25,33 +25,16 @@ pub(crate) mod host {
 
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_character;
     #[inline]
-    pub(crate) fn paste_lines(bytes: &mut [u8], count: i32) {
-        let text = crate::decoration::ApiString {
-            data: if bytes.is_empty() {
-                ptr::null_mut()
-            } else {
-                bytes.as_mut_ptr()
-            },
-            size: bytes.len(),
-        };
-        let mut arena = crate::script::api_object::UiArena::new();
-        let mut error = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        // SAFETY: `text`, `arena`, and `error` are valid stack-owned structs on the main thread.
-        unsafe {
-            for _ in 0..count {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
-                    text,
-                    (&raw mut arena).cast(),
-                    &mut error,
-                );
-                if error.kind != -1 {
-                    break;
-                }
+    pub(crate) fn paste_lines(bytes: &[u8], count: i32) {
+        let mut error = crate::script::api_own::OwnedError::default();
+        for _ in 0..count {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
+                bytes,
+                error.slot(),
+            );
+            if error.has_error() {
+                break;
             }
-            clear_error(&mut error);
         }
     }
     pub(crate) use crate::storage::memline::lifecycle::reovim_storage_sync_all as file_sync;

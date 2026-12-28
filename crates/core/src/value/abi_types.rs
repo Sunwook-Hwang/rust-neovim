@@ -78,7 +78,7 @@ pub struct CommandArguments {
     pub count_one: i32,
     pub argument: i32,
     pub result: i32,
-    pub search: *mut u8,
+    pub search: Option<reovim_base::allocation::HeapText>,
 }
 
 impl CommandArguments {
@@ -96,7 +96,7 @@ impl CommandArguments {
             count_one: 0,
             argument: 0,
             result: 0,
-            search: core::ptr::null_mut(),
+            search: None,
         }
     }
 
@@ -501,6 +501,6 @@ mod tests {
         assert_eq!(command.operator.previous_count, 4);
         assert_eq!((command.character, command.count), (0, 0));
         assert_eq!(command.composing_length, 0);
-        assert!(command.search.is_null());
+        assert!(command.search.is_none());
     }
 }

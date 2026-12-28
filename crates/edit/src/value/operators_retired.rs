@@ -332,33 +332,30 @@ pub(crate) fn reovim_ops_is_lua_key(c: i32) -> bool {
     c == K_LUA
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(cmdchar: i32, search: *mut u8) {
-    // SAFETY: `search` is the NUL-terminated pattern of the `/` or `?` command being recorded.
-    unsafe {
-        if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
-            if !super::cpo_has(super::cpo::REDO) {
-                crate::input::buffer::append_to_redobuff_literally(
-                    CStr::from_ptr(search.cast()).to_bytes(),
-                );
-            }
-            crate::input::buffer::append_to_redobuff(b"\n");
-        } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
-            if let Some(repeat) = reovim_base::editor_globals::REPEAT_CMDLINE.take() {
-                let text = repeat.to_bytes();
-                if cmdchar == i32::from(b':') {
-                    crate::input::buffer::append_to_redobuff_literally(text);
-                } else {
-                    reovim_base::key_input::change_redo(|redo| redo.append_special(text));
-                }
-                crate::input::buffer::append_to_redobuff(b"\n");
-            } else {
-                crate::input::buffer::reovim_reset_redobuff();
-            }
-        } else if cmdchar == K_LUA {
-            let luaref = reovim_base::editor_globals::repeat_luaref();
-            crate::input::buffer::reovim_append_number_to_redobuff(luaref);
-            crate::input::buffer::append_to_redobuff(b"\n");
+pub(crate) fn reovim_ops_redo_append_cmd(cmdchar: i32, search: Option<&CStr>) {
+    if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
+        if !super::cpo_has(super::cpo::REDO)
+            && let Some(search) = search
+        {
+            crate::input::buffer::append_to_redobuff_literally(search.to_bytes());
         }
+        crate::input::buffer::append_to_redobuff(b"\n");
+    } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
+        if let Some(repeat) = reovim_base::editor_globals::REPEAT_CMDLINE.take() {
+            let text = repeat.to_bytes();
+            if cmdchar == i32::from(b':') {
+                crate::input::buffer::append_to_redobuff_literally(text);
+            } else {
+                reovim_base::key_input::change_redo(|redo| redo.append_special(text));
+            }
+            crate::input::buffer::append_to_redobuff(b"\n");
+        } else {
+            crate::input::buffer::reovim_reset_redobuff();
+        }
+    } else if cmdchar == K_LUA {
+        let luaref = reovim_base::editor_globals::repeat_luaref();
+        crate::input::buffer::reovim_append_number_to_redobuff(luaref);
+        crate::input::buffer::append_to_redobuff(b"\n");
     }
 }
 

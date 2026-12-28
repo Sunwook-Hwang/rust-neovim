@@ -350,7 +350,10 @@ pub(super) fn eval7(
 }
 /// The contents of a register as an owned string, null when it is empty.
 fn register_contents(name: u8) -> *mut u8 {
-    crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2).cast()
+    match crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2) {
+        crate::upcalls_l5_input::RegisterContents::Text(text) => text,
+        crate::upcalls_l5_input::RegisterContents::List(_) => ptr::null_mut(),
+    }
 }
 /// The `v:lua` value, whose only use is a call of `v:lua.name()`.
 fn lua_callable() -> Value {

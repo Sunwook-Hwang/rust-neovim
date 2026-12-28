@@ -1,6 +1,6 @@
 //! Cursor validity and viewport dimensions compose canonical text and redraw owners.
 pub mod scroll;
-use super::{field, plines};
+use super::plines;
 pub(crate) use crate::value::abi_types::W_VALID_CURSOR;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};

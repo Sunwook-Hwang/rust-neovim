@@ -4,7 +4,7 @@ pub mod control;
 pub mod jump;
 pub mod retired;
 use super::viewport::{col_off, col_off2};
-use super::{field, load, plines, with_buf_line_cstr};
+use super::{plines, with_buf_line_cstr};
 use crate::value::mbyte::Position;
 use core::{cell::RefCell, ffi::c_void, ptr};
 use reovim_base::arena::WindowId;

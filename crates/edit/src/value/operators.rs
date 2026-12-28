@@ -4372,431 +4372,422 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
     let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = reovim_base::editor_globals::visual_active();
 
-    // SAFETY: `curwin`/`curbuf`/redo buffers are live on the main editor thread.
-    unsafe {
-        let mut oap = &mut cap.operator;
+    let mut oap = &mut cap.operator;
 
-        // If an operation is pending, handle it...
-        if (finish_op || visual_active) && oap.operation != OP_NOP {
-            let mut include_line_break = false;
-            // Yank can be redone when 'y' is in 'cpoptions', but not when yanking
-            // for the clipboard.
-            let redo_yank = cpo_has(cpo::YANK) && !gui_yank;
+    // If an operation is pending, handle it...
+    if (finish_op || visual_active) && oap.operation != OP_NOP {
+        let mut include_line_break = false;
+        // Yank can be redone when 'y' is in 'cpoptions', but not when yanking
+        // for the clipboard.
+        let redo_yank = cpo_has(cpo::YANK) && !gui_yank;
 
-            // Avoid a problem with unwanted linebreaks.
-            reset_lbr();
+        // Avoid a problem with unwanted linebreaks.
+        reset_lbr();
 
-            oap.visual = visual_active;
-            apply_pending_motion_force(oap);
+        oap.visual = visual_active;
+        apply_pending_motion_force(oap);
 
-            // Only redo yank when 'y' flag is in 'cpoptions'.
-            // Never redo "zf" (define fold).
-            let vis_now: bool = reovim_base::editor_globals::visual_active();
-            let ex_or_lua = is_ex_cmdchar(cap.character) || ops_hf::is_lua_key(cap.character);
-            if (redo_yank || oap.operation != OP_YANK)
-                && ((!vis_now || oap.force != 0)
+        // Only redo yank when 'y' flag is in 'cpoptions'.
+        // Never redo "zf" (define fold).
+        let vis_now: bool = reovim_base::editor_globals::visual_active();
+        let ex_or_lua = is_ex_cmdchar(cap.character) || ops_hf::is_lua_key(cap.character);
+        if (redo_yank || oap.operation != OP_YANK)
+            && ((!vis_now || oap.force != 0)
                     // Also redo Operator-pending Visual mode mappings.
                     || (ex_or_lua && oap.operation != OP_COLON))
-                && cap.character != i32::from(b'D')
-                && !is_fold_op(oap.operation)
-            {
-                crate::value::normal_mode::reovim_prep_redo(
-                    oap.register,
-                    cap.count,
-                    get_op_char(oap.operation),
-                    get_extra_op_char(oap.operation),
-                    oap.force,
-                    cap.character,
-                    cap.next,
-                );
-                // the search pattern, command line or Lua reference that goes with it
-                ops_hf::redo_append_cmd(cap.character, cap.search);
-            }
-
-            if reovim_base::editor_globals::redo_visual_busy() != 0 {
-                // Redo of an operation on a Visual area. Use the same size from
-                // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
-                let rv = redo_visual_get();
-                oap.start = cursor();
-                let line_count = curbuf_live().line_count();
-                update_cursor(|c| {
-                    c.line += rv.rv_line_count - 1;
-                    c.line = c.line.min(line_count);
-                });
-                reovim_base::editor_globals::set_visual_mode(rv.rv_mode);
-                if rv.rv_vcol == i32::MAX
-                    || reovim_base::editor_globals::visual_mode() == i32::from(b'v')
-                {
-                    let curswant = if reovim_base::editor_globals::visual_mode() == i32::from(b'v')
-                    {
-                        if rv.rv_line_count <= 1 {
-                            let w = crate::cursor::curwin();
-                            crate::cursor::viewport::validate_vcol(w);
-                            curwin_live()
-                                .read(win::VIRTUAL_COLUMN)
-                                .wrapping_add(rv.rv_vcol)
-                                .wrapping_sub(1)
-                        } else {
-                            rv.rv_vcol
-                        }
-                    } else {
-                        i32::MAX
-                    };
-                    curwin_live_mut().write(win::CURSWANT, curswant);
-                    let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), curswant);
-                }
-                cap.count = rv.rv_count;
-                cap.count_one = if cap.count == 0 { 1 } else { cap.count };
-            } else if reovim_base::editor_globals::visual_active() {
-                if !gui_yank {
-                    // Save the current VIsual area for '< and '> marks, and "gv"
-                    ops_hf::save_visual_for_gv();
-                }
-
-                // In Select mode, a linewise selection is operated upon like a
-                // charwise selection.
-                // Special case: gH<Del> deletes the last line.
-                if reovim_base::editor_globals::visual_select()
-                    && reovim_base::editor_globals::visual_mode() == i32::from(b'V')
-                    && oap.operation != OP_DELETE
-                {
-                    let vis: Position = reovim_base::editor_globals::VISUAL.get();
-                    let cur = cursor();
-                    if pos_lt(vis, cur) {
-                        let mut v = vis;
-                        v.col = 0;
-                        reovim_base::editor_globals::VISUAL.set(v);
-                        let clen = crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
-                        set_cursor_col(clen);
-                    } else {
-                        set_cursor_col(0);
-                        let vlen = crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
-                        let mut v = vis;
-                        v.col = vlen;
-                        reovim_base::editor_globals::VISUAL.set(v);
-                    }
-                    reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
-                } else if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
-                    // If 'selection' is "exclusive", backup one character for
-                    // charwise selections.
-                    include_line_break = crate::value::normal_mode::reovim_unadjust_for_sel();
-                }
-
-                oap.start = reovim_base::editor_globals::VISUAL.get();
-                if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
-                    oap.start.col = 0;
-                    oap.start.extra = 0;
-                }
-            }
-
-            // Set oap->start to the first position of the operated text, oap->end
-            // to the end of the operated text.  w_cursor is equal to oap->start.
-            adjust_pending_fold_and_bounds(oap);
-
-            // Set "virtual_op" before resetting VIsual_active.
-            reovim_base::editor_globals::set_virtual_op(
-                crate::input::state::reovim_virtual_active(crate::cursor::curwin()).into(),
+            && cap.character != i32::from(b'D')
+            && !is_fold_op(oap.operation)
+        {
+            crate::value::normal_mode::reovim_prep_redo(
+                oap.register,
+                cap.count,
+                get_op_char(oap.operation),
+                get_extra_op_char(oap.operation),
+                oap.force,
+                cap.character,
+                cap.next,
             );
+            // the search pattern, command line or Lua reference that goes with it
+            ops_hf::redo_append_cmd(cap.character, cap.search.as_deref());
+        }
 
-            if reovim_base::editor_globals::visual_active()
-                || reovim_base::editor_globals::redo_visual_busy() != 0
+        if reovim_base::editor_globals::redo_visual_busy() != 0 {
+            // Redo of an operation on a Visual area. Use the same size from
+            // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
+            let rv = redo_visual_get();
+            oap.start = cursor();
+            let line_count = curbuf_live().line_count();
+            update_cursor(|c| {
+                c.line += rv.rv_line_count - 1;
+                c.line = c.line.min(line_count);
+            });
+            reovim_base::editor_globals::set_visual_mode(rv.rv_mode);
+            if rv.rv_vcol == i32::MAX
+                || reovim_base::editor_globals::visual_mode() == i32::from(b'v')
             {
-                finish_pending_visual_selection(
-                    cap,
-                    gui_yank,
-                    redo_yank,
-                    include_line_break,
-                    lbr_saved,
-                );
-                oap = &mut cap.operator;
+                let curswant = if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
+                    if rv.rv_line_count <= 1 {
+                        let w = crate::cursor::curwin();
+                        crate::cursor::viewport::validate_vcol(w);
+                        curwin_live()
+                            .read(win::VIRTUAL_COLUMN)
+                            .wrapping_add(rv.rv_vcol)
+                            .wrapping_sub(1)
+                    } else {
+                        rv.rv_vcol
+                    }
+                } else {
+                    i32::MAX
+                };
+                curwin_live_mut().write(win::CURSWANT, curswant);
+                let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), curswant);
+            }
+            cap.count = rv.rv_count;
+            cap.count_one = if cap.count == 0 { 1 } else { cap.count };
+        } else if reovim_base::editor_globals::visual_active() {
+            if !gui_yank {
+                // Save the current VIsual area for '< and '> marks, and "gv"
+                ops_hf::save_visual_for_gv();
             }
 
-            // Include the trailing byte of a multi-byte char.
-            if oap.inclusive {
-                let l = cluster_len_at_pos(oap.end);
-                if l > 1 {
-                    oap.end.col += l - 1;
+            // In Select mode, a linewise selection is operated upon like a
+            // charwise selection.
+            // Special case: gH<Del> deletes the last line.
+            if reovim_base::editor_globals::visual_select()
+                && reovim_base::editor_globals::visual_mode() == i32::from(b'V')
+                && oap.operation != OP_DELETE
+            {
+                let vis: Position = reovim_base::editor_globals::VISUAL.get();
+                let cur = cursor();
+                if pos_lt(vis, cur) {
+                    let mut v = vis;
+                    v.col = 0;
+                    reovim_base::editor_globals::VISUAL.set(v);
+                    let clen = crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
+                    set_cursor_col(clen);
+                } else {
+                    set_cursor_col(0);
+                    let vlen = crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
+                    let mut v = vis;
+                    v.col = vlen;
+                    reovim_base::editor_globals::VISUAL.set(v);
                 }
-            }
-            curwin_live_mut().write(win::SET_CURSWANT, 1);
-
-            // oap->empty is set when start and end are the same.  The inclusive
-            // flag affects this too, unless yanking and the end is on a NUL.
-            oap.empty = oap.motion != MT_LINE_WISE
-                && (!oap.inclusive || (oap.operation == OP_YANK && gchar_at_pos(oap.end) == 0))
-                && (oap.start.line, oap.start.col, oap.start.extra)
-                    == (oap.end.line, oap.end.col, oap.end.extra)
-                && !(reovim_base::editor_globals::virtual_op().is_on()
-                    && oap.start.extra != oap.end.extra);
-            // For delete, change and yank, it's an error to operate on an
-            // empty region only when 'E' is in 'cpoptions' (Vi compatible).
-            let empty_region_error = oap.empty && cpo_has(cpo::EMPTYREGION);
-
-            // Force a redraw when operating on an empty Visual region, when
-            // 'modifiable is off or creating a fold.
-            if oap.visual
-                && (oap.empty || curbuf_live().modifiable() == 0 || oap.operation == OP_FOLD)
-            {
-                restore_lbr(lbr_saved);
-                redraw_curbuf_later(20);
+                reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
+            } else if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
+                // If 'selection' is "exclusive", backup one character for
+                // charwise selections.
+                include_line_break = crate::value::normal_mode::reovim_unadjust_for_sel();
             }
 
-            // If the end of an operator is in column one while oap->motion_type
-            // is kMTCharWise and oap->inclusive is false, adjust end.
-            adjust_exclusive_linewise_end(oap, cap.result);
+            oap.start = reovim_base::editor_globals::VISUAL.get();
+            if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
+                oap.start.col = 0;
+                oap.start.extra = 0;
+            }
+        }
 
-            let beep_cancel = || {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(4096);
-                crate::input::buffer::reovim_cancel_redo();
-            };
-            match oap.operation {
-                OP_LSHIFT | OP_RSHIFT => {
-                    op_shift(oap, true, if oap.visual { cap.count_one } else { 1 });
+        // Set oap->start to the first position of the operated text, oap->end
+        // to the end of the operated text.  w_cursor is equal to oap->start.
+        adjust_pending_fold_and_bounds(oap);
+
+        // Set "virtual_op" before resetting VIsual_active.
+        reovim_base::editor_globals::set_virtual_op(
+            crate::input::state::reovim_virtual_active(crate::cursor::curwin()).into(),
+        );
+
+        if reovim_base::editor_globals::visual_active()
+            || reovim_base::editor_globals::redo_visual_busy() != 0
+        {
+            finish_pending_visual_selection(
+                cap,
+                gui_yank,
+                redo_yank,
+                include_line_break,
+                lbr_saved,
+            );
+            oap = &mut cap.operator;
+        }
+
+        // Include the trailing byte of a multi-byte char.
+        if oap.inclusive {
+            let l = cluster_len_at_pos(oap.end);
+            if l > 1 {
+                oap.end.col += l - 1;
+            }
+        }
+        curwin_live_mut().write(win::SET_CURSWANT, 1);
+
+        // oap->empty is set when start and end are the same.  The inclusive
+        // flag affects this too, unless yanking and the end is on a NUL.
+        oap.empty = oap.motion != MT_LINE_WISE
+            && (!oap.inclusive || (oap.operation == OP_YANK && gchar_at_pos(oap.end) == 0))
+            && (oap.start.line, oap.start.col, oap.start.extra)
+                == (oap.end.line, oap.end.col, oap.end.extra)
+            && !(reovim_base::editor_globals::virtual_op().is_on()
+                && oap.start.extra != oap.end.extra);
+        // For delete, change and yank, it's an error to operate on an
+        // empty region only when 'E' is in 'cpoptions' (Vi compatible).
+        let empty_region_error = oap.empty && cpo_has(cpo::EMPTYREGION);
+
+        // Force a redraw when operating on an empty Visual region, when
+        // 'modifiable is off or creating a fold.
+        if oap.visual && (oap.empty || curbuf_live().modifiable() == 0 || oap.operation == OP_FOLD)
+        {
+            restore_lbr(lbr_saved);
+            redraw_curbuf_later(20);
+        }
+
+        // If the end of an operator is in column one while oap->motion_type
+        // is kMTCharWise and oap->inclusive is false, adjust end.
+        adjust_exclusive_linewise_end(oap, cap.result);
+
+        let beep_cancel = || {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(4096);
+            crate::input::buffer::reovim_cancel_redo();
+        };
+        match oap.operation {
+            OP_LSHIFT | OP_RSHIFT => {
+                op_shift(oap, true, if oap.visual { cap.count_one } else { 1 });
+                ops_hf::auto_format();
+            }
+
+            OP_JOIN_NS | OP_JOIN => {
+                oap.line_count = oap.line_count.max(2);
+                if cursor().line + oap.line_count - 1 > curbuf_live().line_count() {
+                    crate::input::reader::reovim_beep_flush();
+                } else {
+                    do_join(
+                        oap.line_count as usize,
+                        oap.operation == OP_JOIN,
+                        true,
+                        true,
+                        true,
+                    );
                     ops_hf::auto_format();
                 }
+            }
 
-                OP_JOIN_NS | OP_JOIN => {
-                    oap.line_count = oap.line_count.max(2);
-                    if cursor().line + oap.line_count - 1 > curbuf_live().line_count() {
-                        crate::input::reader::reovim_beep_flush();
-                    } else {
-                        do_join(
-                            oap.line_count as usize,
-                            oap.operation == OP_JOIN,
-                            true,
-                            true,
-                            true,
-                        );
+            OP_DELETE => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    op_delete(oap);
+                    // save cursor line for undo if it wasn't saved yet
+                    if oap.motion == MT_LINE_WISE
+                        && crate::value::textformat::reovim_has_format_option(i32::from(b'a'))
+                        && u_save_cursor()
+                    {
                         ops_hf::auto_format();
                     }
                 }
+            }
 
-                OP_DELETE => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    if empty_region_error {
+            OP_YANK => {
+                if empty_region_error {
+                    if !gui_yank {
                         beep_cancel();
-                    } else {
-                        op_delete(oap);
-                        // save cursor line for undo if it wasn't saved yet
-                        if oap.motion == MT_LINE_WISE
-                            && crate::value::textformat::reovim_has_format_option(i32::from(b'a'))
-                            && u_save_cursor()
-                        {
-                            ops_hf::auto_format();
-                        }
                     }
+                } else {
+                    restore_lbr(lbr_saved);
+                    oap.exclude_whitespace = cap.character == i32::from(b'z');
+                    let _ = crate::input::register::op_yank(oap, !gui_yank);
                 }
+                crate::cursor::check_cursor_col(crate::cursor::curwin());
+            }
 
-                OP_YANK => {
-                    if empty_region_error {
-                        if !gui_yank {
-                            beep_cancel();
-                        }
+            OP_CHANGE => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    let restart_edit_save = if reovim_base::editor_globals::key_typed() {
+                        0
                     } else {
-                        restore_lbr(lbr_saved);
-                        oap.exclude_whitespace = cap.character == i32::from(b'z');
-                        let _ = crate::input::register::op_yank(oap, !gui_yank);
-                    }
-                    crate::cursor::check_cursor_col(crate::cursor::curwin());
-                }
-
-                OP_CHANGE => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    if empty_region_error {
-                        beep_cancel();
-                    } else {
-                        let restart_edit_save = if reovim_base::editor_globals::key_typed() {
-                            0
-                        } else {
-                            reovim_base::editor_globals::restart_edit()
-                        };
-                        reovim_base::editor_globals::set_restart_edit(0);
-
-                        // Restore linebreak, so that when the user edits it looks as before.
-                        restore_lbr(lbr_saved);
-
-                        // trigger TextChangedI
-                        {
-                            let mut b = curbuf_live_mut();
-                            let tick = b.as_ref().read(buf::CHANGEDTICK);
-                            b.write(buf::LAST_INSERT_TICK, tick);
-                        }
-
-                        if op_change(oap) != 0 {
-                            // will call edit()
-                            cap.result |= CA_COMMAND_BUSY;
-                        }
-                        if reovim_base::editor_globals::restart_edit() == 0 {
-                            reovim_base::editor_globals::set_restart_edit(restart_edit_save);
-                        }
-                    }
-                }
-
-                OP_FILTER | OP_INDENT | OP_COLON => {
-                    if oap.operation == OP_FILTER {
-                        // "!\r" goes to the redo buffer, or bangredo is set
-                        if cpo_has(cpo::FILTER) {
-                            crate::input::buffer::append_to_redobuff(b"!\r");
-                        } else {
-                            reovim_base::editor_globals::set_bangredo(true);
-                        }
-                    }
-                    // If 'equalprg' is empty, do the indenting internally.
-                    if oap.operation == OP_INDENT && with_equalprg_bytes(<[u8]>::is_empty) {
-                        // the callback picks lisp, 'indentexpr' or C indenting
-                        ops_hf::op_reindent_internal(oap);
-                    } else {
-                        op_colon(oap);
-                    }
-                }
-
-                OP_TILDE | OP_UPPER | OP_LOWER | OP_ROT13 => {
-                    if empty_region_error {
-                        beep_cancel();
-                    } else {
-                        op_tilde(oap);
-                    }
-                    crate::cursor::check_cursor_col(crate::cursor::curwin());
-                }
-
-                OP_FORMAT => {
-                    if !curbuf_live().read_cstr_bytes(buf::FORMATEXPR).is_empty() {
-                        ops_hf::op_formatexpr(oap); // use expression
-                    } else if !formatprg_is_empty()
-                        || !curbuf_live().read_cstr_bytes(buf::FORMATPRG).is_empty()
-                    {
-                        op_colon(oap); // use external command
-                    } else {
-                        ops_hf::op_format(oap, false); // use internal function
-                    }
-                }
-
-                OP_FORMAT2 => ops_hf::op_format(oap, true), // use internal function
-
-                OP_FUNCTION => {
-                    let _save_redo_visual = RedoVisualGuard::save();
+                        reovim_base::editor_globals::restart_edit()
+                    };
+                    reovim_base::editor_globals::set_restart_edit(0);
 
                     // Restore linebreak, so that when the user edits it looks as before.
                     restore_lbr(lbr_saved);
-                    // call 'operatorfunc'
-                    op_function(oap);
-                }
 
-                OP_INSERT | OP_APPEND => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    if empty_region_error {
-                        beep_cancel();
-                    } else {
-                        let restart_edit_save = reovim_base::editor_globals::restart_edit();
-                        reovim_base::editor_globals::set_restart_edit(0);
+                    // trigger TextChangedI
+                    {
+                        let mut b = curbuf_live_mut();
+                        let tick = b.as_ref().read(buf::CHANGEDTICK);
+                        b.write(buf::LAST_INSERT_TICK, tick);
+                    }
 
-                        // Restore linebreak, so that when the user edits it looks as before.
-                        restore_lbr(lbr_saved);
-
-                        // trigger TextChangedI
-                        {
-                            let mut b = curbuf_live_mut();
-                            let tick = b.as_ref().read(buf::CHANGEDTICK);
-                            b.write(buf::LAST_INSERT_TICK, tick);
-                        }
-
-                        op_insert(oap, cap.count_one);
-
-                        // Reset linebreak, so that formatting works correctly.
-                        reset_lbr();
-
-                        // TODO(vim): when inserting in several lines, should format all
-                        // the lines.
-                        ops_hf::auto_format();
-
-                        if reovim_base::editor_globals::restart_edit() == 0 {
-                            reovim_base::editor_globals::set_restart_edit(restart_edit_save);
-                        } else {
-                            cap.result |= CA_COMMAND_BUSY;
-                        }
+                    if op_change(oap) != 0 {
+                        // will call edit()
+                        cap.result |= CA_COMMAND_BUSY;
+                    }
+                    if reovim_base::editor_globals::restart_edit() == 0 {
+                        reovim_base::editor_globals::set_restart_edit(restart_edit_save);
                     }
                 }
-
-                OP_REPLACE => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    if empty_region_error {
-                        beep_cancel();
-                    } else {
-                        // Restore linebreak, so that when the user edits it looks as before.
-                        restore_lbr(lbr_saved);
-
-                        op_replace(oap, cap.next);
-                    }
-                }
-
-                OP_FOLD => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    crate::fold::reovim_fold_create(
-                        crate::cursor::curwin().as_ptr(),
-                        oap.start,
-                        oap.end,
-                    );
-                }
-
-                OP_FOLDOPEN | OP_FOLDOPENREC | OP_FOLDCLOSE | OP_FOLDCLOSEREC => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    crate::fold::retired::entry_opFoldRange(
-                        oap.start,
-                        oap.end,
-                        i32::from(oap.operation == OP_FOLDOPEN || oap.operation == OP_FOLDOPENREC),
-                        i32::from(
-                            oap.operation == OP_FOLDOPENREC || oap.operation == OP_FOLDCLOSEREC,
-                        ),
-                        oap.visual,
-                    );
-                }
-
-                OP_FOLDDEL | OP_FOLDDELREC => {
-                    reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
-                    crate::fold::reovim_fold_delete(
-                        crate::cursor::curwin().as_ptr(),
-                        oap.start.line,
-                        oap.end.line,
-                        i32::from(oap.operation == OP_FOLDDELREC),
-                        oap.visual,
-                    );
-                }
-
-                OP_NR_ADD | OP_NR_SUB => {
-                    if empty_region_error {
-                        beep_cancel();
-                    } else {
-                        reovim_base::editor_globals::set_visual_active(true);
-                        restore_lbr(lbr_saved);
-                        op_addsub(oap, cap.count_one, redo_visual_get().rv_arg != 0);
-                        reovim_base::editor_globals::set_visual_active(false);
-                    }
-                    crate::cursor::check_cursor_col(crate::cursor::curwin());
-                }
-                _ => crate::value::normal_mode::reovim_clearopbeep(oap),
             }
-            reovim_base::editor_globals::set_virtual_op(
-                reovim_base::editor_globals::VirtualOp::Unset,
-            );
-            if !gui_yank {
-                // if 'sol' not set, go back to old column for some commands
-                if !reovim_base::option_values::STARTOFLINE.get()
-                    && oap.motion == MT_LINE_WISE
-                    && !oap.end_adjusted
-                    && (oap.operation == OP_LSHIFT
-                        || oap.operation == OP_RSHIFT
-                        || oap.operation == OP_DELETE)
+
+            OP_FILTER | OP_INDENT | OP_COLON => {
+                if oap.operation == OP_FILTER {
+                    // "!\r" goes to the redo buffer, or bangredo is set
+                    if cpo_has(cpo::FILTER) {
+                        crate::input::buffer::append_to_redobuff(b"!\r");
+                    } else {
+                        reovim_base::editor_globals::set_bangredo(true);
+                    }
+                }
+                // If 'equalprg' is empty, do the indenting internally.
+                if oap.operation == OP_INDENT && with_equalprg_bytes(<[u8]>::is_empty) {
+                    // the callback picks lisp, 'indentexpr' or C indenting
+                    ops_hf::op_reindent_internal(oap);
+                } else {
+                    op_colon(oap);
+                }
+            }
+
+            OP_TILDE | OP_UPPER | OP_LOWER | OP_ROT13 => {
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    op_tilde(oap);
+                }
+                crate::cursor::check_cursor_col(crate::cursor::curwin());
+            }
+
+            OP_FORMAT => {
+                if !curbuf_live().read_cstr_bytes(buf::FORMATEXPR).is_empty() {
+                    ops_hf::op_formatexpr(oap); // use expression
+                } else if !formatprg_is_empty()
+                    || !curbuf_live().read_cstr_bytes(buf::FORMATPRG).is_empty()
                 {
-                    reset_lbr();
-                    curwin_live_mut().write(win::CURSWANT, old_col);
-                    let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), old_col);
+                    op_colon(oap); // use external command
+                } else {
+                    ops_hf::op_format(oap, false); // use internal function
                 }
-            } else {
-                set_cursor(old_cursor);
             }
-            crate::value::normal_mode::reovim_clearop(oap);
-            reovim_base::editor_globals::set_motion_force(0);
+
+            OP_FORMAT2 => ops_hf::op_format(oap, true), // use internal function
+
+            OP_FUNCTION => {
+                let _save_redo_visual = RedoVisualGuard::save();
+
+                // Restore linebreak, so that when the user edits it looks as before.
+                restore_lbr(lbr_saved);
+                // call 'operatorfunc'
+                op_function(oap);
+            }
+
+            OP_INSERT | OP_APPEND => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    let restart_edit_save = reovim_base::editor_globals::restart_edit();
+                    reovim_base::editor_globals::set_restart_edit(0);
+
+                    // Restore linebreak, so that when the user edits it looks as before.
+                    restore_lbr(lbr_saved);
+
+                    // trigger TextChangedI
+                    {
+                        let mut b = curbuf_live_mut();
+                        let tick = b.as_ref().read(buf::CHANGEDTICK);
+                        b.write(buf::LAST_INSERT_TICK, tick);
+                    }
+
+                    op_insert(oap, cap.count_one);
+
+                    // Reset linebreak, so that formatting works correctly.
+                    reset_lbr();
+
+                    // TODO(vim): when inserting in several lines, should format all
+                    // the lines.
+                    ops_hf::auto_format();
+
+                    if reovim_base::editor_globals::restart_edit() == 0 {
+                        reovim_base::editor_globals::set_restart_edit(restart_edit_save);
+                    } else {
+                        cap.result |= CA_COMMAND_BUSY;
+                    }
+                }
+            }
+
+            OP_REPLACE => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    // Restore linebreak, so that when the user edits it looks as before.
+                    restore_lbr(lbr_saved);
+
+                    op_replace(oap, cap.next);
+                }
+            }
+
+            OP_FOLD => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                crate::fold::reovim_fold_create(
+                    crate::cursor::curwin().as_ptr(),
+                    oap.start,
+                    oap.end,
+                );
+            }
+
+            OP_FOLDOPEN | OP_FOLDOPENREC | OP_FOLDCLOSE | OP_FOLDCLOSEREC => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                crate::fold::retired::entry_opFoldRange(
+                    oap.start,
+                    oap.end,
+                    i32::from(oap.operation == OP_FOLDOPEN || oap.operation == OP_FOLDOPENREC),
+                    i32::from(oap.operation == OP_FOLDOPENREC || oap.operation == OP_FOLDCLOSEREC),
+                    oap.visual,
+                );
+            }
+
+            OP_FOLDDEL | OP_FOLDDELREC => {
+                reovim_base::editor_globals::set_visual_reselect(0); // don't reselect now
+                crate::fold::reovim_fold_delete(
+                    crate::cursor::curwin().as_ptr(),
+                    oap.start.line,
+                    oap.end.line,
+                    i32::from(oap.operation == OP_FOLDDELREC),
+                    oap.visual,
+                );
+            }
+
+            OP_NR_ADD | OP_NR_SUB => {
+                if empty_region_error {
+                    beep_cancel();
+                } else {
+                    reovim_base::editor_globals::set_visual_active(true);
+                    restore_lbr(lbr_saved);
+                    op_addsub(oap, cap.count_one, redo_visual_get().rv_arg != 0);
+                    reovim_base::editor_globals::set_visual_active(false);
+                }
+                crate::cursor::check_cursor_col(crate::cursor::curwin());
+            }
+            _ => crate::value::normal_mode::reovim_clearopbeep(oap),
         }
+        reovim_base::editor_globals::set_virtual_op(reovim_base::editor_globals::VirtualOp::Unset);
+        if !gui_yank {
+            // if 'sol' not set, go back to old column for some commands
+            if !reovim_base::option_values::STARTOFLINE.get()
+                && oap.motion == MT_LINE_WISE
+                && !oap.end_adjusted
+                && (oap.operation == OP_LSHIFT
+                    || oap.operation == OP_RSHIFT
+                    || oap.operation == OP_DELETE)
+            {
+                reset_lbr();
+                curwin_live_mut().write(win::CURSWANT, old_col);
+                let _ = crate::cursor::reovim_coladvance(crate::cursor::curwin(), old_col);
+            }
+        } else {
+            set_cursor(old_cursor);
+        }
+        crate::value::normal_mode::reovim_clearop(oap);
+        reovim_base::editor_globals::set_motion_force(0);
     }
     restore_lbr(lbr_saved);
 }

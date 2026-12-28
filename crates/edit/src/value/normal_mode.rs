@@ -105,7 +105,7 @@ pub(crate) const LEFT_MOUSE: usize = -11517isize as usize;
 pub(crate) const ZERO_KEY: usize = -22783isize as usize;
 pub(crate) const KEYPAD_ENTER: usize = -16715isize as usize;
 pub(crate) const KEYPAD_HOME: usize = -12619isize as usize;
-use crate::cursor::{field, load, with_buf_line};
+use crate::cursor::with_buf_line;
 mod brackets;
 mod ex_commands;
 pub(crate) mod ident;
@@ -1173,16 +1173,12 @@ pub fn reovim_nv_search(cap: &mut Command) {
 
     // When using 'incsearch' the cursor may be moved to set a different search
     // start position.
-    let buf = retired::callbacks::get_cmdline(cap.character, cap.count_one);
-    cap.search = buf.cast();
-
-    if buf.is_null() {
+    let Some(text) = retired::callbacks::get_cmdline(cap.character, cap.count_one) else {
+        cap.search = None;
         clear_cap_op(cap);
         return;
-    }
+    };
 
-    // SAFETY: `get_cmdline` returned a non-null NUL-terminated C string buffer.
-    let pat = unsafe { core::ffi::CStr::from_ptr(buf) };
     let moved = !pos_eq(save_cursor, cursor());
     let opt = if cap.argument != 0 || moved {
         0
@@ -1190,7 +1186,8 @@ pub fn reovim_nv_search(cap: &mut Command) {
         SEARCH_MARK
     };
     let dir = cap.character;
-    normal_search(cap, dir, pat, opt, None);
+    normal_search(cap, dir, &text, opt, None);
+    cap.search = Some(text);
 }
 use reovim_nv_search as nv_search;
 

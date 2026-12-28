@@ -89,6 +89,8 @@ unsafe extern "Rust" {
         options: i32,
         mode: i32,
     ) -> Option<std::ffi::CString>;
+    /// Pastes `text` into the active command line (literally or through typeahead).
+    pub safe fn reovim_upcall_feat_cmp_cmdline_paste_str(text: &core::ffi::CStr, literally: bool);
     /// Reads a command line that starts with `first`; none when it was left.
     pub safe fn reovim_upcall_feat_cmp_enter_command_line(
         first: i32,
@@ -242,8 +244,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_feat_cmp_cmdline_ui_flush();
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_screen_cleared();
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_cmdline_paste_str(text: *const u8, literally: bool);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_pum_display(changed: bool);
     #[cfg(not(test))]
@@ -408,6 +408,7 @@ mod test_stubs {
         _column: usize,
     ) {
     }
+    pub fn reovim_upcall_feat_cmp_cmdline_paste_str(_: &core::ffi::CStr, _: bool) {}
     pub fn reovim_upcall_feat_cmp_enter_command_line(
         _first: i32,
     ) -> Option<reovim_base::command_text::EnteredText> {
@@ -571,7 +572,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_escape_text(*const u8, *const u8) -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
-        reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
     }

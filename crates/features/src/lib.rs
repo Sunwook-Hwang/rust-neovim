@@ -266,7 +266,10 @@ pub mod upcall_exports {
         (),
         co::reovim_cmdline_screen_cleared()
     );
-    cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_paste_str, (text: *const u8, literally: bool), co::reovim_cmdline_paste_str(text, literally));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_cmdline_paste_str")]
+    pub fn reovim_upcall_feat_cmp_cmdline_paste_str(text: &core::ffi::CStr, literally: bool) {
+        co::reovim_cmdline_paste_str(text, literally);
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_display, (changed: bool), co::reovim_cmdline_pum_display(changed));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdline_pum_active, () -> bool, co::reovim_cmdline_pum_active());
     /// `set_cmd_context()` for a text that is not the command line.

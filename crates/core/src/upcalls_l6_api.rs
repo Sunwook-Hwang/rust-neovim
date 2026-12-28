@@ -22,7 +22,6 @@ use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
-type A = *mut Arena;
 // Rust values are lent here, so the Rust ABI is used; the definitions are in `reovim_ui`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
@@ -33,6 +32,11 @@ unsafe extern "Rust" {
         id: u64,
         error: Option<&mut Error>,
         error_exit: bool,
+    );
+    /// Pastes `text` into the current buffer via `vim.paste`.
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
+        text: &[u8],
+        error: &mut Error,
     );
     pub safe fn reovim_upcall_l6a_try_call(error: &mut Error, call: &mut dyn FnMut());
     /// Calls the function `id` of `engine` with `args`.
@@ -126,11 +130,6 @@ unsafe extern "C-unwind" {
         error: E,
     );
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
-        text: String,
-        arena: A,
-        error: E,
-    );
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
         keys: *const u8,
         flags: *const u8,
@@ -198,6 +197,8 @@ mod rust_test_stubs {
         _: bool,
     ) {
     }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(_: &[u8], _: &mut Error) {}
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_try_call(_: &mut Error, call: &mut dyn FnMut()) {
         call();
@@ -304,7 +305,6 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(u64, *mut u8, E);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);

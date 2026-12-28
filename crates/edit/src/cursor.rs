@@ -606,13 +606,6 @@ fn selection_first_byte() -> u8 {
     reovim_base::option_values::SELECTION.first_byte()
 }
 const MAXCOL: i32 = 0x7fffffff;
-pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {
-    p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
-}
-pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
-    // SAFETY: Caller supplies a valid struct pointer and known aligned field byte offset.
-    unsafe { ptr::read(field(p, offset)) }
-}
 #[inline]
 pub(crate) fn win_read<T: Copy>(w: LiveWindow<'_>, field: FieldOffset<WindowTag, T>) -> T {
     w.read(field)

@@ -238,10 +238,7 @@ pub(crate) mod host {
         crate::value::window::buflist_findpat(pattern, pattern.len(), true, false, false)
     }
     pub(crate) fn paste_in_cmdline(text: &CStr, literal: bool) {
-        // SAFETY: the text ends with a NUL and is copied into the command line.
-        unsafe {
-            crate::completion::reovim_cmdline_paste_str(text.as_ptr().cast_mut().cast(), literal)
-        };
+        crate::completion::reovim_cmdline_paste_str(text, literal);
     }
     pub(crate) use crate::value::mbyte::string_cells as cells;
     #[inline]
@@ -803,23 +800,37 @@ pub(super) fn register_type(name: i32) -> Option<(i32, Option<i32>)> {
 }
 
 /// A text for the caller of `get_reg_contents`: itself, or a list with it.
-fn wrap_one_line(text: Option<RegisterLine>, as_list: bool) -> *mut c_void {
+fn wrap_one_line(
+    text: Option<RegisterLine>,
+    as_list: bool,
+) -> reovim_state::upcalls_l5_input::RegisterContents {
     let text = text.map_or(ptr::null_mut(), RegisterLine::into_raw);
     if !as_list {
-        return text.cast();
+        return reovim_state::upcalls_l5_input::RegisterContents::Text(text);
     }
     let list = List::alloc_new(1);
     list.append_allocated_string(text);
-    ptr::from_mut(list).cast()
+    reovim_state::upcalls_l5_input::RegisterContents::List(Some(list))
 }
 
 /// What the register `name` holds, as a string or (`flags` 4) a list that the caller owns.
 /// `flags` 1 leaves `"=` out and 2 gives its expression instead of the value.
-pub(super) fn register_contents(name: i32, flags: i32) -> *mut c_void {
+pub(super) fn register_contents(
+    name: i32,
+    flags: i32,
+) -> reovim_state::upcalls_l5_input::RegisterContents {
+    use reovim_state::upcalls_l5_input::RegisterContents;
     let as_list = flags & 4 != 0;
+    let empty = || {
+        if as_list {
+            RegisterContents::List(None)
+        } else {
+            RegisterContents::Text(ptr::null_mut())
+        }
+    };
     if name == 61 {
         if flags & 1 != 0 {
-            return ptr::null_mut();
+            return empty();
         }
         let text = if flags & 2 != 0 {
             expression_source()
@@ -830,24 +841,37 @@ pub(super) fn register_contents(name: i32, flags: i32) -> *mut c_void {
     }
     let name = if name == 64 { 34 } else { name };
     if name != 0 && !is_valid_yank_register(name, false) {
-        return ptr::null_mut();
+        return empty();
     }
     match special_register(name, false) {
-        SpecialRegister::Missing => return ptr::null_mut(),
+        SpecialRegister::Missing => return empty(),
         SpecialRegister::Text(text) => return wrap_one_line(Some(text), as_list),
         SpecialRegister::NotSpecial => {}
     }
     let register = registers::get(yank_register(name, 2));
     if !register.is_set() {
-        return ptr::null_mut();
+        return empty();
     }
     if as_list {
-        return ptr::from_mut(controller::list_of_lines(&register)).cast();
+        return RegisterContents::List(Some(controller::list_of_lines(&register)));
     }
     let lines = register.lines().iter().map(RegisterLine::as_bytes);
-    reovim_base::heap_text::HeapText::concat(&joined_register_lines(lines, register.motion == 1))
-        .into_raw()
-        .cast()
+    RegisterContents::Text(
+        reovim_base::heap_text::HeapText::concat(&joined_register_lines(
+            lines,
+            register.motion == 1,
+        ))
+        .into_raw(),
+    )
+}
+
+pub(super) fn register_contents_raw(name: i32, flags: i32) -> *mut c_void {
+    match register_contents(name, flags) {
+        reovim_state::upcalls_l5_input::RegisterContents::Text(text) => text.cast(),
+        reovim_state::upcalls_l5_input::RegisterContents::List(list) => {
+            list.map_or(ptr::null_mut(), |list| ptr::from_mut(list).cast())
+        }
+    }
 }
 
 fn put_reedit_in_typebuf(silent: bool) {

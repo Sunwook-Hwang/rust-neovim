@@ -190,7 +190,7 @@ entry!("get_reg_type",entry_get_reg_type,(regname:i32,reg_width:*mut i32)->i32,{
     motion
 });
 entry!(safe "get_reg_contents",entry_get_reg_contents,(regname:i32,flags:i32)->*mut c_void,
-    super::register_contents(regname,flags));
+    super::register_contents_raw(regname,flags));
 entry!("write_reg_contents",entry_write_reg_contents,(name:i32,str:*const u8,len:isize,must_append:i32)->(),
     entry_write_reg_contents_ex(name,str,len,must_append!=0,-1,-1));
 entry!("write_reg_contents_lst",entry_write_reg_contents_lst,

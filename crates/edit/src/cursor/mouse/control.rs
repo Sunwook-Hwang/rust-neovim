@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn command_default_and_empty_operator_arguments_are_zeroed() {
         let cmd = Command::default();
-        assert!(cmd.search.is_null());
+        assert!(cmd.search.is_none());
         assert_eq!(cmd.composing, [0; 32]);
         assert_eq!(
             (

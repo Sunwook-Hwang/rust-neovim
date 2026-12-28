@@ -3482,8 +3482,6 @@ fn trigger_complete_changed_event(current: i32) {
     host::completion_event(true);
 }
 
-use crate::cursor::load as field;
-
 fn ins_compl_next_buf(buffer: BufferNumber, flag: i32) -> Option<BufferRef> {
     let cur_buf = curbuf();
     let cur_win = curwin();

@@ -63,7 +63,6 @@ pub mod native {
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
     pub(crate) use crate::upcalls_l5_input::{
         reovim_upcall_l5i_compl_active as ins_compl_active,
-        reovim_upcall_l5i_reg_format_type as format_reg_type,
         reovim_upcall_l5i_reg_get_contents as get_reg_contents,
         reovim_upcall_l5i_reg_get_type as get_reg_type,
         reovim_upcall_l5i_reg_get_unname as get_unname_register,

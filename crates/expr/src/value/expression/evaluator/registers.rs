@@ -12,36 +12,26 @@ const MLINE: i32 = 1;
 const MBLOCK: i32 = 2;
 const MAUTO: i32 = -1;
 
-enum RegContents {
-    Text(*mut u8),
-    List(Option<&'static mut List>),
-}
+use crate::upcalls_l5_input::RegisterContents as RegContents;
+use std::borrow::Cow;
 
 enum RegWrite<'a> {
     Skip,
-    List(&'a mut [*mut u8]),
+    EmptyList,
+    List,
     Text(&'a [u8]),
 }
 
 fn reg_contents(name: i32, flags: i32, as_list: bool) -> RegContents {
     let query_flags = if as_list { flags | GREG_LIST } else { flags };
-    // SAFETY: `get_reg_contents` returns null, a C-allocated NUL-terminated string,
-    // or a live `List` pointer when `GREG_LIST` is set on the editor main thread.
-    unsafe {
-        let raw = funcs_retired::native::get_reg_contents(name, query_flags);
-        if as_list {
-            RegContents::List(raw.cast::<List>().as_mut())
-        } else {
-            RegContents::Text(raw.cast())
-        }
-    }
+    funcs_retired::native::get_reg_contents(name, query_flags)
 }
 
 fn reg_type(name: i32) -> (i32, i32) {
-    let mut width = 0;
-    // SAFETY: `width` is a live writable `i32` on the editor main thread.
-    let kind = unsafe { funcs_retired::native::get_reg_type(name, &mut width) };
-    (kind, width)
+    match funcs_retired::native::get_reg_type(name) {
+        Some((kind, width)) => (kind, width.unwrap_or(0)),
+        None => (-1, 0),
+    }
 }
 
 fn getreg_get_regname(arg0: Option<&Value>) -> i32 {
@@ -278,16 +268,14 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
     let mut set_unnamed = false;
     let mut regtype_buf = [0u8; 65];
     let mut pointbuf = [0u8; 65];
-    let mut empty_lines = [ptr::null_mut(); 2];
-    let mut owned_strings: Vec<Vec<u8>> = Vec::new();
-    let mut line_ptrs: Vec<*mut u8> = Vec::new();
+    let mut list_lines: Vec<Cow<'_, [u8]>> = Vec::new();
     let mut text_buf = [0u8; 65];
 
     let empty_dict =
         args[1].kind == DICT && safe_tv::dict_ref(&args[1]).is_none_or(|d| d.is_empty());
 
     let write_op = if empty_dict {
-        RegWrite::List(&mut empty_lines)
+        RegWrite::EmptyList
     } else {
         let mut contents = None;
         if let Some(dict) = safe_tv::dict_ref(&args[1]) {
@@ -344,27 +332,21 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
             Some(contents_val) if contents_val.kind == LIST => {
                 let mut failed = false;
                 for item in safe_tv::list_values(contents_val) {
-                    let mut buf = [0u8; 65];
-                    let Some(text) = safe_tv::get_string_buf(item, &mut buf) else {
-                        failed = true;
-                        break;
-                    };
                     if item.kind == STRING {
-                        line_ptrs.push(text.as_ptr().cast_mut().cast());
+                        list_lines.push(Cow::Borrowed(safe_tv::get_string(item).to_bytes()));
                     } else {
-                        let mut owned = text.to_bytes_with_nul().to_vec();
-                        line_ptrs.push(owned.as_mut_ptr());
-                        owned_strings.push(owned);
+                        let mut buf = [0u8; 65];
+                        let Some(text) = safe_tv::get_string_buf(item, &mut buf) else {
+                            failed = true;
+                            break;
+                        };
+                        list_lines.push(Cow::Owned(text.to_bytes().to_vec()));
                     }
                 }
                 if failed {
                     RegWrite::Skip
                 } else {
-                    if line_ptrs.is_empty() {
-                        line_ptrs.push(ptr::null_mut());
-                    }
-                    line_ptrs.push(ptr::null_mut());
-                    RegWrite::List(&mut line_ptrs)
+                    RegWrite::List
                 }
             }
             Some(contents_val) => {
@@ -377,30 +359,39 @@ pub fn reovim_f_setreg(args: &mut [Value], ret: &mut Value) {
         }
     };
 
-    // SAFETY: `write_op` holds live NULL-terminated / length-bounded buffers (`owned_strings`
-    // outlives this block) and `name` is a validated register byte on the editor main thread.
-    unsafe {
-        match write_op {
-            RegWrite::Skip => {}
-            RegWrite::List(lines) => funcs_retired::native::write_reg_contents_lst(
+    match write_op {
+        RegWrite::Skip => {}
+        RegWrite::EmptyList => {
+            funcs_retired::native::write_reg_contents_lst(
                 i32::from(name),
-                lines.as_mut_ptr(),
+                &[],
                 append,
                 kind,
                 width,
-            ),
-            RegWrite::Text(bytes) => funcs_retired::native::write_reg_contents_ex(
+            );
+        }
+        RegWrite::List => {
+            let lines: Vec<&[u8]> = list_lines.iter().map(Cow::as_ref).collect();
+            funcs_retired::native::write_reg_contents_lst(
                 i32::from(name),
-                bytes.as_ptr(),
-                bytes.len() as isize,
+                &lines,
                 append,
                 kind,
                 width,
-            ),
+            );
         }
-        if set_unnamed {
-            funcs_retired::native::op_reg_set_previous(name);
+        RegWrite::Text(bytes) => {
+            funcs_retired::native::write_reg_contents_ex(
+                i32::from(name),
+                bytes,
+                append,
+                kind,
+                width,
+            );
         }
+    }
+    if set_unnamed {
+        funcs_retired::native::op_reg_set_previous(name);
     }
 
     if empty_dict {

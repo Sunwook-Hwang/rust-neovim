@@ -958,22 +958,28 @@ fn active_completion_context<'a>() -> Option<(&'a Expand, i32)> {
     }
     Some((xp, current))
 }
-safe_export!(reovim_cmdline_paste_str, (text:*const u8,literally:bool) -> (), {
-    let mut text=text;
-    if literally { reovim_put_on_cmdline(&command_line::current(),text,-1,true); }
-    else {
-        while *text != 0 {
-            let control = *text;
-            if control == 22 && *text.add(1) != 0 { text = text.add(1); }
-            let character = crate::utf8::reovim_utf_ptr2char(text);
-            text = text.add(crate::utf8::reovim_utf_ptr2len(text) as usize);
-            if control == 22 || matches!(character,27 | 3 | 13 | 10 | 12) || (character == 28 && *text == 14) {
-                crate::options::host::stuff_character(22);
-            }
-            crate::options::host::stuff_character(character);
-        }
+pub(crate) fn reovim_cmdline_paste_str(text: &CStr, literally: bool) {
+    let bytes = text.to_bytes();
+    if literally {
+        reovim_put_on_cmdline(&command_line::current(), bytes, true);
+        return;
     }
-});
+    let mut rest = bytes;
+    while let Some(&control) = rest.first() {
+        if control == 22 && rest.len() > 1 {
+            rest = &rest[1..];
+        }
+        let (len, character) = reovim_base::utf8::decode_with_length_slice(rest);
+        rest = &rest[len..];
+        if control == 22
+            || matches!(character, 27 | 3 | 13 | 10 | 12)
+            || (character == 28 && rest.first() == Some(&14))
+        {
+            crate::options::host::stuff_character(22);
+        }
+        crate::options::host::stuff_character(character);
+    }
+}
 
 fn option_hidden(index: i32) -> bool {
     index != -1 && crate::options::retired::get_option(index).is_hidden()
@@ -1917,7 +1923,7 @@ safe_export!(reovim_wildmenu_process_key_filenames, (line:&CommandLine,key:i32,x
         match wildmenu_up_action(slice, start, position.max(0) as usize) {
             WildmenuUpAction::PutParent(offset) => {
                 reovim_cmdline_del(line, offset as i32);
-                reovim_put_on_cmdline(line,c"../".as_ptr().cast(), 3, false);
+                reovim_put_on_cmdline(line, b"../", false);
             }
             WildmenuUpAction::DeleteTo(offset) => {
                 reovim_cmdline_del(line, offset as i32);
@@ -2730,38 +2736,56 @@ safe_export!(reovim_unputcmdline, (line:&CommandLine) -> (), {
     line.special_char.set(0);
     crate::options::host::cursor_shape();
 });
-safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32,redraw:bool) -> (), {
-    let added = if length < 0 { bytes(text) } else { core::slice::from_raw_parts(text,length as usize) };
-    let mut length=added.len() as i32;
-    line.grow(line.length.get()+length+1);
+pub(crate) fn reovim_put_on_cmdline(line: &CommandLine, added: &[u8], redraw: bool) {
+    let mut length = added.len() as i32;
+    line.grow(line.length.get() + length + 1);
     let position = line.position.get();
     let old_length = line.length.get();
     let mut end = position;
     if line.overstrike.get() {
         let mut characters = 0;
         let mut index = 0;
-        while index < length { characters += 1; index += cluster_length(&added[index as usize..]).max(1) as i32; }
-        while end < old_length && characters > 0 { characters -= 1; end += cluster_at(line,end).max(1); }
+        while index < length {
+            characters += 1;
+            index += cluster_length(&added[index as usize..]).max(1) as i32;
+        }
+        while end < old_length && characters > 0 {
+            characters -= 1;
+            end += cluster_at(line, end).max(1);
+        }
     }
-    line.replace_range(position..end,added);
+    line.replace_range(position..end, added);
     if position > 0 && line.byte(position) >= 0x80 {
-        let offset = head_offset_at(line,position);
+        let offset = head_offset_at(line, position);
         if offset != 0 {
             line.position.set(line.position.get() - offset);
             length += offset;
-            line.screen_column.set(reovim_cmd_screencol(line,line.position.get()));
+            line.screen_column
+                .set(reovim_cmd_screencol(line, line.position.get()));
         }
     }
     if redraw && !reovim_base::editor_globals::cmd_silent() {
         reovim_base::editor_globals::set_msg_no_more(true);
         let row = reovim_base::editor_globals::cmdline_row();
         reovim_cursorcmd(line);
-        reovim_draw_cmdline(line,line.position.get(),line.length.get()-line.position.get());
-        if reovim_base::editor_globals::cmdline_row() != row || line.overstrike.get() { crate::message::reovim_msg_clr_eos(); }
+        reovim_draw_cmdline(
+            line,
+            line.position.get(),
+            line.length.get() - line.position.get(),
+        );
+        if reovim_base::editor_globals::cmdline_row() != row || line.overstrike.get() {
+            crate::message::reovim_msg_clr_eos();
+        }
         reovim_base::editor_globals::set_msg_no_more(false);
     }
     let mut maximum = i32::MAX;
-    if reovim_base::editor_globals::key_typed() { maximum = reovim_base::live_state::screen_columns().wrapping_mul(reovim_base::live_state::screen_rows()); if maximum < 0 { maximum = i32::MAX; } }
+    if reovim_base::editor_globals::key_typed() {
+        maximum = reovim_base::live_state::screen_columns()
+            .wrapping_mul(reovim_base::live_state::screen_rows());
+        if maximum < 0 {
+            maximum = i32::MAX;
+        }
+    }
     let mut index = 0;
     let (mut position, mut column) = (line.position.get(), line.screen_column.get());
     {
@@ -2774,7 +2798,9 @@ safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32
             let rest = text_from(&text, position);
             let cells = cells_of(rest, star);
             column = correct_screencol(rest, cells, column, columns);
-            if column + cells < maximum { column += cells; }
+            if column + cells < maximum {
+                column += cells;
+            }
             let size = (cluster_length(rest).max(1) as i32).min(length - index);
             position += size;
             index += size;
@@ -2782,8 +2808,10 @@ safe_export!(reovim_put_on_cmdline, (line:&CommandLine,text:*const u8,length:i32
     }
     line.position.set(position);
     line.screen_column.set(column);
-    if redraw { crate::options::host::cmdline_message_check(); }
-});
+    if redraw {
+        crate::options::host::cmdline_message_check();
+    }
+}
 safe_export!(reovim_redrawcmdprompt, () -> (), {
     if reovim_base::editor_globals::cmd_silent() { return; }
     let line = command_line::current();
@@ -3718,7 +3746,7 @@ safe_export!(reovim_cmdline_paste, (register:i32,literally:bool,remove_carriage_
         };
         if same { text=text.add(length); }
     }
-    reovim_cmdline_paste_str(text,literally);
+    reovim_cmdline_paste_str(CStr::from_ptr(text.cast()), literally);
     if allocated { crate::allocation::xfree(argument.cast()); }
     true
 });
@@ -5566,11 +5594,11 @@ safe_export!(reovim_command_line_handle_key, (line:&CommandLine,state:*mut c_voi
     }
     let key=state_load::<i32>(state,3);
     if key<0 || reovim_base::editor_globals::mod_mask()!=0 {
-        reovim_put_on_cmdline(line,crate::keycodes::reovim_get_special_key_name(key,reovim_base::editor_globals::mod_mask()),-1,true);
+        reovim_put_on_cmdline(line,bytes(crate::keycodes::reovim_get_special_key_name(key,reovim_base::editor_globals::mod_mask())),true);
     } else {
         let mut typed = [0; crate::options::COMPLETION_MAX_CHARACTER_BYTES + 1];
         let length = crate::unicode::reovim_utf_char2bytes(key, typed.as_mut_ptr());
-        reovim_put_on_cmdline(line, typed.as_mut_ptr(), length, true);
+        reovim_put_on_cmdline(line, &typed[..length.max(0) as usize], true);
     }
     if line.one_key.get() { 0 } else { reovim_command_line_changed(line,state) }
 });
@@ -5610,6 +5638,16 @@ fn command_prompt_event(
             *state_field::<bool>(state, 18) = true;
         }
     }
+}
+
+/// Enters a command line starting with `first`, returning the entered text or `None` when cancelled.
+pub fn command_line_enter(
+    first: i32,
+    count: i32,
+    indent: i32,
+    clear_line: bool,
+) -> Option<EnteredText> {
+    reovim_command_line_enter(first, count, indent, clear_line)
 }
 
 safe_export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:bool) -> Option<EnteredText>, {

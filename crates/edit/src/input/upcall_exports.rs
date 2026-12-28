@@ -33,14 +33,6 @@ macro_rules! e {
             unsafe { $b }
         }
     };
-    ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
-        #[unsafe(export_name = stringify!($n))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
-            // SAFETY: Caller obeys target L5 normal_mode/input ABI contract; static host is a singleton.
-            unsafe { $b }
-        }
-    };
 }
 e!(
     safe reovim_upcall_l5i_nm_init_normal_cmds,
@@ -171,7 +163,6 @@ use super::edit::{self as ie, retired as ier};
 use super::mapping as im;
 use super::prompt::{self as ip, retired as ipr};
 use super::register::{self as ir, retired as irr};
-type CV = *const c_void;
 e!(safe reovim_upcall_l5i_compl_active, () -> B, icr::ins_compl_active());
 e!(safe reovim_upcall_l5i_compl_ctrl_x_mode, () -> N, ic::current_ctrl_x_mode());
 e!(safe reovim_upcall_l5i_compl_set_cpt_callbacks, (flags: N) -> N, ic::reovim_set_cpt_callbacks(flags));
@@ -256,8 +247,26 @@ e!(safe reovim_upcall_l5i_reg_valid_yank, (a: N, b: B) -> B, irr::entry_valid_ya
 pub fn reovim_upcall_l5i_reg_write_contents(register: N, text: &[u8], append: B) {
     ir::write_register(register, text, append, -1, -1);
 }
-e!(reovim_upcall_l5i_reg_write_contents_ex, (a: N, b: U, c: isize, d: B, e: N, f: N), irr::entry_write_reg_contents_ex(a, b, c, d, e, f));
-e!(reovim_upcall_l5i_reg_write_contents_lst, (a: N, b: *mut *mut u8, c: B, d: N, e: N), irr::entry_write_reg_contents_lst(a, b, c, d, e));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_write_contents_ex(
+    register: N,
+    text: &[u8],
+    append: B,
+    motion: N,
+    width: N,
+) {
+    ir::write_register(register, text, append, motion, width);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_write_contents_lst(
+    register: N,
+    lines: &[&[u8]],
+    append: B,
+    motion: N,
+    width: N,
+) {
+    ir::write_register_lines(register, lines, append, motion, width);
+}
 e!(reovim_upcall_l5i_reg_get_spec, (a: N, b: *mut *mut u8, c: *mut B, d: B) -> B, irr::entry_get_spec_reg(a, b, c, d));
 e!(safe reovim_upcall_l5i_reg_cmdline_paste, (a: N, b: B, c: B) -> B, irr::entry_cmdline_paste_reg(a, b, c));
 e!(safe reovim_upcall_l5i_reg_get_expr, () -> N, irr::entry_get_expr_register());
@@ -268,9 +277,17 @@ e!(
     (),
     ir::clear_registers()
 );
-e!(reovim_upcall_l5i_reg_format_type, (a: N, b: N, c: *mut u8, d: usize), irr::entry_format_reg_type(a, b, c, d));
-e!(safe reovim_upcall_l5i_reg_get_contents, (a: N, b: N) -> V, irr::entry_get_reg_contents(a, b));
-e!(reovim_upcall_l5i_reg_get_type, (a: N, b: *mut N) -> N, irr::entry_get_reg_type(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_get_contents(
+    register: N,
+    flags: N,
+) -> reovim_state::upcalls_l5_input::RegisterContents {
+    ir::register_contents(register, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l5i_reg_get_type(register: N) -> Option<(N, Option<N>)> {
+    ir::register_type(register)
+}
 e!(safe reovim_upcall_l5i_reg_get_unname, () -> N, irr::entry_get_unname_register());
 e!(safe reovim_upcall_l5i_reg_get_yank, (a: N, b: N) -> V, irr::entry_get_yank_register(a, b).cast());
 e!(safe reovim_upcall_l5i_reg_op_set_previous, (a: i8) -> B, irr::entry_op_reg_set_previous(a as c_char));
@@ -291,7 +308,6 @@ e!(safe
     (),
     ier::entry_replace_push_nul()
 );
-e!(reovim_upcall_l5i_edit_buf_prompt_text, (a: CV) -> *mut u8, ier::entry_buf_prompt_text(a));
 e!(safe reovim_upcall_l5i_edit_cursor_down_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_down(a, b, c));
 e!(safe reovim_upcall_l5i_edit_cursor_up_inner, (a: &mut LiveWindowMut<'_>, b: N, c: B), ie::motion::move_up(a, b, c));
 #[unsafe(no_mangle)]

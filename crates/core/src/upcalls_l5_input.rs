@@ -7,8 +7,13 @@ type B = bool;
 type N = i32;
 use crate::event::multiqueue::Queue;
 type V = *mut c_void;
-type CV = *const c_void;
 type U = *const u8;
+
+/// What a register holds for `get_reg_contents`: owned text (null when absent) or a list.
+pub enum RegisterContents {
+    Text(*mut u8),
+    List(Option<&'static mut crate::value::List>),
+}
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_init_normal_cmds();
@@ -95,17 +100,12 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
     pub safe fn reovim_upcall_l5i_reg_op_yank(operator: &mut OperatorArguments, b: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
-    pub fn reovim_upcall_l5i_reg_write_contents_ex(a: N, b: U, c: isize, d: B, e: N, f: N);
-    pub fn reovim_upcall_l5i_reg_write_contents_lst(a: N, b: *mut *mut u8, c: B, d: N, e: N);
     pub fn reovim_upcall_l5i_reg_get_spec(a: N, b: *mut *mut u8, c: *mut B, d: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
     pub safe fn reovim_upcall_l5i_reg_get_expr() -> N;
     pub safe fn reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
     pub safe fn reovim_upcall_l5i_reg_default_name() -> N;
     pub safe fn reovim_upcall_l5i_reg_clear();
-    pub fn reovim_upcall_l5i_reg_format_type(a: N, b: N, c: *mut u8, d: usize);
-    pub safe fn reovim_upcall_l5i_reg_get_contents(a: N, b: N) -> V;
-    pub fn reovim_upcall_l5i_reg_get_type(a: N, b: *mut N) -> N;
     pub safe fn reovim_upcall_l5i_reg_get_unname() -> N;
     pub safe fn reovim_upcall_l5i_reg_get_yank(a: N, b: N) -> V;
     pub safe fn reovim_upcall_l5i_reg_op_set_previous(a: i8) -> B;
@@ -114,7 +114,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
     pub safe fn reovim_upcall_l5i_edit_free_last_insert();
     pub safe fn reovim_upcall_l5i_edit_replace_push_nul();
-    pub fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
     pub safe fn reovim_upcall_l5i_edit_cursor_down_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub safe fn reovim_upcall_l5i_edit_cursor_up_inner(a: &mut LiveWindowMut<'_>, b: N, c: B);
     pub safe fn reovim_upcall_l5i_buf_close_all_scripts();
@@ -262,6 +261,26 @@ unsafe extern "Rust" {
     ) -> N;
     /// Writes `text` to a register, or adds it with `append`.
     pub safe fn reovim_upcall_l5i_reg_write_contents(register: N, text: &[u8], append: B);
+    /// Writes `text` to a register with explicit motion type and block width.
+    pub safe fn reovim_upcall_l5i_reg_write_contents_ex(
+        register: N,
+        text: &[u8],
+        append: B,
+        motion: N,
+        width: N,
+    );
+    /// Writes `lines` to a register with explicit motion type and block width.
+    pub safe fn reovim_upcall_l5i_reg_write_contents_lst(
+        register: N,
+        lines: &[&[u8]],
+        append: B,
+        motion: N,
+        width: N,
+    );
+    /// Returns the contents of `register` as owned text or a list (`flags & 4 != 0`).
+    pub safe fn reovim_upcall_l5i_reg_get_contents(register: N, flags: N) -> RegisterContents;
+    /// Returns the motion type and optional block width of `register`, or `None` when empty.
+    pub safe fn reovim_upcall_l5i_reg_get_type(register: N) -> Option<(N, Option<N>)>;
     /// Adds a line to history `kind`: `in_mapping`, `separator`.
     pub safe fn reovim_upcall_l5i_h_add(
         kind: N,
@@ -355,6 +374,22 @@ mod link_test_stubs {
     pub fn reovim_upcall_l5i_reg_write_contents(_: N, _: &[u8], _: B) {}
 
     #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_write_contents_ex(_: N, _: &[u8], _: B, _: N, _: N) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_write_contents_lst(_: N, _: &[&[u8]], _: B, _: N, _: N) {}
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_get_contents(_: N, _: N) -> RegisterContents {
+        RegisterContents::Text(core::ptr::null_mut())
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l5i_reg_get_type(_: N) -> Option<(N, Option<N>)> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_h_add(_: N, _: &core::ffi::CStr, _: usize, _: B, _: u8) {}
 
     #[unsafe(no_mangle)]
@@ -420,7 +455,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
         reovim_upcall_l5i_dig_list(B);
         reovim_upcall_l5i_edit_beginline(N);
-        reovim_upcall_l5i_edit_buf_prompt_text(CV) -> *mut u8;
         reovim_upcall_l5i_edit_cursor_down_inner(&mut LiveWindowMut<'_>, N, B);
         reovim_upcall_l5i_edit_cursor_up_inner(&mut LiveWindowMut<'_>, N, B);
         reovim_upcall_l5i_edit_get_literal(B) -> N;
@@ -458,19 +492,14 @@ mod link_test_stubs {
         reovim_upcall_l5i_prompt_get_keystroke(Option<Queue>) -> N;
         reovim_upcall_l5i_reg_cmdline_paste(N, B, B) -> B;
         reovim_upcall_l5i_reg_do_execreg(N, N, N, N) -> N;
-        reovim_upcall_l5i_reg_format_type(N, N, *mut u8, usize);
-        reovim_upcall_l5i_reg_get_contents(N, N) -> V;
         reovim_upcall_l5i_reg_get_expr() -> N;
         reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
         reovim_upcall_l5i_reg_get_spec(N, *mut *mut u8, *mut B, B) -> B;
-        reovim_upcall_l5i_reg_get_type(N, *mut N) -> N;
         reovim_upcall_l5i_reg_get_unname() -> N;
         reovim_upcall_l5i_reg_get_yank(N, N) -> V;
         reovim_upcall_l5i_reg_op_set_previous(i8) -> B;
         reovim_upcall_l5i_reg_op_yank(&mut OperatorArguments, B) -> B;
         reovim_upcall_l5i_reg_valid_yank(N, B) -> B;
-        reovim_upcall_l5i_reg_write_contents_ex(N, U, isize, B, N, N);
-        reovim_upcall_l5i_reg_write_contents_lst(N, *mut *mut u8, B, N, N);
         reovim_upcall_l5i_st_get_mode(&mut [u8; 4]);
         reovim_upcall_l5i_st_get_real_state() -> N;
         reovim_upcall_l5i_st_get_was_safe_state() -> B;

@@ -484,8 +484,12 @@ pub(in crate::value::normal_mode) use crate::input::edit::retired::entry_prompt_
 pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     crate::input::edit::motion::reovim_cursor_down(n, upd_topline)
 }
-pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
-    reovim_features::completion::ex_getln_retired::c_getcmdline(firstc, count, 0, true).cast()
+pub(in crate::value::normal_mode) fn get_cmdline(
+    firstc: i32,
+    count: i32,
+) -> Option<reovim_base::allocation::HeapText> {
+    reovim_features::completion::command_line_enter(firstc, count, 0, true)
+        .map(|text| reovim_base::allocation::HeapText::copy_of(text.bytes()))
 }
 pub(in crate::value::normal_mode) fn search(
     oap: Option<&mut crate::input::buffer::OperatorArguments>,

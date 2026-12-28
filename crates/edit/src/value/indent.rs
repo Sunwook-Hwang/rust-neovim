@@ -27,7 +27,6 @@ macro_rules! export {
         }
     };
 }
-use crate::cursor::field;
 use crate::cursor::{
     cluster_len_in_cstr, curbuf, replace_curbuf_line, with_buf_line, with_line_walker,
 };

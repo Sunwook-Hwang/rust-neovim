@@ -16,7 +16,6 @@ use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 type V = *mut c_void;
 type E = *mut Error;
-type A = *mut Arena;
 macro_rules! check_upcall_l6a {
     ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
@@ -109,7 +108,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste,
-    (String, A, E)
+    rust(&[u8], &mut Error) -> ()
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, rust(&core::ffi::CStr, &mut Error) -> crate::script::api_own::ApiOwned<String>);
 check_upcall_l6a!(

@@ -86,7 +86,6 @@ c!(reovim_upcall_l5i_st_get_real_state, () -> N);
 c!(reovim_upcall_l5i_os_stop, ());
 c!(reovim_upcall_l5i_buf_reset_redobuff, ());
 c!(reovim_upcall_l5i_buf_append_char_redobuff, (N));
-type CV = *const c_void;
 c!(reovim_upcall_l5i_compl_active, () -> B);
 c!(reovim_upcall_l5i_compl_ctrl_x_mode, () -> N);
 c!(reovim_upcall_l5i_compl_find_word_start, rust (&[u8]) -> usize);
@@ -147,11 +146,11 @@ c!(reovim_upcall_l5i_reg_valid_yank, (N, B) -> B);
 c!(reovim_upcall_l5i_reg_write_contents, rust (N, &[u8], B) -> ());
 c!(
     reovim_upcall_l5i_reg_write_contents_ex,
-    (N, U, isize, B, N, N)
+    rust(N, &[u8], B, N, N) -> ()
 );
 c!(
     reovim_upcall_l5i_reg_write_contents_lst,
-    (N, *mut *mut u8, B, N, N)
+    rust(N, &[&[u8]], B, N, N) -> ()
 );
 c!(reovim_upcall_l5i_reg_get_spec, (N, *mut *mut u8, *mut B, B) -> B);
 c!(reovim_upcall_l5i_reg_cmdline_paste, (N, B, B) -> B);
@@ -159,9 +158,14 @@ c!(reovim_upcall_l5i_reg_get_expr, () -> N);
 c!(reovim_upcall_l5i_reg_get_expr_line, () -> *mut u8);
 c!(reovim_upcall_l5i_reg_default_name, () -> N);
 c!(reovim_upcall_l5i_reg_clear, ());
-c!(reovim_upcall_l5i_reg_format_type, (N, N, *mut u8, usize));
-c!(reovim_upcall_l5i_reg_get_contents, (N, N) -> V);
-c!(reovim_upcall_l5i_reg_get_type, (N, *mut N) -> N);
+c!(
+    reovim_upcall_l5i_reg_get_contents,
+    rust(N, N) -> reovim_state::upcalls_l5_input::RegisterContents
+);
+c!(
+    reovim_upcall_l5i_reg_get_type,
+    rust(N) -> Option<(N, Option<N>)>
+);
 c!(reovim_upcall_l5i_reg_get_unname, () -> N);
 c!(reovim_upcall_l5i_reg_get_yank, (N, N) -> V);
 c!(reovim_upcall_l5i_reg_op_set_previous, (i8) -> B);
@@ -171,7 +175,6 @@ c!(reovim_upcall_l5i_edit_has_event, (N) -> B);
 c!(reovim_upcall_l5i_edit_free_last_insert, ());
 c!(reovim_upcall_l5i_edit_replace_push, rust (&[u8]) -> ());
 c!(reovim_upcall_l5i_edit_replace_push_nul, ());
-c!(reovim_upcall_l5i_edit_buf_prompt_text, (CV) -> *mut u8);
 c!(
     reovim_upcall_l5i_edit_cursor_down_inner,
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>, N, B)

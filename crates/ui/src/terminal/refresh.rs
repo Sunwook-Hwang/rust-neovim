@@ -22,7 +22,7 @@ use crate::{
     runtime_rs::uv::timer::{TimerId, timer_close, timer_new, timer_start, timer_stop},
     screen::redraw_buf_line_later,
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
-    value::{mbyte::direct::mb_check_adjust_col, window::host},
+    value::{mbyte::mb_check_adjust_col, window::host},
 };
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::terminal_id::TerminalId;
@@ -363,8 +363,7 @@ pub(super) fn reovim_terminal_adjust_topline_cursor(
                 pos.line = pos.line.min(n);
                 win.write(win::CURSOR, pos);
             }
-            // SAFETY: `win` is a live window on the main thread.
-            unsafe { mb_check_adjust_col(win.as_ptr()) };
+            mb_check_adjust_col(win.as_ref());
         }
     }
     if let Some(mut buffer) = BufferNumber::of(buffer).get_mut() {

@@ -124,7 +124,19 @@ pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
     super::ui::disconnect(id, error, error_exit);
 }
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data, safe, (id: u64), super::ui::finish_partial_event(id));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste, (text: String, arena: *mut Arena, error: *mut Error), super::incoming::reovim_api_indirect_reovim_buffer_paste(text, arena, error));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(text: &[u8], error: &mut Error) {
+    super::helpers::with_scratch_arena(|arena| {
+        let _ = super::vim::paste(
+            super::helpers::helpers_hf::internal_lua(),
+            super::helpers::lent(text),
+            false,
+            -1,
+            Some(arena),
+            error,
+        );
+    });
+}
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute,
     rust(command: &core::ffi::CStr, error: &mut Error) -> crate::script::api_own::ApiOwned<String>,
