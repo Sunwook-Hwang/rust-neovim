@@ -1,5 +1,6 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
 pub mod capture;
+pub(crate) mod file;
 mod kind;
 pub mod output;
 pub mod retired;

@@ -11,7 +11,7 @@ pub fn dump_write_copy_stats() {
     }
 }
 
-use crate::fileio::messages;
+use crate::message::file as messages;
 use reovim_base::conversion::{Iconv, Stop};
 
 /// What is written, and what converts it.

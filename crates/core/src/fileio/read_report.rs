@@ -1,11 +1,12 @@
 //! Assemble and display the file summary after a successful or partial read.
 use super::{
-    messages as file_messages,
     read_lines::DOS,
     read_stream::{Input, Output},
     retired::{FileInputKind, FileInputMsg},
 };
-use crate::message::{msg_trunc_buf, reovim_msg_putchar, set_keep_msg_bytes};
+use crate::message::{
+    file as file_messages, msg_trunc_buf, reovim_msg_putchar, set_keep_msg_bytes,
+};
 use core::ffi::CStr;
 
 fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
