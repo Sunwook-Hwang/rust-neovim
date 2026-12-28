@@ -19,11 +19,12 @@ use crate::{
     },
 };
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 use reovim_base::arena::TabpageId;
+use reovim_base::cstr_arg::CStrArg;
 use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
 
 type Handle = *mut c_void;
@@ -148,8 +149,7 @@ static PRESERVING: AtomicBool = AtomicBool::new(false);
 pub fn preserve_exit(message: Option<&CStr>) -> ! {
     if PRESERVING.swap(true, Ordering::Relaxed) {
         if super::used_stdin() {
-            // SAFETY: stdin fd 0 is the open descriptor that the input stream reads.
-            unsafe { stream::set_blocking(0, true) };
+            stream::set_blocking(0, true);
         }
         reovim_base::output_files::flush_all();
         std::process::exit(2);
@@ -191,10 +191,7 @@ pub fn preserve_exit(message: Option<&CStr>) -> ! {
     getout(1)
 }
 
-/// # Safety
-/// The optional message is NUL-terminated. This is the editor's fatal-exit path.
-pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
-    // SAFETY: Caller passes NULL or a valid NUL-terminated C string.
-    let msg = (!message.is_null()).then(|| unsafe { CStr::from_ptr(message) });
-    preserve_exit(msg)
+/// Editor fatal-exit C entry point preserving swap files before shutting down.
+pub extern "C" fn reovim_preserve_exit(message: Option<CStrArg<'_>>) -> ! {
+    preserve_exit(message.map(CStrArg::text))
 }

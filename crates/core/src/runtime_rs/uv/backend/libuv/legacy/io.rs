@@ -1,20 +1,11 @@
-//! Native stream buffers and request storage borrowed from editor streams and sockets.
+//! Native stream buffers and synchronous libuv I/O helpers.
 
-use super::super::{FsRequest, handles::stream::decode_sockaddr_bytes, raw_main_loop};
-use super::{ffi, lookup_native_addresses, run_loop, write_native_buffers};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use super::super::{FsRequest, main_loop, os::ResolvedAddresses};
+use super::ffi;
+use core::ffi::{CStr, c_void};
+use reovim_base::cstr_arg::CStrArg;
 use std::net::SocketAddr;
 
-// Verified C struct layouts and libuv/OS constants (macOS arm64 / LP64).
-const UV_GETADDRINFO_ADDRINFO_OFFSET: usize = 144;
-const AI_SIZE: usize = 48;
-const AI_LENGTH_OFFSET: usize = 16;
-// glibc and musl have the address before the canonical name.
-const AI_ADDRESS_OFFSET: usize = if cfg!(target_os = "linux") { 24 } else { 32 };
-const AI_NEXT_OFFSET: usize = 40;
 #[cfg(target_os = "macos")]
 const AI_NUMERICSERV: i32 = 4096;
 #[cfg(all(not(target_os = "macos"), not(windows)))]
@@ -23,26 +14,6 @@ const AI_NUMERICSERV: i32 = 1024;
 const AI_NUMERICSERV: i32 = 8;
 const SOCK_STREAM: i32 = 1;
 const AF_UNSPEC: i32 = 0;
-
-/// Zero-initialized `struct addrinfo` prefix with `ai_flags`, `ai_family`, `ai_socktype`.
-#[repr(C, align(8))]
-struct AddrInfoHints {
-    flags: i32,
-    family: i32,
-    socktype: i32,
-    _rest: [u8; AI_SIZE - 12],
-}
-
-impl AddrInfoHints {
-    const fn stream(numeric: bool) -> Self {
-        Self {
-            flags: if numeric { AI_NUMERICSERV } else { 0 },
-            family: AF_UNSPEC,
-            socktype: SOCK_STREAM,
-            _rest: [0; AI_SIZE - 12],
-        }
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -107,90 +78,30 @@ pub fn resolve_stream_addresses(
     port: Option<&CStr>,
     numeric: bool,
 ) -> Result<Vec<SocketAddr>, i32> {
-    let hints = AddrInfoHints::stream(numeric);
-    let mut req = [0u64; 20];
-    // SAFETY: the main loop is initialized, the names are C strings, and without a callback libuv is done
-    // with the request when it returns.
-    let status = unsafe {
-        lookup_native_addresses(
-            raw_main_loop(),
-            req.as_mut_ptr().cast(),
-            ptr::null(),
-            host.as_ptr().cast(),
-            port.map_or(ptr::null(), |port| port.as_ptr().cast()),
-            (&raw const hints).cast(),
+    let hints = ffi::AddrHintsNative::new(
+        if numeric { AI_NUMERICSERV } else { 0 },
+        AF_UNSPEC,
+        SOCK_STREAM,
+        0,
+    );
+    let mut req = ffi::GetAddrInfoReqBuf::zeroed();
+    let status = main_loop::with_live(|loop_| {
+        ffi::uv_getaddrinfo_sync(
+            loop_,
+            &mut req,
+            ffi::SYNC_NULL,
+            CStrArg::new(host),
+            port.map(CStrArg::new),
+            &hints,
         )
-    };
+    });
     if status != 0 {
         return Err(status);
     }
-    // SAFETY: the request succeeded, so it holds the list of the resolver. That is read while it is live,
-    // each address with the length that it comes with, and freed once.
-    unsafe {
-        let head = req
-            .as_ptr()
-            .cast::<u8>()
-            .add(UV_GETADDRINFO_ADDRINFO_OFFSET)
-            .cast::<*mut c_void>()
-            .read();
-        let mut addresses = Vec::new();
-        let mut node = head;
-        while !node.is_null() {
-            let len = node.byte_add(AI_LENGTH_OFFSET).cast::<u32>().read() as usize;
-            let address = node.byte_add(AI_ADDRESS_OFFSET).cast::<*const u8>().read();
-            if !address.is_null() {
-                let bytes = core::slice::from_raw_parts(address, len);
-                addresses.extend(decode_sockaddr_bytes(bytes));
-            }
-            node = node.byte_add(AI_NEXT_OFFSET).cast::<*mut c_void>().read();
-        }
-        ffi::uv_freeaddrinfo(head);
-        Ok(addresses)
-    }
-}
-
-pub unsafe fn flush_terminal_output(
-    loop_: *mut c_void,
-    stream: *mut c_void,
-    parts: &[crate::decoration::ApiString],
-    on_error: impl FnOnce(i32),
-) {
-    let mut request = [0u64; 40];
-    let mut buffers = [Buffer::new(ptr::null_mut(), 0); 3];
-    for (destination, part) in buffers.iter_mut().zip(parts) {
-        *destination = Buffer::new(part.data.cast(), part.size);
-    }
-    // SAFETY: the caller supplies the live terminal stream, its own loop, and valid
-    // output buffers. The stack request lives through the following drain.
-    let status = unsafe {
-        write_native_buffers(
-            request.as_mut_ptr().cast(),
-            stream,
-            buffers.as_ptr().cast(),
-            parts.len().min(buffers.len()) as u32,
-            ptr::null(),
-        )
-    };
-    if status != 0 {
-        on_error(status);
-    }
-    // SAFETY: this is the terminal's private write loop and it cannot outlive this call.
-    unsafe { run_loop(loop_, 0) };
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{AF_UNSPEC, AI_NUMERICSERV, AI_SIZE, AddrInfoHints, SOCK_STREAM};
-
-    #[test]
-    fn addr_info_hints_matches_native_layout() {
-        assert_eq!(core::mem::size_of::<AddrInfoHints>(), AI_SIZE);
-        assert_eq!(core::mem::align_of::<AddrInfoHints>(), 8);
-        let plain = AddrInfoHints::stream(false);
-        assert_eq!(plain.flags, 0);
-        assert_eq!(plain.family, AF_UNSPEC);
-        assert_eq!(plain.socktype, SOCK_STREAM);
-        let numeric = AddrInfoHints::stream(true);
-        assert_eq!(numeric.flags, AI_NUMERICSERV);
-    }
+    let resolved = ResolvedAddresses::from_sync_req(req);
+    Ok(resolved
+        .decode()
+        .into_iter()
+        .map(|info| info.address)
+        .collect())
 }

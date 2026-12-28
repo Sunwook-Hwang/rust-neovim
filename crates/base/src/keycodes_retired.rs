@@ -1283,39 +1283,93 @@ macro_rules! entry_safe {
     };
 }
 
-macro_rules! entry {
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `keycodes.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: C caller upholds the retired `keycodes.c` ABI contract.
-            unsafe { $body }
-        }
-    };
-}
-
 entry_safe!("name_to_mod_mask", entry_name_to_mod_mask, (c: i32) -> i32,
     name_to_mod_mask(c));
-entry!("simplify_key", entry_simplify_key, (key: i32, modifiers: *mut i32) -> i32,
-    simplify_key_safe(key, &mut *modifiers));
+entry_safe!("simplify_key", entry_simplify_key, (key: i32, modifiers: &mut i32) -> i32,
+    simplify_key_safe(key, modifiers));
 entry_safe!("handle_x_keys", entry_handle_x_keys, (key: i32) -> i32,
     handle_x_keys(key));
 entry_safe!("get_special_key_name", entry_get_special_key_name, (c: i32, modifiers: i32) -> *mut u8,
     reovim_get_special_key_name(c, modifiers));
-entry!("trans_special", entry_trans_special,
-    (srcp: *mut *const u8, src_len: usize, dst: *mut u8, flags: i32, escape_ks: bool, did_simplify: *mut bool) -> u32,
-    reovim_trans_special(srcp, src_len, dst, flags, escape_ks, did_simplify));
-entry!("special_to_buf", entry_special_to_buf,
-(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32,
-{
-    let (buf, n) = special_to_buf_array(key, modifiers, escape_ks);
-    core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
+
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; when `src_len > 0`, `*srcp` must be
+/// readable for `src_len` bytes, and `dst` must have room for the encoded key sequence (up to 19
+/// bytes).
+#[unsafe(export_name = "trans_special")]
+pub unsafe extern "C" fn entry_trans_special(
+    srcp: &mut *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    flags: i32,
+    escape_ks: bool,
+    did_simplify: Option<&mut bool>,
+) -> u32 {
+    if src_len == 0 {
+        return 0;
+    }
+    let base = *srcp;
+    // SAFETY: caller guarantees `*srcp` is readable for `src_len` bytes.
+    let bytes = unsafe { core::slice::from_raw_parts(base, src_len) };
+    let Some((c, mods, after, simplified)) = find_special_key_default(bytes, flags) else {
+        return 0;
+    };
+    let (buf, n) = special_to_buf_array(c, mods, escape_ks);
+    if simplified && let Some(slot) = did_simplify {
+        *slot = true;
+    }
+    // SAFETY: `after <= src_len` stays within the caller's source buffer, and `dst` has room for `n` bytes.
+    unsafe {
+        *srcp = base.add(after);
+        core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
+    }
     n as u32
-});
-entry!("find_special_key", entry_find_special_key,
-    (srcp: *mut *const u8, src_len: usize, modp: *mut i32, flags: i32, did_simplify: *mut bool) -> i32,
-    reovim_find_special_key(srcp, src_len, modp, flags, did_simplify));
+}
+
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; `dst` must have room for the encoded
+/// key sequence (up to 19 bytes).
+#[unsafe(export_name = "special_to_buf")]
+pub unsafe extern "C" fn entry_special_to_buf(
+    key: i32,
+    modifiers: i32,
+    escape_ks: bool,
+    dst: *mut u8,
+) -> u32 {
+    let (buf, n) = special_to_buf_array(key, modifiers, escape_ks);
+    // SAFETY: caller guarantees `dst` has room for at least `n` writable bytes.
+    unsafe { core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]) };
+    n as u32
+}
+
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; when `src_len > 0`, `*srcp` must be
+/// readable for `src_len` bytes.
+#[unsafe(export_name = "find_special_key")]
+pub unsafe extern "C" fn entry_find_special_key(
+    srcp: &mut *const u8,
+    src_len: usize,
+    modp: &mut i32,
+    flags: i32,
+    did_simplify: Option<&mut bool>,
+) -> i32 {
+    if src_len == 0 {
+        return 0;
+    }
+    let base = *srcp;
+    // SAFETY: caller guarantees `*srcp` is readable for `src_len` bytes.
+    let bytes = unsafe { core::slice::from_raw_parts(base, src_len) };
+    let Some((c, mods, after, simplified)) = find_special_key_default(bytes, flags) else {
+        return 0;
+    };
+    if simplified && let Some(slot) = did_simplify {
+        *slot = true;
+    }
+    *modp = mods;
+    // SAFETY: `after <= src_len` stays within the caller's source buffer.
+    *srcp = unsafe { base.add(after) };
+    c
+}
 entry_safe!("find_special_key_in_table", entry_find_special_key_in_table, (c: i32) -> i32,
     find_special_key_in_table(c));
 entry_safe!("get_special_key_code", entry_get_special_key_code, (name: CStrArg<'_>) -> i32,
@@ -1367,8 +1421,20 @@ pub unsafe extern "C" fn entry_replace_termcodes(
         None => ptr::null_mut(),
     }
 }
-entry!("add_char2buf", entry_add_char2buf, (c: i32, s: *mut u8) -> *mut u8,
-    text_unicode::reovim_text_add_keychar(c, s, 128, 254, 88));
+
+/// # Safety
+/// Retains the C entry point of the retired `keycodes.c`; `s` must have room for the escaped
+/// UTF-8 encoding of `c` (up to 18 bytes).
+#[unsafe(export_name = "add_char2buf")]
+pub unsafe extern "C" fn entry_add_char2buf(c: i32, s: *mut u8) -> *mut u8 {
+    let mut buf = [0u8; 18];
+    let n = text_unicode::add_keychar_into(c, &mut buf, 128, 254, 88);
+    // SAFETY: caller guarantees `s` has room for at least `n` writable bytes.
+    unsafe {
+        core::slice::from_raw_parts_mut(s, n).copy_from_slice(&buf[..n]);
+        s.add(n)
+    }
+}
 entry_safe!("vim_strsave_escape_ks", entry_vim_strsave_escape_ks, (p: CStrArg<'_>) -> *mut u8, {
     let src = p.text().to_bytes();
     let mut out = vec![0u8; src.len() * 4 + 1];

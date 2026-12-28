@@ -278,15 +278,6 @@ fn parse_mod_prefix(prefix: &[u8]) -> Option<i32> {
     Some(mods)
 }
 
-fn number(bytes: &[u8], out: &mut u64) -> i32 {
-    if let Some((len, value)) = text::str2nr_unsigned(bytes, 15, true) {
-        *out = value;
-        len as i32
-    } else {
-        0
-    }
-}
-
 pub fn reovim_name_to_mod_mask(c: i32) -> i32 {
     name_to_mod_mask(c)
 }
@@ -303,20 +294,6 @@ pub fn get_special_key_code(bytes: &[u8]) -> i32 {
         len += 1;
     }
     get_special_key_code_slice(&bytes[..len])
-}
-
-/// # Safety
-/// `name` is a readable NUL-terminated string.
-pub unsafe fn reovim_get_special_key_code(name: *const u8) -> i32 {
-    // SAFETY: `name` is NUL-terminated; scanning stops at NUL or after 20 bytes.
-    let bytes = unsafe {
-        let mut len = 0usize;
-        while *name.add(len) != 0 && (len < 4 || ident(*name.add(len))) && len < 20 {
-            len += 1;
-        }
-        core::slice::from_raw_parts(name, len)
-    };
-    get_special_key_code_slice(bytes)
 }
 
 #[inline]
@@ -468,115 +445,39 @@ fn cluster_len_default(tail: &[u8], bounded: bool) -> usize {
     cluster_len_with_arabic(tail, bounded, crate::live_state::arabic_shaping())
 }
 
-/// # Safety
-/// `*srcp` is readable for `len` bytes; `srcp`, `modp` are writable; `did` is null or writable.
-pub unsafe fn reovim_find_special_key(
-    srcp: *mut *const u8,
-    len: usize,
-    modp: *mut i32,
-    flags: i32,
-    did: *mut bool,
-) -> i32 {
-    // SAFETY: `*srcp` is readable for `len` bytes; output pointers obey the pinned C contract.
-    unsafe {
-        if len == 0 {
-            return 0;
-        }
-        let base = *srcp;
-        let bytes = core::slice::from_raw_parts(base, len);
-        let Some((c, mods, after, simplified)) = find_special_key_slice(
-            bytes,
-            flags,
-            cluster_len_default,
-            |tail| {
-                let mut val = 0u64;
-                let n = number(tail, &mut val);
-                if n == 0 {
-                    None
-                } else {
-                    Some((n as usize, val))
-                }
-            },
-            || retired::host::message(c"E474: Invalid argument"),
-        ) else {
-            return 0;
-        };
-        if simplified && !did.is_null() {
-            *did = true;
-        }
-        *modp = mods;
-        *srcp = base.add(after);
-        c
-    }
-}
-
-/// # Safety
-/// `*srcp` is readable for `len` bytes; `dst` has room for the encoded key sequence.
-pub unsafe fn reovim_trans_special(
-    srcp: *mut *const u8,
-    len: usize,
-    dst: *mut u8,
-    flags: i32,
-    escape: bool,
-    did: *mut bool,
-) -> u32 {
-    let mut mods = 0;
-    // SAFETY: caller upholds `find_special_key` and `special_to_buf` pointer contracts.
-    unsafe {
-        let c = reovim_find_special_key(srcp, len, &mut mods, flags, did);
-        if c == 0 {
-            0
-        } else {
-            let (buf, n) = special_to_buf_array(c, mods, escape);
-            core::slice::from_raw_parts_mut(dst, n).copy_from_slice(&buf[..n]);
-            n as u32
-        }
-    }
+/// Finds the special `<...>` key at the start of `bytes` using the live editor host callbacks.
+/// Returns `Some((key_code, mods, consumed_bytes, did_simplify))`.
+pub fn find_special_key_default(bytes: &[u8], flags: i32) -> Option<(i32, i32, usize, bool)> {
+    find_special_key_slice(
+        bytes,
+        flags,
+        cluster_len_default,
+        |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
+        || retired::host::message(c"E474: Invalid argument"),
+    )
 }
 
 /// The key and the modifiers that the `<...>` at the start of `src` names (`find_special_key()`).
 pub fn special_key_and_modifiers(src: &[u8], flags: i32) -> Option<(i32, i32)> {
-    let (key, modifiers, _, _) = find_special_key_slice(
-        src,
-        flags,
-        cluster_len_default,
-        |tail| {
-            let mut value = 0;
-            let length = number(tail, &mut value);
-            (length != 0).then_some((length as usize, value))
-        },
-        || retired::host::message(c"E474: Invalid argument"),
-    )?;
+    let (key, modifiers, _, _) = find_special_key_default(src, flags)?;
     Some((key, modifiers))
 }
 
 /// The length of the `<...>` at the start of `src`, if it names a key.
 pub fn special_key_slice(src: &[u8], flags: i32) -> Option<usize> {
-    let (key, _, after, _) = find_special_key_slice(
-        src,
-        flags,
-        cluster_len_default,
-        |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
-        || retired::host::message(c"E474: Invalid argument"),
-    )?;
+    let (key, _, after, _) = find_special_key_default(src, flags)?;
     (key != 0).then_some(after)
 }
 
-/// [`reovim_trans_special`] on slices: writes the key that the `<...>` at the start of `src` names
-/// to `dst` (9 bytes are enough without `escape`) and returns the lengths read and written.
+/// Translates the `<...>` key sequence at the start of `src` into `dst` (9 bytes are enough
+/// without `escape`) and returns `(consumed_bytes, written_bytes)`.
 pub fn trans_special_slice(
     src: &[u8],
     flags: i32,
     escape: bool,
     dst: &mut [u8],
 ) -> Option<(usize, usize)> {
-    let (c, mods, after, _) = find_special_key_slice(
-        src,
-        flags,
-        cluster_len_default,
-        |tail| text::str2nr_unsigned(tail, 15, true).filter(|&(len, _)| len != 0),
-        || retired::host::message(c"E474: Invalid argument"),
-    )?;
+    let (c, mods, after, _) = find_special_key_default(src, flags)?;
     let written = if c == 0 {
         0
     } else {

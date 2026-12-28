@@ -6,8 +6,7 @@ const STDIN: i32 = 0;
 
 /// Set whether reads from the terminal block, as other programs sharing it expect.
 pub(super) fn set_blocking(blocking: bool) {
-    // SAFETY: it is the open descriptor that the input stream reads.
-    unsafe { crate::event::stream::set_blocking(STDIN, blocking) };
+    crate::event::stream::set_blocking(STDIN, blocking);
 }
 
 /// The tty's erase character as it was at the first call, or no text when it has none.

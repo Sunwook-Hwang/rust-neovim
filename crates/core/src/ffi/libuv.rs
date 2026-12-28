@@ -294,6 +294,54 @@ impl FsReqBuf {
     }
 }
 
+/// Length parameter for `uv_tcp_getsockname` initialized to `size_of::<SocketStorage>()`.
+/// Private field prevents safe code from passing a buffer length larger than `SocketStorage`.
+#[repr(transparent)]
+pub(crate) struct SockLen(core::ffi::c_int);
+
+impl SockLen {
+    #[inline]
+    pub(crate) const fn for_storage() -> Self {
+        Self(core::mem::size_of::<SocketStorage>() as core::ffi::c_int)
+    }
+
+    #[inline]
+    pub(crate) fn len(self) -> Option<usize> {
+        usize::try_from(self.0)
+            .ok()
+            .filter(|&n| n <= core::mem::size_of::<SocketStorage>())
+    }
+}
+
+/// Zero-initialized, aligned `uv_getaddrinfo_t` storage for synchronous `uv_getaddrinfo`.
+/// Private fields prevent safe code from forging `addrinfo` pointers.
+#[repr(C, align(16))]
+pub struct GetAddrInfoReqBuf {
+    _prefix: [u8; 144],
+    addrinfo: *mut c_void,
+    _tail: [u8; 104],
+}
+
+const _: () = assert!(core::mem::offset_of!(GetAddrInfoReqBuf, addrinfo) == 144);
+
+impl GetAddrInfoReqBuf {
+    #[inline]
+    pub fn zeroed() -> Self {
+        const UV_GETADDRINFO: i32 = 8;
+        debug_assert!(uv_req_size(UV_GETADDRINFO) <= core::mem::size_of::<Self>());
+        Self {
+            _prefix: [0; 144],
+            addrinfo: core::ptr::null_mut(),
+            _tail: [0; 104],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn into_addrinfo(self) -> *mut c_void {
+        self.addrinfo
+    }
+}
+
 /// Safe `struct addrinfo` hints block whose pointer fields are permanently null.
 #[repr(C)]
 pub struct AddrHintsNative {
@@ -554,6 +602,15 @@ unsafe extern "C" {
         hints: *const c_void,
     ) -> i32;
     #[link_name = "uv_getaddrinfo"]
+    pub safe fn uv_getaddrinfo_sync(
+        loop_: Loop<'_>,
+        req: &mut GetAddrInfoReqBuf,
+        cb: SyncNull,
+        node: CStrArg<'_>,
+        service: Option<CStrArg<'_>>,
+        hints: &AddrHintsNative,
+    ) -> i32;
+    #[link_name = "uv_getaddrinfo"]
     pub safe fn uv_getaddrinfo_async(
         loop_: Loop<'_>,
         req: ReadyReq<'_, GetAddrInfoReq>,
@@ -611,10 +668,10 @@ unsafe extern "C" {
         addr: &SocketStorage,
         cb: OnDone,
     ) -> i32;
-    pub(crate) fn uv_tcp_getsockname(
+    pub(crate) safe fn uv_tcp_getsockname(
         handle: Native<'_, Tcp>,
         name: &mut SocketStorage,
-        namelen: &mut core::ffi::c_int,
+        namelen: &mut SockLen,
     ) -> i32;
     pub safe fn uv_tcp_init(loop_: Loop<'_>, handle: Fresh<'_, Tcp>) -> i32;
     pub safe fn uv_tcp_nodelay(handle: Native<'_, Tcp>, enable: i32) -> i32;

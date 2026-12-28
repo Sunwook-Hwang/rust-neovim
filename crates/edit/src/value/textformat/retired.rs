@@ -35,7 +35,6 @@ pub(super) use crate::storage::undo::retired::{
     entry_u_save as u_save, entry_u_save_cursor as u_save_cursor,
 };
 pub(super) use crate::text::strings_retired::xstrnsave;
-pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 pub(super) use crate::value::cindent::retired::{

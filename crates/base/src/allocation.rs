@@ -277,8 +277,7 @@ pub mod ops {
 
     #[inline(always)]
     pub fn exit(msg: &CStr) -> ! {
-        // SAFETY: `msg` is a valid NUL-terminated C string.
-        unsafe { crate::upcalls::preserve_exit(msg.as_ptr()) }
+        crate::upcalls::preserve_exit(Some(crate::cstr_arg::CStrArg::new(msg)))
     }
 
     #[inline(always)]

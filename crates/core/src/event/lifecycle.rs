@@ -89,31 +89,28 @@ pub fn reovim_event_teardown() -> bool {
 
 /// Runs the main-thread process exit sequence with native event and platform terminal teardown.
 pub fn reovim_os_exit(status: i32, teardown: fn() -> bool, drain_output: fn()) -> i32 {
-    // SAFETY: Called once during process exit on the main thread with valid teardown callbacks.
-    unsafe {
-        reovim_base::editor_globals::set_exiting(true);
-        let client_id = ui_client_channel_id();
-        let client_status = if client_id != 0 {
-            ui_client_stop();
-            reovim_base::editor_globals::ui_client_exit_status()
-        } else {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-            ui_call_stop();
-            0
-        };
-        let teardown_ok = teardown();
-        let final_status = resolve_exit_status(status, client_id, client_status, teardown_ok);
-        // Teardown can dispatch queued events. Read the live channel again.
-        if ui_client_channel_id() != 0 {
-            drain_output();
-        } else {
-            reovim_upcall_l2s_ml_close_all(true);
-        }
-        if used_stdin() {
-            stream::set_blocking(0, true);
-        }
-        final_status
+    reovim_base::editor_globals::set_exiting(true);
+    let client_id = ui_client_channel_id();
+    let client_status = if client_id != 0 {
+        ui_client_stop();
+        reovim_base::editor_globals::ui_client_exit_status()
+    } else {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+        ui_call_stop();
+        0
+    };
+    let teardown_ok = teardown();
+    let final_status = resolve_exit_status(status, client_id, client_status, teardown_ok);
+    // Teardown can dispatch queued events. Read the live channel again.
+    if ui_client_channel_id() != 0 {
+        drain_output();
+    } else {
+        reovim_upcall_l2s_ml_close_all(true);
     }
+    if used_stdin() {
+        stream::set_blocking(0, true);
+    }
+    final_status
 }
 
 pub mod leave;

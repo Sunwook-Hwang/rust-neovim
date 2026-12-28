@@ -20,10 +20,8 @@ pub use io::*;
 pub use super::handles::process::{ChildIo, Command, ProcessHandle, text_addresses};
 pub use super::terminal_output::TerminalOutput;
 pub use ffi::{
-    uv_close as close_handle, uv_is_closing as handle_is_closing, uv_loop_close as close_loop,
-    uv_loop_init as init_loop, uv_pipe_init as init_pipe, uv_pipe_open as open_pipe,
+    uv_close as close_handle, uv_is_closing as handle_is_closing, uv_loop_init as init_loop,
     uv_print_all_handles as print_all_handles, uv_run as run_loop, uv_spawn as spawn_process,
-    uv_tty_get_winsize as tty_size, uv_tty_init as init_tty, uv_tty_set_mode as set_tty_mode,
 };
 
 #[cfg(windows)]
@@ -33,8 +31,6 @@ pub use crate::runtime_rs::uv::native::helpers::{
     pipe_owned, uv_disable_stdio_inheritance as disable_stdio_inheritance,
     uv_guess_handle as guess_handle,
 };
-
-use ffi::{uv_getaddrinfo as lookup_native_addresses, uv_write as write_native_buffers};
 
 pub fn reset_tty_mode() -> i32 {
     ffi::uv_tty_reset_mode()
@@ -50,6 +46,6 @@ pub fn raw_loop(owner: *mut c_void) -> *mut c_void {
     owner
 }
 
-pub unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
+pub fn set_blocking(fd: i32, blocking: bool) -> i32 {
     super::terminal_output::set_pipe_blocking(fd, blocking)
 }

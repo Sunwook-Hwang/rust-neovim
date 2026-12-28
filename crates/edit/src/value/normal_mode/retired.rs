@@ -237,7 +237,6 @@ use crate::storage::undo::retired::entry_u_save as u_save;
 use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
 use crate::storage::undo::retired::entry_u_savesub as u_savesub;
 pub(super) use crate::storage::undo::retired::entry_u_undo as u_undo;
-use crate::text_unicode::entry_vim_strchr as vim_strchr;
 use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
 use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_refresh as terminal_check_refresh;

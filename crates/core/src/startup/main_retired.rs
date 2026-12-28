@@ -15,7 +15,7 @@ use crate::event::lifecycle::{
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
 use crate::value::abi_types::CallbackReader;
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_int};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf, win};
 
@@ -533,9 +533,8 @@ pub extern "C" fn getout(exitval: c_int) -> ! {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
-    // SAFETY: Caller passes a valid NUL-terminated error message (or NULL).
-    unsafe { reovim_preserve_exit(errmsg) }
+pub extern "C" fn preserve_exit(errmsg: Option<reovim_base::cstr_arg::CStrArg<'_>>) -> ! {
+    reovim_preserve_exit(errmsg)
 }
 
 pub(crate) fn exit_set_status(status: c_int) {

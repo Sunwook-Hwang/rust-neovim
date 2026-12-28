@@ -1167,7 +1167,7 @@ safe_export!(reovim_set_context_in_set_cmd, (xp:&Expand,argument:&CStr,option_fl
     let terminal;
     match lhs.name {
         SetOptionName::SpecialKey { .. } => {
-            let key = crate::keycodes::reovim_get_special_key_code(argument.as_ptr().cast::<u8>().add(name + 1));
+            let key = crate::keycodes::get_special_key_code(&text[name + 1..]);
             if key == 0 {
                 xp.context.set(expand::NOTHING);
                 return;

@@ -374,10 +374,16 @@ struct NativeAddrinfo {
     next: *const Self,
 }
 
-struct ResolvedAddresses(*mut c_void);
+pub(super) struct ResolvedAddresses(*mut c_void);
 
 impl ResolvedAddresses {
-    fn decode(&self) -> Vec<AddrInfo> {
+    /// Takes ownership of the `addrinfo` list populated by a successful synchronous
+    /// `uv_getaddrinfo` call into a private [`ffi::GetAddrInfoReqBuf`].
+    pub(super) fn from_sync_req(req: ffi::GetAddrInfoReqBuf) -> Self {
+        Self(req.into_addrinfo())
+    }
+
+    pub(super) fn decode(&self) -> Vec<AddrInfo> {
         let mut next = self.0.cast::<NativeAddrinfo>().cast_const();
         let mut found = Vec::new();
         while !next.is_null() {

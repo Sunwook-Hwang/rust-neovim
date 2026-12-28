@@ -40,11 +40,13 @@ impl SocketStorage {
     }
 
     /// The address that `fill` writes, given the room for it and its size.
-    pub(super) fn filled(fill: impl FnOnce(&mut Self, &mut i32) -> i32) -> Option<SocketAddr> {
+    pub(super) fn filled(
+        fill: impl FnOnce(&mut Self, &mut ffi::SockLen) -> i32,
+    ) -> Option<SocketAddr> {
         let mut storage = Self([0; 128]);
-        let mut len = storage.0.len() as i32;
+        let mut len = ffi::SockLen::for_storage();
         let status = fill(&mut storage, &mut len);
-        let len = usize::try_from(len).ok().filter(|_| status == 0)?;
+        let len = len.len().filter(|_| status == 0)?;
         decode_sockaddr_bytes(storage.0.get(..len)?)
     }
 }

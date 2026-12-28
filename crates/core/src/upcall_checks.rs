@@ -174,9 +174,9 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const u8) -> bool = crate::message::retired::emsg;
     // `preserve_exit` is defined `extern "C"` and declared `C-unwind` in L0 (it never
     // unwinds), so each side is pinned to the same parameter and return types.
-    let _: unsafe extern "C-unwind" fn(*const core::ffi::c_char) -> ! =
+    let _: extern "C-unwind" fn(Option<reovim_base::cstr_arg::CStrArg<'_>>) -> ! =
         reovim_base::upcalls::preserve_exit;
-    let _: unsafe extern "C" fn(*const core::ffi::c_char) -> ! =
+    let _: extern "C" fn(Option<reovim_base::cstr_arg::CStrArg<'_>>) -> ! =
         crate::startup::main_retired::preserve_exit;
     let _: fn(&[u8], &[u8]) -> i32 = reovim_base::upcalls::reovim_upcall_l0_compare_names;
     let _: fn(&[u8], &[u8]) -> i32 = crate::upcall_exports_l0::reovim_upcall_l0_compare_names;
@@ -184,10 +184,8 @@ const _: () = {
         reovim_base::upcalls::reovim_upcall_l0_array_warn;
     let _: unsafe extern "C-unwind" fn(i32, usize, usize) =
         crate::upcall_exports_l0::reovim_upcall_l0_array_warn;
-    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
-        reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes;
-    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
-        crate::upcall_exports_l0::reovim_upcall_l0_siemsg_bytes;
+    let _: fn(&[u8]) = reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes;
+    let _: fn(&[u8]) = crate::upcall_exports_l0::reovim_upcall_l0_siemsg_bytes;
     let _: unsafe extern "C-unwind" fn(i32) -> bool = reovim_base::upcalls::vim_isprintc;
     let _: unsafe extern "C" fn(i32) -> bool =
         crate::value::expression::text::retired::vim_isprintc;
@@ -215,10 +213,8 @@ const _: () = {
     let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> = reovim_base::upcalls::reovim_upcall_l0_getenv;
     let _: fn(&core::ffi::CStr) -> Option<Vec<u8>> =
         crate::upcall_exports_l0::reovim_upcall_l0_getenv;
-    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
-        reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
-    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
-        crate::upcall_exports_l0::reovim_upcall_l0_semsg_bytes;
+    let _: fn(&[u8]) = reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
+    let _: fn(&[u8]) = crate::upcall_exports_l0::reovim_upcall_l0_semsg_bytes;
     #[cfg(windows)]
     let _: unsafe extern "C-unwind" fn(*const u16, i32, *mut *mut u8) -> i32 =
         reovim_base::upcalls::reovim_upcall_l0_utf16_to_utf8;

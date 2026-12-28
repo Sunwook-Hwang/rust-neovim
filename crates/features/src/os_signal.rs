@@ -213,28 +213,27 @@ fn signal_name(signum: i32) -> &'static CStr {
 }
 
 fn deadly_signal(signum: i32) -> ! {
-    // SAFETY: Fatal signal handler sets v:dying and exits on the editor thread.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
-        reovim_base::editor_globals::set_v_dying(1);
-        let name = signal_name(signum);
-        crate::logging::log_line(
-            2,
-            c"deadly_signal",
-            line!(),
-            true,
-            format_args!("got signal {signum} ({})", name.to_string_lossy()),
-        );
-        let mut message = [0; IOSIZE];
-        format_deadly_signal_msg(&mut message, name.to_bytes());
-        if reovim_base::option_values::AUTOWRITEALL.get()
-            && signum != SIGNAL_NUMBERS[INT]
-            && signum != SIGNAL_NUMBERS[TERM]
-        {
-            reovim_upcall_l4e_cmd_autowrite_all();
-        }
-        reovim_preserve_exit(message.as_ptr().cast())
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
+    reovim_base::editor_globals::set_v_dying(1);
+    let name = signal_name(signum);
+    crate::logging::log_line(
+        2,
+        c"deadly_signal",
+        line!(),
+        true,
+        format_args!("got signal {signum} ({})", name.to_string_lossy()),
+    );
+    let mut message = [0; IOSIZE];
+    let len = format_deadly_signal_msg(&mut message, name.to_bytes());
+    if reovim_base::option_values::AUTOWRITEALL.get()
+        && signum != SIGNAL_NUMBERS[INT]
+        && signum != SIGNAL_NUMBERS[TERM]
+    {
+        reovim_upcall_l4e_cmd_autowrite_all();
     }
+    let msg = CStr::from_bytes_with_nul(&message[..=len])
+        .expect("format_deadly_signal_msg terminates with NUL");
+    reovim_preserve_exit(Some(reovim_base::cstr_arg::CStrArg::new(msg)))
 }
 
 fn on_signal(signum: i32) {

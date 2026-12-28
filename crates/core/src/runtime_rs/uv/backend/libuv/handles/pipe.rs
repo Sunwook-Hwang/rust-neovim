@@ -320,8 +320,7 @@ impl StreamHandle {
         }
         SocketStorage::filled(|storage, len| {
             with_active_native::<Tcp, _>(self.id, |socket| {
-                // SAFETY: an active socket; `len` is initialized to `SocketStorage` size.
-                unsafe { ffi::uv_tcp_getsockname(socket, storage, len) }
+                ffi::uv_tcp_getsockname(socket, storage, len)
             })
             .unwrap_or(INVALID.0)
         })

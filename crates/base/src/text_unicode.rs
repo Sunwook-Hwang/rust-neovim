@@ -4,7 +4,6 @@ use crate::render::decode_bounded;
 use crate::unicode::{char_encoded_len, char2bytes_slice};
 use crate::utf8::{byte_length_slice, decode_bounded_slice, decode_with_length_slice, lead_length};
 use crate::utf8proc::fold_single;
-use std::ptr;
 
 // Borrow the platform's optimized, page-safe byte search for ASCII needles.
 use crate::ffi::libc_ext::strnlen;
@@ -408,24 +407,6 @@ pub fn add_keychar_into(c: i32, out: &mut [u8], special: u8, ks: u8, filler: u8)
     w
 }
 
-/// # Safety
-/// out has enough writable bytes for c's escaped legacy UTF-8 encoding (at most 18).
-pub unsafe fn reovim_text_add_keychar(
-    c: i32,
-    out: *mut u8,
-    special: i32,
-    ks: i32,
-    filler: i32,
-) -> *mut u8 {
-    let mut buf = [0u8; 18];
-    let n = add_keychar_into(c, &mut buf, special as u8, ks as u8, filler as u8);
-    // SAFETY: caller supplies at least `n` writable bytes at `out`.
-    unsafe {
-        core::slice::from_raw_parts_mut(out, n).copy_from_slice(&buf[..n]);
-        out.add(n)
-    }
-}
-
 /// Safe slice key-escaping into `dst` (which must have length >= `src.len() * 4 + 1`).
 /// Writes a trailing NUL byte and returns the number of non-NUL bytes written.
 pub fn escape_keys_into(src: &[u8], dst: &mut [u8], special: u8, ks: u8, filler: u8) -> usize {
@@ -515,19 +496,6 @@ pub fn find_char_offset(haystack: &[u8], c: i32) -> Option<usize> {
     haystack.windows(n).position(|w| w == pat)
 }
 
-/// # Safety
-/// p is terminated; the return pointer is null or aliases p.
-pub unsafe extern "C" fn entry_vim_strchr(p: *const u8, c: i32) -> *mut u8 {
-    if c <= 0 {
-        return ptr::null_mut();
-    }
-    // SAFETY: `p` is NUL-terminated; returned offset is within `haystack.len()`.
-    unsafe {
-        let haystack = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        find_char_offset(haystack, c).map_or(ptr::null_mut(), |off| p.add(off).cast_mut())
-    }
-}
-pub use entry_vim_strchr as reovim_text_strchr;
 #[inline]
 fn unquote_needed(bytes: &[u8]) -> (usize, usize) {
     let prefix = bytes.iter().position(|&b| b == b'"').unwrap_or(bytes.len());

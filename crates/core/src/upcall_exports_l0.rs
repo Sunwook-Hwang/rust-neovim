@@ -32,15 +32,9 @@ pub extern "C-unwind" fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usi
     }
 }
 
-/// # Safety
-/// `ptr` must point to `len` readable bytes (UTF-8 error message for `siemsg_bytes`).
 #[unsafe(export_name = "reovim_upcall_l0_siemsg_bytes")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize) {
-    // SAFETY: caller guarantees `ptr` addresses `len` readable bytes.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        crate::message::siemsg_bytes(bytes);
-    }
+pub fn reovim_upcall_l0_siemsg_bytes(bytes: &[u8]) {
+    crate::message::siemsg_bytes(bytes);
 }
 
 #[unsafe(export_name = "reovim_upcall_l0_compare_names")]
@@ -55,15 +49,9 @@ pub fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>> {
     crate::environment::access::getenv_bytes(name)
 }
 
-/// # Safety
-/// `ptr` must point to `len` readable bytes (UTF-8 error message for `semsg_bytes`).
 #[unsafe(export_name = "reovim_upcall_l0_semsg_bytes")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize) {
-    // SAFETY: caller guarantees `ptr` addresses `len` readable bytes.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(ptr, len);
-        crate::message::semsg_bytes(bytes);
-    }
+pub fn reovim_upcall_l0_semsg_bytes(bytes: &[u8]) {
+    crate::message::semsg_bytes(bytes);
 }
 
 /// # Safety

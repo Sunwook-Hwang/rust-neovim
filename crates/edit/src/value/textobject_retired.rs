@@ -23,7 +23,6 @@ pub(crate) use crate::search::patterns::retired::{
 pub(crate) use crate::storage::memline::native::{
     dec, decl, gchar_pos, inc, incl, ml_get, ml_get_len, ml_get_pos,
 };
-pub(crate) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 pub(crate) use crate::value::indent::retired::entry_inindent as inindent;

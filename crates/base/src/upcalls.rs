@@ -5,7 +5,7 @@
 //! All four run only on the allocator's out-of-memory path. Signatures are checked at
 //! compile time in `reovim-core`'s `upcall_checks.rs`.
 
-use core::ffi::c_char;
+use crate::cstr_arg::CStrArg;
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "Rust" {
@@ -13,6 +13,10 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l0_getenv(name: &core::ffi::CStr) -> Option<Vec<u8>>;
     /// How two file names compare, with 'fileignorecase' and the separators of this system.
     pub safe fn reovim_upcall_l0_compare_names(first: &[u8], second: &[u8]) -> i32;
+    /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.
+    pub safe fn reovim_upcall_l0_siemsg_bytes(text: &[u8]);
+    /// `semsg_bytes(...)` callback for error reporting.
+    pub safe fn reovim_upcall_l0_semsg_bytes(text: &[u8]);
 }
 
 unsafe extern "C-unwind" {
@@ -24,19 +28,15 @@ unsafe extern "C-unwind" {
     pub fn emsg(text: *const u8) -> bool;
     /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or
     /// unwinds, so calling it through a `C-unwind` declaration is sound.
-    pub fn preserve_exit(errmsg: *const c_char) -> !;
+    pub safe fn preserve_exit(errmsg: Option<CStrArg<'_>>) -> !;
     /// `WLOG(...)` callback for `garray_retired::reovim_array_warn`.
     pub safe fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
-    /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.
-    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     /// `vim_isprintc(c)` of `value/expression/text_retired.rs`.
     pub safe fn vim_isprintc(c: i32) -> bool;
     /// `get_var_value(name)` callback for `keycodes_retired`.
     pub fn reovim_upcall_l4e_v_get_var_value(name: *const u8) -> *mut u8;
     /// Writes the text shown for `c` into `text`, up to a NUL.
     pub safe fn reovim_upcall_l4e_t_transchar(c: i32, text: &mut [u8; 11]);
-    /// `semsg_bytes(ptr, len)` callback for `environment_{identity,users}` on Windows.
-    pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
     /// `utf16_to_utf8(...)` callback for `environment_{identity,users}` on Windows.
     #[cfg(windows)]
     pub fn reovim_upcall_l0_utf16_to_utf8(
@@ -48,8 +48,7 @@ unsafe extern "C-unwind" {
 
 /// Emits an error message already in its final form (nvim's `semsg`).
 pub fn semsg(text: &[u8]) {
-    // SAFETY: `text` is a readable slice for the duration of the upcall.
-    unsafe { reovim_upcall_l0_semsg_bytes(text.as_ptr(), text.len()) };
+    reovim_upcall_l0_semsg_bytes(text);
 }
 
 /// Emits an error message (nvim's `emsg`).
@@ -59,8 +58,7 @@ pub fn emsg_cstr(msg: &core::ffi::CStr) {
 
 /// Emits an internal error message (nvim's `siemsg`).
 pub fn siemsg(text: &[u8]) {
-    // SAFETY: `text` is a readable slice for the duration of the upcall.
-    unsafe { reovim_upcall_l0_siemsg_bytes(text.as_ptr(), text.len()) };
+    reovim_upcall_l0_siemsg_bytes(text);
 }
 
 /// Emits an internal error message (nvim's `iemsg`).

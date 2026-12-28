@@ -210,8 +210,9 @@ pub(super) fn current_modifiers_text() -> Vec<u8> {
 
 /// Ends the editor, and keeps its swap files, when Lua has no memory for a callback.
 pub(super) fn exit_out_of_memory() {
-    // SAFETY: The text is static.
-    unsafe { preserve_exit(reovim_base::errors::E_OUTOFMEM.as_ptr().cast()) }
+    preserve_exit(Some(reovim_base::cstr_arg::CStrArg::new(
+        reovim_base::errors::E_OUTOFMEM,
+    )))
 }
 
 /// Ends the thread of a worker, whose Lua state is closed.

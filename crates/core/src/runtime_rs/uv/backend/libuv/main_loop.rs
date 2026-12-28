@@ -30,7 +30,7 @@ thread_local! {
     static LIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-fn with_live<T>(call: impl FnOnce(Loop<'_>) -> T) -> T {
+pub(super) fn with_live<T>(call: impl FnOnce(Loop<'_>) -> T) -> T {
     assert!(LIVE.get(), "the main loop does not run in this thread");
     let raw = NonNull::new(raw_main_loop()).expect("the main loop is a static");
     // SAFETY: `LIVE` guarantees `init` initialized the main loop and `close` has not closed it.
