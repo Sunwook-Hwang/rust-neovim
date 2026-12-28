@@ -11,14 +11,10 @@ use core::{
     ffi::{CStr, c_void},
     mem::ManuallyDrop,
 };
+use reovim_base::typed_refs::buf;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, win,
 };
-
-const BUF_SIGN_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12432);
-const BUF_SIGN_COUNT: FieldOffset<BufferTag, [i32; 9]> = FieldOffset::new(12440);
-const BUF_SIGN_COUNT_0: FieldOffset<BufferTag, i32> = FieldOffset::new(12440);
-const BUF_SIGN_AUTO: FieldOffset<BufferTag, bool> = FieldOffset::new(12476);
 
 pub use crate::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
@@ -754,8 +750,8 @@ fn remove_sign(buffer: &mut LiveBufferMut<'_>, row1: i32, row2: i32) {
         buf_signcols_count_range(buffer, row1, row2, SignRecount::Added(-1));
     } else {
         recompute_number_width(buffer.as_ref(), true);
-        buffer.write(BUF_SIGN_COUNT_0, 0);
-        buffer.write(BUF_SIGN_MAX, 0);
+        buffer.write(buf::SIGN_COUNT.element(0), 0);
+        buffer.write(buf::SIGN_MAX, 0);
     }
 }
 /// Redraws what `decor` was seen in, takes its signs out of the counts and frees it if `free` is set.
@@ -1997,7 +1993,7 @@ pub fn buf_signcols_count_range(
     recount: SignRecount,
 ) {
     let buf_ref = buffer.as_ref();
-    if !buf_ref.read(BUF_SIGN_AUTO) || row2 < row1 || buf_ref.extmark_meta()[3] == 0 {
+    if !buf_ref.read(buf::SIGN_AUTO) || row2 < row1 || buf_ref.extmark_meta()[3] == 0 {
         return;
     }
     let mut counts = vec![0i32; (row2 + 1 - row1) as usize];
@@ -2028,11 +2024,11 @@ pub fn buf_signcols_count_range(
             itr_next_filter(tree, &mut iterator, row2 + 1, 0, &SIGN_TEXT_FILTER);
         }
     });
-    let mut histogram = buffer.read(BUF_SIGN_COUNT);
-    let mut maximum = buffer.read(BUF_SIGN_MAX);
+    let mut histogram = buffer.read(buf::SIGN_COUNT);
+    let mut maximum = buffer.read(buf::SIGN_MAX);
     update_signcol_histogram(&mut histogram, &mut maximum, &counts, recount);
-    buffer.write(BUF_SIGN_COUNT, histogram);
-    buffer.write(BUF_SIGN_MAX, maximum);
+    buffer.write(buf::SIGN_COUNT, histogram);
+    buffer.write(buf::SIGN_MAX, maximum);
 }
 /// One of the lines of a virtual text.
 pub struct ShownLine {

@@ -7,9 +7,6 @@ use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
 
-/// `b_p_ci`: `'copyindent'`.
-const BUF_COPYINDENT: FieldOffset<BufferTag, i32> = FieldOffset::new(10132);
-
 struct Work {
     saved: *mut u8,
     extra: *mut u8,
@@ -271,13 +268,8 @@ fn adjust_leader_indent_and_trim(
     (lead_len, new_indent, extra_space)
 }
 
-fn indentation(buf: LiveBuffer<'_>, text: *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `text` is NUL-terminated and `buf` is live.
-    unsafe { retired::size_ts(text, buf.read(buf::TABSTOP_VALUE), buf.read(buf::TABSTOPS)) }
-}
-
 fn current_indent(buf: LiveBuffer<'_>) -> i32 {
-    indentation(buf, memline::reovim_ml_get(cursor().line))
+    memline::with_buf_line(buf, cursor().line, |line| buf.indent_cells(line))
 }
 
 fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, do_si: bool) {
@@ -291,7 +283,7 @@ fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, d
         if buf.read(buf::AUTOINDENT) == 0 && !do_si {
             return;
         }
-        w.new_indent = indentation(buf, w.saved);
+        w.new_indent = buf.indent_cells(core::ffi::CStr::from_ptr(w.saved.cast()).to_bytes());
         if w.new_indent == 0 && flags & 0x10 == 0 {
             w.new_indent = second;
         }
@@ -580,7 +572,7 @@ fn comment(
                     w.allocated[pos] = 0;
                 }
                 if buf.read(buf::AUTOINDENT) != 0 || do_si {
-                    w.new_indent = indentation(buf, w.allocated.as_ptr().cast_mut());
+                    w.new_indent = buf.indent_cells(&w.allocated);
                 }
                 let (trimmed_len, adjusted_indent, next_extra_space) =
                     adjust_leader_indent_and_trim(
@@ -835,7 +827,7 @@ pub fn open_line(dir: i32, flags: i32, second: i32, did_comment: Option<&mut boo
                     }
                     w.new_indent += sw;
                 }
-                if super::curbuf().read(BUF_COPYINDENT) != 0 {
+                if super::curbuf().read(buf::COPYINDENT) != 0 {
                     retired::copy_indent(w.new_indent, w.saved);
                     super::curbuf_mut().write(buf::PRESERVEINDENT, 1);
                 } else {

@@ -569,6 +569,7 @@ fn linesize(
         let text = &line[..line.len().min(limit_bytes.saturating_add(16))];
         let text = crate::storage::memline::line_text(text);
         let buffer = win_buffer(win);
+        let vartabs = buffer.tabstops();
         let arabic = crate::value::mbyte::arabic_shaping();
         return crate::value::mbyte::with_width_table(|&width_table| {
             let config = crate::render::LineConfig {
@@ -577,7 +578,7 @@ fn linesize(
                 width1,
                 width2,
                 tabstop: buffer.read(buf::TABSTOP_VALUE),
-                vartabs: buffer.tabstops(),
+                vartabs: &vartabs,
                 width_table,
             };
             crate::render::linesize_slice(
@@ -794,7 +795,7 @@ fn vcol_cache_key(
     };
     let win_handle = win.read(win::HANDLE);
     let list = win.read(win::LIST);
-    if !b.read(buf::TABSTOPS).is_null() {
+    if !b.tabstops().is_empty() {
         return None;
     }
     let display_width = crate::value::mbyte::display_width_key();

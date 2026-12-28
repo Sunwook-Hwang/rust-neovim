@@ -15,6 +15,7 @@ use core::{
 use reovim_base::key_input::{self, MAX_MAPPING, Typeahead};
 use reovim_base::key_text::merge_ctrl_modifiers;
 use reovim_base::live_state::{MappingOff, mode_state};
+use reovim_base::typed_refs::buf;
 use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 use std::rc::Rc;
 
@@ -691,13 +692,9 @@ fn next_key(advance: bool, mut polled: Option<NothingDue>) -> (i32, Option<Nothi
                 if mapped.unwrap_or_else(buffer::reovim_typebuf_maplen) != 0 {
                     super::os::reovim_line_breakcheck();
                 } else {
-                    const BUF_MAPPED: reovim_state::typed_refs::FieldOffset<
-                        reovim_state::typed_refs::BufferTag,
-                        i32,
-                    > = reovim_state::typed_refs::FieldOffset::new(super::os::BUFFER_MAPPED_OFFSET);
                     let local_control = crate::value::window::host::curbuf_live()
                         .expect("live curbuf")
-                        .read(BUF_MAPPED);
+                        .read(buf::MAPPED_CTRL_C);
                     if (reovim_base::editor_globals::mapped_ctrl_c() | local_control)
                         & state::reovim_get_real_state()
                         != 0

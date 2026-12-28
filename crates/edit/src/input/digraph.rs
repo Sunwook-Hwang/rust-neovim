@@ -10,12 +10,6 @@ use reovim_state::typed_refs::{
 };
 pub mod retired;
 
-const BUF_IMINSERT: FieldOffset<BufferTag, i64> = FieldOffset::new(retired::B_P_IMINSERT);
-const BUF_KMAP_STATE: FieldOffset<BufferTag, i16> = FieldOffset::new(retired::B_KMAP_STATE);
-const BUF_KMAP_GA: FieldOffset<BufferTag, GArray> = FieldOffset::new(retired::B_KMAP_GA);
-const BUF_KEYMAP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_KEYMAP);
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Digraph {
@@ -775,10 +769,10 @@ pub fn reovim_keymap_ga_clear(array: &mut GArray) {
 }
 pub fn reovim_keymap_unload() {
     let mut curbuf = curbuf_live_mut();
-    if curbuf.read(BUF_KMAP_STATE) & 2 == 0 {
+    if curbuf.read(buf::KEYMAP_STATE) & 2 == 0 {
         return;
     }
-    let array_ptr = curbuf.field_ptr(BUF_KMAP_GA);
+    let array_ptr = curbuf.field_ptr(buf::KEYMAP_ENTRIES);
     // SAFETY: Single-threaded editor runtime; `curbuf`'s keymap array and `p_cpo` are live globals.
     unsafe {
         let c_only_cpo = reovim_base::option_values::CPOPTIONS
@@ -805,14 +799,14 @@ pub fn reovim_keymap_unload() {
         reovim_keymap_ga_clear(&mut *array_ptr);
         drop(c_only_cpo);
         crate::garray::clear(array_ptr);
-        curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) & !2);
+        curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !2);
         redraw();
     }
 }
 pub fn reovim_keymap_init() -> *mut u8 {
     let mut curbuf = curbuf_live_mut();
-    curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) & !1);
-    let name_bytes = curbuf.read_cstr_bytes(BUF_KEYMAP).to_vec();
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !1);
+    let name_bytes = curbuf.read_cstr_bytes(buf::KEYMAP).to_vec();
     if name_bytes.is_empty() {
         let _ = curbuf;
         reovim_keymap_unload();
@@ -826,7 +820,7 @@ pub fn reovim_keymap_init() -> *mut u8 {
             Some(reovim_base::option_values::ENCODING.read().to_bytes()),
         );
         if retired::source_runtime(file.as_mut_ptr(), 0) == 0 {
-            let fallback_name = curbuf_live().read_cstr_bytes(BUF_KEYMAP);
+            let fallback_name = curbuf_live().read_cstr_bytes(buf::KEYMAP);
             let mut fallback = build_keymap_runtime_path(&fallback_name, None);
             if retired::source_runtime(fallback.as_mut_ptr(), 0) == 0 {
                 return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
@@ -845,9 +839,9 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
     unsafe {
         reovim_keymap_unload();
         let mut curbuf = curbuf_live_mut();
-        curbuf.write(BUF_KMAP_STATE, 0);
+        curbuf.write(buf::KEYMAP_STATE, 0);
         curbuf.write(
-            BUF_KMAP_GA,
+            buf::KEYMAP_ENTRIES,
             GArray {
                 len: 0,
                 maxlen: 0,
@@ -856,7 +850,7 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
                 data: ptr::null_mut(),
             },
         );
-        let array_ptr = curbuf.field_ptr(BUF_KMAP_GA);
+        let array_ptr = curbuf.field_ptr(buf::KEYMAP_ENTRIES);
         let c_only_cpo = reovim_base::option_values::CPOPTIONS
             .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
         while let Some(line) = source.next_line(0, 0, true) {
@@ -899,7 +893,7 @@ pub fn reovim_ex_loadkeymap(command: &crate::value::abi_types::Exarg) {
             }
         }
         drop(c_only_cpo);
-        curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) | 2);
+        curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) | 2);
         redraw();
     }
 }
@@ -922,7 +916,7 @@ pub unsafe fn reovim_get_keymap_str(
         let Some(buf_live) = win_live.buffer() else {
             return 0;
         };
-        if buf_live.read(BUF_IMINSERT) != 1 {
+        if buf_live.read(buf::INSERT_MODE) != 1 {
             return 0;
         }
         let old_buffer = reovim_base::live_state::current_buffer_ptr();
@@ -944,7 +938,7 @@ pub unsafe fn reovim_get_keymap_str(
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| {
                 let fresh_buf = win_live.buffer().expect("window has buffer");
-                let name = (fresh_buf.read(BUF_KMAP_STATE) & 2 != 0)
+                let name = (fresh_buf.read(buf::KEYMAP_STATE) & 2 != 0)
                     .then(|| fresh_buf.read_cstr(buf::KEYMAP))
                     .flatten();
                 name.as_deref().unwrap_or(c"lang").to_owned()

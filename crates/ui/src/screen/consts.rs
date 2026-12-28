@@ -14,8 +14,6 @@ pub(crate) const SPELL_CAPITAL_LINE: usize = 16;
 pub(crate) const DISPLAY_LASTLINE: u32 = 1;
 /// `kOptDyFlagTruncate`
 pub(crate) const DISPLAY_TRUNCATE: u32 = 2;
-/// `{ offsetof(win_T, w_old_visual_mode), offsetof(win_T, w_old_cursor_lnum), offsetof(win_T, w_old_visual_lnum), offsetof(win_T, w_old_visual_col), offsetof(win_T, w_old_curswant), offsetof(win_T, w_old_cursor_fcol), offsetof(win_T, w_old_cursor_lcol) }`
-pub(crate) const OLD_VISUAL_FIELDS: [usize; 7] = [164, 168, 180, 184, 188, 172, 176];
 /// `offsetof(win_T, w_ve_flags)`
 pub(crate) const WINDOW_VIRTUALEDIT: usize = 968;
 /// `kOptVeFlagAll`

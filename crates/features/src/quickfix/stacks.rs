@@ -14,7 +14,7 @@ use reovim_state::typed_refs::{FieldOffset, LiveWindow, LiveWindowMut, WindowTag
 use std::{collections::BTreeMap, rc::Rc};
 
 /// The number of the location stack of a window, 0 without one.
-pub(super) const WIN_LLIST: FieldOffset<WindowTag, usize> = FieldOffset::new(10928);
+pub(super) const WIN_LLIST: FieldOffset<WindowTag, usize> = win::LLIST;
 
 /// A place in a stack, and the list that is in it now. When a stack makes room its lists move to
 /// other places: a command that works on a place goes on with the list that is there then.

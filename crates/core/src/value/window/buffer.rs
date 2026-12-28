@@ -404,7 +404,7 @@ fn buflist_setfpos_live(
         };
         if line != 0 {
             info.write(
-                WININFO_MARK_POS_FIELD,
+                reovim_base::typed_refs::wininfo::POSITION,
                 reovim_base::Position {
                     line,
                     col,
@@ -614,30 +614,7 @@ fn value_change(text: Option<&CStr>, last: Option<&mut *mut u8>) -> bool {
         false
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BufferFileId {
-    inode: u64,
-    device: u64,
-}
-
-const BUF_FILE_ID_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::BufferTag,
-    BufferFileId,
-> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::buf::FILE_ID.offset());
-
-const WININFO_MARK_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::WinInfoTag,
-    crate::value::abi_types::Mark,
-> = reovim_base::typed_refs::FieldOffset::new(reovim_base::typed_refs::wininfo::MARK.offset());
-
-const WININFO_MARK_POS_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::WinInfoTag,
-    reovim_base::Position,
-> = reovim_base::typed_refs::FieldOffset::new(
-    reovim_base::typed_refs::wininfo::MARK.offset()
-        + reovim_base::typed_refs::fmark::POSITION.offset(),
-);
+pub use reovim_base::BufferFileId;
 
 /// Pure Safe Rust file-identity query returning `(inode, device)` when `path` exists.
 fn stat_file_id(path: &CStr) -> Option<BufferFileId> {
@@ -660,7 +637,7 @@ fn buf_set_file_id(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>)
         .and_then(|cstr| stat_file_id(&cstr));
     live_buf.write(buf::FILE_ID_VALID, file_id.is_some());
     if let Some(id) = file_id {
-        live_buf.write(BUF_FILE_ID_FIELD, id);
+        live_buf.write(reovim_base::typed_refs::buf::FILE_ID, id);
     }
 }
 fn buf_same_file_id_live(valid: bool, buf_id: BufferFileId, id: &BufferFileId) -> bool {
@@ -706,13 +683,13 @@ pub fn otherfile_buf(
         }
         if buf_same_file_id_live(
             b.read(buf::FILE_ID_VALID),
-            b.read(BUF_FILE_ID_FIELD),
+            b.read(reovim_base::typed_refs::buf::FILE_ID),
             target_id,
         ) {
             buf_set_file_id(reovim_base::typed_refs::LiveBufferMut::find(b.as_ptr()));
             if buf_same_file_id_live(
                 b.read(buf::FILE_ID_VALID),
-                b.read(BUF_FILE_ID_FIELD),
+                b.read(reovim_base::typed_refs::buf::FILE_ID),
                 target_id,
             ) {
                 return false;
@@ -1067,95 +1044,75 @@ fn free_buf_options_live(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     free_file: bool,
 ) {
-    use reovim_base::typed_refs::{BufferTag, FieldOffset};
+    use reovim_base::columns::Columns;
+    use reovim_base::typed_refs::{BufferTag, FieldOffset, buf, synblock};
     const FILE_STR_OPTS: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_FENC),
-        FieldOffset::new(super::CLEANUP_B_P_FF),
-        FieldOffset::new(super::CLEANUP_B_P_BH),
-        FieldOffset::new(crate::value::window::CLEANUP_B_P_BT),
+        buf::FILEENCODING,
+        buf::FORMAT,
+        buf::HIDDEN,
+        buf::BUFTYPE,
     ];
     const BUF_STR_OPTS_HEAD: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_DEF),
-        FieldOffset::new(super::CLEANUP_B_P_INC),
-        FieldOffset::new(super::CLEANUP_B_P_INEX),
-        FieldOffset::new(super::CLEANUP_B_P_INDE),
-        FieldOffset::new(super::CLEANUP_B_P_INDK),
-        FieldOffset::new(super::CLEANUP_B_P_FP),
-        FieldOffset::new(super::CLEANUP_B_P_FEX),
-        FieldOffset::new(super::CLEANUP_B_P_KP),
-        FieldOffset::new(super::CLEANUP_B_P_MPS),
-        FieldOffset::new(super::CLEANUP_B_P_FO),
-        FieldOffset::new(super::CLEANUP_B_P_FLP),
-        FieldOffset::new(super::CLEANUP_B_P_ISK),
-        FieldOffset::new(super::CLEANUP_B_P_VSTS),
+        buf::DEFINE,
+        buf::INCLUDE,
+        buf::INCLUDEEXPR,
+        buf::INDENTEXPR,
+        buf::INDENTKEYS,
+        buf::FORMATPRG,
+        buf::FORMATEXPR,
+        buf::KEYWORD_PROGRAM,
+        buf::MATCHPAIRS,
+        buf::FORMATOPTIONS,
+        buf::FORMATLIST,
+        buf::ISKEYWORD,
+        buf::SOFT_TABSTOP_TEXT,
     ];
     const BUF_STR_OPTS_SYN: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_COM),
-        FieldOffset::new(super::CLEANUP_B_P_CMS),
-        FieldOffset::new(super::CLEANUP_B_P_NF),
-        FieldOffset::new(super::CLEANUP_B_P_SYN),
-        FieldOffset::new(super::CLEANUP_B_S_B_SYN_ISK),
-        FieldOffset::new(super::CLEANUP_B_S_B_P_SPC),
-        FieldOffset::new(super::CLEANUP_B_S_B_P_SPF),
+        buf::COMMENTS,
+        buf::COMMENTSTRING,
+        buf::NRFORMATS,
+        buf::SYNTAX_OPTION,
     ];
     const BUF_STR_OPTS_MID: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_S_B_P_SPL),
-        FieldOffset::new(super::CLEANUP_B_S_B_P_SPO),
-        FieldOffset::new(crate::value::window::CLEANUP_B_P_SUA),
-        FieldOffset::new(super::CLEANUP_B_P_FT),
-        FieldOffset::new(super::CLEANUP_B_P_CINK),
-        FieldOffset::new(super::CLEANUP_B_P_CINO),
-        FieldOffset::new(super::CLEANUP_B_P_LOP),
-        FieldOffset::new(super::CLEANUP_B_P_CINSD),
-        FieldOffset::new(super::CLEANUP_B_P_CINW),
-        FieldOffset::new(super::CLEANUP_B_P_COT),
-        FieldOffset::new(super::CLEANUP_B_P_CPT),
+        buf::SUFFIXESADD,
+        buf::FILETYPE,
+        buf::CINKEYS,
+        buf::CINOPTIONS,
+        buf::LISPOPTIONS,
+        buf::CINSCOPEDECLS,
+        buf::CINWORDS,
+        buf::COMPLETE,
+        buf::COMPLETE_TEXT,
     ];
     const BUF_STR_OPTS_GREP: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_GEFM),
-        FieldOffset::new(super::CLEANUP_B_P_GP),
-        FieldOffset::new(super::CLEANUP_B_P_MP),
-        FieldOffset::new(super::CLEANUP_B_P_EFM),
-        FieldOffset::new(super::CLEANUP_B_P_EP),
-        FieldOffset::new(super::CLEANUP_B_P_PATH),
-        FieldOffset::new(super::CLEANUP_B_P_TAGS),
-        FieldOffset::new(super::CLEANUP_B_P_TC),
+        buf::GREPFORMAT,
+        buf::GREPPRG,
+        buf::MAKEPRG,
+        buf::ERRORFORMAT,
+        buf::EQUAL_PROGRAM,
+        buf::PATH,
+        buf::TAGS,
+        buf::TAGCASE,
     ];
     const BUF_STR_OPTS_TAIL: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_DICT),
-        FieldOffset::new(super::CLEANUP_B_P_DIA),
-        FieldOffset::new(super::CLEANUP_B_P_TSR),
-        FieldOffset::new(super::CLEANUP_B_P_QE),
+        buf::DICTIONARY,
+        buf::DIFFANCHORS,
+        buf::THESAURUS,
+        buf::QUOTEESCAPE,
     ];
     const BUF_STR_OPTS_END: &[FieldOffset<BufferTag, StringOption>] = &[
-        FieldOffset::new(super::CLEANUP_B_P_LW),
-        FieldOffset::new(super::CLEANUP_B_P_BKC),
-        FieldOffset::new(super::CLEANUP_B_P_MENC),
+        buf::LISPWORDS,
+        buf::BACKUPCOPY,
+        buf::MAKEENCODING,
     ];
-    const B_P_VSTS_NOPASTE: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(super::CLEANUP_B_P_VSTS_NOPASTE);
-    const B_P_VSTS_ARRAY: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(super::CLEANUP_B_P_VSTS_ARRAY);
-    const B_P_VTS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> = FieldOffset::new(super::CLEANUP_B_P_VTS);
-    const B_P_VTS_ARRAY: FieldOffset<BufferTag, *mut c_void> =
-        FieldOffset::new(super::CLEANUP_B_P_VTS_ARRAY);
-    const B_P_KEYMAP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> = FieldOffset::new(super::CLEANUP_B_P_KEYMAP);
-    const B_KMAP_GA: FieldOffset<BufferTag, c_void> = FieldOffset::new(super::CLEANUP_B_KMAP_GA);
-    const B_S_CAP_PROG: FieldOffset<BufferTag, Option<crate::value::abi_types::Program>> =
-        FieldOffset::new(super::CLEANUP_B_S_B_CAP_PROG);
-    const B_P_AC: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_AC);
-    const B_P_AR: FieldOffset<BufferTag, i32> =
-        FieldOffset::new(crate::value::window::CLEANUP_B_P_AR);
-    const B_P_FS: FieldOffset<BufferTag, i32> = FieldOffset::new(super::CLEANUP_B_P_FS);
-    const B_P_UL: FieldOffset<BufferTag, i64> = FieldOffset::new(super::CLEANUP_B_P_UL);
     const COMPLETE_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 3] = [
-        FieldOffset::new(super::CLEANUP_B_P_CFU),
-        FieldOffset::new(super::CLEANUP_B_P_OFU),
-        FieldOffset::new(super::CLEANUP_B_P_TSRFU),
+        buf::COMPLETEFUNC,
+        buf::OMNIFUNC,
+        buf::THESAURUSFUNC,
     ];
     const TAG_FIND_FUNCTIONS: [FieldOffset<BufferTag, StringOption>; 2] = [
-        FieldOffset::new(super::CLEANUP_B_P_TFU),
-        FieldOffset::new(super::CLEANUP_B_P_FFU),
+        buf::TAGFUNC,
+        buf::FIND_FUNCTION,
     ];
     crate::option_callbacks::release_options(reovim_base::buffer_store::BufferNumber::of(
         live_buf.as_ref(),
@@ -1170,20 +1127,28 @@ fn free_buf_options_live(
         for &opt in BUF_STR_OPTS_HEAD {
             clear_buffer_string(live_buf, opt);
         }
-        for ptr_field in [B_P_VSTS_NOPASTE, B_P_VSTS_ARRAY] {
-            crate::allocation::xfree(live_buf.read(ptr_field));
-            live_buf.write(ptr_field, ptr::null_mut());
+        clear_buffer_string(live_buf, buf::SOFT_TABSTOP_SAVED);
+        clear_buffer_string(live_buf, buf::TABSTOP_TEXT);
+        for option in [buf::SOFT_TABSTOPS, buf::TABSTOPS] {
+            drop(live_buf.replace(option, Columns::default()));
         }
-        clear_buffer_string(live_buf, B_P_VTS);
-        crate::allocation::xfree(live_buf.read(B_P_VTS_ARRAY));
-        live_buf.write(B_P_VTS_ARRAY, ptr::null_mut());
-        clear_buffer_string(live_buf, B_P_KEYMAP);
-        super::host::clear_keymap(live_buf, B_KMAP_GA);
-        crate::garray::reovim_ga_clear(live_buf.field_ptr(B_KMAP_GA).cast());
+        clear_buffer_string(live_buf, buf::KEYMAP);
+        super::host::clear_keymap(live_buf, buf::KEYMAP_ENTRIES);
+        crate::garray::reovim_ga_clear(live_buf.field_ptr(buf::KEYMAP_ENTRIES));
         for &opt in BUF_STR_OPTS_SYN {
             clear_buffer_string(live_buf, opt);
         }
-        live_buf.replace(B_S_CAP_PROG, None);
+        let mut block = live_buf.sub_mut(buf::SYNBLOCK);
+        for option in [
+            synblock::ISKEYWORD,
+            synblock::CAP_PATTERN,
+            synblock::SPELL_FILE,
+            synblock::SPELL_LANGUAGE,
+            synblock::SPELLOPTIONS,
+        ] {
+            block.set_text(option, None);
+        }
+        drop(block.replace(synblock::CAP_PROGRAM, None));
         for &opt in BUF_STR_OPTS_MID {
             clear_buffer_string(live_buf, opt);
         }
@@ -1199,10 +1164,10 @@ fn free_buf_options_live(
         for &opt in BUF_STR_OPTS_TAIL {
             clear_buffer_string(live_buf, opt);
         }
-        live_buf.write(B_P_AC, -1);
-        live_buf.write(B_P_AR, -1);
-        live_buf.write(B_P_FS, -1);
-        live_buf.write(B_P_UL, super::NO_LOCAL_UNDO);
+        live_buf.write(buf::AUTOCOMPLETE, -1);
+        live_buf.write(buf::AUTOREAD, -1);
+        live_buf.write(buf::FSYNC, -1);
+        live_buf.write(buf::UNDOLEVELS, super::NO_LOCAL_UNDO);
         for &opt in BUF_STR_OPTS_END {
             clear_buffer_string(live_buf, opt);
         }
@@ -2131,7 +2096,7 @@ pub fn setfname(
         }
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
-            live_buf.write(BUF_FILE_ID_FIELD, id);
+            live_buf.write(reovim_base::typed_refs::buf::FILE_ID, id);
         }
         buf_name_changed(Some(live_buf.as_ref()));
         1
@@ -2942,7 +2907,7 @@ pub fn buflist_new<'a>(
         }
         let mut info_mark = super::host::default_fmark_value();
         info_mark.position.line = line;
-        info.write(WININFO_MARK_FIELD, info_mark);
+        info.write(reovim_base::typed_refs::wininfo::WHOLE_MARK, info_mark);
         info.write(wininfo::WINDOW, super::host::curwin_live().into());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS).cast());
         crate::hashtab::reovim_hash_init(live_buf.field_ptr(buf::KEYWORDS_IGNORE_CASE).cast());
@@ -2953,7 +2918,7 @@ pub fn buflist_new<'a>(
         });
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
-            live_buf.write(BUF_FILE_ID_FIELD, id);
+            live_buf.write(reovim_base::typed_refs::buf::FILE_ID, id);
         }
         live_buf.write(buf::UNDO_SYNCED, true);
         let mut bflags =
@@ -4716,14 +4681,7 @@ mod buffer_layout_tests {
     }
 
     #[test]
-    fn typed_field_offsets_and_stat_file_id_invariants() {
-        use reovim_base::typed_refs::{buf, fmark, wininfo};
-        assert_eq!(super::BUF_FILE_ID_FIELD.offset(), buf::FILE_ID.offset());
-        assert_eq!(super::WININFO_MARK_FIELD.offset(), wininfo::MARK.offset());
-        assert_eq!(
-            super::WININFO_MARK_POS_FIELD.offset(),
-            wininfo::MARK.offset() + fmark::POSITION.offset()
-        );
+    fn stat_file_id_of_a_missing_file_is_none() {
         assert_eq!(
             super::stat_file_id(c"/nonexistent_rvim_buffer_test_path_xyz"),
             None

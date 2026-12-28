@@ -130,7 +130,7 @@ pub(super) fn reovim_winline_eol_finish(
         || line.diff_highlight != 0
         || terminal
     {
-        let mut right = crate::drawline::reovim_get_rightmost_vcol(w, line.color_columns);
+        let mut right = crate::drawline::reovim_get_rightmost_vcol(w, &line.color_columns);
         let cuc = attribute(w, CURSORCOLUMN_ATTRIBUTE);
         let mc = attribute(w, MARGIN_HIGHLIGHT);
         if line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1] {

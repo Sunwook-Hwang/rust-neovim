@@ -260,7 +260,6 @@ entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get
 entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
     options::get_indent_buf(reovim_state::typed_refs::LiveBuffer::from_raw(b).expect("live buffer"),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
-entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::reovim_indent_size_ts(p,ts,vts));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
 entry!(safe "get_number_indent",entry_get_number_indent,(line:i32)->i32,super::get_number_indent(line));
 entry!("briopt_check",entry_briopt_check,(briopt:*mut u8,w:Window)->bool,super::briopt_check((!briopt.is_null()).then(||core::ffi::CStr::from_ptr(briopt.cast()).to_bytes()),reovim_state::typed_refs::LiveWindowMut::from_raw(w).as_mut()));

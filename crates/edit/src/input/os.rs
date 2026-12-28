@@ -13,6 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::typed_refs::buf;
 use std::rc::Rc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -734,11 +735,7 @@ pub fn reovim_input_get(
         return count;
     }
 
-    const BUF_MAPPED_CTRL_C: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::BufferTag,
-        i32,
-    > = reovim_state::typed_refs::FieldOffset::new(BUFFER_MAPPED_OFFSET);
-    let mapped = crate::cursor::curbuf().read(BUF_MAPPED_CTRL_C);
+    let mapped = crate::cursor::curbuf().read(buf::MAPPED_CTRL_C);
     if (reovim_base::editor_globals::mapped_ctrl_c() | mapped)
         & super::state::reovim_get_real_state()
         != 0

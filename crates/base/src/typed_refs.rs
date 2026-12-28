@@ -11,6 +11,7 @@ use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::arena::{FrameId, WindowId};
+use crate::columns::Columns;
 use crate::option_text::{OptionBytes, OptionText, OptionTextRef, StringOption};
 
 /// Marker tag for Neovim `buf_T` pointers.
@@ -237,6 +238,7 @@ pub mod synblock {
     use super::{FieldOffset, StringOption, SynBlockTag};
     use crate::garray::GArray;
     use crate::window_consts as window;
+    use std::rc::Rc;
 
     pub const LANGUAGES: FieldOffset<SynBlockTag, GArray> =
         FieldOffset::new(window::SYNTAX_LANGUAGES);
@@ -253,6 +255,13 @@ pub mod synblock {
     pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =
         FieldOffset::new(crate::options_consts::SYNTAX_SPELL_FLAGS);
     pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
+    /// `b_syn_slow`: 'redrawtime' passed while the syntax was searched.
+    pub const SLOW: FieldOffset<SynBlockTag, bool> = FieldOffset::new(593);
+    /// The compiled 'spellcapcheck'. Its type is in the text crate.
+    pub const CAP_PROGRAM: FieldOffset<SynBlockTag, Option<Rc<Box<dyn core::any::Any>>>> =
+        FieldOffset::new(window::SYNTAX_CAP_PROGRAM);
+    /// The value of `:syntax iskeyword`.
+    pub const ISKEYWORD: FieldOffset<SynBlockTag, StringOption> = FieldOffset::new(1160);
     pub const SPELLOPTIONS: FieldOffset<SynBlockTag, StringOption> = FieldOffset::new(1112);
 }
 
@@ -282,6 +291,13 @@ pub mod wininfo {
     pub const WINDOW: FieldOffset<WinInfoTag, Link<WindowTag>> =
         FieldOffset::new(window::INFO_WINDOW);
     pub const MARK: FieldOffset<WinInfoTag, Inline<FMarkTag>> = FieldOffset::new(window::INFO_MARK);
+    /// The parts of [`MARK`].
+    pub const WHOLE_MARK: FieldOffset<WinInfoTag, crate::Mark> =
+        FieldOffset::new(window::INFO_MARK);
+    pub const POSITION: FieldOffset<WinInfoTag, crate::Position> =
+        FieldOffset::new(window::INFO_MARK + super::fmark::POSITION.offset);
+    pub const VIEW: FieldOffset<WinInfoTag, crate::MarkView> =
+        FieldOffset::new(window::INFO_MARK + super::fmark::VIEW.offset);
     pub const OPTSET: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_OPTSET);
     pub const OPTIONS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_OPTIONS);
     pub const DIFF: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_DIFF);
@@ -319,9 +335,10 @@ impl<Tag, T> Clone for FieldOffset<Tag, T> {
 impl<Tag, T> Copy for FieldOffset<Tag, T> {}
 
 impl<Tag, T> FieldOffset<Tag, T> {
-    /// Creates a typed field descriptor from a single-source-of-truth byte offset constant.
+    /// Names the field of type `T` at `offset` of a `Tag` record. Only this crate may do so: the safe
+    /// accesses below believe it.
     #[inline(always)]
-    pub const fn new(offset: usize) -> Self {
+    pub(crate) const fn new(offset: usize) -> Self {
         Self {
             offset,
             _marker: PhantomData,
@@ -332,6 +349,58 @@ impl<Tag, T> FieldOffset<Tag, T> {
     #[inline(always)]
     pub const fn offset(self) -> usize {
         self.offset
+    }
+}
+
+impl<Tag, T, const N: usize> FieldOffset<Tag, [T; N]> {
+    /// The element `index` of an array field.
+    #[inline(always)]
+    pub const fn element(self, index: usize) -> FieldOffset<Tag, T> {
+        assert!(index < N, "an element of the array");
+        FieldOffset::new(self.offset + index * core::mem::size_of::<T>())
+    }
+}
+
+/// The atomic view of the integer fields that options are kept in.
+impl<Tag> FieldOffset<Tag, i32> {
+    pub const fn as_bool_option(self) -> FieldOffset<Tag, crate::option_values::BoolOption> {
+        FieldOffset::new(self.offset)
+    }
+}
+
+impl<Tag> FieldOffset<Tag, i64> {
+    pub const fn as_number_option(self) -> FieldOffset<Tag, crate::option_values::NumberOption> {
+        FieldOffset::new(self.offset)
+    }
+}
+
+impl<Tag> FieldOffset<Tag, u32> {
+    pub const fn as_atomic(self) -> FieldOffset<Tag, core::sync::atomic::AtomicU32> {
+        FieldOffset::new(self.offset)
+    }
+}
+
+impl<T> FieldOffset<WindowTag, T> {
+    /// Where this field stands in the option record of a window.
+    const fn in_window_options(self) -> usize {
+        let start = win::OPTIONS.offset;
+        assert!(
+            self.offset >= start
+                && self.offset + core::mem::size_of::<T>()
+                    <= start + crate::options_consts::WINDOW_OPTIONS_SIZE,
+            "a field of the option record"
+        );
+        self.offset - start
+    }
+
+    /// The value of a window option that new windows get.
+    pub const fn for_new_windows(self) -> Self {
+        Self::new(win::ALL_OPTIONS.offset + self.in_window_options())
+    }
+
+    /// Where a wininfo keeps the window option.
+    pub const fn in_wininfo(self) -> FieldOffset<WinInfoTag, T> {
+        FieldOffset::new(wininfo::OPTIONS.offset + self.in_window_options())
     }
 }
 
@@ -422,7 +491,15 @@ pub struct Inline<Tag>(PhantomData<Tag>);
 pub trait SharedCell: sealed::SharedCell {}
 impl<T: sealed::SharedCell> SharedCell for T {}
 
+/// A value that is one count of something shared, or nothing: a clone only adds a count.
+pub trait Counted: sealed::Counted {}
+impl<T: sealed::Counted> Counted for T {}
+
 mod sealed {
+    pub trait Counted: Clone {}
+    impl Counted for crate::columns::Columns {}
+    impl<T> Counted for Option<std::rc::Rc<T>> {}
+
     pub trait SharedCell {}
     impl SharedCell for crate::option_values::BoolOption {}
     impl SharedCell for crate::option_values::NumberOption {}
@@ -834,6 +911,13 @@ impl<'a, Tag> LiveRef<'a, Tag> {
             .map_or(core::ptr::null_mut(), StringOption::address)
     }
 
+    /// A count of what `field` has now. A later value of the field does not change it.
+    #[inline]
+    pub fn held<T: Counted>(self, field: FieldOffset<Tag, T>) -> T {
+        // SAFETY: the record is live and the clone of a `Counted` touches nothing but its count.
+        unsafe { &*self.field_ptr(field) }.clone()
+    }
+
     /// Safely follows a typed nullable pointer field to another live native struct.
     #[inline(always)]
     pub fn read_linked<OtherTag>(
@@ -994,6 +1078,18 @@ impl<'a, Tag> LiveRefMut<'a, Tag> {
         })
     }
 
+    /// The record that is embedded in `field`.
+    #[inline(always)]
+    pub fn sub_mut<OtherTag>(
+        &mut self,
+        field: FieldOffset<Tag, Inline<OtherTag>>,
+    ) -> LiveRefMut<'_, OtherTag> {
+        LiveRefMut {
+            raw: self.as_ref().sub_ref(field).raw,
+            _life: PhantomData,
+        }
+    }
+
     /// Follows an intrusive pointer field to a live mutable [`LiveRefMut`], borrowing `self`.
     #[inline(always)]
     pub fn linked_mut<OtherTag>(
@@ -1057,32 +1153,24 @@ impl LiveBufferMut<'_> {
 
 impl<'a> LiveBuffer<'a> {
     /// The column widths of 'vartabstop'; empty when the option is not set.
-    pub fn tabstops(self) -> &'a [i32] {
-        self.column_widths(buf::TABSTOPS)
+    pub fn tabstops(self) -> Columns {
+        self.held(buf::TABSTOPS)
     }
 
     /// The column widths of 'varsofttabstop'; empty when the option is not set.
-    pub fn soft_tabstops(self) -> &'a [i32] {
-        self.column_widths(buf::SOFT_TABSTOPS)
-    }
-
-    fn column_widths(self, option: FieldOffset<BufferTag, *mut i32>) -> &'a [i32] {
-        let counted = self.read(option);
-        if counted.is_null() {
-            return &[];
-        }
-        // SAFETY: both options of a live buffer are a counted array when they are set, and it is
-        // replaced only when the option is set.
-        unsafe {
-            let len = (*counted).max(0) as usize;
-            core::slice::from_raw_parts(counted.add(1), len)
-        }
+    pub fn soft_tabstops(self) -> Columns {
+        self.held(buf::SOFT_TABSTOPS)
     }
 
     /// The cells of a tab at `column`, by 'tabstop' and 'vartabstop'.
     #[inline]
     pub fn tab_cells(self, column: i32) -> i32 {
-        crate::render::tabstop_padding(column, self.read(buf::TABSTOP_VALUE), self.tabstops())
+        crate::render::tabstop_padding(column, self.read(buf::TABSTOP_VALUE), &self.tabstops())
+    }
+
+    /// The cells of the white space that `line` begins with.
+    pub fn indent_cells(self, line: &[u8]) -> i32 {
+        crate::render::indent_size_ts_bytes(line, self.read(buf::TABSTOP_VALUE), &self.tabstops())
     }
 
     #[inline(always)]
@@ -1710,6 +1798,8 @@ pub mod buf {
         FieldOffset::new(window::BUF_FNAME);
     pub const WINDOWS: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUF_WINDOWS);
     /// See `has_no_lines`; written by `memline::Lines` only.
+    /// `b_ml.ml_line_lnum`: the line whose text is cached, 0 without one.
+    pub const ML_LINE_NUMBER: ReadOnlyField<BufferTag, i32> = ReadOnlyField::new(48);
     pub(super) const MLFLAGS: ReadOnlyField<BufferTag, i32> =
         ReadOnlyField::new(window::BUFFER_MLFLAGS);
     pub const BOM: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_BOM);
@@ -1768,7 +1858,7 @@ pub mod buf {
         FieldOffset::new(oc::BUFFER_SCRIPT_CONTEXTS);
     pub const SEARCH_MODE: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SEARCH_MODE);
     pub const SHIFTWIDTH: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SHIFTWIDTH);
-    pub const SOFT_TABSTOPS: FieldOffset<BufferTag, *mut i32> =
+    pub const SOFT_TABSTOPS: FieldOffset<BufferTag, crate::columns::Columns> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOPS);
     pub const SOFT_TABSTOP_SAVED: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOP_SAVED);
@@ -1780,7 +1870,8 @@ pub mod buf {
         FieldOffset::new(window::BUF_SYNTAX);
     pub const SYNTAX_OPTION: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_SYNTAX_OPTION);
-    pub const TABSTOPS: FieldOffset<BufferTag, *mut i32> = FieldOffset::new(oc::BUFFER_TABSTOPS);
+    pub const TABSTOPS: FieldOffset<BufferTag, crate::columns::Columns> =
+        FieldOffset::new(oc::BUFFER_TABSTOPS);
     pub const TABSTOP_TEXT: FieldOffset<BufferTag, StringOption> =
         FieldOffset::new(oc::BUFFER_TABSTOP_TEXT);
     pub const TABSTOP_VALUE: FieldOffset<BufferTag, i64> =
@@ -1812,7 +1903,8 @@ pub mod buf {
     pub const ID: FieldOffset<BufferTag, Option<crate::arena::BufferId>> = FieldOffset::new(1584);
     pub const DID_FILETYPE: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_DID_FILETYPE);
-    pub const FILE_ID: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_FILE_ID);
+    pub const FILE_ID: FieldOffset<BufferTag, crate::BufferFileId> =
+        FieldOffset::new(window::BUFFER_FILE_ID);
     pub const FILE_ID_VALID: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_FILE_ID_VALID);
     pub const INFOS_CAPACITY: FieldOffset<BufferTag, usize> =
@@ -1893,10 +1985,41 @@ pub mod buf {
     pub const MOD_TICK_SYN: FieldOffset<BufferTag, u64> = FieldOffset::new(312);
     /// `offsetof(buf_T, b_mod_tick_decor)` (`disptick_T` / `u64`)
     pub const MOD_TICK_DECOR: FieldOffset<BufferTag, u64> = FieldOffset::new(320);
-    /// `offsetof(buf_T, b_visual)` (`visualinfo_T`)
+    /// `b_visual`, whose type is in the storage crate.
     pub const VISUAL: FieldOffset<BufferTag, c_void> = FieldOffset::new(1424);
+    /// The last visual area, from `vi_start` to `vi_end`, its `vi_mode`.
+    pub const VISUAL_START: FieldOffset<BufferTag, crate::Position> = FieldOffset::new(1424);
+    pub const VISUAL_END: FieldOffset<BufferTag, crate::Position> = FieldOffset::new(1436);
+    pub const VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
     /// `offsetof(buf_T, b_visual.vi_curswant)` (`colnr_T` / `i32`)
     pub const VISUAL_CURSWANT: FieldOffset<BufferTag, i32> = FieldOffset::new(1452);
+    /// `b_visual_mode_eval`: the mode that `visualmode()` gives.
+    pub const VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
+    /// `b_op_start_orig`: where the last change began, for Insert mode.
+    pub const OP_START_ORIG: FieldOffset<BufferTag, crate::Position> = FieldOffset::new(7716);
+    /// `b_signcols`: the widest sign column, the lines of each width, and whether it is automatic.
+    pub const SIGN_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12432);
+    pub const SIGN_COUNT: FieldOffset<BufferTag, [i32; 9]> = FieldOffset::new(12440);
+    pub const SIGN_AUTO: FieldOffset<BufferTag, bool> = FieldOffset::new(12476);
+    /// `b_marks_read`: the marks of the file were read from the ShaDa file.
+    pub const MARKS_READ: FieldOffset<BufferTag, bool> = FieldOffset::new(7740);
+    /// `b_scanned`: insert mode completion has read the buffer.
+    pub const SCANNED: FieldOffset<BufferTag, bool> = FieldOffset::new(7832);
+    /// `b_kmap_ga`: the entries of 'keymap'.
+    pub const KEYMAP_ENTRIES: FieldOffset<BufferTag, crate::garray::GArray> =
+        FieldOffset::new(window::CLEANUP_B_KMAP_GA);
+    /// `b_ind_level` to `b_ind_pragma`: the values of 'cinoptions'.
+    pub const INDENT_RULES: FieldOffset<BufferTag, [i32; 37]> = FieldOffset::new(10952);
+    /// `b_ml`, whose type is in the storage crate.
+    pub const MEMLINE: FieldOffset<BufferTag, c_void> = FieldOffset::new(8);
+    /// Where 'formatexpr' and 'includeexpr' were set.
+    pub const FORMATEXPR_CONTEXT: FieldOffset<BufferTag, oc::OptionContext> = context(36);
+    pub const INCLUDEEXPR_CONTEXT: FieldOffset<BufferTag, oc::OptionContext> = context(46);
+    const fn context(option: usize) -> FieldOffset<BufferTag, oc::OptionContext> {
+        FieldOffset::new(
+            oc::BUFFER_SCRIPT_CONTEXTS + option * core::mem::size_of::<oc::OptionContext>(),
+        )
+    }
     /// `offsetof(buf_T, b_new_change)` (`bool`)
     /// `offsetof(buf_T, b_chartab)` (`uint64_t[4]`)
     pub const CHARTAB: FieldOffset<BufferTag, [u64; 4]> = FieldOffset::new(5592);
@@ -2138,7 +2261,8 @@ pub mod win {
     pub const SCBIND_POS: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCBIND_POS);
     pub const NS_HL: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NS_HL);
     /// `offsetof(win_T, w_ns_set)` (`Set(uint32_t)`).
-    pub const NS_SET: FieldOffset<WindowTag, c_void> = FieldOffset::new(48);
+    pub const NAMESPACES: FieldOffset<WindowTag, crate::namespace_scope::WindowNamespaces> =
+        FieldOffset::new(48);
     /// `offsetof(win_T, w_p_eiw)` (`'eventignorewin'` C string).
     pub const P_EIW: FieldOffset<WindowTag, StringOption> = FieldOffset::new(840);
     /// Number of outermost folds. The folds themselves: [`LiveWindow::with_folds`].
@@ -2189,11 +2313,28 @@ pub mod win {
         FieldOffset::new(oc::WINDOW_FILLCHARS);
     pub const FILL_CHAR_STATE: FieldOffset<WindowTag, oc::FillChars> =
         FieldOffset::new(oc::WINDOW_FILL_CHAR_STATE);
+    pub const FILL_STL: FieldOffset<WindowTag, u32> = fill_char(0);
+    pub const FILL_STLNC: FieldOffset<WindowTag, u32> = fill_char(1);
+    pub const FILL_WBR: FieldOffset<WindowTag, u32> = fill_char(2);
+    pub const FILL_VERT: FieldOffset<WindowTag, u32> = fill_char(6);
+    const fn fill_char(index: usize) -> FieldOffset<WindowTag, u32> {
+        const CHARACTERS: FieldOffset<WindowTag, [u32; 21]> =
+            FieldOffset::new(oc::WINDOW_FILL_CHAR_STATE + offset_of!(oc::FillChars, characters));
+        CHARACTERS.element(index)
+    }
+    /// `w_old_visual_mode`, `w_old_visual_col`, `w_old_curswant`: the visual area that was drawn.
+    pub const OLD_VISUAL_MODE: FieldOffset<WindowTag, u8> = FieldOffset::new(164);
+    pub const OLD_VISUAL_COL: FieldOffset<WindowTag, i32> = FieldOffset::new(184);
+    pub const OLD_CURSWANT: FieldOffset<WindowTag, i32> = FieldOffset::new(188);
+    /// Where 'foldexpr' was set.
+    pub const FOLDEXPR_CONTEXT: FieldOffset<WindowTag, oc::OptionContext> = FieldOffset::new(
+        oc::WINDOW_SCRIPT_CONTEXTS + 15 * core::mem::size_of::<oc::OptionContext>(),
+    );
+    /// The number of the location stack of a window, 0 without one.
+    pub const LLIST: FieldOffset<WindowTag, usize> = FieldOffset::new(10928);
     pub const FLOATING: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOATING);
     pub const HIGHLIGHT: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(oc::WINDOW_HIGHLIGHT);
-    pub const HIGHLIGHT_DIRTY: FieldOffset<WindowTag, bool> =
-        FieldOffset::new(oc::WINDOW_HIGHLIGHT_DIRTY);
     pub const HIGHLIGHT_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_HIGHLIGHT_NAMESPACE);
     pub const LISTCHARS: FieldOffset<WindowTag, StringOption> =
@@ -2295,7 +2436,7 @@ pub mod win {
         FieldOffset::new(window::WIN_CHANGELIST_INDEX);
     pub const COLORCOLUMN: FieldOffset<WindowTag, StringOption> =
         FieldOffset::new(window::WIN_COLORCOLUMN);
-    pub const COLORCOLUMNS: FieldOffset<WindowTag, *mut i32> =
+    pub const COLORCOLUMNS: FieldOffset<WindowTag, crate::columns::Columns> =
         FieldOffset::new(window::WIN_COLORCOLUMNS);
     pub const CORRECTED_CURSOR: FieldOffset<WindowTag, crate::Position> =
         FieldOffset::new(window::WIN_CORRECTED_CURSOR);

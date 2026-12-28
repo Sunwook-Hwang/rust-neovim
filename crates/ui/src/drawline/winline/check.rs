@@ -1,6 +1,6 @@
 //! Per-character syntax/spelling application and linebreak/listchar transforms.
 use super::{LINE_DECO_MASK, NO_PLAIN_SPELL, SPELL_COUNT, attribute, combine, text::LineText};
-use crate::drawline::{BUFFER_VARIABLE_TABSTOPS, LineVars};
+use crate::drawline::LineVars;
 use crate::startup::globals_retired as globals;
 use reovim_state::typed_refs::{LiveWindow, synblock, win};
 

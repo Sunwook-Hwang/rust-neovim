@@ -6,6 +6,7 @@ use crate::value::mbyte::Position;
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
+use reovim_base::typed_refs::buf;
 
 // Compile-time verification that `Command` (`cmdarg_T`) and `OperatorArguments` (`oparg_T`)
 // match the pinned C ABI offsets previously hardcoded as raw byte offsets in this module.
@@ -517,11 +518,7 @@ fn set_vcount_ca(cap: &Command, set_prevcount: &mut bool) {
 pub fn reovim_restore_visual_mode() {
     let orig = with_normal_runtime(|s| core::mem::replace(&mut s.visual_mode_orig, 0));
     if orig != 0 {
-        const BUF_VISUAL_MODE: reovim_state::typed_refs::FieldOffset<
-            reovim_state::typed_refs::BufferTag,
-            i32,
-        > = reovim_state::typed_refs::FieldOffset::new(1448);
-        retired::callbacks::with_curbuf_mut(|b| b.write(BUF_VISUAL_MODE, orig));
+        retired::callbacks::with_curbuf_mut(|b| b.write(buf::VISUAL_MODE, orig));
     }
 }
 use reovim_restore_visual_mode as restore_visual_mode;
@@ -2473,17 +2470,9 @@ pub fn reovim_n_swapchar(cap: &mut Command) {
         if end.col > 0 {
             end.col -= 1;
         }
-        const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
-            reovim_state::typed_refs::BufferTag,
-            Pos,
-        > = reovim_state::typed_refs::FieldOffset::new(7704);
-        const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
-            reovim_state::typed_refs::BufferTag,
-            Pos,
-        > = reovim_state::typed_refs::FieldOffset::new(7728);
         retired::callbacks::with_curbuf_mut(|b| {
-            b.write(BUF_OP_START, startpos);
-            b.write(BUF_OP_END, end);
+            b.write(buf::OP_START, startpos);
+            b.write(buf::OP_END, end);
         });
     }
 }
@@ -2623,16 +2612,12 @@ use reovim_n_start_visual_mode as n_start_visual_mode;
 /// exchange previous and current Visual area.
 pub fn reovim_nv_gv_cmd(cap: &mut Command) {
     use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
-    const BUF_VISUAL: FieldOffset<BufferTag, Pos> = FieldOffset::new(buf::VISUAL.offset());
-    const BUF_VISUAL_END: FieldOffset<BufferTag, Pos> = FieldOffset::new(1436);
-    const BUF_VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
-    const BUF_VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
 
     let (start, end, mode, saved_curswant) = retired::callbacks::with_curbuf_mut(|b| {
         (
-            b.read(BUF_VISUAL),
-            b.read(BUF_VISUAL_END),
-            b.read(BUF_VISUAL_MODE),
+            b.read(buf::VISUAL_START),
+            b.read(buf::VISUAL_END),
+            b.read(buf::VISUAL_MODE),
             b.read(buf::VISUAL_CURSWANT),
         )
     });
@@ -2651,11 +2636,11 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
         set_cursor(start);
         let old_visual = visual_pos();
         retired::callbacks::with_curbuf_mut(|b| {
-            b.write(BUF_VISUAL_MODE, old_mode);
-            b.write(BUF_VISUAL_MODE_EVAL, old_mode);
+            b.write(buf::VISUAL_MODE, old_mode);
+            b.write(buf::VISUAL_MODE_EVAL, old_mode);
             b.write(buf::VISUAL_CURSWANT, old_curswant);
-            b.write(BUF_VISUAL_END, old_cursor);
-            b.write(BUF_VISUAL, old_visual);
+            b.write(buf::VISUAL_END, old_cursor);
+            b.write(buf::VISUAL_START, old_visual);
         });
     } else {
         reovim_base::editor_globals::set_visual_mode(mode);

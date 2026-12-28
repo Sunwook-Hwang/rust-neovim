@@ -11,6 +11,7 @@
 use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::typed_refs::win;
 
 pub(crate) use crate::allocation::xrealloc;
 pub(crate) use crate::ffi::libc_ext::abort;
@@ -204,24 +205,16 @@ pub(crate) unsafe extern "C" fn tv_get_float_chk(
 pub(crate) unsafe extern "C" fn reovim_parser_window_context(
     window: *const c_void,
 ) -> crate::value::expression::evaluator::parser::ScriptContext {
-    const FOLDEXPR_CTX: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::WindowTag,
-        crate::value::expression::evaluator::parser::ScriptContext,
-    > = reovim_state::typed_refs::FieldOffset::new(W_FOLDEXPR_CONTEXT);
     // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
     unsafe {
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())
-            .read(FOLDEXPR_CTX)
+            .read(win::FOLDEXPR_CONTEXT)
     }
 }
 pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
     window: *const c_void,
     text: bool,
 ) -> *mut u8 {
-    const FOLDEXPR: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::WindowTag,
-        reovim_base::option_text::StringOption,
-    > = reovim_state::typed_refs::FieldOffset::new(W_P_FDE);
     // SAFETY: Caller supplies a live `win_T*` on the editor main thread.
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut());
@@ -230,7 +223,7 @@ pub(crate) unsafe extern "C" fn reovim_parser_window_expression(
                 .as_live()
                 .text_ptr(reovim_state::typed_refs::win::FOLDTEXT)
         } else {
-            win_ref.as_live().text_ptr(FOLDEXPR)
+            win_ref.as_live().text_ptr(win::FOLDEXPR)
         }
     }
 }

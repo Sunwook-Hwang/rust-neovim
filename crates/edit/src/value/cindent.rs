@@ -30,17 +30,6 @@ use core::ptr;
 use reovim_base::window_cursor::{cursor, set_cursor, set_cursor_col, set_cursor_line};
 use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win};
 
-const BUF_P_CINO: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_CINO);
-const BUF_P_CINK: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_CINK);
-const BUF_P_CINW: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_CINW);
-const BUF_P_CINSD: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_CINSD);
-const BUF_P_INDK: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_INDK);
-
 /// Unwind-safe RAII guard that saves `curwin->w_cursor` and restores it on drop.
 struct CursorRestoreGuard {
     saved: Position,
@@ -509,7 +498,7 @@ fn cin_is_cinword_bytes(line: &[u8], cinwords: &[u8], is_word: impl Fn(u8) -> bo
 
 /// Check that "line" starts with a word from 'cinwords'.
 fn cin_is_cinword(line: &[u8]) -> bool {
-    let cinw = curbuf_live().read_cstr_bytes(BUF_P_CINW);
+    let cinw = curbuf_live().read_cstr_bytes(buf::CINWORDS);
     cin_is_cinword_bytes(line, &cinw, is_word_byte)
 }
 export!(reovim_cin_is_cinword,(line:*const u8) -> bool => cin_is_cinword(CStr::from_ptr(line.cast()).to_bytes()));
@@ -923,7 +912,7 @@ fn cin_isscopedecl_bytes(bytes: &[u8], cinscopedecls: &[u8], hash_comment: bool)
 /// Recognize a scope declaration label from the 'cinscopedecls' option.
 fn cin_isscopedecl(p: &[u8]) -> bool {
     let buf = curbuf_live();
-    let cinsd = buf.read_cstr_bytes(BUF_P_CINSD);
+    let cinsd = buf.read_cstr_bytes(buf::CINSCOPEDECLS);
     cin_isscopedecl_bytes(p, &cinsd, curbuf_hash_comment())
 }
 
@@ -2018,47 +2007,9 @@ impl CinoOption {
         })
     }
 
+    /// Where a buffer keeps the value: the rules stand in the order of this enum.
     const fn field(self) -> FieldOffset<BufferTag, i32> {
-        let off = match self {
-            Self::Level => retired::B_IND_LEVEL,
-            Self::OpenImag => retired::B_IND_OPEN_IMAG,
-            Self::NoBrace => retired::B_IND_NO_BRACE,
-            Self::FirstOpen => retired::B_IND_FIRST_OPEN,
-            Self::OpenExtra => retired::B_IND_OPEN_EXTRA,
-            Self::CloseExtra => retired::B_IND_CLOSE_EXTRA,
-            Self::OpenLeftImag => retired::B_IND_OPEN_LEFT_IMAG,
-            Self::JumpLabel => retired::B_IND_JUMP_LABEL,
-            Self::Case => retired::B_IND_CASE,
-            Self::CaseCode => retired::B_IND_CASE_CODE,
-            Self::CaseBreak => retired::B_IND_CASE_BREAK,
-            Self::Param => retired::B_IND_PARAM,
-            Self::FuncType => retired::B_IND_FUNC_TYPE,
-            Self::Comment => retired::B_IND_COMMENT,
-            Self::InComment => retired::B_IND_IN_COMMENT,
-            Self::InComment2 => retired::B_IND_IN_COMMENT2,
-            Self::CppBaseclass => retired::B_IND_CPP_BASECLASS,
-            Self::Continuation => retired::B_IND_CONTINUATION,
-            Self::Unclosed => retired::B_IND_UNCLOSED,
-            Self::Unclosed2 => retired::B_IND_UNCLOSED2,
-            Self::UnclosedNoignore => retired::B_IND_UNCLOSED_NOIGNORE,
-            Self::UnclosedWrapped => retired::B_IND_UNCLOSED_WRAPPED,
-            Self::UnclosedWhiteok => retired::B_IND_UNCLOSED_WHITEOK,
-            Self::MatchingParen => retired::B_IND_MATCHING_PAREN,
-            Self::ParenPrev => retired::B_IND_PAREN_PREV,
-            Self::Maxparen => retired::B_IND_MAXPAREN,
-            Self::Maxcomment => retired::B_IND_MAXCOMMENT,
-            Self::Scopedecl => retired::B_IND_SCOPEDECL,
-            Self::ScopedeclCode => retired::B_IND_SCOPEDECL_CODE,
-            Self::Java => retired::B_IND_JAVA,
-            Self::Js => retired::B_IND_JS,
-            Self::KeepCaseLabel => retired::B_IND_KEEP_CASE_LABEL,
-            Self::HashComment => retired::B_IND_HASH_COMMENT,
-            Self::CppNamespace => retired::B_IND_CPP_NAMESPACE,
-            Self::IfForWhile => retired::B_IND_IF_FOR_WHILE,
-            Self::CppExternC => retired::B_IND_CPP_EXTERN_C,
-            Self::Pragma => retired::B_IND_PRAGMA,
-        };
-        FieldOffset::new(off)
+        buf::INDENT_RULES.element(self as usize)
     }
 }
 
@@ -2247,7 +2198,7 @@ pub fn parse_cino(buf: &mut LiveBufferMut<'_>) {
         buf.write(opt.field(), value);
     }
 
-    let cino = buf.read_cstr_bytes(BUF_P_CINO).to_vec();
+    let cino = buf.read_cstr_bytes(buf::CINOPTIONS).to_vec();
     parse_cino_bytes(&cino, sw, |opt, value| {
         buf.write(opt.field(), value);
     });
@@ -4389,9 +4340,9 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
 
     let buf = curbuf_live();
     let raw = if !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty() {
-        buf.read_cstr_bytes(BUF_P_INDK) // 'indentexpr' set: use 'indentkeys'
+        buf.read_cstr_bytes(buf::INDENTKEYS) // 'indentexpr' set: use 'indentkeys'
     } else {
-        buf.read_cstr_bytes(BUF_P_CINK) // 'indentexpr' empty: use 'cinkeys'
+        buf.read_cstr_bytes(buf::CINKEYS) // 'indentexpr' empty: use 'cinkeys'
     };
     if raw.is_empty() {
         return false;
@@ -5239,14 +5190,8 @@ mod tests {
         assert_eq!(CinoOption::from_byte(b'>'), Some(CinoOption::Level));
         assert_eq!(CinoOption::from_byte(b'P'), Some(CinoOption::Pragma));
         assert_eq!(CinoOption::from_byte(b'?'), None);
-        assert_eq!(
-            CinoOption::Level.field().offset(),
-            super::retired::B_IND_LEVEL
-        );
-        assert_eq!(
-            CinoOption::Pragma.field().offset(),
-            super::retired::B_IND_PRAGMA
-        );
+        assert_eq!(CinoOption::Level.field().offset(), 10952);
+        assert_eq!(CinoOption::Pragma.field().offset(), 11096);
 
         let ascii = b"hello";
         assert_eq!(prev_char_offset(ascii, 5), 4);

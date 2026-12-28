@@ -2,13 +2,10 @@
 use super::{mbyte::Position, window};
 use crate::autocmd::dispatch;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferTag, FieldOffset, win};
+use reovim_state::typed_refs::{buf, win};
 
 #[repr(C)]
 pub struct NormalEvents {
-    pub(crate) changedtick: usize,
-    pub(crate) last_tick: usize,
-    pub(crate) modified_pending: usize,
     pub(crate) cursor_moved: i32,
     pub(crate) text_changed: i32,
     pub(crate) modified_set: i32,
@@ -51,14 +48,12 @@ impl NormalEvents {
         if !self.watching(self.text_changed) {
             return;
         }
-        let last_tick = FieldOffset::<BufferTag, i64>::new(self.last_tick);
-        let changedtick = FieldOffset::<BufferTag, i64>::new(self.changedtick);
         let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
-        if buf.read(last_tick) != buf.read(changedtick) {
+        if buf.read(buf::LAST_TICK) != buf.read(buf::CHANGEDTICK) {
             self.notify(self.text_changed);
             let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
-            let tick = buf.read(changedtick);
-            buf.write(last_tick, tick);
+            let tick = buf.read(buf::CHANGEDTICK);
+            buf.write(buf::LAST_TICK, tick);
         }
     }
 
@@ -66,12 +61,11 @@ impl NormalEvents {
         if !self.watching(self.modified_set) {
             return;
         }
-        let modified_pending = FieldOffset::<BufferTag, bool>::new(self.modified_pending);
         let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
-        if buf.read(modified_pending) {
+        if buf.read(buf::CHANGED_INVALID) {
             self.notify(self.modified_set);
             let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
-            buf.write(modified_pending, false);
+            buf.write(buf::CHANGED_INVALID, false);
         }
     }
 }

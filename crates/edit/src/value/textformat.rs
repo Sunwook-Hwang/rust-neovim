@@ -54,9 +54,6 @@ macro_rules! export {
         export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
-/// `offsetof(buf_T, b_p_script_ctx[kBufOptFormatexpr])` (`u8` start of `sctx_T`).
-const BUF_SCRIPT_CTX_FORMATEXPR: FieldOffset<BufferTag, u8> =
-    FieldOffset::new(retired::B_P_SCRIPT_CTX_FORMATEXPR);
 
 #[inline]
 fn curwin_live<'a>() -> LiveWindow<'a> {
@@ -1073,45 +1070,37 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
     let mut fex = curbuf_live().read_cstr_bytes(buf::FORMATEXPR).to_vec();
     fex.push(0);
 
-    // SAFETY: Single-threaded editor runtime; `curwin`, `curbuf`, `current_sctx`,
-    // `sandbox`, and `v:` eval variables are live for the duration of `'formatexpr'`.
-    unsafe {
-        let use_sandbox = retired::was_set_insecurely(
-            crate::value::window::host::curwin_live(),
-            retired::OPT_FORMATEXPR,
-            retired::OPT_LOCAL,
-        );
+    let use_sandbox = retired::was_set_insecurely(
+        crate::value::window::host::curwin_live(),
+        retired::OPT_FORMATEXPR,
+        retired::OPT_LOCAL,
+    );
 
-        // Set v:lnum to the first line number and v:count to the number of lines.
-        // Set v:char to the character to be inserted (can be NUL).
-        retired::set_vim_var_nr(retired::VV_LNUM, i64::from(lnum));
-        retired::set_vim_var_nr(retired::VV_COUNT, count);
-        retired::set_vim_var_char(c);
+    // Set v:lnum to the first line number and v:count to the number of lines.
+    // Set v:char to the character to be inserted (can be NUL).
+    retired::set_vim_var_nr(retired::VV_LNUM, i64::from(lnum));
+    retired::set_vim_var_nr(retired::VV_COUNT, count);
+    retired::set_vim_var_char(c);
 
-        let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(
-            curbuf_live()
-                .field_ptr(BUF_SCRIPT_CTX_FORMATEXPR)
-                .cast::<crate::value::abi_types::ScriptContext>()
-                .read(),
-        );
+    let script = reovim_base::editor_globals::CURRENT_SCRIPT
+        .enter(curbuf_live().read(buf::FORMATEXPR_CONTEXT));
 
-        // Evaluate the function.
-        if use_sandbox {
-            reovim_base::editor_globals::adjust_sandbox(1);
-        }
-        let r = retired::eval_to_number(
-            core::ffi::CStr::from_bytes_until_nul(&fex).unwrap_or(c""),
-            true,
-        ) as i32;
-        if use_sandbox {
-            reovim_base::editor_globals::adjust_sandbox(-1);
-        }
-
-        retired::set_vim_string(retired::VV_CHAR, None);
-        drop(script);
-
-        r
+    // Evaluate the function.
+    if use_sandbox {
+        reovim_base::editor_globals::adjust_sandbox(1);
     }
+    let r = retired::eval_to_number(
+        core::ffi::CStr::from_bytes_until_nul(&fex).unwrap_or(c""),
+        true,
+    ) as i32;
+    if use_sandbox {
+        reovim_base::editor_globals::adjust_sandbox(-1);
+    }
+
+    retired::set_vim_string(retired::VV_CHAR, None);
+    drop(script);
+
+    r
 }
 export!(safe reovim_fex_format,fex_format,(lnum:i32,count:core::ffi::c_long,c:i32) -> i32);
 

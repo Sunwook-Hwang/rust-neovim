@@ -369,6 +369,51 @@ fn tabstop_padding_slice(col: i32, vts: &[i32]) -> i32 {
     last - (col - tabcol) % last
 }
 
+/// The cells of the white space that a line begins with, by 'tabstop' and 'vartabstop'.
+pub fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
+    let mut col = 0;
+    let width;
+    let mut next;
+    let mut iter = bytes.iter().copied();
+    if let Some((&last_width, head)) = vts.split_last() {
+        for &stop in head {
+            let mut current = col;
+            col += stop;
+            loop {
+                match iter.next() {
+                    Some(b' ') => current += 1,
+                    Some(b'\t') => break,
+                    _ => return current,
+                }
+                if current == col {
+                    break;
+                }
+            }
+        }
+        width = last_width;
+        next = col + width;
+    } else {
+        width = if ts == 0 { 8 } else { ts as i32 };
+        next = width;
+    }
+    for c in iter {
+        match c {
+            b' ' => {
+                col += 1;
+                if col == next {
+                    next += width;
+                }
+            }
+            b'\t' => {
+                col = next;
+                next += width;
+            }
+            _ => return col,
+        }
+    }
+    col
+}
+
 /// The cells of a tab at `col`; `vartabs` has the widths of 'vartabstop', and is empty without it.
 #[inline]
 pub fn tabstop_padding(col: i32, ts: i64, vartabs: &[i32]) -> i32 {

@@ -3,6 +3,7 @@ use crate::decoration::{SignTextAttrs, VirtChunk, VirtText};
 use crate::screen::{FoldInfo, Screen};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
+use reovim_base::columns::ColumnsAhead;
 use reovim_state::typed_refs::{
     BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, buf, win,
 };
@@ -54,7 +55,7 @@ pub struct LineVars {
     pub reset_extra_attribute: bool,
     pub skip_cells: i32,
     pub skipped_cells: i32,
-    pub color_columns: &'static [i32],
+    pub color_columns: ColumnsAhead,
 }
 
 impl Default for LineVars {
@@ -104,7 +105,7 @@ impl Default for LineVars {
             reset_extra_attribute: false,
             skip_cells: 0,
             skipped_cells: 0,
-            color_columns: &[],
+            color_columns: ColumnsAhead::default(),
         }
     }
 }
@@ -177,7 +178,6 @@ std::thread_local! {
 }
 
 // Verified offsets and constants from the retired `drawline.c` host table.
-pub(crate) const BUFFER_VARIABLE_TABSTOPS: usize = 10784;
 pub(crate) const CURSORLINE_FLAGS: usize = 4096;
 pub(crate) const CURSORLINE_NUMBER_FLAG: u32 = 4;
 pub(crate) const FOLD_HIGHLIGHT: i32 = 29;
@@ -325,29 +325,10 @@ fn ascii_digit(cell: u32) -> bool {
 fn ascii_cell(c: u8) -> u32 {
     u32::from_ne_bytes([c, 0, 0, 0])
 }
-/// Converts a negative-terminated C `colorcolumn` array into a Rust slice.
-///
-/// # Safety
-/// When `ptr` is non-null, it must point to a valid negative-terminated `i32` array that
-/// outlives the current line draw.
-pub(crate) unsafe fn color_columns_slice(ptr: *const i32) -> &'static [i32] {
-    if ptr.is_null() {
-        return &[];
-    }
-    let mut len = 0usize;
-    // SAFETY: Caller guarantees `ptr` points to a valid negative-terminated `i32` array.
-    unsafe {
-        while *ptr.add(len) >= 0 {
-            len += 1;
-        }
-        core::slice::from_raw_parts(ptr, len)
-    }
-}
-
 fn advance_color_and_matches(line: &mut LineVars, column: i32) -> bool {
     while let Some(&col) = line.color_columns.first() {
         if column > col {
-            line.color_columns = &line.color_columns[1..];
+            line.color_columns.pass_first();
         } else {
             return column == col;
         }

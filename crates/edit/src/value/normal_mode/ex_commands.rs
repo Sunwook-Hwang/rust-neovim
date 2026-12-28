@@ -119,11 +119,7 @@ pub(super) fn nv_gotofile(cap: &mut Command) {
         return;
     };
     if crate::options::host::buffer_is_changed()
-        && crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
-            reovim_state::typed_refs::BufferTag,
-            i32,
-        >::new(136))
-            <= 1
+        && crate::cursor::curbuf().read(reovim_state::typed_refs::buf::WINDOWS) <= 1
         && !crate::value::normal_mode::retired::buf_hide(crate::value::window::host::curbuf_live())
     {
         crate::value::window::eval_retired::reovim_buffer_autowrite(

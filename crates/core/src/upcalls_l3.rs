@@ -8,11 +8,16 @@
 use core::ffi::c_void;
 use reovim_base::typed_refs::LiveWindowMut;
 
+unsafe extern "Rust" {
+    /// The column widths in a value of 'vartabstop' or 'varsofttabstop', none for one that sets
+    /// none; `None` when the value is wrong, which was reported.
+    pub safe fn reovim_upcall_l3_parse_tabstops(
+        spec: &core::ffi::CStr,
+    ) -> Option<reovim_base::columns::Columns>;
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    // --- regex ---
-    pub fn reovim_upcall_l3_tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool;
-
     // --- search::patterns ---
     pub safe fn reovim_upcall_l3_save_search_patterns();
     pub safe fn reovim_upcall_l3_restore_search_patterns();

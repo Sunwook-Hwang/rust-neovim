@@ -15,7 +15,6 @@ use crate::{
     marktree::{self, Pair},
     screen::field,
     script::api_object::{boolean, dictionary, integer, string as string_object},
-    startup::globals_retired::namespace_localscope,
     text_unicode::{utf_index_slice, utflen_slice},
 };
 use core::{
@@ -26,6 +25,7 @@ use core::{
 use reovim_base::arena::{TabpageId, WindowId};
 use reovim_base::buffer_store::BufferNumber;
 use reovim_base::float_config::{BorderChunk, BorderText};
+use reovim_base::namespace_scope;
 use reovim_state::typed_refs::{
     LiveBuffer, LiveBufferMut, LiveWindow, buf as buf_fields, win as win_fields,
 };
@@ -209,23 +209,6 @@ pub(crate) fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
     }
 }
 
-fn has(set: *mut Set, key: u32) -> bool {
-    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
-    unsafe { maps::reovim_set_has(set, ptr::addr_of!(key).cast(), 4, 0) }
-}
-fn insert(set: *mut Set, key: u32) {
-    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
-    unsafe {
-        maps::reovim_set_put(set, ptr::addr_of!(key).cast(), 4, 0, ptr::null_mut());
-    }
-}
-fn delete(set: *mut Set, mut key: u32) {
-    // SAFETY: `set` is a live main-thread `Set` and `key` is a 4-byte stack key.
-    unsafe {
-        maps::reovim_mh_delete(set, ptr::addr_of_mut!(key).cast(), 4, 0);
-    }
-}
-
 fn live_mut(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
     BufferNumber::of(buf).get_mut().expect("a live buffer")
 }
@@ -379,10 +362,7 @@ fn parse_virt_lines_overflow(bytes: &[u8]) -> Option<i32> {
 
 pub(crate) fn free_all() {
     NAMESPACES.with(|table| table.borrow_mut().clear());
-    // SAFETY: Process-shutdown teardown of the global localscope set.
-    unsafe {
-        maps::reovim_set_destroy(namespace_localscope.get().cast::<crate::maps::Set>());
-    }
+    namespace_scope::clear();
 }
 
 pub(crate) fn create_namespace(name: String) -> i64 {
@@ -984,24 +964,12 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
         }
         each_window(|win| {
             let wanted = windows.contains(&(win.as_ptr() as usize));
-            let set = win.field_ptr(win_fields::NS_SET).cast::<Set>();
-            let present = has(set, ns);
-            if wanted && !present {
-                insert(set, ns);
-                notify_window_if_has_namespace(win, ns);
-            } else if !wanted && present {
-                delete(set, ns);
+            if win.to_mut().set_in_scope(ns, wanted) {
                 notify_window_if_has_namespace(win, ns);
             }
         });
     }
-    let localscope = namespace_localscope.get().cast::<crate::maps::Set>();
-    let present = has(localscope, ns);
-    if scoped && !present {
-        insert(localscope, ns);
-        each_window(|win| notify_window_if_has_namespace(win, ns));
-    } else if !scoped && present {
-        delete(localscope, ns);
+    if namespace_scope::set_scoped(ns, scoped) {
         each_window(|win| notify_window_if_has_namespace(win, ns));
     }
 }
@@ -1011,17 +979,12 @@ fn ns_get(ns: i64, arena: Option<&mut Arena>, err: &mut Error) -> NamespaceOptio
         present: NS_WINS_BIT,
         wins: helpers::empty_array(),
     };
-    if !validate_namespace(ns, err)
-        || !has(
-            namespace_localscope.get().cast::<crate::maps::Set>(),
-            ns as u32,
-        )
-    {
+    if !validate_namespace(ns, err) || !namespace_scope::is_scoped(ns as u32) {
         return opts;
     }
     let mut wins = Vec::new();
     each_window(|win| {
-        if has(win.field_ptr(win_fields::NS_SET).cast::<Set>(), ns as u32) {
+        if win.is_in_scope(ns as u32) {
             wins.push(integer(win.handle() as i64));
         }
     });

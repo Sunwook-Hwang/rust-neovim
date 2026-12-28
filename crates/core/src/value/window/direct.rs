@@ -1210,7 +1210,10 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn clear_keymap(
         buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-        field: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, c_void>,
+        field: reovim_base::typed_refs::FieldOffset<
+            reovim_base::typed_refs::BufferTag,
+            crate::garray::GArray,
+        >,
     ) {
         // SAFETY: `buf` is a live writable `buf_T` whose `field` points to its keymap `garray_T`.
         unsafe {

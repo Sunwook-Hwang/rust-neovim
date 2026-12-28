@@ -338,8 +338,7 @@ fn reovim_diff_move_to(dir: i32, count: i32) -> bool {
     let Some(cur_buf) = curbuf_live() else {
         return false;
     };
-    let cursor_off =
-        FieldOffset::<WindowTag, Position>::new(crate::value::window::host::win_cursor());
+    let cursor_off = win::CURSOR;
     let mut cursor = cur_win.read(cursor_off);
     let cur_line = cursor.line;
     let Some(slot) = current_slot(cur_buf.raw()) else {
@@ -379,9 +378,7 @@ fn reovim_diff_get_corresponding_line(source: BufferRef, line: i32) -> i32 {
             Some(window) => refreshed_tab([window]),
             None => refreshed_tab([]),
         };
-        let cursor_off = FieldOffset::<WindowTag, crate::value::mbyte::Position>::new(
-            crate::value::window::host::win_cursor(),
-        );
+        let cursor_off = win::CURSOR;
         let cursor = curwin_live().map_or(0, |w| w.read(cursor_off).line);
         tab.map_or(line, |tab| {
             tab.with_diff(|diff| corresponding_line_in_spans(&diff.blocks, src, dst, line, cursor))

@@ -4,12 +4,11 @@ use super::{
     spacing::{self},
 };
 use core::ptr;
+use reovim_base::typed_refs::win;
 use reovim_base::{
     typed_refs::BufferTypeKind,
     window_cursor::{set_cursor_col, update_cursor},
 };
-/// `offsetof(win_T,w_p_lcs_chars.tab1)`.
-pub(crate) const TAB_CHARACTER: usize = reovim_base::typed_refs::win::LIST_TAB1.offset();
 /// `offsetof(buf_T,b_p_ai)`.
 pub(crate) const AUTOINDENT: usize = 10108;
 fn white(c: i32) -> bool {
@@ -166,12 +165,8 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             {
                 *inserted_space = 0;
                 let win_ref = crate::cursor::curwin();
-                const WIN_TAB_CHAR: reovim_state::typed_refs::FieldOffset<
-                    reovim_state::typed_refs::WindowTag,
-                    u32,
-                > = reovim_state::typed_refs::FieldOffset::new(TAB_CHARACTER);
                 let tabs = win_ref.read(reovim_state::typed_refs::win::LIST) == 0
-                    || win_ref.read(WIN_TAB_CHAR) != 0;
+                    || win_ref.read(win::LIST_TAB1) != 0;
                 let buffer = crate::cursor::curbuf();
                 let end = cursor().col as usize;
                 // The first of the blanks before the cursor, its column and the column of the cursor.
@@ -201,7 +196,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     wanted = crate::regex::tabstop_start(
                         wanted,
                         spacing::soft(),
-                        crate::cursor::curbuf().soft_tabstops(),
+                        &crate::cursor::curbuf().soft_tabstops(),
                     );
                 }
                 let stop = with_buf_line_cstr(buffer, cursor().line, |line| {

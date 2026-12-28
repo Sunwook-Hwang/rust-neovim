@@ -45,10 +45,9 @@ use syn_can_spell as can_syntax;
 pub fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
     // SAFETY: `w` is a live window pointer and `n` is a valid 1-based line number.
     unsafe {
-        let mut block = SpellBlock::of_window(w);
-        if !block.has_cap_program() {
+        let Some(program) = SpellBlock::of_window(w).cap_program() else {
             return false;
-        }
+        };
         let mut result = false;
         let mut input = if col != 0 {
             line(w, n)
@@ -78,7 +77,7 @@ pub fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
             end = col;
         }
         if end > 0 {
-            let mut matched = crate::regex_types::Match::new(block.take_cap_program(), false);
+            let mut matched = crate::regex_types::Match::new(Some(program), false);
             let line_bytes = core::slice::from_raw_parts(input, end as usize);
             let mut pos = end as usize;
             loop {
@@ -96,7 +95,6 @@ pub fn needs_cap(w: LiveWindow<'_>, n: i32, col: i32) -> bool {
                     break;
                 }
             }
-            block.set_cap_program(matched.prog);
         }
         result
     }

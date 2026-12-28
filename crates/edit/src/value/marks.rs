@@ -49,9 +49,6 @@ impl<'a> From<Option<&'a CStr>> for OwnedMarkName<'a> {
     }
 }
 
-const MARKHOST_BUF_VISUAL_START: usize = 1424;
-const MARKHOST_BUF_VISUAL_END: usize = 1436;
-const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
 const MAXCOL: i32 = 0x7fffffff;
 const EVENT_MARKSET: i32 = 82;
 const CMDMOD_KEEPJUMPS: i32 = 0x400;
@@ -70,13 +67,6 @@ const FMOVE_BUF_CHANGED: i32 = 4;
 const FMOVE_COL_CHANGED: i32 = 8;
 const FMOVE_LINE_CHANGED: i32 = 16;
 const FMOVE_CURSOR_CHANGED: i32 = 32;
-
-const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
-    FieldOffset::new(MARKHOST_BUF_VISUAL_START);
-const BUF_VISUAL_END: FieldOffset<BufferTag, Position> = FieldOffset::new(MARKHOST_BUF_VISUAL_END);
-const BUF_VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(MARKHOST_BUF_VISUAL_MODE);
-const WININFO_MARK_POS: FieldOffset<reovim_state::typed_refs::WinInfoTag, Position> =
-    FieldOffset::new(wininfo::MARK.offset());
 
 const _: () = {
     assert!(core::mem::offset_of!(Mark, position) == 0);
@@ -327,14 +317,14 @@ fn setmark_pos_live(c: i32, pos: Position, p_is_curwin_cursor: bool, num: i32, v
         b'<' | b'>' => {
             b.write(
                 if key == b'<' {
-                    BUF_VISUAL_START
+                    buf::VISUAL_START
                 } else {
-                    BUF_VISUAL_END
+                    buf::VISUAL_END
                 },
                 pos,
             );
-            if b.read(BUF_VISUAL_MODE) == 0 {
-                b.write(BUF_VISUAL_MODE, i32::from(b'v'));
+            if b.read(buf::VISUAL_MODE) == 0 {
+                b.write(buf::VISUAL_MODE, i32::from(b'v'));
             }
         }
         b':' if is_prompt_buf(b.as_ref()) => {
@@ -558,9 +548,9 @@ fn visual_position(b: BufferRef, name: i32) -> Option<Position> {
         return None;
     }
     let live_b = buf_live_mut(b);
-    let start = live_b.as_ref().read(BUF_VISUAL_START);
-    let end = live_b.as_ref().read(BUF_VISUAL_END);
-    let visual_mode = live_b.as_ref().read(BUF_VISUAL_MODE);
+    let start = live_b.as_ref().read(buf::VISUAL_START);
+    let end = live_b.as_ref().read(buf::VISUAL_END);
+    let visual_mode = live_b.as_ref().read(buf::VISUAL_MODE);
     Some(select_visual_mark_position(
         start,
         end,
@@ -1334,8 +1324,8 @@ impl SpecialMark {
             Self::LastChange => SpecialPlace::Mark(BufferMark::LAST_CHANGE),
             Self::OpStart => SpecialPlace::Position(buf::OP_START),
             Self::OpEnd => SpecialPlace::Position(buf::OP_END),
-            Self::VisualStart => SpecialPlace::Position(BUF_VISUAL_START),
-            Self::VisualEnd => SpecialPlace::Position(BUF_VISUAL_END),
+            Self::VisualStart => SpecialPlace::Position(buf::VISUAL_START),
+            Self::VisualEnd => SpecialPlace::Position(buf::VISUAL_END),
         }
     }
 
@@ -1462,8 +1452,8 @@ fn ex_marks_live(arg: Option<&CStr>) {
         let pos = cb.mark_position(BufferMark::PROMPT);
         show_one_mark(i32::from(b':'), arg, Some(&pos), None, true);
     }
-    let start = cb.read(BUF_VISUAL_START);
-    let end = cb.read(BUF_VISUAL_END);
+    let start = cb.read(buf::VISUAL_START);
+    let end = cb.read(buf::VISUAL_END);
     let (first_pos, second_pos) = if (less(start, end) || end.line == 0) && start.line != 0 {
         (start, end)
     } else {
@@ -1762,7 +1752,7 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         global_marks::positions_in(num, |pos| {
             shift.shift(&mut pos.line);
         });
-        for off in [BUF_VISUAL_START, BUF_VISUAL_END] {
+        for off in [buf::VISUAL_START, buf::VISUAL_END] {
             visit_buf_pos(&mut live_b, off, &mut |pos| shift.shift(&mut pos.line));
         }
         if !retired::reovim_mark_qf(live_b.as_ref(), None, first, last, amount, after) {
@@ -1856,10 +1846,10 @@ fn mark_adjust_live_buf(mut live_b: LiveBufferMut<'_>, params: MarkAdjustParams)
         reovim_display::diff::diff_mark_adjust(buffer, first, last, amount, after);
     }
     for_each_wininfo_mut(&live_b, |mut info| {
-        let mut pos = info.read(WININFO_MARK_POS);
+        let mut pos = info.read(wininfo::POSITION);
         if !term || pos.line < buf_lines {
             shift.shift_cursor(&mut pos);
-            info.write(WININFO_MARK_POS, pos);
+            info.write(wininfo::POSITION, pos);
         }
     });
 }
@@ -1998,7 +1988,7 @@ fn for_each_col_mark(mut f: impl FnMut(&mut Position)) {
     });
     global_marks::positions_in(num, &mut f);
     b.adjust_changes(&mut f);
-    for off in [BUF_VISUAL_START, BUF_VISUAL_END] {
+    for off in [buf::VISUAL_START, buf::VISUAL_END] {
         visit_buf_pos(&mut b, off, &mut f);
     }
     if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {

@@ -63,6 +63,7 @@ pub mod buffer_store;
 pub mod cells;
 pub mod change_list;
 pub mod char_options;
+pub mod columns;
 pub mod global_marks;
 pub mod globals_retired;
 pub mod grapheme;
@@ -98,6 +99,7 @@ pub mod memory_retired;
 pub mod menu_items;
 pub mod message_kind;
 pub mod mpack;
+pub mod namespace_scope;
 pub mod option_lookup;
 pub mod option_slot;
 pub mod option_table;
@@ -159,6 +161,14 @@ pub struct Position {
 pub struct MarkView {
     pub top_offset: i32,
     pub skipcol: i32,
+}
+
+/// `FileID`: what tells two files apart.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferFileId {
+    pub inode: u64,
+    pub device: u64,
 }
 
 impl MarkView {

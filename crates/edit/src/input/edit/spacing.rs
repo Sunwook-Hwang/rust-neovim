@@ -39,7 +39,7 @@ pub fn reovim_ins_tab() -> bool {
         if *buffer().add(EXPAND).cast::<i32>() == 0
             && !(reovim_base::option_values::SMARTTAB.get()
                 && in_indent
-                && match curbuf.tabstops() {
+                && match &*curbuf.tabstops() {
                     [] => {
                         curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
                             != i64::from(shift())
@@ -69,13 +69,13 @@ pub fn reovim_ins_tab() -> bool {
             crate::render::tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
                 i64::from(soft()),
-                curbuf.soft_tabstops(),
+                &curbuf.soft_tabstops(),
             )
         } else {
             crate::render::tabstop_padding(
                 super::ui::reovim_get_nolist_virtcol(),
                 curbuf.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                curbuf.tabstops(),
+                &curbuf.tabstops(),
             )
         };
         crate::storage::change::insert_char(32);

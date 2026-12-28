@@ -5,10 +5,6 @@ use crate::value::mbyte::Position;
 use core::ffi::CStr;
 use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf, win};
 
-/// `offsetof(buf_T, b_p_lop)` (`char *`).
-const BUF_LISPOPTIONS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_LOP);
-
 /// Pure Safe Rust resolution of effective `'shiftwidth'`: uses `'shiftwidth'` when non-zero,
 /// otherwise delegates to `tabstop_at`.
 fn resolve_effective_shiftwidth(sw: i64, tabstop_at: impl FnOnce() -> i32) -> i32 {
@@ -50,7 +46,7 @@ impl Drop for CursorRestoreGuard {
 /// Effective shiftwidth at a column: 'shiftwidth', or the tabstop there when it is zero.
 pub(crate) fn get_sw_value_col(b: LiveBuffer<'_>, col: i32, left: bool) -> i32 {
     resolve_effective_shiftwidth(b.read(buf::SHIFTWIDTH), || {
-        crate::regex::tabstop_at(col, b.read(buf::TABSTOP_VALUE), b.tabstops(), left)
+        crate::regex::tabstop_at(col, b.read(buf::TABSTOP_VALUE), &b.tabstops(), left)
     })
 }
 
@@ -93,11 +89,7 @@ pub(crate) fn get_indent_lnum(line: i32) -> i32 {
 /// Width of the leading white space of `line`. Any number names a line: the memline reports one
 /// that is out of range and gives a placeholder text for it.
 pub(crate) fn get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> i32 {
-    let tabstop = buffer.read(buf::TABSTOP_VALUE);
-    let tabstops = buffer.tabstops();
-    with_buf_line(buffer, line, |text| {
-        indent_size_ts_bytes(text, tabstop, tabstops)
-    })
+    with_buf_line(buffer, line, |text| buffer.indent_cells(text))
 }
 
 /// Whether a '#' line start keeps preprocessor lines at the left margin.
@@ -137,7 +129,7 @@ pub(crate) fn use_indentexpr_for_lisp() -> bool {
     let b = crate::value::window::host::curbuf_live().expect("live curbuf");
     let lisp = b.read(buf::LISP) != 0;
     let has_indentexpr = !b.read_cstr_bytes(buf::INDENTEXPR).is_empty();
-    let lop_bytes = b.read_cstr_bytes(BUF_LISPOPTIONS);
+    let lop_bytes = b.read_cstr_bytes(buf::LISPOPTIONS);
     is_lisp_indentexpr_option(lisp, has_indentexpr, &lop_bytes)
 }
 

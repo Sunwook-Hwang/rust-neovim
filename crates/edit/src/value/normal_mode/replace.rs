@@ -5,6 +5,7 @@ use crate::{
     input::edit,
     storage::change,
 };
+use reovim_base::typed_refs::buf;
 
 pub fn reovim_nv_replace(cap: &mut Command) {
     // SAFETY: Single-threaded editor runtime; cursor/buffer/redo globals are initialized.
@@ -91,13 +92,9 @@ pub fn reovim_nv_replace(cap: &mut Command) {
                 literal,
                 0,
             );
-            const BUF_OP_START: reovim_state::typed_refs::FieldOffset<
-                reovim_state::typed_refs::BufferTag,
-                Position,
-            > = reovim_state::typed_refs::FieldOffset::new(7704);
             crate::cursor::curbuf()
                 .to_mut()
-                .write(BUF_OP_START, cursor());
+                .write(buf::OP_START, cursor());
             let state = reovim_base::live_state::mode_state();
             if cap.composing_length > 0 {
                 let composing = cap.composing.split(|&byte| byte == 0).next();
@@ -124,11 +121,9 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             }
             update_cursor(|pos| pos.col -= 1);
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            const BUF_OP_END: reovim_state::typed_refs::FieldOffset<
-                reovim_state::typed_refs::BufferTag,
-                Position,
-            > = reovim_state::typed_refs::FieldOffset::new(7728);
-            crate::cursor::curbuf().to_mut().write(BUF_OP_END, cursor());
+            crate::cursor::curbuf()
+                .to_mut()
+                .write(buf::OP_END, cursor());
             set_curswant_later(true);
             edit::reovim_set_last_insert(c);
         }

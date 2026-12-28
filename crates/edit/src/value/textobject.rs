@@ -3,6 +3,7 @@ use super::textobject_retired as retired;
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::typed_refs::buf;
 use reovim_base::window_cursor::{
     cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
 };
@@ -1914,9 +1915,7 @@ pub(crate) fn current_quote(
         }
     }
 
-    let qe_bytes = curbuf_live()
-        .read_cstr_bytes(FieldOffset::new(retired::B_P_QE))
-        .to_vec();
+    let qe_bytes = curbuf_live().read_cstr_bytes(buf::QUOTEESCAPE).to_vec();
     let line_bytes =
         crate::cursor::with_buf_line(crate::cursor::curbuf(), cursor().line, |s| s.to_vec());
     let at = |idx: i32| -> i32 {

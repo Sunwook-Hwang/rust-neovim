@@ -258,132 +258,12 @@ pub const EVENT_FILEPRE: i32 = 5;
 pub const EVENT_FILEPOST: i32 = 4;
 /// `offsetof(buf_T,changedtick_di.di_key)`
 pub const BUFFER_TICK_KEY: usize = 233;
-/// `offsetof(buf_T,b_p_fenc)`
-pub const CLEANUP_B_P_FENC: usize = 10400;
-/// `offsetof(buf_T,b_p_ff)`
-pub const CLEANUP_B_P_FF: usize = 10408;
-/// `offsetof(buf_T,b_p_bh)`
-pub const CLEANUP_B_P_BH: usize = 10144;
-/// `offsetof(buf_T,b_p_def)`
-pub const CLEANUP_B_P_DEF: usize = 10456;
-/// `offsetof(buf_T,b_p_inc)`
-pub const CLEANUP_B_P_INC: usize = 10464;
-/// `offsetof(buf_T,b_p_inex)`
-pub const CLEANUP_B_P_INEX: usize = 10472;
-/// `offsetof(buf_T,b_p_inde)`
-pub const CLEANUP_B_P_INDE: usize = 10488;
-/// `offsetof(buf_T,b_p_indk)`
-pub const CLEANUP_B_P_INDK: usize = 10504;
-/// `offsetof(buf_T,b_p_fp)`
-pub const CLEANUP_B_P_FP: usize = 10512;
-/// `offsetof(buf_T,b_p_fex)`
-pub const CLEANUP_B_P_FEX: usize = 10520;
-/// `offsetof(buf_T,b_p_kp)`
-pub const CLEANUP_B_P_KP: usize = 10536;
-/// `offsetof(buf_T,b_p_mps)`
-pub const CLEANUP_B_P_MPS: usize = 10568;
-/// `offsetof(buf_T,b_p_fo)`
-pub const CLEANUP_B_P_FO: usize = 10424;
-/// `offsetof(buf_T,b_p_flp)`
-pub const CLEANUP_B_P_FLP: usize = 10432;
-/// `offsetof(buf_T,b_p_isk)`
-pub const CLEANUP_B_P_ISK: usize = 10448;
-/// `offsetof(buf_T,b_p_vsts)`
-pub const CLEANUP_B_P_VSTS: usize = 10752;
-/// `offsetof(buf_T,b_p_vsts_nopaste)`
-pub const CLEANUP_B_P_VSTS_NOPASTE: usize = 10768;
-/// `offsetof(buf_T,b_p_vsts_array)`
-pub const CLEANUP_B_P_VSTS_ARRAY: usize = 10760;
-/// `offsetof(buf_T,b_p_vts)`
-pub const CLEANUP_B_P_VTS: usize = 10776;
 /// `offsetof(buf_T,b_p_vts_array)`
 pub const CLEANUP_B_P_VTS_ARRAY: usize = 10784;
-/// `offsetof(buf_T,b_p_keymap)`
-pub const CLEANUP_B_P_KEYMAP: usize = 10792;
 /// `offsetof(buf_T,b_kmap_ga)`
 pub const CLEANUP_B_KMAP_GA: usize = 7864;
-/// `offsetof(buf_T,b_p_com)`
-pub const CLEANUP_B_P_COM: usize = 10224;
-/// `offsetof(buf_T,b_p_cms)`
-pub const CLEANUP_B_P_CMS: usize = 10232;
-/// `offsetof(buf_T,b_p_nf)`
-pub const CLEANUP_B_P_NF: usize = 10592;
-/// `offsetof(buf_T,b_p_syn)`
-pub const CLEANUP_B_P_SYN: usize = 10688;
-/// `offsetof(buf_T,b_s.b_syn_isk)`
-pub const CLEANUP_B_S_B_SYN_ISK: usize = 12424;
-/// `offsetof(buf_T,b_s.b_p_spc)`
-pub const CLEANUP_B_S_B_P_SPC: usize = 12344;
-/// `offsetof(buf_T,b_s.b_p_spf)`
-pub const CLEANUP_B_S_B_P_SPF: usize = 12360;
-/// `offsetof(buf_T,b_s.b_cap_prog)`
-pub const CLEANUP_B_S_B_CAP_PROG: usize = 12352;
-/// `offsetof(buf_T,b_s.b_p_spl)`
-pub const CLEANUP_B_S_B_P_SPL: usize = 12368;
-/// `offsetof(buf_T,b_s.b_p_spo)`
-pub const CLEANUP_B_S_B_P_SPO: usize = 12376;
-/// `offsetof(buf_T,b_p_ft)`
-pub const CLEANUP_B_P_FT: usize = 10416;
-/// `offsetof(buf_T,b_p_cink)`
-pub const CLEANUP_B_P_CINK: usize = 10200;
-/// `offsetof(buf_T,b_p_cino)`
-pub const CLEANUP_B_P_CINO: usize = 10192;
-/// `offsetof(buf_T,b_p_lop)`
-pub const CLEANUP_B_P_LOP: usize = 10552;
-/// `offsetof(buf_T,b_p_cinsd)`
-pub const CLEANUP_B_P_CINSD: usize = 10216;
-/// `offsetof(buf_T,b_p_cinw)`
-pub const CLEANUP_B_P_CINW: usize = 10208;
-/// `offsetof(buf_T,b_p_cot)`
-pub const CLEANUP_B_P_COT: usize = 10240;
-/// `offsetof(buf_T,b_p_cpt)`
-pub const CLEANUP_B_P_CPT: usize = 10256;
-/// `offsetof(buf_T,b_p_cfu)`
-pub const CLEANUP_B_P_CFU: usize = 10280;
-/// `offsetof(buf_T,b_p_ofu)`
-pub const CLEANUP_B_P_OFU: usize = 10304;
-/// `offsetof(buf_T,b_p_tsrfu)`
-pub const CLEANUP_B_P_TSRFU: usize = 10904;
-/// `offsetof(buf_T,b_p_gefm)`
-pub const CLEANUP_B_P_GEFM: usize = 10800;
-/// `offsetof(buf_T,b_p_gp)`
-pub const CLEANUP_B_P_GP: usize = 10808;
-/// `offsetof(buf_T,b_p_mp)`
-pub const CLEANUP_B_P_MP: usize = 10816;
-/// `offsetof(buf_T,b_p_efm)`
-pub const CLEANUP_B_P_EFM: usize = 10824;
-/// `offsetof(buf_T,b_p_ep)`
-pub const CLEANUP_B_P_EP: usize = 10832;
-/// `offsetof(buf_T,b_p_path)`
-pub const CLEANUP_B_P_PATH: usize = 10840;
-/// `offsetof(buf_T,b_p_tags)`
-pub const CLEANUP_B_P_TAGS: usize = 10856;
-/// `offsetof(buf_T,b_p_tc)`
-pub const CLEANUP_B_P_TC: usize = 10864;
-/// `offsetof(buf_T,b_p_tfu)`
-pub const CLEANUP_B_P_TFU: usize = 10328;
-/// `offsetof(buf_T,b_p_ffu)`
-pub const CLEANUP_B_P_FFU: usize = 10352;
-/// `offsetof(buf_T,b_p_dict)`
-pub const CLEANUP_B_P_DICT: usize = 10880;
 /// `offsetof(buf_T,b_p_dia)`
 pub const CLEANUP_B_P_DIA: usize = 10888;
-/// `offsetof(buf_T,b_p_tsr)`
-pub const CLEANUP_B_P_TSR: usize = 10896;
-/// `offsetof(buf_T,b_p_qe)`
-pub const CLEANUP_B_P_QE: usize = 10608;
-/// `offsetof(buf_T,b_p_ac)`
-pub const CLEANUP_B_P_AC: usize = 10104;
-/// `offsetof(buf_T,b_p_fs)`
-pub const CLEANUP_B_P_FS: usize = 10532;
-/// `offsetof(buf_T,b_p_ul)`
-pub const CLEANUP_B_P_UL: usize = 10928;
-/// `offsetof(buf_T,b_p_lw)`
-pub const CLEANUP_B_P_LW: usize = 10944;
-/// `offsetof(buf_T,b_p_bkc)`
-pub const CLEANUP_B_P_BKC: usize = 10120;
-/// `offsetof(buf_T,b_p_menc)`
-pub const CLEANUP_B_P_MENC: usize = 10560;
 /// `offsetof(buf_T,b_s.b_langp)`
 pub const BUFFER_LANGUAGES: usize = 12056;
 /// `offsetof(buf_T,b_ucmds)`
@@ -860,10 +740,6 @@ pub const BUFFER_NOEOL_LINE: usize = 11100;
 pub const BUFFER_VARS: usize = 11160;
 /// `offsetof(buf_T,changedtick_di.di_tv)`
 pub const BUFFER_TICK_VALUE: usize = 216;
-/// `offsetof(buf_T,b_p_bt)`
-pub const CLEANUP_B_P_BT: usize = 10152;
-/// `offsetof(buf_T,b_p_sua)`
-pub const CLEANUP_B_P_SUA: usize = 10664;
 /// `offsetof(buf_T,b_p_ar)`
 pub const CLEANUP_B_P_AR: usize = 10848;
 /// `offsetof(buf_T,b_start_fenc)`

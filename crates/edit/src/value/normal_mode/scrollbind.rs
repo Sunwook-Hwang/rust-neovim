@@ -106,8 +106,8 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                     if diff && win_ref.read(win::DIFF) != 0 {
                         crate::value::normal_mode::retired::diff_set_topline(original, win_ptr);
                     } else {
-                        let target = win_ref.read(SCROLLBIND_POS) + vertical;
-                        win_ref.to_mut().write(SCROLLBIND_POS, target);
+                        let target = win_ref.read(win::SCROLLBIND_POS) + vertical;
+                        win_ref.to_mut().write(win::SCROLLBIND_POS, target);
                         let current = get_vtopline(win_ref);
                         let max = current
                             + win_ref.read(win::TOPFILL)
@@ -117,7 +117,7 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                                 line_count(),
                             );
                         let delta =
-                            clamp_scrollbind_delta(win_ref.read(SCROLLBIND_POS), current, max);
+                            clamp_scrollbind_delta(win_ref.read(win::SCROLLBIND_POS), current, max);
                         if delta > 0 {
                             scroll::scroll_up(win_ref, delta, false);
                         } else {
@@ -143,11 +143,6 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
 }
 pub(super) use reovim_check_scrollbind as check_scrollbind;
 
-const SCROLLBIND_POS: reovim_state::typed_refs::FieldOffset<
-    reovim_state::typed_refs::WindowTag,
-    i32,
-> = reovim_state::typed_refs::FieldOffset::new(crate::options::WINDOW_SCROLLBIND_POS);
-
 pub fn reovim_do_check_scrollbind(check: bool) {
     let win_ref = crate::cursor::curwin();
     let top = get_vtopline(win_ref);
@@ -163,9 +158,11 @@ pub fn reovim_do_check_scrollbind(check: bool) {
                 check_scrollbind(top - previous.top, left - previous.left);
             }
         } else if reovim_base::option_values::SCROLLOPT.has_flag(b'j') {
-            check_scrollbind(top - win_ref.read(SCROLLBIND_POS), 0);
+            check_scrollbind(top - win_ref.read(win::SCROLLBIND_POS), 0);
         }
-        crate::cursor::curwin().to_mut().write(SCROLLBIND_POS, top);
+        crate::cursor::curwin()
+            .to_mut()
+            .write(win::SCROLLBIND_POS, top);
     }
     let win_ref = crate::cursor::curwin();
     let (window, buffer) = current_view_ids();

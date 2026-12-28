@@ -61,16 +61,6 @@ impl Default for StatusColumn {
 }
 /// `MAXPATHL`
 pub(crate) const NAME_CAPACITY: usize = 4096;
-/// `offsetof(win_T, w_p_fcs_chars.stl)`
-pub(crate) const FILL_ACTIVE: usize = 280;
-/// `offsetof(win_T, w_p_fcs_chars.stlnc)`
-pub(crate) const FILL_INACTIVE: usize = 284;
-/// `offsetof(win_T, w_p_fcs_chars.vert)`
-pub(crate) const FILL_VERTICAL: usize = 304;
-const WIN_FILL_ACTIVE: FieldOffset<WindowTag, u32> = FieldOffset::new(FILL_ACTIVE);
-const WIN_FILL_INACTIVE: FieldOffset<WindowTag, u32> = FieldOffset::new(FILL_INACTIVE);
-const WIN_FILL_VERTICAL: FieldOffset<WindowTag, u32> = FieldOffset::new(FILL_VERTICAL);
-const WIN_BAR_CHAR: FieldOffset<WindowTag, u32> = FieldOffset::new(288);
 /// `HLF_S`
 pub(crate) const ACTIVE_HIGHLIGHT: i32 = 19;
 /// `HLF_SNC`
@@ -500,10 +490,10 @@ fn translated_name(name: CString) -> CString {
 pub fn reovim_fillchar_status(group: &mut i32, win_live: LiveWindow<'_>) -> u32 {
     if curwin_live() == Some(win_live) {
         *group = ACTIVE_HIGHLIGHT;
-        win_live.read(WIN_FILL_ACTIVE)
+        win_live.read(win::FILL_STL)
     } else {
         *group = INACTIVE_HIGHLIGHT;
-        win_live.read(WIN_FILL_INACTIVE)
+        win_live.read(win::FILL_STLNC)
     }
 }
 pub fn reovim_redraw_custom_statusline(win: LiveWindow<'_>) {
@@ -552,7 +542,7 @@ pub fn reovim_win_redr_status(win_live: LiveWindow<'_>) {
         let character = if is_window_connected(win_live) {
             reovim_fillchar_status(&mut group, win_live)
         } else {
-            win_live.read(WIN_FILL_VERTICAL)
+            win_live.read(win::FILL_VERT)
         };
         let attr = win_live.group_attribute(group);
         crate::grid::controller::grid_line_start(
@@ -756,7 +746,7 @@ pub fn reovim_win_redr_custom(
                     status_hf::set_render_busy(false);
                     return;
                 }
-                fill = win_live.read(WIN_BAR_CHAR);
+                fill = win_live.read(win::FILL_WBR);
                 group = if Some(win_live) == curwin_live() {
                     status_hf::groups()[1]
                 } else {

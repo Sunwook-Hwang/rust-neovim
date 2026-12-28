@@ -82,7 +82,6 @@ c!(reovim_upcall_l5e_i_use_indentexpr_for_lisp, () -> B);
 c!(reovim_upcall_l5e_i_dump_breakindent_stats, ());
 c!(reovim_upcall_l5e_ci_dump_cinkeys_stats, ());
 r!(reovim_upcall_l5e_i_briopt_check, (Option<&[u8]>, Option<&mut reovim_base::typed_refs::LiveWindowMut<'_>>) -> B);
-c!(reovim_upcall_l5e_i_size_ts, (U, I, *mut N) -> N);
 c!(reovim_upcall_l5e_i_inindent, (N) -> B);
 c!(reovim_upcall_l5e_i_native_message, (U));
 c!(reovim_upcall_l5e_i_native_message_arg, (U, U));

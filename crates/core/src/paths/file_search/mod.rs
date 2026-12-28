@@ -7,8 +7,7 @@ use crate::upcalls_l4_eval::{
 use crate::value::window::host::{curbuf_live, curwin_live};
 use core::ffi::{CStr, c_long};
 use cursor::Lookup;
-use reovim_base::options_consts::OptionContext;
-use reovim_base::typed_refs::{BufferTag, FieldOffset, buf, win};
+use reovim_base::typed_refs::{buf, win};
 use std::ffi::CString;
 
 mod cd;
@@ -25,9 +24,6 @@ const VV_FNAME: i32 = 12;
 const EVENT_DIRCHANGED: i32 = 44;
 const EVENT_DIRCHANGEDPRE: i32 = 45;
 const OPT_LOCAL: i32 = 0x02;
-/// Where 'includeexpr' of a buffer was set: entry 46 of the buffer's script contexts.
-const INCLUDEEXPR_CONTEXT: FieldOffset<BufferTag, OptionContext> =
-    FieldOffset::new(buf::SCRIPT_CONTEXTS.offset() + 46 * size_of::<OptionContext>());
 
 /// The rules for separators and drives of this system.
 pub use crate::paths::HOST_PATH_FLAGS as PLATFORM_FLAGS;
@@ -51,7 +47,7 @@ fn include_expression(name: &[u8]) -> Option<CString> {
         .to_owned();
     set_vim_var_text(VV_FNAME, Some(name));
     let script =
-        reovim_base::editor_globals::CURRENT_SCRIPT.enter(buffer.read(INCLUDEEXPR_CONTEXT));
+        reovim_base::editor_globals::CURRENT_SCRIPT.enter(buffer.read(buf::INCLUDEEXPR_CONTEXT));
     let insecure = crate::options::option_retired::c_was_set_insecurely(
         curwin_live(),
         K_OPT_INCLUDEEXPR,

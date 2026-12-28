@@ -39,14 +39,9 @@ pub(super) fn reovim_winline_prepare(
             .read(reovim_state::typed_refs::buf::TERMINAL)
             .is_null()
     }) {
-        // SAFETY: 'colorcolumn' cannot be set while its window is drawn.
-        unsafe {
-            crate::drawline::color_columns_slice(
-                w.read(reovim_state::typed_refs::win::COLORCOLUMNS),
-            )
-        }
+        w.held(reovim_state::typed_refs::win::COLORCOLUMNS).into()
     } else {
-        &[]
+        Default::default()
     };
     crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);
 }

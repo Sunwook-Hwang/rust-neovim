@@ -347,11 +347,7 @@ pub fn reovim_replace_makeprg(e: &mut ExCommand<'_>) {
         return;
     }
     let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
-    let local = cur.read_cstr_bytes(FieldOffset::new(if grep {
-        crate::value::window::CLEANUP_B_P_GP
-    } else {
-        crate::value::window::CLEANUP_B_P_MP
-    }));
+    let local = cur.read_cstr_bytes(if grep { buf::GREPPRG } else { buf::MAKEPRG });
     let global = if grep {
         &reovim_base::option_values::GREPPRG
     } else {

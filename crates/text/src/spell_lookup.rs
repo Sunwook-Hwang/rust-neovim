@@ -580,7 +580,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
             return 1;
         }
         let window = LiveWindow::from_raw(w).expect("window is not null");
-        let mut block = SpellBlock::of_window(window);
+        let block = SpellBlock::of_window(window);
         let list = SpellBlock::of_window(window);
         let Some(mut state) = MatchInfo::new(window, list.languages()) else {
             return 1;
@@ -623,7 +623,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
             }
             if !cap.is_null()
                 && *cap == 0
-                && block.has_cap_program()
+                && block.cap_program().is_some()
                 && !characters::upper(utf8::reovim_utf_ptr2char(input))
             {
                 wrong_caps = m.mi_fend.offset_from(input) as usize;
@@ -681,15 +681,15 @@ pub unsafe extern "C-unwind" fn reovim_spell_lookup_check(
                     return number;
                 }
             } else if !word_nmw(input, w) {
-                if !cap.is_null() && block.has_cap_program() {
-                    let mut matched =
-                        crate::regex_types::Match::new(block.take_cap_program(), false);
+                if !cap.is_null()
+                    && let Some(program) = block.cap_program()
+                {
+                    let mut matched = crate::regex_types::Match::new(Some(program), false);
                     if matched.is_match_at(input)
                         && let Some((_, end)) = matched.range(0)
                     {
                         *cap = end as i32;
                     }
-                    block.set_cap_program(matched.prog);
                 }
                 return advance(input).offset_from(input) as usize;
             } else if m.mi_end == input {

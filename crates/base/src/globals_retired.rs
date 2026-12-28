@@ -117,7 +117,6 @@ pub static lastbuf: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static next_namespace_id: AtomicI32 = AtomicI32::new(1);

@@ -1,14 +1,12 @@
 //! Cursor validity and viewport dimensions compose canonical text and redraw owners.
 pub mod scroll;
 use super::{field, plines};
+pub(crate) use crate::value::abi_types::W_VALID_CURSOR;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{
     BufferRef, FieldOffset, LiveWindow, WindowRef, WindowTag, buf, win,
 };
-const W_P_LCS_PREC: usize = 208;
-const WIN_LCS_PREC: FieldOffset<WindowTag, i32> = FieldOffset::new(W_P_LCS_PREC);
-pub(crate) use crate::value::abi_types::W_VALID_CURSOR;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColOffsetInputs {
     has_number_or_status: bool,
@@ -352,7 +350,7 @@ pub(crate) fn sms_marker_overlap(win: LiveWindow<'_>, mut extra: i32) -> i32 {
     }
     let has_showbreak = reovim_base::option_values::has_showbreak(win);
     let has_list_precedes =
-        super::win_read(win, win::LIST) != 0 && super::win_read(win, WIN_LCS_PREC) != 0;
+        super::win_read(win, win::LIST) != 0 && super::win_read(win, win::LIST_PRECEDES) != 0;
     compute_sms_marker(extra, has_showbreak, has_list_precedes)
 }
 fn adjust_skip() {

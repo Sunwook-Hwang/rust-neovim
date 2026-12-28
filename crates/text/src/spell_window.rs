@@ -3,7 +3,7 @@
 use crate::{
     regex_engine::Program, spell_dictionary::partition_midword_bytes, spell_models::Language,
 };
-use core::ffi::c_void;
+use core::{any::Any, ffi::c_void};
 use reovim_base::option_text::{OptionBytes, OptionText};
 use reovim_base::typed_refs::Link;
 use reovim_base::{
@@ -13,13 +13,7 @@ use reovim_base::{
         FieldOffset, LiveBuffer, LiveSynBlock, LiveWindow, SynBlockTag, buf, synblock, win,
     },
 };
-
-/// The compiled `'spellcapcheck'`, owned by the block. The blocks are zeroed when they are made.
-pub const CAP_PROGRAM: FieldOffset<SynBlockTag, Option<Program>> =
-    FieldOffset::new(reovim_base::window_consts::SYNTAX_CAP_PROGRAM);
-const CAP_PROGRAM_SLOT: FieldOffset<SynBlockTag, usize> =
-    FieldOffset::new(reovim_base::window_consts::SYNTAX_CAP_PROGRAM);
-const _: () = assert!(size_of::<Option<Program>>() == size_of::<usize>());
+use std::rc::Rc;
 
 /// Spell state of one live syntax block.
 pub struct SpellBlock<'a>(LiveSynBlock<'a>);
@@ -88,19 +82,14 @@ impl<'a> SpellBlock<'a> {
         self.0.read_cstr_bytes(synblock::CAP_PATTERN)
     }
 
-    /// Whether `'spellcapcheck'` has a compiled pattern.
-    pub fn has_cap_program(&self) -> bool {
-        self.0.read(CAP_PROGRAM_SLOT) != 0
-    }
-
-    /// Takes the compiled `'spellcapcheck'` out for a match; it goes back with
-    /// [`Self::set_cap_program`].
-    pub fn take_cap_program(&mut self) -> Option<Program> {
-        self.replace(CAP_PROGRAM, None)
+    /// The compiled `'spellcapcheck'`.
+    pub fn cap_program(&self) -> Option<Program> {
+        self.0.held(synblock::CAP_PROGRAM)?.downcast_ref().cloned()
     }
 
     pub fn set_cap_program(&mut self, program: Option<Program>) {
-        drop(self.replace(CAP_PROGRAM, program));
+        let program = program.map(|program| Rc::new(Box::new(program) as Box<dyn Any>));
+        drop(self.replace(synblock::CAP_PROGRAM, program));
     }
 
     /// Whether `'spelllang'` has "cjk".

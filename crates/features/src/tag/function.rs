@@ -3,13 +3,13 @@ use super::{matches::Collector, search::Search};
 use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
 use crate::value::{self, Callback, TypedPayload, Value, mbyte::Position};
 use core::ptr;
+use reovim_base::typed_refs::buf;
 use reovim_base::{buffer_store::BufferNumber, typed_refs::FieldOffset};
 use std::ffi::CString;
 
 const fn empty_value() -> Value {
     Value::new(TypedPayload::Unknown)
 }
-const BUFFER_OPTION: usize = 10328;
 pub(super) const WINDOW_CURSOR: usize = 136;
 fn invalid() {
     crate::message::emsg_cstr(c"E987: Invalid return value from tagfunc");
@@ -99,11 +99,7 @@ pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) ->
             CallbackOwner::Buffer(BufferNumber::of(buffer)),
             CallbackUse::Tag,
         );
-        if buffer
-            .read_cstr_bytes(FieldOffset::new(BUFFER_OPTION))
-            .is_empty()
-            || held.is_none()
-        {
+        if buffer.read_cstr_bytes(buf::TAGFUNC).is_empty() || held.is_none() {
             return 0;
         }
         let mut args = [empty_value(); 4];

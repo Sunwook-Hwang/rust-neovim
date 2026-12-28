@@ -1510,6 +1510,7 @@ fn preview_line_width(window: LiveWindow<'_>, text: &CStr) -> i32 {
     let Some(buffer) = window.buffer() else {
         return 0;
     };
+    let vartabs = buffer.tabstops();
     let arabic = crate::value::mbyte::arabic_shaping();
     crate::value::mbyte::with_width_table(|&width_table| {
         let config = crate::render::LineConfig {
@@ -1518,7 +1519,7 @@ fn preview_line_width(window: LiveWindow<'_>, text: &CStr) -> i32 {
             width1: 0,
             width2: 0,
             tabstop: buffer.read(buf::TABSTOP_VALUE),
-            vartabs: buffer.tabstops(),
+            vartabs: &vartabs,
             width_table,
         };
         crate::render::linesize_slice(

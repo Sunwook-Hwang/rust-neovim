@@ -84,10 +84,6 @@ pub mod host_retired {
         cfg!(windows)
     }
     #[inline(always)]
-    pub fn complete_option_offset() -> usize {
-        10256
-    }
-    #[inline(always)]
     pub fn deferred_keys() -> [i32; 3] {
         [-26365, -26877, -26621]
     }
@@ -112,10 +108,6 @@ pub mod host_retired {
         512
     }
     #[inline(always)]
-    pub fn function_offsets() -> [usize; 3] {
-        [10280, 10304, 10904]
-    }
-    #[inline(always)]
     pub fn invalid_argument() -> *const u8 {
         s(c"E474: Invalid argument")
     }
@@ -136,20 +128,12 @@ pub mod host_retired {
         1025
     }
     #[inline(always)]
-    pub fn buffer_infer_case_offset() -> usize {
-        10440
-    }
-    #[inline(always)]
     pub fn navigation_keys() -> [i32; 8] {
         [-30059, -25707, -20075, -13643, -1533, -20587, -13131, -1277]
     }
     #[inline(always)]
     pub fn maximum_column() -> i32 {
         i32::MAX
-    }
-    #[inline(always)]
-    pub fn buffer_scan_offsets() -> [usize; 5] {
-        [120, 7832, 10172, 16, 168]
     }
     #[inline(always)]
     pub fn open_line_flags() -> i32 {
@@ -160,24 +144,8 @@ pub mod host_retired {
         [64, 256, 32, 1]
     }
     #[inline(always)]
-    pub fn local_autocomplete_offset() -> usize {
-        10104
-    }
-    #[inline(always)]
-    pub fn buffer_handle_offset() -> usize {
-        0
-    }
-    #[inline(always)]
     pub fn dictionary_capacity() -> i32 {
         512
-    }
-    #[inline(always)]
-    pub fn spell_offset() -> usize {
-        1036
-    }
-    #[inline(always)]
-    pub fn dictionary_offsets() -> [usize; 2] {
-        [10880, 10896]
     }
 
     #[inline(always)]
@@ -219,15 +187,12 @@ pub mod host_retired {
         [80, 300, 1000]
     }
     #[inline(always)]
-    pub fn backslash_paths() -> bool {
-        false
-    }
-    #[inline(always)]
     pub fn path_separator() -> u8 {
         b'/'
     }
     #[inline(always)]
-    pub fn complete_slash_offset() -> usize {
+    /// The first byte of 'completeslash', an option of nvim on Windows only.
+    pub fn complete_slash() -> u8 {
         0
     }
     #[inline(always)]

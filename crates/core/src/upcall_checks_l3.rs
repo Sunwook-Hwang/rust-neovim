@@ -14,8 +14,8 @@ macro_rules! check_upcall_l3 {
 }
 
 check_upcall_l3!(
-    reovim_upcall_l3_tabstop_set,
-    unsafe extern "C-unwind" fn(*mut u8, *mut *mut i32) -> bool
+    reovim_upcall_l3_parse_tabstops,
+    fn(&core::ffi::CStr) -> Option<reovim_base::columns::Columns>
 );
 
 check_upcall_l3!(

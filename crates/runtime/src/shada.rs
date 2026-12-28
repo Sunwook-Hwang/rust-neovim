@@ -411,7 +411,7 @@ pub(crate) fn reovim_shada_read_everything(
     )
 }
 pub(crate) fn reovim_check_marks_read() {
-    let marks_read = FieldOffset::<BufferTag, bool>::new(retired::io().marks_read);
+    let marks_read = buf::MARKS_READ;
     let should_read = curbuf_live().is_some_and(|buf| {
         !buf.read(marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0

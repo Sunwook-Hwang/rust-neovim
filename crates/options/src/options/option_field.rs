@@ -15,13 +15,13 @@ pub const NO_LOCAL_UNDOLEVEL: i64 = -123456;
 
 /// The flag word of an option in a field.
 pub fn flag_word<Tag>(object: LiveRef<'_, Tag>, field: FieldOffset<Tag, u32>) -> &AtomicU32 {
-    object.cell(FieldOffset::new(field.offset()))
+    object.cell(field.as_atomic())
 }
 
 /// The same option in the second copy of its options that a window keeps: the values that new
 /// windows get.
 pub const fn for_new_windows<T>(field: FieldOffset<WindowTag, T>) -> FieldOffset<WindowTag, T> {
-    FieldOffset::new(field.offset() + WINDOW_OPTIONS_SIZE)
+    field.for_new_windows()
 }
 
 /// The field that holds an option of a buffer, a window or a syntax block.
@@ -40,10 +40,10 @@ impl<Tag> Copy for OptionField<Tag> {}
 
 impl<Tag> OptionField<Tag> {
     pub const fn boolean(field: FieldOffset<Tag, i32>) -> Self {
-        Self::Boolean(FieldOffset::new(field.offset()))
+        Self::Boolean(field.as_bool_option())
     }
     pub const fn number(field: FieldOffset<Tag, i64>) -> Self {
-        Self::Number(FieldOffset::new(field.offset()))
+        Self::Number(field.as_number_option())
     }
     pub const fn text(field: FieldOffset<Tag, StringOption>) -> Self {
         Self::Text(field)

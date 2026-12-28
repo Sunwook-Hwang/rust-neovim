@@ -3603,16 +3603,6 @@ pub fn parse_tabstops(spec: &CStr) -> Option<Option<Vec<i32>>> {
     }
     None
 }
-/// The counted array that the options of a buffer hold for these column widths.
-pub fn counted_tabstops(values: &[i32]) -> *mut i32 {
-    let array = alloc((values.len() + 1) * size_of::<i32>()).cast::<i32>();
-    // SAFETY: the allocation has room for the count and the values after it.
-    unsafe {
-        array.write(int_length(values.len()));
-        ptr::copy_nonoverlapping(values.as_ptr(), array.add(1), values.len());
-    }
-    array
-}
 /// Pure Safe Rust base-10 `strtol` parser returning `(value, bytes_consumed)`.
 pub fn parse_c_strtol10_bytes(bytes: &[u8]) -> (i64, usize) {
     let mut i = 0usize;

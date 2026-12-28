@@ -10,9 +10,6 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveWindow, b
 
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
-/// `offsetof(buf_T, b_visual_mode_eval)` (formerly `CursorHost::visual_mode`).
-const BUFFER_VISUAL_MODE_EVAL: usize = 1456;
-const VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(BUFFER_VISUAL_MODE_EVAL);
 
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_wanted;
@@ -639,9 +636,9 @@ pub fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
 pub fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
     let clear = args.first().is_some_and(safe_tv::is_non_zero);
     let mode = crate::value::window::host::curbuf_live_mut().map_or(0, |mut buf| {
-        let mode = buf.read(VISUAL_MODE_EVAL) as u8;
+        let mode = buf.read(buf::VISUAL_MODE_EVAL) as u8;
         if clear {
-            buf.write(VISUAL_MODE_EVAL, 0);
+            buf.write(buf::VISUAL_MODE_EVAL, 0);
         }
         mode
     });

@@ -9,10 +9,8 @@ use reovim_state::typed_refs::{BufferTag, FieldOffset, LiveBuffer, buf};
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
 /// `offsetof(buf_T,b_changed_invalid)`.
 pub(crate) const INVALID: usize = reovim_base::typed_refs::win::LIST_NBSP.offset();
-pub(crate) const TICKS: [usize; 2] = [256, 264];
 pub(crate) const EVENTS: [i32; 4] = [41, 125, 126, 8];
-const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] =
-    [FieldOffset::new(TICKS[0]), FieldOffset::new(TICKS[1])];
+const TICK_FIELDS: [FieldOffset<BufferTag, i64>; 2] = [buf::LAST_INSERT_TICK, buf::LAST_POPUP_TICK];
 /// Execute `f` inside a `reovim_autocmd_prepare` / `reovim_autocmd_restore` scope.
 fn with_autocmd_save(buf: LiveBuffer<'_>, f: impl FnOnce()) {
     struct Guard<'a>(&'a mut AutoCommandSave);

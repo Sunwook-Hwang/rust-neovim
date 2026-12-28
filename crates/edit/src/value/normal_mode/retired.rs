@@ -1471,9 +1471,6 @@ static SHOWCMD_IGNORED: [i32; 23] = [
 /// `normal_events` of normal.c.
 static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
     crate::value::normal_events::NormalEvents {
-        changedtick: 224,
-        last_tick: 248,
-        modified_pending: 212,
         cursor_moved: 39,
         text_changed: 124,
         modified_set: 8,

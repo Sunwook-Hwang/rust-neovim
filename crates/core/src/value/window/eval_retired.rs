@@ -5,7 +5,7 @@
 
 use super::{List, Value};
 pub use crate::ffi::libc_ext::time;
-pub use crate::maps::{Map, Set, reovim_set_destroy};
+pub use crate::maps::Map;
 use crate::script::api_object::ApiString;
 pub use crate::upcalls_features::{
     reovim_upcall_feat_qf_copy_loclist_stack as copy_loclist_stack,
@@ -24,9 +24,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::typed_refs::{
-    FieldOffset, LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo,
-};
+use reovim_base::typed_refs::{LiveBufferMut, LiveFMark, LiveWindow, buf, fmark, win, wininfo};
 
 /// C-compatible header of `cmdmod_T` (`cmod_flags`, `cmod_split`, `cmod_tab`).
 #[repr(C)]
@@ -181,40 +179,8 @@ pub(crate) fn reovim_window_dirchanged(dir: &core::ffi::CStr, scope: i32, pre: b
 pub extern "C" fn reovim_window_shorten_names() {
     shorten_fnames(1)
 }
-const WIN_NS_SET_FIELD: reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::WindowTag,
-    Set,
-> = reovim_base::typed_refs::FieldOffset::new(win::NS_SET.offset());
-
-pub(crate) fn reovim_window_init_namespace_set(
-    live_win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-) {
-    live_win.write(
-        WIN_NS_SET_FIELD,
-        Set {
-            hash: crate::maps::MapHash {
-                buckets: 0,
-                size: 0,
-                occupied: 0,
-                upper: 0,
-                keys: 0,
-                capacity: 0,
-                hash: ptr::null_mut(),
-            },
-            keys: ptr::null_mut(),
-        },
-    );
-}
-pub(crate) use alist_unlink as reovim_window_unlink_alist;
-pub(crate) fn reovim_window_destroy_namespace_set(
-    live_win: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
-) {
-    // SAFETY: `live_win` is a live writable `win_T` with an initialized `Set` at `win::NS_SET`.
-    unsafe {
-        reovim_set_destroy(live_win.field_ptr(win::NS_SET).cast::<Set>());
-    }
-}
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as reovim_window_virtual_active;
+pub(crate) use alist_unlink as reovim_window_unlink_alist;
 pub(crate) use qf_free_all as reovim_window_free_quickfix;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
     let cmd_row = reovim_base::editor_globals::cmdline_row();
@@ -341,10 +307,7 @@ pub(crate) fn reovim_buffer_history_view(
     let mark: LiveFMark<'_> = info.as_ref().sub_ref(wininfo::MARK);
     let pos = mark.read(fmark::POSITION);
     let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(live_win, pos);
-    info.write(
-        FieldOffset::new(wininfo::MARK.offset() + fmark::VIEW.offset()),
-        view,
-    );
+    info.write(wininfo::VIEW, view);
 }
 pub use didset_window_options as reovim_buffer_didset_options;
 pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {
@@ -619,18 +582,5 @@ mod tests {
             assert_eq!(api.size, sample.to_bytes().len());
             assert_eq!(api.data.cast_const(), sample.as_ptr().cast());
         }
-    }
-
-    #[test]
-    fn win_ns_set_field_and_layout_match_zero_init_invariant() {
-        assert_eq!(WIN_NS_SET_FIELD.offset(), win::NS_SET.offset());
-        assert_eq!(
-            size_of::<Set>(),
-            size_of::<crate::maps::MapHash>() + size_of::<*mut u8>()
-        );
-        assert_eq!(
-            size_of::<crate::maps::MapHash>(),
-            6 * size_of::<u32>() + size_of::<*mut u32>()
-        );
     }
 }

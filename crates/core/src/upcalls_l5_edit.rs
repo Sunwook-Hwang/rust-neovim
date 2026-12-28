@@ -55,7 +55,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5e_i_use_indentexpr_for_lisp() -> B;
     pub safe fn reovim_upcall_l5e_i_dump_breakindent_stats();
     pub safe fn reovim_upcall_l5e_ci_dump_cinkeys_stats();
-    pub fn reovim_upcall_l5e_i_size_ts(a: U, b: I, c: *mut N) -> N;
     pub safe fn reovim_upcall_l5e_i_inindent(a: N) -> B;
     pub fn reovim_upcall_l5e_i_native_message(a: U);
     pub fn reovim_upcall_l5e_i_native_message_arg(a: U, b: U);

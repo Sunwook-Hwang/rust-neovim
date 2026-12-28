@@ -146,11 +146,7 @@ const BUF_ML_LINE_TEXTLEN: usize = 44;
 const BUF_VISUAL_END: usize = 1436;
 const BUF_VISUAL_MODE: usize = 1448;
 const BUF_VISUAL_MODE_EVAL: usize = 1456;
-const BUF_VISUAL_POS: FieldOffset<BufferTag, Position> = FieldOffset::new(1424);
-const BUF_VISUAL_MODE_FIELD: FieldOffset<BufferTag, i32> = FieldOffset::new(BUF_VISUAL_MODE);
-const BUF_VISUAL_MODE_EVAL_FIELD: FieldOffset<BufferTag, i32> =
-    FieldOffset::new(BUF_VISUAL_MODE_EVAL);
-const _: () = assert!(BUF_VISUAL_POS.offset() == buf::VISUAL.offset());
+const _: () = assert!(buf::VISUAL_START.offset() == buf::VISUAL.offset());
 const BUF_OP_START: usize = 7704;
 const BUF_OP_START_ORIG: usize = 7716;
 const BUF_OP_END: usize = 7728;
@@ -375,18 +371,15 @@ pub(crate) fn reovim_ops_save_visual_for_gv() {
     let curswant = win.read(win::CURSWANT);
     {
         let mut buf = super::curbuf_live_mut();
-        buf.write(BUF_VISUAL_POS, visual_pos);
-        buf.write(super::BUF_VISUAL_END, cursor);
-        buf.write(
-            BUF_VISUAL_MODE_FIELD,
-            reovim_base::editor_globals::visual_mode(),
-        );
+        buf.write(buf::VISUAL_START, visual_pos);
+        buf.write(reovim_base::typed_refs::buf::VISUAL_END, cursor);
+        buf.write(buf::VISUAL_MODE, reovim_base::editor_globals::visual_mode());
     }
     restore_visual_mode();
     let mut buf = super::curbuf_live_mut();
     buf.write(buf::VISUAL_CURSWANT, curswant);
     buf.write(
-        BUF_VISUAL_MODE_EVAL_FIELD,
+        buf::VISUAL_MODE_EVAL,
         reovim_base::editor_globals::visual_mode(),
     );
 }

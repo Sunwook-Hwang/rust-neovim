@@ -2,6 +2,7 @@
 use super::*;
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
+use reovim_base::columns::Columns;
 mod host {
     use super::*;
     #[inline(always)]
@@ -59,8 +60,6 @@ use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, buf, win,
 };
 
-const BUF_LISPWORDS: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(retired::B_P_LW);
 /// `SIN_CHANGED`: `set_indent` reports the change.
 const SIN_CHANGED: i32 = 1;
 const INDENT_SET: i32 = 1;
@@ -262,58 +261,7 @@ fn indent_size_no_ts(bytes: &[u8]) -> i32 {
     indent_size_no_ts_bytes(bytes, tab_cells)
 }
 export!(reovim_indent_size_no_ts,(s:*const u8) -> i32 => indent_size_no_ts(core::ffi::CStr::from_ptr(s.cast()).to_bytes()));
-pub(crate) fn indent_size_ts_bytes(bytes: &[u8], ts: i64, vts: &[i32]) -> i32 {
-    let mut col = 0;
-    let width;
-    let mut next;
-    let mut iter = bytes.iter().copied();
-    if let Some((&last_width, head)) = vts.split_last() {
-        for &stop in head {
-            let mut current = col;
-            col += stop;
-            loop {
-                match iter.next() {
-                    Some(b' ') => current += 1,
-                    Some(b'\t') => break,
-                    _ => return current,
-                }
-                if current == col {
-                    break;
-                }
-            }
-        }
-        width = last_width;
-        next = col + width;
-    } else {
-        width = if ts == 0 { 8 } else { ts as i32 };
-        next = width;
-    }
-    for c in iter {
-        match c {
-            b' ' => {
-                col += 1;
-                if col == next {
-                    next += width;
-                }
-            }
-            b'\t' => {
-                col = next;
-                next += width;
-            }
-            _ => return col,
-        }
-    }
-    col
-}
-export!(reovim_indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32 => {
-    let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-    let vts_slice = if vts.is_null() || *vts < 1 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(vts.add(1), *vts as usize)
-    };
-    indent_size_ts_bytes(bytes, ts, vts_slice)
-});
+pub(crate) use reovim_base::render::indent_size_ts_bytes;
 fn get_number_indent(line: i32) -> i32 {
     let buffer = crate::cursor::curbuf();
     if line > buffer.read(reovim_state::typed_refs::buf::LINES) {
@@ -487,18 +435,18 @@ fn breakindent_flp_prog(flp: &core::ffi::CStr) -> Option<crate::regex::Program> 
 }
 
 #[cfg(test)]
-fn vartabstop_slice_snapshot(vts: Option<&[i32]>) -> Box<[i32]> {
+fn vartabstop_slice_snapshot(vts: Option<&[i32]>) -> Columns {
     let Some(slice) = vts else {
-        return Box::default();
+        return Columns::default();
     };
     let Some(&count) = slice.first() else {
-        return Box::default();
+        return Columns::default();
     };
     if count < 1 {
-        return Box::default();
+        return Columns::default();
     }
     let end = (count as usize).saturating_add(1).min(slice.len());
-    slice[1..end].into()
+    Columns::new(&slice[1..end])
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -506,7 +454,7 @@ struct BreakindentKey {
     buffer_number: i32,
     changedtick: i64,
     tabstop: i64,
-    vartabstop: Box<[i32]>,
+    vartabstop: Columns,
     listopt: i32,
     no_tabstop: bool,
     display_width: crate::unicode::DisplayWidthKey,
@@ -562,7 +510,7 @@ pub fn get_breakindent_win(win: LiveWindow<'_>, line_cstr: &core::ffi::CStr) -> 
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr()).as_live();
         let has_local_flp = live_buf.first_byte(reovim_state::typed_refs::buf::FORMATLIST) != 0;
         let display_width = crate::value::mbyte::display_width_key();
-        let vartabstop: Box<[i32]> = live_buf.tabstops().into();
+        let vartabstop = live_buf.tabstops();
         let key = BreakindentKey {
             buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.as_ptr())
                 .read(reovim_state::typed_refs::buf::NUMBER),
@@ -683,7 +631,7 @@ fn inindent(extra: i32) -> bool {
 }
 export!(safe reovim_inindent,inindent,(extra:i32) -> bool);
 fn lisp_match(line: &[u8]) -> bool {
-    let local = current_buffer().read_cstr_bytes(BUF_LISPWORDS);
+    let local = current_buffer().read_cstr_bytes(buf::LISPWORDS);
     if local.is_empty() {
         lisp_words_match(
             line,
@@ -1044,7 +992,7 @@ fn copy_indent(size: i32, src_bytes: &[u8]) -> bool {
     let et = buffer.read(buf::EXPANDTAB) != 0;
     let vts = buffer.tabstops();
     let indent = build_copied_indent(size, src_bytes, et, |col| {
-        crate::render::tabstop_padding(col, ts, vts)
+        crate::render::tabstop_padding(col, ts, &vts)
     });
     let lnum = cursor().line;
     splice_line(&mut current_buffer_mut(), lnum, 0..0, &indent);
@@ -1125,7 +1073,7 @@ fn set_indent(size: i32, flags: i32) -> bool {
     let lnum = cursor().line;
     let Some(built) = with_buf_line(curbuf(), lnum, |old| {
         plan_and_build_indent(size, old, et, preserve, keep_existing, |c| {
-            crate::render::tabstop_padding(c, ts, vts)
+            crate::render::tabstop_padding(c, ts, &vts)
         })
     }) else {
         return false;
@@ -1447,7 +1395,7 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
                                 start_vcol as i32,
                                 vcol as i32,
                                 buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32,
-                                given_vts.as_deref().unwrap_or(buffer.tabstops()),
+                                given_vts.as_deref().unwrap_or(&buffer.tabstops()),
                             );
                         }
                         if et || got_tab || spaces + tabs < virtual_len {
@@ -1528,14 +1476,14 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
             retired::native_edit_interrupted();
         }
         let old_vts = crate::cursor::curbuf().tabstops();
-        let new_vts = given_vts.as_deref().unwrap_or(old_vts);
-        if !match (old_vts, new_vts) {
+        let new_vts = given_vts.as_deref().unwrap_or(&old_vts);
+        if !match (&*old_vts, new_vts) {
             ([], [only]) => {
                 crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
                     == i64::from(*only)
             }
             ([], _) => false,
-            _ => old_vts == new_vts,
+            _ => *old_vts == *new_vts,
         } {
             retired::native_edit_redraw_invalid();
         }
@@ -1546,15 +1494,13 @@ pub fn ex_retab(ex: &crate::value::abi_types::Exarg) {
             .to_mut()
             .write(reovim_state::typed_refs::win::LIST, list);
         if let Some(new_vts) = &given_vts {
-            let old_vts = crate::cursor::curbuf().read(reovim_state::typed_refs::buf::TABSTOPS);
             if !crate::cursor::curbuf().tabstops().is_empty() || new_vts.len() > 1 {
                 let ts_buf = build_nul_prefix(after_indentonly, ts_len);
                 retired::native_edit_vartabs(CStr::from_bytes_until_nul(&ts_buf).unwrap_or(c""));
-                crate::cursor::curbuf().to_mut().write(
+                drop(crate::cursor::curbuf().to_mut().replace(
                     reovim_state::typed_refs::buf::TABSTOPS,
-                    crate::regex::counted_tabstops(new_vts),
-                );
-                crate::allocation::xfree(old_vts.cast());
+                    reovim_base::columns::Columns::new(new_vts),
+                ));
             } else {
                 crate::cursor::curbuf().to_mut().write(
                     reovim_state::typed_refs::buf::TABSTOP_VALUE,
@@ -1786,7 +1732,7 @@ mod tests {
             buffer_number: 1,
             changedtick,
             tabstop: 4,
-            vartabstop: Box::new([]),
+            vartabstop: Columns::default(),
             listopt: 0,
             no_tabstop: false,
             display_width: crate::unicode::DisplayWidthKey {

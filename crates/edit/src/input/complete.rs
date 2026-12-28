@@ -830,57 +830,57 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn buf_cpt() -> FieldOffset<BufferTag, StringOption> {
-        FieldOffset::new(complete_option_offset())
+        buf::COMPLETE_TEXT
     }
 
     #[inline]
     pub(super) fn buf_scanned() -> FieldOffset<BufferTag, bool> {
-        FieldOffset::new(buffer_scan_offsets()[1])
+        buf::SCANNED
     }
 
     #[inline]
     pub(super) fn buf_local_ac() -> FieldOffset<BufferTag, i32> {
-        FieldOffset::new(local_autocomplete_offset())
+        buf::AUTOCOMPLETE
     }
 
     #[inline]
     pub(super) fn buf_handle() -> FieldOffset<BufferTag, i32> {
-        FieldOffset::new(buffer_handle_offset())
+        buf::NUMBER
     }
 
     #[inline]
     pub(super) fn buf_dict() -> FieldOffset<BufferTag, StringOption> {
-        FieldOffset::new(dictionary_offsets()[0])
+        buf::DICTIONARY
     }
 
     #[inline]
     pub(super) fn buf_tsr() -> FieldOffset<BufferTag, StringOption> {
-        FieldOffset::new(dictionary_offsets()[1])
+        buf::THESAURUS
     }
 
     #[inline]
     pub(super) fn buf_tagfunc() -> FieldOffset<BufferTag, StringOption> {
-        FieldOffset::new(10328)
+        buf::TAGFUNC
     }
 
     #[inline]
     pub(super) fn buf_func_str(index: usize) -> FieldOffset<BufferTag, StringOption> {
-        FieldOffset::new(function_offsets()[index])
+        [buf::COMPLETEFUNC, buf::OMNIFUNC, buf::THESAURUSFUNC][index]
     }
 
     #[inline]
     pub(super) fn buf_infer_case() -> FieldOffset<BufferTag, i32> {
-        FieldOffset::new(buffer_infer_case_offset())
+        buf::INFERCASE
     }
 
     #[inline]
     pub(super) fn buf_memline() -> FieldOffset<BufferTag, *mut c_void> {
-        FieldOffset::new(buffer_scan_offsets()[3])
+        buf::MEMFILE
     }
 
     #[inline]
     pub(super) fn win_spell() -> FieldOffset<WindowTag, i32> {
-        FieldOffset::new(spell_offset())
+        reovim_state::typed_refs::win::SPELL
     }
 
     #[inline]
@@ -1709,7 +1709,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn win_id(win: LiveWindow<'_>) -> i32 {
-        let id_off = FieldOffset::<WindowTag, i32>::new(0);
+        let id_off = reovim_state::typed_refs::win::HANDLE;
         win.read(id_off)
     }
 }
@@ -7424,13 +7424,7 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
 
 fn get_next_filename_completion() {
     let original = leader_text();
-    let slash_mode = if host::backslash_paths() {
-        let slash_off = FieldOffset::<BufferTag, StringOption>::new(host::complete_slash_offset());
-        let b = host::live_curbuf().read_cstr_bytes(slash_off);
-        CompleteSlashMode::from_opt_byte(b.first().copied().unwrap_or(0))
-    } else {
-        CompleteSlashMode::Default
-    };
+    let slash_mode = CompleteSlashMode::from_opt_byte(host::complete_slash());
     let separator = slash_mode.separator(host::path_separator());
     let mut leader_vec = original.to_vec();
     let mut collect = fuzzy() && !leader_vec.is_empty();

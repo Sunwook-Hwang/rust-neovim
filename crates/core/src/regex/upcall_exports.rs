@@ -32,17 +32,13 @@ macro_rules! upcall_export {
 }
 
 // --- regex ---
-upcall_export!(
-    reovim_upcall_l3_tabstop_set,
-    (var: *mut u8, array: *mut *mut i32) -> bool,
-    {
-        let parsed = super::parse_tabstops(core::ffi::CStr::from_ptr(var.cast()));
-        if let Some(values) = &parsed {
-            *array = values.as_deref().map_or(core::ptr::null_mut(), super::counted_tabstops);
-        }
-        parsed.is_some()
-    }
-);
+#[unsafe(export_name = "reovim_upcall_l3_parse_tabstops")]
+pub(crate) extern "Rust" fn reovim_upcall_l3_parse_tabstops(
+    spec: &core::ffi::CStr,
+) -> Option<reovim_base::columns::Columns> {
+    super::parse_tabstops(spec)
+        .map(|widths| reovim_base::columns::Columns::new(widths.as_deref().unwrap_or_default()))
+}
 
 // --- search::patterns ---
 upcall_export!(

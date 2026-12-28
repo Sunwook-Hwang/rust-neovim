@@ -22,10 +22,6 @@ use reovim_state::typed_refs::{
 };
 use std::{borrow::Cow, ffi::CString};
 
-const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
-    FieldOffset::new(super::retired::BUF_VISUAL_START);
-const BUF_VISUAL_END: FieldOffset<BufferTag, Position> =
-    FieldOffset::new(super::retired::BUF_VISUAL_END);
 const VIEWPORT_CLEAR_MASK: i32 = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128;
 
 #[inline]
@@ -772,9 +768,9 @@ fn put_charwise_single(
     if reovim_base::editor_globals::visual_active() {
         let b = curbuf_live();
         last = b
-            .read(BUF_VISUAL_END)
+            .read(buf::VISUAL_END)
             .line
-            .max(b.read(BUF_VISUAL_START).line);
+            .max(b.read(buf::VISUAL_START).line);
         if last > starting {
             let mut pos = Position {
                 line: number,
@@ -1154,7 +1150,7 @@ fn put(name: i32, text: Option<PutText<'_>>, mut direction: i32, count: i32, fla
                 update_changes(pos.line, 1, 1);
             }
             if flags & 32 != 0 {
-                set_cursor(curbuf_live().read(BUF_VISUAL_END));
+                set_cursor(curbuf_live().read(buf::VISUAL_END));
                 direction = 1;
             }
             let cur = cursor();

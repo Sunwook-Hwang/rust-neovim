@@ -79,12 +79,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape_no_check_conceal();
             }
             let mapped = lang
-                && crate::cursor::curbuf().read(reovim_state::typed_refs::FieldOffset::<
-                    reovim_state::typed_refs::BufferTag,
-                    i64,
-                >::new(
-                    crate::input::digraph::retired::B_P_IMINSERT
-                )) == 1;
+                && crate::cursor::curbuf().read(reovim_state::typed_refs::buf::INSERT_MODE) == 1;
             let mapped_keys = mapped.then(reovim_base::live_state::MappingBack::enter);
             if mapped {
                 reovim_base::editor_globals::adjust_allow_keys(-1);

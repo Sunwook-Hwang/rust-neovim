@@ -12,6 +12,7 @@ use crate::{
 use core::{mem, ops::RangeInclusive};
 use reovim_base::buffer_store::Extmarks;
 use reovim_base::deleted_text::DeletedText;
+use reovim_base::typed_refs::buf;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf as buf_fields,
 };
@@ -25,15 +26,15 @@ const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
 #[inline]
 fn buf_sign_max_offset() -> FieldOffset<BufferTag, i32> {
-    FieldOffset::new(12432)
+    buf::SIGN_MAX
 }
 #[inline]
 fn buf_sign_count_offset() -> FieldOffset<BufferTag, [i32; SIGN_COUNT_LEN]> {
-    FieldOffset::new(12440)
+    buf::SIGN_COUNT
 }
 #[inline]
 fn buf_sign_auto_offset() -> FieldOffset<BufferTag, bool> {
-    FieldOffset::new(12476)
+    buf::SIGN_AUTO
 }
 /// Runs `access` on the mark tree of `buf`; it must not call anything that looks at the marks.
 #[inline]

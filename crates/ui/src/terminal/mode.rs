@@ -37,8 +37,6 @@ use std::rc::Rc;
 
 /// `'cursorlineopt'` in the options block.
 const WO_CULOPT: usize = 240;
-const WIN_CULOPT: FieldOffset<WindowTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(WIN_ONEBUF_OPTIONS + WO_CULOPT);
 
 /// The options of the window that terminal mode changes.
 #[derive(Clone, Copy, Default)]
@@ -69,11 +67,6 @@ struct Mode {
     saved: Option<SavedOptions>,
 }
 
-/// Where a wininfo keeps an option that a window has at `field`.
-const fn in_info<T>(field: FieldOffset<WindowTag, T>) -> FieldOffset<WinInfoTag, T> {
-    FieldOffset::new(wininfo::OPTIONS.offset() + field.offset() - WIN_ONEBUF_OPTIONS)
-}
-
 fn redraw_options(saved: &SavedOptions, win: LiveWindow<'_>) {
     let cul = win.read(win::CURSORLINE) != 0;
     if saved.options.cuc != win.read(win::CURSORCOLUMN) {
@@ -99,9 +92,12 @@ fn set_terminal_winopts() -> Option<SavedOptions> {
     };
     if saved.options.cul != 0 && saved.culopt_flags & K_CULOPT_FLAG_NUMBER != 0 {
         let is_number = |text| text == c"number";
-        if !curwin.read_cstr(WIN_CULOPT).is_some_and(is_number) {
+        if !curwin
+            .read_cstr(win::CURSORLINE_OPTION)
+            .is_some_and(is_number)
+        {
             let number = OptionText::copy_of(b"number");
-            saved.culopt = curwin.replace_text(WIN_CULOPT, Some(number));
+            saved.culopt = curwin.replace_text(win::CURSORLINE_OPTION, Some(number));
         }
         curwin.write(win::CURSORLINE_FLAGS, K_CULOPT_FLAG_NUMBER);
     } else {
@@ -132,7 +128,7 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
             }
             window.write(win::CURSORLINE_FLAGS, saved.culopt_flags);
             if let Some(own) = culopt.take() {
-                window.set_text(WIN_CULOPT, Some(own));
+                window.set_text(win::CURSORLINE_OPTION, Some(own));
             }
             window.write(win::CURSORLINE, options.cul);
             window.write(win::CURSORCOLUMN, options.cuc);
@@ -149,12 +145,12 @@ fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
                 }
                 found = true;
                 if let Some(own) = culopt.take() {
-                    info.set_text(in_info(WIN_CULOPT), Some(own));
+                    info.set_text(win::CURSORLINE_OPTION.in_wininfo(), Some(own));
                 }
-                info.write(in_info(win::CURSORLINE), options.cul);
-                info.write(in_info(win::CURSORCOLUMN), options.cuc);
-                info.write(in_info(win::SCROLLOFF), options.so);
-                info.write(in_info(win::SIDESCROLLOFF), options.siso);
+                info.write(win::CURSORLINE.in_wininfo(), options.cul);
+                info.write(win::CURSORCOLUMN.in_wininfo(), options.cuc);
+                info.write(win::SCROLLOFF.in_wininfo(), options.so);
+                info.write(win::SIDESCROLLOFF.in_wininfo(), options.siso);
             });
         }
     }

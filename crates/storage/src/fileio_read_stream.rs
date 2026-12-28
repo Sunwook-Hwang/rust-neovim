@@ -20,11 +20,8 @@ use reovim_base::conversion::Iconv;
 use reovim_base::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     sha256::{Context, reovim_sha256_start},
-    typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf},
+    typed_refs::{LiveBuffer, LiveBufferMut, buf},
 };
-
-const BAD_CHAR: FieldOffset<BufferTag, i32> =
-    FieldOffset::new(buf::START_ENCODING.offset() + core::mem::size_of::<*mut c_void>());
 
 fn seek_fd(fd: i32, whence: i32) -> i64 {
     reovim_base::libc_ext::lseek(fd, 0, whence)
@@ -335,10 +332,10 @@ impl<'a> Stream<'a> {
             if input.forced.bad_char != 0 {
                 state.bad = input.forced.bad_char;
                 if input.set_options {
-                    current.write(BAD_CHAR, state.bad);
+                    current.write(buf::BAD_CHAR, state.bad);
                 }
             } else {
-                current.write(BAD_CHAR, 0);
+                current.write(buf::BAD_CHAR, 0);
             }
             let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
             let mut next = PendingEncodings::Empty;

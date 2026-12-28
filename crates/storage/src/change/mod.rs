@@ -10,9 +10,7 @@ use reovim_base::{
     Position,
     allocation::{self},
     garray::string_len,
-    typed_refs::{
-        BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win,
-    },
+    typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win},
     window_cursor,
 };
 

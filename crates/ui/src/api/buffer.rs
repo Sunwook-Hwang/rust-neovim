@@ -5,6 +5,7 @@ use super::variables::Scope;
 use crate::autocmd::context::{aucmd_prepbuf, aucmd_restbuf};
 use crate::script::{Call, Keep};
 use crate::value::abi_types::AutoCommandSave;
+use reovim_base::typed_refs::buf;
 /// Pure Safe Rust equivalent of `strchr(s, '\n')` bounded by `bytes.len()`:
 /// returns the index of the first `b'\n'` before any `0` byte, or `bytes.len()` if none.
 fn first_newline_before_nul(bytes: &[u8]) -> usize {
@@ -54,9 +55,6 @@ use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     buf as buf_fields, win as win_fields,
 };
-
-const ML_NUMBER: FieldOffset<BufferTag, i32> =
-    FieldOffset::new(memline::LINES_OFFSET + mem::offset_of!(memline::Lines, number));
 
 const fn empty_error() -> Error {
     Error {
@@ -1286,7 +1284,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
         return helpers::empty_dict();
     };
     let flush_count = b.read(buf_fields::FLUSH_COUNT);
-    let current_lnum = b.read(ML_NUMBER);
+    let current_lnum = b.read(buf::ML_LINE_NUMBER);
     let line_dirty = b.cached_line_changed();
     let [dirty_bytes, dirty_bytes2] = [DeletedText::Lines, DeletedText::Extmarks].map(|text| {
         let (bytes, uncounted) = memline::deleted_bytes(b, text);

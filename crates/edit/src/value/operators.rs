@@ -42,17 +42,6 @@ const _: () = assert!(offset_of!(OperatorArguments, start_column) == 64);
 const _: () = assert!(offset_of!(OperatorArguments, end_column) == 68);
 const _: () = assert!(offset_of!(OperatorArguments, exclude_whitespace) == 80);
 
-/// `offsetof(buf_T, b_visual.vi_end)` (`pos_T`).
-const BUF_VISUAL_END: FieldOffset<BufferTag, Position> = FieldOffset::new(1436);
-/// `offsetof(buf_T, b_op_start_orig)` (`pos_T`).
-const BUF_OP_START_ORIG: FieldOffset<BufferTag, Position> = FieldOffset::new(7716);
-/// `offsetof(buf_T, b_p_fp)` (`char *`).
-const BUF_P_FP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(10512);
-/// `offsetof(buf_T, b_p_nf)` (`char *`).
-const BUF_P_NF: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(10592);
-
 #[inline]
 fn curwin_live<'a>() -> LiveWindow<'a> {
     crate::value::window::host::curwin_live().expect("live curwin")
@@ -937,7 +926,7 @@ pub(crate) fn shift_line(left: bool, round: bool, amount: i32, call_changed_byte
     let count = if sw_val != 0 {
         get_new_sw_indent(left, round, i64::from(amount), sw_val)
     } else {
-        match b.tabstops() {
+        match &*b.tabstops() {
             [] => get_new_sw_indent(left, round, i64::from(amount), ts_val),
             vts => get_new_vts_indent(left, round, amount, vts),
         }
@@ -1010,7 +999,7 @@ fn shift_block_right(line: &[u8], span: &BlockSpan, mut total: i32) -> ShiftedLi
             ws_vcol,
             ws_vcol + total,
             b.read(buf::TABSTOP_VALUE) as i32,
-            b.tabstops(),
+            &b.tabstops(),
         )
     } else {
         (0, total)
@@ -1191,11 +1180,11 @@ fn block_insert(oap: &mut OperatorArguments, s_slice: &[u8], b_insert: bool, is_
             op_end.line = end.line;
             op_end.col = end_offset;
             b.write(buf::OP_END, op_end);
-            let mut vi_end = b.read(BUF_VISUAL_END);
+            let mut vi_end = b.read(buf::VISUAL_END);
             if vi_end.extra != 0 {
                 vi_end.col += vi_end.extra;
                 vi_end.extra = 0;
-                b.write(BUF_VISUAL_END, vi_end);
+                b.write(buf::VISUAL_END, vi_end);
             }
         }
     }
@@ -1578,10 +1567,7 @@ pub(crate) fn adjust_cursor_eol() {
 /// @return  the previous value, to be passed to restore_lbr().
 pub(crate) fn reset_lbr() -> bool {
     let w = crate::cursor::curwin();
-    let lbr_field =
-        reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
-            ops_hf::win_lbr(),
-        );
+    let lbr_field = reovim_state::typed_refs::win::LINEBREAK;
     if crate::cursor::win_read(w, lbr_field) == 0 {
         return false;
     }
@@ -1594,10 +1580,7 @@ pub(crate) fn reset_lbr() -> bool {
 /// Restore 'linebreak' and take care of side effects.
 pub(crate) fn restore_lbr(lbr_saved: bool) {
     let w = crate::cursor::curwin();
-    let lbr_field =
-        reovim_state::typed_refs::FieldOffset::<reovim_state::typed_refs::WindowTag, i32>::new(
-            ops_hf::win_lbr(),
-        );
+    let lbr_field = reovim_state::typed_refs::win::LINEBREAK;
     if crate::cursor::win_read(w, lbr_field) != 0 || !lbr_saved {
         return;
     }
@@ -1883,7 +1866,7 @@ fn op_colon(oap: &mut OperatorArguments) {
         with_equalprg_bytes(stuff);
         stuff(b"\n");
     } else if op_type == OP_FORMAT {
-        let local_fp = curbuf_live().read_cstr_bytes(BUF_P_FP);
+        let local_fp = curbuf_live().read_cstr_bytes(buf::FORMATPRG);
         if !local_fp.is_empty() {
             stuff(&local_fp);
         } else if !formatprg_is_empty() {
@@ -2618,7 +2601,7 @@ fn compute_addsub_result(
 #[allow(clippy::cognitive_complexity)]
 fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> bool {
     let (do_hex, do_oct, do_bin, do_alpha, do_unsigned, do_blank) = {
-        let nf_bytes = curbuf_live().read_cstr_bytes(BUF_P_NF);
+        let nf_bytes = curbuf_live().read_cstr_bytes(buf::NRFORMATS);
         (
             has_flag_bytes(&nf_bytes, b'x'),
             has_flag_bytes(&nf_bytes, b'o'),
@@ -3673,7 +3656,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     // When a tab was inserted, and the characters in front of the tab
     // have been converted to a tab as well, the column of the cursor
     // might have actually been reduced, so need to adjust here.
-    let orig = curbuf_live().read(BUF_OP_START_ORIG);
+    let orig = curbuf_live().read(buf::OP_START_ORIG);
     if t1.line == orig.line && !pos_le(t1, orig) {
         oap.start = orig;
     }
@@ -3705,7 +3688,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         // The user may have used ":normal" or CTRL-O to change the position
         // of the first line.  Adjust for it: only if the line itself didn't
         // change and it isn't a "$" block.
-        let orig = curbuf_live().read(BUF_OP_START_ORIG);
+        let orig = curbuf_live().read(buf::OP_START_ORIG);
         if oap.start.line == orig.line && !is_max && !did_indent {
             let t = crate::cursor::reovim_getviscol2(orig.col, orig.extra);
 
@@ -4745,7 +4728,7 @@ pub(crate) fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: boo
                     if !curbuf_live().read_cstr_bytes(buf::FORMATEXPR).is_empty() {
                         ops_hf::op_formatexpr(core::ptr::from_mut(oap).cast::<c_void>()); // use expression
                     } else if !formatprg_is_empty()
-                        || !curbuf_live().read_cstr_bytes(BUF_P_FP).is_empty()
+                        || !curbuf_live().read_cstr_bytes(buf::FORMATPRG).is_empty()
                     {
                         op_colon(oap); // use external command
                     } else {

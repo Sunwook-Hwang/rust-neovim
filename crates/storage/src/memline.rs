@@ -12,9 +12,7 @@ use reovim_base::{
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
     text::FileFormat,
     text_unicode::utflen_slice,
-    typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, buffer_file_format,
-    },
+    typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, buf, buffer_file_format},
 };
 
 use core::{
@@ -90,7 +88,10 @@ pub(crate) const POINTER_HEADER_BYTES: usize = mem::offset_of!(PointerBlock, ent
 const ENTRY_BYTES: usize = mem::size_of::<Entry>();
 /// `offsetof(buf_T, b_ml)`.
 pub const LINES_OFFSET: usize = 8;
-const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(LINES_OFFSET);
+const _: () = assert!(
+    buf::MEMLINE.offset() == LINES_OFFSET
+        && buf::ML_LINE_NUMBER.offset() == LINES_OFFSET + mem::offset_of!(Lines, number)
+);
 /// `offsetof(buf_T, b_prev_line_count)`.
 pub const PREVIOUS_LINES: usize = 12648;
 
@@ -104,18 +105,15 @@ pub(crate) fn current_live_mut<'a>() -> Option<LiveBufferMut<'a>> {
 #[inline]
 pub fn lines_mut<'a>(buf: &'a mut LiveBufferMut<'_>) -> &'a mut Lines {
     // SAFETY: `LiveBufferMut` guarantees `buf` is live for `'a` and `LINES_OFFSET` matches `buf_T.b_ml`.
-    unsafe { &mut *buf.field_ptr(BUF_LINES_STRUCT) }
+    unsafe { &mut *buf.field_ptr(buf::MEMLINE).cast::<Lines>() }
 }
-
-const BUF_FILE: FieldOffset<BufferTag, Option<Box<MemFile>>> =
-    FieldOffset::new(crate::memfile::BUFFER_MEMFILE);
 
 /// The memfile of a loaded buffer. Nothing that runs editor code or uses the editor's allocator may
 /// be called while it is borrowed.
 #[inline]
 pub fn buffer_file<'a>(buf: &'a LiveBuffer<'_>) -> Option<&'a MemFile> {
     // SAFETY: the buffer is live and `b_ml.ml_mfp` is at this offset, as `Lines::file`.
-    unsafe { &*buf.field_ptr(BUF_FILE) }.as_deref()
+    unsafe { &*buf.field_ptr(buf::MEMFILE).cast::<Option<Box<MemFile>>>() }.as_deref()
 }
 
 #[inline]
@@ -1451,7 +1449,7 @@ fn cache_of(buf: LiveBuffer<'_>) -> LiveBufferMut<'_> {
 fn cached_lines_of<'a>(buf: LiveBuffer<'a>) -> &'a Lines {
     // SAFETY: `buf` is live for `'a` and `b_ml` is at this offset. Only the readers below use this;
     // they lend the text for one closure and keep no reference to the cache over a change of it.
-    unsafe { &*buf.field_ptr(BUF_LINES_STRUCT) }
+    unsafe { &*buf.field_ptr(buf::MEMLINE).cast::<Lines>() }
 }
 
 /// Line `n` with the NUL that ends it. This is one call for every reader, so that only the closure of

@@ -5,9 +5,6 @@ use core::{ffi::CStr, ptr};
 use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, buf};
 use std::ffi::CString;
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
-const LOCAL_GREP: usize = 10808;
-const BUF_LOCAL_GREP: FieldOffset<BufferTag, reovim_base::option_text::StringOption> =
-    FieldOffset::new(LOCAL_GREP);
 const LOCAL_GREPFORMAT: usize = 10800;
 use crate::options::field;
 fn name(cmd: i32) -> Option<&'static CStr> {
@@ -118,7 +115,7 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
         return 0;
     }
     let local = crate::value::window::host::curbuf_live()
-        .map(|b| b.read_cstr_bytes(BUF_LOCAL_GREP))
+        .map(|b| b.read_cstr_bytes(buf::GREPPRG))
         .unwrap_or_default();
     i32::from(if local.is_empty() {
         reovim_base::option_values::GREPPRG.read().to_bytes() == b"internal"

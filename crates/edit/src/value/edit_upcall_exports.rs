@@ -111,7 +111,6 @@ e!(
     crate::value::cindent::dump_cinkeys_stats()
 );
 by_value!(reovim_upcall_l5e_i_briopt_check, (text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> B, ind::briopt_check);
-e!(reovim_upcall_l5e_i_size_ts, (a: U, b: I, c: *mut N) -> N, ind::reovim_indent_size_ts(a, b, c));
 e!(safe reovim_upcall_l5e_i_inindent, (a: N) -> B, ind::reovim_inindent(a));
 e!(reovim_upcall_l5e_i_native_message, (a: U), ir::native_message(a));
 e!(reovim_upcall_l5e_i_native_message_arg, (a: U, b: U), ir::native_message_arg(a, b));

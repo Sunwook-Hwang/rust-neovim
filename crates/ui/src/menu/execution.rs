@@ -7,13 +7,6 @@ use crate::value::abi_types::Exarg;
 use reovim_base::Position;
 use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
-/// `offsetof(buf_T, b_visual.vi_start)`
-const VISUAL_START: FieldOffset<BufferTag, Position> = FieldOffset::new(buf::VISUAL.offset());
-/// `offsetof(buf_T, b_visual.vi_end)`
-const VISUAL_END: FieldOffset<BufferTag, Position> = FieldOffset::new(buf::VISUAL.offset() + 12);
-/// `offsetof(buf_T, b_visual.vi_mode)`
-const VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(buf::VISUAL.offset() + 24);
-
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,
     active: bool,
@@ -134,10 +127,10 @@ fn select_range(line1: i32, line2: i32) {
         .expect("current buffer must be live during menu execution");
     let mut curwin = crate::value::window::host::curwin_live_mut()
         .expect("current window must be live during menu execution");
-    let start = buffer.read(VISUAL_START);
-    let mut end = buffer.read(VISUAL_END);
+    let start = buffer.read(buf::VISUAL_START);
+    let mut end = buffer.read(buf::VISUAL_END);
     if start.line == line1 && end.line == line2 {
-        reovim_base::editor_globals::set_visual_mode(buffer.read(VISUAL_MODE));
+        reovim_base::editor_globals::set_visual_mode(buffer.read(buf::VISUAL_MODE));
         curwin.set_cursor(start);
         curwin.set_curswant(buffer.read(buf::VISUAL_CURSWANT));
     } else {

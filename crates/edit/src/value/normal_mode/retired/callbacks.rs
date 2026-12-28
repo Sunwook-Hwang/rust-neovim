@@ -7,6 +7,7 @@
 use super::super::Pos;
 use reovim_base::buffer_marks::BufferMark;
 use reovim_base::line_source::LineSource;
+use reovim_base::typed_refs::synblock;
 use reovim_state::key_lines::{CommandKeys, ExPrompt};
 // The C declarations live in the parent module.
 use super::*;
@@ -459,7 +460,6 @@ pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
 }
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     use reovim_state::typed_refs::{FieldOffset, SynBlockTag, win};
-    const SYN_SLOW_FIELD: FieldOffset<SynBlockTag, bool> = FieldOffset::new(SYN_SLOW);
     let cur_syn = with_curwin(|w| w.read(win::SYNTAX));
     // SAFETY: `cur_syn` is `curwin`'s live syntax block.
     unsafe {
@@ -469,7 +469,7 @@ pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
     let mut win_opt = crate::value::window::host::firstwin_live_mut();
     while let Some(mut w) = win_opt {
         if let Some(mut syn) = w.linked_mut::<SynBlockTag>(win::SYNTAX) {
-            syn.write(SYN_SLOW_FIELD, false);
+            syn.write(synblock::SLOW, false);
         }
         win_opt = w.into_next();
     }
@@ -860,10 +860,6 @@ pub(in crate::value::normal_mode) fn topline() {
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {
     use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
-    const BUF_VISUAL: FieldOffset<BufferTag, Pos> = FieldOffset::new(buf::VISUAL.offset());
-    const BUF_VISUAL_END: FieldOffset<BufferTag, reovim_base::Position> = FieldOffset::new(1436);
-    const BUF_VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
-    const BUF_VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
     crate::cursor::mouse::reovim_setmouse();
     // Don't leave the cursor past the end of the line.
     reovim_base::editor_globals::set_mouse_dragging(0);
@@ -872,11 +868,11 @@ pub(in crate::value::normal_mode) fn end_visual_save() {
     let (cursor, curswant) = with_curwin(|w| (w.read(win::CURSOR), w.read(win::CURSWANT)));
     let mode = reovim_base::editor_globals::visual_mode();
     with_curbuf_mut(|b| {
-        b.write(BUF_VISUAL_MODE, mode);
-        b.write(BUF_VISUAL, visual);
-        b.write(BUF_VISUAL_END, cursor);
+        b.write(buf::VISUAL_MODE, mode);
+        b.write(buf::VISUAL_START, visual);
+        b.write(buf::VISUAL_END, cursor);
         b.write(buf::VISUAL_CURSWANT, curswant);
-        b.write(BUF_VISUAL_MODE_EVAL, mode);
+        b.write(buf::VISUAL_MODE_EVAL, mode);
     });
 }
 pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;

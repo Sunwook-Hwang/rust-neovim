@@ -2679,6 +2679,7 @@ fn parse_colorcolumns(input: &[u8], textwidth: i64, out: &mut [i32; 256]) -> Res
 /// Reads `text`, or the 'colorcolumn' of `window`, into the columns of `window`. Returns the error
 /// when it is not valid.
 pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>) -> *const u8 {
+    use reovim_base::columns::Columns;
     use reovim_base::typed_refs::{buf, win};
     let live_win = window.as_deref().map(LiveWindowMut::as_ref);
     if let Some(lw) = live_win
@@ -2698,18 +2699,7 @@ pub fn check_colorcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<
     let Some(window) = window else {
         return ptr::null();
     };
-    // SAFETY: `window`'s `COLORCOLUMNS` is null or owned heap memory; `output` holds `used + 1` `i32`s.
-    unsafe {
-        crate::allocation::xfree(window.read(win::COLORCOLUMNS).cast());
-        if used == 0 {
-            window.write(win::COLORCOLUMNS, ptr::null_mut());
-        } else {
-            let output =
-                crate::allocation::xmalloc((used + 1) * core::mem::size_of::<i32>()).cast::<i32>();
-            window.write(win::COLORCOLUMNS, output);
-            core::slice::from_raw_parts_mut(output, used + 1).copy_from_slice(&columns[..=used]);
-        }
-    }
+    drop(window.replace(win::COLORCOLUMNS, Columns::new(&columns[..used])));
     ptr::null()
 }
 
@@ -3995,7 +3985,6 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
     w.write(win::VIEWPORT_INVALID, true);
     w.write(win::VIEWPORT_TOPLINE, 1);
     w.write(win::NS_HL, -1);
-    eval_retired::reovim_window_init_namespace_set(&mut w);
     for opt in [
         win::SCROLLOFF,
         win::ALL_SCROLLOFF,
@@ -4103,7 +4092,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         super::host::clear_folds(live_win.as_ref().to_mut());
         eval_retired::reovim_window_unlink_alist(live_win.read(win::ALIST));
         crate::value::window::eval_retired::reovim_window_block(true);
-        eval_retired::reovim_window_destroy_namespace_set(&mut live_win);
+        drop(live_win.replace(win::NAMESPACES, None));
         for opt_field in [win::OPTIONS, win::ALL_OPTIONS] {
             super::host::clear_options(live_win.field_ptr(opt_field));
         }
@@ -4170,7 +4159,7 @@ fn win_free(live_win: Option<LiveWindowMut<'_>>, live_tab: Option<TabpageId>) {
         }
         super::host::clear_matches(window);
         eval_retired::reovim_window_free_quickfix(window);
-        crate::allocation::xfree(live_win.read(win::COLORCOLUMNS).cast());
+        drop(live_win.replace(win::COLORCOLUMNS, Default::default()));
         win_free_grid_live(&mut live_win, false);
         if let Some(id) = id {
             if win_valid_any_tab(window) {

@@ -12,23 +12,6 @@ use reovim_state::typed_refs::{
     LiveWindowMut, WindowRef, WindowTag, buf, win,
 };
 
-/// `offsetof(win_T, w_lines_size)` (`int`).
-/// `offsetof(win_T, w_old_visual_mode)` (`char` / `u8`).
-const WIN_OLD_VISUAL_MODE: FieldOffset<WindowTag, u8> = FieldOffset::new(OLD_VISUAL_FIELDS[0]);
-/// `offsetof(win_T, w_old_visual_col)` (`colnr_T` / `i32`).
-const WIN_OLD_VISUAL_COL: FieldOffset<WindowTag, i32> = FieldOffset::new(OLD_VISUAL_FIELDS[3]);
-/// `offsetof(win_T, w_old_curswant)` (`colnr_T` / `i32`).
-const WIN_OLD_CURSWANT: FieldOffset<WindowTag, i32> = FieldOffset::new(OLD_VISUAL_FIELDS[4]);
-/// `offsetof(win_T, w_old_cursor_fcol)` (`colnr_T` / `i32`).
-const WIN_OLD_CURSOR_FCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(OLD_VISUAL_FIELDS[5]);
-/// `offsetof(win_T, w_old_cursor_lcol)` (`colnr_T` / `i32`).
-const WIN_OLD_CURSOR_LCOL: FieldOffset<WindowTag, i32> = FieldOffset::new(OLD_VISUAL_FIELDS[6]);
-/// `offsetof(buf_T, b_signcols.max)` (`int`).
-const BUF_SIGN_MAX: FieldOffset<BufferTag, i32> = FieldOffset::new(12432);
-/// `offsetof(buf_T, b_signcols.count)` (`int[9]`).
-const BUF_SIGN_COUNT: FieldOffset<BufferTag, [i32; 9]> = FieldOffset::new(12440);
-/// `offsetof(buf_T, b_signcols.autom)` (`bool`).
-const BUF_SIGN_AUTO: FieldOffset<BufferTag, bool> = FieldOffset::new(12476);
 /// Safe Rust redraw & re-entrancy flag table for `screen.rs`, replacing 7 raw `SyncCell<bool>`
 /// globals in `screen/retired.rs` and 7 raw `*mut bool`/`*const bool` constants in `screen/consts.rs`.
 struct ScreenRedrawFlags {
@@ -520,10 +503,10 @@ pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
         let mut live_buf = live_win
             .linked_mut::<BufferTag>(win::BUFFER)
             .expect("window has a live buffer");
-        if !live_buf.read(BUF_SIGN_AUTO)
+        if !live_buf.read(buf::SIGN_AUTO)
             && (statuscol_non_empty || (max_sign > 1 && min_sign != max_sign))
         {
-            live_buf.write(BUF_SIGN_AUTO, true);
+            live_buf.write(buf::SIGN_AUTO, true);
             let line_count = live_buf.as_ref().line_count();
             crate::decoration::buf_signcols_count_range(
                 &mut live_buf,
@@ -532,9 +515,9 @@ pub fn reovim_win_redraw_signcols(live_win: &mut LiveWindowMut<'_>) -> bool {
                 crate::decoration::SignRecount::Enter,
             );
         }
-        let counts = live_buf.read(BUF_SIGN_COUNT);
-        let maximum = trim_trailing_zero_sign_width(live_buf.read(BUF_SIGN_MAX), &counts);
-        live_buf.write(BUF_SIGN_MAX, maximum);
+        let counts = live_buf.read(buf::SIGN_COUNT);
+        let maximum = trim_trailing_zero_sign_width(live_buf.read(buf::SIGN_MAX), &counts);
+        live_buf.write(buf::SIGN_MAX, maximum);
         let width = max_sign.min(maximum);
         let rebuild = maximum != live_buf.read(buf::SIGNCOLS_LAST_MAX) && statuscol_non_empty;
         let has_sign_meta = buf_meta_total(live_buf.as_ref(), 3) > 0;
@@ -2313,14 +2296,14 @@ pub(crate) fn reovim_win_update_visual(
             let visual_mode = reovim_base::editor_globals::visual_mode();
             let (mut from, mut to) = compute_visual_line_span(VisualSpanInput {
                 visual_mode,
-                old_visual_mode: win.read(WIN_OLD_VISUAL_MODE),
+                old_visual_mode: win.read(win::OLD_VISUAL_MODE),
                 redraw_type,
                 current_line,
                 visual_line: visual_pos.line,
                 visual_col: visual_pos.col,
                 old_cursor,
                 old_visual_line,
-                old_visual_col: win.read(WIN_OLD_VISUAL_COL),
+                old_visual_col: win.read(win::OLD_VISUAL_COL),
             });
             if visual_mode == 22 {
                 let (first_column, mut last_column);
@@ -2385,14 +2368,14 @@ pub(crate) fn reovim_win_update_visual(
                         cw.write(win::VIRTUAL_FLAGS, saved_flags);
                     }
                 }
-                if first_column != win.read(WIN_OLD_CURSOR_FCOL)
-                    || last_column != win.read(WIN_OLD_CURSOR_LCOL)
+                if first_column != win.read(win::OLD_CURSOR_FCOL)
+                    || last_column != win.read(win::OLD_CURSOR_LCOL)
                 {
                     from = from.min(visual_pos.line);
                     to = to.max(visual_pos.line);
                 }
-                win.write(WIN_OLD_CURSOR_FCOL, first_column);
-                win.write(WIN_OLD_CURSOR_LCOL, last_column);
+                win.write(win::OLD_CURSOR_FCOL, first_column);
+                win.write(win::OLD_CURSOR_LCOL, last_column);
             }
             (from, to)
         } else {
@@ -2423,18 +2406,18 @@ pub(crate) fn reovim_win_update_visual(
     if visual_active && same_buf_as_curwin {
         let curwin = curwin.expect("visual_active implies live current_win");
         win.write(
-            WIN_OLD_VISUAL_MODE,
+            win::OLD_VISUAL_MODE,
             reovim_base::editor_globals::visual_mode() as u8,
         );
         win.write(win::OLD_CURSOR_LNUM, curwin.read(win::CURSOR).line);
         win.write(win::OLD_VISUAL_LNUM, visual_pos.line);
-        win.write(WIN_OLD_VISUAL_COL, visual_pos.col);
-        win.write(WIN_OLD_CURSWANT, curwin.read(win::CURSWANT));
+        win.write(win::OLD_VISUAL_COL, visual_pos.col);
+        win.write(win::OLD_CURSWANT, curwin.read(win::CURSWANT));
     } else {
-        win.write(WIN_OLD_VISUAL_MODE, 0);
+        win.write(win::OLD_VISUAL_MODE, 0);
         win.write(win::OLD_CURSOR_LNUM, 0);
         win.write(win::OLD_VISUAL_LNUM, 0);
-        win.write(WIN_OLD_VISUAL_COL, 0);
+        win.write(win::OLD_VISUAL_COL, 0);
     }
 }
 
@@ -3224,7 +3207,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             window_cur = other.into_next();
         }
         if let Some(mut buf_mut) = win.linked_mut::<BufferTag>(win::BUFFER) {
-            let max = buf_mut.read(BUF_SIGN_MAX);
+            let max = buf_mut.read(buf::SIGN_MAX);
             buf_mut.write(buf::SIGNCOLS_LAST_MAX, max);
         }
         crate::cursor::viewport::validate_vcol(win.as_ref());

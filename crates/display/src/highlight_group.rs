@@ -1998,10 +1998,7 @@ fn group_dict(
 pub extern "C" fn current_final_id(mut id: i32) -> i32 {
     let mut ns = crate::value::window::host::curwin_live()
         .expect("live curwin")
-        .read(reovim_state::typed_refs::FieldOffset::<
-            reovim_state::typed_refs::WindowTag,
-            i32,
-        >::new(host::active_namespace()));
+        .read(reovim_state::typed_refs::win::NS_HL_ACTIVE);
     final_id(&mut ns, &mut id);
     id
 }

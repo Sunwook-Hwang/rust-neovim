@@ -1,6 +1,7 @@
 //! Insert key dispatch composes Rust controllers; viewport and command services keep their owners.
 use super::{controller::InsertState, current_buffer_has_type};
 use crate::input::{buffer, complete};
+use reovim_base::typed_refs::win;
 use reovim_base::{
     typed_refs::{BufferTag, BufferTypeKind, FieldOffset, WindowTag, buf},
     window_cursor::cursor,
@@ -9,10 +10,6 @@ use reovim_base::{
 /// address token because exports and other hosts still pass `&DispatchHost` pointers.
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(crate) const QUICKFIX_FLAGS: i32 = 11;
-/// `offsetof(buf_T,b_u_synced)`.
-const UNDO_SYNCED: FieldOffset<BufferTag, bool> = FieldOffset::new(7780);
-/// `offsetof(win_T,w_llist_ref)`.
-const LOCATION_LIST: FieldOffset<WindowTag, *mut core::ffi::c_void> = FieldOffset::new(10936);
 /// `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(crate) const KEYS: [i32; 61] = [
     -18795, -20477, -22773, -12581, -12651, -14845, -22783, -17515, -20733, -25195, -11517, -17917,
@@ -181,7 +178,7 @@ fn popup(s: &mut InsertState) {
         }
         reovim_base::editor_globals::PUM_WANT.clear_active();
     }
-    if crate::cursor::curbuf().read(UNDO_SYNCED) {
+    if crate::cursor::curbuf().read(buf::UNDO_SYNCED) {
         super::with_edit_state(|st| st.ins_need_undo = true);
     }
 }
@@ -420,7 +417,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 s.character = 13;
             }
             if current_buffer_has_type(BufferTypeKind::Quickfix) && s.character == 13 {
-                let command = if crate::cursor::curwin().read(LOCATION_LIST).is_null() {
+                let command = if crate::cursor::curwin().read(win::LLIST_REF) == 0 {
                     c".cc"
                 } else {
                     c".ll"

@@ -36,19 +36,7 @@ pub(crate) fn sign_meta(buffer: LiveBuffer<'_>) -> u32 {
 }
 /// Safe Rust check for whether `namespace` is visible in `window` (`ns_in_win`).
 pub fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
-    // SAFETY: `namespace_localscope` and `window.NS_SET` are live `Set(uint32_t)` headers.
-    unsafe {
-        let has = |set: *mut c_void| {
-            crate::maps::reovim_set_has(
-                set.cast(),
-                (&raw const namespace).cast(),
-                mem::size_of::<u32>(),
-                0,
-            )
-        };
-        !has(globals_retired::namespace_localscope.get().cast())
-            || has(window.field_ptr(reovim_state::typed_refs::win::NS_SET))
-    }
+    window.shows_namespace(namespace)
 }
 pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
     crate::fold::closed_fold(window, line).is_some()

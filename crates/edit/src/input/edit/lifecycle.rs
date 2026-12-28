@@ -11,8 +11,6 @@ pub(crate) const SELECTION_KEYS: [i32; 12] = [
 ];
 /// `offsetof(buf_T,b_p_fo)`.
 pub(crate) const FORMAT_OPTION_OFFSET: usize = 10424;
-/// `offsetof(buf_T,b_op_start_orig)`.
-const OP_START_ORIG: FieldOffset<BufferTag, Position> = FieldOffset::new(7716);
 pub(crate) use crate::value::normal_mode::reovim_start_selection as selection;
 pub(crate) use crate::value::textformat::retired::entry_auto_format as auto_format;
 pub(crate) use crate::value::textformat::retired::entry_check_auto_format as check_auto_format;
@@ -164,7 +162,7 @@ pub(crate) fn stop_insert(end: super::InsertEnd, escape: bool, no_move: bool) {
         let mut buffer =
             reovim_base::live_state::current_buffer_mut().expect("the editor has a current buffer");
         buffer.write(buf::OP_START, globals::INSSTART.get());
-        buffer.write(OP_START_ORIG, globals::INSSTART_ORIG.get());
+        buffer.write(buf::OP_START_ORIG, globals::INSSTART_ORIG.get());
         buffer.write(buf::OP_END, last);
     }
 }

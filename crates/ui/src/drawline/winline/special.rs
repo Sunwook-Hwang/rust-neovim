@@ -1,6 +1,6 @@
 //! Tab expansion, end-of-line markers and visible control-character representations.
 use super::{NONTEXT_ATTRIBUTE, UHEX_FLAG, WHITESPACE_ATTRIBUTE, attribute, field};
-use crate::drawline::{ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars};
+use crate::drawline::{ATTENTION_HIGHLIGHT, LineVars};
 use reovim_state::typed_refs::LiveWindow;
 use reovim_state::typed_refs::win;
 

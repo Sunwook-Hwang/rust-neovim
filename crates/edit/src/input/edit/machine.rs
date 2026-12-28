@@ -92,7 +92,7 @@ impl InputMode for InsertState {
             let tab = crate::regex::tabstop_at(
                 column,
                 buffer.read(buf::TABSTOP_VALUE),
-                buffer.tabstops(),
+                &buffer.tabstops(),
                 false,
             );
             if crate::cursor::win_read(crate::cursor::curwin(), reovim_state::typed_refs::win::WCOL)
