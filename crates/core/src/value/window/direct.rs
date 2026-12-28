@@ -898,16 +898,10 @@ pub mod host_fns {
         crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_text_or_curbuf_locked(None)
     }
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident as identify;
-    #[inline]
-    pub(crate) fn find_identifier(text: &mut *mut u8) -> usize {
-        // SAFETY: `text` is a valid out-pointer for the cursor identifier slice on the editor main thread.
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
-                core::ptr::from_mut(text).cast(),
-                FIND_IDENT,
-                ptr::null_mut(),
-            )
-        }
+    /// A copy of the identifier under or after the cursor.
+    pub(crate) fn find_identifier() -> Option<Vec<u8>> {
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_ident_under_cursor(FIND_IDENT)
+            .map(|(text, _)| text)
     }
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as read_key;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as buffer_read_key;
@@ -1006,13 +1000,11 @@ pub mod host_fns {
     }
     pub use crate::event::channel::reovim_channel_job_running_native as job_running;
     #[inline]
-    pub(crate) fn find_path_pattern(text: &CStr, first: bool, any: bool, count: i32) {
-        // SAFETY: `text` is a valid NUL-terminated C string with byte length `text.to_bytes().len()`.
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_find_pattern_in_path(
-                text.as_ptr().cast_mut().cast(),
+    pub(crate) fn find_path_pattern(text: &[u8], first: bool, any: bool, count: i32) {
+        {
+            crate::search::patterns::find_pattern_in_path(
+                text,
                 0,
-                text.to_bytes().len(),
                 true,
                 first,
                 if any { FIND_ANY } else { FIND_DEFINE },

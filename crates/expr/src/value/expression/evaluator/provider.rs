@@ -80,7 +80,7 @@ fn format_provider_name(buffer: &mut [u8], prefix: &[u8], middle: &[u8], suffix:
     count as i32
 }
 
-fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
+pub fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
     let Some(norm_slice) = normalize_provider_feature(feature) else {
         return false;
     };
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn reovim_provider_has(
     provider_has(bytes, throw_fast)
 }
 
-fn provider_call(
+pub fn provider_call(
     key: &CStr,
     method: Option<&CStr>,
     mut arguments: Option<ListMut<'_>>,

@@ -56,24 +56,6 @@ check_upcall_l3!(
 );
 check_upcall_l3!(reovim_upcall_l3_showmatch, unsafe extern "C-unwind" fn(i32));
 check_upcall_l3!(
-    reovim_upcall_l3_find_pattern_in_path,
-    unsafe extern "C-unwind" fn(
-        *mut u8,
-        i32,
-        usize,
-        bool,
-        bool,
-        i32,
-        i32,
-        i32,
-        i32,
-        i32,
-        bool,
-        bool,
-    )
-);
-
-check_upcall_l3!(
     reovim_upcall_l3_spell_option_language,
     unsafe extern "C-unwind" fn(*mut c_void) -> *const u8
 );

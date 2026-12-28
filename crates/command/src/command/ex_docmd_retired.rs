@@ -443,17 +443,36 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 pub(super) use crate::autocmd::retired::do_augroup;
 pub(crate) use crate::autocmd::retired::do_autocmd;
 pub(crate) use crate::autocmd::retired::do_doautocmd;
+pub(super) use crate::event::channel::reovim_channel_close_native;
+pub(super) use crate::event::server::{start as server_start, stop as server_stop};
+pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
+pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
+use crate::message::reovim_emsg_multiline as emsg_multiline;
+pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
 use crate::message::reovim_msg_ext_set_kind as msg_ext_set_kind;
+pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
+pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
 use crate::startup::main_retired::getout;
 pub(crate) use crate::storage::buffer_retired::do_bufdel;
 pub(crate) use crate::storage::buffer_retired::goto_buffer;
 pub(crate) use crate::storage::buffer_retired::maketitle;
+pub(super) use crate::storage::memline::native::ml_preserve;
+pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
+pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
+pub(super) use crate::upcalls_edit::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
+pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete as op_delete;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigraphs;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd as normal_cmd;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(crate) use crate::upcalls_ui::reovim_upcall_l6s_screen_resize as screen_resize;
+pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
+pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
+pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
 pub(crate) use crate::value::window::retired::close_others;
 pub(crate) use crate::value::window::retired::tabpage_move;
 pub(crate) use crate::value::window::retired::trigger_tabclosedpre;
@@ -461,59 +480,6 @@ pub(crate) use crate::value::window::retired::win_enter;
 pub(crate) use crate::value::window::retired::win_goto;
 pub(crate) use crate::value::window::retired::win_split;
 pub(crate) use reovim_display::highlight_group::retired::{do_highlight, load_colors};
-#[inline]
-#[allow(clippy::too_many_arguments)]
-extern "C-unwind" fn find_pattern_in_path(
-    ptr: *mut u8,
-    dir: i32,
-    len: usize,
-    whole: bool,
-    skip_comments: bool,
-    type_: i32,
-    count: i32,
-    action: i32,
-    start_lnum: i32,
-    end_lnum: i32,
-    forceit: bool,
-    all: bool,
-) {
-    // SAFETY: Caller passes a valid pattern slice pointer on the editor main thread.
-    unsafe {
-        crate::search::patterns::retired::entry_find_pattern_in_path(
-            ptr,
-            dir,
-            len,
-            whole,
-            skip_comments,
-            type_,
-            count,
-            action,
-            start_lnum,
-            end_lnum,
-            forceit,
-            all,
-        )
-    }
-}
-pub(super) use crate::event::channel::reovim_channel_close_native;
-pub(super) use crate::event::server::{start as server_start, stop as server_stop};
-pub(crate) use crate::ex_eval::retired::c_enter_cleanup as enter_cleanup;
-pub(crate) use crate::ex_eval::retired::c_leave_cleanup as leave_cleanup;
-use crate::message::reovim_emsg_multiline as emsg_multiline;
-pub(super) use crate::message::reovim_msg_clr_eos as msg_clr_eos;
-pub(super) use crate::message::reovim_msg_scroll_flush as msg_scroll_flush;
-pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
-pub(super) use crate::storage::memline::native::ml_preserve;
-pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
-pub(crate) use crate::upcalls_edit::reovim_upcall_l5i_buf_vpeekc as vpeekc;
-pub(super) use crate::upcalls_edit::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
-pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd as normal_cmd;
-pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
-pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_start as var_redir_start;
-pub(super) use crate::value::expression::evaluator::parser::reovim_var_redir_stop as var_redir_stop;
-pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
 pub(crate) use reovim_features::completion::user_context::usercmd_retired::do_ucmd;
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -996,36 +962,7 @@ pub(crate) mod feature_native {
             tab
         ))
     }
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn find(
-        ptr: *mut u8,
-        dir: i32,
-        len: usize,
-        whole: bool,
-        skip_comments: bool,
-        type_: i32,
-        count: i32,
-        action: i32,
-        start_lnum: i32,
-        end_lnum: i32,
-        forceit: bool,
-        all: bool,
-    ) {
-        super::find_pattern_in_path(
-            ptr,
-            dir,
-            len,
-            whole,
-            skip_comments,
-            type_,
-            count,
-            action,
-            start_lnum,
-            end_lnum,
-            forceit,
-            all,
-        )
-    }
+    pub(crate) use crate::search::patterns::find_pattern_in_path as find;
 }
 
 pub(crate) mod directory_native {
@@ -1314,8 +1251,8 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_visual as mark_ge
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_move_to as mark_move_to;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_shift as op_shift;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind as do_check_scrollbind;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor as find_ident_under_cursor;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline as get_vtopline;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_ident_under_cursor as ident_under_cursor;
 pub(super) use crate::upcalls_l5_input::{
     reovim_upcall_l5i_reg_do_execreg as do_execreg, reovim_upcall_l5i_reg_do_put as do_put,
     reovim_upcall_l5i_reg_op_yank as op_yank, reovim_upcall_l5i_reg_set_expr_line as set_expr_line,

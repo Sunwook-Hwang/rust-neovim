@@ -1,7 +1,7 @@
 //! Link-time downcalls from L1–L4 into L5 (`value::normal_mode` and `input`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::OperatorArguments;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use reovim_base::typed_refs::LiveWindowMut;
 type B = bool;
 type N = i32;
@@ -16,17 +16,11 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5i_nm_end_visual_mode();
     pub safe fn reovim_upcall_l5i_nm_reset_visual_and_resel();
     pub safe fn reovim_upcall_l5i_nm_reset_visual();
-    pub fn reovim_upcall_l5i_nm_find_ident_under_cursor(
-        a: *mut *mut c_char,
-        b: N,
-        c: *mut N,
-    ) -> usize;
     pub safe fn reovim_upcall_l5i_nm_get_vtopline(
         window: reovim_base::typed_refs::LiveWindow<'_>,
     ) -> N;
     pub safe fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub safe fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
-    pub fn reovim_upcall_l5i_nm_find_decl(a: *mut c_char, b: usize, c: B, d: B, e: N) -> B;
     pub safe fn reovim_upcall_l5i_nm_may_start_select(a: N);
     pub fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: V) -> B;
     pub safe fn reovim_upcall_l5i_nm_set_cursor_for_append();
@@ -242,6 +236,12 @@ unsafe extern "Rust" {
     /// Ends Visual mode. The current line from where the selection starts, and how many bytes of it
     /// are selected; `None` when the selection is in more than one line.
     pub safe fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)>;
+    /// A copy of the item under or after the cursor that `flags` (`FIND_IDENT` and so on) ask for,
+    /// and the byte of the line where it starts.
+    pub safe fn reovim_upcall_l5i_nm_ident_under_cursor(flags: N) -> Option<(Vec<u8>, usize)>;
+    /// `find_decl()`: moves the cursor to where `word` is declared.
+    pub safe fn reovim_upcall_l5i_nm_find_decl(word: &[u8], local: B, this_block: B, flags: N)
+    -> B;
     /// The mappings and arguments of a mapping command that match: scored against `fuzzy` when
     /// that is given.
     pub safe fn reovim_upcall_l5i_map_expand(
@@ -295,6 +295,14 @@ mod link_test_stubs {
     #[unsafe(no_mangle)]
     fn reovim_upcall_l5i_nm_get_visual_text() -> Option<(Vec<u8>, usize)> {
         None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_nm_ident_under_cursor(_: N) -> Option<(Vec<u8>, usize)> {
+        None
+    }
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l5i_nm_find_decl(_: &[u8], _: B, _: B, _: N) -> B {
+        false
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l5i_map_clear_buffer(_: reovim_base::typed_refs::LiveBuffer<'_>, _: B) {}
@@ -417,8 +425,6 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_do_check_scrollbind(B);
         reovim_upcall_l5i_nm_do_nv_ident(N, N);
         reovim_upcall_l5i_nm_end_visual_mode();
-        reovim_upcall_l5i_nm_find_decl(*mut c_char, usize, B, B, N) -> B;
-        reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut c_char, N, *mut N) -> usize;
         reovim_upcall_l5i_nm_get_vtopline(reovim_base::typed_refs::LiveWindow<'_>) -> N;
         reovim_upcall_l5i_nm_normal_cmd(&mut OperatorArguments, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);

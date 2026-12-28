@@ -59,14 +59,6 @@ upcall_export!(safe reovim_upcall_l3_search_pattern_cleared, (substitute: bool) 
 upcall_export!(reovim_upcall_l3_check_linecomment, (line: *const u8) -> i32, crate::search::patterns::retired::entry_check_linecomment(line));
 upcall_export!(safe reovim_upcall_l3_linewhite, (lnum: i32) -> bool, crate::search::patterns::retired::entry_linewhite(lnum));
 upcall_export!(safe reovim_upcall_l3_showmatch, (c: i32), crate::search::patterns::retired::entry_showmatch(c));
-upcall_export!(
-    reovim_upcall_l3_find_pattern_in_path,
-    (pattern: *mut u8, direction: i32, len: usize, whole: bool, skip_comments: bool, kind: i32, count: i32, action: i32, start_line: i32, end_line: i32, force: bool, silent: bool),
-    crate::search::patterns::path::reovim_find_pattern_in_path(
-        pattern, direction, len, whole, skip_comments, kind, count, action, start_line, end_line, force, silent
-    )
-);
-
 // --- spell ---
 upcall_export!(safe reovim_upcall_l3_spell_option_language, (w: *mut c_void) -> *const u8, crate::spell::retired::entry_parse_spelllang(w));
 upcall_export!(reovim_upcall_l3_spell_valid_file, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_file_direct(p));

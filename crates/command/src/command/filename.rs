@@ -423,20 +423,20 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut tilde = false;
         let mut skip_mod = false;
         let mut number = [0u8; 65];
+        let held_ident;
         let held_name;
         let held_stack;
         let mut length;
         if matches!(spec, 2..=4) {
-            length = super::ex_docmd_retired::find_ident_under_cursor(
-                (&raw mut result).cast(),
-                match spec {
-                    2 => id(7),
-                    4 => id(8),
-                    _ => id(9),
-                },
-                ptr::null_mut(),
-            );
-            if length == 0 {
+            held_ident = super::ex_docmd_retired::ident_under_cursor(match spec {
+                2 => id(7),
+                4 => id(8),
+                _ => id(9),
+            });
+            if let Some((text, _)) = &held_ident {
+                result = text.as_ptr().cast_mut();
+                length = text.len();
+            } else {
                 *error = c"".as_ptr().cast();
                 return ptr::null_mut();
             }

@@ -2,8 +2,7 @@
 use super::{
     Block, BlockSpan, Buffers, active_slots, apply_linematch, compare::reovim_diff_equal_entry,
     current_slot, linematch_blocks, listed_buffers, refreshed_tab, reovim_diff_check_sanity,
-    reovim_diff_linematch, reovim_diff_set_topline, reovim_get_max_diff_length,
-    update_current_diff,
+    reovim_diff_linematch, reovim_get_max_diff_length, set_topline, update_current_diff,
 };
 use crate::{
     decoration::reovim_decor_conceal_line, fold, upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
@@ -326,13 +325,14 @@ pub fn reovim_diff_redraw(folds: bool) {
         redraw(&mut window);
         next = window.into_next();
     }
-    if let Some(other) = other
-        && crate::value::window::host::curwin().read(win::SCROLLBIND) != 0
+    let current = crate::value::window::host::curwin();
+    if let Some(other) = other.and_then(|other| LiveWindow::find(other.as_ptr()))
+        && current.read(win::SCROLLBIND) != 0
     {
         if max_current {
-            reovim_diff_set_topline(other.as_ptr(), current.as_ptr());
+            set_topline(other, current.to_mut());
         } else if max_other {
-            reovim_diff_set_topline(current.as_ptr(), other.as_ptr());
+            set_topline(current, other.to_mut());
         }
     }
 }

@@ -116,7 +116,7 @@ pub fn move_to(
         col: 0,
         extra: 0,
     };
-    // SAFETY: `attribute` is null or writable, and all column pointers stay in `data_buf`, which has
+    // SAFETY: all column pointers stay in `data_buf`, which has
     // room for the line and what `reovim_spell_cat_line` appends.
     let moved = unsafe {
         let mut found_len = 0;
@@ -220,8 +220,8 @@ pub fn move_to(
                                     extra: 0,
                                 };
                                 if dir == 1 {
-                                    if let Some(attribute) = attribute.as_mut() {
-                                        **attribute = attr;
+                                    if let Some(attribute) = attribute.as_deref_mut() {
+                                        *attribute = attr;
                                     }
                                     break 'search length;
                                 }

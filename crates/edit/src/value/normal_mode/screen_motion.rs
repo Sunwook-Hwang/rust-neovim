@@ -20,110 +20,104 @@ fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
 }
 
 pub fn reovim_nv_screengo(oa: &mut OperatorArguments, dir: i32, dist: i32, skip: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, fold, and option globals are live.
-    unsafe {
-        let window = crate::cursor::curwin();
-        let mut want = window.read(win::CURSWANT);
-        let width = window.read(win::VIEW_WIDTH);
-        let first = width - vp::col_off(window);
-        let cont = first + vp::col_off2(window);
-        let cont = if cont == 0 { 1 } else { cont };
-        let at_end = width != 0 && want == MAXCOL;
-        oa.motion = 0;
-        oa.inclusive = want == MAXCOL;
-        let mut length = plines::linetabsize(window, cursor().line);
-        let mut success = true;
-        let folded = |line| crate::fold::has_folding(window, line, None, None);
-        if width != 0 {
-            if at_end {
-                vp::validate_vcol(window);
-                let virt = window.read(win::VIRTUAL_COLUMN);
-                want = if first <= 0 {
-                    0
-                } else if virt >= first {
-                    first - 1 + ((virt - first) / cont + 1) * cont
-                } else {
-                    first - 1
-                };
+    let window = crate::cursor::curwin();
+    let mut want = window.read(win::CURSWANT);
+    let width = window.read(win::VIEW_WIDTH);
+    let first = width - vp::col_off(window);
+    let cont = first + vp::col_off2(window);
+    let cont = if cont == 0 { 1 } else { cont };
+    let at_end = width != 0 && want == MAXCOL;
+    oa.motion = 0;
+    oa.inclusive = want == MAXCOL;
+    let mut length = plines::linetabsize(window, cursor().line);
+    let mut success = true;
+    let folded = |line| crate::fold::has_folding(window, line, None, None);
+    if width != 0 {
+        if at_end {
+            vp::validate_vcol(window);
+            let virt = window.read(win::VIRTUAL_COLUMN);
+            want = if first <= 0 {
+                0
+            } else if virt >= first {
+                first - 1 + ((virt - first) / cont + 1) * cont
             } else {
-                want = want.min(row_end(length, first, cont).wrapping_sub(1));
-            }
-            for _ in 0..dist {
-                if dir == BACKWARD {
-                    if want >= first && !folded(cursor().line) {
-                        want = want.wrapping_sub(cont);
-                    } else if cursor().line <= 1 {
-                        success = false;
-                        break;
-                    } else {
-                        set_cursor_line(motion::line_above(current(), cursor().line, 1, skip));
-                        length = plines::linetabsize(window, cursor().line);
-                        let last_row = row_end(length, first, cont).wrapping_sub(first);
-                        want = want.wrapping_add(last_row);
-                    }
-                } else if want.wrapping_add(cont) < row_end(length, first, cont)
-                    && !folded(cursor().line)
-                {
-                    want = want.wrapping_add(cont);
-                } else if cursor().line >= line_count() {
+                first - 1
+            };
+        } else {
+            want = want.min(row_end(length, first, cont).wrapping_sub(1));
+        }
+        for _ in 0..dist {
+            if dir == BACKWARD {
+                if want >= first && !folded(cursor().line) {
+                    want = want.wrapping_sub(cont);
+                } else if cursor().line <= 1 {
                     success = false;
                     break;
                 } else {
-                    set_cursor_line(motion::line_below(current(), cursor().line, 1, skip));
-                    want = want.wrapping_rem(cont);
-                    if want >= first {
-                        want = want.wrapping_sub(cont);
-                    }
+                    set_cursor_line(motion::line_above(current(), cursor().line, 1, skip));
                     length = plines::linetabsize(window, cursor().line);
+                    let last_row = row_end(length, first, cont).wrapping_sub(first);
+                    want = want.wrapping_add(last_row);
                 }
-            }
-        }
-        crate::cursor::win_write(window, win::CURSWANT, want);
-        crate::value::normal_mode::retired::callbacks::col_advance(
-            if crate::value::normal_mode::retired::callbacks::virtual_is_active() && at_end {
-                MAXCOL
+            } else if want.wrapping_add(cont) < row_end(length, first, cont)
+                && !folded(cursor().line)
+            {
+                want = want.wrapping_add(cont);
+            } else if cursor().line >= line_count() {
+                success = false;
+                break;
             } else {
-                want
-            },
-        );
-        // The end of the line with 'virtualedit' on: `col_advance` has set the wanted column.
-        want = window.read(win::CURSWANT);
-        if cursor().col > 0 && window.read(win::WRAP) != 0 {
-            vp::validate_vcol(window);
-            let mut col = window.read(win::VIRTUAL_COLUMN);
-            if col > first {
-                col = col
-                    .wrapping_sub(reovim_base::option_values::with_showbreak(window, |text| {
-                        crate::value::mbyte::screen_size(text.to_bytes())
-                    }));
-            }
-            let code = crate::utf8::reovim_utf_ptr2char(
-                crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
-            );
-            if dir == FORWARD
-                && col < want
-                && want <= first
-                && code > 255
-                && !crate::unicode::CHARTAB.is_printable(code)
-            {
-                crate::value::normal_mode::retired::callbacks::one_right();
-            }
-            if col > want
-                && (if want < first {
-                    want > first / 2
-                } else {
-                    want.wrapping_sub(first).wrapping_rem(cont) > cont / 2
-                })
-            {
-                update_cursor(|pos| pos.col -= 1);
+                set_cursor_line(motion::line_below(current(), cursor().line, 1, skip));
+                want = want.wrapping_rem(cont);
+                if want >= first {
+                    want = want.wrapping_sub(cont);
+                }
+                length = plines::linetabsize(window, cursor().line);
             }
         }
-        if at_end {
-            crate::cursor::win_write(window, win::CURSWANT, MAXCOL);
-        }
-        vp::reovim_adjust_skipcol();
-        success
     }
+    crate::cursor::win_write(window, win::CURSWANT, want);
+    crate::value::normal_mode::retired::callbacks::col_advance(
+        if crate::value::normal_mode::retired::callbacks::virtual_is_active() && at_end {
+            MAXCOL
+        } else {
+            want
+        },
+    );
+    // The end of the line with 'virtualedit' on: `col_advance` has set the wanted column.
+    want = window.read(win::CURSWANT);
+    if cursor().col > 0 && window.read(win::WRAP) != 0 {
+        vp::validate_vcol(window);
+        let mut col = window.read(win::VIRTUAL_COLUMN);
+        if col > first {
+            col = col.wrapping_sub(reovim_base::option_values::with_showbreak(window, |text| {
+                crate::value::mbyte::screen_size(text.to_bytes())
+            }));
+        }
+        let code = with_text_at_cursor(reovim_base::mbyte::char_value);
+        if dir == FORWARD
+            && col < want
+            && want <= first
+            && code > 255
+            && !crate::unicode::CHARTAB.is_printable(code)
+        {
+            crate::value::normal_mode::retired::callbacks::one_right();
+        }
+        if col > want
+            && (if want < first {
+                want > first / 2
+            } else {
+                want.wrapping_sub(first).wrapping_rem(cont) > cont / 2
+            })
+        {
+            update_cursor(|pos| pos.col -= 1);
+        }
+    }
+    if at_end {
+        crate::cursor::win_write(window, win::CURSWANT, MAXCOL);
+    }
+    vp::reovim_adjust_skipcol();
+    success
 }
 pub(super) use reovim_nv_screengo as nv_screengo;
 

@@ -2,7 +2,9 @@
 use super::*;
 use crate::cursor::mouse::control::Command;
 use crate::input::buffer::OperatorArguments;
+use crate::storage::memline::with_buf_line_cstr;
 use crate::value::textobject;
+use reovim_state::typed_refs::LiveWindow;
 
 const IDENT: i32 = 1;
 const STRING: i32 = 2;
@@ -36,153 +38,128 @@ fn is_eval_item(bytes: &[u8], idx: usize, col: &mut i32, nesting: &mut i32, dir:
     arrow
 }
 
-/// # Safety
-/// `win` is a live window, `text` is writable, and `textcol` is null or writable.
-pub unsafe fn reovim_find_ident_at_pos(
-    win: *mut c_void,
-    lnum: i32,
-    start: i32,
-    text: *mut *mut u8,
-    textcol: *mut i32,
-    flags: i32,
-) -> usize {
-    unsafe {
-        let window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).as_live();
-        let buffer = window.buffer().expect("live w_buffer");
-        let line = crate::storage::memline::buf_line_ptr(buffer, lnum);
-        // 'iskeyword' always comes from the current buffer, even for another window.
-        let class = |p: *const u8| {
-            let length = crate::ffi::libc_ext::strnlen(p.cast(), 6);
-            crate::value::mbyte::class(core::slice::from_raw_parts(p, length))
+/// Whether `text` has only blanks up to its first NUL.
+fn is_blank(text: &[u8]) -> bool {
+    matches!(
+        text.iter().find(|byte| !matches!(byte, b' ' | b'\t')),
+        None | Some(0)
+    )
+}
+
+/// Where the item that `flags` ask for starts in a line, and how many bytes it has: under byte
+/// `start`, or behind it. `line` is the line from its start.
+fn ident_in_line(line: &[u8], start: usize, flags: i32) -> Option<(usize, usize)> {
+    // The line ends at the first NUL from `start` on.
+    let start = start.min(line.len());
+    let end = memchr::memchr(0, &line[start..]).map_or(line.len(), |nul| start + nul);
+    let line = &line[..end];
+    let class = |at: usize| crate::value::mbyte::class(&line[at..]);
+    let width = |at: usize| reovim_base::mbyte::cluster_len(&line[at..]);
+    let eval = flags & EVAL != 0;
+    let mut pass = i32::from(flags & IDENT == 0);
+    let mut col;
+    let mut kind;
+    loop {
+        col = start;
+        while col < end {
+            if eval && line[col] == b']' {
+                break;
+            }
+            kind = class(col);
+            if kind != 0 && (pass == 1 || kind != 1) {
+                break;
+            }
+            col += width(col);
+        }
+        let mut nesting = i32::from(line.get(col) == Some(&b']'));
+        kind = if eval && nesting != 0 {
+            crate::value::mbyte::class(b"a")
+        } else {
+            class(col)
         };
-        let width = |p: *const u8| crate::grapheme::reovim_utfc_ptr2len(p);
-        let eval = flags & EVAL != 0;
-        let mut pass = i32::from(flags & IDENT == 0);
-        let mut col;
-        let mut kind;
-        loop {
-            col = start;
-            while *line.add(col as usize) != 0 {
-                let p = line.add(col as usize);
-                if eval && *p == b']' {
-                    break;
-                }
-                kind = class(p);
-                if kind != 0 && (pass == 1 || kind != 1) {
-                    break;
-                }
-                col += width(p);
-            }
-            let p = line.add(col as usize);
-            let mut nesting = i32::from(*p == b']');
-            kind = if eval && nesting != 0 {
-                class(c"a".as_ptr().cast())
-            } else {
-                class(p)
-            };
-            while col > 0 && kind != 0 {
-                let mut prev = col - 1;
-                prev -= crate::value::mbyte::reovim_utf_head_off(line, line.add(prev as usize));
-                let p = line.add(prev as usize);
-                let previous_kind = class(p);
-                if kind != previous_kind
-                    && (pass == 0 || previous_kind == 0 || flags & IDENT != 0)
-                    && (!eval
-                        || prev == 0
-                        || !is_eval_item(
-                            core::slice::from_raw_parts(line, (prev + 1) as usize),
-                            prev as usize,
-                            &mut prev,
-                            &mut nesting,
-                            -1,
-                        ))
-                {
-                    break;
-                }
-                col = prev;
-            }
-            kind = kind.min(2);
-            if flags & STRING == 0 || kind == 2 {
-                break;
-            }
-            pass += 1;
-            if pass >= 2 {
-                break;
-            }
-        }
-        let word = line.add(col as usize);
-        if *word == 0 || (pass == 0 && kind != 2) {
-            crate::value::normal_mode::retired::callbacks::ident_missing(flags & STRING != 0);
-            return 0;
-        }
-        *text = word;
-        if !textcol.is_null() {
-            *textcol = col;
-        }
-        let cursor_offset = start - col;
-        col = 0;
-        let mut nesting = 0;
-        kind = class(word);
-        loop {
-            let p = word.add(col as usize);
-            if *p == 0 {
-                break;
-            }
-            let current = class(p);
-            let matches = if pass == 0 {
-                current == kind
-            } else {
-                current != 0
-            };
-            if !(matches
-                || eval
-                    && col <= cursor_offset
-                    && is_eval_item(
-                        core::ffi::CStr::from_ptr(word.cast()).to_bytes(),
-                        col as usize,
-                        &mut col,
+        while col > 0 && kind != 0 {
+            let mut prev = reovim_base::mbyte::previous_start(line, col) as i32;
+            let previous_kind = class(prev as usize);
+            if kind != previous_kind
+                && (pass == 0 || previous_kind == 0 || flags & IDENT != 0)
+                && (!eval
+                    || prev == 0
+                    || !is_eval_item(
+                        &line[..=prev as usize],
+                        prev as usize,
+                        &mut prev,
                         &mut nesting,
-                        1,
+                        -1,
                     ))
             {
                 break;
             }
-            col += width(word.add(col as usize));
+            col = prev as usize;
         }
-        col as usize
+        kind = kind.min(2);
+        if flags & STRING == 0 || kind == 2 {
+            break;
+        }
+        pass += 1;
+        if pass >= 2 {
+            break;
+        }
     }
+    if col >= end || (pass == 0 && kind != 2) {
+        return None;
+    }
+    let word = &line[col..];
+    let cursor_offset = start as i32 - col as i32;
+    let mut len = 0;
+    let mut nesting = 0;
+    kind = crate::value::mbyte::class(word);
+    while (len as usize) < word.len() {
+        let current = crate::value::mbyte::class(&word[len as usize..]);
+        let matches = if pass == 0 {
+            current == kind
+        } else {
+            current != 0
+        };
+        if !(matches
+            || eval
+                && len <= cursor_offset
+                && is_eval_item(word, len as usize, &mut len, &mut nesting, 1))
+        {
+            break;
+        }
+        len += reovim_base::mbyte::cluster_len(&word[len as usize..]) as i32;
+    }
+    Some((col, len as usize))
 }
-use reovim_find_ident_at_pos as find_ident_at_pos;
 
-/// # Safety
-/// `text` is writable and `offset` is null or writable.
-pub unsafe fn reovim_find_ident_under_cursor(
-    text: *mut *mut u8,
+/// `find_ident_at_pos()`: where in line `lnum` of `window` the item that `flags` ask for starts, and
+/// how many bytes it has. `None`, with an error message, when there is none.
+/// 'iskeyword' always comes from the current buffer, even for another window.
+pub fn find_ident_at_pos(
+    window: LiveWindow<'_>,
+    lnum: i32,
+    start: i32,
     flags: i32,
-    offset: *mut i32,
-) -> usize {
-    unsafe {
-        let mut col = 0;
-        let current = cursor();
-        let len = find_ident_at_pos(
-            reovim_base::live_state::current_window_ptr(),
-            current.line,
-            current.col,
-            text,
-            if offset.is_null() {
-                ptr::null_mut()
-            } else {
-                &mut col
-            },
-            flags,
-        );
-        if !offset.is_null() {
-            *offset = cursor().col - col;
-        }
-        len
+) -> Option<(usize, usize)> {
+    let found = with_buf_line(window.buffer().expect("live w_buffer"), lnum, |line| {
+        ident_in_line(line, start.max(0) as usize, flags)
+    });
+    if found.is_none() {
+        crate::value::normal_mode::retired::callbacks::ident_missing(flags & STRING != 0);
     }
+    found
 }
-pub(super) use reovim_find_ident_under_cursor as find_ident_under_cursor;
+
+/// A copy of the item under or after the cursor that `flags` ask for, and the byte of the line where
+/// it starts. `None` when there is none.
+pub fn ident_under_cursor(flags: i32) -> Option<(Vec<u8>, usize)> {
+    let current = cursor();
+    let (col, len) = find_ident_at_pos(crate::cursor::curwin(), current.line, current.col, flags)?;
+    let text = with_buf_line(crate::cursor::curbuf(), current.line, |line| {
+        line[col..col + len].to_vec()
+    });
+    (len != 0).then_some((text, col))
+}
 
 /// Pure Safe Rust check that byte `offset` in `line` is not inside a C-style
 /// string literal or comment (`/* ... */` or `//`).
@@ -224,158 +201,127 @@ pub fn reovim_do_nv_ident(first: i32, second: i32) {
     nv_ident(&mut cmd);
 }
 
-/// # Safety
-/// `word` points to at least `len` readable bytes.
-pub unsafe fn reovim_find_decl(
-    word: *mut u8,
-    len: usize,
-    local: bool,
-    this_block: bool,
-    mut flags: i32,
-) -> bool {
-    unsafe {
-        // Preserve the spelling before moving the cursor, which can replace the cached line.
-        let word_chars =
-            crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(word));
-        let mut pattern = Vec::with_capacity(len + 7);
-        pattern.extend_from_slice(br"\V");
-        if word_chars {
-            pattern.extend_from_slice(br"\<");
+/// `find_decl()`: moves the cursor to where `word`, as far as its first NUL, is declared.
+pub fn find_decl(word: &[u8], local: bool, this_block: bool, mut flags: i32) -> bool {
+    let word = &word[..memchr::memchr(0, word).unwrap_or(word.len())];
+    let word_chars =
+        crate::value::expression::text::is_word_char(reovim_base::mbyte::char_value(word));
+    let mut pattern = Vec::with_capacity(word.len() + 6);
+    pattern.extend_from_slice(br"\V");
+    if word_chars {
+        pattern.extend_from_slice(br"\<");
+    }
+    pattern.extend_from_slice(word);
+    if word_chars {
+        pattern.extend_from_slice(br"\>");
+    }
+    let origin = cursor();
+    let wrap = reovim_base::option_values::WRAPSCAN.replace(false);
+    let smart = reovim_base::option_values::SMARTCASE.replace(false);
+    let mut inclusive = false;
+    let paragraph_line;
+    if !local || !textobject::findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false) {
+        crate::value::normal_mode::retired::setpcmark();
+        set_cursor_line(1);
+        paragraph_line = 1;
+    } else {
+        paragraph_line = cursor().line;
+        while cursor().line > 1 {
+            if with_buf_line(crate::cursor::curbuf(), cursor().line, |line| {
+                is_blank(line)
+            }) {
+                break;
+            }
+            update_cursor(|pos| pos.line -= 1);
         }
-        let input = core::slice::from_raw_parts(word, len);
-        pattern.extend_from_slice(&input[..input.iter().position(|&c| c == 0).unwrap_or(len)]);
-        if word_chars {
-            pattern.extend_from_slice(br"\>");
-        }
-        pattern.push(0);
-        let origin = cursor();
-        let wrap = reovim_base::option_values::WRAPSCAN.replace(false);
-        let smart = reovim_base::option_values::SMARTCASE.replace(false);
-        let mut inclusive = false;
-        let paragraph_line;
-        if !local
-            || !textobject::reovim_findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false)
-        {
-            crate::value::normal_mode::retired::setpcmark();
-            set_cursor_line(1);
-            paragraph_line = 1;
-        } else {
-            paragraph_line = cursor().line;
-            while cursor().line > 1 {
-                let mut p =
-                    (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                }
-                if *p == 0 {
-                    break;
-                }
-                update_cursor(|pos| pos.line -= 1);
-            }
-        }
-        set_cursor_col(0);
-        let mut candidate = None;
-        let found = loop {
-            let mut at = cursor();
-            let found = crate::search::patterns::reovim_searchit(
-                reovim_base::live_state::current_window_ptr(),
-                reovim_base::live_state::current_buffer_ptr(),
-                &raw mut at,
-                ptr::null_mut(),
-                FORWARD,
-                pattern.as_mut_ptr(),
-                pattern.len() - 1,
-                1,
-                flags,
-                2,
-                ptr::null_mut(),
-            ) != 0;
-            set_cursor(at);
-            if !found || cursor().line >= origin.line {
-                if let Some(pos) = candidate {
-                    set_cursor(pos);
-                    break true;
-                }
-                break false;
-            }
-            if this_block {
-                let travel = i64::from(origin.line - cursor().line + 1);
-                let end = crate::search::patterns::reovim_findmatchlimit(
-                    ptr::null_mut(),
-                    i32::from(b'}'),
-                    2,
-                    travel,
-                );
-                if !end.is_null() && (*end).line < origin.line {
-                    set_cursor(*end);
-                    continue;
-                }
-            }
-            let cur_line = (crate::value::normal_mode::retired::get_cursor_line_ptr)();
-            if crate::value::normal_mode::retired::callbacks::comment_leader(
-                core::ffi::CStr::from_ptr(cur_line.cast()),
-            ) {
-                update_cursor(|pos| pos.line += 1);
-                set_cursor_col(0);
-                continue;
-            }
-            let offset = cursor().col;
-            let valid = if offset <= 0 {
-                true
-            } else {
-                is_ident_bytes(
-                    core::slice::from_raw_parts(cur_line.cast(), offset as usize),
-                    offset as usize,
-                )
-            };
-            if !valid && let Some(pos) = candidate {
+    }
+    set_cursor_col(0);
+    let mut candidate = None;
+    let found = loop {
+        let mut at = cursor();
+        let found = crate::search::patterns::search_in_buffer(
+            Some(crate::cursor::curwin()),
+            crate::cursor::curbuf(),
+            &mut at,
+            FORWARD,
+            &pattern,
+            flags,
+            2,
+        ) != 0;
+        set_cursor(at);
+        if !found || cursor().line >= origin.line {
+            if let Some(pos) = candidate {
                 set_cursor(pos);
                 break true;
             }
-            if valid && !local {
-                break true;
-            }
-            if valid && cursor().line >= paragraph_line {
-                if let Some(pos) = candidate {
-                    set_cursor(pos);
-                }
-                break true;
-            }
-            candidate = valid.then(|| cursor());
-            flags &= !0x100; // SEARCH_START
-        };
-        if found {
-            set_curswant_later(true);
-            crate::value::normal_mode::retired::reset_search_dir();
-        } else {
-            set_cursor(origin);
+            break false;
         }
-        reovim_base::option_values::WRAPSCAN.set(wrap);
-        reovim_base::option_values::SMARTCASE.set(smart);
-        found
+        if this_block {
+            let travel = i64::from(origin.line - cursor().line + 1);
+            let end = crate::search::patterns::find_match_limit(None, i32::from(b'}'), 2, travel);
+            if let Some(end) = end
+                && end.line < origin.line
+            {
+                set_cursor(end);
+                continue;
+            }
+        }
+        let current = cursor();
+        let (comment, valid) = with_buf_line_cstr(crate::cursor::curbuf(), current.line, |line| {
+            (
+                crate::value::normal_mode::retired::callbacks::comment_leader(
+                    core::ffi::CStr::from_bytes_until_nul(line).unwrap_or_default(),
+                ),
+                is_ident_bytes(line, current.col.max(0) as usize),
+            )
+        });
+        if comment {
+            update_cursor(|pos| pos.line += 1);
+            set_cursor_col(0);
+            continue;
+        }
+        if !valid && let Some(pos) = candidate {
+            set_cursor(pos);
+            break true;
+        }
+        if valid && !local {
+            break true;
+        }
+        if valid && cursor().line >= paragraph_line {
+            if let Some(pos) = candidate {
+                set_cursor(pos);
+            }
+            break true;
+        }
+        candidate = valid.then(|| cursor());
+        flags &= !0x100; // SEARCH_START
+    };
+    if found {
+        set_curswant_later(true);
+        crate::value::normal_mode::retired::reset_search_dir();
+    } else {
+        set_cursor(origin);
     }
+    reovim_base::option_values::WRAPSCAN.set(wrap);
+    reovim_base::option_values::SMARTCASE.set(smart);
+    found
 }
-use reovim_find_decl as find_decl;
 
 pub(super) fn nv_gd(oa: &mut OperatorArguments, next: i32, this_block: i32) {
-    // SAFETY: Single-threaded editor runtime; cursor, fold, and search globals are live.
-    unsafe {
-        let mut word = ptr::null_mut();
-        let len = find_ident_under_cursor(&mut word, IDENT, ptr::null_mut());
-        if len == 0 || !find_decl(word, len, next == i32::from(b'd'), this_block != 0, 0x100) {
-            clearopbeep(oa);
-            return;
-        }
-        if crate::value::normal_mode::retired::callbacks::fdo_has(
-            *crate::value::normal_mode::host::fdo_ids().add(1),
-        ) && reovim_base::editor_globals::key_typed()
-            && oa.operation == OP_NOP
-        {
-            crate::value::normal_mode::retired::foldOpenCursor();
-        }
-        if crate::value::normal_mode::retired::callbacks::show_search_count() {
-            reovim_base::editor_globals::set_clear_cmdline(true);
-        }
+    if !ident_under_cursor(IDENT)
+        .is_some_and(|(word, _)| find_decl(&word, next == i32::from(b'd'), this_block != 0, 0x100))
+    {
+        clearopbeep(oa);
+        return;
+    }
+    if crate::value::normal_mode::retired::callbacks::fdo_has(fdo_ids_table()[1])
+        && reovim_base::editor_globals::key_typed()
+        && oa.operation == OP_NOP
+    {
+        crate::value::normal_mode::retired::foldOpenCursor();
+    }
+    if crate::value::normal_mode::retired::callbacks::show_search_count() {
+        reovim_base::editor_globals::set_clear_cmdline(true);
     }
 }
 
@@ -427,76 +373,66 @@ fn keyword_prefix(
 }
 
 pub fn reovim_nv_ident(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; cursor/buffer/visual/cmdline globals are
-    // initialized.
-    unsafe {
-        use core::ffi::CStr;
+    {
         let g = cap.character == i32::from(b'g');
         let key = if g { cap.next } else { cap.character };
         let key = if key == 0xa3 { i32::from(b'#') } else { key };
         let forward = key == i32::from(b'*');
         let searching = forward || key == i32::from(b'#');
         let keyword = key == i32::from(b'K');
-        let mut p = ptr::null_mut();
-        let mut len = 0;
+        // The text, how many bytes of it are asked for, and the byte of the line where it starts.
+        let mut selection = None;
         if keyword || matches!(key, 93 | 29) {
-            if reovim_base::editor_globals::visual_active()
-                && !visual_commands::get_visual_text(Some(cap), &mut p, &mut len)
-            {
-                return;
+            if reovim_base::editor_globals::visual_active() {
+                selection = visual_commands::visual_text(Some(cap));
+                if selection.is_none() {
+                    return;
+                }
             }
             if checkclearopq(&mut cap.operator) {
                 return;
             }
         }
-        let selected = !p.is_null();
-        if !selected {
-            let mut offset = 0;
-            len = find_ident_under_cursor(
-                &mut p,
-                if searching { IDENT | STRING } else { IDENT },
-                &mut offset,
-            );
-            if len == 0 {
-                clearop(&mut cap.operator);
-                return;
-            }
-        }
-        let local: *const u8 = crate::cursor::curbuf()
-            .text_ptr(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
-            .cast_const();
-        let kp = if *local == 0 {
-            reovim_base::option_values::KEYWORDPRG
-                .read()
-                .to_bytes()
-                .to_vec()
-        } else {
-            CStr::from_ptr(local.cast()).to_bytes().to_vec()
+        let selected = selection.is_some();
+        let (mut bytes, len, start) = match selection {
+            Some((text, size)) => (text, size, 0),
+            None => match ident_under_cursor(if searching { IDENT | STRING } else { IDENT }) {
+                Some((text, start)) => {
+                    let len = text.len();
+                    (text, len, start)
+                }
+                None => {
+                    clearop(&mut cap.operator);
+                    return;
+                }
+            },
         };
+        let mut kp = crate::cursor::curbuf()
+            .read_cstr_bytes(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
+            .to_vec();
+        if kp.is_empty() {
+            kp.extend_from_slice(reovim_base::option_values::KEYWORDPRG.read().to_bytes());
+        }
         let bang = kp == b":help!";
         let help = matches!(kp.as_slice(), b"" | b":he" | b":help" | b":help!");
         let ex = kp.starts_with(b":");
         if help && !bang {
-            let mut first = p;
-            while matches!(*first, b' ' | b'\t') {
-                first = first.add(1);
-            }
-            if *first == 0 {
+            // A selection of blanks is no word only when nothing but blanks follows in the line.
+            if is_blank(&bytes) {
                 crate::value::normal_mode::retired::callbacks::ident_missing(false);
                 return;
             }
         }
-        let bytes = core::slice::from_raw_parts(p, len).to_vec();
+        bytes.truncate(len);
         let mut command = Vec::with_capacity(2 * len + 30 + kp.len());
         let mut skip = 0;
         if searching {
             crate::value::normal_mode::retired::setpcmark();
-            set_cursor_col(
-                p.offset_from((crate::value::normal_mode::retired::get_cursor_line_ptr)().cast())
-                    as i32,
-            );
+            set_cursor_col(start as i32);
             if !g
-                && crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(p))
+                && crate::value::expression::text::is_word_char(reovim_base::mbyte::char_value(
+                    &bytes,
+                ))
             {
                 command.extend_from_slice(br"\<");
             }
@@ -525,12 +461,12 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             command.truncate(5);
         } else if keyword && !help {
             if ex {
-                let mut argument = bytes[skip..].to_vec();
-                argument.push(0);
-                let escaped =
-                    crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0);
-                command.extend_from_slice(CStr::from_ptr(escaped.cast()).to_bytes());
-                crate::allocation::reovim_xfree(escaped.cast());
+                let argument = &bytes[skip..];
+                let end = memchr::memchr(0, argument).unwrap_or(argument.len());
+                command.extend_from_slice(&reovim_features::completion::escaped_file_name(
+                    argument[..end].into(),
+                    0,
+                ));
             } else {
                 command.extend_from_slice(&crate::value::expression::text::shellescape(
                     &bytes[skip..],
@@ -548,11 +484,8 @@ pub fn reovim_nv_ident(cap: &mut Command) {
                 }
             } else if keyword {
                 b"\\|\"\n*?["
-            } else if CStr::from_ptr(load(
-                reovim_base::live_state::current_buffer_ptr(),
-                crate::value::window::BUFFER_FILETYPE,
-            ))
-            .to_bytes()
+            } else if crate::cursor::curbuf()
+                .read_cstr_bytes(reovim_state::typed_refs::buf::FILETYPE)
                 == b"help"
             {
                 b""
@@ -561,35 +494,26 @@ pub fn reovim_nv_ident(cap: &mut Command) {
             };
             // The source escapes the first byte of each cluster only. Composing
             // characters cannot match an ASCII escape, but a cluster may span ASCII.
-            let mut terminated = bytes;
-            terminated.push(0);
             let mut i = 0;
             while i < len {
-                if escapes.contains(&terminated[i]) {
+                if escapes.contains(&bytes[i]) {
                     command.push(b'\\');
                 }
                 let step = (crate::value::normal_mode::retired::callbacks::grapheme_cluster_len(
-                    &terminated[i..len],
+                    &bytes[i..len],
                     crate::value::mbyte::arabic_shaping(),
                 ) as usize)
                     .max(1)
                     .min(len - i);
-                command.extend_from_slice(&terminated[i..i + step]);
+                command.extend_from_slice(&bytes[i..i + step]);
                 i += step;
             }
         }
         if searching {
             if !g {
-                let base = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
-                let end = p.add(len);
-                let last = if end > base {
-                    let prev = end.sub(1);
-                    prev.sub(crate::value::mbyte::reovim_utf_head_off(base, prev) as usize)
-                } else {
-                    end
-                };
-                if crate::value::expression::text::is_word_char(crate::utf8::reovim_utf_ptr2char(
-                    last,
+                let last = reovim_base::mbyte::previous_start(&bytes, bytes.len());
+                if crate::value::expression::text::is_word_char(reovim_base::mbyte::char_value(
+                    &bytes[last..],
                 )) {
                     command.extend_from_slice(br"\>");
                 }

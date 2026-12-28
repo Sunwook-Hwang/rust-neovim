@@ -216,9 +216,8 @@ pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
     }
     if e.skip == 0 {
         native::find(
-            e.arg,
+            e.arg(),
             0,
-            e.arg().len(),
             whole,
             e.forceit == 0,
             if e.cmd().first() == Some(&b'd') { 2 } else { 1 },
@@ -245,8 +244,7 @@ pub(crate) fn reovim_ex_psearch(e: &mut ExCommand<'_>) {
 pub(crate) fn reovim_ex_checkpath(e: &mut ExCommand<'_>) {
     let forceit = e.forceit != 0;
     native::find(
-        ptr::null_mut(),
-        0,
+        b"",
         0,
         false,
         false,

@@ -551,7 +551,7 @@ fn escaped<'n>(name: Cow<'n, [u8]>, special: &[u8]) -> Cow<'n, [u8]> {
 }
 /// `name` as an argument of an Ex command that takes a file (`vim_strsave_fnameescape()`). `kind`:
 /// 1 for a shell command, 2 for a buffer name.
-fn escaped_file_name(name: Cow<'_, [u8]>, kind: i32) -> Cow<'_, [u8]> {
+pub fn escaped_file_name(name: Cow<'_, [u8]>, kind: i32) -> Cow<'_, [u8]> {
     let special: &[u8] = match kind {
         1 => b" \t\n*?[{`$\\%#'\"|!<>();&",
         2 => b" \t\n*?[`$\\%#'\"|!<",

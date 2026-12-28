@@ -213,16 +213,8 @@ pub(crate) mod host {
     }
     /// The word at the cursor that `flags` (`FIND_IDENT` 1, `FIND_STRING` 2) ask for.
     pub(crate) fn cursor_identifier(flags: i32) -> Option<RegisterLine> {
-        let mut start = ptr::null_mut();
-        // SAFETY: `start` is set to `length` bytes of the cursor line, which are copied at once.
-        unsafe {
-            let length = crate::value::normal_mode::ident::reovim_find_ident_under_cursor(
-                &mut start,
-                flags,
-                ptr::null_mut(),
-            );
-            (length != 0).then(|| RegisterLine::new(core::slice::from_raw_parts(start, length)))
-        }
+        crate::value::normal_mode::ident::ident_under_cursor(flags)
+            .map(|(text, _)| RegisterLine::new(&text))
     }
     pub(crate) fn evaluate(expression: &CStr) -> Option<RegisterLine> {
         let value = crate::input::digraph::evaluate_string(expression, true, false)?;

@@ -105,7 +105,7 @@ pub(crate) const LEFT_MOUSE: usize = -11517isize as usize;
 pub(crate) const ZERO_KEY: usize = -22783isize as usize;
 pub(crate) const KEYPAD_ENTER: usize = -16715isize as usize;
 pub(crate) const KEYPAD_HOME: usize = -12619isize as usize;
-use crate::cursor::{field, load};
+use crate::cursor::{field, load, with_buf_line};
 mod brackets;
 mod ex_commands;
 pub(crate) mod ident;
@@ -1036,6 +1036,13 @@ fn set_inclusive(cap: &mut Command, inclusive: bool) {
 }
 fn set_use_reg1(cap: &mut Command) {
     with_operator_mut(cap, |o| o.use_register_one = true);
+}
+/// Runs `f` on the current line from the cursor on.
+fn with_text_at_cursor<R>(f: impl FnOnce(&[u8]) -> R) -> R {
+    let at = cursor();
+    with_buf_line(crate::cursor::curbuf(), at.line, |line| {
+        f(&line[(at.col as usize).min(line.len())..])
+    })
 }
 fn set_curswant_later(on: bool) {
     window_cursor::current_mut().set_curswant_outdated(on);

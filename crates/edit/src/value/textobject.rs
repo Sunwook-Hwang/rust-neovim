@@ -366,7 +366,7 @@ export!(safe reovim_findsent,findsent,(dir:i32,count:i32) -> i32);
 /// Paragraphs are currently supposed to be separated by empty lines.
 /// If "what" is NUL we go to the next paragraph, '{' or '}' the next section.
 /// If "both" is true also stop at '}'.
-fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) -> bool {
+pub(crate) fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) -> bool {
     let mut fold_first: i32 = 0; // first line of a closed fold
     let mut fold_last: i32 = 0; // last line of a closed fold
     let mut curr = cursor().line;

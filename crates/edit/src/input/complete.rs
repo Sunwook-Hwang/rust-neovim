@@ -986,6 +986,7 @@ pub(crate) mod host {
         pattern: &[u8],
     ) -> i32 {
         crate::search::patterns::search_in_buffer(
+            None,
             buffer,
             position,
             direction,
@@ -1025,28 +1026,19 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn include_search(pattern: &[u8], direction: i32, kind: i32, silent: bool) {
-        let pat_ptr = if pattern.is_empty() {
-            ptr::null_mut()
-        } else {
-            pattern.as_ptr().cast_mut()
-        };
-        // SAFETY: `pattern` is bounded by `pattern.len()` on the main editor thread.
-        unsafe {
-            crate::search::patterns::reovim_find_pattern_in_path(
-                pat_ptr,
-                direction,
-                pattern.len(),
-                false,
-                false,
-                kind,
-                1,
-                expand_action(),
-                1,
-                maximum_line(),
-                false,
-                silent,
-            )
-        }
+        crate::search::patterns::find_pattern_in_path(
+            pattern,
+            direction,
+            false,
+            false,
+            kind,
+            1,
+            expand_action(),
+            1,
+            maximum_line(),
+            false,
+            silent,
+        )
     }
 
     #[inline]
@@ -1289,9 +1281,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn show_mode() {
-        {
-            let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
-        }
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
     }
 
     #[inline]
@@ -1452,9 +1442,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn update_screen() {
-        {
-            let _ = crate::input::state::update_screen();
-        }
+        let _ = crate::input::state::update_screen();
     }
 
     #[inline]

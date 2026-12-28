@@ -11,7 +11,7 @@ pub mod retired;
 pub mod state;
 pub use crate::value::abi_types::SearchOffset as Offset;
 use crate::value::abi_types::{CommandArguments, OperatorArguments};
-pub use path::reovim_find_pattern_in_path;
+pub use path::find_pattern_in_path;
 pub use remembered::{Pattern, SharedText};
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -2752,8 +2752,10 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         submatch + 1
     }
 }
-/// The next match of `pattern` in `buffer` from `position` on, which moves there.
+/// The next match of `pattern` in `buffer` from `position` on, which moves there. `window` is
+/// where the items of a pattern that ask for a window look.
 pub fn search_in_buffer(
+    window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     position: &mut crate::value::mbyte::Position,
     dir: i32,
@@ -2763,7 +2765,7 @@ pub fn search_in_buffer(
 ) -> i32 {
     searchit(
         SearchQuery {
-            win: None,
+            win: window,
             buf: Some(buffer),
             dir,
             pat: pattern,

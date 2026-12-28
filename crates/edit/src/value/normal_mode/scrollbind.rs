@@ -89,9 +89,8 @@ use reovim_get_vtopline as get_vtopline;
 pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
     let original = reovim_base::live_state::current_window_ptr();
     let _guard = ScrollbindStateGuard::enter();
-    // SAFETY: Single-threaded editor runtime; `original`, `firstwin`, and `'scrollopt'` are live.
-    unsafe {
-        let orig_ref = WindowRef::from_raw_unchecked(original);
+    {
+        let orig_ref = crate::cursor::curwin();
         let left = orig_ref.read(win::LEFTCOL);
         let diff = orig_ref.read(win::DIFF) != 0;
         let scrollopt = reovim_base::option_values::SCROLLOPT.read();
@@ -104,7 +103,7 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
             if win_ptr != original && win_ref.read(win::SCROLLBIND) != 0 {
                 if sync_v {
                     if diff && win_ref.read(win::DIFF) != 0 {
-                        crate::value::normal_mode::retired::diff_set_topline(original, win_ptr);
+                        reovim_display::diff::set_topline(orig_ref, win_ref.to_mut());
                     } else {
                         let target = win_ref.read(win::SCROLLBIND_POS) + vertical;
                         win_ref.to_mut().write(win::SCROLLBIND_POS, target);

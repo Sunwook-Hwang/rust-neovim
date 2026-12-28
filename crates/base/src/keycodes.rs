@@ -157,7 +157,8 @@ pub fn get_special_key_code_slice(name: &[u8]) -> i32 {
     }
 }
 
-pub fn get_mouse_button_safe(c: i32) -> Option<(i32, bool, bool)> {
+/// The button of the mouse key `c`, and whether it is a click or a drag (`get_mouse_button()`).
+pub fn mouse_button(c: i32) -> Option<(i32, bool, bool)> {
     for row in retired::host::mice_slice() {
         if row.code == 0 {
             break;
@@ -314,7 +315,7 @@ pub unsafe fn reovim_get_special_key_code(name: *const u8) -> i32 {
 /// # Safety
 /// `click` and `drag` are valid writable pointers when a matching mouse code is found.
 pub unsafe fn reovim_get_mouse_button(c: i32, click: *mut bool, drag: *mut bool) -> i32 {
-    let Some((button, is_click, is_drag)) = get_mouse_button_safe(c) else {
+    let Some((button, is_click, is_drag)) = mouse_button(c) else {
         return 0;
     };
     // SAFETY: caller provides valid writable `click` and `drag` output pointers.
@@ -798,8 +799,8 @@ mod tests {
         assert_eq!(get_special_key_code_slice(b"t_ab"), termcap(b'a', b'b'));
         assert_eq!(get_special_key_code_slice(b"NotAKey"), 0);
 
-        assert_eq!(get_mouse_button_safe(44), Some((0, true, false)));
-        assert_eq!(get_mouse_button_safe(999), None);
+        assert_eq!(mouse_button(44), Some((0, true, false)));
+        assert_eq!(mouse_button(999), None);
 
         let mut buf = [0u8; 24];
         let n = special_to_buf_slice(27, 4, true, &mut buf);

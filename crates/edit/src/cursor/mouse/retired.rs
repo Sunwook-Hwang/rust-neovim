@@ -69,7 +69,7 @@ macro_rules! entry {
 }
 type Window = *mut c_void;
 entry!("do_mouse",entry_do_mouse,(oap:*mut OperatorArguments,c:i32,dir:i32,count:i32,fixindent:bool)->bool,
-    click::reovim_do_mouse(oap.as_mut(),c,dir,count,fixindent));
+    click::do_mouse(oap.as_mut(),c,dir,count,fixindent));
 entry!("ins_mouse",entry_ins_mouse,(c:i32)->(),safe click::reovim_ins_mouse(c));
 entry!("do_mousescroll",entry_do_mousescroll,(cap:*mut control::Command)->(),control::do_mousescroll(&mut *cap));
 entry!("ins_mousescroll",entry_ins_mousescroll,(dir:i32)->(),safe control::reovim_ins_mousescroll(dir));

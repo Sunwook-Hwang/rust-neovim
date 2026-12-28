@@ -274,7 +274,7 @@ fn open_in_new_directory(name: &CStr) -> Option<File> {
 
 /// Add `word` to 'spellfile' entry `idx` (0 for the internal word list), or comment
 /// it out when `undo`; then rebuild the matching .spl file.
-pub(crate) fn add_word(word: &[u8], what: i32, idx: i32, undo: bool) {
+pub fn add_word(word: &[u8], what: i32, idx: i32, undo: bool) {
     if !crate::spell_wordtree::valid_word_bytes(word) {
         semsg(b"E1280: Illegal character in word");
         return;
@@ -334,20 +334,6 @@ pub fn matches_wordlist_entry(line: &[u8], word: &[u8]) -> bool {
         && line
             .get(word.len())
             .is_some_and(|&next| next == b'/' || next < b' ')
-}
-
-/// # Safety
-/// `word` holds at least `len` readable bytes.
-pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
-    word: *mut u8,
-    len: i32,
-    what: i32,
-    idx: i32,
-    undo: bool,
-) {
-    // SAFETY: Caller guarantees `word[..len]` is readable.
-    let bytes = unsafe { core::slice::from_raw_parts(word, len.max(0) as usize) };
-    add_word(bytes, what, idx, undo);
 }
 
 #[cfg(test)]

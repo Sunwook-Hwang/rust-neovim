@@ -5,7 +5,7 @@ use crate::input::register;
 use crate::storage::memline::with_buf_line;
 use crate::value::textobject;
 use reovim_base::registers;
-use reovim_base::typed_refs::buf;
+use reovim_base::typed_refs::{buf, win};
 
 const VISUAL_LINE: i32 = b'V' as i32;
 const VISUAL_CHAR: i32 = b'v' as i32;
@@ -17,8 +17,7 @@ const PUT_LINE_FORWARD: i32 = 32;
 const PUT_BLOCK_INNER: i32 = 64;
 
 pub fn reovim_nv_visual(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; visual/cursor/window globals are initialized.
-    unsafe {
+    {
         if cap.character == CTRL_Q {
             cap.character = CTRL_V;
         }
@@ -67,36 +66,37 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             reovim_base::editor_globals::set_visual_mode(
                 reovim_base::editor_globals::resel_visual_mode(),
             );
-            let want = crate::cursor::curwin().field_ptr(reovim_state::typed_refs::win::CURSWANT);
+            let want = || crate::cursor::curwin().read(win::CURSWANT);
+            let set_want = |col| window_cursor::current_mut().write(win::CURSWANT, col);
             let col = reovim_base::editor_globals::resel_visual_vcol();
             if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
                 if lines <= 1 {
                     viewport::reovim_update_curswant_force();
-                    *want = (*want)
-                        .wrapping_add(col.wrapping_mul(count))
-                        .wrapping_sub(i32::from(
-                            reovim_base::option_values::SELECTION.first_byte() != b'e',
-                        ));
+                    set_want(
+                        want()
+                            .wrapping_add(col.wrapping_mul(count))
+                            .wrapping_sub(i32::from(
+                                reovim_base::option_values::SELECTION.first_byte() != b'e',
+                            )),
+                    );
                 } else {
-                    *want = col;
+                    set_want(col);
                 }
-                crate::value::normal_mode::retired::callbacks::col_advance(*want);
+                crate::value::normal_mode::retired::callbacks::col_advance(want());
             }
             if col == MAXCOL {
-                *want = MAXCOL;
+                set_want(MAXCOL);
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             } else if reovim_base::editor_globals::visual_mode() == CTRL_V {
                 let line = cursor().line;
                 set_cursor_line(reovim_base::editor_globals::VISUAL.get().line);
                 viewport::reovim_update_curswant_force();
-                *want = (*want)
-                    .wrapping_add(col.wrapping_mul(count))
-                    .wrapping_sub(1);
+                set_want(want().wrapping_add(col.wrapping_mul(count)).wrapping_sub(1));
                 set_cursor_line(line);
                 if reovim_base::option_values::SELECTION.first_byte() == b'e' {
-                    *want = (*want).wrapping_add(1);
+                    set_want(want().wrapping_add(1));
                 }
-                crate::value::normal_mode::retired::callbacks::col_advance(*want);
+                crate::value::normal_mode::retired::callbacks::col_advance(want());
             } else {
                 set_curswant_later(true);
             }
@@ -169,29 +169,15 @@ fn take_selection(cap: Option<&mut Command>) -> Option<(Position, usize)> {
     Some((first, size))
 }
 
-pub fn reovim_get_visual_text(
-    cap: Option<&mut Command>,
-    out: &mut *mut u8,
-    length: &mut usize,
-) -> bool {
-    let Some((first, size)) = take_selection(cap) else {
-        return false;
-    };
-    *out = crate::value::normal_mode::retired::ml_get_pos(&first);
-    *length = size;
-    true
-}
-
 /// The current line from where the selection starts, and how many bytes of it are selected; `None`
 /// when the selection is in more than one line. Ends Visual mode.
-pub(crate) fn visual_text() -> Option<(Vec<u8>, usize)> {
-    let (first, size) = take_selection(None)?;
+pub(crate) fn visual_text(cap: Option<&mut Command>) -> Option<(Vec<u8>, usize)> {
+    let (first, size) = take_selection(cap)?;
     let text = with_buf_line(crate::cursor::curbuf(), first.line, |line| {
         line[(first.col as usize).min(line.len())..].to_vec()
     });
     Some((text, size))
 }
-pub(super) use reovim_get_visual_text as get_visual_text;
 
 pub(super) fn nv_object(cap: &mut Command) {
     let count = cap.count_one;
@@ -245,11 +231,8 @@ pub(super) fn nv_object(cap: &mut Command) {
 }
 
 pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
-    // SAFETY: Single-threaded editor runtime; `curwin`/`curbuf`/register/visual globals are
-    // initialized.
-    unsafe {
-        let fold_offset = crate::fold::host::enabled();
-        let saved_fold = load::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset);
+    {
+        let saved_fold = crate::cursor::curwin().read(win::FOLDENABLE);
         if cap.operator.operation != OP_NOP {
             if cap.operator.operation == OP_DELETE && cap.character == i32::from(b'p') {
                 clearop(&mut cap.operator);
@@ -305,7 +288,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 // What the deletion below writes does not change the register that is held.
                 saved = Some(registers::get(register::yank_register(name, 0)));
             }
-            *field::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset) = 0;
+            window_cursor::current_mut().write(win::FOLDENABLE, 0);
             if !reovim_base::editor_globals::visual_active()
                 || reovim_base::editor_globals::visual_mode() == VISUAL_LINE
                 || name != i32::from(b'.')
@@ -348,20 +331,22 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
         );
         if visual {
             if saved_fold != 0 {
-                *field::<i32>(reovim_base::live_state::current_window_ptr(), fold_offset) = 1;
+                window_cursor::current_mut().write(win::FOLDENABLE, 1);
             }
-            let b = reovim_base::live_state::current_buffer_ptr();
-            let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b);
-            *buf_ref
-                .field(reovim_state::typed_refs::buf::VISUAL)
-                .cast::<Position>() = buf_ref.read(buf::OP_START);
-            let end = buf_ref.field(buf::VISUAL_END);
-            *end = buf_ref.read(buf::OP_END);
+            let mut buffer = crate::cursor::curbuf().to_mut();
+            let start = buffer.read(buf::OP_START);
+            buffer.write(buf::VISUAL_START, start);
+            let mut end = buffer.read(buf::OP_END);
             if reovim_base::option_values::SELECTION.first_byte() == b'e' {
-                crate::storage::memline::native::inc(&mut *end);
+                crate::storage::memline::native::inc(&mut end);
             }
+            buffer.write(buf::VISUAL_END, end);
         }
-        if empty && *crate::storage::memline::reovim_ml_get(line_count()) == 0 {
+        if empty
+            && with_buf_line(crate::cursor::curbuf(), line_count(), |line| {
+                matches!(line, [] | [0, ..])
+            })
+        {
             crate::storage::memline::reovim_ml_delete_current(line_count(), 1);
             crate::storage::change::reovim_change_deleted(
                 reovim_base::live_state::current_buffer_ptr(),

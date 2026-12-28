@@ -248,7 +248,15 @@ pub fn ex_diffoff(command: &Exarg) {
 }
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
-    super::reovim_diff_set_topline(fromwin, towin)
+    // SAFETY: the caller passes live windows or null.
+    if let (Some(from), Some(to)) = unsafe {
+        (
+            LiveWindow::from_raw(fromwin),
+            reovim_base::typed_refs::LiveWindowMut::from_raw(towin),
+        )
+    } {
+        super::set_topline(from, to);
+    }
 }
 
 pub extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {

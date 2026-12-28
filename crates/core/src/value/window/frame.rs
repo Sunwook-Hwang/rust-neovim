@@ -6608,18 +6608,10 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
             reovim_base::editor_globals::set_postponed_split(0);
         }
         105 | 100 => {
-            let mut identifier = ptr::null_mut();
-            let len = super::host::find_identifier(&mut identifier);
-            if len == 0 {
+            let Some(identifier) = super::host::find_identifier() else {
                 return;
-            }
-            let mut copy = Vec::with_capacity(len + 1);
-            // SAFETY: `find_identifier` found `len` bytes in the cursor line.
-            copy.extend_from_slice(unsafe { core::slice::from_raw_parts(identifier, len) });
-            copy.push(0);
-            if let Ok(copy_cstr) = CStr::from_bytes_with_nul(&copy) {
-                super::host::find_path_pattern(copy_cstr, count == 0, command == 105, count_one);
-            }
+            };
+            super::host::find_path_pattern(&identifier, count == 0, command == 105, count_one);
             if let Some(mut cur_win) = super::host::curwin_live_mut() {
                 cur_win.write(win::SET_CURSWANT, 1);
             }

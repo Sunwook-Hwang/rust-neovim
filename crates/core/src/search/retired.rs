@@ -620,7 +620,6 @@ pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _
 
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
-pub use super::reovim_find_pattern_in_path as entry_find_pattern_in_path;
 
 #[cfg(test)]
 mod tests {

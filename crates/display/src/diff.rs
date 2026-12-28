@@ -156,77 +156,70 @@ fn linematch_blocks(
     ))
 }
 
-fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void) {
-    // SAFETY: Caller passes live window pointers `from` and `to`.
-    unsafe {
-        let (Some(from_win), Some(mut to_win)) =
-            (LiveWindow::from_raw(from), LiveWindowMut::from_raw(to))
-        else {
+/// `diff_set_topline()`: gives `to_win` the top line that shows the same text as `from_win`.
+pub fn set_topline(from_win: LiveWindow<'_>, mut to_win: LiveWindowMut<'_>) {
+    let Some(from_buf) = from_win.buffer() else {
+        return;
+    };
+    let Some(src) = current_slot(from_buf.raw()) else {
+        return;
+    };
+    let Some(tab) = refreshed_tab([from_win, to_win.as_ref()]) else {
+        return;
+    };
+    let line = from_win.read(win::TOPLINE);
+    let fill = from_win.read(win::TOPFILL);
+    let (to_buf, last) = {
+        let Some(to_buf) = to_win.as_ref().buffer() else {
             return;
         };
-        let Some(from_buf) = from_win.buffer() else {
-            return;
-        };
-        let Some(src) = current_slot(from_buf.raw()) else {
-            return;
-        };
-        let Some(tab) = refreshed_tab([from_win, to_win.as_ref()]) else {
-            return;
-        };
-        let line = from_win.read(win::TOPLINE);
-        let fill = from_win.read(win::TOPFILL);
-        let (to_buf, last) = {
-            let Some(to_buf) = to_win.as_ref().buffer() else {
-                return;
-            };
-            (to_buf.raw(), to_buf.line_count())
-        };
+        (to_buf.raw(), to_buf.line_count())
+    };
+    to_win.write(win::TOPFILL, 0);
+    let filler = reovim_base::diff_state::diff_flags() & 1 != 0;
+    let target = tab.with_diff(|diff| {
+        let blocks = &diff.blocks;
+        let block = blocks.iter().find(|b| line <= b.line[src] + b.count[src])?;
+        Some(diff.slot(to_buf).map(|dst| {
+            if line < block.line[src] {
+                return (line + (block.line[dst] - block.line[src]), 0);
+            }
+            let mask = active_mask(&diff.buffers);
+            calculate_topfill_and_topline_spans(blocks, mask, src, dst, line, fill, filler)
+        }))
+    });
+    let mut new_topline = match target {
+        Some(None) => return,
+        Some(Some((topline, topfill))) => {
+            to_win.write(win::TOPFILL, topfill);
+            topline
+        }
+        None => {
+            let from_lines = from_win.buffer().map_or(0, |b| b.line_count());
+            last - (from_lines - line)
+        }
+    };
+    let botfill = new_topline > last;
+    to_win.write(win::BOTFILL, botfill);
+    if botfill {
+        new_topline = last;
+    }
+    if new_topline < 1 {
+        new_topline = 1;
         to_win.write(win::TOPFILL, 0);
-        let filler = reovim_base::diff_state::diff_flags() & 1 != 0;
-        let target = tab.with_diff(|diff| {
-            let blocks = &diff.blocks;
-            let block = blocks.iter().find(|b| line <= b.line[src] + b.count[src])?;
-            Some(diff.slot(to_buf).map(|dst| {
-                if line < block.line[src] {
-                    return (line + (block.line[dst] - block.line[src]), 0);
-                }
-                let mask = active_mask(&diff.buffers);
-                calculate_topfill_and_topline_spans(blocks, mask, src, dst, line, fill, filler)
-            }))
-        });
-        let mut new_topline = match target {
-            Some(None) => return,
-            Some(Some((topline, topfill))) => {
-                to_win.write(win::TOPFILL, topfill);
-                topline
-            }
-            None => {
-                let from_lines = from_win.buffer().map_or(0, |b| b.line_count());
-                last - (from_lines - line)
-            }
-        };
-        let botfill = new_topline > last;
-        to_win.write(win::BOTFILL, botfill);
-        if botfill {
-            new_topline = last;
-        }
-        if new_topline < 1 {
-            new_topline = 1;
-            to_win.write(win::TOPFILL, 0);
-        }
-        to_win.write(win::TOPLINE, new_topline);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to_win.as_ref());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to_win.as_ref());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to_win.as_ref(), false);
-        let mut topline = to_win.read(win::TOPLINE);
-        if crate::value::window::eval_retired::has_folding(
-            to_win.as_ref(),
-            topline,
-            Some(&mut topline),
-            None,
-        ) {
-            to_win.write(win::TOPLINE, topline);
-        }
+    }
+    to_win.write(win::TOPLINE, new_topline);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to_win.as_ref());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to_win.as_ref());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to_win.as_ref(), false);
+    let mut topline = to_win.read(win::TOPLINE);
+    if crate::value::window::eval_retired::has_folding(
+        to_win.as_ref(),
+        topline,
+        Some(&mut topline),
+        None,
+    ) {
+        to_win.write(win::TOPLINE, topline);
     }
 }
 

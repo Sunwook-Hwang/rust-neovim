@@ -178,16 +178,12 @@ pub fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
         }
     }
     if !error && let Some(name) = name {
-        // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
-        let found = unsafe {
-            crate::value::expression::evaluator::funcs_retired::native::find_decl(
-                name.as_ptr().cast_mut().cast(),
-                name.to_bytes().len(),
-                local,
-                block,
-                SEARCH_KEEP,
-            )
-        };
+        let found = crate::value::expression::evaluator::funcs_retired::native::find_decl(
+            name.to_bytes(),
+            local,
+            block,
+            SEARCH_KEEP,
+        );
         safe_tv::set_number(ret, i64::from(!found));
     }
 }

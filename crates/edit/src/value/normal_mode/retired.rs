@@ -11,6 +11,7 @@ use crate::cursor::mouse::control::Command;
 use crate::startup::globals_retired as globals;
 use core::ffi::{c_char, c_void};
 use core::ptr;
+use reovim_state::typed_refs::LiveWindow;
 
 // C entry points of the retired file (same names and signatures as normal.h).
 macro_rules! entry {
@@ -39,8 +40,28 @@ entry!(safe "end_visual_mode",entry_end_visual_mode,()->(),super::reovim_end_vis
 entry!(safe "reset_VIsual_and_resel",entry_reset_VIsual_and_resel,()->(),super::reovim_reset_VIsual_and_resel());
 entry!(safe "reset_VIsual",entry_reset_VIsual,()->(),super::reovim_reset_VIsual());
 entry!(safe "restore_visual_mode",entry_restore_visual_mode,()->(),super::reovim_restore_visual_mode());
-entry!("find_ident_under_cursor",entry_find_ident_under_cursor,(text:*mut *mut c_char,find_type:i32,offset:*mut i32)->usize,super::ident::reovim_find_ident_under_cursor(text.cast(), find_type, offset.cast()));
-entry!("find_ident_at_pos",entry_find_ident_at_pos,(wp:*mut c_void,lnum:i32,startcol:i32,text:*mut *mut c_char,textcol:*mut i32,find_type:i32)->usize,super::ident::reovim_find_ident_at_pos(wp.cast(), lnum, startcol, text.cast(), textcol.cast(), find_type));
+entry!("find_ident_under_cursor",entry_find_ident_under_cursor,(text:*mut *mut c_char,find_type:i32,offset:*mut i32)->usize,{
+    let mut col = 0;
+    let at = reovim_base::window_cursor::cursor();
+    let window = reovim_base::live_state::current_window_ptr();
+    let len = entry_find_ident_at_pos(window, at.line, at.col, text, &mut col, find_type);
+    if let Some(offset) = offset.as_mut() {
+        *offset = at.col - col;
+    }
+    len
+});
+entry!("find_ident_at_pos",entry_find_ident_at_pos,(wp:*mut c_void,lnum:i32,startcol:i32,text:*mut *mut c_char,textcol:*mut i32,find_type:i32)->usize,{
+    let window = LiveWindow::from_raw(wp).expect("a window");
+    let Some((col, len)) = super::ident::find_ident_at_pos(window, lnum, startcol, find_type) else {
+        return 0;
+    };
+    let buffer = window.buffer().expect("live w_buffer");
+    *text = crate::storage::memline::buf_line_ptr(buffer, lnum).add(col).cast();
+    if let Some(textcol) = textcol.as_mut() {
+        *textcol = col as i32;
+    }
+    len
+});
 entry!(safe "prep_redo",entry_prep_redo,(regname:i32,num:i32,cmd1:i32,cmd2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo(regname, num, cmd1, cmd2, cmd3, cmd4, cmd5));
 entry!(safe "prep_redo_num2",entry_prep_redo_num2,(regname:i32,num1:i32,cmd1:i32,cmd2:i32,num2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo_num2(regname, num1, cmd1, cmd2, num2, cmd3, cmd4, cmd5));
 entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(&mut *oap.cast()));
@@ -54,7 +75,7 @@ entry!(safe "pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_sh
 entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp).as_live()));
 entry!(safe "do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
 entry!(safe "check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
-entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg));
+entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::find_decl(core::slice::from_raw_parts(ptr.cast(), len), locally, thisblock, flags_arg));
 entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(&mut *oap.cast(), dir, dist, skip_conceal));
 entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(&mut *cap.cast()));
 entry!(safe "do_nv_ident",entry_do_nv_ident,(c1:i32,c2:i32)->(),super::ident::reovim_do_nv_ident(c1, c2));
@@ -266,7 +287,7 @@ use crate::value::textobject_retired::fwd_word;
 pub(super) use crate::value::window::retired::do_window;
 pub(super) use crate::value::window::retired::goto_tabpage;
 pub(super) use crate::value::window::retired::goto_tabpage_lastused;
-pub(super) use reovim_display::diff::retired::{diff_move_to, diff_set_topline, nv_diffgetput};
+pub(super) use reovim_display::diff::retired::{diff_move_to, nv_diffgetput};
 
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) fn get_cursor_line_ptr() -> *mut c_char {
@@ -1669,14 +1690,6 @@ pub(crate) mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn keys() -> *const i32 {
-        (&raw const KEYS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn fdo_ids() -> *const i32 {
-        (&raw const FDO_IDS).cast()
-    }
-    #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
         (&raw const NV_CMDS).cast()
     }
@@ -1684,10 +1697,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn empty_option() -> *mut u8 {
         globals::empty_string_option.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn showcmd_ignored() -> *const i32 {
-        (&raw const SHOWCMD_IGNORED).cast()
     }
     #[inline(always)]
     pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {

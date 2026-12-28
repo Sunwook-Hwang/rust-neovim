@@ -8,126 +8,121 @@ use crate::{
 use reovim_base::typed_refs::buf;
 
 pub fn reovim_nv_replace(cap: &mut Command) {
-    // SAFETY: Single-threaded editor runtime; cursor/buffer/redo globals are initialized.
-    unsafe {
-        if checkclearop(&mut cap.operator) {
-            return;
+    if checkclearop(&mut cap.operator) {
+        return;
+    }
+    if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
+        clearopbeep(&mut cap.operator);
+        return;
+    }
+    let mut literal = 0;
+    if matches!(cap.next, 22 | 17) {
+        cap.next = crate::value::normal_mode::retired::callbacks::literal();
+        if cap.next <= 127 {
+            literal = CTRL_V;
         }
-        if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(&mut cap.operator);
-            return;
+    }
+    let c = cap.next;
+    if c < 0 {
+        clearopbeep(&mut cap.operator);
+        return;
+    }
+    if reovim_base::editor_globals::visual_active() {
+        reovim_base::editor_globals::set_got_int(false);
+        if literal != 0 {
+            cap.next = match c {
+                13 => -1,
+                10 => -2,
+                _ => c,
+            };
         }
-        let mut literal = 0;
-        if matches!(cap.next, 22 | 17) {
-            cap.next = crate::value::normal_mode::retired::callbacks::literal();
-            if cap.next <= 127 {
-                literal = CTRL_V;
-            }
-        }
-        let c = cap.next;
-        if c < 0 {
-            clearopbeep(&mut cap.operator);
-            return;
-        }
-        if reovim_base::editor_globals::visual_active() {
-            reovim_base::editor_globals::set_got_int(false);
-            if literal != 0 {
-                cap.next = match c {
-                    13 => -1,
-                    10 => -2,
-                    _ => c,
-                };
-            }
-            nv_operator(cap);
-            return;
-        }
-        let count = cap.count_one;
-        if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
-            if !crate::value::normal_mode::retired::callbacks::save_cursor() {
-                return;
-            }
-            let chr = crate::value::normal_mode::retired::gchar_cursor();
-            if matches!(chr, 0 | 9) {
-                let col = cursor::reovim_getviscol();
-                cursor::reovim_coladvance_force(if chr == 0 { col + count } else { col });
-                if chr == 0 {
-                    update_cursor(|pos| pos.col -= count);
-                }
-            }
-        }
-        if (cursor::reovim_get_cursor_pos_len() as usize) < count as u32 as usize
-            || crate::value::normal_mode::retired::mb_charlen(
-                crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
-            ) < count
-        {
-            clearopbeep(&mut cap.operator);
-            return;
-        }
-        if literal == 0
-            && c == 9
-            && (crate::cursor::curbuf().read(reovim_state::typed_refs::buf::EXPANDTAB) != 0
-                || reovim_base::option_values::SMARTTAB.get())
-        {
-            crate::value::normal_mode::retired::stuffnumReadbuff(count);
-            for key in [i32::from(b'R'), 9, 27] {
-                crate::value::normal_mode::retired::stuffcharReadbuff(key);
-            }
-            return;
-        }
+        nv_operator(cap);
+        return;
+    }
+    let count = cap.count_one;
+    if crate::value::normal_mode::retired::callbacks::virtual_is_active() {
         if !crate::value::normal_mode::retired::callbacks::save_cursor() {
             return;
         }
-        if literal == 0 && matches!(c, 10 | 13) {
-            change::delete_characters(count, false);
-            crate::value::normal_mode::retired::stuffcharReadbuff(13);
-            crate::value::normal_mode::retired::stuffcharReadbuff(27);
-            invoke_edit(cap, 1, i32::from(b'r'), 0);
-        } else {
-            prep_redo(
-                cap.operator.register,
-                count,
-                0,
-                i32::from(b'r'),
-                0,
-                literal,
-                0,
-            );
-            crate::cursor::curbuf()
-                .to_mut()
-                .write(buf::OP_START, cursor());
-            let state = reovim_base::live_state::mode_state();
-            if cap.composing_length > 0 {
-                let composing = cap.composing.split(|&byte| byte == 0).next();
-                crate::input::buffer::append_to_redobuff(composing.unwrap_or_default());
-            } else {
-                crate::value::normal_mode::retired::AppendCharToRedobuff(c);
+        let chr = crate::value::normal_mode::retired::gchar_cursor();
+        if matches!(chr, 0 | 9) {
+            let col = cursor::reovim_getviscol();
+            cursor::reovim_coladvance_force(if chr == 0 { col + count } else { col });
+            if chr == 0 {
+                update_cursor(|pos| pos.col -= count);
             }
-            for _ in 0..count {
-                reovim_base::live_state::replace_mode_state(0x110); // MODE_REPLACE
-                if matches!(c, 5 | 25) {
-                    let other = cursor().line + if c == 25 { -1 } else { 1 };
-                    let copied = edit::text::reovim_ins_copychar(other);
-                    if copied != 0 {
-                        change::insert_char(copied);
-                    } else {
-                        update_cursor(|pos| pos.col += 1);
-                    }
-                } else if cap.composing_length != 0 {
-                    change::insert_char_bytes(&cap.composing[..cap.composing_length as usize]);
-                } else {
-                    change::insert_char(c);
-                }
-                reovim_base::live_state::replace_mode_state(state);
-            }
-            update_cursor(|pos| pos.col -= 1);
-            crate::value::normal_mode::retired::mb_adjust_cursor();
-            crate::cursor::curbuf()
-                .to_mut()
-                .write(buf::OP_END, cursor());
-            set_curswant_later(true);
-            edit::reovim_set_last_insert(c);
         }
-        crate::value::normal_mode::retired::foldUpdateAfterInsert();
     }
+    if (cursor::reovim_get_cursor_pos_len() as usize) < count as u32 as usize
+        || (with_text_at_cursor(reovim_base::mbyte::cluster_count) as i32) < count
+    {
+        clearopbeep(&mut cap.operator);
+        return;
+    }
+    if literal == 0
+        && c == 9
+        && (crate::cursor::curbuf().read(reovim_state::typed_refs::buf::EXPANDTAB) != 0
+            || reovim_base::option_values::SMARTTAB.get())
+    {
+        crate::value::normal_mode::retired::stuffnumReadbuff(count);
+        for key in [i32::from(b'R'), 9, 27] {
+            crate::value::normal_mode::retired::stuffcharReadbuff(key);
+        }
+        return;
+    }
+    if !crate::value::normal_mode::retired::callbacks::save_cursor() {
+        return;
+    }
+    if literal == 0 && matches!(c, 10 | 13) {
+        change::delete_characters(count, false);
+        crate::value::normal_mode::retired::stuffcharReadbuff(13);
+        crate::value::normal_mode::retired::stuffcharReadbuff(27);
+        invoke_edit(cap, 1, i32::from(b'r'), 0);
+    } else {
+        prep_redo(
+            cap.operator.register,
+            count,
+            0,
+            i32::from(b'r'),
+            0,
+            literal,
+            0,
+        );
+        crate::cursor::curbuf()
+            .to_mut()
+            .write(buf::OP_START, cursor());
+        let state = reovim_base::live_state::mode_state();
+        if cap.composing_length > 0 {
+            let composing = cap.composing.split(|&byte| byte == 0).next();
+            crate::input::buffer::append_to_redobuff(composing.unwrap_or_default());
+        } else {
+            crate::value::normal_mode::retired::AppendCharToRedobuff(c);
+        }
+        for _ in 0..count {
+            reovim_base::live_state::replace_mode_state(0x110); // MODE_REPLACE
+            if matches!(c, 5 | 25) {
+                let other = cursor().line + if c == 25 { -1 } else { 1 };
+                let copied = edit::text::reovim_ins_copychar(other);
+                if copied != 0 {
+                    change::insert_char(copied);
+                } else {
+                    update_cursor(|pos| pos.col += 1);
+                }
+            } else if cap.composing_length != 0 {
+                change::insert_char_bytes(&cap.composing[..cap.composing_length as usize]);
+            } else {
+                change::insert_char(c);
+            }
+            reovim_base::live_state::replace_mode_state(state);
+        }
+        update_cursor(|pos| pos.col -= 1);
+        crate::value::normal_mode::retired::mb_adjust_cursor();
+        crate::cursor::curbuf()
+            .to_mut()
+            .write(buf::OP_END, cursor());
+        set_curswant_later(true);
+        edit::reovim_set_last_insert(c);
+    }
+    crate::value::normal_mode::retired::foldUpdateAfterInsert();
 }
 pub(super) use reovim_nv_replace as nv_replace;

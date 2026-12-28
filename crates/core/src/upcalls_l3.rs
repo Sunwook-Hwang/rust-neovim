@@ -29,21 +29,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_check_linecomment(line: *const u8) -> i32;
     pub safe fn reovim_upcall_l3_linewhite(lnum: i32) -> bool;
     pub safe fn reovim_upcall_l3_showmatch(c: i32);
-    pub fn reovim_upcall_l3_find_pattern_in_path(
-        pattern: *mut u8,
-        direction: i32,
-        len: usize,
-        whole: bool,
-        skip_comments: bool,
-        kind: i32,
-        count: i32,
-        action: i32,
-        start_line: i32,
-        end_line: i32,
-        force: bool,
-        silent: bool,
-    );
-
     // --- spell ---
     pub fn reovim_upcall_l3_spell_option_language(w: *mut c_void) -> *const u8;
     pub fn reovim_upcall_l3_spell_valid_file(p: *const u8) -> bool;

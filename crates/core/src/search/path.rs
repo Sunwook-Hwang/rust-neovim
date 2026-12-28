@@ -67,13 +67,11 @@ fn build_path_pattern(bytes: &[u8], whole: bool) -> Vec<u8> {
     out
 }
 
-/// # Safety
-/// Host offsets and services refer to the pinned editor, and pattern has len accessible bytes.
+/// `find_pattern_in_path()`. `pattern` is empty when the word to complete is, and for "checkpath".
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_find_pattern_in_path(
-    pattern: *mut u8,
+pub fn find_pattern_in_path(
+    pattern: &[u8],
     mut direction: i32,
-    len: usize,
     whole: bool,
     skip_comments: bool,
     kind: i32,
@@ -84,14 +82,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
     force: bool,
     silent: bool,
 ) {
-    // SAFETY: Caller upholds the `# Safety` contract for editor state and `pattern[..len]`.
+    // SAFETY: the option texts, lines and matches that are read belong to the current buffer.
     unsafe {
-        // The word to complete may be empty: the pointer is null then, and it never ends in a NUL.
-        let pattern: &[u8] = if len == 0 || pattern.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(pattern, len)
-        };
         let mut file_line_buf = vec![0u8; LINE_SIZE];
         let mut matched = Match::default();
         let mut include = Match::default();
@@ -349,13 +341,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     reovim_base::option_values::IGNORECASE.get(),
                                     core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
                                     pattern,
-                                    len,
+                                    pattern.len(),
                                 ) == 0;
                                 if hit
                                     && defined
                                     && whole
                                     && crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
-                                        i32::from(*start.add(len)),
+                                        i32::from(*start.add(pattern.len())),
                                     )
                                 {
                                     hit = false;
