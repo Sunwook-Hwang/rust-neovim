@@ -309,8 +309,7 @@ pub fn open(buf_mut: &mut LiveBufferMut<'_>) -> bool {
     l.stack = None;
     l.top = 0;
     l.locked = None;
-    l.number = 0;
-    l.byte_offset = 0;
+    l.set_number(0);
     l.chunks = None;
     l.enable_chunks();
     if is_swap_forbidden() {

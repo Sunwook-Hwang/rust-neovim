@@ -91,7 +91,7 @@ const ENTRY_BYTES: usize = mem::size_of::<Entry>();
 pub const LINES_OFFSET: usize = 8;
 const _: () = assert!(
     buf::MEMLINE.offset() == LINES_OFFSET
-        && buf::ML_LINE_NUMBER.offset() == LINES_OFFSET + mem::offset_of!(Lines, number)
+        && buf::ML_LINE_NUMBER.offset() == LINES_OFFSET + Lines::NUMBER_AT
         && mem::offset_of!(Lines, file) == 8
         && mem::offset_of!(Lines, text_length) == 36
         && mem::offset_of!(Lines, text) == 48
@@ -730,7 +730,7 @@ impl Lines {
         let len_with_nul = int_length(buf.0.len());
         self.set_owned_buf(buf);
         self.text_length = len_with_nul;
-        self.number = n;
+        self.set_number(n);
         self.holds_line();
         self.clear_cache(CacheFlags::OWNED);
         self.set_cache(CacheFlags::LINE_DIRTY);
@@ -741,7 +741,7 @@ impl Lines {
         self.drop_owned();
         self.text = text;
         self.text_length = len_with_nul;
-        self.number = n;
+        self.set_number(n);
         self.holds_line();
         self.clear_cache(CacheFlags::OWNED);
     }
@@ -754,7 +754,7 @@ impl Lines {
     /// a line `n` that does not exist (`???`), is copied once, up to a NUL ([`line_text`]).
     fn splice_cached(&mut self, n: i32, range: Range<usize>, with: &[u8]) {
         let exists = n <= self.count() && self.file.is_some();
-        let owned = exists && self.number == n && self.cache_is(CacheFlags::OWNED);
+        let owned = exists && self.number() == n && self.cache_is(CacheFlags::OWNED);
         if owned && let Some(mut line) = self.take_owned_buf() {
             let buf = &mut line.0;
             let len = (self.text_length as usize)
@@ -992,7 +992,7 @@ impl Lines {
         let copy = in_block.then(|| self.cached_bytes().to_vec());
         let stored = LockedDataBlock::new(block).and_then(|mut block| {
             let count = (self.high - self.low + 1) as usize;
-            let index = (self.number - self.low) as usize;
+            let index = (self.number() - self.low) as usize;
             let text = copy.as_deref().unwrap_or_else(|| self.cached_bytes());
             block.replace_in_place(count, index, text, false)
         });
@@ -1135,7 +1135,7 @@ pub fn take_memfile(buf: &mut LiveBufferMut<'_>) -> Option<Box<MemFile>> {
     let l = lines_mut(buf);
     let file = l.file.take()?;
     l.locked = None;
-    if l.number != 0 && l.cache_is(CacheFlags::OWNED) {
+    if l.number() != 0 && l.cache_is(CacheFlags::OWNED) {
         l.free_cached_text();
     }
     l.stack = None;
@@ -1326,7 +1326,7 @@ pub(crate) fn find_pointer_entry(
 fn error_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
     let l = lines_mut(buf);
     l.text_length = 4;
-    l.number = n;
+    l.set_number(n);
     questions()
 }
 
@@ -1341,7 +1341,7 @@ pub fn ml_get_line_bytes<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8]
 pub fn ml_line_mut<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> Option<&'a mut [u8]> {
     let text = ml_get_impl_live(buf, n, true);
     let l = lines_mut(buf);
-    let held = l.file.is_some() && n <= l.count() && l.number == n.max(1) && l.text == text;
+    let held = l.file.is_some() && n <= l.count() && l.number() == n.max(1) && l.text == text;
     let len = usize::try_from(l.text_length).ok()?;
     if !held || text.is_null() || len == 0 {
         return None;
@@ -1381,7 +1381,7 @@ pub(crate) fn ml_get_line_with_nul<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -
 /// [`ml_get_line_with_nul`] for a line that was just read: when there is no such line, the error is
 /// not given a second time.
 pub(crate) fn ml_line_again<'a>(buf: &'a mut LiveBufferMut<'_>, n: i32) -> &'a [u8] {
-    if lines_mut(buf).number != n {
+    if lines_mut(buf).number() != n {
         ml_get_impl_live(buf, n, false);
     }
     lines_mut(buf).line_after_read(n)
@@ -1442,7 +1442,7 @@ fn read_line<'a>(buf: LiveBuffer<'a>, n: i32) -> &'a [u8] {
 fn read_uncached_line<'a>(buf: LiveBuffer<'a>, n: i32) -> &'a [u8] {
     fetch_line(buf, n);
     let lines = cached_lines_of(buf);
-    if !read_cache_hit(lines, n) && lines.number != n {
+    if !read_cache_hit(lines, n) && lines.number() != n {
         fetch_line(buf, n);
     }
     cached_lines_of(buf).line_after_read(n)
@@ -1497,7 +1497,7 @@ pub fn buf_line_ptr(buf: LiveBuffer<'_>, n: i32) -> *mut u8 {
 fn read_cache_hit(l: &Lines, n: i32) -> bool {
     l.file.is_some()
         && n <= l.count()
-        && l.number == n.max(1)
+        && l.number() == n.max(1)
         && (!allocate_lines() || l.cache_is(CacheFlags::OWNED))
 }
 
@@ -1521,7 +1521,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
     }
     n = n.max(1);
     if is_large_file(buf) {
-        if lines_mut(buf).number != n {
+        if lines_mut(buf).number() != n {
             if lines_mut(buf).cache_is(CacheFlags::OWNED) {
                 ml_flush_live(buf, false);
             }
@@ -1532,8 +1532,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
             l.drop_owned();
             l.text = ptr;
             l.text_length = int_length(len_with_nul);
-            l.number = n;
-            l.byte_offset = 0;
+            l.set_number(n);
             l.clear_cache(CacheFlags::OWNED);
         }
         if change {
@@ -1550,22 +1549,13 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         }
         return lines_mut(buf).text;
     }
-    if lines_mut(buf).number != n {
-        let next_byte_offset = {
+    if lines_mut(buf).number() != n {
+        let next_start = {
             let l = lines_mut(buf);
-            if !flushing()
-                && l.number == n - 1
-                && l.byte_offset > 0
-                && l.chunks.is_some()
-                && l.text_length > 0
-            {
-                l.byte_offset
-                    .checked_add(l.text_length as usize)
-                    .filter(|&off| off <= i32::MAX as usize)
-                    .unwrap_or(0)
-            } else {
-                0
-            }
+            let known = !flushing() && l.chunks.is_some() && l.text_length > 0;
+            l.start_of(n - 1)
+                .filter(|_| known)
+                .and_then(|start| start.checked_add(l.text_length))
         };
         ml_flush_live(buf, false);
         let Some(handle) = find_in_tree(buf, n, 0x13) else {
@@ -1587,12 +1577,13 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         l.drop_owned();
         l.text = text;
         l.text_length = length as i32;
-        l.number = n;
-        l.byte_offset = if next_byte_offset > 0 && !flushing() && l.chunks.is_some() {
-            next_byte_offset
-        } else {
-            0
-        };
+        l.set_number(n);
+        if let Some(start) = next_start
+            && !flushing()
+            && l.chunks.is_some()
+        {
+            l.remember_start(n, start);
+        }
         l.clear_cache(CacheFlags::OWNED);
     }
     if change {
@@ -1786,7 +1777,7 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
         .then(|| buf.update(buf::DELETED, DeletedCounts::leave_open));
     let store = StoreKey::of(buf.as_ref());
     let l = lines_mut(buf);
-    let old = large_file::replace_line(store, l.number, l.cached_bytes(), watched, counted);
+    let old = large_file::replace_line(store, l.number(), l.cached_bytes(), watched, counted);
     if let Some(old) = old {
         ml_deleted_len_live(buf, &old);
     }
@@ -1804,7 +1795,7 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
     }
     {
         let l = lines_mut(buf);
-        if l.number == 0
+        if l.number() == 0
             || l.file.is_none()
             || !l.cache_is(CacheFlags::LINE_DIRTY)
             || l.text.is_null()
@@ -1818,8 +1809,7 @@ pub fn sync_dirty_large_file_line(buf: &mut LiveBufferMut<'_>) {
         l.free_cached_text();
     }
     l.clear_cache(CacheFlags::OWNED);
-    l.byte_offset = 0;
-    l.number = 0;
+    l.set_number(0);
 }
 
 /// Replaces line `n` in-place inside its locked `DataBlock` when `free >= extra`.
@@ -1853,7 +1843,7 @@ fn datablock_replace_in_place(
 pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
     {
         let l = lines_mut(buf);
-        if l.number == 0 || l.file.is_none() {
+        if l.number() == 0 || l.file.is_none() {
             return;
         }
     }
@@ -1871,8 +1861,7 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
             l.free_cached_text();
         }
         l.clear_cache(CacheFlags::OWNED);
-        l.byte_offset = 0;
-        l.number = 0;
+        l.set_number(0);
         return;
     }
     if lines_mut(buf).cache_is(CacheFlags::LINE_DIRTY) {
@@ -1883,7 +1872,7 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
         let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
         buf.write(buf::FLUSH_COUNT, flush_count);
         bump_edit_generation();
-        let n = lines_mut(buf).number;
+        let n = lines_mut(buf).number();
         if let Some(handle) = find_in_tree(buf, n, 0x13) {
             if let Some(extra) = lines_mut(buf).store_cached_line(handle) {
                 bump_edit_generation();
@@ -1911,15 +1900,14 @@ pub fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
     }
     let l = lines_mut(buf);
     l.clear_cache(CacheFlags::OWNED);
-    l.number = 0;
-    l.byte_offset = 0;
+    l.set_number(0);
 }
 
 /// Starts the replacement of line `n`: another edited line leaves the cache, and the text line `n`
 /// has now is counted as deleted. An edited line has it in the cache, its block still holds the
 /// text from before the edit, so this must come before the cached text is dropped.
 fn ml_begin_replace(buf: &mut LiveBufferMut<'_>, n: i32) {
-    if lines_mut(buf).number != n {
+    if lines_mut(buf).number() != n {
         ml_flush_live(buf, false);
     }
     if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
@@ -2051,7 +2039,6 @@ fn ml_replace_in_place_commit(
     let new_len = int_length(new_bytes.len() + 1);
     let l = lines_mut(buf);
     l.take_borrowed_line(n, dst, new_len);
-    l.byte_offset = 0;
     if extra != 0 {
         update_chunk(buf, n, extra, 3);
     }
@@ -2389,7 +2376,7 @@ fn replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     {
         let updates_active = buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0;
         let l = lines_mut(&mut buf);
-        if l.number != n
+        if l.number() != n
             || l.cache_is(CacheFlags::OWNED)
             || l.file.is_none()
             || l.text_length != expected_len
@@ -2447,7 +2434,7 @@ fn append_large_file_lines(
     let l = lines_mut(buf);
     l.set_cache(CacheFlags::BLOCK_CHANGED);
     l.lines_added(added);
-    l.number = 0;
+    l.set_number(0);
     l.drop_chunks();
     added
 }
@@ -2786,7 +2773,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         }
         let l = lines_mut(buf);
         l.lines_deleted(1);
-        l.number = 0;
+        l.set_number(0);
         l.set_cache(CacheFlags::BLOCK_CHANGED);
         l.drop_chunks();
         return 1;
@@ -2967,19 +2954,15 @@ fn ml_find_offset_live(
     no_ff: bool,
     dos: i32,
 ) -> i32 {
-    let cache = {
-        let l = lines_mut(buf);
-        n != 0 && dos == 0 && l.number == n
-    };
-    if n == 0 || lines_mut(buf).number < n || !no_ff {
+    if n == 0 || lines_mut(buf).number() < n || !no_ff {
         let is_cur = current_live_mut().is_none_or(|cur| cur.as_ptr() == buf.as_ptr());
         if is_cur {
             ml_flush_live(buf, false);
         } else if let Some(mut cur) = current_live_mut() {
             ml_flush_live(&mut cur, false);
         }
-    } else if cache && lines_mut(buf).byte_offset > 0 {
-        return lines_mut(buf).byte_offset as i32;
+    } else if let Some(start) = lines_mut(buf).start_of(n).filter(|_| dos == 0) {
+        return start;
     }
     if is_large_file(buf) {
         if current_live_mut().is_some_and(|cur| cur.as_ptr() != buf.as_ptr()) {
@@ -3029,8 +3012,10 @@ fn ml_find_offset_live(
         size -= i64::from(dos + 1);
     }
     let size = size as i32;
-    if cache && size > 0 {
-        lines_mut(buf).byte_offset = size as usize;
+    // Not for the line that was in the cache when this began and left it above. nvim remembers the start
+    // of that one too, takes it for the next line that is read, and tells listeners a wrong byte (#769).
+    if dos == 0 {
+        lines_mut(buf).remember_start(n, size);
     }
     size
 }
@@ -3328,7 +3313,7 @@ fn large_file_lines_deleted(buf: &mut LiveBufferMut<'_>, first: i32, count: i32)
     }
     let l = lines_mut(buf);
     l.lines_deleted(count);
-    l.number = 0;
+    l.set_number(0);
     l.set_cache(CacheFlags::BLOCK_CHANGED);
     l.drop_chunks();
 }
@@ -3433,7 +3418,7 @@ pub fn append_current_lines(
     if !ensure_open(&mut buf) || after > lines_mut(&mut buf).count() {
         return 0;
     }
-    if lines_mut(&mut buf).number != 0 {
+    if lines_mut(&mut buf).number() != 0 {
         ml_flush_live(&mut buf, false);
     }
     if let Some(added) = append_lines_at_once(&mut buf, after, lines, range.clone()) {
@@ -3475,7 +3460,7 @@ fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags:
     if n > lines_mut(buf).count() {
         return 0;
     }
-    if lines_mut(buf).number != 0 {
+    if lines_mut(buf).number() != 0 {
         ml_flush_live(buf, false);
     }
     ml_append_live(buf, n, text, flags)
@@ -3787,7 +3772,7 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
     let l = lines_mut(&mut buf);
     l.filled(line_count + 1);
     l.set_cache(CacheFlags::BLOCK_DIRTY);
-    l.number = 0;
+    l.set_number(0);
     l.drop_chunks();
     Some(line_count)
 }

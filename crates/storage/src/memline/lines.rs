@@ -65,9 +65,11 @@ pub struct Lines {
     pub top: usize,
     flags: i32,
     pub text_length: i32,
-    pub number: i32,
+    /// The line in the cache, 0 for none ([`Self::set_number`]).
+    number: i32,
     pub text: *mut u8,
-    pub byte_offset: usize,
+    /// Where the line in the cache starts, 0 when it is not known ([`Self::remember_start`]).
+    byte_offset: usize,
     pub fileformat: i32,
     pub locked: Option<BlockId>,
     pub low: i32,
@@ -97,6 +99,39 @@ impl OwnedLine {
 }
 
 impl Lines {
+    pub const NUMBER_AT: usize = core::mem::offset_of!(Self, number);
+
+    /// The number of the line in the cache, 0 for none.
+    #[inline]
+    pub fn number(&self) -> i32 {
+        self.number
+    }
+
+    /// The cache has line `number` now. What was known about the place of another line goes with it. A
+    /// change of the lines in front of the cached one empties the cache first.
+    #[inline]
+    pub fn set_number(&mut self, number: i32) {
+        if self.number != number {
+            self.number = number;
+            self.byte_offset = 0;
+        }
+    }
+
+    /// The bytes in front of line `number`, if it is in the cache and somebody asked for them before.
+    #[inline]
+    pub(super) fn start_of(&self, number: i32) -> Option<i32> {
+        (self.number == number && self.byte_offset > 0).then_some(self.byte_offset as i32)
+    }
+
+    /// Keeps `start` for [`Self::start_of`] as long as line `number` is in the cache; nothing happens when
+    /// it is not there.
+    #[inline]
+    pub(super) fn remember_start(&mut self, number: i32, start: i32) {
+        if self.number == number && number > 0 {
+            self.byte_offset = usize::try_from(start).unwrap_or(0);
+        }
+    }
+
     /// `ml_line_count`: 1 also for a buffer without lines, 0 for one that is not loaded.
     #[inline]
     pub fn count(&self) -> i32 {
