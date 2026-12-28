@@ -8,7 +8,6 @@ use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
 use core::{
     cell::Cell,
     ffi::CStr,
-    ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -92,7 +91,7 @@ fn format_deadly_signal_msg(dst: &mut [u8], name: &[u8]) -> usize {
 }
 
 #[cfg(not(windows))]
-use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
+use crate::ffi::libc_ext::{SigSet, pthread_sigmask, sigemptyset};
 #[cfg(windows)]
 use crate::os_win_console_retired::os_clear_hwnd;
 
@@ -127,11 +126,10 @@ fn unblock_signals() -> i32 {
         0
     }
     #[cfg(not(windows))]
-    // SAFETY: the mask is a local array larger than sigset_t, and pthread_sigmask with a null old-set pointer only reads it.
-    unsafe {
-        let mut mask = [0u64; 16];
-        sigemptyset(mask.as_mut_ptr().cast());
-        pthread_sigmask(SIG_SETMASK, mask.as_ptr().cast(), ptr::null_mut())
+    {
+        let mut mask = SigSet::zeroed();
+        sigemptyset(&mut mask);
+        pthread_sigmask(SIG_SETMASK, Some(&mask), None)
     }
 }
 

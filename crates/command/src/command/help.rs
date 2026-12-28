@@ -1,7 +1,5 @@
 //! `:help` and its window, `:helpclose`, `:helptags`, and what is special about a help buffer.
-use super::{
-    dispatch::NativeModifiers, ex_docmd_retired::set_local_string_option, services::run_command,
-};
+use super::{ex_docmd_retired::set_local_string_option, services::run_command};
 use crate::script::{
     Call, Keep,
     api_own::{OwnedError, OwnedObject},
@@ -11,14 +9,13 @@ use crate::{
     decoration::{ApiArray, ApiError, ApiString},
     message::{emsg_cstr, msg_cstr},
     paths::native::is_after_pathsep_slice,
-    startup::globals_retired::cmdmod,
     value::window::{frame, host},
 };
 use core::{
     ffi::{CStr, c_char},
-    mem::offset_of,
     ptr,
 };
+use reovim_base::cmdmod;
 use reovim_base::found_names::FoundNames;
 use reovim_base::{
     editor_globals::got_int,
@@ -121,7 +118,7 @@ fn is_help(window: LiveWindow<'_>) -> bool {
 }
 
 fn keeps_alternate() -> bool {
-    cmdmod.int(offset_of!(NativeModifiers, flags)) & KEEP_ALTERNATE != 0
+    cmdmod::flags() & KEEP_ALTERNATE != 0
 }
 
 fn set_alternate(number: i32) {
@@ -143,7 +140,7 @@ enum HelpWindow {
 /// Goes to the window that shows help, or to a new one when there is none or `:tab` asks for it. `None`
 /// when that cannot be, which was reported.
 fn enter_help_window() -> Option<HelpWindow> {
-    if cmdmod.int(offset_of!(NativeModifiers, tab)) == 0 {
+    if cmdmod::tab() == 0 {
         if host::curwin_live().is_some_and(is_help) {
             return Some(HelpWindow::Shown);
         }
@@ -166,7 +163,7 @@ fn enter_help_window() -> Option<HelpWindow> {
         return None;
     }
     let flags = split_flags(
-        cmdmod.int(offset_of!(NativeModifiers, split)) != 0,
+        cmdmod::split() != 0,
         host::curwin_live().map_or(0, LiveWindow::width),
         host::columns_val(),
         host::split_below_val(),

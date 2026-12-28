@@ -1,9 +1,6 @@
 //! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
 use super::{encoding, names, reload};
-use crate::{
-    filesystem::operations::reovim_os_rename as os_rename, startup::globals_retired,
-    value::abi_types::Exarg,
-};
+use crate::{filesystem::operations::reovim_os_rename as os_rename, value::abi_types::Exarg};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -85,7 +82,7 @@ pub(super) fn stdin_fd() -> i32 {
 }
 #[inline]
 pub(super) fn cmdmod() -> i32 {
-    globals_retired::cmdmod.int(0)
+    reovim_base::cmdmod::flags()
 }
 
 use crate::runtime_rs::uv::error::UvError;

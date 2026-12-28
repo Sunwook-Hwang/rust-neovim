@@ -20,7 +20,6 @@ pub(crate) use super::option_retired::table::{
     OPT_BKC_VALUES, OPT_BT_VALUES, OPT_COT_VALUES, OPT_DIP_ALGORITHM_VALUES, OPT_DIP_INLINE_VALUES,
     OPT_SCL_VALUES, OPT_SPO_VALUES, OPT_SSOP_VALUES, OPT_TC_VALUES, OPT_VE_VALUES,
 };
-pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;

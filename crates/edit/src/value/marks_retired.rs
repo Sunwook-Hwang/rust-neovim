@@ -237,10 +237,6 @@ pub mod host_retired {
     pub fn scratch_mark() -> *mut Mark {
         POSITION_MARK.with(UnsafeCell::get)
     }
-    #[inline(always)]
-    pub fn command_flags() -> *const i32 {
-        globals::cmdmod.get().cast_const().cast()
-    }
 }
 
 #[cfg(test)]

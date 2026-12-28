@@ -203,6 +203,35 @@ impl Drop for PthreadAttr {
     }
 }
 
+/// 72-byte, 8-byte-aligned buffer matching `struct termios` on Unix targets
+/// (`sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
+#[cfg(unix)]
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct TermiosBuf {
+    pub bytes: [u8; 72],
+}
+
+#[cfg(unix)]
+impl TermiosBuf {
+    pub const fn zeroed() -> Self {
+        Self { bytes: [0; 72] }
+    }
+}
+
+/// 128-byte, 8-byte-aligned buffer large enough for `sigset_t` on all Unix targets.
+#[cfg(not(windows))]
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct SigSet([u64; 16]);
+
+#[cfg(not(windows))]
+impl SigSet {
+    pub const fn zeroed() -> Self {
+        Self([0; 16])
+    }
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(target_os = "macos", link(name = "iconv"))]
 unsafe extern "C" {
@@ -330,17 +359,17 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub safe fn _exit(code: i32) -> !;
     #[cfg(unix)]
-    pub fn waitpid(pid: i32, status: *mut i32, opts: i32) -> i32;
+    pub safe fn waitpid(pid: i32, status: Option<&mut i32>, opts: i32) -> i32;
     #[cfg(unix)]
     pub fn signal(sig: i32, handler: usize) -> usize;
     #[cfg(target_os = "macos")]
-    pub fn cfsetispeed(termios: *mut c_void, speed: c_ulong) -> i32;
+    pub safe fn cfsetispeed(termios: &mut TermiosBuf, speed: c_ulong) -> i32;
     #[cfg(all(unix, not(target_os = "macos")))]
-    pub fn cfsetispeed(termios: *mut c_void, speed: u32) -> i32;
+    pub safe fn cfsetispeed(termios: &mut TermiosBuf, speed: u32) -> i32;
     #[cfg(target_os = "macos")]
-    pub fn cfsetospeed(termios: *mut c_void, speed: c_ulong) -> i32;
+    pub safe fn cfsetospeed(termios: &mut TermiosBuf, speed: c_ulong) -> i32;
     #[cfg(all(unix, not(target_os = "macos")))]
-    pub fn cfsetospeed(termios: *mut c_void, speed: u32) -> i32;
+    pub safe fn cfsetospeed(termios: &mut TermiosBuf, speed: u32) -> i32;
     #[cfg(unix)]
     pub fn forkpty(
         amaster: *mut i32,
@@ -529,9 +558,10 @@ unsafe extern "C" {
         new_len: usize,
     ) -> i32;
     #[cfg(not(windows))]
-    pub fn sigemptyset(set: *mut c_void) -> i32;
+    pub safe fn sigemptyset(set: &mut SigSet) -> i32;
     #[cfg(not(windows))]
-    pub fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
+    pub safe fn pthread_sigmask(how: i32, set: Option<&SigSet>, oldset: Option<&mut SigSet>)
+    -> i32;
     #[cfg(unix)]
     pub safe fn pthread_self() -> usize;
     #[cfg(unix)]

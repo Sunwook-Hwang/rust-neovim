@@ -570,7 +570,7 @@ fn files(
         let is_first = first.buffer == Some(b);
         let disposition = dummy_disposition(
             duplicate,
-            crate::startup::globals_retired::cmdmod.int(0) & CMOD_HIDE != 0,
+            reovim_base::cmdmod::flags() & CMOD_HIDE != 0,
             buffer.as_ref().first_byte(buf::HIDDEN),
             found,
             is_first,

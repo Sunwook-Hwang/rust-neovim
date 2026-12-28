@@ -13,31 +13,19 @@ pub(crate) fn ids() -> *const i32 {
 }
 #[inline(always)]
 pub(crate) fn modifier_flags() -> i32 {
-    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-        crate::command::dispatch::NativeModifiers,
-        flags
-    ))
+    reovim_base::cmdmod::flags()
 }
 #[inline(always)]
 pub(crate) fn set_modifier_flags(value: i32) {
-    crate::startup::globals_retired::cmdmod.set_int(
-        core::mem::offset_of!(crate::command::dispatch::NativeModifiers, flags),
-        value,
-    );
+    reovim_base::cmdmod::set_flags(value);
 }
 #[inline(always)]
 pub(crate) fn modifier_tab() -> i32 {
-    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-        crate::command::dispatch::NativeModifiers,
-        tab
-    ))
+    reovim_base::cmdmod::tab()
 }
 #[inline(always)]
 pub(crate) fn set_modifier_tab(value: i32) {
-    crate::startup::globals_retired::cmdmod.set_int(
-        core::mem::offset_of!(crate::command::dispatch::NativeModifiers, tab),
-        value,
-    );
+    reovim_base::cmdmod::set_tab(value);
 }
 enum BufferMessage<'a> {
     EnteredOtherBuffer,

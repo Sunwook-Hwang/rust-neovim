@@ -9,10 +9,10 @@ use crate::{
 };
 use core::ffi::CStr;
 use reovim_base::buffer_store::BufferNumber;
+use reovim_base::cmdmod;
 use reovim_base::diff_external::{
     build_diff_command_buf, is_external_diff_header, normalize_write_end,
 };
-use reovim_base::globals_retired::{CMDMOD_FLAGS, cmdmod};
 use reovim_base::option_text::OptionText;
 use reovim_base::text_file::{LineReader, path_of};
 use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -89,8 +89,8 @@ pub(super) fn reovim_diff_write(
     let saved_no_lines = buf.as_ref().has_no_lines();
     let saved_format = buf.replace_text(buf::FILEFORMAT, Some(OptionText::copy_of(b"unix")));
     // The pinned editor stores this snapshot in a C bool.
-    let had_modifiers = cmdmod.int(CMDMOD_FLAGS) != 0;
-    cmdmod.set_int(CMDMOD_FLAGS, cmdmod.int(CMDMOD_FLAGS) | 0x0800);
+    let had_modifiers = cmdmod::flags() != 0;
+    cmdmod::set_flags(cmdmod::flags() | 0x0800);
     let (write_end, set_empty) = normalize_write_end(start, end);
     if set_empty {
         crate::storage::memline::set_has_no_lines(&mut buf, true);
@@ -107,7 +107,7 @@ pub(super) fn reovim_diff_write(
         false,
         true,
     );
-    cmdmod.set_int(CMDMOD_FLAGS, i32::from(had_modifiers));
+    cmdmod::set_flags(i32::from(had_modifiers));
     let Some(mut buf) = number.get_mut() else {
         // The FilterWrite autocommands have wiped it out; `saved_format` drops here.
         return false;

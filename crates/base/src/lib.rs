@@ -27,6 +27,7 @@ pub mod arglist;
 pub mod array_host;
 pub mod aucmd_windows;
 pub mod click_table;
+pub mod cmdmod;
 pub mod codec;
 pub mod command_text;
 pub mod command_window;

@@ -5370,15 +5370,12 @@ fn reovim_cmdpreview_close_win() {
 }
 
 fn cmdmod_set_preview_flags(clear_split: bool) {
-    use reovim_base::globals_retired::{CMDMOD_FLAGS, CMDMOD_SPLIT, CMDMOD_TAB, cmdmod};
+    use reovim_base::cmdmod;
     if clear_split {
-        cmdmod.set_int(CMDMOD_SPLIT, 0);
+        cmdmod::set_split(0);
     }
-    cmdmod.set_int(CMDMOD_TAB, 0);
-    cmdmod.set_int(
-        CMDMOD_FLAGS,
-        cmdmod.int(CMDMOD_FLAGS) | crate::options::CMDPREVIEW_NO_SWAP,
-    );
+    cmdmod::set_tab(0);
+    cmdmod::set_flags(cmdmod::flags() | crate::options::CMDPREVIEW_NO_SWAP);
 }
 
 fn reovim_cmdpreview_prepare() -> PreviewState {
@@ -5434,12 +5431,9 @@ fn reovim_cmdpreview_prepare() -> PreviewState {
         }
     }
     let hlsearch = reovim_base::option_values::HLSEARCH.get();
-    let cmdmod_flags =
-        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_FLAGS);
-    let cmdmod_split =
-        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_SPLIT);
-    let cmdmod_tab =
-        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_TAB);
+    let cmdmod_flags = reovim_base::cmdmod::flags();
+    let cmdmod_split = reovim_base::cmdmod::split();
+    let cmdmod_tab = reovim_base::cmdmod::tab();
     let win_sizes = crate::value::window::win_size_save();
     crate::options::host::cmdpreview_save_search();
     reovim_base::option_values::HLSEARCH.set(false);
@@ -5511,16 +5505,9 @@ fn reovim_cmdpreview_restore_state(info: PreviewState) {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(win_mut.as_ref());
         }
     }
-    reovim_base::globals_retired::cmdmod.set_int(
-        reovim_base::globals_retired::CMDMOD_FLAGS,
-        info.cmdmod_flags,
-    );
-    reovim_base::globals_retired::cmdmod.set_int(
-        reovim_base::globals_retired::CMDMOD_SPLIT,
-        info.cmdmod_split,
-    );
-    reovim_base::globals_retired::cmdmod
-        .set_int(reovim_base::globals_retired::CMDMOD_TAB, info.cmdmod_tab);
+    reovim_base::cmdmod::set_flags(info.cmdmod_flags);
+    reovim_base::cmdmod::set_split(info.cmdmod_split);
+    reovim_base::cmdmod::set_tab(info.cmdmod_tab);
     reovim_base::option_values::HLSEARCH.set(info.hlsearch);
     crate::options::host::cmdpreview_restore_search();
     crate::value::window::win_size_restore(&info.win_sizes);

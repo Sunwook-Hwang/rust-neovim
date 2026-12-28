@@ -47,16 +47,6 @@ pub(crate) const CMD_equal: i32 = 552;
 pub(crate) const UPD_NOT_VALID: i32 = 40;
 /// `EX_NOSPC`, `EX_NEEDARG`, `EX_EXTRA`.
 pub(crate) const ARGUMENT_FLAGS: [u32; 3] = [16, 128, 4];
-/// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab / cmod_verbose)`.
-pub(crate) const CMDMOD_OFFSETS: [usize; 4] = {
-    use reovim_base::globals_retired as globals;
-    [
-        globals::CMDMOD_FLAGS,
-        globals::CMDMOD_SPLIT,
-        globals::CMDMOD_TAB,
-        globals::CMDMOD_VERBOSE,
-    ]
-};
 /// `WSP_ABOVE, WSP_BELOW, WSP_TOP, WSP_BOT, WSP_VERT, WSP_HOR`.
 pub(crate) const SPLIT_FLAGS: [i32; 6] = [128, 64, 8, 16, 2, 4];
 /// `CMOD_SILENT, CMOD_ERRSILENT, CMOD_UNSILENT, CMOD_SANDBOX, CMOD_NOAUTOCMD, CMOD_BROWSE,

@@ -386,12 +386,12 @@ pub fn publish_next_namespace_id(id: i32) {
 /// `cmdmod.cmod_flags`: the modifier bits of the running Ex command.
 #[inline]
 pub fn command_modifiers() -> i32 {
-    globals::cmdmod.int(globals::CMDMOD_FLAGS)
+    crate::cmdmod::flags()
 }
 
 /// Replaces `cmdmod.cmod_flags`.
 pub fn set_command_modifiers(flags: i32) {
-    globals::cmdmod.set_int(globals::CMDMOD_FLAGS, flags);
+    crate::cmdmod::set_flags(flags);
 }
 
 /// `'fsync'`.

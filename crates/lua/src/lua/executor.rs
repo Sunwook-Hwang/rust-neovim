@@ -2125,7 +2125,12 @@ extern "C-unwind" fn nlua_debug(lua: LuaStack) -> i32 {
     }
 }
 fn modifier(index: usize) -> i32 {
-    crate::startup::globals_retired::cmdmod.int(retired::CMDMOD_OFFSETS[index])
+    match index {
+        0 => reovim_base::cmdmod::flags(),
+        1 => reovim_base::cmdmod::split(),
+        2 => reovim_base::cmdmod::tab(),
+        _ => reovim_base::cmdmod::verbose(),
+    }
 }
 /// Calls the Lua function of a user command, or the one that previews it.
 #[unsafe(no_mangle)]

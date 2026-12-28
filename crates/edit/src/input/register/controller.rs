@@ -280,7 +280,7 @@ fn finish_yank(o: &OperatorArguments, message: bool, motion: i32, line_count: us
             yank_message(reported, motion, o.register);
         }
     }
-    if crate::startup::globals_retired::cmdmod.int(0) & 0x800 == 0 {
+    if reovim_base::cmdmod::flags() & 0x800 == 0 {
         let (mut start, mut end) = (o.start, o.end);
         if motion == 1 {
             start.col = 0;

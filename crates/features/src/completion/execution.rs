@@ -4,7 +4,7 @@ use super::modifiers::CommandModifiers;
 use super::registry::{Callback, Command};
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::{script::LuaCallback, startup::globals_retired, value::abi_types::Exarg};
+use crate::{script::LuaCallback, value::abi_types::Exarg};
 
 /// The command to execute for one call: `replacement` with its `<...>` tokens expanded and
 /// `K_SPECIAL` decoded.
@@ -54,10 +54,10 @@ fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
         force: command.forceit != 0,
         single_argument: command.argt & retired::ATTRIBUTE_MASKS[5] != 0,
         modifiers: CommandModifiers {
-            flags: globals_retired::cmdmod.int(retired::CMOD_FLAGS_AT),
-            split: globals_retired::cmdmod.int(retired::CMOD_SPLIT_AT),
-            tab: globals_retired::cmdmod.int(retired::CMOD_TAB_AT),
-            verbose: globals_retired::cmdmod.int(retired::CMOD_VERBOSE_AT),
+            flags: reovim_base::cmdmod::flags(),
+            split: reovim_base::cmdmod::split(),
+            tab: reovim_base::cmdmod::tab(),
+            verbose: reovim_base::cmdmod::verbose(),
         },
     }
 }

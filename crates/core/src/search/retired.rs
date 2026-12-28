@@ -3,7 +3,6 @@
 //! and static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-use crate::startup::globals_retired as globals;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::mbyte::Position;
 use core::cell::RefCell;
@@ -418,10 +417,6 @@ pub fn char_len() -> &'static AtomicI32 {
     &lastc_bytelen
 }
 #[inline(always)]
-pub fn cmd_flags() -> *const i32 {
-    globals::cmdmod.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn last_direction() -> &'static AtomicI32 {
     &lastcdir
 }
@@ -526,7 +521,7 @@ pub(super) fn maxmempattern_val() -> i64 {
 }
 #[inline(always)]
 pub(super) fn cmd_flags_val() -> i32 {
-    globals::cmdmod.int(0)
+    reovim_base::cmdmod::flags()
 }
 #[inline(always)]
 pub(super) fn rows_val() -> i32 {

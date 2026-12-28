@@ -765,16 +765,6 @@ pub(crate) mod setting_native {
     }
 }
 
-#[inline]
-fn cmdmod_field_ptr(offset: usize) -> *const i32 {
-    crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>()
-        .wrapping_add(offset)
-        .cast()
-}
-
 pub(crate) mod feature_native {
     use super::*;
     pub(crate) fn ids() -> *const i32 {
@@ -784,10 +774,7 @@ pub(crate) mod feature_native {
         reovim_ex_feature_ids[i]
     }
     pub(crate) fn split_tab() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            tab
-        ))
+        reovim_base::cmdmod::tab()
     }
     pub(crate) use crate::search::patterns::find_pattern_in_path as find;
 }
@@ -866,17 +853,11 @@ pub mod normal_native {
     }
     #[inline]
     pub(crate) fn modifier_split() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            split
-        ))
+        reovim_base::cmdmod::split()
     }
     #[inline]
     pub(crate) fn modifier_tab() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            tab
-        ))
+        reovim_base::cmdmod::tab()
     }
 }
 
@@ -888,23 +869,11 @@ pub(crate) mod ui_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_ui_command_ids[i]
     }
-    pub(crate) fn modifiers() -> *mut c_void {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast::<NativeModifiers>())
-        .cast()
-    }
     pub(crate) fn modifier_tab() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            tab
-        ))
+        reovim_base::cmdmod::tab()
     }
     pub(crate) fn modifier_split() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            split
-        ))
+        reovim_base::cmdmod::split()
     }
     pub(crate) fn detach(channel: u64, force: bool, error: &mut ApiError) {
         reovim_api_direct_nvim_chan_set_detach(channel, force, error);
@@ -917,12 +886,6 @@ pub(crate) mod ui_native {
 /// Former `DispatchHost` fields, read directly from the Native globals they named.
 pub mod dispatch_native {
     use super::*;
-    #[inline]
-    pub(crate) fn modifiers() -> *mut NativeModifiers {
-        crate::startup::globals_retired::cmdmod
-            .get()
-            .cast::<NativeModifiers>()
-    }
     #[inline]
     pub(crate) fn id(i: usize) -> i32 {
         reovim_dispatch_ids[i]

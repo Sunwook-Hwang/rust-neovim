@@ -2305,7 +2305,7 @@ pub mod host {
 
     #[inline]
     pub fn split_modifiers_val() -> i32 {
-        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_SPLIT)
+        reovim_base::cmdmod::split()
     }
 
     #[inline]
@@ -2464,12 +2464,12 @@ pub mod host {
 
     #[inline]
     pub fn tab_modifier_val() -> i32 {
-        reovim_base::globals_retired::cmdmod.int(reovim_base::globals_retired::CMDMOD_TAB)
+        reovim_base::cmdmod::tab()
     }
 
     #[inline]
     pub fn set_tab_modifier(val: i32) {
-        reovim_base::globals_retired::cmdmod.set_int(reovim_base::globals_retired::CMDMOD_TAB, val);
+        reovim_base::cmdmod::set_tab(val);
     }
 
     #[inline]

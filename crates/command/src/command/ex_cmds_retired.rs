@@ -3,7 +3,7 @@
 //! `ex_cmds2.c`, along with their file-scope state, offset/id tables, and static C callbacks.
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
-use crate::command::{dispatch::NativeModifiers, line_editing::reovim_do_ascii, ranges::Exarg};
+use crate::command::{line_editing::reovim_do_ascii, ranges::Exarg};
 pub(crate) use crate::fileio::read::readfile;
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
@@ -257,10 +257,7 @@ pub(crate) mod printing_native {
     }
     #[inline(always)]
     pub(crate) fn modifier_flags() -> i32 {
-        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-            crate::command::dispatch::NativeModifiers,
-            flags
-        ))
+        reovim_base::cmdmod::flags()
     }
     pub(crate) fn locale_sort() -> bool {
         EX_CMDS_STATE.with(|s| s.sort_lc.get())
@@ -295,11 +292,6 @@ pub(crate) mod write_controller_native {
 /// Former `ShellControllerHost` fields, read directly from the Native globals they named.
 pub(crate) mod shell_native {
     use super::*;
-    pub(crate) fn modifiers() -> *mut NativeModifiers {
-        crate::startup::globals_retired::cmdmod
-            .get()
-            .cast::<NativeModifiers>()
-    }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_shell_controller_ids).cast()
     }

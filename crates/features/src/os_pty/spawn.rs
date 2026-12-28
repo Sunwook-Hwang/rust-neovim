@@ -7,7 +7,8 @@ use crate::ffi::libc_ext::_NSGetEnviron;
 #[cfg(not(target_os = "macos"))]
 use crate::ffi::libc_ext::environ;
 use crate::ffi::libc_ext::{
-    _exit, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill, setsid, signal, waitpid,
+    _exit, TermiosBuf, cfsetispeed, cfsetospeed, execvp, fcntl, forkpty, kill, setsid, signal,
+    waitpid,
 };
 use crate::runtime_rs::uv::{
     error::UvError,
@@ -70,31 +71,19 @@ macro_rules! error {
     };
 }
 
-/// 72-byte, 8-byte-aligned buffer matching `struct termios` on Unix targets
-/// (`sizeof(struct termios)` is 72 bytes on macOS arm64 and 60 bytes on Linux).
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct TermiosBuf {
-    bytes: [u8; 72],
+trait TermiosExt {
+    fn set_speed(&mut self, speed: u32);
+    fn flag(&self, cfg: &Config, index: usize) -> u64;
+    fn set_flag(&mut self, cfg: &Config, index: usize, value: u64);
+    fn apply_initial_flags(&mut self, cfg: &Config);
+    fn apply_extra_flags(&mut self, cfg: &Config);
+    fn apply_control_chars(&mut self, cfg: &Config);
 }
 
-impl TermiosBuf {
-    const fn zeroed() -> Self {
-        Self { bytes: [0; 72] }
-    }
-
-    #[inline(always)]
-    fn as_mut_ptr(&mut self) -> *mut c_void {
-        self.bytes.as_mut_ptr().cast()
-    }
-
+impl TermiosExt for TermiosBuf {
     fn set_speed(&mut self, speed: u32) {
-        let ptr = self.as_mut_ptr();
-        // SAFETY: `self` is a 72-byte, 8-byte-aligned `TermiosBuf` matching `struct termios`.
-        unsafe {
-            let _ = cfsetispeed(ptr, speed as SpeedT);
-            let _ = cfsetospeed(ptr, speed as SpeedT);
-        }
+        let _ = cfsetispeed(self, speed as SpeedT);
+        let _ = cfsetospeed(self, speed as SpeedT);
     }
 
     fn flag(&self, cfg: &Config, index: usize) -> u64 {
@@ -370,8 +359,7 @@ pub(super) fn spawn(start: &PtyStart<'_>) -> Result<(OwnedFd, ChildPid), i32> {
     if let Err(err) = attach_master(start, master.as_fd()) {
         drop(master);
         kill(child.get(), KILL_SIGNAL);
-        // SAFETY: Nobody asks for the status.
-        unsafe { waitpid(child.get(), ptr::null_mut(), 0) };
+        waitpid(child.get(), None, 0);
         return Err(err);
     }
     Ok((master, child))
@@ -612,8 +600,11 @@ use macos_fast_spawn::try_posix_spawn_pty;
 fn changed(child: ChildPid) -> Option<ChildStatus> {
     let mut status = 0;
     loop {
-        // SAFETY: The status is written for the call only.
-        let pid = unsafe { waitpid(child.get(), &mut status, reovim_unix_pty_spawn.wait_flags) };
+        let pid = waitpid(
+            child.get(),
+            Some(&mut status),
+            reovim_unix_pty_spawn.wait_flags,
+        );
         if pid >= 0 || last_errno() != INTERRUPTED {
             return (pid > 0).then(|| ChildStatus::decode(status));
         }

@@ -403,21 +403,6 @@ pub mod host_fns {
         crate::value::window::WIN_CURSOR
     }
     #[inline(always)]
-    pub fn split_modifiers() -> *const i32 {
-        reovim_base::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .wrapping_byte_add(reovim_base::globals_retired::CMDMOD_SPLIT)
-            .cast()
-    }
-    #[inline(always)]
-    pub fn tab_modifier() -> *mut i32 {
-        reovim_base::globals_retired::cmdmod
-            .get()
-            .wrapping_byte_add(reovim_base::globals_retired::CMDMOD_TAB)
-            .cast()
-    }
-    #[inline(always)]
     pub fn empty_option() -> *mut u8 {
         super::empty_string_option.get().cast()
     }

@@ -3,7 +3,7 @@ use super::{TagLine, matches::TagMatch};
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
 use reovim_base::arena::WindowId;
-use reovim_base::globals_retired::{CMDMOD_SPLIT, CMDMOD_TAB, cmdmod};
+use reovim_base::cmdmod;
 use reovim_base::live_state::{current_buffer, current_window, current_window_mut};
 use reovim_base::typed_refs::{LiveWindow, win};
 const LINE_SIZE: usize = 512;
@@ -101,22 +101,18 @@ pub(super) fn reovim_tag_jump(found: &TagMatch<'_>, force: i32, keep_help: bool)
             }
         }
         if getfile == 8
-            && (reovim_base::editor_globals::postponed_split() != 0 || cmdmod.int(CMDMOD_TAB) != 0)
+            && (reovim_base::editor_globals::postponed_split() != 0 || cmdmod::tab() != 0)
         {
             if reovim_base::editor_globals::SWB_FLAGS.get() & crate::value::window::SWITCHBUF_VSPLIT
                 != 0
             {
-                cmdmod.set_int(
-                    CMDMOD_SPLIT,
-                    cmdmod.int(CMDMOD_SPLIT) | crate::value::window::SPLIT_VERTICAL,
-                );
+                cmdmod::set_split(cmdmod::split() | crate::value::window::SPLIT_VERTICAL);
             }
             if reovim_base::editor_globals::SWB_FLAGS.get() & crate::value::window::SWITCHBUF_NEWTAB
                 != 0
-                && cmdmod.int(CMDMOD_TAB) == 0
+                && cmdmod::tab() == 0
             {
-                cmdmod.set_int(
-                    CMDMOD_TAB,
+                cmdmod::set_tab(
                     crate::value::window::tabpage_index(reovim_base::live_state::current_tab()) + 1,
                 );
             }

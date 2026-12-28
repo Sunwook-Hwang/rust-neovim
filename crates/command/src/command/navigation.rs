@@ -296,10 +296,7 @@ fn is_single_tabpage() -> bool {
 
 #[inline(always)]
 pub(crate) fn split() -> i32 {
-    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
-        crate::command::dispatch::NativeModifiers,
-        split
-    ))
+    reovim_base::cmdmod::split()
 }
 #[inline(always)]
 pub(crate) fn columns() -> i32 {

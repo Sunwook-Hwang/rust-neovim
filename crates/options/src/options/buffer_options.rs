@@ -326,7 +326,7 @@ fn take_global_values(buffer: &mut LiveBufferMut<'_>, initialized: bool, keep_he
     for index in TAKEN {
         take_global(buffer, index);
     }
-    if crate::startup::globals_retired::cmdmod.int(0) & BUFFER_NO_SWAP != 0 {
+    if reovim_base::cmdmod::flags() & BUFFER_NO_SWAP != 0 {
         buffer.write(buf::SWAPFILE, 0);
     } else {
         take_global(buffer, ids::K_OPT_SWAPFILE);

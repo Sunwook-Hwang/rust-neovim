@@ -89,15 +89,6 @@ pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([
 pub static Rows: AtomicI32 = AtomicI32::new(24);
 #[unsafe(no_mangle)]
 pub static State: AtomicI32 = AtomicI32::new(1);
-/// Size of `NativeModifiers` in reovim-command, and where the crates that can not name it read it.
-pub const CMDMOD_SIZE: usize = 80;
-pub const CMDMOD_FLAGS: usize = 0;
-pub const CMDMOD_SPLIT: usize = 4;
-pub const CMDMOD_TAB: usize = 8;
-pub const CMDMOD_FILTER_MATCH: usize = 24;
-pub const CMDMOD_FILTER_FORCE: usize = 32;
-pub const CMDMOD_VERBOSE: usize = 36;
-pub static cmdmod: SyncCell<Align8<CMDMOD_SIZE>> = SyncCell::new(Align8([0; CMDMOD_SIZE]));
 #[unsafe(no_mangle)]
 pub static cmdpreview: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]

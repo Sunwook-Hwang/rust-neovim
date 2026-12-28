@@ -13,15 +13,11 @@ use crate::value::window::frame::buflist_findpat;
 use crate::{
     allocation::HeapText, ex_eval::conditionals::ConditionalStack, garray::string_len, regex::Match,
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem, ptr,
-};
+use core::ffi::CStr;
 use reovim_base::text::skip_escaped_offset;
 use reovim_features::ex_command::ExCommand;
 use std::borrow::Cow;
 #[derive(Default)]
-#[repr(C)]
 pub struct NativeModifiers {
     pub flags: i32,
     pub split: i32,
@@ -38,19 +34,46 @@ pub struct NativeModifiers {
     pub saved_scroll: i32,
     pub error_silent: i32,
 }
-const _: () = {
-    use reovim_base::globals_retired::{
-        CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, CMDMOD_FLAGS, CMDMOD_SIZE, CMDMOD_SPLIT,
-        CMDMOD_TAB, CMDMOD_VERBOSE,
-    };
-    assert!(mem::size_of::<NativeModifiers>() == CMDMOD_SIZE);
-    assert!(mem::offset_of!(NativeModifiers, flags) == CMDMOD_FLAGS);
-    assert!(mem::offset_of!(NativeModifiers, split) == CMDMOD_SPLIT);
-    assert!(mem::offset_of!(NativeModifiers, tab) == CMDMOD_TAB);
-    assert!(mem::offset_of!(NativeModifiers, filter_match) == CMDMOD_FILTER_MATCH);
-    assert!(mem::offset_of!(NativeModifiers, filter_force) == CMDMOD_FILTER_FORCE);
-    assert!(mem::offset_of!(NativeModifiers, verbose) == CMDMOD_VERBOSE);
-};
+
+impl NativeModifiers {
+    fn into_parts(self) -> (reovim_base::cmdmod::CmdMod, Option<Box<Match>>) {
+        (
+            reovim_base::cmdmod::CmdMod {
+                flags: self.flags,
+                split: self.split,
+                tab: self.tab,
+                filter_pattern: self.filter_pattern,
+                filter_force: self.filter_force,
+                verbose: self.verbose,
+                saved_eventignore: self.saved_eventignore,
+                sandbox: self.sandbox,
+                saved_verbose: self.saved_verbose,
+                saved_silent: self.saved_silent,
+                saved_scroll: self.saved_scroll,
+                error_silent: self.error_silent,
+            },
+            self.filter_match,
+        )
+    }
+
+    fn from_parts(core: reovim_base::cmdmod::CmdMod, filter_match: Option<Box<Match>>) -> Self {
+        Self {
+            flags: core.flags,
+            split: core.split,
+            tab: core.tab,
+            filter_pattern: core.filter_pattern,
+            filter_match,
+            filter_force: core.filter_force,
+            verbose: core.verbose,
+            saved_eventignore: core.saved_eventignore,
+            sandbox: core.sandbox,
+            saved_verbose: core.saved_verbose,
+            saved_silent: core.saved_silent,
+            saved_scroll: core.saved_scroll,
+            error_silent: core.error_silent,
+        }
+    }
+}
 fn dispatch_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
         0 => c"E16: Invalid range",
@@ -64,24 +87,18 @@ fn id(i: usize) -> i32 {
 }
 /// Sets the modifiers of the running command and gives the ones that ran before.
 pub(super) fn replace_modifiers(modifiers: NativeModifiers) -> NativeModifiers {
-    // SAFETY: The running modifiers are only used on this thread and nobody keeps a borrow of them.
-    unsafe { mem::replace(&mut *native::modifiers(), modifiers) }
+    let (core, filter_match) = modifiers.into_parts();
+    let old_core = reovim_base::cmdmod::replace(core);
+    let old_match = crate::message::retired::host_fns::replace_filter(filter_match);
+    NativeModifiers::from_parts(old_core, old_match)
 }
 /// Puts `saved` in the place of the running modifiers, and gives those when something they did is to
 /// be undone. Most commands have no modifiers, and then nothing is copied out.
 pub(super) fn restore_modifiers(saved: NativeModifiers) -> Option<NativeModifiers> {
-    // SAFETY: As for `replace_modifiers`.
-    let running = unsafe { &mut *native::modifiers() };
-    let nothing = running.saved_verbose == 0
-        && running.sandbox == 0
-        && running.saved_silent == 0
-        && running.saved_eventignore.is_none()
-        && running.filter_pattern.is_none();
-    if nothing {
-        *running = saved;
-        return None;
-    }
-    Some(mem::replace(running, saved))
+    let (saved_core, saved_match) = saved.into_parts();
+    let old_match = crate::message::retired::host_fns::replace_filter(saved_match);
+    reovim_base::cmdmod::restore(saved_core)
+        .map(|old_core| NativeModifiers::from_parts(old_core, old_match))
 }
 /// Runs `f` with a fresh `NativeModifiers` carrying `flags` applied, undoing and restoring the
 /// previous command modifiers afterwards (even on unwind).
@@ -242,12 +259,10 @@ pub(crate) fn reovim_execute_cmd_body(
         }
     }
     if e.cmdidx == id(14) {
-        // SAFETY: The modifiers of the running command are live and only used on this thread.
-        let modifiers = unsafe { &mut *native::modifiers() };
-        if modifiers.error_silent > 0 {
-            let silent = reovim_base::editor_globals::emsg_silent() - modifiers.error_silent;
+        let error_silent = reovim_base::cmdmod::take_error_silent();
+        if error_silent > 0 {
+            let silent = reovim_base::editor_globals::emsg_silent() - error_silent;
             reovim_base::editor_globals::set_emsg_silent(silent.max(0));
-            modifiers.error_silent = 0;
         }
     }
     if e.cmdidx < 0 {

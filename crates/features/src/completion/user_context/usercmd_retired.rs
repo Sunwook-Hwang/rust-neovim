@@ -27,7 +27,6 @@ pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
 pub(in crate::completion) use crate::message::{emsg_cstr, msg_putchar};
-use crate::startup::globals_retired;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 use crate::value::abi_types::ScriptContext;
 use core::cell::UnsafeCell;
@@ -184,13 +183,6 @@ pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
     EXPAND_FILES,
     EXPAND_SHELLCMDLINE,
 ];
-/// `cmdmod_T` offsets: `cmod_flags`, `cmod_split`, `cmod_tab`, `cmod_verbose`.
-pub(in crate::completion) const CMOD_FLAGS_AT: usize = reovim_base::globals_retired::CMDMOD_FLAGS;
-pub(in crate::completion) const CMOD_SPLIT_AT: usize = reovim_base::globals_retired::CMDMOD_SPLIT;
-pub(in crate::completion) const CMOD_TAB_AT: usize = reovim_base::globals_retired::CMDMOD_TAB;
-pub(in crate::completion) const CMOD_VERBOSE_AT: usize =
-    reovim_base::globals_retired::CMDMOD_VERBOSE;
-
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
@@ -348,10 +340,10 @@ pub(in crate::completion) fn reovim_usercmd_native_listing_none() {
 /// `CommandModifiers` read from global `cmdmod`.
 fn current_modifiers() -> CommandModifiers {
     CommandModifiers {
-        flags: globals_retired::cmdmod.int(CMOD_FLAGS_AT),
-        split: globals_retired::cmdmod.int(CMOD_SPLIT_AT),
-        tab: globals_retired::cmdmod.int(CMOD_TAB_AT),
-        verbose: globals_retired::cmdmod.int(CMOD_VERBOSE_AT),
+        flags: reovim_base::cmdmod::flags(),
+        split: reovim_base::cmdmod::split(),
+        tab: reovim_base::cmdmod::tab(),
+        verbose: reovim_base::cmdmod::verbose(),
     }
 }
 

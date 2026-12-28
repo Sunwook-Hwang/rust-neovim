@@ -104,7 +104,6 @@ const MULTILINE_CAPACITY: usize = 8192;
 
 use crate::autocmd::dispatch::direct::has_event;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-use crate::startup::globals_retired::{CMDMOD_FILTER_FORCE, CMDMOD_FILTER_MATCH, cmdmod};
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_msg_history_show as ui_msg_history_show,
@@ -337,23 +336,21 @@ pub mod host_fns {
     }
     /// Puts `matched` in the place of the match of the running `:filter`, and gives that.
     #[inline(always)]
-    pub(crate) fn replace_filter(
+    pub fn replace_filter(
         matched: Option<Box<crate::value::abi_types::Match>>,
     ) -> Option<Box<crate::value::abi_types::Match>> {
-        // SAFETY: `cmdmod` always holds the modifiers of a command, which own this match at
-        // `CMDMOD_FILTER_MATCH`; nobody keeps a borrow of it.
-        unsafe {
-            super::cmdmod
-                .get()
-                .cast::<u8>()
-                .add(CMDMOD_FILTER_MATCH)
-                .cast::<Option<Box<crate::value::abi_types::Match>>>()
-                .replace(matched)
+        thread_local! {
+            static FILTER_MATCH: super::Cell<Option<Box<crate::value::abi_types::Match>>> =
+                const { super::Cell::new(None) };
         }
+        FILTER_MATCH
+            .try_with(|slot| slot.replace(matched))
+            .ok()
+            .flatten()
     }
     #[inline(always)]
     pub(crate) fn filter_force() -> bool {
-        super::cmdmod.flag(CMDMOD_FILTER_FORCE)
+        reovim_base::cmdmod::filter_force()
     }
     #[inline(always)]
     pub(crate) fn progress_target() -> &'static AtomicI32 {
