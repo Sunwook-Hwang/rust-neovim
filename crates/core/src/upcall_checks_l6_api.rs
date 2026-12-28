@@ -106,7 +106,7 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data,
-    (V)
+    (u64)
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste,

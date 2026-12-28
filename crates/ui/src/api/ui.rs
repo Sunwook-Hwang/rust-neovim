@@ -70,7 +70,8 @@ pub struct RemoteUi {
     pub stdin_tty: bool,
     pub stdout_tty: bool,
     pub channel: u64,
-    pub packer: packer::Buffer,
+    /// The packed events that are not sent yet.
+    packed: Vec<u8>,
     current_event: CurrentEventName,
     events_offset: Option<usize>,
     calls_offset: Option<usize>,
@@ -113,14 +114,7 @@ impl RemoteUi {
             stdin_tty: false,
             stdout_tty: false,
             channel,
-            packer: packer::Buffer {
-                start: ptr::null_mut(),
-                cursor: ptr::null_mut(),
-                end: ptr::null_mut(),
-                data: ptr::null_mut(),
-                integer: 0,
-                flush: flush_callback,
-            },
+            packed: Vec::new(),
             current_event: CurrentEventName::EMPTY,
             events_offset: None,
             calls_offset: None,
@@ -141,41 +135,31 @@ impl RemoteUi {
     }
 
     fn packer_pos(&self) -> usize {
-        if self.packer.start.is_null() {
-            return 0;
-        }
-        debug_assert!(self.packer.cursor.addr() >= self.packer.start.addr());
-        self.packer.cursor.addr() - self.packer.start.addr()
+        self.packed.len()
     }
 
     fn with_packer<R>(&mut self, f: impl FnOnce(&mut MpackWriter<'_>) -> R) -> R {
-        debug_assert!(!self.packer.start.is_null());
-        debug_assert!(self.packer.end.addr() >= self.packer.start.addr());
-        let pos = self.packer_pos();
-        let cap = self.packer.end.addr() - self.packer.start.addr();
-        // SAFETY: Active `packer` block spans `start..end`.
-        let buf = unsafe { slice::from_raw_parts_mut(self.packer.start, cap) };
-        let mut writer = MpackWriter::at(buf, pos);
-        let out = f(&mut writer);
-        let new_pos = writer.written();
-        debug_assert!(new_pos <= cap);
-        self.packer.cursor = self.packer.start.wrapping_add(new_pos);
+        let out = f(&mut MpackWriter {
+            buf: &mut self.packed,
+        });
+        debug_assert!(self.packed.len() <= UI_BUF_SIZE);
         out
     }
 }
 
-impl Drop for RemoteUi {
-    fn drop(&mut self) {
-        // SAFETY: Non-null `packer.start` was allocated for `self` via `reovim_alloc_block`
-        // and remains exclusively owned on drop.
-        unsafe {
-            if !self.packer.start.is_null() {
-                allocation::reovim_free_block(self.packer.start.cast());
-                self.packer.start = ptr::null_mut();
-                self.packer.cursor = ptr::null_mut();
-                self.packer.end = ptr::null_mut();
-            }
-        }
+impl packer::Sink for RemoteUi {
+    const LIMIT: usize = UI_BUF_SIZE;
+
+    fn packed(&self) -> &Vec<u8> {
+        &self.packed
+    }
+
+    fn packed_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.packed
+    }
+
+    fn flush(&mut self) {
+        flush_buffer(self, true);
     }
 }
 
@@ -239,39 +223,20 @@ const MAX_SCHAR_SIZE: usize = 32;
 const NO_SCREEN: i32 = 2;
 const CHAN_STDIO: u64 = 1;
 
-/// Bounds-checked Safe Rust MessagePack writer over a mutable byte slice.
+/// Appends the MessagePack of UI events.
 struct MpackWriter<'a> {
-    buf: &'a mut [u8],
-    pos: usize,
+    buf: &'a mut Vec<u8>,
 }
 
-impl<'a> MpackWriter<'a> {
-    #[inline]
-    fn new(buf: &'a mut [u8]) -> Self {
-        Self { buf, pos: 0 }
-    }
-
-    #[inline]
-    fn at(buf: &'a mut [u8], pos: usize) -> Self {
-        debug_assert!(pos <= buf.len());
-        Self { buf, pos }
-    }
-
-    #[inline]
-    const fn written(&self) -> usize {
-        self.pos
-    }
-
+impl MpackWriter<'_> {
     #[inline]
     fn write_byte(&mut self, value: u8) {
-        self.buf[self.pos] = value;
-        self.pos += 1;
+        self.buf.push(value);
     }
 
     #[inline]
     fn write_u16_be(&mut self, value: u16) {
-        self.buf[self.pos..self.pos + 2].copy_from_slice(&value.to_be_bytes());
-        self.pos += 2;
+        self.buf.extend_from_slice(&value.to_be_bytes());
     }
 
     #[inline]
@@ -288,8 +253,7 @@ impl<'a> MpackWriter<'a> {
             self.write_u16_be(len as u16);
         } else {
             self.write_byte(0xdd);
-            self.buf[self.pos..self.pos + 4].copy_from_slice(&len.to_be_bytes());
-            self.pos += 4;
+            self.buf.extend_from_slice(&len.to_be_bytes());
         }
     }
 
@@ -297,8 +261,7 @@ impl<'a> MpackWriter<'a> {
     fn write_uint(&mut self, value: u32) {
         let mut encoded = [0u8; 9];
         let len = packer::encode_uint(value, &mut encoded);
-        self.buf[self.pos..self.pos + len].copy_from_slice(&encoded[..len]);
-        self.pos += len;
+        self.buf.extend_from_slice(&encoded[..len]);
     }
 
     #[inline]
@@ -311,7 +274,7 @@ impl<'a> MpackWriter<'a> {
     #[inline]
     fn write_dynamic_array16(&mut self) -> usize {
         self.write_byte(0xdc);
-        let slot_offset = self.pos;
+        let slot_offset = self.buf.len();
         self.write_u16_be(0xffef);
         slot_offset
     }
@@ -320,10 +283,7 @@ impl<'a> MpackWriter<'a> {
     fn write_fixstr(&mut self, bytes: &[u8]) {
         debug_assert!(bytes.len() < 32);
         self.write_byte(0xa0 | bytes.len() as u8);
-        if !bytes.is_empty() {
-            self.buf[self.pos..self.pos + bytes.len()].copy_from_slice(bytes);
-            self.pos += bytes.len();
-        }
+        self.buf.extend_from_slice(bytes);
     }
 
     #[inline]
@@ -332,9 +292,10 @@ impl<'a> MpackWriter<'a> {
         debug_assert!(len < 32);
         self.write_byte(0xa0 | len as u8);
         if len > 0 {
-            let written = grid::schar_write_into(cell, &mut self.buf[self.pos..self.pos + len]);
+            let start = self.buf.len();
+            self.buf.resize(start + len, 0);
+            let written = grid::schar_write_into(cell, &mut self.buf[start..]);
             debug_assert_eq!(written, len);
-            self.pos += written;
         }
     }
 
@@ -472,13 +433,6 @@ fn finish_event(ui: &mut RemoteUi) {
     }
 }
 
-fn alloc(ui: &mut RemoteUi) {
-    let block = allocation::reovim_alloc_block().cast::<u8>();
-    ui.packer.start = block;
-    ui.packer.cursor = block;
-    ui.packer.end = block.wrapping_add(UI_BUF_SIZE);
-}
-
 fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
     let size = ui.packer_pos();
     if size == 0 {
@@ -491,29 +445,19 @@ fn flush_buffer(ui: &mut RemoteUi, incomplete: bool) {
         ui.events = 0;
         ui.with_packer(|w| w.patch_u16_be_at(events_off, events));
     }
-    // SAFETY: `packer.start` is a `UI_BUF_SIZE` block of `reovim_alloc_block` with `size` bytes written. It
-    // goes back to the pool here, and the packer forgets it before anything can use it again.
-    let bytes = unsafe {
-        let start = core::mem::replace(&mut ui.packer.start, ptr::null_mut());
-        let bytes = Rc::new(slice::from_raw_parts(start, size).to_vec());
-        allocation::reovim_free_block(start.cast());
-        bytes
-    };
+    let bytes = Rc::new(ui.packed.clone());
+    ui.packed.clear();
     rpc_channel::reovim_rpc_channel_rpc_write_raw(ui.channel, bytes);
-    ui.packer.cursor = ptr::null_mut();
-    ui.packer.end = ptr::null_mut();
     ui.flushed_events = true;
     ui.pending_cells = 0;
 }
 
 fn prepare(ui: &mut RemoteUi, name: &CStr) {
-    if !ui.packer.start.is_null()
-        && (ui.packer_pos() > UI_BUF_SIZE - EVENT_BUF_SIZE || ui.pending_cells >= 500)
-    {
+    if ui.packer_pos() > UI_BUF_SIZE - EVENT_BUF_SIZE || ui.pending_cells >= 500 {
         flush_buffer(ui, false);
     }
-    if ui.packer.start.is_null() {
-        alloc(ui);
+    if ui.packed.capacity() == 0 {
+        ui.packed.reserve_exact(UI_BUF_SIZE);
     }
     let name_bytes = name.to_bytes();
     if !ui.current_event.matches(name_bytes) {
@@ -542,17 +486,7 @@ fn prepare(ui: &mut RemoteUi, name: &CStr) {
 
 fn push(ui: &mut RemoteUi, name: &CStr, args: Array) {
     prepare(ui, name);
-    // SAFETY: `args` is a valid `Array` and `ui.packer` was prepared above.
-    unsafe { packer::reovim_rpc_mpack_object_array(args, ptr::addr_of_mut!(ui.packer)) };
-}
-
-unsafe extern "C" fn flush_callback(buffer: *mut packer::Buffer) {
-    // SAFETY: `buffer.data` points to the owning `RemoteUi` set in `attach`.
-    unsafe {
-        let ui = &mut *(*buffer).data.cast::<RemoteUi>();
-        flush_buffer(ui, true);
-        alloc(ui);
-    }
+    packer::pack_array(args, ui);
 }
 
 pub(crate) fn grid_clear(ui: &mut RemoteUi, grid: i64) {
@@ -1049,6 +983,15 @@ pub(crate) fn pending(ui: &mut RemoteUi) {
     flush_buffer(ui, false)
 }
 
+/// Sends the rest of an event of which the UI on channel `id` has only a part, before anything else goes there.
+pub(crate) fn finish_partial_event(id: u64) {
+    with_ui_mut(id, None, |ui, _| {
+        if ui.incomplete_event {
+            flush_buffer(ui, false);
+        }
+    });
+}
+
 /// Keeps Vec/Box backing buffers alive synchronously while `push` serializes translated events.
 #[derive(Default)]
 struct TranslatedScratch {
@@ -1344,20 +1287,7 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
         });
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
-    let ui_ptr = owned.as_ptr();
     crate::ui::reovim_ui_detach_impl(id);
-    // SAFETY: `ui_ptr` was removed from `CONNECTED_UIS` and remains valid on the main thread until `into_box` drops it.
-    unsafe {
-        let channel = crate::event::channel::find(id);
-        if !channel.is_null() {
-            let rpc = channel
-                .byte_add(crate::event::channel::RPC_OFFSET)
-                .cast::<rpc_channel::State>();
-            if (*rpc).ui == ui_ptr.cast() {
-                (*rpc).ui = ptr::null_mut();
-            }
-        }
-    }
     drop(owned.into_box());
 }
 
@@ -1705,15 +1635,8 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
     CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, owned));
     // SAFETY: `ui_ptr` is owned by `CONNECTED_UIS` and channel attachment runs on the main thread.
     unsafe {
-        (*ui_ptr).packer.data = ui_ptr.cast();
         reovim_base::editor_globals::set_current_ui(id);
         crate::ui::reovim_ui_attach_impl(ui_ptr, id);
-        let ch = crate::event::channel::find(id);
-        if !ch.is_null() {
-            (*ch.byte_add(crate::event::channel::RPC_OFFSET)
-                .cast::<rpc_channel::State>())
-            .ui = ui_ptr.cast();
-        }
         may_trigger_vim_suspend_resume(false);
     }
 }
@@ -1958,8 +1881,8 @@ mod tests {
 
     #[test]
     fn mpack_writer_array_headers_and_uints() {
-        let mut buf = [0u8; 32];
-        let mut w = MpackWriter::new(&mut buf);
+        let mut buf = Vec::new();
+        let mut w = MpackWriter { buf: &mut buf };
         w.write_array_header(0);
         w.write_array_header(15);
         w.write_array_header(16);
@@ -1971,9 +1894,8 @@ mod tests {
         w.write_uint(70000);
         w.write_bool(true);
         w.write_bool(false);
-        let written = w.written();
         assert_eq!(
-            &buf[..written],
+            &buf[..],
             &[
                 0x90, // fixarray(0)
                 0x9f, // fixarray(15)
@@ -1992,17 +1914,16 @@ mod tests {
 
     #[test]
     fn mpack_writer_grid_line_clear_and_ascii_run() {
-        let mut buf = [0u8; 64];
-        let mut w = MpackWriter::new(&mut buf);
+        let mut buf = Vec::new();
+        let mut w = MpackWriter { buf: &mut buf };
         let len_slot = w.write_grid_line_header(1, 2, 3);
         w.write_ascii_run(b"hi", 7);
         w.write_clear_chunk(0, 5);
         w.write_bool(true);
-        let written = w.written();
         let slot: &mut [u8; 2] = (&mut buf[len_slot..len_slot + 2]).try_into().unwrap();
         patch_u16_be(slot, 2);
         assert_eq!(
-            &buf[..written],
+            &buf[..],
             &[
                 0x95, 0x01, 0x02, 0x03, // [grid=1, row=2, col=3,
                 0xdc, 0x00, 0x02, // array16(2):
@@ -2015,9 +1936,8 @@ mod tests {
 
     #[test]
     fn mpack_writer_at_and_write_grid_cell_variants() {
-        let mut buf = [0u8; 64];
-        buf[0] = 0x99;
-        let mut w = MpackWriter::at(&mut buf, 1);
+        let mut buf = vec![0x99u8];
+        let mut w = MpackWriter { buf: &mut buf };
         let len_slot = w.write_dynamic_array16();
         let cell_a = grid::schar_from_slice(b"a");
         let cell_utf8 = grid::schar_from_slice("é".as_bytes());
@@ -2025,9 +1945,8 @@ mod tests {
         w.write_grid_cell(cell_utf8, 5, 1, 5); // [text] (same attr, repeat=1)
         w.write_grid_cell(SPACE_SCHAR, 0, 3, 5); // [text, attr, repeat]
         w.patch_u16_be_at(len_slot, 3);
-        let written = w.written();
         assert_eq!(
-            &buf[..written],
+            &buf[..],
             &[
                 0x99, // preserved prefix
                 0xdc, 0x00, 0x03, // array16(3)
@@ -2040,15 +1959,11 @@ mod tests {
 
     #[test]
     fn mpack_writer_fixstr_empty_and_nonempty() {
-        let mut buf = [0u8; 16];
-        let mut w = MpackWriter::new(&mut buf);
+        let mut buf = Vec::new();
+        let mut w = MpackWriter { buf: &mut buf };
         w.write_fixstr(b"");
         w.write_fixstr(b"redraw");
-        let written = w.written();
-        assert_eq!(
-            &buf[..written],
-            &[0xa0, 0xa6, b'r', b'e', b'd', b'r', b'a', b'w']
-        );
+        assert_eq!(&buf[..], &[0xa0, 0xa6, b'r', b'e', b'd', b'r', b'a', b'w']);
     }
 
     #[test]

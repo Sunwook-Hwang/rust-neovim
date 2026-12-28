@@ -1,22 +1,28 @@
 //! MessagePack streaming, RPC/redraw state and borrowed keydict decoding.
 use super::grid_row::{Cell, GridRow};
 use super::unpacker_retired::{
-    EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
-    K_ERROR_TYPE_VALIDATION, is_grid_line_handler, parse as mpack_parse,
-    parser_init as mpack_parser_init, ui_client_get_redraw_handler,
+    EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_VALIDATION,
+    ui_client_get_redraw_handler,
 };
-use crate::mpack::{Token, TokenData, UnpackerReader as Reader, Value, read_slice, rtoken_slice};
+use crate::mpack::{
+    MPACK_EOF, MPACK_ERROR, MPACK_MAX_OBJECT_DEPTH, MPACK_NOMEM, MPACK_OK, Token,
+    UnpackerReader as Reader, Value, read_slice, rtoken_slice, token_ext_type,
+};
 use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_dispatch_native as find_api_handler;
 use crate::{
     allocation::Arena,
     script::api_object::{
-        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiPair, ApiString as String,
+        ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiPair,
+        ApiString as String,
     },
-    script::api_own::set_error,
+    script::{
+        api_build::{arena_array_of, arena_dict_of},
+        api_own::{OwnedError, set_error},
+        api_value::ApiValue,
+    },
     upcalls_l6_ui::reovim_upcall_l6u_cl_ascii_runs_negotiated,
 };
-use core::{ffi::c_void, mem, ptr};
+use core::mem;
 use reovim_base::editor_globals::grid_line_buf_size;
 const NIL: i32 = 1;
 const BOOL: i32 = 2;
@@ -29,24 +35,11 @@ const MAP: i32 = 8;
 const BIN: i32 = 9;
 const STR: i32 = 10;
 const EXT: i32 = 11;
-pub use crate::mpack::{Node, NodeData as Data, Parser, Walk};
 pub use crate::value::abi_types::UiClientHandler as UiHandler;
 /// Checks the arguments of a request, runs it and gives its result. The arena owns the result.
 pub type Dispatch = fn(u64, &Array, &mut Arena, &mut Error) -> Object;
 pub type UiDispatch = unsafe extern "C" fn(Array);
 
-#[inline]
-fn default_parser() -> Parser {
-    Parser {
-        data: Data::default(),
-        size: 0,
-        capacity: 0,
-        status: 0,
-        exiting: 0,
-        tokbuf: Reader::default(),
-        items: [Node::default(); crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize + 1],
-    }
-}
 /// The requests that the channel does not treat like every other one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
@@ -76,93 +69,74 @@ pub struct GridEvent {
     pub wrap: bool,
     pub row: GridRow,
 }
-pub struct Unpacker {
-    pub parser: Parser,
-    pub reader: Reader,
-    pub data: *const u8,
-    pub size: usize,
-    pub extension: [u8; 9],
-    pub state: i32,
-    pub kind: i32,
-    pub request: u32,
-    pub method_len: usize,
-    pub handler: Handler,
-    pub error: Object,
-    pub result: Object,
-    pub unpack_error: Error,
-    pub arena: Arena,
-    pub events: i32,
-    pub calls: i32,
-    pub ui: UiHandler,
-    pub line: GridEvent,
-    pub has_line: bool,
+/// What a channel got.
+pub enum Message {
+    /// A request, or a notification, for `handler`. Without a function `error` says why.
+    Request {
+        notification: bool,
+        request: u32,
+        handler: Handler,
+        args: Object,
+        error: OwnedError,
+        arena: Arena,
+    },
+    Response {
+        request: u32,
+        errored: bool,
+        result: Object,
+        arena: Arena,
+    },
+    /// One call of a redraw event.
+    Redraw {
+        event: UiHandler,
+        args: Object,
+        arena: Arena,
+    },
+    /// One line of the grid. It goes back with [`Unpacker::reuse_line`].
+    Line(GridEvent),
 }
-impl Default for Unpacker {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            parser: default_parser(),
-            reader: Reader::default(),
-            data: ptr::null(),
-            size: 0,
-            extension: [0; 9],
-            state: 0,
-            kind: 0,
-            request: 0,
-            method_len: 0,
-            handler: Handler::default(),
-            error: nil(),
-            result: nil(),
-            unpack_error: Error {
-                kind: K_ERROR_TYPE_NONE,
-                message: ptr::null_mut(),
-            },
-            arena: Arena::new(),
-            events: 0,
-            calls: 0,
-            ui: UiHandler {
-                name: ptr::null(),
-                function: None,
-            },
-            line: GridEvent::default(),
-            has_line: false,
-        }
-    }
-}
-#[repr(C)]
-pub struct Field {
-    pub name: *mut u8,
-    pub offset: usize,
-    pub kind: i32,
-    pub index: i32,
-    pub highlight: bool,
-}
-pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 
+/// Why there is no message.
+pub enum NoMessage {
+    /// The bytes end before the message does.
+    Incomplete,
+    /// The bytes are no message. The channel reads no more.
+    Invalid(OwnedError),
+}
+
+/// Reads the messages of one channel out of the pieces that its stream gives.
+#[derive(Default)]
+pub struct Unpacker {
+    value: ObjectReader,
+    header: Reader,
+    state: i32,
+    kind: u32,
+    request: u32,
+    handler: Handler,
+    /// The error of a response, while its result is read.
+    error: Option<Object>,
+    unpack_error: OwnedError,
+    arena: Arena,
+    events: i32,
+    calls: i32,
+    ui: Option<UiHandler>,
+    line: GridEvent,
+}
 trait ArenaExt {
-    fn alloc_cstr_uninit(&mut self, len: usize) -> (String, &mut [mem::MaybeUninit<u8>]);
     fn alloc_cstr(&mut self, bytes: &[u8]) -> String;
     fn alloc_array(&mut self, count: usize) -> (Array, &mut [mem::MaybeUninit<Object>]);
-    fn alloc_dict(&mut self, count: usize) -> Dict;
 }
 
 impl ArenaExt for Arena {
     #[inline]
-    fn alloc_cstr_uninit(&mut self, len: usize) -> (String, &mut [mem::MaybeUninit<u8>]) {
-        let buf = self.slots::<u8>(len + 1);
-        buf[len].write(0);
-        let data = buf.as_mut_ptr().cast::<u8>();
-        let (body, _) = buf.split_at_mut(len);
-        (String { data, size: len }, body)
-    }
-
-    #[inline]
     fn alloc_cstr(&mut self, bytes: &[u8]) -> String {
-        let (string, body) = self.alloc_cstr_uninit(bytes.len());
-        for (slot, &b) in body.iter_mut().zip(bytes) {
-            slot.write(b);
+        let slots = self.slots::<u8>(bytes.len() + 1);
+        slots[..bytes.len()].write_copy_of_slice(bytes);
+        slots[bytes.len()].write(0);
+        String {
+            data: slots.as_mut_ptr().cast(),
+            size: bytes.len(),
         }
-        string
     }
 
     #[inline]
@@ -174,16 +148,6 @@ impl ArenaExt for Arena {
             items: items.as_mut_ptr().cast::<Object>(),
         };
         (array, items)
-    }
-
-    #[inline]
-    fn alloc_dict(&mut self, count: usize) -> Dict {
-        let items = self.slots::<ApiPair>(count);
-        Dict {
-            size: count,
-            capacity: count,
-            items: items.as_mut_ptr().cast::<ApiPair>(),
-        }
     }
 }
 
@@ -241,8 +205,7 @@ impl TokenExt for Token {
     #[inline]
     fn scalar_value(&self) -> Option<Value> {
         if matches!(self.kind, BOOL | UINT | SINT | FLOAT) {
-            // SAFETY: `self.kind` guarantees the `data.value` union variant is active.
-            Some(unsafe { self.data.value })
+            Some(self.value)
         } else {
             None
         }
@@ -301,7 +264,7 @@ fn token_matches_kind(actual: i32, expected: i32) -> bool {
     actual == expected || (expected == STR && actual == BIN) || (expected == SINT && actual == UINT)
 }
 
-/// Safe slice cursor over a C-ABI `(data, size)` byte stream.
+/// Reads tokens from the front of bytes.
 struct InputCursor<'a> {
     bytes: &'a [u8],
 }
@@ -312,31 +275,9 @@ impl<'a> InputCursor<'a> {
         Self { bytes }
     }
 
-    /// Borrows `slice` as an `InputCursor` for `f`, returning `(result, remaining_ptr, remaining_len)`.
-    #[inline]
-    fn with_slice<R>(
-        slice: &[u8],
-        f: impl FnOnce(&mut InputCursor<'_>) -> R,
-    ) -> (R, *const u8, usize) {
-        let mut cursor = InputCursor::new(slice);
-        let result = f(&mut cursor);
-        (result, cursor.as_ptr(), cursor.remaining())
-    }
-
-    #[inline]
+    #[cfg(test)]
     fn remaining(&self) -> usize {
         self.bytes.len()
-    }
-
-    #[inline]
-    fn as_ptr(&self) -> *const u8 {
-        self.bytes.as_ptr()
-    }
-
-    #[inline]
-    fn checkpoint(&self, data: &mut *const u8, size: &mut usize) {
-        *data = self.as_ptr();
-        *size = self.remaining();
     }
 
     #[inline]
@@ -361,7 +302,7 @@ impl<'a> InputCursor<'a> {
         Some(Token {
             kind,
             length: len,
-            data: TokenData { value },
+            value,
         })
     }
 
@@ -416,130 +357,182 @@ fn decode_ext_object(ext_type: i32, ext_bytes: &[u8]) -> Object {
     nil()
 }
 
-unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
-    // SAFETY: Called by `mpack_parse` with valid `parser` and active `node` stack frame.
-    unsafe {
-        let p = (*parser).data.pointer.cast::<Unpacker>();
-        let previous = node.sub(1);
-        let parent = if (*previous).position == usize::MAX {
-            ptr::null_mut()
-        } else {
-            previous
+/// A container or a text whose content is still being read.
+struct Open {
+    kind: OpenKind,
+    /// The items, pairs or bytes that are to come.
+    left: usize,
+}
+
+enum OpenKind {
+    /// Its items are the last ones of the reader, from this one on.
+    Array(usize),
+    /// Its pairs are the last ones of the reader, from this one on.
+    Map(usize, Option<String>),
+    Text,
+    /// The type, and the length of the content.
+    Extension(i32, usize),
+}
+
+/// The longest extension that means something: a token.
+const EXTENSION_MAX: usize = crate::mpack::MPACK_MAX_TOKEN_LEN;
+
+/// Reads a value whose bytes come in pieces. What is complete lies in the arena; the items of containers that are
+/// still open wait here, so a length that a peer only claims takes no memory.
+#[derive(Default)]
+struct ObjectReader {
+    tokens: Reader,
+    open: Vec<Open>,
+    items: Vec<Object>,
+    pairs: Vec<ApiPair>,
+    bytes: Vec<u8>,
+}
+
+impl ObjectReader {
+    /// Reads on in `input`, which moves over what was read. The error is a status of msgpack: with `MPACK_EOF` the
+    /// value goes on in the next piece.
+    fn read(&mut self, input: &mut &[u8], arena: &mut Arena) -> Result<Object, i32> {
+        while !input.is_empty() {
+            let before = *input;
+            let (status, used, token) = read_slice(&mut self.tokens, before);
+            match status {
+                MPACK_OK => {}
+                MPACK_EOF => {
+                    *input = &before[used..];
+                    continue;
+                }
+                _ => return Err(MPACK_ERROR),
+            }
+            if self.open.len() == MPACK_MAX_OBJECT_DEPTH as usize {
+                return Err(MPACK_NOMEM);
+            }
+            *input = &before[used..];
+            let length = token.length as usize;
+            let kind = match token.kind {
+                CHUNK => {
+                    if let Some(value) = self.content(&before[..used], arena)
+                        && let Some(done) = self.deliver(value, arena)
+                    {
+                        return Ok(done);
+                    }
+                    continue;
+                }
+                ARRAY => OpenKind::Array(self.items.len()),
+                MAP => OpenKind::Map(self.pairs.len(), None),
+                STR | BIN => OpenKind::Text,
+                EXT => OpenKind::Extension(token_ext_type(token), length),
+                _ => {
+                    let value = token.decode_scalar_object().unwrap_or(nil());
+                    if let Some(done) = self.deliver(value, arena) {
+                        return Ok(done);
+                    }
+                    continue;
+                }
+            };
+            if length > 0 {
+                self.open.push(Open { kind, left: length });
+                continue;
+            }
+            let empty = match kind {
+                OpenKind::Array(_) => arena_array_of(Some(arena), &[]).into(),
+                OpenKind::Map(..) => arena_dict_of(Some(arena), 0, &[]).into(),
+                OpenKind::Text => text_object(arena.alloc_cstr(&[])),
+                OpenKind::Extension(..) => nil(),
+            };
+            if let Some(done) = self.deliver(empty, arena) {
+                return Ok(done);
+            }
+        }
+        Err(MPACK_EOF)
+    }
+
+    /// Takes the next bytes of the open text or extension. Gives its value when they are the last.
+    fn content(&mut self, chunk: &[u8], arena: &mut Arena) -> Option<Object> {
+        let open = self.open.last_mut().expect("bytes come after their head");
+        open.left -= chunk.len();
+        let extension = match open.kind {
+            OpenKind::Text => None,
+            OpenKind::Extension(kind, length) => Some((kind, length)),
+            _ => unreachable!("the head before bytes is that of a text or an extension"),
         };
-        let mut result = ptr::null_mut::<Object>();
-        let mut key = ptr::null_mut::<String>();
-        if parent.is_null() {
-            result = ptr::addr_of_mut!((*p).result);
-        } else {
-            match (*parent).token.kind {
-                ARRAY => {
-                    let object = (*parent).data[0].pointer.cast::<Object>();
-                    result = (*object).data.array.items.add((*parent).position);
-                }
-                MAP => {
-                    let object = (*parent).data[0].pointer.cast::<Object>();
-                    let pair = (*object).data.dict.items.add((*parent).position);
-                    if (*parent).key_visited == 0 {
-                        (*pair).key = String {
-                            data: ptr::null_mut(),
-                            size: 0,
-                        };
-                        key = ptr::addr_of_mut!((*pair).key);
-                    }
-                    result = ptr::addr_of_mut!((*pair).value);
-                }
-                STR | BIN | EXT => assert_eq!((*node).token.kind, CHUNK),
-                _ => std::process::abort(),
+        let kept = extension.is_none_or(|(_, length)| length <= EXTENSION_MAX);
+        let whole = open.left == 0 && self.bytes.is_empty();
+        if kept && !whole {
+            if self.bytes.is_empty() {
+                // The rest comes in pieces too: room for a usual one, not for what the length claims.
+                self.bytes.reserve((open.left + chunk.len()).min(1 << 20));
             }
+            self.bytes.extend_from_slice(chunk);
         }
-        let t = (*node).token;
-        if let Some(scalar) = t.decode_scalar_object() {
-            result.write(scalar);
-            return;
+        if open.left > 0 {
+            return None;
         }
-        match t.kind {
-            STR | BIN => {
-                let (s, _) = (*p).arena.alloc_cstr_uninit(t.length as usize);
-                if !key.is_null() {
-                    key.write(s);
-                } else {
-                    result.write(Object {
-                        kind: 4,
-                        data: ApiData { string: s },
-                    });
-                }
-                (*node).data[0].pointer = s.data.cast();
-            }
-            EXT => {
-                result.write(nil());
-                (*node).data[0].pointer = result.cast();
-            }
-            CHUNK => {
-                assert!(!parent.is_null());
-                let pt = (*parent).token;
-                let pos = (*parent).position;
-                let chunk = if t.length == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(t.data.chunk_ptr, t.length as usize)
-                };
-                if matches!(pt.kind, STR | BIN) {
-                    ptr::copy_nonoverlapping(
-                        chunk.as_ptr(),
-                        (*parent).data[0].pointer.cast::<u8>().add(pos),
-                        chunk.len(),
-                    );
-                } else {
-                    let res = (*parent).data[0].pointer.cast::<Object>();
-                    let end = pos + chunk.len();
-                    if end > (*p).extension.len() {
-                        res.write(nil());
-                        return;
+        self.open.pop();
+        let bytes = if whole { chunk } else { &self.bytes[..] };
+        let value = match extension {
+            None => text_object(arena.alloc_cstr(bytes)),
+            Some((kind, _)) if kept => decode_ext_object(kind, bytes),
+            Some(_) => nil(),
+        };
+        self.bytes.clear();
+        Some(value)
+    }
+
+    /// Puts a complete value into the container that is open, and gives the outermost one when that is complete.
+    fn deliver(&mut self, mut value: Object, arena: &mut Arena) -> Option<Object> {
+        loop {
+            let Some(open) = self.open.last_mut() else {
+                return Some(value);
+            };
+            match &mut open.kind {
+                OpenKind::Array(_) => self.items.push(value),
+                OpenKind::Map(_, key) => match key.take() {
+                    None => {
+                        *key = Some(key_text(&value));
+                        return None;
                     }
-                    (&mut (*p).extension)[pos..end].copy_from_slice(chunk);
-                    if end < pt.length as usize {
-                        return;
-                    }
-                    let ext_bytes = &(&(*p).extension)[..pt.length as usize];
-                    res.write(decode_ext_object(pt.data.ext_type, ext_bytes));
+                    Some(key) => self.pairs.push(ApiPair { key, value }),
+                },
+                _ => unreachable!("a text and an extension hold bytes only"),
+            }
+            open.left -= 1;
+            if open.left > 0 {
+                return None;
+            }
+            value = match self.open.pop()?.kind {
+                OpenKind::Array(start) => {
+                    let array = arena_array_of(Some(arena), &self.items[start..]);
+                    self.items.truncate(start);
+                    array.into()
                 }
-            }
-            ARRAY => {
-                let (array, _) = (*p).arena.alloc_array(t.length as usize);
-                result.write(Object {
-                    kind: 5,
-                    data: ApiData { array },
-                });
-                (*node).data[0].pointer = result.cast();
-            }
-            MAP => {
-                let dict = (*p).arena.alloc_dict(t.length as usize);
-                result.write(Object {
-                    kind: 6,
-                    data: ApiData { dict },
-                });
-                (*node).data[0].pointer = result.cast();
-            }
-            _ => {}
+                OpenKind::Map(start, _) => {
+                    let pairs = &self.pairs[start..];
+                    let dict = arena_dict_of(Some(arena), pairs.len(), pairs);
+                    self.pairs.truncate(start);
+                    dict.into()
+                }
+                _ => unreachable!("as above"),
+            };
         }
     }
 }
-extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
-/// # Safety
-/// Caller passes writable `Unpacker` storage.
-pub unsafe extern "C" fn reovim_unpacker_init(p: *mut Unpacker) {
-    // SAFETY: Caller passes valid writable `Unpacker` storage.
-    let u = unsafe { &mut *p };
-    let self_ptr: *mut Unpacker = u;
-    mpack_parser_init(&mut u.parser, 0);
-    u.parser.data.pointer = self_ptr.cast();
-    u.reader.reset();
-    u.unpack_error = Error {
-        kind: K_ERROR_TYPE_NONE,
-        message: ptr::null_mut(),
-    };
-    u.arena = Arena::new();
-    u.has_line = false;
+
+fn text_object(string: String) -> Object {
+    Object {
+        kind: 4,
+        data: ApiData { string },
+    }
+}
+
+/// The key of a pair. What is not a text counts as an empty one.
+fn key_text(value: &Object) -> String {
+    match ApiValue::decode(value) {
+        Some(ApiValue::String(text)) => *text,
+        _ => String {
+            data: core::ptr::null_mut(),
+            size: 0,
+        },
+    }
 }
 
 // Complete compact objects avoid parser stack initialization and walk callbacks.
@@ -648,294 +641,261 @@ pub fn unpack(bytes: &[u8], arena: &mut Arena, error: &mut Error) -> Object {
     if let Some(value) = compact_object(bytes, arena) {
         return value;
     }
-    let mut unpacker = Unpacker::default();
-    mpack_parser_init(&mut unpacker.parser, 0);
-    mem::swap(arena, &mut unpacker.arena);
-    let p = ptr::from_mut(&mut unpacker);
-    let mut data = bytes.as_ptr();
-    let mut size = bytes.len();
-    // SAFETY: `p` is alive until the parser is done, whose callbacks reach it by its data pointer, and
-    // `data` and `size` are the bytes that are left of `bytes`.
-    let status = unsafe {
-        (*p).parser.data.pointer = p.cast();
-        mpack_parse(&raw mut (*p).parser, &mut data, &mut size, enter, nop)
-    };
-    mem::swap(&mut unpacker.arena, arena);
-    if let Some(m) = unpack_status_message(status, size) {
+    let mut input = bytes;
+    let result = ObjectReader::default().read(&mut input, arena);
+    let status = result.err().unwrap_or(MPACK_OK);
+    if let Some(m) = unpack_status_message(status, input.len()) {
         set_error(error, K_ERROR_TYPE_EXCEPTION, m.to_bytes());
     }
-    unpacker.result
+    result.unwrap_or(nil())
 }
-fn header(u: &mut Unpacker) -> bool {
-    assert_eq!(u.unpack_error.kind, K_ERROR_TYPE_NONE);
-    let data = u.data;
-    let size = u.size;
-    // SAFETY: `u` is an initialized `Unpacker` with a valid input buffer `data[..size]`.
-    unsafe {
-        let slice = if size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(data, size)
-        };
-        let (parsed, next_ptr, next_len) =
-            InputCursor::with_slice(slice, |cursor| -> Result<(), i32> {
-                let t = cursor.next_token(&mut u.reader)?;
-                if t.kind != ARRAY || !(3..=4).contains(&t.length) {
-                    return Err(0);
-                }
-                let count = t.length;
-                let t = cursor.next_token(&mut u.reader)?;
-                let kind = t.as_u64().ok_or(0)? as u32;
-                if if count == 3 { kind != 2 } else { kind >= 2 } {
-                    return Err(0);
-                }
-                u.kind = kind as i32;
-                u.request = 0;
-                if kind != 2 {
-                    let t = cursor.next_token(&mut u.reader)?;
-                    u.request = t.as_u64().ok_or(0)? as u32;
-                }
-                if kind != 1 {
-                    let mut t = cursor.next_token(&mut u.reader)?;
-                    if !matches!(t.kind, STR | BIN) || t.length > 100 {
-                        return Err(0);
-                    }
-                    u.method_len = t.length as usize;
-                    if u.method_len > 0 {
-                        t = cursor.next_token(&mut u.reader)?;
-                        assert_eq!(t.kind, CHUNK);
-                    }
-                    if (t.length as usize) < u.method_len {
-                        return Err(1);
-                    }
-                    let name = if t.length == 0 {
-                        &[][..]
-                    } else {
-                        core::slice::from_raw_parts(t.data.chunk_ptr, t.length as usize)
-                    };
-                    u.handler = find_api_handler(name, &mut u.unpack_error);
+/// The kind of a message, its request number, and the handler of a request or notification.
+fn read_header(
+    cursor: &mut InputCursor<'_>,
+    reader: &mut Reader,
+    error: &mut Error,
+) -> Result<(u32, u32, Option<Handler>), i32> {
+    let t = cursor.next_token(reader)?;
+    if t.kind != ARRAY || !(3..=4).contains(&t.length) {
+        return Err(0);
+    }
+    let count = t.length;
+    let kind = cursor.next_token(reader)?.as_u64().ok_or(0)? as u32;
+    if if count == 3 { kind != 2 } else { kind >= 2 } {
+        return Err(0);
+    }
+    let request = match kind {
+        2 => 0,
+        _ => cursor.next_token(reader)?.as_u64().ok_or(0)? as u32,
+    };
+    if kind == 1 {
+        return Ok((kind, request, None));
+    }
+    let t = cursor.next_token(reader)?;
+    if !matches!(t.kind, STR | BIN) || t.length > 100 {
+        return Err(0);
+    }
+    let name = cursor.take_bytes(t.length as usize)?;
+    // The reader waits for the bytes that are taken already.
+    reader.reset();
+    Ok((kind, request, Some(find_api_handler(name, error))))
+}
+
+impl Unpacker {
+    fn invalid(&mut self, message: &[u8]) -> NoMessage {
+        set_error(self.unpack_error.slot(), K_ERROR_TYPE_VALIDATION, message);
+        self.fail()
+    }
+
+    fn fail(&mut self) -> NoMessage {
+        self.state = -1;
+        NoMessage::Invalid(mem::take(&mut self.unpack_error))
+    }
+
+    /// Reads the head of a message. One that is not complete is read again from its start.
+    fn read_header(&mut self, input: &mut &[u8]) -> Result<(), NoMessage> {
+        assert!(!self.unpack_error.has_error());
+        let mut cursor = InputCursor::new(input);
+        match read_header(&mut cursor, &mut self.header, self.unpack_error.slot()) {
+            Ok((kind, request, handler)) => {
+                *input = cursor.bytes;
+                self.kind = kind;
+                self.request = request;
+                if let Some(handler) = handler {
+                    self.handler = handler;
                 }
                 Ok(())
-            });
-        match parsed {
-            Ok(()) => {
-                u.data = next_ptr;
-                u.size = next_len;
-                true
             }
-            Err(1) => {
-                u.reader.reset();
-                false
+            Err(MPACK_EOF) => {
+                self.header.reset();
+                Err(NoMessage::Incomplete)
             }
-            Err(_) => {
-                crate::script::api_own::set_error(
-                    &mut u.unpack_error,
-                    K_ERROR_TYPE_VALIDATION,
-                    b"failed to decode msgpack",
-                );
-                u.state = -1;
-                false
-            }
+            Err(_) => Err(self.invalid(b"failed to decode msgpack")),
         }
     }
-}
-fn redraw(u: &mut Unpacker) -> bool {
-    let data = u.data;
-    let size = u.size;
-    let g = &mut u.line;
-    // SAFETY: `u` is an initialized `Unpacker` on the main thread with valid input `data[..size]`.
-    unsafe {
-        let slice = if size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(data, size)
-        };
-        let (parsed, _, _) = InputCursor::with_slice(slice, |cursor| -> Result<(), i32> {
-            if u.state == 10 {
-                u.events = cursor.read_typed(ARRAY)?.length as i32;
-            }
-            if matches!(u.state, 10 | 11) {
-                u.calls = cursor.read_typed(ARRAY)?.length as i32;
-                let old = u.calls;
-                u.calls = old.wrapping_sub(1);
-                if old == 0 {
-                    return Err(2);
-                }
-                let len = cursor.read_typed(STR)?.length as usize;
-                let name = cursor.take_bytes(len)?;
-                u.ui = ui_client_get_redraw_handler(name, None);
-                u.events = u.events.wrapping_sub(1);
-                cursor.checkpoint(&mut u.data, &mut u.size);
-                if !u
-                    .ui
-                    .function
-                    .is_some_and(|f| is_grid_line_handler(f as *const c_void))
-                {
-                    u.state = 12;
-                    return Ok(());
-                }
-                u.state = 14;
-                u.arena = Arena::new();
-            }
-            if u.state == 14 {
-                if cursor.read_typed(ARRAY)?.length as i32 != 5 {
-                    return Err(2);
-                }
-                for arg in &mut g.args {
-                    *arg = cursor.read_typed(UINT)?.as_low_i32().ok_or(2)?;
-                }
-                // Upstream casts to int and only asserts in debug builds; a count past
-                // i32::MAX can never be satisfied, so reject it as a decode error.
-                g.count = i32::try_from(cursor.read_typed(ARRAY)?.length).map_err(|_| 2)?;
-                g.cell = 0;
-                g.row.start(grid_line_buf_size());
-                g.attr = -1;
-                cursor.checkpoint(&mut u.data, &mut u.size);
-                u.state = 15;
-            }
-            if u.state == 15 {
-                while g.cell != g.count {
-                    assert!(g.cell < g.count);
-                    let count = cursor.read_typed(ARRAY)?.length as i32;
-                    if !(1..=3).contains(&count) {
-                        return Err(2);
-                    }
-                    let len = cursor.read_typed(STR)?.length as usize;
-                    let cell_bytes = cursor.take_bytes(len)?;
-                    let is_space = cell_bytes == b" ";
-                    let is_ascii_run = cell_bytes.iter().all(|&b| (0x20..0x7f).contains(&b));
-                    if count >= 2 {
-                        g.attr = cursor.read_typed(SINT)?.as_low_i32().ok_or(2)?;
-                    }
-                    let repeat = if count >= 3 {
-                        cursor.read_typed(UINT)?.as_low_i32().ok_or(2)?
-                    } else {
-                        1
-                    };
-                    g.clear = 0;
-                    if g.cell == g.count - 1 && is_space && repeat > 1 {
-                        g.clear = repeat;
-                    } else if repeat == 0
-                        && len >= 2
-                        && reovim_upcall_l6u_cl_ascii_runs_negotiated()
-                    {
-                        // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
-                        if !is_ascii_run {
-                            return Err(2);
-                        }
-                        g.row.push_ascii(cell_bytes, g.attr).ok_or(2)?;
-                    } else {
-                        let sc = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(
-                            cell_bytes.as_ptr(),
-                            cell_bytes.len(),
-                        );
-                        if repeat > 0 {
-                            let cell = Cell {
-                                data: sc,
-                                attr: g.attr,
-                            };
-                            g.row.push_repeated(cell, repeat as usize).ok_or(2)?;
-                        }
-                    }
-                    cursor.checkpoint(&mut u.data, &mut u.size);
-                    g.cell += 1;
-                }
-                u.state = 16;
-            }
-            if u.state == 16 {
-                g.wrap = cursor.read_typed(BOOL)?.as_bool().ok_or(2)?;
-                cursor.checkpoint(&mut u.data, &mut u.size);
-                return Ok(());
-            }
-            if u.state == 12 {
-                return Ok(());
-            }
-            std::process::abort();
-        });
-        match parsed {
-            Ok(()) => true,
-            Err(1) => false,
-            Err(_) => {
-                u.state = -1;
-                false
-            }
+
+    /// Reads on in the redraw events, up to the arguments of a call or the end of a line of the grid.
+    fn read_redraw(&mut self, input: &mut &[u8]) -> Result<(), i32> {
+        let mut cursor = InputCursor::new(input);
+        let g = &mut self.line;
+        if self.state == 10 {
+            self.events = cursor.read_typed(ARRAY)?.length as i32;
         }
+        if matches!(self.state, 10 | 11) {
+            let calls = cursor.read_typed(ARRAY)?.length as i32;
+            self.calls = calls.wrapping_sub(1);
+            if calls == 0 {
+                return Err(MPACK_ERROR);
+            }
+            let len = cursor.read_typed(STR)?.length as usize;
+            let name = cursor.take_bytes(len)?;
+            let ui = ui_client_get_redraw_handler(name);
+            self.events = self.events.wrapping_sub(1);
+            *input = cursor.bytes;
+            let is_line = name == b"grid_line";
+            self.ui = Some(ui);
+            if !is_line {
+                self.state = 12;
+                return Ok(());
+            }
+            self.state = 14;
+        }
+        if self.state == 14 {
+            if cursor.read_typed(ARRAY)?.length as i32 != 5 {
+                return Err(MPACK_ERROR);
+            }
+            for arg in &mut g.args {
+                *arg = cursor.read_typed(UINT)?.as_low_i32().ok_or(MPACK_ERROR)?;
+            }
+            // Upstream casts to int and only asserts in debug builds; a count past
+            // i32::MAX can never be satisfied, so reject it as a decode error.
+            g.count = i32::try_from(cursor.read_typed(ARRAY)?.length).map_err(|_| MPACK_ERROR)?;
+            g.cell = 0;
+            g.row.start(grid_line_buf_size());
+            g.attr = -1;
+            *input = cursor.bytes;
+            self.state = 15;
+        }
+        if self.state == 15 {
+            while g.cell != g.count {
+                assert!(g.cell < g.count);
+                read_cell(&mut cursor, g)?;
+                *input = cursor.bytes;
+                g.cell += 1;
+            }
+            self.state = 16;
+        }
+        if self.state == 16 {
+            g.wrap = cursor.read_typed(BOOL)?.as_bool().ok_or(MPACK_ERROR)?;
+            *input = cursor.bytes;
+        }
+        Ok(())
     }
-}
-/// # Safety
-/// Caller passes an initialized `Unpacker` on the main thread.
-pub unsafe extern "C" fn reovim_unpacker_advance(p: *mut Unpacker) -> bool {
-    // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
-    unsafe {
-        assert!((*p).state >= 0);
-        (*p).has_line = false;
-        if (*p).state == 0 {
-            if !header(&mut *p) {
-                return false;
-            }
-            if (*p).kind == 2 && (*p).handler.role == Role::Redraw {
-                (*p).kind = 3;
-                (*p).state = 10;
+
+    /// Gives the storage of a line back, for the next one.
+    pub fn reuse_line(&mut self, line: GridEvent) {
+        self.line = line;
+    }
+
+    /// Reads the next message from `input`, which moves over what was read. Not to be called after
+    /// [`NoMessage::Invalid`].
+    pub fn next_message(&mut self, input: &mut &[u8]) -> Result<Message, NoMessage> {
+        assert!(self.state >= 0);
+        if self.state == 0 {
+            self.read_header(input)?;
+            self.state = if self.kind == 2 && self.handler.role == Role::Redraw {
+                10
+            } else if self.kind == 1 {
+                1
             } else {
-                (*p).state = if (*p).kind == 1 { 1 } else { 2 };
-                (*p).arena = Arena::new();
-            }
+                2
+            };
+            self.arena = Arena::new();
         }
-        let mut ready = false;
-        if (*p).state >= 10 && (*p).state != 13 {
-            if !redraw(&mut *p) {
-                return false;
+        if self.state >= 10 && self.state != 13 {
+            match self.read_redraw(input) {
+                Ok(()) => {}
+                Err(MPACK_EOF) => return Err(NoMessage::Incomplete),
+                // As in Neovim this has no text of its own.
+                Err(_) => return Err(self.fail()),
             }
-            if (*p).state == 16 {
-                (*p).has_line = true;
-                ready = true;
-            } else {
-                assert_eq!((*p).state, 12);
-                (*p).arena = Arena::new();
-                (*p).state = 13;
+            if self.state == 16 {
+                self.next_call();
+                return Ok(Message::Line(mem::take(&mut self.line)));
             }
+            self.arena = Arena::new();
+            self.state = 13;
         }
         loop {
-            if !ready {
-                let status = mpack_parse(
-                    ptr::addr_of_mut!((*p).parser),
-                    ptr::addr_of_mut!((*p).data),
-                    ptr::addr_of_mut!((*p).size),
-                    enter,
-                    nop,
-                );
-                if status == 1 {
-                    return false;
-                }
-                if status != 0 {
-                    crate::script::api_own::set_error(
-                        &mut (*p).unpack_error,
-                        K_ERROR_TYPE_VALIDATION,
-                        b"failed to parse msgpack",
-                    );
-                    (*p).state = -1;
-                    return false;
-                }
+            let value = match self.value.read(input, &mut self.arena) {
+                Ok(value) => value,
+                Err(MPACK_EOF) => return Err(NoMessage::Incomplete),
+                Err(_) => return Err(self.invalid(b"failed to parse msgpack")),
+            };
+            if self.state == 1 {
+                self.error = Some(value);
+                self.state = 2;
+                continue;
             }
-            match (*p).state {
-                1 => {
-                    (*p).error = (*p).result;
-                    (*p).state = 2;
-                    ready = false;
-                    continue;
-                }
-                2 => (*p).state = 0,
-                13 | 16 => {
-                    let (calls, state) =
-                        next_redraw_advance_state((*p).state, (*p).calls, (*p).events);
-                    (*p).calls = calls;
-                    (*p).state = state;
-                }
-                _ => std::process::abort(),
+            let arena = mem::take(&mut self.arena);
+            if self.state == 13
+                && let Some(event) = self.ui
+            {
+                self.next_call();
+                return Ok(Message::Redraw {
+                    event,
+                    args: value,
+                    arena,
+                });
             }
-            return true;
+            self.state = 0;
+            let request = self.request;
+            if self.kind == 1 {
+                let error = self.error.take().filter(|error| error.kind != 0);
+                return Ok(Message::Response {
+                    request,
+                    errored: error.is_some(),
+                    result: error.unwrap_or(value),
+                    arena,
+                });
+            }
+            return Ok(Message::Request {
+                notification: self.kind == 2,
+                request,
+                handler: self.handler,
+                args: value,
+                error: mem::take(&mut self.unpack_error),
+                arena,
+            });
         }
     }
+
+    /// One call of a redraw event is read.
+    fn next_call(&mut self) {
+        (self.calls, self.state) = next_redraw_advance_state(self.state, self.calls, self.events);
+    }
+}
+
+/// Reads one cell of a line, with what it repeats.
+fn read_cell(cursor: &mut InputCursor<'_>, g: &mut GridEvent) -> Result<(), i32> {
+    let count = cursor.read_typed(ARRAY)?.length as i32;
+    if !(1..=3).contains(&count) {
+        return Err(MPACK_ERROR);
+    }
+    let len = cursor.read_typed(STR)?.length as usize;
+    let cell_bytes = cursor.take_bytes(len)?;
+    let is_space = cell_bytes == b" ";
+    let is_ascii_run = cell_bytes.iter().all(|&b| (0x20..0x7f).contains(&b));
+    if count >= 2 {
+        g.attr = cursor.read_typed(SINT)?.as_low_i32().ok_or(MPACK_ERROR)?;
+    }
+    let repeat = if count >= 3 {
+        cursor.read_typed(UINT)?.as_low_i32().ok_or(MPACK_ERROR)?
+    } else {
+        1
+    };
+    g.clear = 0;
+    if g.cell == g.count - 1 && is_space && repeat > 1 {
+        g.clear = repeat;
+    } else if repeat == 0 && len >= 2 && reovim_upcall_l6u_cl_ascii_runs_negotiated() {
+        // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
+        if !is_ascii_run {
+            return Err(MPACK_ERROR);
+        }
+        g.row.push_ascii(cell_bytes, g.attr).ok_or(MPACK_ERROR)?;
+    } else {
+        // SAFETY: the call reads the bytes that it gets with their length.
+        let data = unsafe {
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell_bytes.as_ptr(), len)
+        };
+        if repeat > 0 {
+            let cell = Cell { data, attr: g.attr };
+            g.row
+                .push_repeated(cell, repeat as usize)
+                .ok_or(MPACK_ERROR)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1029,9 +989,7 @@ mod tests {
         let uint_tok = Token {
             kind: UINT,
             length: 4,
-            data: TokenData {
-                value: Value { lo: 42, hi: 0 },
-            },
+            value: Value { lo: 42, hi: 0 },
         };
         assert_eq!(uint_tok.as_u64(), Some(42));
         assert_eq!(uint_tok.as_bool(), None);
@@ -1041,27 +999,21 @@ mod tests {
         let sint_tok = Token {
             kind: SINT,
             length: 1,
-            data: TokenData {
-                value: Value { lo: 0xff, hi: 0 },
-            },
+            value: Value { lo: 0xff, hi: 0 },
         };
         assert_eq!(sint_tok.as_u64(), None);
 
         let bool_tok = Token {
             kind: BOOL,
             length: 1,
-            data: TokenData {
-                value: Value { lo: 1, hi: 0 },
-            },
+            value: Value { lo: 1, hi: 0 },
         };
         assert_eq!(bool_tok.as_bool(), Some(true));
 
         let arr_tok = Token {
             kind: ARRAY,
             length: 3,
-            data: TokenData {
-                value: Value { lo: 0, hi: 0 },
-            },
+            value: Value { lo: 0, hi: 0 },
         };
         assert!(arr_tok.scalar_value().is_none());
         assert!(arr_tok.decode_scalar_object().is_none());
@@ -1168,13 +1120,75 @@ mod tests {
         assert_eq!(t.length, 0);
         assert_eq!(t.as_u64(), None);
 
-        let parser = default_parser();
-        assert_eq!(parser.size, 0);
-        assert_eq!(parser.items.len(), 33);
         let unpacker = Unpacker::default();
         assert_eq!(unpacker.state, 0);
-        assert_eq!(unpacker.result.kind, 0);
-        assert_eq!(unpacker.unpack_error.kind, K_ERROR_TYPE_NONE);
-        assert!(!unpacker.has_line);
+        assert!(!unpacker.unpack_error.has_error());
+    }
+
+    /// Reads `bytes` in pieces of `size`, and shows the value.
+    fn read_in_pieces(bytes: &[u8], size: usize) -> Result<std::string::String, i32> {
+        let mut arena = Arena::new();
+        let mut reader = ObjectReader::default();
+        for piece in bytes.chunks(size) {
+            let mut input = piece;
+            match reader.read(&mut input, &mut arena) {
+                Ok(value) => return Ok(shown(&value)),
+                Err(MPACK_EOF) => assert!(input.is_empty()),
+                Err(status) => return Err(status),
+            }
+        }
+        Err(MPACK_EOF)
+    }
+
+    fn shown(value: &Object) -> std::string::String {
+        use crate::script::api_value::{array_items, dict_pairs, text_bytes};
+        let text =
+            |text: &String| std::string::String::from_utf8_lossy(text_bytes(text)).into_owned();
+        match ApiValue::decode(value) {
+            Some(ApiValue::Integer(number)) => number.to_string(),
+            Some(ApiValue::String(string)) => format!("'{}'", text(string)),
+            Some(ApiValue::Array(array)) => {
+                let items: Vec<_> = array_items(array).iter().map(shown).collect();
+                format!("[{}]", items.join(","))
+            }
+            Some(ApiValue::Dict(dict)) => {
+                let pair = |pair: &ApiPair| format!("{}={}", text(&pair.key), shown(&pair.value));
+                let pairs: Vec<_> = dict_pairs(dict).iter().map(pair).collect();
+                format!("{{{}}}", pairs.join(","))
+            }
+            Some(ApiValue::Buffer(number)) => format!("buffer {number}"),
+            _ => "nil".into(),
+        }
+    }
+
+    #[test]
+    fn a_value_is_the_same_in_pieces_of_any_size() {
+        // [1, {"ab": [[], "xyz", {}], 5: 7, "": ""}, buffer 300, an extension that is too long, 2]
+        let mut bytes = vec![
+            0x95, 1, 0x83, 0xa2, b'a', b'b', 0x93, 0x90, 0xa3, b'x', b'y', b'z', 0x80,
+        ];
+        bytes.extend([5, 7, 0xa0, 0xa0, 0xc7, 3, 0, 0xcd, 1, 44, 0xc7, 10, 0]);
+        bytes.extend([9; 10]);
+        bytes.push(2);
+        let whole = "[1,{ab=[[],'xyz',{}],=7,=''},buffer 300,nil,2]";
+        for size in 1..=bytes.len() {
+            assert_eq!(read_in_pieces(&bytes, size).as_deref(), Ok(whole), "{size}");
+        }
+        assert_eq!(read_in_pieces(&bytes[..bytes.len() - 1], 4), Err(MPACK_EOF));
+        assert_eq!(read_in_pieces(&[0x92, 1, 0xc1], 3), Err(MPACK_ERROR));
+    }
+
+    #[test]
+    fn a_value_is_at_most_32_deep() {
+        let nested = |depth: usize, last: &[u8]| {
+            let mut bytes = vec![0x91; depth];
+            bytes.extend(last);
+            read_in_pieces(&bytes, 3)
+        };
+        assert!(nested(31, &[1]).is_ok());
+        assert_eq!(nested(32, &[1]), Err(MPACK_NOMEM));
+        assert!(nested(30, &[0xa1, b'x']).is_ok());
+        assert_eq!(nested(31, &[0xa1, b'x']), Err(MPACK_NOMEM));
+        assert!(nested(31, &[0xa0]).is_ok());
     }
 }

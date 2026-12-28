@@ -33,7 +33,6 @@ callback!(reovim_api_direct_copy_array,safe,(value:Array,arena:Option<&mut Arena
 callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
 callback!(reovim_api_direct_dict_check_writable,(dict:*mut VimDict,key:String,delete:bool,error:*mut Error)->*mut DictItem,{crate::value::owned::OwnedDict::share_raw(dict).map(Variables::from).and_then(|mut variables|variables.writable_item(&key,delete,&mut *error).ok().flatten().map(core::ptr::from_mut)).unwrap_or(core::ptr::null_mut())});
 callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::sctx(id)});
-callback!(reovim_api_direct_remote_ui_flush_pending_data,(remote:*mut ui::RemoteUi)->(),{ui::pending(&mut *remote)});
 callback!(reovim_api_direct_remote_ui_disconnect,(id:u64,error:*mut Error,error_exit:bool)->(),{ui::disconnect(id,error.as_mut(),error_exit)});
 callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut Error)->i32,{vim::create_buffer(listed,scratch,&mut *error)});
 callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool,error:*mut Error)->bool,{helpers::bool_object(&ret,b"provider %s retval",default_true,&mut *error)});

@@ -51,7 +51,7 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
 }
 type Channel = *mut c_void;
-const CHANNEL_SIZE: usize = 2008;
+const CHANNEL_SIZE: usize = 2000;
 const REFS: usize = 8;
 const EVENTS_OFFSET: usize = 16;
 const KIND: usize = 24;
@@ -61,12 +61,12 @@ pub const STDIO_IN: usize = 32;
 pub const STDIO_OUT: usize = 496;
 const ERR_CLOSED: usize = 32;
 const IS_RPC: usize = 1752;
-const DATA_READER: usize = 1856;
-const ERR_READER: usize = 1920;
-const EXIT_CALLBACK: usize = 1984;
-const EXIT_STATUS: usize = 2000;
-const BUSY: usize = 2004;
-const SCHEDULED: usize = 2005;
+const DATA_READER: usize = 1848;
+const ERR_READER: usize = 1912;
+const EXIT_CALLBACK: usize = 1976;
+const EXIT_STATUS: usize = 1992;
+const BUSY: usize = 1996;
+const SCHEDULED: usize = 1997;
 const LIST_LEN: isize = -3;
 const CHAN_OPEN: i32 = 24;
 const CHAN_INFO: i32 = 23;
@@ -75,7 +75,7 @@ pub const INTERNAL_CB: usize = 32;
 pub const INTERNAL_CLOSED: usize = 36;
 pub const DETACH: usize = 1753;
 pub const RPC_OFFSET: usize = 1760;
-pub const TERM: usize = 1848;
+pub const TERM: usize = 1840;
 pub const NO_REF: i32 = -2;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 
@@ -129,7 +129,7 @@ const _: () = {
     assert!(below::ID == ID && below::EVENTS == EVENTS_OFFSET && below::KIND == KIND);
     assert!(below::INTERNAL_CB == INTERNAL_CB && below::INTERNAL_CLOSED == INTERNAL_CLOSED);
     assert!(below::PROCESS == PROCESS && below::IS_RPC == IS_RPC && below::DETACH == DETACH);
-    assert!(below::RPC_OFFSET == RPC_OFFSET && below::TERM == TERM);
+    assert!(below::TERM == TERM);
     assert!(below::READERS[0] == DATA_READER && below::READERS[1] == ERR_READER);
     assert!(below::EXIT_CALLBACK == EXIT_CALLBACK);
     assert!(PROCESS == ERR_CLOSED);

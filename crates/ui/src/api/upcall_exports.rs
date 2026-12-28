@@ -116,7 +116,7 @@ upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_command, (command: Strin
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (listed: bool, scratch: bool, error: *mut Error) -> i32, super::incoming::reovim_api_direct_nvim_create_buf(listed, scratch, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_connect, (id: u64, address: *mut u8, error: *mut Error), super::incoming::reovim_api_direct_remote_ui_connect(id, address, error));
 upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect, (id: u64, error: *mut Error, error_exit: bool), super::incoming::reovim_api_direct_remote_ui_disconnect(id, error, error_exit));
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data, (remote: *mut c_void), super::incoming::reovim_api_direct_remote_ui_flush_pending_data(remote.cast()));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data, safe, (id: u64), super::ui::finish_partial_event(id));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste, (text: String, arena: *mut Arena, error: *mut Error), super::incoming::reovim_api_indirect_reovim_buffer_paste(text, arena, error));
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute,

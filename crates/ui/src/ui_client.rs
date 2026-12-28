@@ -495,7 +495,16 @@ pub fn reovim_ui_client_set_size(width: i32, height: i32) {
     }
     with_client_state(|s| s.set_size(width, height));
 }
-ffi_entry!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,{let _=error;let bytes=if length==0||name.is_null(){&[][..]}else{core::slice::from_raw_parts(name,length)};let hash=retired::ui_client_handler_hash_bytes(bytes);if hash<0{Handler{name:ptr::null(),function:None}}else{crate::ui_client::retired::EVENT_HANDLERS.0[hash as usize]}});
+/// The handler of the redraw event `name`. Without a function when there is no such event.
+pub fn reovim_ui_client_get_redraw_handler(name: &[u8]) -> Handler {
+    usize::try_from(retired::ui_client_handler_hash_bytes(name)).map_or(
+        Handler {
+            name: ptr::null(),
+            function: None,
+        },
+        |hash| retired::EVENT_HANDLERS.0[hash],
+    )
+}
 ffi_entry!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,{let _=(channel,args,arena);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
 pub fn reovim_ui_client_dict2hlattrs(d: ApiDict, rgb: bool) -> HlAttrs {
     attributes(d, rgb)

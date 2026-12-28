@@ -49,7 +49,6 @@ pub mod ui_client;
 /// Link-time downcall shims for `tui` and `ui_client` (called by `reovim-state`).
 #[allow(improper_ctypes_definitions)]
 pub mod upcall_exports {
-    use crate::script::api_object::ApiError;
     use crate::tui::{retired as tuir, with_active};
     use crate::ui_client as uc;
     use crate::ui_client::retired as ucr;
@@ -94,13 +93,8 @@ pub mod upcall_exports {
         ucr::ui_client_attach_to_restarted_server();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_get_redraw_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_get_redraw_handler(
-        a: *const u8,
-        b: usize,
-        c: *mut ApiError,
-    ) -> UiClientHandler {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_get_redraw_handler(a, b, c) }
+    pub fn reovim_upcall_l6u_cl_get_redraw_handler(name: &[u8]) -> UiClientHandler {
+        ucr::ui_client_get_redraw_handler(name)
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_stop")]
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
@@ -120,13 +114,6 @@ pub mod upcall_exports {
     #[unsafe(export_name = "reovim_upcall_l6u_cl_event_raw_line")]
     pub fn reovim_upcall_l6u_cl_event_raw_line(line: &crate::event::unpacker::GridEvent) {
         ucr::ui_client_event_raw_line(line);
-    }
-    #[unsafe(export_name = "reovim_upcall_l6u_is_grid_line_handler")]
-    pub extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(a: *const c_void) -> bool {
-        core::ptr::eq(
-            a,
-            ucr::ui_client_event_grid_line as *const () as *const c_void,
-        )
     }
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {

@@ -5,7 +5,7 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
 use crate::event::unpacker::GridEvent;
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
-use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
+use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use core::ffi::c_void;
 use reovim_base::screen_grid::LineSpan;
@@ -13,8 +13,6 @@ type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
 type CV = *const c_void;
-type E = *mut ApiError;
-type U = *const u8;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -50,6 +48,7 @@ unsafe extern "Rust" {
         list: &mut crate::value::List,
     ) -> bool;
     pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
+    pub safe fn reovim_upcall_l6u_cl_get_redraw_handler(name: &[u8]) -> UiClientHandler;
     /// Sends the cells `start..end` of a row of `grid`, and that `end..clear` is empty, to the UIs.
     pub safe fn reovim_upcall_l6u_line(
         grid: &ScreenGrid,
@@ -158,14 +157,11 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6u_cl_attach_to_restarted_server();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_cl_get_redraw_handler(a: U, b: usize, c: E) -> UiClientHandler;
-    #[cfg(not(test))]
     pub safe fn reovim_upcall_l6u_cl_stop();
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6u_cl_run() -> !;
     #[cfg(not(test))]
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
     #[cfg(not(test))]
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6u_syn_get_stack_item(a0: i32) -> i32;
@@ -306,11 +302,7 @@ mod ui_client_test_stubs {
         false
     }
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_get_redraw_handler(
-        _: U,
-        _: usize,
-        _: E,
-    ) -> UiClientHandler {
+    pub fn reovim_upcall_l6u_cl_get_redraw_handler(_: &[u8]) -> UiClientHandler {
         unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
     }
     pub extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {}
@@ -324,9 +316,6 @@ mod ui_client_test_stubs {
     }
     pub fn reovim_upcall_l6u_cl_event_raw_line(_: &GridEvent) {}
     pub fn reovim_upcall_l6u_line(_: &ScreenGrid, _: i32, _: bool, _: LineSpan, _: i32, _: bool) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
-        false
-    }
     pub fn reovim_upcall_l6u_c_hl_group_set(_: &core::ffi::CStr, _: I) {}
     pub fn reovim_upcall_l6u_c_hl_attr_define(_: N, _: HlAttrs) {}
 }

@@ -2,26 +2,16 @@
 use crate::script::api_object::{
     ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair, ApiString as String,
 };
-use core::{ffi::c_void, ptr};
 
-#[repr(C)]
-pub struct Buffer {
-    pub start: *mut u8,
-    pub cursor: *mut u8,
-    pub end: *mut u8,
-    pub data: *mut c_void,
-    pub integer: i64,
-    pub flush: unsafe extern "C" fn(*mut Buffer),
+/// Where packed bytes go: a buffer that is sent when it has no more room.
+pub trait Sink {
+    /// The bytes that are sent at once are never more than these.
+    const LIMIT: usize;
+    fn packed(&self) -> &Vec<u8>;
+    fn packed_mut(&mut self) -> &mut Vec<u8>;
+    /// Sends the bytes, and leaves the buffer empty.
+    fn flush(&mut self);
 }
-
-impl Buffer {
-    #[inline]
-    fn room(&self) -> usize {
-        self.end.addr().saturating_sub(self.cursor.addr())
-    }
-}
-
-pub type Host = u8;
 
 /// Encodes a 32-bit unsigned integer into `buf`, returning bytes written (`1..=5`).
 #[inline]
@@ -200,34 +190,24 @@ pub fn encode_container_header(len: u32, map: bool, buf: &mut [u8; 5]) -> usize 
     }
 }
 
-/// Safe Rust writer facade over a C-ABI `Buffer` (`start <= cursor <= end`, `flush` callback).
-pub(crate) struct PackWriter<'a> {
-    buf: &'a mut Buffer,
+/// Packs values into a [`Sink`]. Every value leaves 18 bytes of room behind it, for the head of the next one.
+struct PackWriter<'a, S: Sink> {
+    sink: &'a mut S,
 }
 
-impl<'a> PackWriter<'a> {
-    /// Wraps a live `Buffer` reference.
-    ///
-    /// # Safety
-    /// `buf` must maintain `start <= cursor <= end` and a valid `flush` callback for `'a`.
-    #[inline]
-    pub(crate) unsafe fn new(buf: &'a mut Buffer) -> Self {
-        Self { buf }
-    }
-
+impl<S: Sink> PackWriter<'_, S> {
     #[inline]
     fn room(&self) -> usize {
-        self.buf.room()
+        S::LIMIT.saturating_sub(self.sink.packed().len())
     }
 
     #[inline]
     fn flush(&mut self) {
-        // SAFETY: `PackWriter` invariant guarantees `self.buf.flush` is valid for `self.buf`.
-        unsafe { (self.buf.flush)(self.buf) };
+        self.sink.flush();
     }
 
     #[inline]
-    pub(crate) fn ensure_room(&mut self) {
+    fn ensure_room(&mut self) {
         if self.room() < 18 {
             self.flush();
         }
@@ -240,19 +220,12 @@ impl<'a> PackWriter<'a> {
 
     #[inline]
     fn write_slice(&mut self, value: &[u8]) {
-        if value.is_empty() {
-            return;
-        }
         debug_assert!(self.room() >= value.len());
-        // SAFETY: Caller ensured at least `value.len()` bytes of room non-overlapping with `value`.
-        unsafe {
-            ptr::copy_nonoverlapping(value.as_ptr(), self.buf.cursor, value.len());
-            self.buf.cursor = self.buf.cursor.add(value.len());
-        }
+        self.sink.packed_mut().extend_from_slice(value);
     }
 
     #[inline]
-    pub(crate) fn write_raw(&mut self, data: &[u8]) {
+    fn write_raw(&mut self, data: &[u8]) {
         let mut pos = 0;
         while pos < data.len() {
             let remaining = self.room();
@@ -288,7 +261,7 @@ impl<'a> PackWriter<'a> {
     }
 
     #[inline]
-    pub(crate) fn write_str(&mut self, data: &[u8]) {
+    fn write_str(&mut self, data: &[u8]) {
         self.write_string_header(data.len());
         self.write_raw(data);
     }
@@ -301,7 +274,7 @@ impl<'a> PackWriter<'a> {
     }
 
     #[inline]
-    pub(crate) fn write_handle(&mut self, kind: i32, value: i32) {
+    fn write_handle(&mut self, kind: i32, value: i32) {
         let mut scratch = [0u8; 12];
         let n = encode_handle(kind, value, &mut scratch);
         self.write_slice(&scratch[..n]);
@@ -429,7 +402,7 @@ fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
 
 #[inline]
 fn consume_lua_ref(lua_ref: &mut i32) {
-    super::packer_retired::api_free_luaref(*lua_ref);
+    crate::upcalls::reovim_lua_free_ref(*lua_ref);
     *lua_ref = super::packer_retired::LUA_NOREF;
 }
 
@@ -441,26 +414,14 @@ fn consume_script_ref(value: &mut Object) {
     value.kind = 0;
 }
 
-/// # Safety
-/// `data[..len]` is readable and `buffer` is a live `Buffer`.
-pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
-    let slice = if len == 0 || data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `data` is valid for `len` bytes for this FFI call.
-        unsafe { core::slice::from_raw_parts(data, len) }
-    };
-    // SAFETY: Caller guarantees `buffer` points to a valid mutable `Buffer` with `cursor <= end`.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    writer.write_raw(slice);
+/// Packs `bytes` as they are.
+pub fn pack_raw(bytes: &[u8], sink: &mut impl Sink) {
+    PackWriter { sink }.write_raw(bytes);
 }
 
-/// # Safety
-/// `value` is readable and `buffer` is a live `Buffer` with at least 5 bytes of header room.
-pub unsafe extern "C" fn reovim_rpc_mpack_str(value: String, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `buffer` is live with header room and `value.data[..value.size]` is readable.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    writer.write_str(api_string_bytes(value));
+/// Packs a text.
+pub fn pack_str(text: &[u8], sink: &mut impl Sink) {
+    PackWriter { sink }.write_str(text);
 }
 
 enum Frame<'a> {
@@ -515,10 +476,10 @@ impl<'a> SmallFrameStack<'a> {
 }
 
 #[inline(never)]
-fn pack_object_inner<'a>(
+fn pack_object_inner<'a, S: Sink>(
     current: &'a mut Object,
     mut active: Option<Frame<'a>>,
-    writer: &mut PackWriter<'_>,
+    writer: &mut PackWriter<'_, S>,
 ) {
     let mut stack = SmallFrameStack::new();
     let mut next = Some(current);
@@ -592,7 +553,7 @@ fn pack_object_inner<'a>(
 }
 
 #[inline]
-fn emit_primitive(value: &Object, writer: &mut PackWriter<'_>) -> bool {
+fn emit_primitive<S: Sink>(value: &Object, writer: &mut PackWriter<'_, S>) -> bool {
     match view_object(value) {
         ObjectView::Nil => writer.write_byte(0xc0),
         ObjectView::Boolean(b) => writer.write_byte(0xc2 | u8::from(b)),
@@ -604,7 +565,7 @@ fn emit_primitive(value: &Object, writer: &mut PackWriter<'_>) -> bool {
 }
 
 #[inline]
-fn pack_array_prefix(items: &[Object], writer: &mut PackWriter<'_>) -> usize {
+fn pack_array_prefix<S: Sink>(items: &[Object], writer: &mut PackWriter<'_, S>) -> usize {
     let mut index = 0;
     while index < items.len() && writer.room() >= 18 {
         if !emit_primitive(&items[index], writer) {
@@ -644,7 +605,7 @@ fn leaf_fits(value: &Object, room: usize) -> bool {
 }
 
 #[inline]
-fn emit_leaf(value: &Object, writer: &mut PackWriter<'_>) {
+fn emit_leaf<S: Sink>(value: &Object, writer: &mut PackWriter<'_, S>) {
     match view_object(value) {
         ObjectView::String(s) => writer.write_str_ready(s),
         ObjectView::Array(items) => {
@@ -668,7 +629,7 @@ fn emit_leaf(value: &Object, writer: &mut PackWriter<'_>) {
 // A string run uses one type/capacity classification per element. Keep this
 // dispatcher out of the existing empty/handle/general leaf loop.
 #[inline(never)]
-fn pack_array_strings(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
+fn pack_array_strings<S: Sink>(mut items: &mut [Object], writer: &mut PackWriter<'_, S>) {
     while !items.is_empty() {
         let room = writer.room();
         if room >= 23
@@ -688,7 +649,7 @@ fn pack_array_strings(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
 }
 
 #[inline(never)]
-fn pack_array_remainder(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
+fn pack_array_remainder<S: Sink>(mut items: &mut [Object], writer: &mut PackWriter<'_, S>) {
     let room = writer.room();
     if let Some(first) = items.first()
         && room >= 23
@@ -730,7 +691,7 @@ fn pack_array_remainder(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
 }
 
 #[inline]
-fn pack_dict_prefix(pairs: &[KeyValuePair], writer: &mut PackWriter<'_>) -> usize {
+fn pack_dict_prefix<S: Sink>(pairs: &[KeyValuePair], writer: &mut PackWriter<'_, S>) -> usize {
     let mut index = 0;
     while index < pairs.len() {
         let pair = &pairs[index];
@@ -748,7 +709,7 @@ fn pack_dict_prefix(pairs: &[KeyValuePair], writer: &mut PackWriter<'_>) -> usiz
 }
 
 #[inline(never)]
-fn pack_dict_remainder(mut pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_>) {
+fn pack_dict_remainder<S: Sink>(mut pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_, S>) {
     while let Some((pair, rest)) = pairs.split_first_mut() {
         let room = writer.room();
         let key = api_string_bytes(pair.key);
@@ -767,7 +728,7 @@ fn pack_dict_remainder(mut pairs: &mut [KeyValuePair], writer: &mut PackWriter<'
 }
 
 #[inline(never)]
-fn pack_dictionary_ready(pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_>) {
+fn pack_dictionary_ready<S: Sink>(pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_, S>) {
     writer.write_container_header(pairs.len() as u32, true);
     let consumed = pack_dict_prefix(pairs, writer);
     if consumed < pairs.len() {
@@ -777,7 +738,7 @@ fn pack_dictionary_ready(pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_>
 
 // Keep nil's established entry free of the traversal/scalar dispatch frame.
 #[inline(never)]
-fn pack_object_ready(value: &mut Object, writer: &mut PackWriter<'_>) {
+fn pack_object_ready<S: Sink>(value: &mut Object, writer: &mut PackWriter<'_, S>) {
     match view_object_mut(value) {
         ObjectViewMut::Boolean(b) => writer.write_byte(0xc2 | u8::from(b)),
         ObjectViewMut::Integer(i) => writer.write_integer(i),
@@ -796,7 +757,7 @@ fn pack_object_ready(value: &mut Object, writer: &mut PackWriter<'_>) {
     }
 }
 
-pub(crate) fn pack_object(value: &mut Object, writer: &mut PackWriter<'_>) {
+fn pack_object<S: Sink>(value: &mut Object, writer: &mut PackWriter<'_, S>) {
     // Nil bypasses even the call frame and host-dependent scalar dispatch.
     if value.kind == 0 && writer.room() >= 18 {
         writer.write_byte(0xc0);
@@ -858,7 +819,7 @@ pub(crate) fn pack_object(value: &mut Object, writer: &mut PackWriter<'_>) {
     pack_object_ready(value, writer);
 }
 
-fn pack_object_array(items: &mut [Object], writer: &mut PackWriter<'_>) {
+fn pack_object_array<S: Sink>(items: &mut [Object], writer: &mut PackWriter<'_, S>) {
     writer.write_container_header(items.len() as u32, false);
     let consumed = pack_array_prefix(items, writer);
     if consumed < items.len() {
@@ -866,40 +827,18 @@ fn pack_object_array(items: &mut [Object], writer: &mut PackWriter<'_>) {
     }
 }
 
-/// # Safety
-/// `value` holds valid `Object`s and `buffer` is a live `Buffer` with header room.
-pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mut Buffer) {
-    let items = if value.size == 0 || value.items.is_null() {
-        &mut []
-    } else {
-        // SAFETY: Caller guarantees `value.items` is valid for `value.size` mutable `Object`s.
-        unsafe { core::slice::from_raw_parts_mut(value.items, value.size) }
-    };
-    // SAFETY: Caller guarantees `buffer` points to a valid mutable `Buffer` with header room.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    pack_object_array(items, &mut writer);
-}
-
-/// # Safety
-/// Native object/buffer/host layouts and flush callback lifetime remain valid.
-pub unsafe extern "C" fn reovim_rpc_mpack_object(value: *mut Object, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `buffer` obeys Neovim `mpack_object` C ABI.
-    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
-    // SAFETY: Caller guarantees `value` points to a valid mutable `Object`.
-    pack_object(unsafe { &mut *value }, &mut writer);
-}
-
-crate::foundations::layout!(
-    reovim_rpc_packer_layout,
-    Buffer {
-        start,
-        cursor,
-        end,
-        data,
-        integer,
-        flush
+/// Packs an array. References to script functions in it are freed and go out as nil.
+pub fn pack_array(array: Array, sink: &mut impl Sink) {
+    let mut value = Object::from(array);
+    if let ObjectViewMut::Array(items) = view_object_mut(&mut value) {
+        pack_object_array(items, &mut PackWriter { sink });
     }
-);
+}
+
+/// Packs a value, as [`pack_array`] does.
+pub fn pack(value: &mut Object, sink: &mut impl Sink) {
+    pack_object(value, &mut PackWriter { sink });
+}
 
 #[cfg(test)]
 mod tests {

@@ -125,7 +125,7 @@ unsafe extern "C-unwind" {
         error: E,
         error_exit: bool,
     );
-    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(remote: V);
+    pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
     pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
         text: String,
         arena: A,
@@ -307,7 +307,7 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(u64, *mut u8, E);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(u64, E, bool);
-        reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(V);
+        reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
         reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
         reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
         reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);

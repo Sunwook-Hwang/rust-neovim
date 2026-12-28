@@ -3,7 +3,7 @@ use super::*;
 use crate::value::TypedPayload;
 use crate::value::owned::{OwnedDict, OwnedList};
 
-use crate::mpack::{Node, NodeData, Parser, Token, UnpackerReader as TokenBuffer};
+use crate::mpack::{Token, UnpackerReader as TokenBuffer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MpackTokenKind {
@@ -42,19 +42,6 @@ impl MpackTokenKind {
     #[inline]
     fn is_temp_buffer(self) -> bool {
         matches!(self, Self::Map | Self::Str | Self::Bin | Self::Ext)
-    }
-}
-
-#[inline]
-fn empty_parser() -> Parser {
-    Parser {
-        data: NodeData::default(),
-        size: 0,
-        capacity: 0,
-        status: 0,
-        exiting: 0,
-        tokbuf: TokenBuffer::default(),
-        items: [Node::default(); crate::mpack::MPACK_MAX_OBJECT_DEPTH as usize + 1],
     }
 }
 
@@ -509,12 +496,6 @@ mod tests {
         assert!(MpackTokenKind::Map.is_temp_buffer());
         assert!(MpackTokenKind::Ext.is_temp_buffer());
         assert!(!MpackTokenKind::Array.is_temp_buffer());
-
-        let parser = empty_parser();
-        assert_eq!(parser.size, 0);
-        assert_eq!(parser.capacity, 0);
-        assert_eq!(parser.status, 0);
-        assert_eq!(parser.items.len(), 33);
     }
 
     #[test]

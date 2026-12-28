@@ -1,9 +1,10 @@
 //! RPC channel ownership, request scheduling and transport serialization.
 //! Raw field reads are deliberate: dispatch, queue insertion and UI callbacks may reenter.
 use super::{
-    channel,
-    loop_state::{self, read},
-    multiqueue, packer, proc, unpacker,
+    channel, loop_state, multiqueue,
+    packer::{self, Sink},
+    proc,
+    unpacker::{self, NoMessage, Unpacker},
 };
 use crate::autocmd::opt_cstr;
 use crate::runtime_rs::uv::error::UvError;
@@ -19,7 +20,7 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,
 };
 use crate::{
-    allocation::{Arena, HeapText, reovim_xfree, reovim_xmalloc},
+    allocation::{Arena, HeapText},
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String, integer, string as obj_string,
@@ -29,7 +30,7 @@ use core::{
     cell::Cell,
     ffi::{CStr, c_void},
     fmt::{self, Write},
-    mem, ptr,
+    ptr,
 };
 use std::rc::Rc;
 type Channel = *mut c_void;
@@ -37,9 +38,6 @@ const EMPTY: Object = Object {
     kind: 0,
     data: ApiData { integer: 0 },
 };
-const API_ARRAY: i32 = 5;
-const RPC_REQUEST: i32 = 0;
-const RPC_NOTIFICATION: i32 = 2;
 #[repr(C)]
 pub struct Frame {
     pub request: u32,
@@ -71,8 +69,8 @@ impl Frame {
 #[repr(C)]
 pub struct State {
     pub closed: Cell<bool>,
-    pub unpacker: Cell<*mut unpacker::Unpacker>,
-    pub ui: Cell<*mut c_void>,
+    /// It is away while it reads a message.
+    pub unpacker: Cell<Option<Box<Unpacker>>>,
     pub next_request: Cell<u32>,
     pub frames: Cell<Vec<Rc<Frame>>>,
     pub info: Cell<ApiOwned<Dict>>,
@@ -90,8 +88,7 @@ impl State {
     pub(super) fn empty() -> Self {
         Self {
             closed: Cell::new(false),
-            unpacker: Cell::new(ptr::null_mut()),
-            ui: Cell::new(ptr::null_mut()),
+            unpacker: Cell::new(None),
             next_request: Cell::new(0),
             frames: Cell::new(Vec::new()),
             info: Cell::default(),
@@ -112,20 +109,8 @@ impl State {
         self.with_frames(|f| f.iter().rev().find(|fr| fr.request == request).cloned())
     }
 }
-const _: () = {
-    use core::mem::{offset_of, size_of};
-    assert!(size_of::<State>() == 88);
-    assert!(offset_of!(State, closed) == 0);
-    assert!(offset_of!(State, unpacker) == 8);
-    assert!(offset_of!(State, ui) == 16);
-    assert!(offset_of!(State, next_request) == 24);
-    assert!(offset_of!(State, frames) == 32);
-    assert!(offset_of!(State, info) == 56);
-    assert!(offset_of!(State, client) == 80);
-};
-#[repr(C)]
 pub struct Request {
-    pub kind: i32,
+    pub notification: bool,
     pub channel: Channel,
     pub handler: unpacker::Handler,
     pub args: Array,
@@ -251,24 +236,6 @@ pub(crate) fn encode_response_prefix(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnpackedKind {
-    Redraw,
-    Response,
-    RequestOrNotify,
-}
-
-impl UnpackedKind {
-    #[inline]
-    pub(crate) fn from_raw(kind: i32) -> Self {
-        match kind {
-            3 => Self::Redraw,
-            1 => Self::Response,
-            _ => Self::RequestOrNotify,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DispatchRoute {
     BeforeBlocking,
     Immediate,
@@ -377,17 +344,14 @@ fn find(channel_id: u64) -> Channel {
 }
 pub(crate) fn start(ch: Channel) {
     channel::incref(ch);
-    let unpacker = Box::into_raw(Box::new(unpacker::Unpacker::default()));
-    // SAFETY: `ch` is a newly created `Channel` transitioning to RPC mode; `unpacker` is freshly allocated.
+    // SAFETY: `ch` is a newly created `Channel` transitioning to RPC mode.
     unsafe {
-        unpacker::reovim_unpacker_init(unpacker);
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let out = live.with_mut(|ch_ref| {
             ch_ref.is_rpc = true;
             ch_ref.rpc = State {
                 closed: Cell::new(false),
-                unpacker: Cell::new(unpacker),
-                ui: Cell::new(ch_ref.rpc.ui.get()),
+                unpacker: Cell::default(),
                 next_request: Cell::new(1),
                 frames: Cell::new(Vec::new()),
                 info: Cell::default(),
@@ -483,23 +447,12 @@ pub(crate) fn send_call(
 /// # Safety
 /// `ch` is a live RPC channel, whose stream calls this.
 unsafe fn receive(ch: Channel, bytes: &[u8], eof: bool) -> usize {
-    let count = bytes.len();
-    // SAFETY: as above, and the unpacker of the channel reads `bytes` until `parse` ends.
-    let (live, consumed) = unsafe {
-        let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        channel::incref(ch);
-        let mut consumed = 0;
-        if count > 0 {
-            let p = live.with(|c| c.rpc.unpacker.get());
-            (*p).data = bytes.as_ptr();
-            (*p).size = count;
-            parse(live);
-            if (*p).state >= 0 {
-                consumed = count - (*p).size;
-            }
-        }
-        (live, consumed)
-    };
+    // SAFETY: as above.
+    let live = unsafe { LiveChannel::from_raw(ch) }.unwrap_or_else(|| std::process::abort());
+    channel::incref(ch);
+    let mut unread = bytes;
+    let valid = bytes.is_empty() || parse(live, &mut unread);
+    let consumed = if valid { bytes.len() - unread.len() } else { 0 };
     if eof {
         let ch_id = live.with(|c| c.id);
         let mut msg = Message::new();
@@ -509,113 +462,139 @@ unsafe fn receive(ch: Channel, bytes: &[u8], eof: bool) -> usize {
     channel::decref(ch);
     consumed
 }
-fn parse(live: LiveChannel<'_>) {
-    let p = live.with(|c| c.rpc.unpacker.get());
-    // SAFETY: `live` is a live RPC `Channel` with an initialized unpacker `p`.
-    unsafe {
-        while unpacker::reovim_unpacker_advance(p) {
-            match UnpackedKind::from_raw((*p).kind) {
-                UnpackedKind::Redraw => {
-                    if reovim_base::editor_globals::ui_client_attached() {
-                        if (*p).has_line {
-                            ui_client_event_raw_line(&(*p).line);
-                            (*p).has_line = false;
-                        } else if (*p).result.kind == API_ARRAY
-                            && let Some(callback) = (*p).ui.function
-                        {
-                            callback((*p).result.data.array);
-                        }
-                    }
-                    drop(mem::take(&mut (*p).arena));
-                }
-                UnpackedKind::Response => {
-                    let req_id = (*p).request;
-                    let (ch_id, client, frame) = live.with(|ch_ref| {
-                        let client = ch_ref.rpc.client.get();
-                        let frame = if client == ClientType::MsgpackRpc as i32 {
-                            ch_ref.rpc.find_frame(req_id)
-                        } else {
-                            ch_ref.rpc.with_frames(|f| f.last().cloned())
-                        };
-                        (ch_ref.id, client, frame)
-                    });
-                    let Some(frame) = frame.filter(|f| f.request == req_id) else {
-                        let mut msg = Message::new();
-                        let _ = write!(
-                            msg,
-                            "ch {ch_id} (type={}) returned a response with an unknown request id {}. Ensure the client is properly synchronized",
-                            client as u32,
-                            (*p).request
-                        );
-                        close_error(live, Some(msg.as_cstr()), 4);
-                        return;
-                    };
-                    let errored = (*p).error.kind != 0;
-                    let result = if errored { (*p).error } else { (*p).result };
-                    frame.complete(errored, result, mem::take(&mut (*p).arena));
-                }
-                UnpackedKind::RequestOrNotify => {
-                    if (*p).result.kind != API_ARRAY {
-                        close_error(live, Some(c"msgpack-rpc request args must be an array"), 4);
-                        return;
-                    }
-                    handle(live, &mut *p, (*p).result.data.array);
+/// Handles the messages in `input`, which moves over them. False says that the bytes are no messages.
+fn parse(live: LiveChannel<'_>, input: &mut &[u8]) -> bool {
+    loop {
+        // Handling a message may run the event loop, and with it this function: the unpacker is back by then.
+        let mut unpacker = live.with(|c| c.rpc.unpacker.take()).unwrap_or_default();
+        let message = unpacker.next_message(input);
+        live.with(|c| c.rpc.unpacker.set(Some(unpacker)));
+        match message {
+            Ok(message) => {
+                if !handle(live, message) {
+                    return true;
                 }
             }
-        }
-        if (*p).state < 0 {
-            let msg = opt_cstr((*p).unpack_error.message);
-            close_error(live, msg, 2);
-            clear_error(&mut (*p).unpack_error);
+            Err(NoMessage::Incomplete) => return true,
+            Err(NoMessage::Invalid(error)) => {
+                close_error(live, error.message(), 2);
+                return false;
+            }
         }
     }
 }
-fn handle(live: LiveChannel<'_>, p: &mut unpacker::Unpacker, args: Array) {
-    assert!(matches!(p.kind, RPC_REQUEST | RPC_NOTIFICATION));
-    let ch = live.as_ptr();
-    // SAFETY: `live` is a live RPC `Channel` and `p` holds a parsed request or notification.
-    unsafe {
-        if p.handler.function.is_none() {
-            let msg = opt_cstr(p.unpack_error.message);
-            send_error(ch, p.handler, p.kind, p.request, msg);
-            clear_error(&mut p.unpack_error);
-            drop(mem::take(&mut p.arena));
-            return;
-        }
-        let request = Request {
-            kind: p.kind,
-            channel: ch,
-            handler: p.handler,
-            args,
-            request: p.request,
-            arena: mem::take(&mut p.arena),
-        };
-        // The request has a reference of its own.
-        channel::incref(ch);
-        let route = classify_dispatch(
-            p.handler.fast,
-            p.handler.role == unpacker::Role::GetMode,
-            input_blocking(),
-            p.handler.role == unpacker::Role::ResizeUi,
-        );
-        match route {
-            DispatchRoute::BeforeBlocking => {
-                channel::enqueue(loop_state::before_blocking(), move || {
-                    request_event(request)
-                });
+/// Handles a message. False says that the channel closes for it.
+fn handle(live: LiveChannel<'_>, message: unpacker::Message) -> bool {
+    use unpacker::Message as Got;
+    match message {
+        Got::Line(line) => {
+            if reovim_base::editor_globals::ui_client_attached() {
+                ui_client_event_raw_line(&line);
             }
-            DispatchRoute::Immediate => request_event(request),
-            DispatchRoute::ResizeOneshot => {
-                if let (Some(events), Some(resize)) =
-                    (live.with(|c| c.events), loop_state::resize_events())
-                {
-                    multiqueue::put_once([events, resize], move || request_event(request));
+            live.with(|c| {
+                if let Some(mut unpacker) = c.rpc.unpacker.take() {
+                    unpacker.reuse_line(line);
+                    c.rpc.unpacker.set(Some(unpacker));
                 }
+            });
+        }
+        Got::Redraw { event, args, arena } => {
+            if reovim_base::editor_globals::ui_client_attached()
+                && let Some(ApiValue::Array(args)) = ApiValue::decode(&args)
+                && let Some(callback) = event.function
+            {
+                // SAFETY: `arena` holds the arguments of the event until it returns.
+                unsafe { callback(*args) };
             }
-            DispatchRoute::ChannelEvents => {
-                channel::enqueue(live.with(|c| c.events), move || request_event(request));
+            drop(arena);
+        }
+        Got::Response {
+            request,
+            errored,
+            result,
+            arena,
+        } => {
+            let (ch_id, client, frame) = live.with(|ch_ref| {
+                let client = ch_ref.rpc.client.get();
+                let frame = if client == ClientType::MsgpackRpc as i32 {
+                    ch_ref.rpc.find_frame(request)
+                } else {
+                    ch_ref.rpc.with_frames(|f| f.last().cloned())
+                };
+                (ch_ref.id, client, frame)
+            });
+            let Some(frame) = frame.filter(|f| f.request == request) else {
+                let mut msg = Message::new();
+                let _ = write!(
+                    msg,
+                    "ch {ch_id} (type={}) returned a response with an unknown request id {request}. Ensure the client is properly synchronized",
+                    client as u32,
+                );
+                close_error(live, Some(msg.as_cstr()), 4);
+                return false;
+            };
+            frame.complete(errored, result, arena);
+        }
+        Got::Request {
+            notification,
+            request,
+            handler,
+            args,
+            error,
+            arena,
+        } => {
+            let Some(ApiValue::Array(args)) = ApiValue::decode(&args) else {
+                close_error(live, Some(c"msgpack-rpc request args must be an array"), 4);
+                return false;
+            };
+            if handler.function.is_none() {
+                send_error(
+                    live.as_ptr(),
+                    handler,
+                    notification,
+                    request,
+                    error.message(),
+                );
+                return true;
+            }
+            dispatch(
+                live,
+                Request {
+                    notification,
+                    channel: live.as_ptr(),
+                    handler,
+                    args: *args,
+                    request,
+                    arena,
+                },
+            );
+        }
+    }
+    true
+}
+fn dispatch(live: LiveChannel<'_>, request: Request) {
+    let handler = request.handler;
+    // The request has a reference of its own.
+    channel::incref(request.channel);
+    let route = classify_dispatch(
+        handler.fast,
+        handler.role == unpacker::Role::GetMode,
+        input_blocking(),
+        handler.role == unpacker::Role::ResizeUi,
+    );
+    // SAFETY: the reference taken above goes to the event, which runs once.
+    let event = move || unsafe { request_event(request) };
+    match route {
+        DispatchRoute::BeforeBlocking => channel::enqueue(loop_state::before_blocking(), event),
+        DispatchRoute::Immediate => event(),
+        DispatchRoute::ResizeOneshot => {
+            if let (Some(events), Some(resize)) =
+                (live.with(|c| c.events), loop_state::resize_events())
+            {
+                multiqueue::put_once([events, resize], event);
             }
         }
+        DispatchRoute::ChannelEvents => channel::enqueue(live.with(|c| c.events), event),
     }
 }
 /// # Safety
@@ -635,8 +614,15 @@ unsafe fn request_event(mut e: Request) {
                 &mut e.arena,
                 &mut err,
             );
-            if e.kind == RPC_REQUEST || err.kind != -1 {
-                serialize_response(ch, handler, e.kind, e.request, &mut err, &mut result);
+            if !e.notification || err.kind != -1 {
+                serialize_response(
+                    ch,
+                    handler,
+                    e.notification,
+                    e.request,
+                    &mut err,
+                    &mut result,
+                );
             }
             if handler.allocated {
                 drop(OwnedObject::from_raw(result));
@@ -698,11 +684,9 @@ unsafe fn internal_read(ch: Channel, bytes: Rc<Vec<u8>>) {
     // SAFETY: As above.
     unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
-        let p = live.with(|c| c.rpc.unpacker.get());
-        (*p).data = bytes.as_ptr().cast_mut();
-        (*p).size = bytes.len();
-        parse(live);
-        if (*p).size > 0 && !live.with(|c| c.rpc.closed.get()) {
+        let mut unread = &bytes[..];
+        parse(live, &mut unread);
+        if !unread.is_empty() && !live.with(|c| c.rpc.closed.get()) {
             close_error(live, Some(c"internal channel: internal error"), 4);
         }
         channel::decref(ch);
@@ -711,14 +695,14 @@ unsafe fn internal_read(ch: Channel, bytes: Rc<Vec<u8>>) {
 fn send_error(
     ch: Channel,
     handler: unpacker::Handler,
-    kind: i32,
+    notification: bool,
     request: u32,
     message: Option<&CStr>,
 ) {
     let mut err = OwnedError::default();
     set_error(err.slot(), 0, message.map_or(&[], CStr::to_bytes));
     let mut result = EMPTY;
-    serialize_response(ch, handler, kind, request, err.slot(), &mut result);
+    serialize_response(ch, handler, notification, request, err.slot(), &mut result);
 }
 fn broadcast(name: Option<&CStr>, args: Array) {
     let rpc_channels = channel::snapshot_rpc();
@@ -766,42 +750,24 @@ pub(crate) fn free(ch: Channel) {
     unsafe {
         let live = LiveChannel::from_raw(ch).unwrap_or_else(|| std::process::abort());
         let (unpacker, info) = live.with(|c| {
-            let unpacker = c.rpc.unpacker.replace(ptr::null_mut());
+            let unpacker = c.rpc.unpacker.take();
             let _ = c.rpc.frames.take();
             (unpacker, c.rpc.info.take())
         });
-        if !unpacker.is_null() {
-            drop(Box::from_raw(unpacker));
-        }
+        drop(unpacker);
         drop(info);
     }
 }
 fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
-    let (ch_id, frames, unpacker) =
-        live.with(|c| (c.id, c.rpc.with_frames(|f| f.clone()), c.rpc.unpacker.get()));
-    if !frames.is_empty() {
-        let value = string(message);
-        // SAFETY: `unpacker` is initialized on this live RPC channel.
-        unsafe {
-            let arena = &mut (*unpacker).arena;
-            for frame in frames {
-                if frame.returned.get() {
-                    continue;
-                }
-                let data = match message {
-                    Some(s) if !s.is_empty() => arena.copy_text(s.to_bytes()).as_mut_ptr(),
-                    _ => c"".as_ptr().cast_mut().cast(),
-                };
-                frame.complete(
-                    true,
-                    obj_string(String {
-                        data,
-                        size: value.size,
-                    }),
-                    mem::take(arena),
-                );
-            }
-        }
+    let (ch_id, frames) = live.with(|c| (c.id, c.rpc.with_frames(|f| f.clone())));
+    let text = message.map_or(&[][..], CStr::to_bytes);
+    for frame in frames.iter().filter(|frame| !frame.returned.get()) {
+        let mut arena = Arena::new();
+        let result = String {
+            data: arena.copy_text(text).as_mut_ptr(),
+            size: text.len(),
+        };
+        frame.complete(true, obj_string(result), arena);
     }
     channel::close(ch_id, ClosePart::Rpc as i32, ptr::null_mut());
     let msg = message.map_or(std::borrow::Cow::Borrowed(""), |s| s.to_string_lossy());
@@ -815,76 +781,71 @@ fn close_error(live: LiveChannel<'_>, message: Option<&CStr>, level: i32) {
 }
 const RPC_WRITE_BUF_SIZE: usize = 65_536;
 
-fn buffer_init(chans: &[Channel]) -> packer::Buffer {
-    // SAFETY: `chans` contains live RPC `Channel`s on the main editor thread.
-    unsafe {
-        for &ch in chans {
-            let Some(live) = LiveChannel::from_raw(ch) else {
-                continue;
-            };
-            let ui = live.with(|c| c.rpc.ui.get());
-            if !ui.is_null() && read::<bool>(ui, retired::REMOTE_UI_INCOMPLETE) {
-                reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(ui);
+/// The bytes of one message for some channels.
+struct RpcBuffer<'a> {
+    channels: &'a [Channel],
+    bytes: Vec<u8>,
+}
+impl<'a> RpcBuffer<'a> {
+    fn new(channels: &'a [Channel]) -> Self {
+        let buffer = Self {
+            channels,
+            bytes: Vec::new(),
+        };
+        buffer.finish_events();
+        buffer
+    }
+    /// The UI on a channel may have sent a part of an event: its rest goes first.
+    fn finish_events(&self) {
+        for &ch in self.channels {
+            // SAFETY: the channels of a message are live or null.
+            let id = unsafe { LiveChannel::from_raw(ch) }.map(|live| live.with(|c| c.id));
+            if let Some(id) = id {
+                reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id);
             }
         }
-        let block = reovim_xmalloc(RPC_WRITE_BUF_SIZE).cast::<u8>();
-        packer::Buffer {
-            start: block,
-            cursor: block,
-            end: block.wrapping_add(RPC_WRITE_BUF_SIZE),
-            data: chans.as_ptr().cast_mut().cast(),
-            integer: chans.len() as i64,
-            flush,
+    }
+    fn send(&mut self) {
+        if self.bytes.is_empty() {
+            return;
+        }
+        let bytes = Rc::new(core::mem::take(&mut self.bytes));
+        for &ch in self.channels {
+            channel_write(ch, Rc::clone(&bytes));
         }
     }
 }
-fn buffer_finish(buffer: &mut packer::Buffer) {
-    // SAFETY: `buffer` was initialized by `buffer_init` with `cursor >= start`.
-    unsafe {
-        let len = buffer.cursor.addr().saturating_sub(buffer.start.addr());
-        if len > 0 {
-            let bytes = Rc::new(core::slice::from_raw_parts(buffer.start, len).to_vec());
-            reovim_xfree(buffer.start.cast());
-            let chans =
-                core::slice::from_raw_parts(buffer.data.cast::<Channel>(), buffer.integer as usize);
-            for &ch in chans {
-                channel_write(ch, Rc::clone(&bytes));
-            }
-        } else {
-            reovim_xfree(buffer.start.cast());
-        }
+impl Sink for RpcBuffer<'_> {
+    const LIMIT: usize = RPC_WRITE_BUF_SIZE;
+    fn packed(&self) -> &Vec<u8> {
+        &self.bytes
     }
-}
-unsafe extern "C" fn flush(buffer: *mut packer::Buffer) {
-    // SAFETY: Packer flush callback receives the `Buffer` initialized by `buffer_init`.
-    unsafe {
-        let buf = &mut *buffer;
-        buffer_finish(buf);
-        let chans = core::slice::from_raw_parts(buf.data.cast::<Channel>(), buf.integer as usize);
-        *buf = buffer_init(chans);
+    fn packed_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.bytes
+    }
+    fn flush(&mut self) {
+        self.send();
+        self.finish_events();
     }
 }
 fn serialize_request(chans: &[Channel], request: u32, method: Option<&CStr>, args: Array) {
-    let mut buffer = buffer_init(chans);
+    let mut buffer = RpcBuffer::new(chans);
     let mut prefix = [0u8; 7];
     let prefix_len = encode_request_prefix(request, &mut prefix);
-    // SAFETY: `buffer` is initialized by `buffer_init` and `args` follows the C API `Array` contract.
-    unsafe {
-        packer::reovim_rpc_mpack_raw(prefix.as_ptr(), prefix_len, &mut buffer);
-        packer::reovim_rpc_mpack_str(string(method), &mut buffer);
-        packer::reovim_rpc_mpack_object_array(args, &mut buffer);
-    }
-    buffer_finish(&mut buffer);
+    packer::pack_raw(&prefix[..prefix_len], &mut buffer);
+    packer::pack_str(method.map_or(&[], CStr::to_bytes), &mut buffer);
+    packer::pack_array(args, &mut buffer);
+    buffer.send();
 }
 fn serialize_response(
     ch: Channel,
     handler: unpacker::Handler,
-    kind: i32,
+    notification: bool,
     response: u32,
     err: &mut Error,
     result: &mut Object,
 ) {
-    if err.kind != -1 && kind == RPC_NOTIFICATION {
+    if err.kind != -1 && notification {
         // SAFETY: `err` holds a live `ApiError` whose message is null or NUL-terminated.
         let handled = unsafe {
             if handler.role == unpacker::Role::Paste {
@@ -915,24 +876,21 @@ fn serialize_response(
         }
         return;
     }
-    let mut buffer = buffer_init(core::slice::from_ref(&ch));
+    let channels = [ch];
+    let mut buffer = RpcBuffer::new(&channels);
     let has_err = err.kind != -1;
     let mut prefix = [0u8; 17];
     let prefix_len =
         encode_response_prefix(response, has_err.then_some(err.kind as i64), &mut prefix);
-    // SAFETY: `buffer` is initialized by `buffer_init` and `err`/`result` follow the C API contract.
-    unsafe {
-        packer::reovim_rpc_mpack_raw(prefix.as_ptr(), prefix_len, &mut buffer);
-        if has_err {
-            let nil_byte = [0xc0u8; 1];
-            let err_msg = opt_cstr(err.message);
-            packer::reovim_rpc_mpack_str(string(err_msg), &mut buffer);
-            packer::reovim_rpc_mpack_raw(nil_byte.as_ptr(), 1, &mut buffer);
-        } else {
-            packer::reovim_rpc_mpack_object(&raw mut *result, &mut buffer);
-        }
+    packer::pack_raw(&prefix[..prefix_len], &mut buffer);
+    if has_err {
+        let text = opt_cstr(err.message).map_or(&[][..], CStr::to_bytes);
+        packer::pack_str(text, &mut buffer);
+        packer::pack_raw(&[0xc0], &mut buffer);
+    } else {
+        packer::pack(result, &mut buffer);
     }
-    buffer_finish(&mut buffer);
+    buffer.send();
 }
 /// The text that the client on `channel_id` gave for `key` in `nvim_set_client_info()`.
 pub(crate) fn client_text(channel_id: u64, key: &[u8]) -> Option<HeapText> {
@@ -1054,12 +1012,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_and_unpacker_classifications() {
-        assert_eq!(UnpackedKind::from_raw(3), UnpackedKind::Redraw);
-        assert_eq!(UnpackedKind::from_raw(1), UnpackedKind::Response);
-        assert_eq!(UnpackedKind::from_raw(0), UnpackedKind::RequestOrNotify);
-        assert_eq!(UnpackedKind::from_raw(2), UnpackedKind::RequestOrNotify);
-
+    fn dispatch_classifications() {
         assert_eq!(
             classify_dispatch(true, true, false, false),
             DispatchRoute::BeforeBlocking
