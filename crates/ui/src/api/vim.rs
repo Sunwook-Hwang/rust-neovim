@@ -179,7 +179,6 @@ pub mod vim_hf {
     }
 }
 
-use crate::screen::load as read;
 pub(crate) use crate::script::api_object::{boolean, borrowed, dictionary, integer, string};
 fn validation(err: &mut Error, message: &[u8]) {
     helpers::set_error(err, 1, message);
@@ -1871,7 +1870,7 @@ fn eval_statusline(
             );
         } else if fill == 0 && !opts.use_tabline {
             if opts.use_winbar {
-                fill = read(win, crate::statusline::status_hf::winbar_character());
+                fill = win_live.read(win::FILL_WBR);
             } else {
                 let mut group = 0;
                 fill = crate::statusline::reovim_fillchar_status(&mut group, win_live);

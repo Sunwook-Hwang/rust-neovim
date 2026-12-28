@@ -764,21 +764,19 @@ macro_rules! internal {
             $body
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $body:block) => {
-        /// # Safety
-        /// Native compositor state is live; arguments obey the native UI contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees native compositor state and pointer arguments are live.
-            unsafe { $body }
-        }
-    };
 }
-internal!(reovim_ui_comp_detach, (ui: *mut RemoteUi) -> (), {
+pub(crate) fn detach_composed(composed: &mut bool) {
     if with_comp_state(CompositorState::detach) {
         compose_line_buf_release();
     }
-    (*ui).composed = false;
+    *composed = false;
+}
+pub(crate) fn attach_composed(composed: &mut bool) {
+    with_comp_state(CompositorState::attach);
+    *composed = true;
+}
+internal!(safe reovim_ui_comp_detach, (ui: &mut RemoteUi) -> (), {
+    detach_composed(&mut ui.composed);
 });
 internal!(safe reovim_ui_comp_layers_adjust, (index: usize, raise: bool) -> (), {
     let size = layer_count();
@@ -1045,7 +1043,7 @@ pub fn reovim_ui_comp_free_all_mem() {
     });
     compose_line_buf_release();
 }
-internal!(reovim_ui_comp_attach, (ui: *mut RemoteUi) -> (), { with_comp_state(CompositorState::attach); (*ui).composed = true; });
+internal!(safe reovim_ui_comp_attach, (ui: &mut RemoteUi) -> (), { attach_composed(&mut ui.composed); });
 /// Reports whether the compositor should draw grids to attached UIs.
 pub fn reovim_ui_comp_should_draw() -> bool {
     should_draw()

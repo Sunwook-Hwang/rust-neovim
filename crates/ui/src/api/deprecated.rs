@@ -571,14 +571,6 @@ macro_rules! entry {
             $body
         }
     };
-    ($rust:ident=$symbol:literal,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
-        pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/deprecated.c` entry-point contract.
-            unsafe { $body }
-        }
-    };
 }
 macro_rules! entry_export {
     ($rust:ident=$symbol:literal,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
@@ -586,15 +578,6 @@ macro_rules! entry_export {
         #[unsafe(export_name=$symbol)]
         pub extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
             $body
-        }
-    };
-    ($rust:ident=$symbol:literal,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the retired C entry point's argument, ownership and lifetime contract.
-        #[unsafe(export_name=$symbol)]
-        pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/deprecated.c` entry-point contract.
-            unsafe { $body }
         }
     };
 }

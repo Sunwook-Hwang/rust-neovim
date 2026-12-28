@@ -82,23 +82,14 @@ macro_rules! entry {
             $body
         }
     };
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the retired `ui_compositor.c` C ABI contract.
-            unsafe { $body }
-        }
-    };
 }
 entry!(safe "ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init());
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
 entry!(safe "ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem());
 entry!(safe "ui_comp_syn_init",entry_ui_comp_syn_init,()->(),
     reovim_ui_comp_syn_init());
-entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui));
-entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui));
+entry!(safe "ui_comp_attach",entry_ui_comp_attach,(ui:Option<&mut RemoteUi>)->(),if let Some(ui)=ui{reovim_ui_comp_attach(ui)});
+entry!(safe "ui_comp_detach",entry_ui_comp_detach,(ui:Option<&mut RemoteUi>)->(),if let Some(ui)=ui{reovim_ui_comp_detach(ui)});
 entry!(safe "ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw());
 entry!(safe "ui_comp_layers_adjust",entry_ui_comp_layers_adjust,(layer_idx:usize,raise:bool)->(),
     reovim_ui_comp_layers_adjust(layer_idx,raise));

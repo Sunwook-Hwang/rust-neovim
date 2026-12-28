@@ -318,16 +318,6 @@ fn run() -> ! {
         retired::reovim_ui_client_process_events();
     }
 }
-macro_rules! ffi_entry {
-    ($name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
-        /// # Safety
-        /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the native UI-client storage and RPC/TUI/OS contracts.
-            unsafe { $body }
-        }
-    };
-}
 pub fn reovim_ui_client_attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     attach(width, height, term, rgb);
 }
@@ -361,7 +351,18 @@ pub fn reovim_ui_client_get_redraw_handler(name: &[u8]) -> Handler {
         |hash| retired::EVENT_HANDLERS.0[hash],
     )
 }
-ffi_entry!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,{let _=(channel,args,arena);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
+pub extern "C" fn reovim_handle_ui_client_redraw(
+    _channel: u64,
+    _args: ApiArray,
+    _arena: Option<&mut crate::allocation::Arena>,
+    error: &mut ApiError,
+) -> ApiObject {
+    crate::api::helpers::set_error(error, 1, b"'redraw' cannot be sent as a request");
+    ApiObject {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    }
+}
 pub fn reovim_ui_client_dict2hlattrs(d: ApiDict, rgb: bool) -> HlAttrs {
     attributes(d, rgb)
 }

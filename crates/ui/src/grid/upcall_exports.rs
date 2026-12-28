@@ -55,14 +55,6 @@ macro_rules! upcall_export {
             unsafe { $body }
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys target L6 ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
 }
 upcall_export!(
     safe reovim_upcall_l6g_grid_line_flush,

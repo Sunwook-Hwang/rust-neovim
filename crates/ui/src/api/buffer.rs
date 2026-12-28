@@ -121,7 +121,6 @@ fn delete_flags(options: &DeleteOptions) -> i32 {
 use super::helpers::{
     set_exception as error, set_out_of_range as range, set_validation as invalid,
 };
-use crate::screen::load as read;
 
 fn for_each_window_for_buf_mut(b: LiveBuffer<'_>, mut f: impl FnMut(&mut LiveWindowMut<'_>)) {
     for mut win in b.windows_mut() {

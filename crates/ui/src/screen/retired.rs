@@ -192,10 +192,8 @@ entry!(@emit conceal_cursor_line, (wp: Option<LiveWindow<'_>>) -> bool,
     wp.is_some_and(super::conceal_cursor_line));
 entry!(@emit win_cursorline_standout, (wp: Option<LiveWindow<'_>>) -> bool,
     wp.is_some_and(super::win_cursorline_standout));
-entry!(@emit win_update_cursorline, (wp: *mut c_void, foldinfo: *mut FoldInfo), {
-    if let Some(win) = reovim_state::typed_refs::WindowRef::from_raw(wp) {
-        // SAFETY: Caller passes a writable `FoldInfo` pointer.
-        let info = unsafe { &mut *foldinfo };
+entry!(@emit win_update_cursorline, (wp: *mut c_void, foldinfo: Option<&mut FoldInfo>), {
+    if let (Some(win), Some(info)) = (reovim_state::typed_refs::WindowRef::from_raw(wp), foldinfo) {
         reovim_win_update_cursorline(win, info);
     }
 });

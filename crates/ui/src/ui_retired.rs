@@ -291,8 +291,7 @@ fn dispatch_ui_event(slot: UiEventSlot, name: &'static core::ffi::CStr, items: &
             items.as_mut_ptr()
         },
     };
-    // SAFETY: Caller guarantees `items` holds valid `ApiObject` values for `ui_call_event`.
-    unsafe { ui_call_event(name, args) };
+    ui_call_event(name, args);
 }
 
 /// Delivery scope for a remote UI event broadcast.

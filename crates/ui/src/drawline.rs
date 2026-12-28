@@ -207,7 +207,6 @@ pub(crate) fn screen_host() -> *const Screen {
 pub(crate) use crate::cursor::viewport::col_off as column_offset;
 use crate::cursor::viewport::col_off2 as column_offset2;
 
-use crate::screen::load;
 fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
     win.group_attribute(kind)
 }

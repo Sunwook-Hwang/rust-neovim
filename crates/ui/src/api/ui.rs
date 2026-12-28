@@ -163,21 +163,8 @@ impl packer::Sink for RemoteUi {
     }
 }
 
-/// Typed handle to an attached `RemoteUi` owned by `CONNECTED_UIS`.
-#[derive(Clone, Copy)]
-struct OwnedUiPtr(ptr::NonNull<RemoteUi>);
-
-impl OwnedUiPtr {
-    const fn as_ptr(self) -> *mut RemoteUi {
-        self.0.as_ptr()
-    }
-
-    fn into_box(self) -> Box<RemoteUi> {
-        // SAFETY: `OwnedUiPtr` was created from `Box::into_raw` in `attach` and removed
-        // from `CONNECTED_UIS` before destruction.
-        unsafe { Box::from_raw(self.0.as_ptr()) }
-    }
-}
+/// Shared handle to an attached `RemoteUi` owned by `CONNECTED_UIS`.
+type SharedUi = Rc<RefCell<RemoteUi>>;
 
 /// Safe Rust registry of attached remote UIs (`connected_uis`), replacing the C `Map`
 /// (`SyncCell<crate::maps::Map>`) and `reovim_map_{ref,put_ref,del,destroy}` calls.
@@ -185,7 +172,7 @@ struct ConnectedUiRegistry<T> {
     by_channel: HashMap<u64, T>,
 }
 
-impl<T: Copy> ConnectedUiRegistry<T> {
+impl<T: Clone> ConnectedUiRegistry<T> {
     fn new() -> Self {
         Self {
             by_channel: HashMap::new(),
@@ -193,7 +180,7 @@ impl<T: Copy> ConnectedUiRegistry<T> {
     }
 
     fn get(&self, id: u64) -> Option<T> {
-        self.by_channel.get(&id).copied()
+        self.by_channel.get(&id).cloned()
     }
 
     fn insert(&mut self, id: u64, ui: T) {
@@ -210,7 +197,7 @@ impl<T: Copy> ConnectedUiRegistry<T> {
 }
 
 std::thread_local! {
-    static CONNECTED_UIS: RefCell<ConnectedUiRegistry<OwnedUiPtr>> =
+    static CONNECTED_UIS: RefCell<ConnectedUiRegistry<SharedUi>> =
         RefCell::new(ConnectedUiRegistry::new());
 }
 
@@ -1252,7 +1239,7 @@ pub(crate) fn event(ui: &mut RemoteUi, name: &CStr, args: Array) {
     dispatch_decoded_event(ui, decoded, args);
 }
 
-fn lookup(id: u64, e: Option<&mut ApiError>) -> Option<OwnedUiPtr> {
+fn lookup(id: u64, e: Option<&mut ApiError>) -> Option<SharedUi> {
     let ui = CONNECTED_UIS.with_borrow(|reg| reg.get(id));
     if ui.is_none()
         && let Some(e) = e
@@ -1268,11 +1255,10 @@ fn with_ui_mut<R>(
     mut e: Option<&mut ApiError>,
     f: impl FnOnce(&mut RemoteUi, Option<&mut ApiError>) -> R,
 ) -> Option<R> {
-    let mut ui = lookup(id, e.as_deref_mut())?;
+    let ui = lookup(id, e.as_deref_mut())?;
     crate::ui::assert_not_iterating_mut();
-    // SAFETY: `lookup` returns an `OwnedUiPtr` live in `CONNECTED_UIS` on the main thread;
-    // `f` runs synchronously without destroying the same channel's `RemoteUi`.
-    Some(f(unsafe { ui.0.as_mut() }, e))
+    let mut ui = ui.borrow_mut();
+    Some(f(&mut ui, e))
 }
 
 pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
@@ -1288,14 +1274,11 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
     crate::ui::reovim_ui_detach_impl(id);
-    drop(owned.into_box());
+    drop(owned);
 }
 
 pub(crate) fn free_all() {
-    let uis = CONNECTED_UIS.with_borrow_mut(ConnectedUiRegistry::drain_all);
-    for ui in uis {
-        drop(ui.into_box());
-    }
+    let _ = CONNECTED_UIS.with_borrow_mut(ConnectedUiRegistry::drain_all);
 }
 
 fn wait() {
@@ -1541,13 +1524,21 @@ fn apply_ui_option(
     UiOptionOutcome::err(UiOptionError::UnknownOption)
 }
 
+/// Follow-up work that `set_option` defers until after `with_ui_mut` drops its `RefCell` borrow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiOptionPostAction {
+    None,
+    Refresh,
+    DefaultColors,
+}
+
 fn set_option(
     ui: &mut RemoteUi,
     init: bool,
     name: String,
     value: Object,
     e: &mut ApiError,
-) -> bool {
+) -> UiOptionPostAction {
     let key = helpers::string_bytes(&name);
     let opt_val = UiOptionValue::from_object(value);
     let outcome = apply_ui_option(
@@ -1580,11 +1571,11 @@ fn set_option(
         ui.term_name_owned = std::ffi::CString::new(term_bytes).ok();
     }
     match outcome.effect {
-        UiOptionEffect::None => false,
-        UiOptionEffect::Refresh => true,
+        UiOptionEffect::None => UiOptionPostAction::None,
+        UiOptionEffect::Refresh => UiOptionPostAction::Refresh,
         UiOptionEffect::SetTermColors(colors) => {
             reovim_base::editor_globals::set_t_colors(colors);
-            false
+            UiOptionPostAction::None
         }
         UiOptionEffect::EmitExtOption {
             option_name,
@@ -1596,9 +1587,10 @@ fn set_option(
                 push(ui, c"option_set", borrowed_array(&mut args));
             }
             if reset_default_colors {
-                crate::ui::reovim_ui_default_colors_set();
+                UiOptionPostAction::DefaultColors
+            } else {
+                UiOptionPostAction::None
             }
-            false
         }
     }
 }
@@ -1617,23 +1609,20 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
         helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
         return;
     }
-    let mut ui = Box::new(RemoteUi::new(id, width as i32, height as i32));
+    let mut ui = RemoteUi::new(id, width as i32, height as i32);
     for &item in helpers::dict_pairs(&options) {
-        set_option(&mut ui, true, item.key, item.value, e);
+        let action = set_option(&mut ui, true, item.key, item.value, e);
+        debug_assert_eq!(action, UiOptionPostAction::None);
         if e.kind != -1 {
             return;
         }
     }
     normalize_ui_extensions(&mut ui.extensions);
-    let ui_ptr = Box::into_raw(ui);
-    let owned = OwnedUiPtr(ptr::NonNull::new(ui_ptr).expect("Box::into_raw is non-null"));
-    CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, owned));
-    // SAFETY: `ui_ptr` is owned by `CONNECTED_UIS` and channel attachment runs on the main thread.
-    unsafe {
-        reovim_base::editor_globals::set_current_ui(id);
-        crate::ui::reovim_ui_attach_impl(ui_ptr, id);
-        may_trigger_vim_suspend_resume(false);
-    }
+    let owned = Rc::new(RefCell::new(ui));
+    CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, Rc::clone(&owned)));
+    reovim_base::editor_globals::set_current_ui(id);
+    crate::ui::reovim_ui_attach_impl(owned, id);
+    may_trigger_vim_suspend_resume(false);
 }
 
 fn legacy_attach(id: u64, width: i64, height: i64, rgb: bool, e: &mut ApiError) {
@@ -1696,11 +1685,15 @@ fn resize(id: u64, width: i64, height: i64, e: &mut ApiError) {
 }
 
 fn option(id: u64, name: String, value: Object, e: &mut ApiError) {
-    let needs_refresh = with_ui_mut(id, Some(e), |ui, e| {
-        e.is_some_and(|e| set_option(ui, false, name, value, e))
+    let action = with_ui_mut(id, Some(e), |ui, e| {
+        e.map_or(UiOptionPostAction::None, |e| {
+            set_option(ui, false, name, value, e)
+        })
     });
-    if needs_refresh == Some(true) {
-        crate::ui::reovim_ui_refresh();
+    match action {
+        Some(UiOptionPostAction::Refresh) => crate::ui::reovim_ui_refresh(),
+        Some(UiOptionPostAction::DefaultColors) => crate::ui::reovim_ui_default_colors_set(),
+        Some(UiOptionPostAction::None) | None => {}
     }
 }
 

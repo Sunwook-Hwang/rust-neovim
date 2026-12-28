@@ -141,17 +141,6 @@ pub(crate) fn paste_lines(count: i32, lines: &[&[u8]]) {
         paste_bracket(&cur, false);
     }
 }
-/// The bytes of a C `(pointer, length)` pair, empty for null.
-///
-/// # Safety
-/// A non-null `data` is readable for `len` bytes as long as the result is used.
-unsafe fn bytes_of<'a>(data: *const u8, len: usize) -> &'a [u8] {
-    if data.is_null() {
-        return &[];
-    }
-    // SAFETY: the caller's contract.
-    unsafe { slice::from_raw_parts(data, len) }
-}
 /// `terminal_receive`: what the job wrote.
 pub(crate) fn reovim_terminal_receive(term: TerminalId, bytes: &[u8]) {
     if let Some(term) = record::find(term) {

@@ -740,6 +740,7 @@ pub(crate) fn buf_set_sign(
     buffer: BufferRef,
     id: &mut u32,
     group: Option<&CStr>,
+    name: &CStr,
     priority: i32,
     line: i32,
     sp: &Definition,
@@ -757,50 +758,48 @@ pub(crate) fn buf_set_sign(
     } else {
         0
     };
-    // SAFETY: `buffer` is a live `BufferRef`, `sp` is a live `Definition`, and editor state is live on the main thread.
-    unsafe {
-        let sign = SignHighlight {
-            flags: 1,
-            priority: priority as u16,
-            highlight: sp.highlight,
-            text: sp.text,
-            sign_name: Some(CStr::from_ptr(sp.name.cast()).into()),
-            sign_add_id: 0,
-            number_highlight: sp.number,
-            line_highlight: sp.line,
-            cursorline_highlight: sp.cursorline,
-            url: None,
+    let sign = SignHighlight {
+        flags: 1,
+        priority: priority as u16,
+        highlight: sp.highlight,
+        text: sp.text,
+        sign_name: Some(name.into()),
+        sign_add_id: 0,
+        number_highlight: sp.number,
+        line_highlight: sp.line,
+        cursorline_highlight: sp.cursorline,
+        url: None,
+    };
+    let decor = crate::decoration::decor_put(crate::decoration::ExtDecor {
+        items: Box::new([sign]),
+        ..crate::decoration::ExtDecor::default()
+    });
+    let flags = if sp.text[0] != 0 { 1 << 9 } else { 0 }
+        | if sp.line != 0 || sp.number != 0 || sp.cursorline != 0 {
+            1 << 10
+        } else {
+            0
         };
-        let decor = crate::decoration::decor_put(crate::decoration::ExtDecor {
-            items: Box::new([sign]),
-            ..crate::decoration::ExtDecor::default()
-        });
-        let flags = if sp.text[0] != 0 { 1 << 9 } else { 0 }
-            | if sp.line != 0 || sp.number != 0 || sp.cursorline != 0 {
-                1 << 10
-            } else {
-                0
-            };
-        let mut buffer = buffer.live_mut().expect("a live buffer");
-        let count = buffer.as_ref().line_count();
-        let mark = crate::extmark::NewMark {
-            start: (count.min(line) - 1, 0),
-            end: None,
-            decor,
-            decor_flags: flags,
-            right: true,
-            end_right: false,
-            no_undo: true,
-            invalidate: true,
-        };
-        *id = crate::extmark::extmark_set(&mut buffer, ns, *id, &mark);
-    }
+    let mut buffer = buffer.live_mut().expect("a live buffer");
+    let count = buffer.as_ref().line_count();
+    let mark = crate::extmark::NewMark {
+        start: (count.min(line) - 1, 0),
+        end: None,
+        decor,
+        decor_flags: flags,
+        right: true,
+        end_right: false,
+        no_undo: true,
+        invalidate: true,
+    };
+    *id = crate::extmark::extmark_set(&mut buffer, ns, *id, &mark);
 }
 
 pub(crate) fn buf_mod_sign(
     buffer: BufferRef,
     id: &mut u32,
     group: Option<&CStr>,
+    name: &CStr,
     priority: i32,
     sp: &Definition,
 ) -> i32 {
@@ -810,7 +809,7 @@ pub(crate) fn buf_mod_sign(
     }
     let mark = lookup_sign_mark(buffer, ns as u32, *id);
     if mark.pos.row >= 0 {
-        buf_set_sign(buffer, id, group, priority, mark.pos.row + 1, sp);
+        buf_set_sign(buffer, id, group, name, priority, mark.pos.row + 1, sp);
     }
     mark.pos.row + 1
 }
@@ -956,9 +955,9 @@ pub(crate) fn sign_place(
         priority = if sp.priority != -1 { sp.priority } else { 10 };
     }
     if line > 0 {
-        buf_set_sign(buffer, id, group, priority, line, &sp);
+        buf_set_sign(buffer, id, group, name, priority, line, &sp);
     } else {
-        line = buf_mod_sign(buffer, id, group, priority, &sp);
+        line = buf_mod_sign(buffer, id, group, name, priority, &sp);
     }
     if line <= 0 {
         report_sign_error(SignError::CannotChangeSign, name);

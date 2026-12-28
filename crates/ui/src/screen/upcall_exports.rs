@@ -22,21 +22,6 @@ macro_rules! upcall_export {
             $body
         }
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys target L6 screen ABI contract; static host is a singleton.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            $body
-        }
-    };
 }
 
 #[unsafe(export_name = "reovim_upcall_l6s_redraw_later")]
