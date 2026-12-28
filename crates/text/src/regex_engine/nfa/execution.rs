@@ -18,8 +18,6 @@ fn copy_offsets(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
         copy_sub_off(&mut to.syntax, &from.syntax);
     }
 }
-/// Whether the composing characters in `state` and behind it are those of `cluster`, the text of the
-/// character `current` with what is combined with it.
 /// Gives the captures of a thread to the look-around that starts at it. A group that is open there has
 /// no end, so a back-reference in the look-around takes it as unset: nvim keeps these captures apart
 /// from those of the threads, in memory that starts out empty.
@@ -33,6 +31,8 @@ fn lend_captures(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
         }
     }
 }
+/// Whether the composing characters in `state` and behind it are those of `cluster`, the text of the
+/// character `current` with what is combined with it.
 fn composing(rex: &Rex<'_>, first: Option<StateRef<'_>>, current: i32, cluster: &[u8]) -> bool {
     let Some(first) = first else {
         return false;
