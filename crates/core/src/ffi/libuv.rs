@@ -559,6 +559,21 @@ impl Drop for OwnedLoop {
 static MAIN_LOOP_CLAIMED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+thread_local! {
+    static WALKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+extern "C" fn count_walked(_: Native<'_>, _: *mut c_void) {
+    WALKED.set(WALKED.get() + 1);
+}
+
+/// Whether `uv_loop_close` would find the loop busy.
+fn has_handles(loop_: Loop<'_>) -> bool {
+    WALKED.set(0);
+    uv_walk(loop_, count_walked, core::ptr::null_mut());
+    WALKED.get() != 0 || uv_loop_alive(loop_) != 0
+}
+
 struct DepthGuard<'a>(&'a core::cell::Cell<usize>);
 
 impl Drop for DepthGuard<'_> {
@@ -572,7 +587,7 @@ impl Drop for DepthGuard<'_> {
 /// Tracks re-entrant `with_live` calls via `depth` so callbacks running inside `uv_run` can
 /// borrow `Loop<'_>` without holding a `RefCell` borrow across callbacks, while `close` is
 /// structurally prevented from closing the loop while any `with_live` is active.
-pub struct MainLoop {
+pub(crate) struct MainLoop {
     owned: RefCell<Option<OwnedLoop>>,
     depth: core::cell::Cell<usize>,
 }
@@ -621,13 +636,18 @@ impl MainLoop {
         call(Loop(raw, PhantomData))
     }
 
-    /// Closes the main loop if no handles remain (`status != busy`).
+    /// Closes the main loop if no handle remains (`status != busy`), and tells whether it could.
+    ///
+    /// A deadly signal ends the editor inside a callback, where `uv_run` still stands on the loop. The loop is
+    /// given up without closing it then: the process ends and takes it.
     pub fn close(&self, busy: i32) -> bool {
-        assert_eq!(
-            self.depth.get(),
-            0,
-            "the main loop cannot be closed while running"
-        );
+        if self.depth.get() != 0 {
+            let idle = self.with_live(|loop_| !has_handles(loop_));
+            if idle {
+                drop(self.owned.borrow_mut().take());
+            }
+            return idle;
+        }
         let mut slot = self.owned.borrow_mut();
         let owned = slot
             .as_mut()
@@ -1446,6 +1466,7 @@ unsafe extern "C" {
     pub safe fn uv_timer_stop(handle: Native<'_, Timer>) -> i32;
     pub safe fn uv_unref(handle: Native<'_>);
     pub safe fn uv_walk(loop_: Loop<'_>, cb: OnWalk, arg: *mut c_void);
+    safe fn uv_loop_alive(loop_: Loop<'_>) -> i32;
     pub safe fn uv_fs_open(
         l: SyncNull,
         req: &mut FsReqBuf,

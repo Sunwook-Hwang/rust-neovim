@@ -143,8 +143,7 @@ pub(crate) fn reovim_profile_source_line() -> i32 {
     crate::value::execution_stack::line()
 }
 pub(crate) fn reovim_profile_stderr() -> *mut c_void {
-    // SAFETY: C `stderr` stream global is process-initialized.
-    unsafe { stderr }
+    stderr
 }
 pub(crate) fn reovim_profile_not_open(name: &core::ffi::CStr) {
     crate::message::semsg_fmt(

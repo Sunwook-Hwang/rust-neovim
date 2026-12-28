@@ -804,7 +804,7 @@ impl Drop for OwnedFile {
 
 /// Process standard error as a borrowed [`FileStream`], or `None` if null.
 pub fn stderr_stream<'a>() -> Option<FileStream<'a>> {
-    core::ptr::NonNull::new(STDERR_FILE).map(|raw| FileStream(raw, core::marker::PhantomData))
+    core::ptr::NonNull::new(stderr).map(|raw| FileStream(raw, core::marker::PhantomData))
 }
 
 /// Standard POSIX signal disposition (`SIG_DFL` or `SIG_IGN`) for [`signal`].
@@ -890,10 +890,8 @@ unsafe extern "C" {
     pub fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     pub fn setlocale(category: i32, locale: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    pub static stderr: *mut c_void;
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
-    safe static STDERR_FILE: *mut c_void;
+    pub safe static stderr: *mut c_void;
     pub fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     #[cfg_attr(windows, link_name = "_stricmp")]
     pub fn strcasecmp(a: *const u8, b: *const u8) -> i32;
