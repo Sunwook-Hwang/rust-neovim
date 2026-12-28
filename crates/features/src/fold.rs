@@ -10,7 +10,7 @@ use core::{
 use reovim_base::arena::WindowId;
 use reovim_base::folds::{Fold, FoldList, FoldState};
 use reovim_base::option_text::OptionBytes;
-use reovim_state::typed_refs::{LiveWindow, LiveWindowMut};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 /// `MODE_INSERT` (state_defs.h) and `UPD_INVERTED` (drawscreen.h).
 const MODE_INSERT: i32 = 0x10;
 const UPD_INVERTED: i32 = 20;
@@ -1537,6 +1537,7 @@ struct FoldMarkerScan {
     start: i32,
 }
 
+/// The levels of `line`, whose text ends at a NUL.
 fn scan_fold_marker_level(
     line: &[u8],
     start_marker: &[u8],
@@ -1548,7 +1549,24 @@ fn scan_fold_marker_level(
     let mut next_level = initial;
     let mut start = 0;
     let mut i = 0;
+    // A marker can only be where its first byte is. An ASCII byte always begins a character, so the
+    // text in front of the next one is passed without a look at its characters.
+    let first_bytes = match (start_marker.first(), end_marker.first()) {
+        (Some(&byte), None) | (None, Some(&byte)) => Some((byte, byte)),
+        (Some(&start), Some(&end)) => Some((start, end)),
+        (None, None) => None,
+    }
+    .filter(|(start, end)| start.is_ascii() && end.is_ascii());
     while i < line.len() {
+        if let Some((start, end)) = first_bytes {
+            let Some(skipped) = memchr::memchr3(start, end, 0, &line[i..]) else {
+                break;
+            };
+            i += skipped;
+        }
+        if line[i] == 0 {
+            break;
+        }
         let rest = &line[i..];
         if !start_marker.is_empty() && rest.starts_with(start_marker) {
             i += start_marker.len();
@@ -1745,23 +1763,32 @@ fn delete_markers(w: LiveWindow<'_>, fold: &Fold, recursive: bool, offset: i32) 
     delete_marker(buffer, fold.top + offset, start_marker);
     delete_marker(buffer, fold.top + offset + fold.len - 1, end_marker);
 }
-pub(super) fn marker_level(info: &mut FoldLine) {
-    let initial = info.level;
-    let Some(w) = info.window.live() else {
-        return;
-    };
-    let markers = FoldMarkers::of(w);
-    let (start_marker, end_marker) = (markers.start(), markers.end());
-    let Some(buffer) = w.buffer() else {
-        return;
-    };
-    let lnum = info.line + info.offset;
-    let scan = crate::storage::memline::with_buf_line(buffer, lnum, |line| {
-        let line = crate::storage::memline::line_text(line);
-        scan_fold_marker_level(line, start_marker, end_marker, initial, |offset| {
-            reovim_base::mbyte::cluster_len(&line[offset..])
-        })
-    });
+/// 'foldmarker' for the lines of `buffer`.
+pub(super) struct MarkerRule<'a> {
+    buffer: LiveBuffer<'a>,
+    markers: FoldMarkers,
+}
+
+impl<'a> MarkerRule<'a> {
+    fn of(window: LiveWindow<'_>, buffer: LiveBuffer<'a>) -> Self {
+        Self {
+            buffer,
+            markers: FoldMarkers::of(window),
+        }
+    }
+}
+
+pub(super) fn marker_level(rule: &MarkerRule<'_>, info: &mut FoldLine) {
+    let scan =
+        crate::storage::memline::with_buf_line(rule.buffer, info.line + info.offset, |line| {
+            scan_fold_marker_level(
+                line,
+                rule.markers.start(),
+                rule.markers.end(),
+                info.level,
+                |offset| reovim_base::mbyte::cluster_len(&line[offset..]),
+            )
+        });
     info.level = scan.level;
     info.next_level = scan.next_level;
     info.start = scan.start;

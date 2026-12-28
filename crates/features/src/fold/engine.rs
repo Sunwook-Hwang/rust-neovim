@@ -1,52 +1,84 @@
 //! IEMS preserves existing fold flags while rebuilding changed nested ranges.
 use super::*;
-#[derive(Clone, Copy)]
-enum Getter {
-    Indent,
+use reovim_base::{columns::Columns, typed_refs::LiveBuffer};
+/// How the level of a line is found. The methods that only read the text have their options here: no
+/// user code runs during such an update, so the options of the window hold for all of it.
+enum Getter<'a> {
+    Indent(IndentRule<'a>),
     Expr,
-    Marker,
+    Marker(MarkerRule<'a>),
     Syntax,
     Diff,
 }
-impl Getter {
-    fn extends(self) -> bool {
-        matches!(self, Self::Expr | Self::Marker | Self::Syntax)
+impl Getter<'_> {
+    fn extends(&self) -> bool {
+        matches!(self, Self::Expr | Self::Marker(_) | Self::Syntax)
+    }
+
+    /// Whether nothing but the text of a line is looked at. The others can run code that asks for the
+    /// folds or changes them.
+    fn reads_text_only(&self) -> bool {
+        matches!(self, Self::Indent(_) | Self::Marker(_))
     }
 }
-pub(super) fn indent_level(info: &mut FoldLine) {
-    let line = info.line + info.offset;
-    let Some(w) = info.window.live() else {
-        return;
-    };
-    let Some(buffer) = w.buffer() else {
-        return;
-    };
-    let ignored = w.read_cstr_bytes(reovim_state::typed_refs::win::FOLDIGNORE);
-    let nestmax = w.read(reovim_state::typed_refs::win::FOLDNESTMAX).max(0) as i32;
-    let first = crate::storage::memline::with_buf_line(buffer, line, |text| {
-        crate::storage::memline::line_text(text)
-            .iter()
-            .copied()
-            .find(|byte| !matches!(byte, b' ' | b'\t'))
-    });
-    // As in C, a byte of the line is looked for as the character of that number.
-    let ignores = |byte: u8| {
+pub(super) struct IndentRule<'a> {
+    buffer: LiveBuffer<'a>,
+    /// 'foldignore'
+    ignored: OptionBytes,
+    /// 'foldnestmax'
+    nestmax: i32,
+    shiftwidth: i32,
+    tabstop: i64,
+    tabstops: Columns,
+}
+impl<'a> IndentRule<'a> {
+    fn of(window: LiveWindow<'_>, buffer: LiveBuffer<'a>) -> Self {
+        Self {
+            buffer,
+            ignored: window.read_cstr_bytes(reovim_state::typed_refs::win::FOLDIGNORE),
+            nestmax: window
+                .read(reovim_state::typed_refs::win::FOLDNESTMAX)
+                .max(0) as i32,
+            shiftwidth: retired::get_sw_value(buffer),
+            tabstop: buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+            tabstops: buffer.tabstops(),
+        }
+    }
+
+    /// Whether a line that begins with `byte` has no level of its own. As in C, a byte of the line is
+    /// looked for as the character of that number.
+    fn ignores(&self, byte: u8) -> bool {
+        if byte.is_ascii() {
+            return self.ignored.contains(&byte);
+        }
         let mut room = [0; 4];
         let character = char::from(byte).encode_utf8(&mut room).as_bytes();
-        ignored
+        self.ignored
             .windows(character.len())
             .any(|part| part == character)
-    };
-    info.level = if first.is_none_or(ignores) {
-        if line == 1 || line == buffer.line_count() {
-            0
+    }
+}
+pub(super) fn indent_level(rule: &IndentRule<'_>, info: &mut FoldLine) {
+    let line = info.line + info.offset;
+    let indent = crate::storage::memline::with_buf_line(rule.buffer, line, |text| {
+        let spaces = text.iter().position(|&byte| byte != b' ')?;
+        let (first, indent) = if text[spaces] == b'\t' {
+            (
+                *text.iter().find(|byte| !matches!(byte, b' ' | b'\t'))?,
+                reovim_base::render::indent_size_ts_bytes(text, rule.tabstop, &rule.tabstops),
+            )
         } else {
-            -1
-        }
-    } else {
-        retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer)
+            (text[spaces], spaces as i32)
+        };
+        // The text of a line ends at a NUL.
+        (first != 0 && !rule.ignores(first)).then_some(indent)
+    });
+    let level = match indent {
+        Some(indent) => indent / rule.shiftwidth,
+        None if line == 1 || line == rule.buffer.line_count() => 0,
+        None => -1,
     };
-    info.level = info.level.min(nestmax);
+    info.level = level.min(rule.nestmax);
 }
 pub(super) fn expr_level(info: &mut FoldLine) {
     let line = info.line + info.offset;
@@ -136,11 +168,11 @@ pub(super) fn diff_level(info: &mut FoldLine) {
     };
     info.level = i32::from(retired::diff_infold(window, info.line + info.offset));
 }
-fn get_level(getter: Getter, info: &mut FoldLine) {
+fn get_level(getter: &Getter<'_>, info: &mut FoldLine) {
     match getter {
-        Getter::Indent => indent_level(info),
+        Getter::Indent(rule) => indent_level(rule, info),
         Getter::Expr => expr_level(info),
-        Getter::Marker => marker_level(info),
+        Getter::Marker(rule) => marker_level(rule, info),
         Getter::Syntax => syntax_level(info),
         Getter::Diff => diff_level(info),
     }
@@ -179,28 +211,58 @@ fn find_reusable_fold(
     }
 }
 
-/// One level of the folds of a window. It is looked up at every step, because a 'foldexpr' that runs
-/// between two steps may change the folds.
+/// The folds of a window while they are computed again, and the level of them that is worked on.
+///
+/// They are taken out of the window, so that a step costs the way down to its level and no search for
+/// the window. Before a level is asked from code that can look at the folds or change them the window
+/// gets them back ([`Self::compute`]): a 'foldexpr' sees what is done so far, as in nvim. So the level
+/// is looked up at every step.
 struct Level {
     window: WindowId,
+    /// All folds of the window, `None` while the window has them.
+    taken: Option<FoldList>,
     /// The folds around the level, from the outermost one: the index of each in its list.
     path: Vec<usize>,
 }
 
 impl Level {
-    /// Runs `body` with the folds of the level, `None` when a fold around it is gone.
-    fn with<R>(&self, body: impl FnOnce(&mut FoldList) -> R) -> Option<R> {
-        self.window.live()?.with_folds(|mut folds| {
-            for &index in &self.path {
-                folds = &mut folds.get_mut(index)?.nested;
-            }
-            Some(body(folds))
-        })
+    /// Runs `body` with the folds of the level, `None` when a fold around it or the window is gone.
+    fn with<R>(&mut self, body: impl FnOnce(&mut FoldList) -> R) -> Option<R> {
+        let mut folds = match &mut self.taken {
+            Some(folds) => folds,
+            taken => taken.insert(self.window.live()?.with_folds(mem::take)),
+        };
+        for &index in &self.path {
+            folds = &mut folds.get_mut(index)?.nested;
+        }
+        Some(body(folds))
     }
 
     /// [`Self::with`] for the fold at `index`.
-    fn with_fold<R>(&self, index: usize, body: impl FnOnce(&mut Fold) -> R) -> Option<R> {
+    fn with_fold<R>(&mut self, index: usize, body: impl FnOnce(&mut Fold) -> R) -> Option<R> {
         self.with(|folds| folds.get_mut(index).map(body)).flatten()
+    }
+
+    fn give_back(&mut self) {
+        if let Some(folds) = self.taken.take()
+            && let Some(window) = self.window.live()
+        {
+            window.with_folds(|place| *place = folds);
+        }
+    }
+
+    /// [`get_level`] while the folds are computed.
+    fn compute(&mut self, getter: &Getter<'_>, info: &mut FoldLine) {
+        if !getter.reads_text_only() {
+            self.give_back();
+        }
+        get_level(getter, info);
+    }
+}
+
+impl Drop for Level {
+    fn drop(&mut self) {
+        self.give_back();
     }
 }
 
@@ -213,13 +275,13 @@ fn recurse(
     depth: i32,
     start_line: i32,
     info: &mut FoldLine,
-    getter: Getter,
+    getter: &Getter<'_>,
     mut bottom: i32,
     outer_state: FoldState,
 ) -> Option<i32> {
     let window = folds.window;
     let mut fold_idx: Option<usize> = None;
-    if matches!(getter, Getter::Marker) && info.start <= info.level - depth && info.level > 0 {
+    if matches!(getter, Getter::Marker(_)) && info.start <= info.level - depth && info.level > 0 {
         fold_idx = folds.with(|folds| {
             let (Ok(candidate) | Err(candidate)) = folds.find(start_line - 1);
             (candidate < folds.len() && folds[candidate].top < start_line).then_some(candidate)
@@ -430,7 +492,7 @@ fn recurse(
                     break;
                 }
                 info.level = info.next_level;
-                get_level(getter, info);
+                folds.compute(getter, info);
                 if info.level >= 0 || info.previous_end <= 20 {
                     break;
                 }
@@ -542,13 +604,16 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
     };
     retired::set_invalid_range(top, bottom);
     let getter;
+    let Some(buffer) = w.buffer() else {
+        return;
+    };
     if window_method(w, 2, b'r') {
-        getter = Getter::Marker;
+        getter = Getter::Marker(MarkerRule::of(w, buffer));
         if top > 1 {
             let previous = w.read_folds(|folds| level_safe(folds, top - 1));
             info.line = top - 1;
             info.level = previous;
-            get_level(getter, &mut info);
+            get_level(&getter, &mut info);
             info.level = if info.level > previous {
                 previous - (info.level - info.next_level)
             } else {
@@ -556,7 +621,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
             };
         }
         info.line = top;
-        get_level(getter, &mut info);
+        get_level(&getter, &mut info);
     } else {
         info.line = top;
         if window_method(w, 1, b'x') {
@@ -569,7 +634,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
         } else if window_method(w, 0, b'd') {
             getter = Getter::Diff;
         } else {
-            getter = Getter::Indent;
+            getter = Getter::Indent(IndentRule::of(w, buffer));
             if top > 1 {
                 info.line -= 1;
             }
@@ -577,7 +642,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
         info.level = -1;
         while !reovim_base::editor_globals::got_int() {
             info.next_level = -1;
-            get_level(getter, &mut info);
+            get_level(&getter, &mut info);
             if info.level >= 0 {
                 break;
             }
@@ -608,6 +673,11 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
             bottom = bottom.max(end);
         }
     }
+    let mut folds = Level {
+        window,
+        taken: None,
+        path: Vec::new(),
+    };
     let mut start = info.line;
     let mut end = bottom;
     if start > end && end < buf_lines(w) {
@@ -621,7 +691,7 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
             if !getter.extends() {
                 break;
             }
-            let new_end = w.with_folds(|folds| {
+            let new_end = folds.with(|folds| {
                 let last_line = |fold: &Fold| fold.top + fold.len - 1;
                 if start <= end
                     && let Ok(idx) = folds.find(end)
@@ -638,23 +708,19 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
                 (matches!(getter, Getter::Syntax) && level_safe(folds, info.line) != info.level)
                     .then_some(info.line)
             });
-            let Some(new_end) = new_end else {
+            let Some(new_end) = new_end.flatten() else {
                 break;
             };
             end = new_end;
         }
         if info.level > 0 {
             retired::set_invalid_range(info.line, end);
-            let mut folds = Level {
-                window,
-                path: Vec::new(),
-            };
             let done = recurse(
                 &mut folds,
                 1,
                 start,
                 &mut info,
-                getter,
+                &getter,
                 end,
                 FoldState::ByLevel,
             );
@@ -671,13 +737,14 @@ pub(super) fn update(w: LiveWindow<'_>, mut top: i32, mut bottom: i32) {
             }
             info.line += 1;
             info.level = info.next_level;
-            get_level(getter, &mut info);
+            folds.compute(&getter, &mut info);
         }
     }
     let insert_mode = super::host::in_insert_mode();
-    if w.with_folds(|folds| remove_safe(folds, start, end, insert_mode)) {
+    if folds.with(|folds| remove_safe(folds, start, end, insert_mode)) == Some(true) {
         retired::set_fold_changed(true);
     }
+    drop(folds);
     let changed_setting =
         retired::fold_changed() && w.read(reovim_state::typed_refs::win::FOLDENABLE) != 0;
     if changed_setting || end != bottom {
