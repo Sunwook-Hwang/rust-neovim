@@ -1,6 +1,6 @@
 //! An option as an expression, `:let` and setbufvar() see it: a Boolean, a Number or text.
-use super::userfunc::OwnedXString;
 use super::*;
+use crate::allocation::HeapText;
 use core::ffi::CStr;
 use reovim_features::safe_facade::TypvalRef;
 
@@ -20,7 +20,8 @@ pub(super) enum OptionVal {
     /// 1, 0 or -1 for a local value that is not set.
     Boolean(i32),
     Number(i64),
-    Text(OwnedXString),
+    /// `None` is a text that is not set.
+    Text(Option<HeapText>),
 }
 
 impl<'n> OptionRef<'n> {
@@ -62,8 +63,8 @@ impl<'n> OptionRef<'n> {
             && matches!(value.kind, FUNC | PARTIAL)
             && vars::retired::reovim_evaluator_option_func(self.index)
         {
-            let text = OwnedXString::from_bytes(&encode::string(value));
-            return Ok(Some(OptionVal::Text(text)));
+            let text = HeapText::copy_until_nul(&encode::string(value));
+            return Ok(Some(OptionVal::Text(Some(text))));
         }
         if !self.tty && has_type(1) {
             let (number, failed) = safe_tv::get_number_checked(value);
@@ -84,9 +85,7 @@ impl<'n> OptionRef<'n> {
         }
         let mut buffer = [0u8; 65];
         let text = safe_tv::get_string_buf(value, &mut buffer).ok_or(())?;
-        Ok(Some(OptionVal::Text(OwnedXString::from_bytes(
-            text.to_bytes(),
-        ))))
+        Ok(Some(OptionVal::Text(Some(HeapText::from(text)))))
     }
 
     /// A String is a number only when it has digits: any other one reads as 0.
@@ -139,7 +138,7 @@ impl OptionVal {
             match value.kind {
                 0 => Some(Self::Boolean(value.data.boolean)),
                 1 => Some(Self::Number(value.data.number)),
-                2 => Some(Self::Text(OwnedXString::from_raw(value.data.string.data))),
+                2 => Some(Self::Text(HeapText::from_raw(value.data.string.data))),
                 _ => None,
             }
         }
@@ -152,8 +151,10 @@ impl OptionVal {
             Self::Number(number) => (1, OptionData { number: *number }),
             Self::Text(text) => {
                 let string = OptionString {
-                    data: text.as_ptr().cast_mut(),
-                    size: text.as_cstr().map_or(0, |text| text.to_bytes().len()),
+                    data: text
+                        .as_deref()
+                        .map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast()),
+                    size: text.as_deref().map_or(0, CStr::count_bytes),
                 };
                 (2, OptionData { string })
             }
@@ -167,7 +168,7 @@ impl OptionVal {
             Self::Boolean(boolean) => return optval_bool_to_value(boolean, numeric_bool),
             Self::Number(number) => (NUMBER, Payload { number }),
             Self::Text(text) => {
-                let string = text.into_raw();
+                let string = HeapText::raw_or_null(text);
                 (STRING, Payload { string })
             }
         };
@@ -199,9 +200,9 @@ impl OptionVal {
                 let result = calculate(i64::from(*old), i64::from(number));
                 Self::Boolean(coerce_optval_bool(result))
             }
-            (Self::Text(old), Self::Text(text)) => match (old.as_cstr(), text.as_cstr()) {
+            (Self::Text(old), Self::Text(text)) => match (old, &text) {
                 (Some(old), Some(new)) => {
-                    Self::Text(OwnedXString::from_parts(old.to_bytes(), new.to_bytes()))
+                    Self::Text(Some(HeapText::concat(&[old.to_bytes(), new.to_bytes()])))
                 }
                 _ => Self::Text(text),
             },

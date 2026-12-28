@@ -2,7 +2,7 @@
 use super::lvalue::{LValue, Target};
 use super::option_value::OptionRef;
 use super::scope::{ScopeDict, scope_of};
-use super::userfunc::{FuncCallError, OwnedXString, empty_value};
+use super::userfunc::{FuncCallError, empty_value};
 use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
@@ -1232,7 +1232,7 @@ pub(super) fn eval_interp_expr(
         let value = CString::new(end.since(start))
             .ok()
             .and_then(|expr| eval_to_string(e, &expr));
-        let Some(value) = value.as_ref().and_then(OwnedXString::as_cstr) else {
+        let Some(value) = value else {
             return false;
         };
         out.extend_from_slice(value.to_bytes());
@@ -1424,14 +1424,14 @@ pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMod
         return false;
     }
     let previous = match op {
-        LetStringOp::Concat => OwnedXString::from_raw(
-            crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
-        ),
-        _ => OwnedXString::null(),
+        LetStringOp::Concat => OwnedValue(Value::new(TypedPayload::Text(register_contents(
+            register as u8,
+        )))),
+        _ => OwnedValue::empty(),
     };
     let mut buffer = [0u8; 65];
     let mut scratch = Vec::new();
-    let previous = previous.as_cstr().map(CStr::to_bytes);
+    let previous = previous.as_value().as_text().map(CStr::to_bytes);
     let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
         return false;
     };
@@ -1885,8 +1885,8 @@ pub fn eval_text_safe(source: &CStr, sandbox: bool, simple: bool) -> Option<CStr
     let frame = EvaluatorFrame::new();
     with_saved_funccal(|| {
         let _lock = EvalLockGuard::enter(sandbox, false, None);
-        let text = eval_to_owned_string(&frame, source, false, simple);
-        OwnedXString::from_raw(text).as_cstr().map(CStr::to_owned)
+        let text = eval_to_owned_string(&frame, source, false, simple)?;
+        Some((*text).to_owned())
     })
 }
 /// Pure Safe Rust extractor converting an evaluated `'foldexpr'` `Value` into `(level, prefix)`.

@@ -1,5 +1,6 @@
 //! Evaluator entrypoints and EXITFREE cleanup preserve native service order.
 use super::*;
+use crate::allocation::HeapText;
 use crate::value::execution_stack;
 
 /// `VV_ARGV`
@@ -11,13 +12,15 @@ pub(crate) fn eval_init() {
 
 /// Evaluates `source` and returns its value as a text, `None` on failure.
 pub fn eval_to_text(source: &CStr, join: bool, simple: bool) -> Option<std::ffi::CString> {
-    let text = super::userfunc::OwnedXString::from_raw(eval_to_string(source, join, simple));
-    text.as_cstr().map(CStr::to_owned)
+    let frame = super::EvaluatorFrame::new();
+    let text = super::eval_to_owned_string(&frame, source, join, simple)?;
+    Some((*text).to_owned())
 }
 
 /// Evaluates `source` and returns its value as an owned string, NULL on failure.
 pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
-    super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)
+    let frame = super::EvaluatorFrame::new();
+    HeapText::raw_or_null(super::eval_to_owned_string(&frame, source, join, simple))
 }
 
 pub(crate) fn set_argv_var(args: &[std::ffi::CString]) {

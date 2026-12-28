@@ -121,82 +121,6 @@ fn cstr_prefix_before_nul(bytes: &[u8]) -> &[u8] {
     &bytes[..len]
 }
 
-/// RAII wrapper for an `xmalloc`-allocated NUL-terminated C string.
-pub(super) struct OwnedXString(*mut u8);
-
-impl OwnedXString {
-    #[inline]
-    pub(super) const fn null() -> Self {
-        Self(ptr::null_mut())
-    }
-
-    #[inline]
-    pub(super) const fn from_raw(ptr: *mut u8) -> Self {
-        Self(ptr)
-    }
-
-    #[inline]
-    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
-        Self(crate::value::duplicate_bytes(cstr_prefix_before_nul(bytes)))
-    }
-
-    #[inline]
-    pub(super) fn from_parts(prefix: &[u8], suffix: &[u8]) -> Self {
-        let mut combined = Vec::with_capacity(prefix.len() + suffix.len());
-        combined.extend_from_slice(prefix);
-        combined.extend_from_slice(suffix);
-        Self::from_bytes(&combined)
-    }
-
-    #[inline]
-    pub(super) fn is_null(&self) -> bool {
-        self.0.is_null()
-    }
-
-    #[inline]
-    pub(super) fn as_ptr(&self) -> *const u8 {
-        self.0
-    }
-
-    #[inline]
-    pub(super) fn as_cstr(&self) -> Option<&CStr> {
-        // SAFETY: a non-null `OwnedXString` owns a NUL-terminated allocation.
-        (!self.0.is_null()).then(|| unsafe { CStr::from_ptr(self.0.cast()) })
-    }
-
-    #[inline]
-    pub(super) fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.0
-    }
-
-    #[inline]
-    pub(super) fn slot_mut(&mut self) -> &mut *mut u8 {
-        &mut self.0
-    }
-
-    #[inline]
-    pub(super) fn clear(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by `xmalloc` / `xstrnsave`.
-            unsafe { crate::allocation::xfree(self.0.cast()) };
-            self.0 = ptr::null_mut();
-        }
-    }
-
-    #[inline]
-    pub(super) fn into_raw(mut self) -> *mut u8 {
-        let ptr = self.0;
-        self.0 = ptr::null_mut();
-        ptr
-    }
-}
-
-impl Drop for OwnedXString {
-    fn drop(&mut self) {
-        self.clear();
-    }
-}
-
 /// RAII guard for `emsg_skip` balanced increment/decrement.
 struct EmsgSkipGuard;
 
@@ -2246,201 +2170,176 @@ fn adjust_body_indent(indent: i32, p_bytes: &[u8]) -> i32 {
     }
 }
 
-unsafe fn get_function_body(
+/// Reads the lines of a function up to its `:endfunction`: those in `text`, the argument of `command` with
+/// its NUL, from byte `input` on, then the ones that belong to the command. Each line that was read ends in
+/// a NUL afterwards, in `text` and in the argument. False when the function can not be defined.
+fn get_function_body(
     command: &mut ExCommand<'_>,
     lines: &mut Vec<Option<CString>>,
-    mut input: *mut u8,
-    to_free: &mut Option<SourceLine>,
+    text: &mut [u8],
+    mut input: Option<usize>,
     show: bool,
 ) -> bool {
-    // SAFETY: `input`, and `to_free` satisfy the `:function` body reader ABI contract.
-    unsafe {
-        let mut wait = reovim_base::editor_globals::need_wait_return();
-        let mut indent = 2;
-        let mut nesting = 0;
-        let mut marker: Option<Vec<u8>> = None;
-        let mut trimmed: Option<Vec<u8>> = None;
-        let mut heredoc = false;
-        let mut concatenate = true;
-        let mut result = false;
-        // How much of `input` is left. Its lines are not measured one by one: that would take the
-        // square of its length.
-        let mut left = if input.is_null() {
-            0
+    let mut wait = reovim_base::editor_globals::need_wait_return();
+    let mut indent = 2;
+    let mut nesting = 0;
+    let mut marker: Option<Vec<u8>> = None;
+    let mut trimmed: Option<Vec<u8>> = None;
+    let mut heredoc = false;
+    let mut concatenate = true;
+    let mut result = false;
+    'body: loop {
+        if reovim_base::editor_globals::key_typed() {
+            reovim_base::editor_globals::set_msg_scroll(1);
+            wait = false;
+        }
+        reovim_base::editor_globals::set_need_wait_return(false);
+        let line_at = input;
+        let read = if input.is_some() {
+            None
+        } else if let Some(source) = command.source() {
+            source.next_line(i32::from(b':'), indent, concatenate)
         } else {
-            garray::string_len(input)
+            reovim_features::completion::typed_line(i32::from(b':'), indent)
         };
-        'body: loop {
-            if reovim_base::editor_globals::key_typed() {
-                reovim_base::editor_globals::set_msg_scroll(1);
-                wait = false;
+        let line = if let Some(start) = line_at {
+            let line_break = find_byte_offset(&text[start..], b'\n').map(|len| start + len);
+            if let Some(end) = line_break {
+                text[end] = 0;
+                command.end_arg_line(end);
             }
-            reovim_base::editor_globals::set_need_wait_return(false);
-            let line;
-            if !input.is_null() {
-                line = input;
-                let input_bytes = core::slice::from_raw_parts(input, left);
-                if let Some(nl_off) = find_byte_offset(input_bytes, b'\n') {
-                    let end = input.add(nl_off);
-                    *end = 0;
-                    input = end.add(1);
-                    left -= nl_off + 1;
-                } else {
-                    input = input.add(left);
-                    left = 0;
-                }
-            } else {
-                *to_free = if let Some(source) = command.source() {
-                    source.next_line(i32::from(b':'), indent, concatenate)
-                } else {
-                    reovim_features::completion::typed_line(i32::from(b':'), indent)
-                };
-                line = to_free
-                    .as_mut()
-                    .map_or(ptr::null_mut(), SourceLine::as_mut_ptr);
-            }
-            if reovim_base::editor_globals::key_typed() {
-                reovim_base::editor_globals::set_lines_left(
-                    reovim_base::live_state::screen_rows() - 1,
-                );
-            }
-            if line.is_null() {
-                if let Some(ref m) = marker {
-                    if let Ok(c_marker) = std::ffi::CString::new(m.as_slice()) {
-                        safe_tv::emit_string_error(
-                            c"E1145: Missing heredoc end marker: %s",
-                            &c_marker,
-                        );
-                    }
-                } else {
-                    safe_tv::emit_error(c"E126: Missing :endfunction");
-                }
-                break 'body;
-            }
-            if show {
-                retired::ui_ext_cmdline_block_append(indent as usize, line);
-            }
-            let current = execution_stack::line();
-            let sourced = command
-                .source()
-                .and_then(LineSource::line_number)
-                .unwrap_or(current);
-            let offset = if current < sourced {
-                sourced - current
-            } else {
-                0
-            };
-            let line_cstr = CStr::from_ptr(line.cast());
-            let line_bytes = line_cstr.to_bytes();
+            input = Some(line_break.map_or(text.len() - 1, |end| end + 1));
+            CStr::from_bytes_until_nul(&text[start..]).ok()
+        } else {
+            read.as_deref()
+        };
+        if reovim_base::editor_globals::key_typed() {
+            reovim_base::editor_globals::set_lines_left(reovim_base::live_state::screen_rows() - 1);
+        }
+        let Some(line) = line else {
             if let Some(ref m) = marker {
-                if matches_heredoc_marker(line_bytes, m, trimmed.as_deref(), heredoc) {
-                    marker = None;
-                    trimmed = None;
-                    concatenate = true;
-                    heredoc = false;
+                if let Ok(c_marker) = std::ffi::CString::new(m.as_slice()) {
+                    safe_tv::emit_string_error(c"E1145: Missing heredoc end marker: %s", &c_marker);
                 }
             } else {
-                let mut at = skip_cmd_prefix_len(line_bytes);
-                if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"endfunction", 4) {
-                    at += off;
-                    let outer = nesting == 0;
-                    nesting -= 1;
-                    if outer {
-                        let (after_bang, is_pipe, has_extra) =
-                            parse_endfunction_tail(&line_bytes[at..]);
-                        at += after_bang;
-                        let next = if is_pipe {
-                            line.add(at + 1)
-                        } else if !input.is_null()
-                            && skip_ascii_ws(core::slice::from_raw_parts(input, left)) < left
-                        {
-                            input
+                safe_tv::emit_error(c"E126: Missing :endfunction");
+            }
+            break 'body;
+        };
+        let line_bytes = line.to_bytes();
+        if show {
+            retired::ui_ext_cmdline_block_append(indent as usize, line_bytes);
+        }
+        let current = execution_stack::line();
+        let sourced = command
+            .source()
+            .and_then(LineSource::line_number)
+            .unwrap_or(current);
+        let offset = if current < sourced {
+            sourced - current
+        } else {
+            0
+        };
+        if let Some(ref m) = marker {
+            if matches_heredoc_marker(line_bytes, m, trimmed.as_deref(), heredoc) {
+                marker = None;
+                trimmed = None;
+                concatenate = true;
+                heredoc = false;
+            }
+        } else {
+            let mut at = skip_cmd_prefix_len(line_bytes);
+            if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"endfunction", 4) {
+                at += off;
+                let outer = nesting == 0;
+                nesting -= 1;
+                if outer {
+                    let (after_bang, is_pipe, has_extra) =
+                        parse_endfunction_tail(&line_bytes[at..]);
+                    at += after_bang;
+                    let next = if is_pipe {
+                        Some(line_at.unwrap_or(0) + at + 1)
+                    } else {
+                        input.filter(|&next| text[next + skip_ascii_ws(&text[next..])] != 0)
+                    };
+                    if next.is_none() && has_extra && host_verbose() > 0 {
+                        end_warning(Some(&line[at..]));
+                    }
+                    if let Some(next) = next {
+                        if line_at.is_some() {
+                            command.set_next_behind_arg_lines(next);
                         } else {
-                            ptr::null_mut()
-                        };
-                        if next.is_null() && has_extra && host_verbose() > 0 {
-                            end_warning(Some(CStr::from_ptr(line.add(at).cast())));
-                        }
-                        if !next.is_null() {
-                            if let Some(text) = to_free.take() {
-                                let at = next.offset_from(line) as usize;
-                                command.continue_in(text.to_bytes(), at);
-                            } else {
-                                command.set_next_at(next);
-                            }
-                        }
-                        if reovim_base::editor_globals::did_emsg() == 0 {
-                            result = true;
-                        }
-                        break 'body;
-                    }
-                }
-                indent = adjust_body_indent(indent, &line_bytes[at..]);
-                if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"function", 2) {
-                    at += off;
-                    if line_bytes.get(at) == Some(&b'!') {
-                        at += 1;
-                        at += skip_ascii_ws(&line_bytes[at..]);
-                    }
-                    at += parser::eval_fname_script_bytes(&line_bytes[at..]) as usize;
-                    let mut name = Cursor::new(&line_cstr[at..]);
-                    trans_function_name(&mut name, true, 0, None, None);
-                    at += name.pos();
-                    if line_bytes.get(at + skip_ascii_ws(&line_bytes[at..])) == Some(&b'(') {
-                        if nesting == 49 {
-                            safe_tv::emit_error(c"E1058: Function nesting too deep");
-                        } else {
-                            nesting += 1;
-                            indent += 2;
+                            command.continue_in(line_bytes, next);
                         }
                     }
+                    if reovim_base::editor_globals::did_emsg() == 0 {
+                        result = true;
+                    }
+                    break 'body;
                 }
-                at += reovim_base::ex_scan::skip_ex_range(&line_bytes[at..]).0;
-                if let Some(off) = match_body_text_cmd_bytes(&line_bytes[at..]) {
-                    at += off;
-                    marker = Some(b".".to_vec());
+            }
+            indent = adjust_body_indent(indent, &line_bytes[at..]);
+            if let Some(off) = match_ex_cmd_bytes(&line_bytes[at..], b"function", 2) {
+                at += off;
+                if line_bytes.get(at) == Some(&b'!') {
+                    at += 1;
+                    at += skip_ascii_ws(&line_bytes[at..]);
                 }
-                let command_bytes = &line_bytes[at..];
-                if let Some(spec) = parse_lang_heredoc_bytes(command_bytes, line_bytes) {
+                at += parser::eval_fname_script_bytes(&line_bytes[at..]) as usize;
+                let mut name = Cursor::new(&line[at..]);
+                trans_function_name(&mut name, true, 0, None, None);
+                at += name.pos();
+                if line_bytes.get(at + skip_ascii_ws(&line_bytes[at..])) == Some(&b'(') {
+                    if nesting == 49 {
+                        safe_tv::emit_error(c"E1058: Function nesting too deep");
+                    } else {
+                        nesting += 1;
+                        indent += 2;
+                    }
+                }
+            }
+            at += reovim_base::ex_scan::skip_ex_range(&line_bytes[at..]).0;
+            if let Some(off) = match_body_text_cmd_bytes(&line_bytes[at..]) {
+                at += off;
+                marker = Some(b".".to_vec());
+            }
+            let command_bytes = &line_bytes[at..];
+            if let Some(spec) = parse_lang_heredoc_bytes(command_bytes, line_bytes) {
+                marker = Some(spec.marker);
+                trimmed = spec.trimmed;
+                concatenate = false;
+                heredoc = true;
+            }
+            // After `:const` nvim looks for the targets at the command itself.
+            let targets_at = if heredoc {
+                None
+            } else if let Some(off) = match_ex_cmd_bytes(command_bytes, b"let", 2) {
+                Some(at + off)
+            } else {
+                match_ex_cmd_bytes(command_bytes, b"const", 5).map(|_| at)
+            };
+            if let Some(targets) = targets_at
+                && let Some((_, end)) = skip_targets((&line[targets..]).into(), true)
+            {
+                let value = &line_bytes[targets + end..];
+                let value = &value[skip_ascii_ws(value)..];
+                if let Some(after) = value.strip_prefix(b"=<<") {
+                    let spec = parse_assign_heredoc_bytes(after, line_bytes);
                     marker = Some(spec.marker);
                     trimmed = spec.trimmed;
                     concatenate = false;
                     heredoc = true;
                 }
-                // After `:const` nvim looks for the targets at the command itself.
-                let targets_at = if heredoc {
-                    None
-                } else if let Some(off) = match_ex_cmd_bytes(command_bytes, b"let", 2) {
-                    Some(at + off)
-                } else {
-                    match_ex_cmd_bytes(command_bytes, b"const", 5).map(|_| at)
-                };
-                if let Some(targets) = targets_at
-                    && let Some((_, end)) =
-                        skip_targets(CStr::from_ptr(line.add(targets).cast()).into(), true)
-                {
-                    let value = &line_bytes[targets + end..];
-                    let value = &value[skip_ascii_ws(value)..];
-                    if let Some(after) = value.strip_prefix(b"=<<") {
-                        let spec = parse_assign_heredoc_bytes(after, line_bytes);
-                        marker = Some(spec.marker);
-                        trimmed = spec.trimmed;
-                        concatenate = false;
-                        heredoc = true;
-                    }
-                }
-            }
-            lines.push(Some(function_text(line_bytes)));
-            lines.extend((0..offset).map(|_| None));
-            if !input.is_null() && *input == 0 {
-                input = ptr::null_mut();
             }
         }
-        reovim_base::editor_globals::set_need_wait_return(
-            reovim_base::editor_globals::need_wait_return() | wait,
-        );
-        result
+        lines.push(Some(function_text(line_bytes)));
+        lines.extend((0..offset).map(|_| None));
+        input = input.filter(|&next| text[next] != 0);
     }
+    reovim_base::editor_globals::set_need_wait_return(
+        reovim_base::editor_globals::need_wait_return() | wait,
+    );
+    result
 }
 
 /// Pure Safe Rust formatter for `:function` header output (`function[!] name(args) [flags]\0`).
@@ -2548,57 +2447,54 @@ const fn line_number_pad_spaces(index: usize) -> usize {
     }
 }
 
-unsafe fn list_one_function(command: &mut ExCommand<'_>, name: &CStr, cursor: *mut u8) {
-    // SAFETY: `key` and `cursor` satisfy the `:function` listing ABI contract on the main thread.
-    unsafe {
-        let rest = CStr::from_ptr(cursor.cast());
-        let next = rest.to_bytes_with_nul()[skip_ascii_ws(rest.to_bytes())];
-        if !super::eval_host::ends_command(i32::from(next)) {
-            safe_tv::emit_string_error(c"E488: Trailing characters: %s", rest);
-            return;
+/// Lists the function `name` for `command`, whose argument goes on with `rest`, `at` bytes behind its start.
+fn list_one_function(command: &mut ExCommand<'_>, name: &CStr, rest: LineText<'_>, at: usize) {
+    let rest_bytes = rest.to_bytes_with_nul();
+    if !super::eval_host::ends_command(i32::from(rest_bytes[skip_ascii_ws(rest_bytes)])) {
+        safe_tv::emit_string_error(c"E488: Trailing characters: %s", rest);
+        return;
+    }
+    command.set_next_in_arg(next_command_at(rest_bytes, 0).map(|next| at + next));
+    if command.skip != 0 || reovim_base::editor_globals::got_int() {
+        return;
+    }
+    let Some(fp) = functions::find(name.to_bytes()) else {
+        emit_funcname_error(c"E123: Undefined function: %s", name);
+        return;
+    };
+    let changed = functions::changes();
+    crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    if !list_func_head(&fp, command.forceit == 0, command.forceit != 0) {
+        return;
+    }
+    for (idx, line) in fp.lines.iter().enumerate() {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        command.set_next_at(super::eval_host::next_command(cursor));
-        if command.skip != 0 || reovim_base::editor_globals::got_int() {
-            return;
-        }
-        let Some(fp) = functions::find(name.to_bytes()) else {
-            emit_funcname_error(c"E123: Undefined function: %s", name);
-            return;
-        };
-        let changed = functions::changes();
-        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
-        if !list_func_head(&fp, command.forceit == 0, command.forceit != 0) {
-            return;
-        }
-        for (idx, line) in fp.lines.iter().enumerate() {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            if let Some(line) = line {
-                let index = idx as i32;
-                crate::message::reovim_msg_putchar(i32::from(b'\n'));
-                if command.forceit == 0 {
-                    crate::message::reovim_msg_outnum(index + 1);
-                    for _ in 0..line_number_pad_spaces(idx) {
-                        crate::message::reovim_msg_putchar(i32::from(b' '));
-                    }
-                    if function_list_modified(changed) {
-                        break;
-                    }
-                }
-                crate::message::msg_prt_line_bytes(line.to_bytes(), false);
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-            }
-        }
-        if !reovim_base::editor_globals::got_int() {
+        if let Some(line) = line {
+            let index = idx as i32;
             crate::message::reovim_msg_putchar(i32::from(b'\n'));
-            if !function_list_modified(changed) {
-                crate::message::msg_puts_bytes(if command.forceit != 0 {
-                    b"endfunction"
-                } else {
-                    b"   endfunction"
-                });
+            if command.forceit == 0 {
+                crate::message::reovim_msg_outnum(index + 1);
+                for _ in 0..line_number_pad_spaces(idx) {
+                    crate::message::reovim_msg_putchar(i32::from(b' '));
+                }
+                if function_list_modified(changed) {
+                    break;
+                }
             }
+            crate::message::msg_prt_line_bytes(line.to_bytes(), false);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        }
+    }
+    if !reovim_base::editor_globals::got_int() {
+        crate::message::reovim_msg_putchar(i32::from(b'\n'));
+        if !function_list_modified(changed) {
+            crate::message::msg_puts_bytes(if command.forceit != 0 {
+                b"endfunction"
+            } else {
+                b"   endfunction"
+            });
         }
     }
 }
@@ -2733,28 +2629,21 @@ pub(super) fn whole_function_name(text: &CStr) -> (Option<CString>, bool) {
     (name, cursor.peek() == 0)
 }
 
-unsafe fn list_functions_matching_pat(command: &mut ExCommand<'_>) -> *mut u8 {
-    // SAFETY: the argument is a valid NUL-terminated string starting with `/`.
-    unsafe {
-        let start = command.arg_start().add(1);
-        let text = CStr::from_ptr(start.cast()).to_bytes();
-        let len = crate::regex::split_pattern(text, b'/', true).end;
-        let mut cursor = start.add(len);
-        if command.skip == 0 {
-            let pattern = &text[..len];
-            let regexp = super::lvalue::with_terminated(pattern, |pattern| {
-                crate::regex::Match::compile(pattern, 1)
-            });
-            if let Some(mut regexp) = regexp {
-                regexp.set_ignorecase(host_ignorecase());
-                list_functions(Some(&mut regexp));
-            }
+/// Lists the functions whose names match the pattern in `text`, an argument that starts with `/`. Returns
+/// the place behind the pattern.
+fn list_functions_matching_pat(command: &ExCommand<'_>, text: LineText<'_>) -> usize {
+    let text = &text.to_bytes()[1..];
+    let len = crate::regex::split_pattern(text, b'/', true).end;
+    if command.skip == 0 {
+        let regexp = super::lvalue::with_terminated(&text[..len], |pattern| {
+            crate::regex::Match::compile(pattern, 1)
+        });
+        if let Some(mut regexp) = regexp {
+            regexp.set_ignorecase(host_ignorecase());
+            list_functions(Some(&mut regexp));
         }
-        if *cursor == b'/' {
-            cursor = cursor.add(1);
-        }
-        cursor
     }
+    1 + len + usize::from(text.get(len) == Some(&b'/'))
 }
 /// Adds an argument to a scope of a call. When its name is taken, which was said, it is dropped.
 #[inline(always)]
@@ -3140,273 +3029,250 @@ fn autoload_tail_candidate<'a, 'b>(
     (tail_start > 0).then(|| (suffix, &source_bytes[tail_start..]))
 }
 
+/// The place behind the bar or line break that ends a command at byte `at` of `text`, if one does.
+fn next_command_at(text: &[u8], at: usize) -> Option<usize> {
+    let at = at + skip_ascii_ws(&text[at..]);
+    matches!(text.get(at), Some(b'|' | b'\n')).then_some(at + 1)
+}
+
 /// `:function`.
 pub fn ex_function(cmd: &mut ExCommand<'_>) {
-    // SAFETY: `ExCommand` holds a live record whose texts end in a NUL.
-    unsafe {
-        let arg = cmd.arg_start();
-        if super::eval_host::ends_command(i32::from(*arg)) {
-            if cmd.skip == 0 {
-                list_functions(None);
+    // A copy: scripts run while the name and the body are read, and the lines of the body are cut.
+    let mut text = [cmd.arg(), b"\0"].concat();
+    if super::eval_host::ends_command(i32::from(text[0])) {
+        if cmd.skip == 0 {
+            list_functions(None);
+        }
+        cmd.set_next_in_arg(next_command_at(&text, 0));
+        return;
+    }
+    if text[0] == b'/' {
+        let end = list_functions_matching_pat(cmd, LineText::new(&text));
+        cmd.set_next_in_arg(next_command_at(&text, end));
+        return;
+    }
+    let mut dictionary = FunctionDict::default();
+    let skip = cmd.skip != 0;
+    let mut cursor = Cursor::new(LineText::new(&text));
+    let mut key = save_function_name(&mut cursor, skip, 4, Some(&mut dictionary));
+    let paren = find_byte_offset(cursor.bytes(), b'(').is_some();
+    if key.is_none() && (dictionary.dict.is_none() || !paren) && cmd.skip == 0 {
+        if !safe_tv::is_aborting() {
+            if let Some(key) = &dictionary.new_key {
+                safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
             }
-            cmd.set_next_at(super::eval_host::next_command(arg));
             return;
         }
-        if *arg == b'/' {
-            let cursor = list_functions_matching_pat(cmd);
-            cmd.set_next_at(super::eval_host::next_command(cursor));
-            return;
+        cmd.set_skip(1);
+    }
+    let saved_error = reovim_base::editor_globals::take_did_emsg();
+    let mut show = false;
+    let mut lines = Vec::new();
+    'define: {
+        if !paren {
+            let name = key.as_deref().unwrap_or_default();
+            list_one_function(cmd, name, cursor.rest(), cursor.pos());
+            break 'define;
         }
-        let mut cursor = arg;
-        let mut dictionary = FunctionDict::default();
-        let skip = cmd.skip != 0;
-        let mut key = with_cursor(&mut cursor, None, |cursor| {
-            save_function_name(cursor, skip, 4, Some(&mut dictionary))
-        });
-        let paren = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(').is_some();
-        if key.is_none() && (dictionary.dict.is_none() || !paren) && cmd.skip == 0 {
-            if !safe_tv::is_aborting() {
-                if let Some(key) = &dictionary.new_key {
-                    safe_tv::emit_string_error(c"E716: Key not present in Dictionary: \"%s\"", key);
-                }
-                return;
-            }
-            cmd.set_skip(1);
-        }
-        let saved_error = reovim_base::editor_globals::take_did_emsg();
-        let mut show = false;
-        let mut line_free = None;
-        let mut lines = Vec::new();
-        'define: {
-            if !paren {
-                list_one_function(cmd, key.as_deref().unwrap_or_default(), cursor);
-                break 'define;
-            }
-            cursor = cursor.add(skip_ascii_ws(CStr::from_ptr(cursor.cast()).to_bytes()));
-            if *cursor != b'(' {
-                if cmd.skip == 0 {
-                    safe_tv::emit_string_error(c"E124: Missing '(': %s", cmd.arg_cstr());
-                    break 'define;
-                }
-                if let Some(off) = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(')
-                {
-                    cursor = cursor.add(off);
-                }
-            }
-            cursor = cursor.add(1);
-            cursor = cursor.add(skip_ascii_ws(CStr::from_ptr(cursor.cast()).to_bytes()));
+        cursor.skip_white();
+        if cursor.peek() != b'(' {
             if cmd.skip == 0 {
-                let holds_function = dictionary
-                    .value()
-                    .is_some_and(|value| matches!(value.kind, FUNC | PARTIAL));
-                if let Some(key) = key.as_deref().filter(|_| !holds_function)
-                    && !is_valid_funcname_suffix(key.to_bytes())
-                {
-                    emit_funcname_error(c"E475: Invalid argument: %s", key);
-                    break 'define;
-                }
-                if dictionary.dict.as_ref().is_some_and(|dict| dict.scope == 2) {
-                    safe_tv::emit_error(c"E862: Cannot use g: here");
-                    break 'define;
-                }
-            }
-            let Some(parsed) = with_cursor(&mut cursor, None, |cursor| {
-                get_function_args(cursor, b')', true, true, cmd.skip != 0)
-            }) else {
-                break 'define;
-            };
-            if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {
-                show = true;
-                retired::ui_ext_cmdline_block_append(
-                    0,
-                    cmd.cmd_text().to_bytes_with_nul().as_ptr().cast(),
-                );
-            }
-            let cursor_bytes = CStr::from_ptr(cursor.cast()).to_bytes();
-            let (mut flags, consumed, closure_err) =
-                parse_func_flags_bytes(cursor_bytes, has_current_call());
-            cursor = cursor.add(consumed);
-            if closure_err {
-                emit_funcname_error(
-                    c"E932: Closure function should not be at top level: %s",
-                    key.as_deref().unwrap_or_default(),
-                );
+                safe_tv::emit_string_error(c"E124: Missing '(': %s", cmd.arg_cstr());
                 break 'define;
             }
-            let input = if *cursor == b'\n' {
-                cursor.add(1)
-            } else {
-                ptr::null_mut()
-            };
-            if input.is_null()
-                && !matches!(*cursor, 0 | b'"')
-                && cmd.skip == 0
-                && reovim_base::editor_globals::did_emsg() == 0
+            if let Some(off) = find_byte_offset(cursor.bytes(), b'(') {
+                cursor.advance(off);
+            }
+        }
+        cursor.advance_white(1);
+        if cmd.skip == 0 {
+            let holds_function = dictionary
+                .value()
+                .is_some_and(|value| matches!(value.kind, FUNC | PARTIAL));
+            if let Some(key) = key.as_deref().filter(|_| !holds_function)
+                && !is_valid_funcname_suffix(key.to_bytes())
             {
-                safe_tv::emit_string_error(
-                    c"E488: Trailing characters: %s",
-                    CStr::from_ptr(cursor.cast()),
-                );
-            }
-            if reovim_base::editor_globals::key_typed() {
-                if cmd.skip == 0 && cmd.forceit == 0 {
-                    if dictionary.dict.is_some() && dictionary.new_key.is_none() {
-                        safe_tv::emit_error(c"E717: Dictionary entry already exists");
-                    } else if let Some(key) = key.as_deref()
-                        && functions::exists(key.to_bytes())
-                    {
-                        emit_funcname_error(
-                            c"E122: Function %s already exists, add ! to replace it",
-                            key,
-                        );
-                    }
-                }
-                if cmd.skip == 0 && reovim_base::editor_globals::did_emsg() != 0 {
-                    break 'define;
-                }
-                if !retired::reovim_userfunc_command_ui() {
-                    crate::message::reovim_msg_putchar(i32::from(b'\n'));
-                }
-                reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
-            }
-            let top = execution_stack::line();
-            if !get_function_body(cmd, &mut lines, input, &mut line_free, show) || cmd.skip != 0 {
+                emit_funcname_error(c"E475: Invalid argument: %s", key);
                 break 'define;
             }
-            // While the body is typed scripts can run, which may have removed or added the item.
-            if let Some(dict) = &dictionary.dict
-                && let Some(entry) = dictionary.item.take().or(dictionary.new_key.take())
-            {
-                if dict.find_item(entry.to_bytes()).is_some() {
-                    dictionary.item = Some(entry);
-                } else {
-                    dictionary.new_key = Some(entry);
-                }
+            if dictionary.dict.as_ref().is_some_and(|dict| dict.scope == 2) {
+                safe_tv::emit_error(c"E862: Cannot use g: here");
+                break 'define;
             }
-            let mut redefines = false;
-            let mut key = key.take().unwrap_or_default();
-            if dictionary.dict.is_none() {
-                let name = key.to_bytes();
-                if find_variable(name, false)
-                    .is_some_and(|variable| variable.with(|item| item.value.kind == FUNC))
-                {
-                    emit_funcname_error(c"E707: Function name conflicts with variable: %s", &key);
-                    break 'define;
-                }
-                if let Some(old) = functions::find(name) {
-                    if cmd.forceit == 0
-                        && (old.script.id != reovim_base::editor_globals::CURRENT_SCRIPT.id()
-                            || old.script.sequence
-                                == reovim_base::editor_globals::CURRENT_SCRIPT.get().sequence)
-                    {
-                        emit_funcname_error(
-                            c"E122: Function %s already exists, add ! to replace it",
-                            &key,
-                        );
-                        break 'define;
-                    }
-                    if old.calls.get() > 0 {
-                        emit_funcname_error(
-                            c"E127: Cannot redefine function %s: It is in use",
-                            &key,
-                        );
-                        break 'define;
-                    }
-                    // Funcrefs to the function itself keep the old one.
-                    redefines = old.others() <= 1;
-                }
-            } else {
-                if dictionary.new_key.is_none() && cmd.forceit == 0 {
+        }
+        let Some(parsed) = get_function_args(&mut cursor, b')', true, true, cmd.skip != 0) else {
+            break 'define;
+        };
+        if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {
+            show = true;
+            retired::ui_ext_cmdline_block_append(0, cmd.cmd_text().to_bytes());
+        }
+        let (mut flags, consumed, closure_err) =
+            parse_func_flags_bytes(cursor.bytes(), has_current_call());
+        cursor.advance(consumed);
+        if closure_err {
+            emit_funcname_error(
+                c"E932: Closure function should not be at top level: %s",
+                key.as_deref().unwrap_or_default(),
+            );
+            break 'define;
+        }
+        let input = (cursor.peek() == b'\n').then(|| cursor.pos() + 1);
+        if input.is_none()
+            && !matches!(cursor.peek(), 0 | b'"')
+            && cmd.skip == 0
+            && reovim_base::editor_globals::did_emsg() == 0
+        {
+            safe_tv::emit_string_error(c"E488: Trailing characters: %s", cursor.rest());
+        }
+        if reovim_base::editor_globals::key_typed() {
+            if cmd.skip == 0 && cmd.forceit == 0 {
+                if dictionary.dict.is_some() && dictionary.new_key.is_none() {
                     safe_tv::emit_error(c"E717: Dictionary entry already exists");
-                    break 'define;
+                } else if let Some(key) = key.as_deref()
+                    && functions::exists(key.to_bytes())
+                {
+                    emit_funcname_error(
+                        c"E122: Function %s already exists, add ! to replace it",
+                        key,
+                    );
                 }
-                let lock = match (dictionary.value(), &dictionary.dict) {
-                    (Some(value), _) => value.lock,
-                    (None, dict) => dict.as_ref().map_or(0, |dict| dict.lock),
-                };
-                if lock != 0 && crate::value::refusal::refuse_locked(lock, cmd.arg()) {
-                    break 'define;
-                }
-                key = function_text(def_host::next_number().to_string().as_bytes());
             }
-            let key_bytes = key.to_bytes();
-            if dictionary.dict.is_none()
-                && !redefines
-                && find_byte_offset(key_bytes, b'#').is_some()
+            if cmd.skip == 0 && reovim_base::editor_globals::did_emsg() != 0 {
+                break 'define;
+            }
+            if !retired::reovim_userfunc_command_ui() {
+                crate::message::reovim_msg_putchar(i32::from(b'\n'));
+            }
+            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        }
+        let top = execution_stack::line();
+        if !get_function_body(cmd, &mut lines, &mut text, input, show) || cmd.skip != 0 {
+            break 'define;
+        }
+        // While the body is typed scripts can run, which may have removed or added the item.
+        if let Some(dict) = &dictionary.dict
+            && let Some(entry) = dictionary.item.take().or(dictionary.new_key.take())
+        {
+            if dict.find_item(entry.to_bytes()).is_some() {
+                dictionary.item = Some(entry);
+            } else {
+                dictionary.new_key = Some(entry);
+            }
+        }
+        let mut redefines = false;
+        let mut key = key.take().unwrap_or_default();
+        if dictionary.dict.is_none() {
+            let name = key.to_bytes();
+            if find_variable(name, false)
+                .is_some_and(|variable| variable.with(|item| item.value.kind == FUNC))
             {
-                let source = execution_stack::name();
-                let mut matches = false;
-                if let Some(source) = &source {
-                    let script = crate::runtime::reovim_autoload_name(&key);
-                    let script_bytes = script.to_bytes();
-                    let source_bytes = source.to_bytes();
-                    if let Some((suffix, tail)) =
-                        autoload_tail_candidate(source_bytes, script_bytes)
-                        && crate::paths::retired::entry_path_fnamecmp(
-                            suffix.as_ptr(),
-                            tail.as_ptr(),
-                        ) == 0
-                    {
-                        matches = true;
-                    }
-                }
-                if !matches {
-                    safe_tv::emit_string_error(
-                        c"E746: Function name does not match script file name: %s",
+                emit_funcname_error(c"E707: Function name conflicts with variable: %s", &key);
+                break 'define;
+            }
+            if let Some(old) = functions::find(name) {
+                if cmd.forceit == 0
+                    && (old.script.id != reovim_base::editor_globals::CURRENT_SCRIPT.id()
+                        || old.script.sequence
+                            == reovim_base::editor_globals::CURRENT_SCRIPT.get().sequence)
+                {
+                    emit_funcname_error(
+                        c"E122: Function %s already exists, add ! to replace it",
                         &key,
                     );
                     break 'define;
                 }
-            }
-            let in_dict = dictionary.dict.is_some();
-            if let Some(dict) = &mut dictionary.dict {
-                let value = match (&dictionary.item, &dictionary.new_key) {
-                    (Some(item), _) => dict.find_value_mut(item.to_bytes()),
-                    (None, Some(new)) => {
-                        let added = dict.add_item(new.to_bytes(), Value::unknown(), 0);
-                        added.ok().map(|item| &mut item.value)
-                    }
-                    (None, None) => None,
-                };
-                let Some(value) = value else {
+                if old.calls.get() > 0 {
+                    emit_funcname_error(c"E127: Cannot redefine function %s: It is in use", &key);
                     break 'define;
-                };
-                TypvalMut::from_mut(value).clear();
-                value.set_payload(TypedPayload::Func(crate::value::duplicate_bytes(
-                    cstr_prefix_before_nul(key_bytes),
-                )));
-                flags |= FC_DICT;
+                }
+                // Funcrefs to the function itself keep the old one.
+                redefines = old.others() <= 1;
             }
-            if reovim_base::editor_globals::sandbox() != 0 {
-                flags |= FC_SANDBOX;
+        } else {
+            if dictionary.new_key.is_none() && cmd.forceit == 0 {
+                safe_tv::emit_error(c"E717: Dictionary entry already exists");
+                break 'define;
             }
-            let mut function = new_function(key_bytes);
-            function.args = parsed.args;
-            function.defaults = parsed.defaults;
-            function.lines = lines;
-            function.varargs = parsed.varargs;
-            function.flags.set(flags);
-            function.script.line += top;
-            crate::upcalls::reovim_lua_set_sctx(&mut function.script);
-            let function = FunctionRef::from(function);
-            functions::list(&function);
-            if flags & FC_CLOSURE != 0 {
-                drop(function.scoped.replace(current_call()));
+            let lock = match (dictionary.value(), &dictionary.dict) {
+                (Some(value), _) => value.lock,
+                (None, dict) => dict.as_ref().map_or(0, |dict| dict.lock),
+            };
+            if lock != 0 && crate::value::refusal::refuse_locked(lock, cmd.arg()) {
+                break 'define;
             }
-            if retired::prof_def_func() {
-                crate::profile::reovim_profile_function_init(&function);
+            key = function_text(def_host::next_number().to_string().as_bytes());
+        }
+        let key_bytes = key.to_bytes();
+        if dictionary.dict.is_none() && !redefines && find_byte_offset(key_bytes, b'#').is_some() {
+            let source = execution_stack::name();
+            let mut matches = false;
+            if let Some(source) = &source {
+                let script = crate::runtime::reovim_autoload_name(&key);
+                let script_bytes = script.to_bytes();
+                let source_bytes = source.to_bytes();
+                if let Some((suffix, tail)) = autoload_tail_candidate(source_bytes, script_bytes)
+                    && crate::paths::native::same_name_part(suffix, tail)
+                {
+                    matches = true;
+                }
             }
-            if in_dict {
-                // The item has the reference: its name is that of the function.
-                function.into_raw();
+            if !matches {
+                safe_tv::emit_string_error(
+                    c"E746: Function name does not match script file name: %s",
+                    &key,
+                );
+                break 'define;
             }
         }
-        reovim_base::editor_globals::set_did_emsg(
-            reovim_base::editor_globals::did_emsg() | saved_error,
-        );
-        if show {
-            crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave();
+        let in_dict = dictionary.dict.is_some();
+        if let Some(dict) = &mut dictionary.dict {
+            let value = match (&dictionary.item, &dictionary.new_key) {
+                (Some(item), _) => dict.find_value_mut(item.to_bytes()),
+                (None, Some(new)) => {
+                    let added = dict.add_item(new.to_bytes(), Value::unknown(), 0);
+                    added.ok().map(|item| &mut item.value)
+                }
+                (None, None) => None,
+            };
+            let Some(value) = value else {
+                break 'define;
+            };
+            TypvalMut::from_mut(value).clear();
+            value.set_payload(TypedPayload::Func(crate::value::duplicate_bytes(
+                cstr_prefix_before_nul(key_bytes),
+            )));
+            flags |= FC_DICT;
         }
+        if reovim_base::editor_globals::sandbox() != 0 {
+            flags |= FC_SANDBOX;
+        }
+        let mut function = new_function(key_bytes);
+        function.args = parsed.args;
+        function.defaults = parsed.defaults;
+        function.lines = lines;
+        function.varargs = parsed.varargs;
+        function.flags.set(flags);
+        function.script.line += top;
+        crate::upcalls::reovim_lua_set_sctx(&mut function.script);
+        let function = FunctionRef::from(function);
+        functions::list(&function);
+        if flags & FC_CLOSURE != 0 {
+            drop(function.scoped.replace(current_call()));
+        }
+        if retired::prof_def_func() {
+            crate::profile::reovim_profile_function_init(&function);
+        }
+        if in_dict {
+            // The item has the reference: its name is that of the function.
+            function.into_raw();
+        }
+    }
+    reovim_base::editor_globals::set_did_emsg(
+        reovim_base::editor_globals::did_emsg() | saved_error,
+    );
+    if show {
+        crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave();
     }
 }
 

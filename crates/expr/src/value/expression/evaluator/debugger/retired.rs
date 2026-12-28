@@ -5,9 +5,10 @@
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    BreakKind, BreakTable, BreakpointEntry, OwnedCStr, no_breakpoints, reovim_debug_breakpoint,
+    BreakKind, BreakTable, BreakpointEntry, no_breakpoints, reovim_debug_breakpoint,
     reovim_debug_find_breakpoint, reovim_debug_loop,
 };
+use crate::allocation::HeapText;
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
 use core::mem::ManuallyDrop;
@@ -325,21 +326,21 @@ pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
         return Some(second);
     }
     // SAFETY: `second` ends with a NUL, and the answer is null or an allocated text that is taken over.
-    let fixed = unsafe { OwnedCStr::from_raw(fix_fname(second.as_ptr().cast_mut().cast())) }?;
-    CString::new(fixed.as_bytes()).ok()
+    let fixed = unsafe { HeapText::from_raw(fix_fname(second.as_ptr().cast_mut().cast())) }?;
+    Some((*fixed).to_owned())
 }
 
 /// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.
 pub(super) fn compile_file_pattern(name: &CStr) -> Option<crate::regex::Match> {
-    // SAFETY: `name` is NUL-terminated; intermediate pattern string is freed via RAII `OwnedCStr`.
+    // SAFETY: `name` is NUL-terminated; intermediate pattern string is freed via `HeapText`.
     unsafe {
-        let pattern = OwnedCStr::from_raw(file_pat_to_reg_pat(
+        let pattern = HeapText::from_raw(file_pat_to_reg_pat(
             name.as_ptr().cast(),
             ptr::null(),
             ptr::null_mut(),
             0,
         ))?;
-        crate::regex::Match::compile(CStr::from_ptr(pattern.as_ptr().cast()), REGEX_FLAGS)
+        crate::regex::Match::compile(&pattern, REGEX_FLAGS)
     }
 }
 

@@ -13,6 +13,8 @@ use core::ffi::c_void;
 // Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
 #[cfg(not(test))]
 unsafe extern "Rust" {
+    /// Shows `line`, indented by `indent` blanks, as one more line of the command block.
+    pub safe fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(indent: usize, line: &[u8]);
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_tag_do_tag(
         tag: &core::ffi::CStr,
@@ -266,8 +268,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdpreview_get_ns() -> i32;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(indent: usize, line: *const u8);
-    #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave();
     #[cfg(not(test))]
     pub safe fn reovim_upcall_feat_cmp_cmdline_overstrike() -> bool;
@@ -362,6 +362,7 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(_: usize, _: &[u8]) {}
     pub fn reovim_upcall_feat_os_proc_children(_: i32) -> (i32, Vec<i32>) {
         (0, Vec::new())
     }
@@ -571,7 +572,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdline_fuzzy_complete(*const u8) -> bool;
         reovim_upcall_feat_cmp_vim_strsave_fnameescape(*const u8, i32) -> *mut u8;
         reovim_upcall_feat_cmp_cmdline_paste_str(*const u8, bool);
-        reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(usize, *const u8);
         reovim_upcall_feat_cmp_add_win_cmd_modifiers(*mut u8, *const c_void, *mut bool) -> usize;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
     }

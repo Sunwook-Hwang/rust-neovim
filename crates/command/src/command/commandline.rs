@@ -111,410 +111,402 @@ fn find_next_breakpoint(body: &RunningBody, line: i32) {
 ///
 pub fn run_lines(cmdline: Option<&CStr>, source: Option<&dyn LineSource>, flags: i32) -> i32 {
     let _script = reovim_base::own_work::Script::runs();
-    // SAFETY: Main-thread globals are live.
-    unsafe {
-        let mut copy = WorkingLine::default();
-        let mut used_getter = false;
-        let mut output_before = false;
-        let mut count = 0;
-        let mut result = 1;
-        let mut stack = ConditionalStack::default();
-        // A command borrows it only while it runs; between commands its lines are plainly this loop's.
-        let mut in_loop = LoopSource::new(source);
-        let mut current_line: usize = 0;
-        let collecting = Collecting::start();
-        if reovim_do_cmdline_start() == 0 {
-            crate::message::emsg_cstr(commandline_error_text(0));
-            reovim_do_errthrow(None, None);
-            return 0;
-        }
-        /// What the end of the loop undoes, also when a command unwinds.
-        struct LoopState {
-            collecting: Option<Collecting>,
-            debug: Option<DebugState>,
-            inc_nesting: bool,
-            did_inc: bool,
-            did_block: bool,
-            armed: bool,
-        }
-        impl LoopState {
-            /// The end of the loop, up to the functions of its last lines.
-            fn end(&mut self) {
-                if let Some(debug) = self.debug.take() {
-                    reovim_restore_debug(debug);
-                }
-                self.collecting = None;
-                if self.did_inc {
-                    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-                    reovim_base::editor_globals::adjust_no_wait_return(-1);
-                    reovim_base::editor_globals::set_msg_scroll(0);
-                }
+    let mut copy = WorkingLine::default();
+    let mut used_getter = false;
+    let mut output_before = false;
+    let mut count = 0;
+    let mut result = 1;
+    let mut stack = ConditionalStack::default();
+    // A command borrows it only while it runs; between commands its lines are plainly this loop's.
+    let mut in_loop = LoopSource::new(source);
+    let mut current_line: usize = 0;
+    let collecting = Collecting::start();
+    if reovim_do_cmdline_start() == 0 {
+        crate::message::emsg_cstr(commandline_error_text(0));
+        reovim_do_errthrow(None, None);
+        return 0;
+    }
+    /// What the end of the loop undoes, also when a command unwinds.
+    struct LoopState {
+        collecting: Option<Collecting>,
+        debug: Option<DebugState>,
+        inc_nesting: bool,
+        did_inc: bool,
+        did_block: bool,
+        armed: bool,
+    }
+    impl LoopState {
+        /// The end of the loop, up to the functions of its last lines.
+        fn end(&mut self) {
+            if let Some(debug) = self.debug.take() {
+                reovim_restore_debug(debug);
+            }
+            self.collecting = None;
+            if self.did_inc {
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+                reovim_base::editor_globals::adjust_no_wait_return(-1);
+                reovim_base::editor_globals::set_msg_scroll(0);
             }
         }
-        impl Drop for LoopState {
-            fn drop(&mut self) {
-                if !self.armed {
-                    return;
-                }
-                if self.inc_nesting {
-                    reovim_base::editor_globals::add_ex_nesting_level(-1);
-                }
-                self.end();
-                if self.did_block {
-                    super::ex_docmd_retired::ui_ext_cmdline_block_leave();
-                }
-                reovim_base::editor_globals::set_did_endif(false);
-                reovim_do_cmdline_end();
+    }
+    impl Drop for LoopState {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
             }
+            if self.inc_nesting {
+                reovim_base::editor_globals::add_ex_nesting_level(-1);
+            }
+            self.end();
+            if self.did_block {
+                super::ex_docmd_retired::ui_ext_cmdline_block_leave();
+            }
+            reovim_base::editor_globals::set_did_endif(false);
+            reovim_do_cmdline_end();
         }
-        let mut state = LoopState {
-            collecting: Some(collecting),
-            debug: None,
-            inc_nesting: false,
-            did_inc: false,
-            did_block: false,
-            armed: true,
-        };
-        let kind = source.map_or(SourceKind::Other, LineSource::kind);
-        let body = source.and_then(LineSource::body);
-        let body = body.as_ref();
-        let aborts = body.is_some_and(RunningBody::aborts);
-        let is_script = kind == SourceKind::Script;
-        let is_function = kind == SourceKind::Function;
-        if is_function
-            && body.is_some_and(|body| {
-                body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
-            })
+    }
+    let mut state = LoopState {
+        collecting: Some(collecting),
+        debug: None,
+        inc_nesting: false,
+        did_inc: false,
+        did_block: false,
+        armed: true,
+    };
+    let kind = source.map_or(SourceKind::Other, LineSource::kind);
+    let body = source.and_then(LineSource::body);
+    let body = body.as_ref();
+    let aborts = body.is_some_and(RunningBody::aborts);
+    let is_script = kind == SourceKind::Script;
+    let is_function = kind == SourceKind::Function;
+    if is_function
+        && body.is_some_and(|body| {
+            body.state.level.get() == reovim_base::editor_globals::ex_nesting_level()
+        })
+    {
+        reovim_base::editor_globals::add_ex_nesting_level(1);
+        state.inc_nesting = true;
+    }
+    if commandline_native::depth() == 0 {
+        reovim_base::editor_globals::set_force_abort(false);
+        reovim_base::editor_globals::set_suppress_errthrow(false);
+    }
+    if flags & 0x10 != 0 {
+        state.debug = Some(reovim_save_debug());
+    }
+    let initial_try = reovim_base::editor_globals::trylevel();
+    reovim_base::editor_globals::set_did_throw(false);
+    reovim_base::editor_globals::set_did_emsg(0);
+    let from_ex_prompt = kind == SourceKind::ExPrompt;
+    if flags & 8 == 0 && !from_ex_prompt {
+        reovim_base::editor_globals::set_key_typed(false);
+    }
+    if let Some(line) = cmdline {
+        copy.hold(line);
+    }
+    loop {
+        if copy.next.is_none()
+            && !reovim_base::editor_globals::force_abort()
+            && stack.is_empty()
+            && !aborts
         {
-            reovim_base::editor_globals::add_ex_nesting_level(1);
-            state.inc_nesting = true;
+            reovim_base::editor_globals::set_did_emsg(0);
         }
-        if commandline_native::depth() == 0 {
-            reovim_base::editor_globals::set_force_abort(false);
-            reovim_base::editor_globals::set_suppress_errthrow(false);
-        }
-        if flags & 0x10 != 0 {
-            state.debug = Some(reovim_save_debug());
-        }
-        let initial_try = reovim_base::editor_globals::trylevel();
-        reovim_base::editor_globals::set_did_throw(false);
-        reovim_base::editor_globals::set_did_emsg(0);
-        let from_ex_prompt = kind == SourceKind::ExPrompt;
-        if flags & 8 == 0 && !from_ex_prompt {
-            reovim_base::editor_globals::set_key_typed(false);
-        }
-        if let Some(line) = cmdline {
-            copy.hold(line);
-        }
-        loop {
-            if copy.next.is_none()
-                && !reovim_base::editor_globals::force_abort()
-                && stack.is_empty()
-                && !aborts
-            {
-                reovim_base::editor_globals::set_did_emsg(0);
-            }
-            // The line that runs next is one that the loop kept.
-            let repeating = stack.loop_level > 0 && current_line < in_loop.lines.get_mut().len();
-            if repeating {
-                if reovim_base::editor_globals::do_profiling() == PROF_YES {
-                    if is_function {
-                        if let Some(function) = running_function(source) {
-                            crate::profile::reovim_profile_function_line_end(function);
-                        }
-                    } else if is_script {
-                        super::ex_docmd_retired::script_line_end();
+        // The line that runs next is one that the loop kept.
+        let repeating = stack.loop_level > 0 && current_line < in_loop.lines.get_mut().len();
+        if repeating {
+            if reovim_base::editor_globals::do_profiling() == PROF_YES {
+                if is_function {
+                    if let Some(function) = running_function(source) {
+                        crate::profile::reovim_profile_function_line_end(function);
                     }
-                }
-                if let Some(body) = body {
-                    if has_ended(body) {
-                        result = 0;
-                        break;
-                    }
-                    if body.state.is_outdated() {
-                        find_next_breakpoint(body, execution_stack::line());
-                    }
-                }
-                let stored = &in_loop.lines.get_mut()[current_line];
-                let number = stored.number;
-                copy.hold(stored.text());
-                execution_stack::set_line(number);
-                if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
-                    with_debugger_name(body, |name| {
-                        commandline_native::breakpoint(name, execution_stack::line());
-                    });
-                    find_next_breakpoint(body, execution_stack::line());
-                }
-                if reovim_base::editor_globals::do_profiling() == PROF_YES {
-                    if is_function {
-                        if let Some(function) = running_function(source) {
-                            crate::profile::reovim_profile_function_line_start(function);
-                        }
-                    } else if is_script {
-                        super::ex_docmd_retired::script_line_start();
-                    }
+                } else if is_script {
+                    super::ex_docmd_retired::script_line_end();
                 }
             }
-            if copy.next.is_none() {
-                let indent = if stack.is_empty() {
-                    0
-                } else {
-                    stack.len() as i32 * 2
-                };
-                if count == 1 && from_ex_prompt {
-                    if super::ex_docmd_retired::reovim_commandline_has_ui() {
-                        let last = reovim_base::editor_globals::LAST_CMDLINE.get();
-                        super::ex_docmd_retired::ui_ext_cmdline_block_append(
-                            0,
-                            last.as_deref()
-                                .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast()),
-                        );
-                        state.did_block = true;
-                    }
-                    reovim_base::editor_globals::set_msg_didout(true);
-                }
-                let line =
-                    source.and_then(|source| source.next_line(i32::from(b':'), indent, true));
-                if let Some(line) = line {
-                    copy.adopt(line);
-                } else {
-                    if reovim_base::editor_globals::key_typed() && flags & 4 == 0 {
-                        reovim_base::editor_globals::set_need_wait_return(false);
-                    }
+            if let Some(body) = body {
+                if has_ended(body) {
                     result = 0;
                     break;
                 }
-                used_getter = true;
-                if super::ex_docmd_retired::reovim_commandline_has_ui()
-                    && count > 0
-                    && from_ex_prompt
-                {
+                if body.state.is_outdated() {
+                    find_next_breakpoint(body, execution_stack::line());
+                }
+            }
+            let stored = &in_loop.lines.get_mut()[current_line];
+            let number = stored.number;
+            copy.hold(stored.text());
+            execution_stack::set_line(number);
+            if let Some(body) = body.filter(|body| body.state.stops_at(|| number)) {
+                with_debugger_name(body, |name| {
+                    commandline_native::breakpoint(name, execution_stack::line());
+                });
+                find_next_breakpoint(body, execution_stack::line());
+            }
+            if reovim_base::editor_globals::do_profiling() == PROF_YES {
+                if is_function {
+                    if let Some(function) = running_function(source) {
+                        crate::profile::reovim_profile_function_line_start(function);
+                    }
+                } else if is_script {
+                    super::ex_docmd_retired::script_line_start();
+                }
+            }
+        }
+        if copy.next.is_none() {
+            let indent = if stack.is_empty() {
+                0
+            } else {
+                stack.len() as i32 * 2
+            };
+            if count == 1 && from_ex_prompt {
+                if super::ex_docmd_retired::reovim_commandline_has_ui() {
+                    let last = reovim_base::editor_globals::LAST_CMDLINE.get();
                     super::ex_docmd_retired::ui_ext_cmdline_block_append(
-                        indent as usize,
-                        copy.next_text().as_ptr().cast(),
+                        0,
+                        last.as_deref().map_or(&[], |line| line.to_bytes()),
                     );
+                    state.did_block = true;
                 }
-                if flags & 0x20 != 0 {
-                    reovim_base::editor_globals::REPEAT_CMDLINE
-                        .replace((count == 0).then(|| copy.next_text().to_owned()));
+                reovim_base::editor_globals::set_msg_didout(true);
+            }
+            let line = source.and_then(|source| source.next_line(i32::from(b':'), indent, true));
+            if let Some(line) = line {
+                copy.adopt(line);
+            } else {
+                if reovim_base::editor_globals::key_typed() && flags & 4 == 0 {
+                    reovim_base::editor_globals::set_need_wait_return(false);
                 }
-            }
-            let start = copy.next.unwrap_or_default();
-            let end = *copy.end.get_or_insert_with(|| {
-                memchr::memchr(0, &copy.text[start..]).map_or(start, |len| start + len)
-            });
-            let mut before = 0;
-            let mut command_source = source;
-            if stack.loop_level > 0 || has_loop_cmd(&copy.text[start..end]) {
-                // After ":silent! while", which has_loop_cmd() does not know, the numbers run ahead
-                // of the kept lines: a line kept then would run again without its condition.
-                if current_line == in_loop.lines.get_mut().len() {
-                    in_loop
-                        .lines
-                        .get_mut()
-                        .push(StoredLine::new(copy.next_text(), execution_stack::line()));
-                }
-                before = current_line as i32;
-                in_loop.current.set(current_line);
-                in_loop.repeating.set(repeating);
-                command_source = Some(&in_loop);
-            }
-            reovim_base::editor_globals::set_did_endif(false);
-            let previous_count = count;
-            count += 1;
-            if previous_count == 0 && flags & 2 == 0 && commandline_native::depth() == 0 {
-                output_before = reovim_base::editor_globals::msg_didout();
-                reovim_base::editor_globals::set_msg_didany(false);
-                super::ex_docmd_retired::msg_start();
-                reovim_base::editor_globals::set_msg_scroll(1);
-                reovim_base::editor_globals::adjust_no_wait_return(1);
-                reovim_base::editor_globals::adjust_redrawing_disabled(1);
-                state.did_inc = true;
-            }
-            if (reovim_base::option_values::VERBOSE.get() >= 15 && execution_stack::has_name())
-                || reovim_base::option_values::VERBOSE.get() >= 16
-            {
-                reovim_verbose_command(execution_stack::line(), copy.next_text());
-            }
-            commandline_native::add_depth(1);
-            reovim_do_one_cmd(&mut copy, flags, &mut stack, command_source);
-            commandline_native::add_depth(-1);
-            // Outside a loop it stays 0.
-            current_line = in_loop.current.get();
-            if copy.next.is_none()
-                && from_ex_prompt
-                && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
-            {
-                reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
-            }
-            if reovim_base::editor_globals::did_emsg() != 0
-                && !reovim_base::editor_globals::force_abort()
-                && is_function
-                && !aborts
-            {
-                reovim_base::editor_globals::set_did_emsg(0);
-            }
-            if stack.loop_level > 0 {
-                current_line += 1;
-                if stack.loop_flags & (loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE) != 0 {
-                    stack.loop_flags &= !(loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE);
-                    if reovim_base::editor_globals::did_emsg() == 0
-                        && !reovim_base::editor_globals::got_int()
-                        && !reovim_base::editor_globals::did_throw()
-                        && let Some(start) = stack.top().and_then(Conditional::next_round)
-                    {
-                        current_line = start as usize;
-                        stack.loop_flags |= loop_flag::HAD_LOOP;
-                        super::ex_docmd_retired::line_breakcheck();
-                        let first = in_loop
-                            .lines
-                            .get_mut()
-                            .get(current_line)
-                            .map(|line| line.number);
-                        if let Some(body) = body
-                            && let Some(number) = first
-                        {
-                            find_next_breakpoint(body, number - 1);
-                        }
-                    } else if !stack.is_empty() {
-                        let keep = stack.len() - 1;
-                        rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
-                    }
-                } else if stack.loop_flags & loop_flag::HAD_LOOP != 0 {
-                    stack.loop_flags &= !loop_flag::HAD_LOOP;
-                    if let Some(level) = stack.top_mut() {
-                        level.line = before;
-                    }
-                }
-            }
-            if stack.loop_level == 0 {
-                let kept = in_loop.lines.get_mut();
-                if let Some(last) = kept.last() {
-                    execution_stack::set_line(last.number);
-                    kept.clear();
-                    in_loop.current.set(0);
-                }
-                current_line = 0;
-            }
-            if stack.loop_flags & loop_flag::HAD_FINALLY != 0 {
-                stack.loop_flags &= !loop_flag::HAD_FINALLY;
-                reovim_report_make_pending(Held::from_flags(
-                    stack.top().map_or(0, |level| i32::from(level.pending) & 7),
-                ));
-                reovim_base::editor_globals::set_did_emsg(0);
-                reovim_base::editor_globals::set_got_int(false);
-                reovim_base::editor_globals::set_did_throw(false);
-                if let Some(level) = stack.top_mut() {
-                    level.flags |= flag::ACTIVE | flag::FINALLY;
-                }
-            }
-            reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
-            if reovim_base::editor_globals::trylevel() == 0
-                && reovim_base::editor_globals::did_emsg() == 0
-                && !reovim_base::editor_globals::got_int()
-                && !reovim_base::editor_globals::did_throw()
-            {
-                reovim_base::editor_globals::set_force_abort(false);
-            }
-            reovim_do_intthrow(&mut stack);
-            if ((reovim_base::editor_globals::got_int()
-                || (reovim_base::editor_globals::did_emsg() != 0
-                    && reovim_base::editor_globals::force_abort())
-                || reovim_base::editor_globals::did_throw())
-                && stack.try_level == 0)
-                || (reovim_base::editor_globals::did_emsg() != 0
-                    && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
-                    && used_getter
-                    && from_ex_prompt)
-                || (copy.next.is_none() && stack.is_empty() && flags & 4 == 0)
-            {
+                result = 0;
                 break;
             }
-        }
-        drop(copy);
-        reovim_base::editor_globals::set_did_emsg_syntax(false);
-        in_loop.lines.get_mut().clear();
-        if let Some(open) = stack.top().map(|level| level.flags) {
-            if !reovim_base::editor_globals::got_int()
-                && !reovim_base::editor_globals::did_throw()
-                && !reovim_aborting()
-                && body.is_some_and(|body| !has_ended(body))
-            {
-                crate::message::emsg_cstr(commandline_error_text(if open & flag::TRY != 0 {
-                    1
-                } else if open & flag::WHILE != 0 {
-                    2
-                } else if open & flag::FOR != 0 {
-                    3
-                } else {
-                    4
-                }));
-            }
-            while !stack.is_empty() {
-                let keep = cleanup_conditionals(&mut stack, 0, true).unwrap_or(0);
-                rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
-            }
-            reovim_base::editor_globals::set_trylevel(initial_try);
-        }
-        reovim_do_errthrow(Some(&mut stack), is_function.then_some(c"endfunction"));
-        if reovim_base::editor_globals::trylevel() == 0 {
-            if reovim_base::editor_globals::did_throw() {
-                reovim_handle_did_throw();
-            } else if reovim_base::editor_globals::got_int()
-                || (reovim_base::editor_globals::did_emsg() != 0
-                    && reovim_base::editor_globals::force_abort())
-            {
-                reovim_base::editor_globals::set_suppress_errthrow(true);
-            }
-        }
-        if reovim_base::editor_globals::did_throw() {
-            reovim_base::editor_globals::set_need_rethrow(true);
-        }
-        // The level of a function was raised by one when it started.
-        if body.is_some_and(|body| {
-            reovim_base::editor_globals::ex_nesting_level()
-                > body.state.level.get() + i32::from(is_function)
-        }) {
-            if !reovim_base::editor_globals::did_throw() {
-                reovim_base::editor_globals::set_check_cstack(true);
-            }
-        } else {
-            if is_function {
-                reovim_base::editor_globals::add_ex_nesting_level(-1);
-            }
-            if body.is_some()
-                && reovim_base::editor_globals::ex_nesting_level()
-                    < reovim_base::editor_globals::debug_break_level()
-            {
-                crate::value::expression::evaluator::debugger::reovim_debug_loop(
-                    commandline_error_text(if is_script { 5 } else { 6 }),
+            used_getter = true;
+            if super::ex_docmd_retired::reovim_commandline_has_ui() && count > 0 && from_ex_prompt {
+                super::ex_docmd_retired::ui_ext_cmdline_block_append(
+                    indent as usize,
+                    copy.next_text().to_bytes(),
                 );
             }
-        }
-        state.armed = false;
-        state.end();
-        if state.did_inc {
-            if result == 0
-                || (reovim_base::editor_globals::did_endif()
-                    && reovim_base::editor_globals::key_typed()
-                    && reovim_base::editor_globals::did_emsg() == 0)
-            {
-                reovim_base::editor_globals::set_need_wait_return(false);
-                reovim_base::editor_globals::set_msg_didany(false);
-            } else if reovim_base::editor_globals::need_wait_return() {
-                reovim_base::editor_globals::set_msg_didout(
-                    reovim_base::editor_globals::msg_didout() | output_before,
-                );
-                commandline_native::wait_return(0);
+            if flags & 0x20 != 0 {
+                reovim_base::editor_globals::REPEAT_CMDLINE
+                    .replace((count == 0).then(|| copy.next_text().to_owned()));
             }
         }
-        if state.did_block {
-            super::ex_docmd_retired::ui_ext_cmdline_block_leave();
+        let start = copy.next.unwrap_or_default();
+        let end = *copy.end.get_or_insert_with(|| {
+            memchr::memchr(0, &copy.text[start..]).map_or(start, |len| start + len)
+        });
+        let mut before = 0;
+        let mut command_source = source;
+        if stack.loop_level > 0 || has_loop_cmd(&copy.text[start..end]) {
+            // After ":silent! while", which has_loop_cmd() does not know, the numbers run ahead
+            // of the kept lines: a line kept then would run again without its condition.
+            if current_line == in_loop.lines.get_mut().len() {
+                in_loop
+                    .lines
+                    .get_mut()
+                    .push(StoredLine::new(copy.next_text(), execution_stack::line()));
+            }
+            before = current_line as i32;
+            in_loop.current.set(current_line);
+            in_loop.repeating.set(repeating);
+            command_source = Some(&in_loop);
         }
         reovim_base::editor_globals::set_did_endif(false);
-        reovim_do_cmdline_end();
-        result
+        let previous_count = count;
+        count += 1;
+        if previous_count == 0 && flags & 2 == 0 && commandline_native::depth() == 0 {
+            output_before = reovim_base::editor_globals::msg_didout();
+            reovim_base::editor_globals::set_msg_didany(false);
+            super::ex_docmd_retired::msg_start();
+            reovim_base::editor_globals::set_msg_scroll(1);
+            reovim_base::editor_globals::adjust_no_wait_return(1);
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
+            state.did_inc = true;
+        }
+        if (reovim_base::option_values::VERBOSE.get() >= 15 && execution_stack::has_name())
+            || reovim_base::option_values::VERBOSE.get() >= 16
+        {
+            reovim_verbose_command(execution_stack::line(), copy.next_text());
+        }
+        commandline_native::add_depth(1);
+        reovim_do_one_cmd(&mut copy, flags, &mut stack, command_source);
+        commandline_native::add_depth(-1);
+        // Outside a loop it stays 0.
+        current_line = in_loop.current.get();
+        if copy.next.is_none()
+            && from_ex_prompt
+            && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
+        {
+            reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
+        }
+        if reovim_base::editor_globals::did_emsg() != 0
+            && !reovim_base::editor_globals::force_abort()
+            && is_function
+            && !aborts
+        {
+            reovim_base::editor_globals::set_did_emsg(0);
+        }
+        if stack.loop_level > 0 {
+            current_line += 1;
+            if stack.loop_flags & (loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE) != 0 {
+                stack.loop_flags &= !(loop_flag::HAD_ENDLOOP | loop_flag::HAD_CONTINUE);
+                if reovim_base::editor_globals::did_emsg() == 0
+                    && !reovim_base::editor_globals::got_int()
+                    && !reovim_base::editor_globals::did_throw()
+                    && let Some(start) = stack.top().and_then(Conditional::next_round)
+                {
+                    current_line = start as usize;
+                    stack.loop_flags |= loop_flag::HAD_LOOP;
+                    super::ex_docmd_retired::line_breakcheck();
+                    let first = in_loop
+                        .lines
+                        .get_mut()
+                        .get(current_line)
+                        .map(|line| line.number);
+                    if let Some(body) = body
+                        && let Some(number) = first
+                    {
+                        find_next_breakpoint(body, number - 1);
+                    }
+                } else if !stack.is_empty() {
+                    let keep = stack.len() - 1;
+                    rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
+                }
+            } else if stack.loop_flags & loop_flag::HAD_LOOP != 0 {
+                stack.loop_flags &= !loop_flag::HAD_LOOP;
+                if let Some(level) = stack.top_mut() {
+                    level.line = before;
+                }
+            }
+        }
+        if stack.loop_level == 0 {
+            let kept = in_loop.lines.get_mut();
+            if let Some(last) = kept.last() {
+                execution_stack::set_line(last.number);
+                kept.clear();
+                in_loop.current.set(0);
+            }
+            current_line = 0;
+        }
+        if stack.loop_flags & loop_flag::HAD_FINALLY != 0 {
+            stack.loop_flags &= !loop_flag::HAD_FINALLY;
+            reovim_report_make_pending(Held::from_flags(
+                stack.top().map_or(0, |level| i32::from(level.pending) & 7),
+            ));
+            reovim_base::editor_globals::set_did_emsg(0);
+            reovim_base::editor_globals::set_got_int(false);
+            reovim_base::editor_globals::set_did_throw(false);
+            if let Some(level) = stack.top_mut() {
+                level.flags |= flag::ACTIVE | flag::FINALLY;
+            }
+        }
+        reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
+        if reovim_base::editor_globals::trylevel() == 0
+            && reovim_base::editor_globals::did_emsg() == 0
+            && !reovim_base::editor_globals::got_int()
+            && !reovim_base::editor_globals::did_throw()
+        {
+            reovim_base::editor_globals::set_force_abort(false);
+        }
+        reovim_do_intthrow(&mut stack);
+        if ((reovim_base::editor_globals::got_int()
+            || (reovim_base::editor_globals::did_emsg() != 0
+                && reovim_base::editor_globals::force_abort())
+            || reovim_base::editor_globals::did_throw())
+            && stack.try_level == 0)
+            || (reovim_base::editor_globals::did_emsg() != 0
+                && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
+                && used_getter
+                && from_ex_prompt)
+            || (copy.next.is_none() && stack.is_empty() && flags & 4 == 0)
+        {
+            break;
+        }
     }
+    drop(copy);
+    reovim_base::editor_globals::set_did_emsg_syntax(false);
+    in_loop.lines.get_mut().clear();
+    if let Some(open) = stack.top().map(|level| level.flags) {
+        if !reovim_base::editor_globals::got_int()
+            && !reovim_base::editor_globals::did_throw()
+            && !reovim_aborting()
+            && body.is_some_and(|body| !has_ended(body))
+        {
+            crate::message::emsg_cstr(commandline_error_text(if open & flag::TRY != 0 {
+                1
+            } else if open & flag::WHILE != 0 {
+                2
+            } else if open & flag::FOR != 0 {
+                3
+            } else {
+                4
+            }));
+        }
+        while !stack.is_empty() {
+            let keep = cleanup_conditionals(&mut stack, 0, true).unwrap_or(0);
+            rewind_conditionals(&mut stack, keep, RewindTarget::Loop);
+        }
+        reovim_base::editor_globals::set_trylevel(initial_try);
+    }
+    reovim_do_errthrow(Some(&mut stack), is_function.then_some(c"endfunction"));
+    if reovim_base::editor_globals::trylevel() == 0 {
+        if reovim_base::editor_globals::did_throw() {
+            reovim_handle_did_throw();
+        } else if reovim_base::editor_globals::got_int()
+            || (reovim_base::editor_globals::did_emsg() != 0
+                && reovim_base::editor_globals::force_abort())
+        {
+            reovim_base::editor_globals::set_suppress_errthrow(true);
+        }
+    }
+    if reovim_base::editor_globals::did_throw() {
+        reovim_base::editor_globals::set_need_rethrow(true);
+    }
+    // The level of a function was raised by one when it started.
+    if body.is_some_and(|body| {
+        reovim_base::editor_globals::ex_nesting_level()
+            > body.state.level.get() + i32::from(is_function)
+    }) {
+        if !reovim_base::editor_globals::did_throw() {
+            reovim_base::editor_globals::set_check_cstack(true);
+        }
+    } else {
+        if is_function {
+            reovim_base::editor_globals::add_ex_nesting_level(-1);
+        }
+        if body.is_some()
+            && reovim_base::editor_globals::ex_nesting_level()
+                < reovim_base::editor_globals::debug_break_level()
+        {
+            crate::value::expression::evaluator::debugger::reovim_debug_loop(
+                commandline_error_text(if is_script { 5 } else { 6 }),
+            );
+        }
+    }
+    state.armed = false;
+    state.end();
+    if state.did_inc {
+        if result == 0
+            || (reovim_base::editor_globals::did_endif()
+                && reovim_base::editor_globals::key_typed()
+                && reovim_base::editor_globals::did_emsg() == 0)
+        {
+            reovim_base::editor_globals::set_need_wait_return(false);
+            reovim_base::editor_globals::set_msg_didany(false);
+        } else if reovim_base::editor_globals::need_wait_return() {
+            reovim_base::editor_globals::set_msg_didout(
+                reovim_base::editor_globals::msg_didout() | output_before,
+            );
+            commandline_native::wait_return(0);
+        }
+    }
+    if state.did_block {
+        super::ex_docmd_retired::ui_ext_cmdline_block_leave();
+    }
+    reovim_base::editor_globals::set_did_endif(false);
+    reovim_do_cmdline_end();
+    result
 }
 
 /// `do_cmdline`'s shell around a user-function body for the compiled runner (RS-044):

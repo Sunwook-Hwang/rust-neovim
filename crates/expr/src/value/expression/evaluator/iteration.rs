@@ -1,6 +1,5 @@
 //! For-loop state owns its container and advances list watches before assignment.
 use super::lvalue::OwnedValue;
-use super::userfunc::OwnedXString;
 use super::vars::{LetMode, TargetCount};
 use super::*;
 use crate::value::list_walk::ListWalk;
@@ -113,7 +112,7 @@ impl LoopItems for ForInfo {
                     return false;
                 };
                 self.byte_index += character.len();
-                let string = OwnedXString::from_bytes(character).into_raw();
+                let string = crate::allocation::HeapText::copy_until_nul(character).into_raw();
                 *value.as_mut() = Value::new(TypedPayload::Text(string));
             } else {
                 let index = self.blob_index as usize;

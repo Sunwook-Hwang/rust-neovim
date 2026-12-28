@@ -1,8 +1,9 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
-use super::lvalue::{LValue, LvalueError};
+use super::lvalue::{LValue, LvalueError, OwnedValue};
 use super::option_value::OptionRef;
 use super::scope::{ScopeDict, VarScope, Variable, scope_of};
 use super::*;
+use crate::allocation::HeapText;
 use crate::value::list_walk::ListWalk;
 use crate::value::owned::{OwnedDict, OwnedList};
 use core::ffi::CStr;
@@ -750,16 +751,17 @@ fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
 }
 
 /// The value that `v:cmdarg` had before `set_cmdarg`.
-pub struct SavedCmdarg(userfunc::OwnedXString);
-fn replace_cmdarg(text: userfunc::OwnedXString) -> SavedCmdarg {
-    let old = with_vim_value_mut(VV_CMDARG_INDEX, |value| {
-        let old = value.text_ptr();
-        value.set_payload(TypedPayload::Text(text.into_raw()));
+pub struct SavedCmdarg(OwnedValue);
+/// Gives `v:cmdarg` the value `new` and returns the one it had.
+fn replace_cmdarg(new: Value) -> OwnedValue {
+    with_vim_value_mut(VV_CMDARG_INDEX, |value| {
+        let lock = value.lock;
+        let old = OwnedValue::take(value);
+        *value = new;
+        value.lock = lock;
         old
-    });
-    SavedCmdarg(userfunc::OwnedXString::from_raw(
-        old.unwrap_or(ptr::null_mut()),
-    ))
+    })
+    .unwrap_or_else(OwnedValue::empty)
 }
 /// `set_cmdarg()`: `v:cmdarg` tells the `++opt` arguments of `command` from now on.
 pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
@@ -772,11 +774,12 @@ pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
         bad_char: command.bad_char,
         mkdir: command.mkdir_p != 0,
     });
-    replace_cmdarg(userfunc::OwnedXString::from_bytes(&text))
+    let text = HeapText::copy_until_nul(&text).into_raw();
+    SavedCmdarg(replace_cmdarg(Value::new(TypedPayload::Text(text))))
 }
 /// Gives `v:cmdarg` its value from before `set_cmdarg` again.
 pub fn restore_cmdarg(saved: SavedCmdarg) {
-    replace_cmdarg(saved.0);
+    drop(replace_cmdarg(saved.0.into_value()));
 }
 
 /// What a `:let` command says about each of its targets.

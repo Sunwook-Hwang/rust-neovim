@@ -59,27 +59,6 @@ impl Drop for OwnedTv {
     }
 }
 
-/// RAII owner of a non-null, `xmalloc`-allocated NUL-terminated C string.
-pub(super) struct OwnedCStr(userfunc::OwnedXString);
-
-impl OwnedCStr {
-    pub(super) fn from_raw(ptr: *mut u8) -> Option<Self> {
-        (!ptr.is_null()).then(|| Self(userfunc::OwnedXString::from_raw(ptr)))
-    }
-
-    pub(super) fn as_ptr(&self) -> *const u8 {
-        self.0.as_ptr()
-    }
-
-    pub(super) fn as_cstr(&self) -> &CStr {
-        self.0.as_cstr().unwrap_or(c"")
-    }
-
-    pub(super) fn as_bytes(&self) -> &[u8] {
-        self.as_cstr().to_bytes()
-    }
-}
-
 /// Pure Safe Rust metadata identifying a breakpoint or profiling rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BreakKey {

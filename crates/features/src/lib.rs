@@ -308,7 +308,10 @@ pub mod upcall_exports {
     }
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_bufnr, () -> i32, cog::c_cmdpreview_get_bufnr());
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdpreview_get_ns, () -> i32, cog::c_cmdpreview_get_ns());
-    cmp_e_safe!(reovim_upcall_feat_cmp_ui_ext_cmdline_block_append, (indent: usize, line: *const u8), cog::c_ui_ext_cmdline_block_append(indent, line));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_feat_cmp_ui_ext_cmdline_block_append(indent: usize, line: &[u8]) {
+        cog::c_ui_ext_cmdline_block_append(indent, line)
+    }
     cmp_e_safe!(
         reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave,
         (),

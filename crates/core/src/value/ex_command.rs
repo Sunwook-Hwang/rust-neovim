@@ -888,15 +888,26 @@ impl<'a> ExCommand<'a> {
         self.raw.line[at..].as_mut_ptr()
     }
 
-    /// Continues with the command at `place`, an address in the line, or with none for null.
+    /// Ends a line in the argument at its byte `at`, a line break: a reader took what is before it.
     ///
     /// # Panics
-    /// When `place` is not in the line.
-    pub fn set_next_at(&mut self, place: *const u8) {
-        self.raw.next = (!place.is_null()).then(|| {
-            let at = place.addr() - self.raw.line.as_ptr().addr();
-            assert!(at < self.raw.line.len());
-            at
+    /// When there is no line break.
+    pub fn end_arg_line(&mut self, at: usize) {
+        let at = self.raw.arg.unwrap_or_default() + at;
+        assert!(self.raw.line[at] == b'\n');
+        self.raw.line[at] = 0;
+        self.raw.cut(at);
+    }
+
+    /// Continues with the command `offset` bytes behind the start of the argument, also when lines before it
+    /// were ended by [`ExCommand::end_arg_line`].
+    ///
+    /// # Panics
+    /// When that is not in the line.
+    pub fn set_next_behind_arg_lines(&mut self, offset: usize) {
+        self.raw.next = self.raw.arg.map(|arg| {
+            assert!(arg + offset < self.raw.line.len());
+            arg + offset
         });
     }
 

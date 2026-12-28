@@ -169,8 +169,8 @@ pub(super) fn ask_debug_command() -> Option<std::ffi::CString> {
         let mut line = [0; IOSIZE];
         let shown = command.as_deref().unwrap_or_default().to_bytes();
         format_lua_debug_line_into(&mut line, shown);
-        // SAFETY: `line` ends with a NUL and is copied.
-        unsafe { ui_ext_cmdline_block_append(0, line.as_ptr()) };
+        let line = core::ffi::CStr::from_bytes_until_nul(&line).unwrap_or_default();
+        ui_ext_cmdline_block_append(0, line.to_bytes());
     } else {
         msg_putchar(10);
     }

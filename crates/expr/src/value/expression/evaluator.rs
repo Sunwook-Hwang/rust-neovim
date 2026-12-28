@@ -1,6 +1,7 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+use crate::allocation::HeapText;
 use crate::value::control::item_lock;
 use crate::value::equal::{dict_equal, list_equal};
 use crate::value::ex_command::ExCommand;
@@ -1354,7 +1355,7 @@ pub unsafe extern "C-unwind" fn reovim_skip_expr(arg: *mut *mut u8, _context: *m
         })
     }
 }
-fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
+fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
     if join && tv.kind == LIST {
         let mut out = Vec::new();
         if let Some(list) = safe_tv::list_ref(tv)
@@ -1372,13 +1373,13 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
             }
             out.push(b'\n');
         }
-        duplicate_bytes(&out)
+        HeapText::copy_of(&out)
     } else if matches!(tv.kind, LIST | DICT) {
-        duplicate_bytes(&encode::string(tv))
+        HeapText::copy_of(&encode::string(tv))
     } else {
         let mut buf = [0u8; 65];
         let s = safe_tv::get_string_buf(tv, &mut buf).unwrap_or(c"");
-        duplicate_bytes(s.to_bytes())
+        HeapText::from(s)
     }
 }
 /// The errors reported up to a point, to learn whether a failure after it has been reported.
@@ -1825,8 +1826,13 @@ pub fn eval_to_number(text: &CStr, simple: bool) -> i64 {
     safe_tv::clear_val(&mut ret);
     number
 }
-/// Evaluates `text` as one expression and returns its value as an owned string, NULL on failure.
-fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: bool) -> *mut u8 {
+/// Evaluates `text` as one expression and returns its value as an owned string, `None` on failure.
+fn eval_to_owned_string(
+    e: &EvaluatorFrame,
+    text: &CStr,
+    join: bool,
+    simple: bool,
+) -> Option<HeapText> {
     let mut ret = empty_value();
     let mut context = EvalArg::for_command(false);
     let evaluated = if simple {
@@ -1835,16 +1841,15 @@ fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: boo
         eval0_text(e, text.into(), &mut ret, Some(&mut context)).0
     };
     if !evaluated {
-        return ptr::null_mut();
+        return None;
     }
     let string = typval2string(e, &mut ret, join);
     safe_tv::clear_val(&mut ret);
-    string
+    Some(string)
 }
 /// Evaluates `text` as one expression and returns its string value, `None` on failure.
-fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<userfunc::OwnedXString> {
-    let string = eval_to_owned_string(e, text, false, false);
-    (!string.is_null()).then(|| userfunc::OwnedXString::from_raw(string))
+fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<HeapText> {
+    eval_to_owned_string(e, text, false, false)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ContainerKind {
@@ -2317,7 +2322,7 @@ fn expand_curly_name(
     let value = eval_to_string(e, &expr)?;
     let mut name = prefix.to_vec();
     name.extend_from_slice(&text[..start]);
-    name.extend_from_slice(value.as_cstr()?.to_bytes());
+    name.extend_from_slice(value.to_bytes());
     name.extend_from_slice(&text[end + 1..span.end]);
     let name = CString::new(name).ok()?;
     let next = find_name_end_bytes(name.as_bytes_with_nul(), 0);
