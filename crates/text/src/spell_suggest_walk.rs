@@ -209,6 +209,19 @@ fn at(byts: &[u8], i: i32) -> i32 {
     i32::from(byte_at(byts, i as usize))
 }
 
+/// Byte length of the leading UTF-8 character in `bytes`, matching C `utf_ptr2len()` on a
+/// NUL-terminated string: returns 0 for empty/NUL and 1 when a multi-byte lead is cut off by
+/// the end of the slice (where C reads the NUL byte).
+#[inline]
+fn utf_ptr2len(bytes: &[u8]) -> usize {
+    if bytes.is_empty() || bytes[0] == 0 {
+        0
+    } else {
+        let len = utf8::byte_length_slice(bytes);
+        if len > bytes.len() { 1 } else { len }
+    }
+}
+
 /// Try finding suggestions by adding/removing/swapping letters.
 ///
 /// This uses a state machine. At each node in the tree we try various operations. When
@@ -227,19 +240,6 @@ fn at(byts: &[u8], i: i32) -> i32 {
 ///      banned words
 ///      word flags (rare, region, compounding)
 ///      word splitting for now
-/// Byte length of the leading UTF-8 character in `bytes`, matching C `utf_ptr2len()` on a
-/// NUL-terminated string: returns 0 for empty/NUL and 1 when a multi-byte lead is cut off by
-/// the end of the slice (where C reads the NUL byte).
-#[inline]
-fn utf_ptr2len(bytes: &[u8]) -> usize {
-    if bytes.is_empty() || bytes[0] == 0 {
-        0
-    } else {
-        let len = utf8::byte_length_slice(bytes);
-        if len > bytes.len() { 1 } else { len }
-    }
-}
-
 ///      "similar_chars()"
 ///      use "slang->sl_repsal" instead of "lp->lp_replang->sl_rep"
 fn trie_walk(
