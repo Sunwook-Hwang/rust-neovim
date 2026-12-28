@@ -3114,15 +3114,6 @@ pub(super) const fn empty_callback_reader() -> crate::value::abi_types::Callback
     }
 }
 
-/// Safe `const` empty [`userfunc::SavedCall`] (replaces `MaybeUninit::<SavedCall>::uninit()`).
-#[inline]
-pub(super) const fn empty_saved_call() -> userfunc::SavedCall {
-    userfunc::SavedCall {
-        top: ptr::null_mut(),
-        next: ptr::null_mut(),
-    }
-}
-
 /// Safe `const` empty [`ApiObject`] (replaces `MaybeUninit::<ApiObject>::uninit()`).
 #[inline]
 pub(super) const fn empty_api_object() -> crate::decoration::ApiObject {

@@ -1,6 +1,6 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
 use crate::value::abi_types::{OptionValue, ScriptContext};
-use crate::value::expr_types::{Call, FuncExec, Function};
+use crate::value::expr_types::{CallRef, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
 type B = bool;
@@ -36,7 +36,7 @@ r!(
     reovim_upcall_l4e_e_user_add_defer,
     (&core::ffi::CStr, &[Tv])
 );
-c!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call);
+r!(reovim_upcall_l4e_x_get_current_funccal, () -> Option<CallRef>);
 const _: () = {
     use reovim_features::{
         ex_command::ExCommand,

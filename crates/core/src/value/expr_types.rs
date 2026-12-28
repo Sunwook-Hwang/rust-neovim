@@ -199,7 +199,8 @@ pub struct Function {
     pub profile: RefCell<FunctionProfile>,
     pub script: crate::value::abi_types::ScriptContext,
     pub refs: Cell<i32>,
-    pub scoped: Cell<*mut Call>,
+    /// The call in which a closure was made.
+    pub scoped: RefCell<Option<CallRef>>,
     pub name: CString,
     /// The name for the user, where `<SNR>` stands for the special byte of `name`.
     pub expanded_name: Option<CString>,
@@ -207,25 +208,34 @@ pub struct Function {
     pub(super) listed: Cell<bool>,
 }
 
-#[repr(C)]
+/// How many variables of a call can be in [`Call::slots`].
+pub const CALL_SLOTS: usize = 16;
+
+/// The frame of a call. The closures that were made in it keep it when the call is over.
 pub struct Call {
     pub function: Option<super::function::FunctionRef>,
-    pub locals: Dict,
-    pub args: Dict,
-    pub varargs: List,
-    pub result: *mut Value,
+    /// `l:`, `a:` and `a:000`. While the function runs the values in `a:` and `a:000` belong to the
+    /// caller, and the item `a:000` counts no reference to the list.
+    pub locals: OwnedDict,
+    pub args: OwnedDict,
+    pub varargs: OwnedList,
+    /// The local variables of a compiled body.
+    pub slots: [Cell<Value>; CALL_SLOTS],
+    /// What `:return` gives.
+    pub result: RefCell<Value>,
     pub state: reovim_base::line_source::BodyState,
-    pub defer: Vec<Deferred>,
-    pub profile_child: u64,
-    pub caller: *mut Call,
-    pub refs: i32,
-    pub copy_id: i32,
-    /// The closures whose `scoped` is this call. They count in `refs`.
-    pub functions: Vec<*mut Function>,
+    pub defer: RefCell<Vec<Deferred>>,
+    pub profile_child: Cell<u64>,
+    /// The call that this one goes back to; `None` when it is over.
+    pub caller: RefCell<Option<CallRef>>,
+    pub copy_id: Cell<i32>,
     /// The places in `args` of the variables that every call has. They are there already when a frame
     /// is used again.
-    pub fixed: Option<[usize; 4]>,
+    pub fixed: Cell<Option<[usize; 4]>>,
 }
+
+/// A counted reference to the frame of a call.
+pub type CallRef = std::rc::Rc<Call>;
 
 /// What `:defer` runs at the end of a call.
 pub struct Deferred {
@@ -242,10 +252,4 @@ impl Function {
         use crate::script::ScriptEngine;
         (self.flags.get() & FC_NATIVE_REF != 0).then(|| (ScriptEngine::Native, self.lua_ref.get()))
     }
-}
-
-#[repr(C)]
-pub struct SavedCall {
-    pub top: *mut Call,
-    pub next: *mut SavedCall,
 }

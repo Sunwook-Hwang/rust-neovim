@@ -26,7 +26,6 @@ pub(super) use crate::value::expression::evaluator::message::last_set_msg;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 
 pub const IOSIZE: usize = 1025;
-pub(crate) const DO_NOT_FREE_CNT: i32 = 1073741823;
 pub(crate) const LUA_NOREF: i32 = -2;
 pub(super) const EVENT_FUNCUNDEFINED: i32 = 68;
 pub(crate) const CMD_DEFER: i32 = 113;
@@ -35,8 +34,6 @@ const UI_CMDLINE: i32 = 0;
 const VV_TESTING: i32 = 76;
 
 thread_local! {
-    static PREVIOUS_FUNCCAL: core::cell::Cell<*mut Call> =
-        const { core::cell::Cell::new(ptr::null_mut()) };
     static LAMBDA_NAME: core::cell::UnsafeCell<[u8; 73]> =
         const { core::cell::UnsafeCell::new([0; 73]) };
     static REOVIM_FUNCCAL_MADE_COPY: core::cell::Cell<i32> =
@@ -54,10 +51,6 @@ thread_local! {
             next: 0,
         })
     };
-    static CURRENT_FUNCCAL: core::cell::Cell<*mut Call> =
-        const { core::cell::Cell::new(ptr::null_mut()) };
-    static FUNCCAL_STACK: core::cell::Cell<*mut SavedCall> =
-        const { core::cell::Cell::new(ptr::null_mut()) };
 }
 
 pub(crate) fn reovim_user_testing() -> bool {
@@ -128,46 +121,6 @@ pub mod def_host_fns {
 pub mod user_host {
     use super::*;
 
-    #[inline(always)]
-    pub fn current() -> *mut *mut Call {
-        CURRENT_FUNCCAL.with(core::cell::Cell::as_ptr)
-    }
-    #[inline(always)]
-    pub(in super::super) fn current_call() -> *mut Call {
-        CURRENT_FUNCCAL.with(core::cell::Cell::get)
-    }
-    #[inline(always)]
-    pub(in super::super) fn set_current_call(fc: *mut Call) {
-        CURRENT_FUNCCAL.with(|c| c.set(fc));
-    }
-    #[inline(always)]
-    pub(in super::super) fn has_current_call() -> bool {
-        !current_call().is_null()
-    }
-    #[inline(always)]
-    pub fn previous() -> *mut *mut Call {
-        PREVIOUS_FUNCCAL.with(core::cell::Cell::as_ptr)
-    }
-    #[inline(always)]
-    pub(in super::super) fn previous_call() -> *mut Call {
-        PREVIOUS_FUNCCAL.with(core::cell::Cell::get)
-    }
-    #[inline(always)]
-    pub(in super::super) fn set_previous_call(fc: *mut Call) {
-        PREVIOUS_FUNCCAL.with(|c| c.set(fc));
-    }
-    #[inline(always)]
-    pub fn stack() -> *mut *mut SavedCall {
-        FUNCCAL_STACK.with(core::cell::Cell::as_ptr)
-    }
-    #[inline(always)]
-    pub(in super::super) fn stack_ptr() -> *mut SavedCall {
-        FUNCCAL_STACK.with(core::cell::Cell::get)
-    }
-    #[inline(always)]
-    pub(in super::super) fn set_stack_ptr(s: *mut SavedCall) {
-        FUNCCAL_STACK.with(|c| c.set(s));
-    }
     #[inline(always)]
     pub fn made_copy() -> *mut i32 {
         REOVIM_FUNCCAL_MADE_COPY.with(core::cell::Cell::as_ptr)

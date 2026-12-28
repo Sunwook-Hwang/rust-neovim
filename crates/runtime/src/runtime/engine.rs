@@ -7,7 +7,6 @@ use super::{
 use crate::value::{
     abi_types::Exarg,
     execution_stack::{self, Kind, Name},
-    expr_types::SavedCall,
     script_table,
 };
 use crate::{
@@ -224,14 +223,7 @@ pub(crate) fn reovim_do_source_ext(
     if profiling {
         wait = crate::upcalls_features::reovim_upcall_feat_prof_child_enter();
     }
-    let mut call = SavedCall {
-        top: ptr::null_mut(),
-        next: ptr::null_mut(),
-    };
-    // SAFETY: `call` stays in this frame until the matching restore, also when that one unwinds.
-    unsafe {
-        reovim_expr::value::expression::evaluator::userfunc::reovim_user_save_funccal(&mut call);
-    }
+    reovim_expr::value::expression::evaluator::userfunc::reovim_user_save_funccal();
     let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
     let mut next_context = saved_context;
     next_context.sequence = retired::next_current_sid_seq();

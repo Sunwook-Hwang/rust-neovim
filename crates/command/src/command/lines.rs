@@ -6,7 +6,7 @@ use core::{
     cell::{Cell, RefCell},
     ffi::CStr,
 };
-use reovim_base::line_source::{LineSource, RunningBody, SourceCookie, SourceKind, SourceLine};
+use reovim_base::line_source::{LineSource, RunningBody, SourceKind, SourceLine};
 /// A line of a `:while` or `:for` loop, kept to run it again.
 pub struct StoredLine {
     text: Box<CStr>,
@@ -82,7 +82,7 @@ impl LineSource for LoopSource<'_> {
         self.inner
             .is_some_and(|inner| inner.set_script_encoding(name))
     }
-    fn cookie(&self) -> SourceCookie {
-        self.inner.map_or(SourceCookie::NONE, LineSource::cookie)
+    fn function(&self) -> Option<&dyn core::any::Any> {
+        self.inner?.function()
     }
 }

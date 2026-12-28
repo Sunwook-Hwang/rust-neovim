@@ -1,9 +1,6 @@
 //! Where the command-line loop reads its lines, and what it knows about the script or the function
 //! whose lines it runs.
-use core::{
-    cell::Cell,
-    ffi::{CStr, c_void},
-};
+use core::{any::Any, cell::Cell, ffi::CStr};
 
 /// What a source reads, for the commands that behave differently in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,47 +15,6 @@ pub enum SourceKind {
 
 /// A line as its source hands it over. A command may put another text in its place.
 pub type SourceLine = crate::heap_text::HeapText;
-
-/// What a getter function of `kind` reads. Only unsafe code makes one, so that whoever gets it from a
-/// source may rely on what it points to.
-#[derive(Clone, Copy, Debug)]
-pub struct SourceCookie {
-    kind: SourceKind,
-    cookie: *mut c_void,
-}
-
-impl SourceCookie {
-    pub const NONE: Self = Self {
-        kind: SourceKind::Other,
-        cookie: core::ptr::null_mut(),
-    };
-
-    /// # Safety
-    /// `cookie` belongs to a getter of `kind`, and what it points to lives while the source is read:
-    /// the call that runs for a function, the state of the reader for a script.
-    #[must_use]
-    pub const unsafe fn new(kind: SourceKind, cookie: *mut c_void) -> Self {
-        Self { kind, cookie }
-    }
-
-    pub fn kind(self) -> SourceKind {
-        self.kind
-    }
-
-    /// The pointer for its getter.
-    pub fn as_ptr(self) -> *mut c_void {
-        self.cookie
-    }
-
-    /// The pointer when it is of `kind`, else null.
-    pub fn of(self, kind: SourceKind) -> *mut c_void {
-        if self.kind == kind {
-            self.cookie
-        } else {
-            core::ptr::null_mut()
-        }
-    }
-}
 
 /// The lines a command reads: the ones after it, and those of `:append`, `:function` and here-documents.
 ///
@@ -90,10 +46,9 @@ pub trait LineSource {
         false
     }
 
-    /// What the function getter reads, seen through loops. For the callers that still know a
-    /// function by its cookie.
-    fn cookie(&self) -> SourceCookie {
-        SourceCookie::NONE
+    /// The function whose lines these are, seen through loops. The layers above know its type.
+    fn function(&self) -> Option<&dyn Any> {
+        None
     }
 }
 

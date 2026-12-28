@@ -82,7 +82,7 @@ impl Function {
             profile: RefCell::new(FunctionProfile::NONE),
             script,
             refs: Cell::new(1),
-            scoped: Cell::new(core::ptr::null_mut()),
+            scoped: RefCell::new(None),
             name,
             expanded_name: None,
             listed: Cell::new(false),

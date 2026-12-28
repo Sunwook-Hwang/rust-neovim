@@ -58,10 +58,6 @@ pub mod host_fns {
     pub fn empty() -> *const u8 {
         c"".as_ptr().cast()
     }
-    #[inline(always)]
-    pub(crate) fn no_free_count() -> i32 {
-        1073741823
-    }
 }
 
 /// `keys()`.

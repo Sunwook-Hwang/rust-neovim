@@ -11,7 +11,7 @@ use super::{
 use crate::command::ex_docmd_retired::{commandline_native, normal_native};
 use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::value::execution_stack;
-use crate::value::expr_types::{Call, Function};
+use crate::value::expr_types::Function;
 use crate::{
     allocation::reovim_xfree,
     ex_eval::{
@@ -76,14 +76,12 @@ impl WorkingLine {
         self.text.insert(text).as_mut_ptr()
     }
 }
-/// Whether no more lines of `body` run: `:finish`, `:return`, or an error in an `abort` function.
 /// The function whose lines `source` gives.
 pub(super) fn running_function(source: Option<&dyn LineSource>) -> Option<&Function> {
-    let call = source?.cookie().of(SourceKind::Function).cast::<Call>();
-    // SAFETY: the cookie of a function is the call that runs, which holds the function.
-    unsafe { call.as_ref() }?.function.as_deref()
+    source?.function()?.downcast_ref()
 }
 
+/// Whether no more lines of `body` run: `:finish`, `:return`, or an error in an `abort` function.
 fn has_ended(body: &RunningBody) -> bool {
     body.state.finished.get()
         || (body.aborts()

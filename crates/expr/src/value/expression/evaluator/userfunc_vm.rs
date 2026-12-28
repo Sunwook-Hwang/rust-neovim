@@ -91,23 +91,6 @@ type CacheEntry = (usize, usize, usize, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
-    /// Slot locals of the compiled calls now running: (call, `MAX_LOCALS` stack array).
-    static SLOT_FRAMES: RefCell<Vec<(*const Call, *const [Value; expr::MAX_LOCALS])>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Marks `fc`'s slot locals for garbage collection, as `set_ref_in_funccal` marks `l:`.
-pub(super) fn set_ref_in_slots(fc: &Call, id: i32) -> bool {
-    let fc_ptr = core::ptr::from_ref(fc);
-    SLOT_FRAMES.with(|f| {
-        f.borrow()
-            .iter()
-            .filter(|e| e.0 == fc_ptr)
-            .any(|&(_, slots)| {
-                // SAFETY: `slots` stays registered only while its `try_run` frame owns the array; zeroed slots are UNKNOWN.
-                let slots = unsafe { &*slots };
-                slots.iter().any(|v| gc::reovim_gc_item(v, id, None, None))
-            })
-    })
 }
 
 /// Calls run with slot locals and with the `l:` dict, for `RVI_USERFUNC_STATS_PATH`.
@@ -564,26 +547,6 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
     }
 }
 
-/// RAII guard that pushes `(fc, slots)` onto `SLOT_FRAMES` and pops it on drop.
-struct SlotFrameGuard;
-
-impl SlotFrameGuard {
-    fn push(fc: &Call, slots: &[Value; expr::MAX_LOCALS]) -> Self {
-        let fc_ptr = core::ptr::from_ref(fc);
-        let slots_ptr = core::ptr::from_ref(slots);
-        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc_ptr, slots_ptr)));
-        Self
-    }
-}
-
-impl Drop for SlotFrameGuard {
-    fn drop(&mut self) {
-        SLOT_FRAMES.with(|f| {
-            f.borrow_mut().pop();
-        });
-    }
-}
-
 #[inline]
 fn set_source_line(line: i32) {
     execution_stack::set_line(line);
@@ -591,7 +554,7 @@ fn set_source_line(line: i32) {
 
 /// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
 #[inline(never)]
-pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
+pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
     use compiled_body::{CompiledBody, PendingTry};
     if reovim_base::editor_globals::do_profiling() == 1
         || super::host_verbose() >= 12
@@ -626,9 +589,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
         body.end();
         return true;
     }
-    let mut locals: [Value; expr::MAX_LOCALS] = [super::empty_value(); expr::MAX_LOCALS];
-    let slot_guard = SlotFrameGuard::push(fc, &locals);
-    let mut ctx = expr::EvalCtx::new(&mut locals, args);
+    let mut ctx = expr::EvalCtx::new(&fc.slots, args);
     /// An open `:try` region.
     struct OpenTry {
         finally_pc: usize,
@@ -732,12 +693,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
                         }
                     };
                     if ok {
-                        // SAFETY: `fc.result` is a live writable return `Value` for this call.
-                        unsafe {
-                            let res = &mut *fc.result;
-                            TypvalMut::from_mut(res).clear();
-                            *res = tv;
-                        }
+                        super::give_result(fc, tv);
                     } else {
                         // ex_return: also returns on error, unless that error aborts.
                         crate::value::expression::safe_tv::update_force_abort();
@@ -840,10 +796,10 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
             unwind!();
         }
     }
-    drop(slot_guard);
     // Most slots were never used.
-    for slot in locals.iter_mut().filter(|slot| slot.kind != 0) {
-        TypvalMut::from_mut(slot).clear();
+    for slot in fc.slots.iter().filter(|slot| slot.get().kind != 0) {
+        let mut value = slot.replace(super::empty_value());
+        TypvalMut::from_mut(&mut value).clear();
     }
     body.end();
     true

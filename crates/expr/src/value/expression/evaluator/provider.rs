@@ -19,7 +19,7 @@ pub struct CallerScope {
     pub(super) pattern: Option<SharedCStr>,
     pub(super) full: bool,
     pub(super) buffer: i32,
-    pub(super) call: *mut c_void,
+    pub(super) call: Option<userfunc::CallRef>,
 }
 
 thread_local! {
@@ -31,7 +31,7 @@ thread_local! {
             pattern: None,
             full: false,
             buffer: 0,
-            call: ptr::null_mut(),
+            call: None,
         })
     };
 }
@@ -176,10 +176,9 @@ fn provider_call(
     ];
     let line = crate::value::expression::evaluator::eval_host::cursor_line();
     let mut execution = FuncExec::at_line(line);
-    let mut entry = empty_saved_call();
     let autocmd_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
     let autocmd_buf = reovim_base::editor_globals::autocmd_bufnr();
-    let current_funccal = userfunc::reovim_user_get_current_funccal().cast();
+    let current_funccal = userfunc::current_call();
     let mut ret = Value::unknown();
 
     // SAFETY: Main-thread provider dispatch; `arg_ptr`, and `args` are live.
@@ -193,7 +192,7 @@ fn provider_call(
             buffer: autocmd_buf,
             call: current_funccal,
         });
-        userfunc::reovim_user_save_funccal(&mut entry);
+        userfunc::reovim_user_save_funccal();
         reovim_base::editor_globals::set_provider_call_nesting(
             reovim_base::editor_globals::provider_call_nesting() + 1,
         );

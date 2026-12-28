@@ -4,11 +4,10 @@ use super::{
     registration::{self, ActiveCommand},
     registry,
 };
+use crate::script::api_object::ApiObject;
 use crate::value::execution_stack;
-use crate::{script::api_object::ApiObject, value::abi_types::SavedCall};
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 use reovim_base::autocmd_event::{AutoEvent, AutoText};
@@ -242,8 +241,7 @@ pub(super) fn apply(
             if reovim_base::editor_globals::do_profiling() == 1 {
                 wait = super::retired::prof_child_enter();
             }
-            let mut call = MaybeUninit::<SavedCall>::uninit();
-            super::retired::save_funccal(call.as_mut_ptr().cast());
+            super::retired::save_funccal();
             let mut redo = None;
             if reovim_base::editor_globals::autocmd_busy() == 0 {
                 super::retired::save_search_patterns();

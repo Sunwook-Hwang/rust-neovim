@@ -151,7 +151,6 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     let mut saved_pattern = None;
     let mut saved_full = false;
     let mut saved_buffer_number = 0;
-    let mut saved_entry = empty_saved_call();
     let mut pushed = false;
     // SAFETY: `method`, `array`, `result`, and global caller-scope state are valid on the editor main thread.
     unsafe {
@@ -159,7 +158,7 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             saved_script = reovim_base::editor_globals::CURRENT_SCRIPT.get();
             saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             saved_buffer_number = reovim_base::editor_globals::autocmd_bufnr();
-            userfunc::reovim_user_save_funccal(&mut saved_entry);
+            userfunc::reovim_user_save_funccal();
             let scope = provider::CALLER_SCOPE.with_borrow(Clone::clone);
             reovim_base::editor_globals::CURRENT_SCRIPT.set(scope.script);
             if let Some(entry) = scope.entry {
@@ -170,7 +169,7 @@ pub fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
             saved_pattern = reovim_base::editor_globals::AUTOCMD_MATCH.replace(scope.pattern);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(scope.full));
             reovim_base::editor_globals::set_autocmd_bufnr(scope.buffer);
-            userfunc::reovim_user_set_current_funccal(scope.call.cast());
+            userfunc::set_current_call(scope.call);
         }
         let object = funcs_retired::native::rpc_send_call(
             channel,

@@ -699,12 +699,6 @@ pub union EvalFuncData {
     pub null: *const c_void,
 }
 
-#[repr(C)]
-pub struct SavedCall {
-    pub(crate) top: *mut c_void,
-    pub(crate) next: *mut SavedCall,
-}
-
 #[cfg(test)]
 mod tests {
     use super::{BlockSpan, CommandArguments, OperatorArguments};

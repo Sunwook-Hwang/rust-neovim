@@ -16,7 +16,7 @@ use reovim_base::globals_retired::regex_program_embeds_state;
 use reovim_features::safe_facade::TypvalMut;
 use std::ffi::CString;
 
-pub(super) const MAX_LOCALS: usize = 16;
+use crate::value::expr_types::CALL_SLOTS as MAX_LOCALS;
 const MAX_CALL_ARGS: usize = 8;
 
 /// Builtins a slot-local call may use: they neither evaluate strings, look variables
@@ -578,14 +578,14 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
 }
 
 pub(super) struct EvalCtx<'a> {
-    /// `MAX_LOCALS` slots; garbage collection reads them too (`set_ref_in_slots`).
-    locals: &'a mut [Value; MAX_LOCALS],
+    /// The slots of the call; garbage collection reads them too.
+    locals: &'a [Cell<Value>; MAX_LOCALS],
     /// The call's argument array; every parameter without a default is present.
     args: &'a [Value],
 }
 
 impl<'a> EvalCtx<'a> {
-    pub(super) fn new(locals: &'a mut [Value; MAX_LOCALS], args: &'a [Value]) -> Self {
+    pub(super) fn new(locals: &'a [Cell<Value>; MAX_LOCALS], args: &'a [Value]) -> Self {
         Self { locals, args }
     }
 }
@@ -691,12 +691,12 @@ pub(super) fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: &mut Value) -> bool 
             true
         }
         Expr::Local(slot, name) => {
-            let v = &ctx.locals[usize::from(*slot)];
+            let v = ctx.locals[usize::from(*slot)].get();
             if v.kind == UNKNOWN {
                 emit_undefined(name);
                 return false;
             }
-            super::tv_copy(v, out);
+            super::tv_copy(&v, out);
             true
         }
         Expr::Arg(i) => {
@@ -978,29 +978,30 @@ pub(super) fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
         TypvalMut::from_mut(&mut val).clear();
         return;
     };
-    let target = &mut ctx.locals[usize::from(slot)];
+    let slot = &ctx.locals[usize::from(slot)];
+    let mut target = slot.get();
     if let_.op == b'=' {
         // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
         if matches!(val.kind, FUNC | PARTIAL) && is_wrong_slot_funcref_name(&let_.name) {
             TypvalMut::from_mut(&mut val).clear();
             return;
         }
-        TypvalMut::from_mut(target).clear();
-        *target = val;
-        target.lock = 0;
+        val.lock = 0;
+        slot.set(val);
+        TypvalMut::from_mut(&mut target).clear();
         return;
     }
     if target.kind == UNKNOWN {
         emit_undefined(&let_.name);
     } else {
         let mut cur = super::empty_value();
-        super::tv_copy(target, &mut cur);
+        super::tv_copy(&target, &mut cur);
         let op = [let_.op, 0];
         let op = CStr::from_bytes_until_nul(&op).unwrap_or_default();
         let ok = crate::value::expression::executor::mod_op_value(&mut cur, &val, op) == 1;
         if ok {
-            TypvalMut::from_mut(target).clear();
-            *target = cur;
+            slot.set(cur);
+            TypvalMut::from_mut(&mut target).clear();
         } else {
             TypvalMut::from_mut(&mut cur).clear();
         }

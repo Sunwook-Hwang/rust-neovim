@@ -1,7 +1,7 @@
 //! L4 downcalls from reovim-state into `reovim-expr` (B9).
 #![allow(clippy::too_many_arguments, unused_unsafe)]
 use crate::hashtab::HashTable;
-use crate::value::expr_types::{Call, EvalArg, FuncExec, Function, SavedCall};
+use crate::value::expr_types::{CallRef, EvalArg, FuncExec, Function};
 use crate::value::expression::evaluator::{
     self as ee,
     debugger::retired as edr,
@@ -85,7 +85,10 @@ pub fn reovim_upcall_l4e_e_call_func_retstr(
 pub fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]) {
     eu::add_defer(name, args);
 }
-e!("Rust" reovim_upcall_l4e_x_get_current_funccal, () -> *mut Call, eu::reovim_user_get_current_funccal());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef> {
+    eu::current_call()
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l4e_x_string_of(value: &Tv) -> Vec<u8> {
     ee::encode::string(value)

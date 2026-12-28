@@ -492,12 +492,11 @@ pub extern "C" fn reovim_profile_script_force() -> bool {
 pub(crate) fn reovim_profile_child_enter() -> u64 {
     let now = uv_hrtime();
     let wait = script_save_wait();
-    // SAFETY: the current function call is live or null, and nothing else reaches it here.
-    if let Some(call) = unsafe { get_current_funccal().as_mut() }
+    if let Some(call) = get_current_funccal()
         && let Some(function) = &call.function
         && function.profile.borrow().profiling != 0
     {
-        call.profile_child = now;
+        call.profile_child.set(now);
     }
     wait
 }
@@ -505,14 +504,13 @@ pub(crate) fn reovim_profile_child_enter() -> u64 {
 pub(crate) fn reovim_profile_child_exit(saved: u64) {
     let now = uv_hrtime();
     let wait_now = profile_wait_time();
-    // SAFETY: the current function call is live or null, and nothing else reaches it here.
-    if let Some(fc) = unsafe { get_current_funccal().as_mut() }
+    if let Some(fc) = get_current_funccal()
         && let Some(function) = &fc.function
         && let mut profile = function.profile.borrow_mut()
         && profile.profiling != 0
     {
-        let elapsed = net_elapsed_ns(now, fc.profile_child, wait_now, saved);
-        fc.profile_child = elapsed;
+        let elapsed = net_elapsed_ns(now, fc.profile_child.get(), wait_now, saved);
+        fc.profile_child.set(elapsed);
         Counters(&mut profile).record_child_elapsed(elapsed);
     }
     script_restore_wait(saved);

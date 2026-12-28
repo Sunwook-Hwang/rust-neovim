@@ -3,7 +3,7 @@ use crate::value::abi_types::{CommandExprAst, OptionValue, ScriptContext};
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
-use crate::value::expr_types::{Call, FuncExec, Function};
+use crate::value::expr_types::{CallRef, FuncExec, Function};
 use core::ffi::{CStr, c_void};
 use reovim_base::line_source::LineSource;
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow};
@@ -308,7 +308,7 @@ unsafe extern "Rust" {
     ) -> Option<crate::value::owned::OwnedList>;
     /// Calls the function `name` with `args`, which it has from now on, when the running one ends.
     pub safe fn reovim_upcall_l4e_e_user_add_defer(name: &core::ffi::CStr, args: &[Tv]);
-    pub fn reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
+    pub safe fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef>;
     pub safe fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N;
     /// Reads the command line of `command`; `parsed` is the parse information of the command crate.
     pub fn reovim_upcall_l4e_parse_cmdline(
@@ -649,6 +649,10 @@ mod link_test_stubs {
     fn reovim_upcall_l4e_v_set_tv(_: N, _: &Tv) {}
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_clear_function(_: &Function) {}
+    #[unsafe(no_mangle)]
+    fn reovim_upcall_l4e_x_get_current_funccal() -> Option<CallRef> {
+        None
+    }
 
     #[unsafe(no_mangle)]
     fn reovim_upcall_l4e_x_user_call_func(
@@ -726,7 +730,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;
         reovim_upcall_l4e_x_isfilec_or_wc(N) -> B;
         reovim_upcall_l4e_x_get_copy_id() -> N;
-        reovim_upcall_l4e_x_get_current_funccal() -> *mut Call;
         reovim_upcall_l4e_x_set_vim_var_char(N);
         reovim_upcall_l4e_alist_unlink(V);
         reovim_upcall_l4e_append_redir(*mut u8, usize, U, U);

@@ -1210,15 +1210,6 @@ impl List {
         })
     }
 
-    /// Initializes static list storage without registering it for GC freeing.
-    #[inline]
-    pub fn init_static(&mut self) {
-        *self = Self {
-            refs: host::no_free_count(),
-            ..Self::default()
-        };
-    }
-
     /// The number of values.
     #[inline]
     pub fn len(&self) -> i32 {
@@ -1352,10 +1343,16 @@ impl Dict {
 
     /// Makes this the dictionary of a scope of the kind `scope`, at the place where it stays.
     pub fn start_scope(&mut self, scope: i32) {
-        self.lock = 0;
-        self.scope = scope;
+        self.begin_scope(scope);
         self.refs = i32::MAX / 2;
         self.copy_id.set(0);
+    }
+
+    /// Makes this the dictionary of a scope of the kind `scope`, which lives by its references.
+    #[inline]
+    pub fn begin_scope(&mut self, scope: i32) {
+        self.lock = 0;
+        self.scope = scope;
         self.watchers = None;
     }
 
@@ -2132,12 +2129,7 @@ mod layout_tests {
     }
 
     #[test]
-    fn static_list_and_value_scalar_methods_preserve_invariants() {
-        let mut list = List::default();
-        list.init_static();
-        assert_eq!(list.refs, host::no_free_count());
-        assert_eq!(list.len(), 0);
-
+    fn value_scalar_methods_preserve_invariants() {
         let mut src = Value::from_scalar(ScalarSnapshot::Number(77), 1);
         let mut dst = Value::unknown();
         src.clone_into(&mut dst);

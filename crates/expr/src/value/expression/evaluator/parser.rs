@@ -7,20 +7,6 @@ use super::vars::LetMode;
 use super::*;
 use crate::builtin_definitions::{DEFINITIONS, find};
 use crate::value::owned::{OwnedDict, OwnedList, OwnedPartial};
-#[repr(C)]
-pub struct SavedCall {
-    top: *mut c_void,
-    next: *mut SavedCall,
-}
-impl Default for SavedCall {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            top: ptr::null_mut(),
-            next: ptr::null_mut(),
-        }
-    }
-}
 pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
@@ -104,7 +90,6 @@ impl Drop for OwnedValue {
 /// Runs `f` with the current `funccal` saved on this stack frame and guaranteed restored on return.
 #[inline]
 fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
-    let mut saved = SavedCall::default();
     struct RestoreFunccal;
     impl Drop for RestoreFunccal {
         #[inline]
@@ -112,8 +97,7 @@ fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
             userfunc::reovim_user_restore_funccal();
         }
     }
-    // SAFETY: `saved` remains pinned on this stack frame until after `_restore` drops.
-    unsafe { userfunc::reovim_user_save_funccal(ptr::addr_of_mut!(saved).cast()) };
+    userfunc::reovim_user_save_funccal();
     let _restore = RestoreFunccal;
     f()
 }
