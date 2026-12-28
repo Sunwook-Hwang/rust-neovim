@@ -40,6 +40,10 @@ pub struct TabpageTag;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FrameTag;
 
+/// Phantom tag for [`UndoStepId`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct UndoStepTag;
+
 /// Generational handle into a [`SlotArena<Tag, T>`].
 ///
 /// Packs `(generation: u32, index: u32)` into a [`NonZeroU64`]:
@@ -132,6 +136,9 @@ pub type TabpageId = SlotId<TabpageTag>;
 
 /// Generational handle for an owned `Frame`.
 pub type FrameId = SlotId<FrameTag>;
+
+/// Generational handle for an owned undo step (nvim's `u_header_T *`).
+pub type UndoStepId = SlotId<UndoStepTag>;
 
 /// Reports that code used the ID of an entity that is gone: `E685`, once per calling place.
 ///

@@ -129,14 +129,15 @@ pub struct LineBlock {
     pub format_error: i32,
 }
 #[repr(C)]
-pub struct LineInput {
+pub struct LineInput<'a> {
     pub new_file: bool,
     pub try_unix: bool,
     pub stdin: bool,
     pub buffer: bool,
     pub set_options: bool,
     pub fd: i32,
-    pub hash: *mut Context,
+    /// Gets each line that is added.
+    pub hash: Option<&'a mut Context>,
     pub rewind: fn(i32) -> bool,
 }
 #[repr(i32)]
@@ -146,37 +147,33 @@ pub enum ScanResult {
     Retry = 2,
 }
 impl LineBlock {
-    fn append(&mut self, buf: &mut [u8], input: &LineInput) -> ScanResult {
+    fn append(&mut self, buf: &mut [u8], input: &mut LineInput<'_>) -> ScanResult {
         if self.skip != 0 {
             self.skip -= 1;
             return ScanResult::Continue;
         }
         buf[self.cursor] = 0;
         let mut len = self.cursor - self.start + 1;
-        // SAFETY: `buf[self.start..=self.cursor]` is NUL-terminated at `self.cursor`, and `input.hash`/editor state are valid.
-        unsafe {
-            if self.format == DOS {
-                if strip_dos_cr(&mut buf[self.start..self.cursor]) {
-                    len -= 1;
-                } else if self.format_error != DOS {
-                    if input.try_unix && !input.stdin && (input.buffer || (input.rewind)(input.fd))
-                    {
-                        self.format = UNIX;
-                        if input.set_options {
-                            reovim_set_fileformat(UNIX, 2);
-                        }
-                        return ScanResult::Retry;
+        if self.format == DOS {
+            if strip_dos_cr(&mut buf[self.start..self.cursor]) {
+                len -= 1;
+            } else if self.format_error != DOS {
+                if input.try_unix && !input.stdin && (input.buffer || (input.rewind)(input.fd)) {
+                    self.format = UNIX;
+                    if input.set_options {
+                        reovim_set_fileformat(UNIX, 2);
                     }
-                    self.format_error = DOS;
+                    return ScanResult::Retry;
                 }
+                self.format_error = DOS;
             }
-            let line = &buf[self.start..self.start + len];
-            if !crate::memline::append_read_line(self.line, line, input.new_file) {
-                return ScanResult::Stop;
-            }
-            if !input.hash.is_null() {
-                reovim_sha256_update(input.hash, line.as_ptr(), len);
-            }
+        }
+        let line = &buf[self.start..self.start + len];
+        if !crate::memline::append_read_line(self.line, line, input.new_file) {
+            return ScanResult::Stop;
+        }
+        if let Some(hash) = &mut input.hash {
+            reovim_sha256_update(hash, line);
         }
         self.line += 1;
         self.remaining -= 1;
@@ -187,7 +184,7 @@ impl LineBlock {
         ScanResult::Continue
     }
 
-    pub(crate) fn scan(&mut self, buf: &mut [u8], input: &LineInput) -> ScanResult {
+    pub(crate) fn scan(&mut self, buf: &mut [u8], input: &mut LineInput<'_>) -> ScanResult {
         if self.format == MAC {
             while self.size > 0 {
                 let rem_len = self.size as usize;

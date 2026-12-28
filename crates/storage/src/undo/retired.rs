@@ -57,19 +57,7 @@ pub(super) fn next_lastmark() -> i32 {
 }
 
 pub(super) const FDO_FLAG_UNDO: u32 = 512;
-pub(super) const READ_FLAGS: i32 = 0;
-#[cfg(target_os = "macos")]
-pub(super) const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
-#[cfg(target_os = "linux")]
-pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
-#[cfg(all(unix, not(target_os = "macos"), not(target_os = "linux")))]
-pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
-#[cfg(windows)]
-pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
-
 pub(super) use crate::change::notify::reovim_change_modified as changed;
-pub(super) use crate::fileio_stdio::reovim_fileio_read_number as read_number_stream;
-pub(super) use crate::filesystem_descriptors::{open_path as os_open, reovim_os_fopen as os_fopen};
 pub(super) use crate::upcalls::{
     reovim_upcall_ev_ac_block_autocmds as block_autocmds,
     reovim_upcall_ev_ac_unblock_autocmds as unblock_autocmds,
@@ -103,7 +91,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck,
     reovim_upcall_l6s_redraw_winline as redrawWinline,
 };
-pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite};
 pub(super) use reovim_base::upcalls::os_time_secs as os_time;
 
 fn format_into_cstr_buf(out: &mut [u8], args: core::fmt::Arguments<'_>) {

@@ -1,8 +1,9 @@
-//! Persistent undo records share scalar encoding and Native allocation ownership.
+//! The records of an undo file: the buffer, the steps with their entries, the changes of the marks.
 use super::{io::*, retired, *};
+use reovim_base::{Mark, MarkView};
 
 /// Writes a splice or a move; an undo file has no record for saved mark positions.
-pub fn serialize_extmark(stream: &mut BufferInfo, extmark: UndoObject) -> bool {
+pub fn serialize_extmark(stream: &mut UndoWriter, extmark: UndoObject) -> bool {
     let Some((kind, record)) = extmark.to_file() else {
         return true;
     };
@@ -12,14 +13,14 @@ pub fn serialize_extmark(stream: &mut BufferInfo, extmark: UndoObject) -> bool {
 }
 
 /// Reads a splice or a move, returning `None` on an invalid kind or at the end of the file.
-pub fn decode_extmark(stream: &mut BufferInfo) -> Option<UndoObject> {
+pub fn decode_extmark(stream: &mut UndoReader) -> Option<UndoObject> {
     let kind = stream.read_i32(NumberWidth::U32);
     UndoObject::from_file(kind, |record| stream.read_exact_or_zero(record))
 }
 
 /// Reads the TLV extra-fields section of an undo header, returning `Some(save_number)` or `None`
 /// if the stream is truncated before the zero terminator.
-pub fn read_header_extra_fields(stream: &mut BufferInfo) -> Option<i32> {
+pub fn read_header_extra_fields(stream: &mut UndoReader) -> Option<i32> {
     let mut save_number = 0;
     loop {
         let mut len = stream.read_i32(NumberWidth::U8);
@@ -42,7 +43,7 @@ pub fn read_header_extra_fields(stream: &mut BufferInfo) -> Option<i32> {
     }
 }
 
-pub fn serialize_buffer(b: &mut BufferInfo, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
+pub fn serialize_buffer(b: &mut UndoWriter, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
     if !b.write_bytes(&MAGIC) {
         return false;
     }
@@ -54,12 +55,10 @@ pub fn serialize_buffer(b: &mut BufferInfo, buf: LiveBuffer<'_>, hash: &[u8; 32]
     let saved_line_bytes = buf.read_cstr_bytes(buf::U_LINE_PTR);
     let u_line_lnum = buf.read(buf::U_LINE_LNUM);
     let u_line_colnr = buf.read(buf::U_LINE_COLNR);
-    let old_ptr = buf.read(buf::U_OLDHEAD).cast::<Header>();
-    let new_ptr = buf.read(buf::U_NEWHEAD).cast::<Header>();
-    let cur_ptr = buf.read(buf::U_CURHEAD).cast::<Header>();
-    // SAFETY: Non-null undo root pointers on a live `buf_T` point to initialized `Header`s.
-    let head_seqs =
-        unsafe { [old_ptr, new_ptr, cur_ptr].map(|p| (!p.is_null()).then(|| (*p).sequence)) };
+    let head_seqs = with_steps(|steps| {
+        [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
+            .map(|head| steps.get(buf.read(head)).map(|header| header.sequence))
+    });
     let numhead = buf.read(buf::U_NUMHEAD);
     let seq_last = buf.read(buf::U_SEQ_LAST);
     let seq_cur = buf.read(buf::U_SEQ_CUR);
@@ -86,17 +85,13 @@ pub fn serialize_buffer(b: &mut BufferInfo, buf: LiveBuffer<'_>, hash: &[u8; 32]
     true
 }
 
-fn serialize_entry(b: &mut BufferInfo, e: &Entry) -> bool {
-    for n in [e.top, e.bottom, e.line_count, e.size] {
+fn serialize_entry(b: &mut UndoWriter, e: &Entry) -> bool {
+    for n in [e.top, e.bottom, e.line_count, e.size()] {
         b.write_i64(i64::from(n), 4);
     }
-    for &line in e.lines_slice() {
-        // SAFETY: Each entry in `e.lines_slice()` is an owned NUL-terminated Native line buffer.
-        let bytes = unsafe {
-            let len = string_len(line);
-            core::slice::from_raw_parts(line, len)
-        };
-        if !b.write_i64(bytes.len() as i64, 4) || (!bytes.is_empty() && !b.write_bytes(bytes)) {
+    for line in &e.lines {
+        let bytes = line.to_bytes();
+        if !b.write_i64(bytes.len() as i64, 4) || !b.write_bytes(bytes) {
             return false;
         }
     }
@@ -105,7 +100,7 @@ fn serialize_entry(b: &mut BufferInfo, e: &Entry) -> bool {
 
 /// Reads the `count` saved lines of an entry. A line that cannot be read ends the list early, so
 /// memory grows with what the file holds, never with a count it claims.
-fn read_entry_lines(b: &mut BufferInfo, count: i32, name: &CStr) -> Vec<*mut u8> {
+fn read_entry_lines(b: &mut UndoReader, count: i32, name: &CStr) -> Vec<HeapText> {
     let mut lines = Vec::new();
     while lines.len() < count as usize {
         let len = b.read_i32(NumberWidth::U32);
@@ -113,168 +108,139 @@ fn read_entry_lines(b: &mut BufferInfo, count: i32, name: &CStr) -> Vec<*mut u8>
             super::file::reovim_undo_corruption(c"line length", name);
             break;
         }
-        let line = b.read_string(len as usize);
-        if line.is_null() {
+        let Some(line) = b.read_string(len as usize) else {
             break;
-        }
+        };
         lines.push(line);
     }
     lines
 }
 
-/// Reads one entry record from `b` into a fresh Native allocation; `name` labels corruption
-/// reports. Sets `*error` (and returns the partial entry) when a saved line cannot be read.
-fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut Entry {
+/// Reads one entry; `None` when a saved line cannot be read. `name` labels corruption reports.
+fn unserialize_entry(b: &mut UndoReader, name: &CStr) -> Option<Entry> {
     let [top, bottom, line_count, count] = [(); 4].map(|()| b.read_i32(NumberWidth::U32));
-    let lines = if count < 0 {
+    if count < 0 {
         // nvim asks for a first line all the same, and only its length can be reported.
         if b.read_i32(NumberWidth::U32) < 0 {
             super::file::reovim_undo_corruption(c"line length", name);
         }
-        Vec::new()
-    } else {
-        read_entry_lines(b, count, name)
-    };
-    let size = lines.len() as i32;
-    *error = size != count;
-    // SAFETY: `reovim_xcalloc` allocates zeroed Native storage for `Entry` and for the `size` line
-    // pointers that move into it from `lines`.
-    unsafe {
-        let e = allocation::reovim_xcalloc(1, size_of::<Entry>()).cast::<Entry>();
-        (*e).top = top;
-        (*e).bottom = bottom;
-        (*e).line_count = line_count;
-        (*e).size = size;
-        if size > 0 {
-            (*e).lines =
-                allocation::reovim_xcalloc(lines.len(), size_of::<*mut u8>()).cast::<*mut u8>();
-            ptr::copy_nonoverlapping(lines.as_ptr(), (*e).lines, lines.len());
-        }
-        e
+        return None;
     }
+    let lines = read_entry_lines(b, count, name);
+    (lines.len() == count as usize).then_some(Entry {
+        top,
+        bottom,
+        line_count,
+        lines,
+    })
 }
 
-pub(crate) fn serialize_header(b: &mut BufferInfo, e: &Header) -> bool {
+/// Writes the step `e`, whose neighbours are looked up in `steps`.
+pub(crate) fn serialize_header(b: &mut UndoWriter, steps: &Steps, e: &Header) -> bool {
     if !b.write_i64(i64::from(HEADER_MAGIC), 2) {
         return false;
     }
-    // SAFETY: `e` is a live `Header` with valid link pointers, entry chain, and extmark vector.
-    unsafe {
-        for link in [e.next, e.previous, e.alternate, e.alternate_previous] {
-            let seq = if link.pointer.is_null() {
-                None
-            } else {
-                Some((*link.pointer).sequence)
-            };
-            b.write_header_sequence(seq);
-        }
-        b.write_i64(i64::from(e.sequence), 4);
-        b.serialize_position(e.cursor);
-        b.write_i64(i64::from(e.cursor_column), 4);
-        b.write_i64(i64::from(e.flags), 2);
-        for mark in &e.marks {
-            b.serialize_position(mark.position);
-        }
-        b.serialize_visual(e.visual);
-        b.write_i64(e.time, 8);
-        b.write_i64(4, 1);
-        b.write_i64(1, 1);
-        b.write_i64(i64::from(e.save_number), 4);
-        b.write_i64(0, 1);
-        let mut entry = e.entry;
-        while !entry.is_null() {
-            b.write_i64(i64::from(ENTRY_MAGIC), 2);
-            if !serialize_entry(b, &*entry) {
-                return false;
-            }
-            entry = (*entry).next;
-        }
-        b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
-        for &extmark in &e.extmarks {
-            if !serialize_extmark(b, extmark) {
-                return false;
-            }
-        }
-        b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
-        true
+    for link in [e.next, e.previous, e.alternate, e.alternate_previous] {
+        b.write_header_sequence(steps.get(link).map(|to| to.sequence));
     }
+    b.write_i64(i64::from(e.sequence), 4);
+    b.serialize_position(e.cursor);
+    b.write_i64(i64::from(e.cursor_column), 4);
+    b.write_i64(i64::from(e.flags), 2);
+    for at in 0..26 {
+        let mark = e.marks.as_ref().map(|marks| marks[at].position);
+        b.serialize_position(mark.unwrap_or_default());
+    }
+    b.serialize_visual(e.visual);
+    b.write_i64(e.time, 8);
+    b.write_i64(4, 1);
+    b.write_i64(1, 1);
+    b.write_i64(i64::from(e.save_number), 4);
+    b.write_i64(0, 1);
+    for entry in e.entries.iter().rev() {
+        b.write_i64(i64::from(ENTRY_MAGIC), 2);
+        if !serialize_entry(b, entry) {
+            return false;
+        }
+    }
+    b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
+    for &extmark in &e.extmarks {
+        if !serialize_extmark(b, extmark) {
+            return false;
+        }
+    }
+    b.write_i64(i64::from(ENTRY_END_MAGIC), 2);
+    true
 }
 
-/// Reads one header record (with its entries and extmarks) from `b` into a fresh Native
-/// allocation owned by the caller; `name` labels corruption reports. Returns null on error.
-pub fn unserialize_header(b: &mut BufferInfo, name: &CStr) -> *mut Header {
-    // SAFETY: Allocates a zeroed Native `Header`, writes only that fresh storage and the entries
-    // and extmark vector it owns, and frees partial allocations on any corruption/EOF error;
-    // `name` is a NUL-terminated `CStr`.
-    unsafe {
-        let e = allocation::reovim_xcalloc(1, size_of::<Header>()).cast::<Header>();
-        (&raw mut (*e).extmarks).write(Vec::new());
-        (*e).next.sequence = b.read_i32(NumberWidth::U32);
-        (*e).previous.sequence = b.read_i32(NumberWidth::U32);
-        (*e).alternate.sequence = b.read_i32(NumberWidth::U32);
-        (*e).alternate_previous.sequence = b.read_i32(NumberWidth::U32);
-        (*e).sequence = b.read_i32(NumberWidth::U32);
-        if (*e).sequence <= 0 {
-            super::file::reovim_undo_corruption(c"uh_seq", name);
-            allocation::reovim_xfree(e.cast());
-            return ptr::null_mut();
-        }
-        (*e).cursor = b.unserialize_position();
-        (*e).cursor_column = b.read_i32(NumberWidth::U32);
-        (*e).flags = b.read_i32(NumberWidth::U16);
-        let timestamp = retired::os_time();
-        for mark in &mut (*e).marks {
-            mark.position = b.unserialize_position();
-            mark.timestamp = timestamp;
-            mark.number = 0;
-        }
-        (*e).visual = b.unserialize_visual();
-        (*e).time = b.read_number(NumberWidth::I64Time);
-        match read_header_extra_fields(b) {
-            Some(save_number) => (*e).save_number = save_number,
-            None => {
-                super::file::reovim_undo_corruption(c"truncated", name);
-                reovim_undo_free_header_data(e);
-                return ptr::null_mut();
-            }
-        }
-        let mut last: *mut Entry = ptr::null_mut();
-        let mut marker = b.read_i32(NumberWidth::U16);
-        while marker == ENTRY_MAGIC {
-            let mut error = false;
-            let entry = unserialize_entry(b, &mut error, name);
-            if last.is_null() {
-                (*e).entry = entry;
-            } else {
-                (*last).next = entry;
-            }
-            last = entry;
-            if entry.is_null() || error {
-                reovim_undo_free_header_data(e);
-                return ptr::null_mut();
-            }
-            marker = b.read_i32(NumberWidth::U16);
-        }
-        if marker != ENTRY_END_MAGIC {
-            super::file::reovim_undo_corruption(c"entry end", name);
-            reovim_undo_free_header_data(e);
-            return ptr::null_mut();
-        }
-        marker = b.read_i32(NumberWidth::U16);
-        let extmarks = &mut (*e).extmarks;
-        while marker == ENTRY_MAGIC {
-            let Some(extmark) = decode_extmark(b) else {
-                reovim_undo_free_header_data(e);
-                return ptr::null_mut();
-            };
-            extmarks.push(extmark);
-            marker = b.read_i32(NumberWidth::U16);
-        }
-        if marker != ENTRY_END_MAGIC {
-            super::file::reovim_undo_corruption(c"entry end", name);
-            reovim_undo_free_header_data(e);
-            return ptr::null_mut();
-        }
-        e
+/// A step as the file has it: its neighbours are the numbers of `next`, `previous`, `alternate` and
+/// `alternate_previous`, and no link of `header` is set.
+pub struct ReadStep {
+    pub header: Header,
+    pub neighbours: [i32; 4],
+}
+
+/// Reads one step with its entries and notes about marks; `None` on a damaged one. `name` labels
+/// corruption reports.
+pub fn unserialize_header(b: &mut UndoReader, name: &CStr) -> Option<ReadStep> {
+    let damaged = |tag| {
+        super::file::reovim_undo_corruption(tag, name);
+        None
+    };
+    let neighbours = [(); 4].map(|()| b.read_i32(NumberWidth::U32));
+    let mut header = Header {
+        sequence: b.read_i32(NumberWidth::U32),
+        ..Header::default()
+    };
+    if header.sequence <= 0 {
+        return damaged(c"uh_seq");
     }
+    header.cursor = b.unserialize_position();
+    header.cursor_column = b.read_i32(NumberWidth::U32);
+    header.flags = b.read_i32(NumberWidth::U16);
+    header.marks = unserialize_marks(b);
+    header.visual = b.unserialize_visual();
+    header.time = b.read_number(NumberWidth::I64Time);
+    let Some(save_number) = read_header_extra_fields(b) else {
+        return damaged(c"truncated");
+    };
+    header.save_number = save_number;
+    let mut marker = b.read_i32(NumberWidth::U16);
+    while marker == ENTRY_MAGIC {
+        header.push_entry(unserialize_entry(b, name)?);
+        marker = b.read_i32(NumberWidth::U16);
+    }
+    if marker != ENTRY_END_MAGIC {
+        return damaged(c"entry end");
+    }
+    // The file begins with the entry that was saved last.
+    header.entries.reverse();
+    marker = b.read_i32(NumberWidth::U16);
+    while marker == ENTRY_MAGIC {
+        header.extmarks.push(decode_extmark(b)?);
+        marker = b.read_i32(NumberWidth::U16);
+    }
+    if marker != ENTRY_END_MAGIC {
+        return damaged(c"entry end");
+    }
+    Some(ReadStep { header, neighbours })
+}
+
+/// Reads the positions of `'a` to `'z`; `None` when none of them was set.
+fn unserialize_marks(b: &mut UndoReader) -> Option<Box<[Mark; 26]>> {
+    let positions = [(); 26].map(|()| b.unserialize_position());
+    let timestamp = retired::os_time();
+    let is_set = |at: &Position| at.line != 0 || at.col != 0 || at.extra != 0;
+    positions.iter().any(is_set).then(|| {
+        Box::new(positions.map(|position| Mark {
+            position,
+            number: 0,
+            timestamp,
+            view: MarkView {
+                top_offset: 0,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        }))
+    })
 }

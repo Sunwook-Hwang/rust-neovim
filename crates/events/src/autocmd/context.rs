@@ -361,7 +361,9 @@ fn restore(save: &mut AutoCommandSave) {
         super::retired::check_cursor(crate::value::window::host::curwin());
         if reovim_base::editor_globals::visual_active() {
             let mut visual = reovim_base::editor_globals::VISUAL.get();
-            super::retired::check_pos(live_state::current_buffer_ptr(), &mut visual);
+            if let Some(buffer) = live_state::current_buffer() {
+                super::retired::check_pos(buffer, &mut visual);
+            }
             reovim_base::editor_globals::VISUAL.set(visual);
         }
     }

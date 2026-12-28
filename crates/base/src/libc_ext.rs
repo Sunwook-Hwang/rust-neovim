@@ -121,9 +121,7 @@ unsafe extern "C" {
     pub fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub fn ftell(f: *mut c_void) -> c_long;
-    pub fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
     pub fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    pub fn fflush(f: *mut c_void) -> i32;
     pub safe fn strerror(code: i32) -> *mut u8;
     #[cfg(not(windows))]
     pub safe fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
@@ -285,7 +283,6 @@ unsafe extern "C" {
     pub fn _close(fd: i32) -> i32;
     #[cfg(windows)]
     pub safe fn _getdrive() -> i32;
-    pub fn fgetc(stream: *mut c_void) -> i32;
     pub fn fputc(byte: i32, stream: *mut c_void) -> i32;
     pub fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
     pub fn ferror(stream: *mut c_void) -> i32;

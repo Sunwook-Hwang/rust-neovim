@@ -1,82 +1,18 @@
-//! Undo entries and alternate branches retain Native buffer ownership.
+//! Undo steps: what they save, and the entry points of the editor to undo and redo.
 use crate::memline;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::arena::UndoStepId;
 use reovim_base::option_text::OptionText;
 use reovim_base::{
-    Mark, Position,
-    allocation::{self},
-    garray::string_len,
+    Position, VisualArea,
+    heap_text::HeapText,
     typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut, buf, win},
 };
 
 pub(super) const UPDATE_INVALID: i32 = 40;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Visual {
-    pub start: Position,
-    pub end: Position,
-    pub mode: i32,
-    pub column: i32,
-}
-#[repr(C)]
-pub struct Entry {
-    pub next: *mut Entry,
-    pub top: i32,
-    pub bottom: i32,
-    pub line_count: i32,
-    pub lines: *mut *mut u8,
-    pub size: i32,
-}
-impl Entry {
-    /// Returns the initialized line-pointer slice for this undo entry.
-    pub(crate) fn lines_slice(&self) -> &[*mut u8] {
-        let count = self.size.max(0) as usize;
-        if count == 0 || self.lines.is_null() {
-            &[]
-        } else {
-            // SAFETY: A live `Entry` owns `size` initialized line pointers in `lines`.
-            unsafe { core::slice::from_raw_parts(self.lines, count) }
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union Link {
-    pub pointer: *mut Header,
-    pub sequence: i32,
-}
-#[repr(C)]
-pub struct Header {
-    pub next: Link,
-    pub previous: Link,
-    pub alternate: Link,
-    pub alternate_previous: Link,
-    pub sequence: i32,
-    pub walk: i32,
-    pub entry: *mut Entry,
-    pub bottom_entry: *mut Entry,
-    pub cursor: Position,
-    pub cursor_column: i32,
-    pub flags: i32,
-    pub marks: [Mark; 26],
-    pub extmarks: Vec<UndoObject>,
-    pub visual: Visual,
-    pub time: i64,
-    pub save_number: i32,
-}
-// `buf_T` field offsets (buffer_defs.h) retained for external crate callers.
-pub const B_U_OLDHEAD: usize = 7752;
-pub const B_U_NEWHEAD: usize = 7760;
-pub const B_U_CURHEAD: usize = 7768;
-pub const B_U_SYNCED: usize = 7780;
-pub const B_U_SAVE_NR_LAST: usize = 7788;
-pub const B_U_SAVE_NR_CUR: usize = 7808;
-pub const B_DID_WARN: usize = 11169;
 
 #[inline(always)]
 pub const fn no_local() -> i64 {
@@ -244,134 +180,10 @@ pub fn undo_allowed(buffer: LiveBuffer<'_>) -> bool {
     failure.is_none()
 }
 
-pub(crate) fn reovim_undo_free_entry(entry: *mut Entry, n: i32) {
-    if entry.is_null() {
-        return;
-    }
-    // SAFETY: Caller transfers ownership of `entry` with `n` initialized line pointers in `entry.lines`.
-    unsafe {
-        if n > 0 && !(*entry).lines.is_null() {
-            let lines = core::slice::from_raw_parts((*entry).lines, n as usize);
-            for &line in lines.iter().rev() {
-                allocation::reovim_xfree(line.cast());
-            }
-        }
-        allocation::reovim_xfree((*entry).lines.cast());
-        allocation::reovim_xfree(entry.cast());
-    }
-}
-
-pub(crate) fn reovim_undo_free_header_data(header: *mut Header) {
-    if header.is_null() {
-        return;
-    }
-    // SAFETY: Caller transfers exclusive ownership of `header`, its entry chain, and its extmark list.
-    unsafe {
-        let mut entry = (*header).entry;
-        while !entry.is_null() {
-            let next = (*entry).next;
-            reovim_undo_free_entry(entry, (*entry).size);
-            entry = next;
-        }
-        drop(core::mem::take(&mut (*header).extmarks));
-        allocation::reovim_xfree(header.cast());
-    }
-}
-
-pub(crate) fn reovim_undo_free_entries(
-    buf: &mut LiveBufferMut<'_>,
-    header: *mut Header,
-    reference: Option<&mut *mut Header>,
-) {
-    if header.is_null() {
-        return;
-    }
-    if buf.as_ref().read(buf::U_CURHEAD).cast::<Header>() == header {
-        buf.write(buf::U_CURHEAD, ptr::null_mut());
-    }
-    if buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>() == header {
-        buf.write(buf::U_NEWHEAD, ptr::null_mut());
-    }
-    if let Some(reference) = reference
-        && *reference == header
-    {
-        *reference = ptr::null_mut();
-    }
-    reovim_undo_free_header_data(header);
-    let numhead = buf.as_ref().read(buf::U_NUMHEAD);
-    buf.write(buf::U_NUMHEAD, numhead - 1);
-}
-
-pub(crate) fn reovim_undo_free_header(
-    buf: &mut LiveBufferMut<'_>,
-    header: *mut Header,
-    mut reference: Option<&mut *mut Header>,
-) {
-    if header.is_null() {
-        return;
-    }
-    // SAFETY: `header` and its links satisfy Native undo-tree invariants on `buf`.
-    unsafe {
-        if !(*header).alternate.pointer.is_null() {
-            reovim_undo_free_branch(buf, (*header).alternate.pointer, reference.as_deref_mut());
-        }
-        if !(*header).alternate_previous.pointer.is_null() {
-            (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
-        }
-        if (*header).next.pointer.is_null() {
-            buf.write(buf::U_OLDHEAD, (*header).previous.pointer.cast());
-        } else {
-            (*(*header).next.pointer).previous.pointer = (*header).previous.pointer;
-        }
-        if (*header).previous.pointer.is_null() {
-            buf.write(buf::U_NEWHEAD, (*header).next.pointer.cast());
-        } else {
-            let mut alternate = (*header).previous.pointer;
-            while !alternate.is_null() {
-                (*alternate).next.pointer = (*header).next.pointer;
-                alternate = (*alternate).alternate.pointer;
-            }
-        }
-    }
-    reovim_undo_free_entries(buf, header, reference);
-}
-
-pub(crate) fn reovim_undo_free_branch(
-    buf: &mut LiveBufferMut<'_>,
-    header: *mut Header,
-    mut reference: Option<&mut *mut Header>,
-) {
-    if header.is_null() {
-        return;
-    }
-    if header == buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() {
-        while !buf.as_ref().read(buf::U_OLDHEAD).is_null() {
-            let oldest = buf.as_ref().read(buf::U_OLDHEAD).cast();
-            reovim_undo_free_header(buf, oldest, reference.as_deref_mut());
-        }
-        return;
-    }
-    // SAFETY: `header` heads an owned alternate branch whose links satisfy Native undo invariants.
-    unsafe {
-        if !(*header).alternate_previous.pointer.is_null() {
-            (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
-        }
-        let mut next = header;
-        while !next.is_null() {
-            let old = next;
-            if !(*old).alternate.pointer.is_null() {
-                reovim_undo_free_branch(buf, (*old).alternate.pointer, reference.as_deref_mut());
-            }
-            next = (*old).previous.pointer;
-            reovim_undo_free_entries(buf, old, reference.as_deref_mut());
-        }
-    }
-}
-
 fn undo_clear(buf: &mut LiveBufferMut<'_>) {
-    buf.write(buf::U_NEWHEAD, ptr::null_mut());
-    buf.write(buf::U_OLDHEAD, ptr::null_mut());
-    buf.write(buf::U_CURHEAD, ptr::null_mut());
+    buf.write(buf::U_NEWHEAD, None);
+    buf.write(buf::U_OLDHEAD, None);
+    buf.write(buf::U_CURHEAD, None);
     buf.write(buf::UNDO_SYNCED, true);
     buf.write(buf::U_NUMHEAD, 0);
     buf.set_text(buf::U_LINE_PTR, None);
@@ -387,11 +199,7 @@ pub extern "C" fn reovim_undo_clear(b: *mut c_void) {
 }
 
 fn undo_block_free(buf: &mut LiveBufferMut<'_>) {
-    while !buf.as_ref().read(buf::U_OLDHEAD).is_null() {
-        let previous = buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>();
-        reovim_undo_free_header(buf, previous, None);
-        debug_assert!(buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() != previous);
-    }
+    steps::with_steps_mut(|steps| steps.free_tree(buf));
     clear_line(buf);
 }
 
@@ -518,40 +326,35 @@ pub extern "C-unwind" fn reovim_undo_save_range(line: i32, count: i32, kind: i32
     undo_save_common(&mut buf, top, bottom, new_bottom, false)
 }
 
-pub(crate) fn undo_head_entry(buf: LiveBuffer<'_>) -> *mut Entry {
-    let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
-    // SAFETY: `buf` is a live `buf_T*` whose `U_NEWHEAD` is null or points to an owned `Header`.
-    unsafe {
-        if newest.is_null() || (*newest).entry.is_null() {
-            let msg = b"E439: Undo list corrupt";
-            reovim_base::upcalls::siemsg(msg);
-            ptr::null_mut()
-        } else {
-            (*newest).entry
-        }
+/// Whether the newest step has an entry, which has to be there while the step is open. Tells the user
+/// when it does not.
+pub(crate) fn has_open_entry(buf: LiveBuffer<'_>) -> bool {
+    let newest = buf.read(buf::U_NEWHEAD);
+    let has_entry = with_steps(|steps| {
+        steps
+            .get(newest)
+            .is_some_and(|header| !header.entries.is_empty())
+    });
+    if !has_entry {
+        reovim_base::upcalls::siemsg(b"E439: Undo list corrupt");
     }
+    has_entry
 }
 
 pub(crate) fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
-    if undo_head_entry(buf.as_ref()).is_null() {
+    if !has_open_entry(buf.as_ref()) {
         return;
     }
-    let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
     let line_count = buf.as_ref().line_count();
-    // SAFETY: `buf` is live and owns `U_NEWHEAD` and its pending `bottom_entry`.
-    unsafe {
-        let e = (*newest).bottom_entry;
-        if !e.is_null() {
-            match compute_undo_bottom((*e).top, (*e).size, (*e).line_count, line_count) {
-                Ok(bottom) => (*e).bottom = bottom,
-                Err(fallback) => {
-                    let msg = b"E440: Undo line missing";
-                    reovim_base::upcalls::siemsg(msg);
-                    (*e).bottom = fallback;
-                }
-            }
-            (*newest).bottom_entry = ptr::null_mut();
-        }
+    let found = steps::with_step_mut(buf.read(buf::U_NEWHEAD), |header| {
+        let at = header.bottom_entry.take()?;
+        let entry = header.entries.get_mut(at)?;
+        let bottom = compute_undo_bottom(entry.top, entry.size(), entry.line_count, line_count);
+        entry.bottom = bottom.unwrap_or_else(|fallback| fallback);
+        Some(bottom.is_ok())
+    });
+    if found.flatten() == Some(false) {
+        reovim_base::upcalls::siemsg(b"E440: Undo line missing");
     }
     buf.write(buf::UNDO_SYNCED, true);
 }
@@ -569,7 +372,7 @@ pub(crate) fn undo_sync(force: bool) {
         buf.write(buf::UNDO_SYNCED, true);
     } else {
         undo_bottom(&mut buf);
-        buf.write(buf::U_CURHEAD, ptr::null_mut());
+        buf.write(buf::U_CURHEAD, None);
     }
 }
 
@@ -579,39 +382,20 @@ pub extern "C-unwind" fn reovim_undo_sync(force: bool) {
 
 /// The file was written: the current undo state gets the next save number.
 pub fn reovim_undo_save_number(buf: &mut LiveBufferMut<'_>) {
-    // SAFETY: a header of the undo tree of a live buffer lives as long as the tree.
-    unsafe {
-        let last = buf.as_ref().read(buf::U_SAVE_NR_LAST).wrapping_add(1);
-        buf.write(buf::U_SAVE_NR_LAST, last);
-        buf.write(buf::U_SAVE_NR_CUR, last);
-        let mut header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
-        header = if !header.is_null() {
-            (*header).next.pointer
-        } else {
-            buf.as_ref().read(buf::U_NEWHEAD).cast()
-        };
-        if !header.is_null() {
-            (*header).save_number = last;
+    let last = buf.read(buf::U_SAVE_NR_LAST).wrapping_add(1);
+    buf.write(buf::U_SAVE_NR_LAST, last);
+    buf.write(buf::U_SAVE_NR_CUR, last);
+    steps::with_steps_mut(|steps| {
+        let written = steps.to_undo(buf.as_ref());
+        if let Some(header) = steps.get_mut(written) {
+            header.save_number = last;
         }
-    }
-}
-
-pub(crate) fn reovim_undo_unchanged_branch(mut header: *mut Header) {
-    // SAFETY: Caller passes null or the root of a valid acyclic Native undo branch.
-    unsafe {
-        while !header.is_null() {
-            (*header).flags |= 1;
-            if !(*header).alternate.pointer.is_null() {
-                reovim_undo_unchanged_branch((*header).alternate.pointer);
-            }
-            header = (*header).previous.pointer;
-        }
-    }
+    });
 }
 
 /// Every state in the undo tree counts as changed from the file from now on.
 pub fn reovim_undo_unchanged(buf: &mut LiveBufferMut<'_>) {
-    reovim_undo_unchanged_branch(buf.as_ref().read(buf::U_OLDHEAD).cast());
+    steps::with_steps_mut(|steps| steps.mark_changed(buf.read(buf::U_OLDHEAD)));
     buf.write(buf::WARNED, false);
 }
 
@@ -644,47 +428,45 @@ pub extern "C-unwind" fn reovim_undo_current_changed() -> bool {
     undo_buffer_changed(buf.as_ref())
 }
 
-/// # Safety
-/// Newest whole-buffer undo entry owns initialized line strings; cursor reset preserves first-difference semantics.
-pub unsafe extern "C-unwind" fn reovim_undo_first_changed() {
+/// The buffer was read again and its old text is the newest entry: the cursor of that step goes to the
+/// first line that differs.
+pub fn reovim_undo_first_changed() {
     let Some(mut buf) = memline::current_live_mut() else {
         return;
     };
-    let header = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
-    if !buf.as_ref().read(buf::U_CURHEAD).is_null() || header.is_null() {
+    let newest = buf.read(buf::U_NEWHEAD);
+    if buf.read(buf::U_CURHEAD).is_some() {
         return;
     }
+    // The lines are out of the step while the text of the buffer is read.
+    let entry = steps::with_step_mut(newest, |header| {
+        header
+            .entries
+            .last_mut()
+            .filter(|entry| entry.top == 0 && entry.bottom == 0)
+            .map(|entry| core::mem::take(&mut entry.lines))
+    });
+    let Some(saved) = entry.flatten() else {
+        return;
+    };
     let count = buf.as_ref().line_count();
-    // SAFETY: `header` points to a live newest whole-buffer undo `Header` with owned line strings.
-    unsafe {
-        let e = (*header).entry;
-        if e.is_null() || (*e).top != 0 || (*e).bottom != 0 {
-            return;
+    let changed = (1..count)
+        .zip(&saved)
+        .find(|&(line, saved)| memline::ml_get_line_bytes(&mut buf, line) != saved.to_bytes())
+        .map(|(line, _)| line)
+        .or_else(|| compute_first_changed_fallback(count, saved.len() as i32));
+    steps::with_step_mut(newest, |header| {
+        if let Some(entry) = header.entries.last_mut() {
+            entry.lines = saved;
         }
-        for (line, &saved_ptr) in (1..count).zip((*e).lines_slice()) {
-            let current_line = memline::ml_get_line_bytes(&mut buf, line);
-            let saved_line = if saved_ptr.is_null() {
-                &[]
-            } else {
-                CStr::from_ptr(saved_ptr.cast()).to_bytes()
-            };
-            if current_line != saved_line {
-                (*header).cursor = Position {
-                    line,
-                    col: 0,
-                    extra: 0,
-                };
-                return;
-            }
-        }
-        if let Some(line) = compute_first_changed_fallback(count, (*e).size) {
-            (*header).cursor = Position {
+        if let Some(line) = changed {
+            header.cursor = Position {
                 line,
                 col: 0,
                 extra: 0,
             };
         }
-    }
+    });
 }
 
 /// "U": the line that was changed last gets its text from before the changes back.
@@ -728,37 +510,39 @@ pub fn reovim_undo_line() {
     }
 }
 
-fn undo_force_header(buf: &mut LiveBufferMut<'_>) -> *mut Header {
-    let mut header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
-    if header.is_null() {
-        header = buf.as_ref().read(buf::U_NEWHEAD).cast();
+/// The step that takes the change now, made if there is none yet. `None` only without undo.
+fn undo_force_header(buf: &mut LiveBufferMut<'_>) -> Option<UndoStepId> {
+    let open = |buf: &LiveBufferMut<'_>| buf.read(buf::U_CURHEAD).or(buf.read(buf::U_NEWHEAD));
+    if let Some(step) = open(buf) {
+        return Some(step);
     }
-    if header.is_null() {
-        undo_save_common(buf, 0, 1, 1, true);
-        header = buf.as_ref().read(buf::U_CURHEAD).cast();
-        if header.is_null() {
-            header = buf.as_ref().read(buf::U_NEWHEAD).cast();
-            if undo_level(buf.as_ref()) > 0 && header.is_null() {
-                std::process::abort();
-            }
-        }
+    undo_save_common(buf, 0, 1, 1, true);
+    let step = open(buf);
+    if step.is_none() && undo_level(buf.as_ref()) > 0 {
+        std::process::abort();
     }
-    header
+    step
 }
 
-/// Where changes of the marks are noted for the undo of the current change, if there is one.
-pub fn extmark_records<'a>(buf: &'a mut LiveBufferMut<'_>) -> Option<&'a mut Vec<UndoObject>> {
-    // SAFETY: the header is null or one that `buf` owns, and `buf` stays borrowed with the list.
-    let header = unsafe { undo_force_header(buf).as_mut() };
-    header.map(|header| &mut header.extmarks)
+/// Runs `note` on the list that notes changes of the marks for the undo of the current change;
+/// `None` if there is none. `note` must not come back to the undo steps.
+pub fn note_extmarks<R>(
+    buf: &mut LiveBufferMut<'_>,
+    note: impl FnOnce(&mut Vec<UndoObject>) -> R,
+) -> Option<R> {
+    let step = undo_force_header(buf);
+    steps::with_step_mut(step, |header| note(&mut header.extmarks))
 }
 
-/// Buffer save controller may create its first header; failure with positive levels retains Native abort behavior.
-pub extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *mut Header {
-    let Some(mut buf) = LiveBufferMut::find(b) else {
-        return ptr::null_mut();
-    };
-    undo_force_header(&mut buf)
+/// `u_force_get_undo_header()`: a step has no C layout, so the address says only whether there is one
+/// and which.
+pub extern "C-unwind" fn reovim_undo_force_header(b: *mut c_void) -> *const c_void {
+    let step = LiveBufferMut::find(b).and_then(|mut buf| undo_force_header(&mut buf));
+    with_steps(|steps| {
+        steps
+            .get(step)
+            .map_or(ptr::null(), |header| ptr::from_ref(header).cast())
+    })
 }
 
 pub mod apply;
@@ -769,7 +553,9 @@ pub mod io;
 pub mod replay;
 pub mod report;
 pub mod save;
+pub mod steps;
 pub mod time;
+pub use steps::{Entry, Header, Steps, sequences_back, with_steps};
 
 pub mod metadata;
 

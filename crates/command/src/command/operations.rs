@@ -5,7 +5,6 @@ use super::{
 };
 use crate::{
     message::{emsg_cstr, msg_cstr},
-    storage::undo::Header,
     value::{abi_types::OperatorArguments, mbyte::Position},
 };
 use core::{ffi::CStr, ptr};
@@ -30,7 +29,8 @@ fn line_operator(register: i32, line1: i32, line2: i32, operation: i32) -> Opera
     }
 }
 
-use crate::storage::undo::file::reovim_undo_write_file as write;
+use crate::storage::undo::file::{read_undo_file, reovim_undo_write_file as write};
+use crate::storage::undo::metadata::text_hash;
 
 #[derive(Debug, PartialEq, Eq)]
 enum OperationError<'a> {
@@ -432,16 +432,6 @@ impl UndoCommand {
     }
 }
 
-fn undo_chain_head(buf: LiveBuffer<'_>) -> *const Header {
-    let current = buf.read(buf::U_CURHEAD);
-    let head = if !current.is_null() {
-        current
-    } else {
-        buf.read(buf::U_NEWHEAD)
-    };
-    head.cast::<Header>()
-}
-
 fn count_undo_branch_steps(
     sequences: impl IntoIterator<Item = i32>,
     target_seq: i32,
@@ -739,39 +729,27 @@ pub(crate) fn reovim_ex_mark(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_undo(e: &mut ExCommand<'_>) {
-    // SAFETY: The current buffer owns the undo tree, whose headers link to each other or to null.
-    unsafe {
-        match UndoCommand::from_exarg(e.addr_count, e.forceit, e.line2) {
-            UndoCommand::StepBack { forget: true } => {
-                super::ex_docmd_retired::u_undo_and_forget(1, true);
+    match UndoCommand::from_exarg(e.addr_count, e.forceit, e.line2) {
+        UndoCommand::StepBack { forget: true } => {
+            crate::storage::undo::replay::undo_forget(1, true);
+        }
+        UndoCommand::StepBack { forget: false } => {
+            crate::storage::undo::replay::undo_command(1, false);
+        }
+        UndoCommand::JumpToSeq { seq } => {
+            crate::storage::undo::time::undo_time(seq, false, false, true);
+        }
+        UndoCommand::ForceBackToSeq { seq } => {
+            let buf = curbuf_live();
+            if seq >= buf.read(buf::U_SEQ_CUR) {
+                emit_operation_error(OperationError::UndoForceBranch);
+                return;
             }
-            UndoCommand::StepBack { forget: false } => {
-                super::ex_docmd_retired::u_undo(1);
-            }
-            UndoCommand::JumpToSeq { seq } => {
-                super::ex_docmd_retired::undo_time(seq, false, false, true);
-            }
-            UndoCommand::ForceBackToSeq { seq } => {
-                let buf = curbuf_live();
-                if seq >= buf.read(buf::U_SEQ_CUR) {
-                    emit_operation_error(OperationError::UndoForceBranch);
-                    return;
+            match count_undo_branch_steps(crate::storage::undo::sequences_back(buf), seq) {
+                Ok(count) => {
+                    crate::storage::undo::replay::undo_forget(count, true);
                 }
-                let mut cursor = undo_chain_head(buf);
-                let sequences = core::iter::from_fn(|| {
-                    if cursor.is_null() {
-                        return None;
-                    }
-                    let hdr = &*cursor;
-                    cursor = hdr.next.pointer.cast_const();
-                    Some(hdr.sequence)
-                });
-                match count_undo_branch_steps(sequences, seq) {
-                    Ok(count) => {
-                        super::ex_docmd_retired::u_undo_and_forget(count, true);
-                    }
-                    Err(err) => emit_operation_error(err),
-                }
+                Err(err) => emit_operation_error(err),
             }
         }
     }
@@ -797,18 +775,10 @@ enum UndoFileOp {
 }
 
 fn run_undo_file_op(e: &mut ExCommand<'_>, op: UndoFileOp) {
-    let mut hash = [0u8; 32];
-    let buf_ptr = curbuf_live().as_ptr();
-    // SAFETY: `buf_ptr` is the current buffer, `hash` has the 32 bytes of a digest, and the argument is
-    // NUL-terminated.
-    unsafe {
-        super::ex_docmd_retired::u_compute_hash(buf_ptr, hash.as_mut_ptr());
-        match op {
-            UndoFileOp::Write => write(Some(e.argument()), e.forceit != 0, curbuf_live(), &hash),
-            UndoFileOp::Read => {
-                super::ex_docmd_retired::u_read_undo(e.arg, hash.as_ptr(), ptr::null());
-            }
-        }
+    let hash = text_hash(curbuf_live());
+    match op {
+        UndoFileOp::Write => write(Some(e.argument()), e.forceit != 0, curbuf_live(), &hash),
+        UndoFileOp::Read => read_undo_file(Some(e.argument()), &hash, None),
     }
 }
 

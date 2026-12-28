@@ -632,42 +632,38 @@ pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
 /// Copies lines `first..=last` to `destination` in the current buffer.
 pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
     let count = last - first + 1;
-    let buf_ptr = curbuf_live().as_ptr();
-    // SAFETY: Main-thread `curbuf`/`curwin` and memline range `first..=last` are valid.
-    unsafe {
-        if super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
-            update_copy_op_marks(destination, count);
-        }
-        if crate::storage::undo::reovim_undo_save_current(destination, destination + 1) == 0 {
-            return;
-        }
-        let mut cursor = CopyCursor {
-            first,
-            last,
-            cur_line: destination,
-            destination,
-        };
-        let mut scratch = Vec::new();
-        while cursor.first <= cursor.last {
-            set_cursor_line(cursor.cur_line);
-            scratch.clear();
-            if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
-                let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, cursor.first);
-                scratch.extend_from_slice(crate::storage::memline::line_text(line));
-            }
-            scratch.push(0);
-            crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);
-            cursor.advance();
-        }
-        set_cursor_line(cursor.cur_line);
-        crate::storage::change::reovim_change_line_marks(destination, count, false);
-        if reovim_base::editor_globals::visual_active() {
-            let mut visual = reovim_base::editor_globals::VISUAL.get();
-            super::ex_cmds_retired::check_pos(buf_ptr, &mut visual);
-            reovim_base::editor_globals::VISUAL.set(visual);
-        }
-        crate::message::reovim_msgmore(count);
+    if super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
+        update_copy_op_marks(destination, count);
     }
+    if crate::storage::undo::reovim_undo_save_current(destination, destination + 1) == 0 {
+        return;
+    }
+    let mut cursor = CopyCursor {
+        first,
+        last,
+        cur_line: destination,
+        destination,
+    };
+    let mut scratch = Vec::new();
+    while cursor.first <= cursor.last {
+        set_cursor_line(cursor.cur_line);
+        scratch.clear();
+        if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+            let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, cursor.first);
+            scratch.extend_from_slice(crate::storage::memline::line_text(line));
+        }
+        scratch.push(0);
+        crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);
+        cursor.advance();
+    }
+    set_cursor_line(cursor.cur_line);
+    crate::storage::change::reovim_change_line_marks(destination, count, false);
+    if reovim_base::editor_globals::visual_active() {
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        super::ex_cmds_retired::check_pos(curbuf_live(), &mut visual);
+        reovim_base::editor_globals::VISUAL.set(visual);
+    }
+    crate::message::reovim_msgmore(count);
 }
 
 /// Ensures a preview window exists and enters or creates it as needed.

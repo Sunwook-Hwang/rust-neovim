@@ -48,12 +48,8 @@ pub fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
     } else {
         safe_tv::get_string_buf(&args[0], &mut buffer).map_or(&[][..], CStr::to_bytes)
     };
-    // SAFETY: `input` is readable for `input.len()` bytes; `reovim_sha256_bytes` returns a 64-byte hex digest in thread-local storage.
-    let hex = unsafe {
-        let hash = sha256::reovim_sha256_bytes(input.as_ptr(), input.len(), ptr::null(), 0);
-        core::slice::from_raw_parts(hash, 64)
-    };
-    safe_tv::set_string_bytes(ret, hex);
+    let hex = sha256::sha256_hex(input);
+    safe_tv::set_string_bytes(ret, &hex);
 }
 
 pub fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {

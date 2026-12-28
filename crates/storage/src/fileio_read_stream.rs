@@ -1076,21 +1076,17 @@ impl<'a> Stream<'a> {
                         format: s.format,
                         format_error: s.format_error,
                     };
-                    let input = LineInput {
+                    let mut input = LineInput {
                         new_file: self.input.newfile(),
                         try_unix: self.input.formats.unix != 0,
                         stdin: self.input.stdin(),
                         buffer: self.input.buffer(),
                         set_options: self.input.set_options,
                         fd: s.fd,
-                        hash: if s.read_undo {
-                            &mut s.hash
-                        } else {
-                            ptr::null_mut()
-                        },
+                        hash: s.read_undo.then_some(&mut s.hash),
                         rewind: read_rewind,
                     };
-                    let result = lines.scan(scan_buf, &input);
+                    let result = lines.scan(scan_buf, &mut input);
                     b.cursor = start_ptr.add(lines.cursor);
                     b.start = start_ptr.add(lines.start);
                     b.size = lines.size;

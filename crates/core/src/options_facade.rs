@@ -180,7 +180,6 @@ pub mod retired {
     pub use crate::paths::native::{expand_wildcards, expand_wildcards_eval};
     pub use crate::upcalls_features::reovim_upcall_feat_ex_aborting as aborting;
     pub use crate::upcalls_features::reovim_upcall_feat_tag_expand_tags as expand_tags;
-    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget as u_undo_and_forget;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern as last_search_pattern;
     pub use crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len as last_search_pattern_len;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id as get_echo_hl_id;

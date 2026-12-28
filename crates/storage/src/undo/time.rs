@@ -60,274 +60,340 @@ fn is_better_candidate(
     }
 }
 
-fn unseen(header: Option<&Header>, mark: i32, no_mark: i32) -> bool {
-    header.is_some_and(|h| h.walk != mark && h.walk != no_mark)
+/// What the number that [`undo_time`] looks for counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Changes,
+    Seconds,
+    Writes,
+}
+
+/// The state that [`undo_time`] looks for.
+struct Search {
+    step: i32,
+    unit: Unit,
+    target: i32,
+    closest: i32,
+    closest_start: i32,
+    closest_sequence: i32,
+    /// The state now.
+    current: i32,
+}
+
+/// The two marks that a search leaves: on the steps of the way to the state, and on those where the
+/// state is not.
+#[derive(Clone, Copy)]
+struct WalkMarks {
+    way: i32,
+    dead_end: i32,
+}
+
+impl Search {
+    /// Walks over the tree from `at` on until the target is found, and notes the closest other state
+    /// if `with_closest`. True when it was found; the target is its number then.
+    fn walk(
+        &mut self,
+        steps: &mut Steps,
+        buf: LiveBuffer<'_>,
+        marks: WalkMarks,
+        with_closest: bool,
+    ) -> bool {
+        let current_head = buf.read(buf::U_CURHEAD);
+        let mut at = current_head.or(buf.read(buf::U_NEWHEAD));
+        while let Some(header) = steps.get_mut(at) {
+            header.walk = marks.way;
+            let value = match self.unit {
+                Unit::Seconds => header.time as i32,
+                Unit::Writes => header.save_number,
+                Unit::Changes => header.sequence,
+            };
+            let sequence = header.sequence;
+            if with_closest
+                && !(self.unit == Unit::Writes && value == 0)
+                && is_better_candidate(
+                    self.step,
+                    self.unit == Unit::Seconds,
+                    self.target,
+                    value,
+                    sequence,
+                    self.current,
+                    self.closest,
+                    self.closest_start,
+                    self.closest_sequence,
+                )
+            {
+                self.closest = value;
+                self.closest_sequence = sequence;
+            }
+            if self.target == value && self.unit != Unit::Seconds {
+                self.target = sequence;
+                return true;
+            }
+            let here = at;
+            let (next, previous) = (header.next, header.previous);
+            let (alternate, alternate_previous) = (header.alternate, header.alternate_previous);
+            let unseen = |id| {
+                steps
+                    .get(id)
+                    .is_some_and(|to: &Header| to.walk != marks.way && to.walk != marks.dead_end)
+            };
+            let is_dead_end;
+            (at, is_dead_end) = if unseen(previous) {
+                (previous, false)
+            } else if unseen(alternate) {
+                (alternate, false)
+            } else if alternate_previous.is_none() && unseen(next) {
+                // The way goes back over the current state only.
+                (next, here == current_head)
+            } else {
+                (alternate_previous.or(next), true)
+            };
+            if is_dead_end && let Some(header) = steps.get_mut(here) {
+                header.walk = marks.dead_end;
+            }
+        }
+        false
+    }
+}
+
+/// Of the other ways on from the text before `at`, the one that is on the way goes first in the list,
+/// and is returned.
+fn prefer_way(
+    steps: &mut Steps,
+    buf: &mut LiveBufferMut<'_>,
+    at: UndoStepId,
+    way: i32,
+) -> UndoStepId {
+    let on_way = |steps: &Steps, id| steps.get(id).is_some_and(|header| header.walk == way);
+    let previous = |steps: &Steps, id| {
+        steps
+            .get(Some(id))
+            .and_then(|header| header.alternate_previous)
+    };
+    let mut first = at;
+    while let Some(id) = previous(steps, first).filter(|&id| on_way(steps, Some(id))) {
+        first = id;
+    }
+    let mut last = first;
+    while let Some(id) = steps
+        .get(Some(last))
+        .and_then(|header| header.alternate)
+        .filter(|&id| on_way(steps, Some(id)))
+    {
+        last = id;
+    }
+    if last == first {
+        return first;
+    }
+    while let Some(id) = previous(steps, first) {
+        first = id;
+    }
+    let Some(header) = steps.get_mut(Some(last)) else {
+        return first;
+    };
+    let after = header.alternate.replace(first);
+    let before = header.alternate_previous.take();
+    let next = header.next;
+    if let Some(header) = steps.get_mut(after) {
+        header.alternate_previous = before;
+    }
+    if let Some(header) = steps.get_mut(before) {
+        header.alternate = after;
+    }
+    if let Some(header) = steps.get_mut(Some(first)) {
+        header.alternate_previous = Some(last);
+    }
+    if buf.read(buf::U_OLDHEAD) == Some(first) {
+        buf.write(buf::U_OLDHEAD, Some(last));
+    }
+    if let Some(header) = steps.get_mut(next) {
+        header.previous = Some(last);
+    }
+    last
+}
+
+/// The number, the mark and the step after the step `id`.
+fn place(id: Option<UndoStepId>) -> Option<(i32, i32, Option<UndoStepId>)> {
+    with_steps(|steps| {
+        let header = steps.get(id)?;
+        Some((header.sequence, header.walk, header.previous))
+    })
 }
 
 /// Goes back or forward in the undo states of the current buffer by `step` changes, seconds or file
 /// writes, or to the state number `step` when `absolute`.
-// Native callbacks can set the interrupt flag while traversing the tree.
-#[allow(clippy::while_immutable_condition)]
-pub fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
-    // SAFETY: the undo tree of the current buffer is only changed by this module, which keeps it
-    // well formed. Its headers are looked up in the buffer again after each step.
-    unsafe {
-        if retired::text_locked() {
-            retired::text_locked_msg();
-            return;
-        }
-        if !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
-            undo_sync(true);
-        }
-        retired::set_u_newcount(0);
-        retired::set_u_oldcount(if current_live_mut().as_ref().has_no_lines() {
-            -1
-        } else {
-            0
-        });
-        let mut header: *mut Header = ptr::null_mut();
-        let mut above = false;
-        let mut did_undo = true;
-        let mut target;
-        let mut closest;
-        if absolute {
-            target = step;
-            closest = -1;
-        } else {
-            let buf = current_live_mut();
-            let raw_target = if seconds {
-                (buf.as_ref().read(buf::U_TIME_CUR) as i32).wrapping_add(step)
-            } else if file {
-                if step < 0 {
-                    header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
-                    header = if header.is_null() {
-                        buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()
-                    } else {
-                        (*header).next.pointer
-                    };
-                    let mut t = buf.as_ref().read(buf::U_SAVE_NR_CUR).wrapping_add(step);
-                    if header.is_null() || (*header).save_number == 0 {
-                        t = t.wrapping_add(1);
-                    }
-                    if t <= 0 {
-                        file = false;
-                    }
-                    t
-                } else {
-                    let mut t = buf.as_ref().read(buf::U_SAVE_NR_CUR).wrapping_add(step);
-                    if t > buf.as_ref().read(buf::U_SAVE_NR_LAST) {
-                        t = buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(1);
-                        file = false;
-                    }
-                    t
-                }
-            } else {
-                buf.as_ref().read(buf::U_SEQ_CUR).wrapping_add(step)
-            };
-            let upper_bound = if step < 0 {
-                0
-            } else if seconds {
-                retired::os_time().wrapping_add(1) as i32
-            } else if file {
-                buf.as_ref().read(buf::U_SAVE_NR_LAST).wrapping_add(2)
-            } else {
-                buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(2)
-            };
-            (target, closest) = clamp_target_and_closest(step, raw_target, upper_bound);
-        }
-        let closest_start = closest;
-        let mut closest_sequence = current_live_mut().as_ref().read(buf::U_SEQ_CUR);
-        let mut mark = retired::get_lastmark();
-        let mut no_mark = 0;
-        if target != 0 {
-            for round in 1..=2 {
-                mark = retired::next_lastmark();
-                no_mark = retired::next_lastmark();
-                header = current_live_mut()
-                    .as_ref()
-                    .read(buf::U_CURHEAD)
-                    .cast::<Header>();
-                if header.is_null() {
-                    header = current_live_mut()
-                        .as_ref()
-                        .read(buf::U_NEWHEAD)
-                        .cast::<Header>();
-                }
-                while !header.is_null() {
-                    (*header).walk = mark;
-                    let value = if seconds {
-                        (*header).time as i32
-                    } else if file {
-                        (*header).save_number
-                    } else {
-                        (*header).sequence
-                    };
-                    if round == 1
-                        && !(file && value == 0)
-                        && is_better_candidate(
-                            step,
-                            seconds,
-                            target,
-                            value,
-                            (*header).sequence,
-                            current_live_mut().as_ref().read(buf::U_SEQ_CUR),
-                            closest,
-                            closest_start,
-                            closest_sequence,
-                        )
-                    {
-                        closest = value;
-                        closest_sequence = (*header).sequence;
-                    }
-                    if target == value && !seconds {
-                        target = (*header).sequence;
-                        break;
-                    }
-                    if unseen((*header).previous.pointer.as_ref(), mark, no_mark) {
-                        header = (*header).previous.pointer;
-                    } else if unseen((*header).alternate.pointer.as_ref(), mark, no_mark) {
-                        header = (*header).alternate.pointer;
-                    } else if (*header).alternate_previous.pointer.is_null()
-                        && unseen((*header).next.pointer.as_ref(), mark, no_mark)
-                    {
-                        if header
-                            == current_live_mut()
-                                .as_ref()
-                                .read(buf::U_CURHEAD)
-                                .cast::<Header>()
-                        {
-                            (*header).walk = no_mark;
-                        }
-                        header = (*header).next.pointer;
-                    } else {
-                        (*header).walk = no_mark;
-                        header = if (*header).alternate_previous.pointer.is_null() {
-                            (*header).next.pointer
-                        } else {
-                            (*header).alternate_previous.pointer
-                        };
-                    }
-                }
-                if !header.is_null() {
-                    break;
-                }
-                if absolute {
-                    let msg = format!("E830: Undo number {step} not found");
-                    reovim_base::upcalls::semsg(msg.as_bytes());
-                    return;
-                }
-                if closest == closest_start {
-                    let msg: &[u8] = if step >= 0 {
-                        b"Already at newest change"
-                    } else {
-                        b"Already at oldest change"
-                    };
-                    crate::upcalls::reovim_upcall_l3_smsg(msg);
-                    return;
-                }
-                target = closest_sequence;
-                seconds = false;
-                file = false;
-                if step < 0 {
-                    above = true;
-                }
-            }
-        }
-        if !header.is_null() || target == 0 {
-            while !reovim_base::editor_globals::got_int() {
-                super::retired::change_warning(current(), 0);
-                let mut buf = current_live_mut();
-                header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
-                header = if header.is_null() {
-                    buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()
-                } else {
-                    (*header).next.pointer
-                };
-                if header.is_null()
-                    || (target > 0 && (*header).walk != mark)
-                    || ((*header).sequence == target && !above)
-                {
-                    break;
-                }
-                buf.write(buf::U_CURHEAD, header.cast());
-                apply::undo_apply(true, true);
-                if target > 0 {
-                    (*header).walk = no_mark;
-                }
-            }
-            if target > 0 {
-                while !reovim_base::editor_globals::got_int() {
-                    super::retired::change_warning(current(), 0);
-                    header = current_live_mut()
-                        .as_ref()
-                        .read(buf::U_CURHEAD)
-                        .cast::<Header>();
-                    if header.is_null() {
-                        break;
-                    }
-                    while !(*header).alternate_previous.pointer.is_null()
-                        && (*(*header).alternate_previous.pointer).walk == mark
-                    {
-                        header = (*header).alternate_previous.pointer;
-                    }
-                    let mut last = header;
-                    while !(*last).alternate.pointer.is_null()
-                        && (*(*last).alternate.pointer).walk == mark
-                    {
-                        last = (*last).alternate.pointer;
-                    }
-                    if last != header {
-                        while !(*header).alternate_previous.pointer.is_null() {
-                            header = (*header).alternate_previous.pointer;
-                        }
-                        if !(*last).alternate.pointer.is_null() {
-                            (*(*last).alternate.pointer).alternate_previous.pointer =
-                                (*last).alternate_previous.pointer;
-                        }
-                        (*(*last).alternate_previous.pointer).alternate.pointer =
-                            (*last).alternate.pointer;
-                        (*last).alternate_previous.pointer = ptr::null_mut();
-                        (*last).alternate.pointer = header;
-                        (*header).alternate_previous.pointer = last;
-                        let mut buf = current_live_mut();
-                        if buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() == header {
-                            buf.write(buf::U_OLDHEAD, last.cast());
-                        }
-                        header = last;
-                        if !(*header).next.pointer.is_null() {
-                            (*(*header).next.pointer).previous.pointer = header;
-                        }
-                    }
-                    let mut buf = current_live_mut();
-                    buf.write(buf::U_CURHEAD, header.cast());
-                    if (*header).walk != mark {
-                        break;
-                    }
-                    if (*header).sequence == target && above {
-                        buf.write(buf::U_SEQ_CUR, target.wrapping_sub(1));
-                        break;
-                    }
-                    apply::undo_apply(false, true);
-                    let mut buf = current_live_mut();
-                    if (*header).previous.pointer.is_null() {
-                        buf.write(buf::U_NEWHEAD, header.cast());
-                    }
-                    buf.write(buf::U_CURHEAD, (*header).previous.pointer.cast());
-                    did_undo = false;
-                    if (*header).sequence == target {
-                        break;
-                    }
-                    header = (*header).previous.pointer;
-                    if header.is_null() || (*header).walk != mark {
-                        const MSG: &[u8] = b"E685: Internal error: undo_time()";
-                        reovim_base::upcalls::siemsg(MSG);
-                        break;
-                    }
-                }
-            }
-        }
-        super::report::undo_end(did_undo, absolute, false);
+pub fn undo_time(step: i32, seconds: bool, file: bool, absolute: bool) {
+    if retired::text_locked() {
+        retired::text_locked_msg();
+        return;
     }
+    if !current_live_mut().read(buf::UNDO_SYNCED) {
+        undo_sync(true);
+    }
+    retired::set_u_newcount(0);
+    retired::set_u_oldcount(if current_live_mut().as_ref().has_no_lines() {
+        -1
+    } else {
+        0
+    });
+    let buf = current_live_mut();
+    let mut unit = match (seconds, file) {
+        (true, _) => Unit::Seconds,
+        (_, true) => Unit::Writes,
+        _ => Unit::Changes,
+    };
+    let (target, closest) = if absolute {
+        (step, -1)
+    } else {
+        let raw_target = match unit {
+            Unit::Seconds => (buf.read(buf::U_TIME_CUR) as i32).wrapping_add(step),
+            Unit::Writes => {
+                let mut target = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
+                if step < 0 {
+                    // After changes since the last write, going back one write is to undo them.
+                    let is_written = with_steps(|steps| {
+                        steps
+                            .get(steps.to_undo(buf.as_ref()))
+                            .is_some_and(|header| header.save_number != 0)
+                    });
+                    if !is_written {
+                        target = target.wrapping_add(1);
+                    }
+                    if target <= 0 {
+                        unit = Unit::Changes;
+                    }
+                } else if target > buf.read(buf::U_SAVE_NR_LAST) {
+                    target = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
+                    unit = Unit::Changes;
+                }
+                target
+            }
+            Unit::Changes => buf.read(buf::U_SEQ_CUR).wrapping_add(step),
+        };
+        let upper_bound = match unit {
+            _ if step < 0 => 0,
+            Unit::Seconds => retired::os_time().wrapping_add(1) as i32,
+            Unit::Writes => buf.read(buf::U_SAVE_NR_LAST).wrapping_add(2),
+            Unit::Changes => buf.read(buf::U_SEQ_LAST).wrapping_add(2),
+        };
+        clamp_target_and_closest(step, raw_target, upper_bound)
+    };
+    let current = buf.read(buf::U_SEQ_CUR);
+    let mut search = Search {
+        step,
+        unit,
+        target,
+        closest,
+        closest_start: closest,
+        closest_sequence: current,
+        current,
+    };
+    let mut marks = WalkMarks {
+        way: retired::get_lastmark(),
+        dead_end: 0,
+    };
+    let mut above = false;
+    let mut found = target == 0;
+    if target != 0 {
+        for round in 1..=2 {
+            marks = WalkMarks {
+                way: retired::next_lastmark(),
+                dead_end: retired::next_lastmark(),
+            };
+            found =
+                steps::with_steps_mut(|steps| search.walk(steps, buf.as_ref(), marks, round == 1));
+            if found {
+                break;
+            }
+            if absolute {
+                let msg = format!("E830: Undo number {step} not found");
+                reovim_base::upcalls::semsg(msg.as_bytes());
+                return;
+            }
+            if search.closest == search.closest_start {
+                let msg: &[u8] = if step >= 0 {
+                    b"Already at newest change"
+                } else {
+                    b"Already at oldest change"
+                };
+                crate::upcalls::reovim_upcall_l3_smsg(msg);
+                return;
+            }
+            search.target = search.closest_sequence;
+            search.unit = Unit::Changes;
+            if step < 0 {
+                above = true;
+            }
+        }
+    }
+    let target = search.target;
+    let mut did_undo = true;
+    if found || target == 0 {
+        go_back(target, above, marks);
+        if target > 0 {
+            did_undo = !go_forward(target, above, marks);
+        }
+    }
+    super::report::undo_end(did_undo, absolute, false);
+}
+
+/// Undoes steps up to one that is on the way to the state `target`.
+fn go_back(target: i32, above: bool, marks: WalkMarks) {
+    while !reovim_base::editor_globals::got_int() {
+        super::retired::change_warning(current(), 0);
+        let mut buf = current_live_mut();
+        let step = with_steps(|steps| steps.to_undo(buf.as_ref()));
+        let Some((sequence, walk, _)) = place(step) else {
+            break;
+        };
+        if (target > 0 && walk != marks.way) || (sequence == target && !above) {
+            break;
+        }
+        buf.write(buf::U_CURHEAD, step);
+        apply::undo_apply(true, true);
+        if target > 0 {
+            // Do not come down here again.
+            steps::with_step_mut(step, |header| header.walk = marks.dead_end);
+        }
+    }
+}
+
+/// Redoes steps on the way to the state `target`; false when there was none to redo.
+fn go_forward(target: i32, above: bool, marks: WalkMarks) -> bool {
+    let mut did_redo = false;
+    while !reovim_base::editor_globals::got_int() {
+        super::retired::change_warning(current(), 0);
+        let mut buf = current_live_mut();
+        let Some(at) = buf.read(buf::U_CURHEAD) else {
+            break;
+        };
+        let step = Some(steps::with_steps_mut(|steps| {
+            prefer_way(steps, &mut buf, at, marks.way)
+        }));
+        buf.write(buf::U_CURHEAD, step);
+        let Some((sequence, walk, _)) = place(step) else {
+            break;
+        };
+        if walk != marks.way {
+            break;
+        }
+        if sequence == target && above {
+            buf.write(buf::U_SEQ_CUR, target.wrapping_sub(1));
+            break;
+        }
+        apply::undo_apply(false, true);
+        super::replay::step_was_redone(&mut current_live_mut());
+        did_redo = true;
+        if sequence == target {
+            break;
+        }
+        let after = place(step).and_then(|(_, _, after)| after);
+        if place(after).is_none_or(|(_, walk, _)| walk != marks.way) {
+            reovim_base::upcalls::siemsg(b"E685: Internal error: undo_time()");
+            break;
+        }
+    }
+    did_redo
 }
 
 #[cfg(test)]

@@ -1687,7 +1687,8 @@ pub fn buf_write(
                     let input = eval_retired::reovim_buffer_get_line(buffer, line);
                     let mut rest = CStr::from_ptr(input.cast()).to_bytes();
                     if undo_file {
-                        super::host::write_hash_update(&mut hash_context, input, rest.len() + 1);
+                        let line = CStr::from_ptr(input.cast()).to_bytes_with_nul();
+                        super::host::write_hash_update(&mut hash_context, line);
                     }
                     while !rest.is_empty() {
                         WRITE_COPY_OPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

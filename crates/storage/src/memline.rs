@@ -8,8 +8,10 @@ use crate::upcalls::{
 };
 use reovim_base::{
     Position,
-    allocation::{int_length, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
+    allocation::{int_length, reovim_xfree, reovim_xrealloc},
     deleted_text::{DeletedBytes, DeletedCounts, DeletedText},
+    heap_text::HeapText,
+    sha256::reovim_sha256_update,
     text::FileFormat,
     text_unicode::utflen_slice,
     typed_refs::{BufferRef, LiveBuffer, LiveBufferMut, buf, buffer_file_format},
@@ -127,29 +129,6 @@ fn ml_error(kind: i32, buf: &LiveBufferMut<'_>, arg: i64) {
     unsafe { reovim_upcall_l2_ml_error(kind, buf.as_ptr(), arg) }
 }
 
-#[inline]
-pub(crate) fn sha256_update(ctx: &mut reovim_base::sha256::Context, bytes: &[u8]) {
-    // SAFETY: `ctx` is uniquely borrowed and `bytes` is readable for `bytes.len()` bytes.
-    unsafe { reovim_base::sha256::reovim_sha256_update(ctx, bytes.as_ptr(), bytes.len()) }
-}
-
-#[inline]
-/// A new line in the allocator of the line cache: the `parts` one behind the other, then a NUL.
-fn new_line(parts: &[&[u8]]) -> *mut u8 {
-    let len = parts.iter().map(|part| part.len()).sum::<usize>();
-    // SAFETY: `reovim_xmalloc` returns `len + 1` writable bytes, and the parts together have `len`.
-    unsafe {
-        let line = reovim_xmalloc(len + 1).cast::<u8>();
-        let mut end = line;
-        for part in parts {
-            ptr::copy_nonoverlapping(part.as_ptr(), end, part.len());
-            end = end.add(part.len());
-        }
-        *end = 0;
-        line
-    }
-}
-
 /// The part of `range` that a line of `len` bytes has.
 fn range_in(len: usize, range: Range<usize>) -> Range<usize> {
     let end = range.end.min(len);
@@ -167,11 +146,11 @@ fn splice_in_place(line: &mut [u8], len: usize, range: Range<usize>, with: &[u8]
 }
 
 /// An owned copy of the cached line.
-fn dup_cached(buf: &mut LiveBufferMut<'_>) -> *mut u8 {
+fn dup_cached(buf: &mut LiveBufferMut<'_>) -> HeapText {
     // The allocator may release the blocks of `buf`, so its lines must not be borrowed meanwhile.
     let text: *const [u8] = lines_mut(buf).cached_text();
     // SAFETY: the cached line is an allocation or in the locked block; the allocator frees neither.
-    new_line(&[unsafe { &*text }])
+    HeapText::copy_of(unsafe { &*text })
 }
 
 #[inline]
@@ -782,7 +761,7 @@ impl Lines {
         let range = range_in(len, range);
         let new_len = len - range.len() + with.len();
         if !owned {
-            let text = new_line(&[&old[..range.start], with, &old[range.end..]]);
+            let text = HeapText::concat(&[&old[..range.start], with, &old[range.end..]]).into_raw();
             if self.cache_is(CacheFlags::OWNED) {
                 self.free_cached_text();
             }
@@ -1414,15 +1393,15 @@ pub(crate) fn head_offset(line: &[u8], at: usize) -> i32 {
     unsafe { reovim_upcall_l3_utf_head_off(line.as_ptr(), rest.as_ptr()) }
 }
 
-/// Duplicates line `n` as a newly allocated NUL-terminated C string.
-pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> *mut u8 {
+/// A copy of line `n`.
+pub(crate) fn ml_dup_line(buf: &mut LiveBufferMut<'_>, n: i32) -> HeapText {
     ml_get_impl_live(buf, n, false);
     let l = lines_mut(buf);
     if l.file.is_none() {
-        return new_line(&[b""]);
+        return HeapText::copy_of(b"");
     }
     if n > l.count() {
-        return new_line(&[b"???"]);
+        return HeapText::copy_of(b"???");
     }
     dup_cached(buf)
 }
@@ -1561,7 +1540,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
                 !l.cache_is(CacheFlags::OWNED)
             };
             if need_dup {
-                let duped = dup_cached(buf);
+                let duped = dup_cached(buf).into_raw();
                 lines_mut(buf).text = duped;
             }
             lines_mut(buf).set_cache(CacheFlags::OWNED | CacheFlags::BLOCK_CHANGED);
@@ -1622,7 +1601,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         ml_deleted_cached_line(buf);
     }
     if allocate_lines() && !lines_mut(buf).cache_is(CacheFlags::OWNED) {
-        let duped = dup_cached(buf);
+        let duped = dup_cached(buf).into_raw();
         let l = lines_mut(buf);
         l.text = duped;
         l.set_cache(CacheFlags::ALLOCATED);
@@ -2404,7 +2383,12 @@ fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8]) -> i
     {
         return 1;
     }
-    ml_replace_finish_owned(buf, n, new_line(&[bytes]), int_length(bytes.len() + 1))
+    ml_replace_finish_owned(
+        buf,
+        n,
+        HeapText::copy_of(bytes).into_raw(),
+        int_length(bytes.len() + 1),
+    )
 }
 
 /// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
@@ -3688,7 +3672,7 @@ pub fn ml_append_bulk_current(
                     db.body[rel..rel + line_len].copy_from_slice(&body[pos..line_end]);
                     db.body[rel + line_len] = 0;
                     if let Some(h) = hash.as_deref_mut() {
-                        sha256_update(h, &db.body[rel..rel + len]);
+                        reovim_sha256_update(h, &db.body[rel..rel + len]);
                     }
                     d_count += 1;
                     l_count += 1;
@@ -3738,7 +3722,7 @@ pub fn ml_append_bulk_current(
             return None;
         }
         if let Some(h) = hash.as_deref_mut() {
-            sha256_update(h, line_slice);
+            reovim_sha256_update(h, line_slice);
         }
         l_count += 1;
         handle = ml_find_live(&mut buf, l_count, 0x13)?;

@@ -195,7 +195,10 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub safe fn reovim_upcall_l5c_getviscol() -> i32;
     pub safe fn reovim_upcall_l5c_check_cursor_lnum(a: reovim_base::typed_refs::LiveWindow<'_>);
-    pub fn reovim_upcall_l5c_check_pos(buf: *mut c_void, pos: *mut reovim_base::Position);
+    pub safe fn reovim_upcall_l5c_check_pos(
+        a: reovim_base::typed_refs::LiveBuffer<'_>,
+        b: &mut reovim_base::Position,
+    );
     pub safe fn reovim_upcall_l5e_m_adjust(l1: i32, l2: i32, amt: i32, amt_after: i32, ext: i32);
     pub safe fn reovim_upcall_l5i_buf_beep_flush();
     pub safe fn reovim_upcall_l5i_edit_beginline(flags: i32);
@@ -204,7 +207,10 @@ unsafe extern "C-unwind" {
         wp: reovim_base::typed_refs::LiveWindow<'_>,
         kind: i32,
     );
-    pub fn reovim_upcall_l6s_redraw_winline(wp: *mut c_void, lnum: i32);
+    pub safe fn reovim_upcall_l6s_redraw_winline(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        line: i32,
+    );
     pub fn reovim_upcall_l2s_buffer_empty(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void);

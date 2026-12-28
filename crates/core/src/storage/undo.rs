@@ -3,43 +3,44 @@ pub use reovim_storage::undo::*;
 pub mod retired;
 
 pub mod metadata {
-    use super::{Header, retired};
+    use super::{Steps, retired, with_steps};
     use crate::{
         allocation,
         value::{Dict, List, ListMut, Value},
     };
     use core::ptr;
+    use reovim_base::arena::UndoStepId;
     use reovim_base::typed_refs::{LiveBuffer, buf};
-    pub use reovim_storage::undo::metadata::{file_name, has_undofile, reovim_undo_hash};
+    pub use reovim_storage::undo::metadata::{file_name, has_undofile, text_hash};
 
-    fn eval_tree(live_b: LiveBuffer<'_>, mut header: Option<&Header>) -> &'static mut List {
-        let newhead = live_b.read(buf::U_NEWHEAD).cast::<Header>().cast_const();
-        let curhead = live_b.read(buf::U_CURHEAD).cast::<Header>().cast_const();
-        // SAFETY: `live_b` is a live `buf_T` whose undo header chain is valid on the main thread.
-        unsafe {
-            let list = List::alloc_new(-3);
-            while let Some(h) = header {
-                let d = Dict::alloc_new(0);
-                d.add_number(b"seq", i64::from(h.sequence));
-                d.add_number(b"time", h.time);
-                if core::ptr::eq(h, newhead) {
-                    d.add_number(b"newhead", 1);
-                }
-                if core::ptr::eq(h, curhead) {
-                    d.add_number(b"curhead", 1);
-                }
-                if h.save_number > 0 {
-                    d.add_number(b"save", i64::from(h.save_number));
-                }
-                if let Some(alt_hdr) = h.alternate.pointer.as_ref() {
-                    let alt = eval_tree(live_b, Some(alt_hdr));
-                    d.add_list(b"alt", alt);
-                }
-                list.append_dict(d);
-                header = h.previous.pointer.as_ref();
+    /// The steps from `at` on, each with the other steps from the same text.
+    fn eval_tree(
+        live_b: LiveBuffer<'_>,
+        steps: &Steps,
+        mut at: Option<UndoStepId>,
+    ) -> &'static mut List {
+        let [newhead, curhead] = [buf::U_NEWHEAD, buf::U_CURHEAD].map(|head| live_b.read(head));
+        let list = List::alloc_new(-3);
+        while let Some(h) = steps.get(at) {
+            let d = Dict::alloc_new(0);
+            d.add_number(b"seq", i64::from(h.sequence));
+            d.add_number(b"time", h.time);
+            if at == newhead {
+                d.add_number(b"newhead", 1);
             }
-            list
+            if at == curhead {
+                d.add_number(b"curhead", 1);
+            }
+            if h.save_number > 0 {
+                d.add_number(b"save", i64::from(h.save_number));
+            }
+            if h.alternate.is_some() {
+                d.add_list(b"alt", eval_tree(live_b, steps, h.alternate));
+            }
+            list.append_dict(d);
+            at = h.previous;
         }
+        list
     }
 
     pub fn file_result(args: &Value, result: &mut Value) {
@@ -84,10 +85,7 @@ pub mod metadata {
             d.add_number(b"seq_cur", i64::from(live_b.read(buf::U_SEQ_CUR)));
             d.add_number(b"time_cur", live_b.read(buf::U_TIME_CUR));
             d.add_number(b"save_cur", i64::from(live_b.read(buf::U_SAVE_NR_CUR)));
-            let tree = eval_tree(
-                live_b,
-                live_b.read(buf::U_OLDHEAD).cast::<Header>().as_ref(),
-            );
+            let tree = with_steps(|steps| eval_tree(live_b, steps, live_b.read(buf::U_OLDHEAD)));
             if let Some(tree) = ListMut::from_raw(tree) {
                 d.add_list(b"entries", tree);
             }

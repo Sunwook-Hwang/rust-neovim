@@ -2,7 +2,6 @@
 use super::*;
 use reovim_base::buffer_marks::BufferMarks;
 use reovim_base::window_cursor::cursor;
-// `buf_T` field offset (buffer_defs.h) retained for external module callers.
 
 /// Outcome of inspecting an existing undo entry during single-line save coalescing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,180 +63,206 @@ pub fn save_common(
         // The undo history stays, the lines go.
         file::count_all_old_sizes(buf.as_ref());
     }
-    // SAFETY: `buf` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the Native undo save contract.
-    unsafe {
-        if !reload {
-            if !undo_allowed(buf.as_ref()) {
-                return 0;
-            }
-            if buf.as_ptr() == current() {
-                super::retired::change_warning(buf.as_ptr(), 0);
-            }
-            if bottom > buf.as_ref().line_count() + 1 {
-                let msg = b"E881: Line count changed unexpectedly";
-                reovim_base::upcalls::semsg(msg);
-                return 0;
-            }
+    if !reload {
+        if !undo_allowed(buf.as_ref()) {
+            return 0;
         }
-        let size = bottom - top - 1;
-        if buf.as_ref().read(buf::UNDO_SYNCED) {
-            buf.begin_change_step();
-            let header = if undo_level(buf.as_ref()) >= 0 {
-                let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
-                ptr::write(&raw mut (*p).extmarks, Vec::new());
-                p
-            } else {
-                ptr::null_mut()
-            };
-            let mut old = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
-            if !old.is_null() {
-                buf.write(buf::U_NEWHEAD, (*old).next.pointer.cast());
-                buf.write(buf::U_CURHEAD, ptr::null_mut());
-            }
-            while i64::from(buf.as_ref().read(buf::U_NUMHEAD)) > undo_level(buf.as_ref())
-                && !buf.as_ref().read(buf::U_OLDHEAD).is_null()
-            {
-                let mut remove = buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>();
-                if remove == old {
-                    reovim_undo_free_branch(buf, remove, Some(&mut old));
-                } else if (*remove).alternate.pointer.is_null() {
-                    reovim_undo_free_header(buf, remove, Some(&mut old));
-                } else {
-                    while !(*remove).alternate.pointer.is_null() {
-                        remove = (*remove).alternate.pointer;
-                    }
-                    reovim_undo_free_branch(buf, remove, Some(&mut old));
-                }
-            }
-            if header.is_null() {
-                if !old.is_null() {
-                    reovim_undo_free_branch(buf, old, None);
-                }
-                buf.write(buf::UNDO_SYNCED, false);
-                return 1;
-            }
-            (*header).previous.pointer = ptr::null_mut();
-            (*header).next.pointer = buf.as_ref().read(buf::U_NEWHEAD).cast();
-            (*header).alternate.pointer = old;
-            if !old.is_null() {
-                (*header).alternate_previous.pointer = (*old).alternate_previous.pointer;
-                if !(*header).alternate_previous.pointer.is_null() {
-                    (*(*header).alternate_previous.pointer).alternate.pointer = header;
-                }
-                (*old).alternate_previous.pointer = header;
-                if buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() == old {
-                    buf.write(buf::U_OLDHEAD, header.cast());
-                }
-            } else {
-                (*header).alternate_previous.pointer = ptr::null_mut();
-            }
-            let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
-            if !newest.is_null() {
-                (*newest).previous.pointer = header;
-            }
-            let seq_last = buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(1);
-            buf.write(buf::U_SEQ_LAST, seq_last);
-            (*header).sequence = seq_last;
-            buf.write(buf::U_SEQ_CUR, (*header).sequence);
-            (*header).time = reovim_base::libc_ext::time(ptr::null_mut());
-            (*header).save_number = 0;
-            buf.write(buf::U_TIME_CUR, (*header).time + 1);
-            (*header).walk = 0;
-            (*header).entry = ptr::null_mut();
-            (*header).bottom_entry = ptr::null_mut();
-            (*header).cursor = cursor();
-            let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
-            (*header).cursor_column = if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
-                && cursor().extra > 0
-            {
-                crate::upcalls::reovim_upcall_l5c_getviscol()
-            } else {
-                -1
-            };
-            (*header).flags = i32::from(buf.as_ref().read(buf::CHANGED) != 0)
-                + if buf.as_ref().has_no_lines() { 2 } else { 0 };
-            (*header).marks = buf.with_marks(BufferMarks::take_named);
-            (*header).visual = *buf.field_ptr(buf::VISUAL).cast::<Visual>();
-            buf.write(buf::U_NEWHEAD, header.cast());
-            if buf.as_ref().read(buf::U_OLDHEAD).is_null() {
-                buf.write(buf::U_OLDHEAD, header.cast());
-            }
-            let numhead = buf.as_ref().read(buf::U_NUMHEAD);
-            buf.write(buf::U_NUMHEAD, numhead + 1);
-        } else {
-            if undo_level(buf.as_ref()) < 0 {
-                return 1;
-            }
-            if size == 1 {
-                let mut e = undo_head_entry(buf.as_ref());
-                let mut previous: *mut Entry = ptr::null_mut();
-                for i in 0..10 {
-                    if e.is_null() {
-                        break;
-                    }
-                    let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
-                    let count = buf.as_ref().line_count();
-                    match classify_coalesce_entry(
-                        (*newest).bottom_entry == e,
-                        (*e).top,
-                        (*e).bottom,
-                        (*e).size,
-                        (*e).line_count,
-                        count,
-                        top,
-                    ) {
-                        CoalesceAction::Break => break,
-                        CoalesceAction::Match => {
-                            if i > 0 {
-                                undo_bottom(buf);
-                                buf.write(buf::UNDO_SYNCED, false);
-                                (*previous).next = (*e).next;
-                                (*e).next =
-                                    (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).entry;
-                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
-                            }
-                            if set_bottom(&mut *e, buf.as_ref().line_count(), bottom, new_bottom) {
-                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>())
-                                    .bottom_entry = e;
-                            }
-                            return 1;
-                        }
-                        CoalesceAction::Continue => {}
-                    }
-                    previous = e;
-                    e = (*e).next;
-                }
-            }
-            undo_bottom(buf);
+        if buf.as_ptr() == current() {
+            super::retired::change_warning(buf.as_ptr(), 0);
         }
-        let e = allocation::reovim_xcalloc(1, size_of::<Entry>()).cast::<Entry>();
-        (*e).size = size;
-        (*e).top = top;
-        if size > 0 {
-            (*e).lines = allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize).cast();
-            let lines = core::slice::from_raw_parts_mut((*e).lines, size as usize);
-            for (i, slot) in lines.iter_mut().enumerate() {
-                super::retired::fast_breakcheck();
-                if reovim_base::editor_globals::got_int() {
-                    reovim_undo_free_entry(e, i as i32);
-                    return 0;
-                }
-                *slot = memline::ml_dup_line(buf, top + 1 + i as i32);
-            }
+        if bottom > buf.as_ref().line_count() + 1 {
+            let msg = b"E881: Line count changed unexpectedly";
+            reovim_base::upcalls::semsg(msg);
+            return 0;
         }
-        if set_bottom(&mut *e, buf.as_ref().line_count(), bottom, new_bottom) {
-            (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
-        }
-        let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
-        (*e).next = (*newest).entry;
-        (*newest).entry = e;
-        if reload {
-            (*newest).flags |= 4;
-        }
-        buf.write(buf::UNDO_SYNCED, false);
-        super::retired::set_undo_undoes(false);
-        1
     }
+    let size = bottom - top - 1;
+    if buf.read(buf::UNDO_SYNCED) {
+        if !begin_step(buf) {
+            buf.write(buf::UNDO_SYNCED, false);
+            return 1;
+        }
+    } else {
+        if undo_level(buf.as_ref()) < 0 {
+            return 1;
+        }
+        if size == 1 && reuse_entry(buf, top, bottom, new_bottom) {
+            return 1;
+        }
+        undo_bottom(buf);
+    }
+    let mut entry = Entry {
+        top,
+        lines: Vec::with_capacity(size.max(0) as usize),
+        ..Entry::default()
+    };
+    for line in top + 1..bottom {
+        super::retired::fast_breakcheck();
+        if reovim_base::editor_globals::got_int() {
+            return 0;
+        }
+        entry.lines.push(memline::ml_dup_line(buf, line));
+    }
+    let is_open = set_bottom(&mut entry, buf.as_ref().line_count(), bottom, new_bottom);
+    steps::with_step_mut(buf.read(buf::U_NEWHEAD), |newest| {
+        newest.push_entry(entry);
+        if is_open {
+            newest.bottom_entry = Some(newest.entries.len() - 1);
+        }
+        if reload {
+            newest.flags |= 4;
+        }
+    });
+    buf.write(buf::UNDO_SYNCED, false);
+    super::retired::set_undo_undoes(false);
+    1
+}
+
+/// Makes a new step the newest one of `buf`, after it dropped the steps that are more than
+/// 'undolevels'. False when 'undolevels' allows none.
+fn begin_step(buf: &mut LiveBufferMut<'_>) -> bool {
+    buf.begin_change_step();
+    let level = undo_level(buf.as_ref());
+    let old = steps::with_steps_mut(|steps| make_room(steps, buf, level));
+    if level < 0 {
+        return false;
+    }
+    let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
+    let cursor = cursor();
+    let cursor_column =
+        if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin) && cursor.extra > 0 {
+            crate::upcalls::reovim_upcall_l5c_getviscol()
+        } else {
+            -1
+        };
+    let sequence = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
+    let time = super::retired::os_time().cast_signed();
+    buf.write(buf::U_SEQ_LAST, sequence);
+    buf.write(buf::U_SEQ_CUR, sequence);
+    buf.write(buf::U_TIME_CUR, time + 1);
+    let header = Header {
+        next: buf.read(buf::U_NEWHEAD),
+        alternate: old,
+        sequence,
+        cursor,
+        cursor_column,
+        flags: i32::from(buf.read(buf::CHANGED) != 0)
+            + if buf.as_ref().has_no_lines() { 2 } else { 0 },
+        marks: buf.with_marks(BufferMarks::take_named),
+        visual: buf.read(buf::VISUAL_AREA),
+        time,
+        ..Header::default()
+    };
+    steps::with_steps_mut(|steps| link_newest(steps, buf, header));
+    true
+}
+
+/// Drops the oldest steps of `buf` until there are at most `level`. The step that was undone last
+/// begins another way on from the same text: it is returned if it is still there, and nothing is
+/// undone any more.
+fn make_room(steps: &mut Steps, buf: &mut LiveBufferMut<'_>, level: i64) -> Option<UndoStepId> {
+    let old = buf.read(buf::U_CURHEAD);
+    if old.is_some() {
+        buf.write(
+            buf::U_NEWHEAD,
+            steps.get(old).and_then(|header| header.next),
+        );
+        buf.write(buf::U_CURHEAD, None);
+    }
+    while i64::from(buf.read(buf::U_NUMHEAD)) > level
+        && let Some(oldest) = buf.read(buf::U_OLDHEAD)
+    {
+        let mut last = oldest;
+        while let Some(alternate) = steps.get(Some(last)).and_then(|header| header.alternate) {
+            last = alternate;
+        }
+        if Some(oldest) == old {
+            // The new step could not be joined to the branch.
+            steps.free_branch(buf, oldest);
+        } else if last == oldest {
+            steps.free_step(buf, oldest);
+        } else {
+            steps.free_branch(buf, last);
+        }
+    }
+    if level < 0
+        && let Some(old) = old
+    {
+        steps.free_branch(buf, old);
+    }
+    old.filter(|&old| steps.get(Some(old)).is_some())
+}
+
+/// Puts `header`, whose `next` and `alternate` are set, into the tree of `buf`.
+fn link_newest(steps: &mut Steps, buf: &mut LiveBufferMut<'_>, mut header: Header) {
+    let (before, old) = (header.next, header.alternate);
+    let alternate_previous = steps.get(old).and_then(|old| old.alternate_previous);
+    header.alternate_previous = alternate_previous;
+    let id = Some(steps.insert(header));
+    if let Some(header) = steps.get_mut(alternate_previous) {
+        header.alternate = id;
+    }
+    if let Some(header) = steps.get_mut(old) {
+        header.alternate_previous = id;
+        if buf.read(buf::U_OLDHEAD) == old {
+            buf.write(buf::U_OLDHEAD, id);
+        }
+    }
+    if let Some(header) = steps.get_mut(before) {
+        header.previous = id;
+    }
+    buf.write(buf::U_NEWHEAD, id);
+    if buf.read(buf::U_OLDHEAD).is_none() {
+        buf.write(buf::U_OLDHEAD, id);
+    }
+    let count = buf.read(buf::U_NUMHEAD);
+    buf.write(buf::U_NUMHEAD, count + 1);
+}
+
+/// Whether the line below `top` is one that the open step saved already and that no later entry
+/// moved. Its entry then goes on, as the last one.
+fn reuse_entry(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32, new_bottom: i32) -> bool {
+    if !has_open_entry(buf.as_ref()) {
+        return false;
+    }
+    let newest = buf.read(buf::U_NEWHEAD);
+    let line_count = buf.as_ref().line_count();
+    let found = with_steps(|steps| {
+        let header = steps.get(newest)?;
+        for (at, entry) in header.entries.iter().enumerate().rev().take(10) {
+            match classify_coalesce_entry(
+                header.bottom_entry == Some(at),
+                entry.top,
+                entry.bottom,
+                entry.size(),
+                entry.line_count,
+                line_count,
+                top,
+            ) {
+                CoalesceAction::Break => return None,
+                CoalesceAction::Match => return Some((at, at + 1 == header.entries.len())),
+                CoalesceAction::Continue => {}
+            }
+        }
+        None
+    });
+    let Some((at, is_last)) = found else {
+        return false;
+    };
+    if !is_last {
+        // Lines that are added or deleted from now on belong to the entry that goes on.
+        undo_bottom(buf);
+        buf.write(buf::UNDO_SYNCED, false);
+    }
+    steps::with_step_mut(newest, |header| {
+        // At most the ten entries that were looked at move.
+        header.entries[at..].rotate_left(1);
+        let last = header.entries.len() - 1;
+        if set_bottom(&mut header.entries[last], line_count, bottom, new_bottom) {
+            header.bottom_entry = Some(last);
+        }
+    });
+    true
 }
 
 /// Fills in `e`'s bottom line for a save that ended at `bottom` (or `new_bottom`, if known).
@@ -286,12 +311,10 @@ mod tests {
     #[test]
     fn set_bottom_known_past_end_and_pending() {
         let entry = || Entry {
-            next: core::ptr::null_mut(),
             top: 2,
             bottom: -1,
             line_count: -1,
-            lines: core::ptr::null_mut(),
-            size: 0,
+            lines: Vec::new(),
         };
         let mut e = entry();
         assert!(!set_bottom(&mut e, 10, 4, 7));

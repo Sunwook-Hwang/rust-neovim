@@ -141,11 +141,15 @@ impl BufferMarks {
     }
 
     /// `'a` to `'z` for an undo step, which does not keep the extra fields: they are dropped.
+    /// `None` when none of them was ever set.
     #[inline]
-    pub fn take_named(&mut self) -> [Mark; 26] {
+    pub fn take_named(&mut self) -> Option<Box<[Mark; 26]>> {
         self.extra
             .retain(|(owner, _)| !BufferMark::named().any(|named| named == *owner));
-        *self.named()
+        let named = self.named();
+        let blank = |at: &Position| at.line == 0 && at.col == 0 && at.extra == 0;
+        let any = named.iter().any(|mark| !blank(&mark.position));
+        any.then(|| Box::new(*named))
     }
 
     /// The positions of `'a` to `'z`.
@@ -268,12 +272,13 @@ mod tests {
         marks.set(a, mark(3), None);
         assert!(marks.extra(a).is_none());
         marks.set(b, mark(4), fields.clone());
-        let named = marks.take_named();
+        let named = marks.take_named().expect("two of them are set");
         assert_eq!([named[0], named[1]].map(|mark| mark.position.line), [3, 4]);
         assert!(marks.extra(b).is_none());
         assert!(marks.extra(BufferMark::LAST_INSERT).is_some());
         marks.reset(5);
         assert_eq!(lines(&marks), [('"', 1)]);
         assert!(marks.extra.is_empty());
+        assert!(marks.take_named().is_none());
     }
 }

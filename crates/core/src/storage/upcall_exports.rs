@@ -170,11 +170,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
 // --- undo & updates ---
 upcall_export!(safe reovim_upcall_l2s_undo_current_changed, () -> bool, super::undo::reovim_undo_current_changed());
 upcall_export!(safe reovim_upcall_l2s_undo_sync, (force: bool), super::undo::reovim_undo_sync(force));
-upcall_export!(reovim_upcall_l2s_undo_clear, (b: *mut c_void), super::undo::reovim_undo_clear(b));
-upcall_export!(reovim_upcall_l2s_undo_block_free, (b: *mut c_void), super::undo::reovim_undo_block_free(b));
-upcall_export!(reovim_upcall_l2s_undo_hash, (b: *mut c_void, hash: *mut u8), super::undo::metadata::reovim_undo_hash(b, hash));
-upcall_export!(reovim_upcall_l2s_undo_read_file, (name: *mut u8, hash: *const u8, original: *const u8), super::undo::file::reovim_undo_read_file(name, hash, original));
-upcall_export!(reovim_upcall_l2s_u_undo_and_forget, (count: i32, event: bool) -> bool, super::undo::retired::entry_u_undo_and_forget(count, event));
+upcall_export!(safe reovim_upcall_l2s_undo_reread, (b: LiveBuffer<'_>), super::undo::file::read_for(b));
 upcall_export!(reovim_upcall_l2s_buf_is_changed, (b: *mut c_void) -> bool, super::undo::retired::entry_bufIsChanged(b));
 upcall_export!(safe reovim_upcall_l2s_u_save, (top: i32, bot: i32) -> i32, super::undo::retired::entry_u_save(top, bot));
 upcall_export!(safe reovim_upcall_l2s_u_savesub, (line: i32) -> i32, super::undo::retired::entry_u_savesub(line));

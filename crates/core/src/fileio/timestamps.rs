@@ -5,7 +5,7 @@ use crate::{
     environment::reovim_home_replace_save,
     filesystem::{fileinfo, os_isdir, os_path_exists},
     message,
-    storage::undo::{self, file::reovim_undo_write_file, metadata::reovim_undo_hash},
+    storage::undo::{self, file::reovim_undo_write_file, metadata::text_hash},
     value::window,
 };
 use core::{
@@ -359,8 +359,7 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 && live_b.read(buf::UNDOFILE) != 0
                 && !live_b.text_ptr(buf::FULL_NAME).is_null()
             {
-                let mut hash = [0; 32];
-                reovim_undo_hash(b, hash.as_mut_ptr());
+                let hash = text_hash(live_b.as_ref());
                 reovim_undo_write_file(None, false, live_b.as_ref(), &hash);
             }
         }

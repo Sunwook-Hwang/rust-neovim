@@ -3619,12 +3619,10 @@ pub extern "C" fn reovim_did_set_lines_or_columns(args: &mut OptionSet<'_>) -> *
 option_cb!(reovim_did_set_undofile, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
     if BufferRef::from_raw_unchecked(buffer).read(buf::UNDO_FILE) == 0 && !reovim_base::option_values::UNDOFILE.get() { return ptr::null(); }
-    let mut hash = [0u8;32];
     for candidate in BufferIter::from_raw(reovim_base::live_state::first_buffer_ptr()) {
         if (candidate.as_ptr() == buffer || args.flags & 1 != 0 || args.flags == 0)
             && !crate::value::window::eval_retired::reovim_window_buffer_changed(candidate.as_ptr()) && !candidate.read(buf::MEMFILE).is_null() {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_hash(candidate.as_ptr(),hash.as_mut_ptr());
-            crate::options::host::read_undo(ptr::null_mut(),hash.as_ptr(),candidate.as_live().text_ptr(buf::FNAME).cast_const());
+            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_reread(candidate.as_live());
         }
     }
     ptr::null()

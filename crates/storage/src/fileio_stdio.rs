@@ -1,7 +1,7 @@
 //! Counted binary values and truncated text lines in editor-owned stdio streams.
 use core::ffi::c_void;
 
-use crate::ffi::libc_ext::{feof, ferror, fgetc, fgets};
+use crate::ffi::libc_ext::{feof, ferror, fgets};
 use crate::filesystem_buffered::errno_ptr;
 
 const EINTR: i32 = 4;
@@ -65,19 +65,6 @@ fn fgets_with(out: &mut [u8], mut read_chunk: impl FnMut(&mut [u8]) -> ChunkRead
 pub unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
     // SAFETY: Caller provides writable `buf[..size]` and a valid `FILE*` `stream`.
     unsafe { reovim_fileio_fgets(buf, size, stream, errno_ptr(), EINTR) }
-}
-
-pub(crate) fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
-    let mut value = 0u64;
-    for _ in 0..width {
-        // SAFETY: Caller passes a valid readable `FILE*` stream.
-        let byte = unsafe { fgetc(stream) };
-        if byte < 0 {
-            return -1;
-        }
-        value = (value << 8) | u64::from(byte as u8);
-    }
-    value as i64
 }
 
 /// # Safety

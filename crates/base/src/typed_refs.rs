@@ -1991,6 +1991,8 @@ pub mod buf {
     pub const VISUAL_START: FieldOffset<BufferTag, crate::Position> = FieldOffset::new(1424);
     pub const VISUAL_END: FieldOffset<BufferTag, crate::Position> = FieldOffset::new(1436);
     pub const VISUAL_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(1448);
+    /// All of `b_visual`.
+    pub const VISUAL_AREA: FieldOffset<BufferTag, crate::VisualArea> = FieldOffset::new(1424);
     /// `offsetof(buf_T, b_visual.vi_curswant)` (`colnr_T` / `i32`)
     pub const VISUAL_CURSWANT: FieldOffset<BufferTag, i32> = FieldOffset::new(1452);
     /// `b_visual_mode_eval`: the mode that `visualmode()` gives.
@@ -2035,11 +2037,14 @@ pub mod buf {
     pub const BAD_CHAR: FieldOffset<BufferTag, i32> =
         FieldOffset::new(window::BUFFER_START_ENCODING + core::mem::size_of::<*mut c_void>());
     /// `offsetof(buf_T, b_u_oldhead)` (`u_header_T *`)
-    pub const U_OLDHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7752);
+    pub const U_OLDHEAD: FieldOffset<BufferTag, Option<crate::arena::UndoStepId>> =
+        FieldOffset::new(7752);
     /// `offsetof(buf_T, b_u_newhead)` (`u_header_T *`)
-    pub const U_NEWHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7760);
+    pub const U_NEWHEAD: FieldOffset<BufferTag, Option<crate::arena::UndoStepId>> =
+        FieldOffset::new(7760);
     /// `offsetof(buf_T, b_u_curhead)` (`u_header_T *`)
-    pub const U_CURHEAD: FieldOffset<BufferTag, *mut c_void> = FieldOffset::new(7768);
+    pub const U_CURHEAD: FieldOffset<BufferTag, Option<crate::arena::UndoStepId>> =
+        FieldOffset::new(7768);
     /// `offsetof(buf_T, b_u_numhead)` (`int`)
     pub const U_NUMHEAD: FieldOffset<BufferTag, i32> = FieldOffset::new(7776);
     /// `offsetof(buf_T, b_u_seq_last)` (`int`)

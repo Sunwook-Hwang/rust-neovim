@@ -794,11 +794,12 @@ pub fn extmark_adjust(
         new_byte,
     };
     extmark_splice_impl(buf, splice, op);
-    if op == 1
-        && !uncounted.is_empty()
-        && let Some(splice) = undo::extmark_records(buf).and_then(|records| records.last_mut())
-    {
-        splice.leave_open(uncounted);
+    if op == 1 && !uncounted.is_empty() {
+        undo::note_extmarks(buf, |records| {
+            if let Some(splice) = records.last_mut() {
+                splice.leave_open(uncounted);
+            }
+        });
     }
 }
 /// Tells marks and listeners that `old` text at `row` and `col` became `new`.
@@ -875,7 +876,7 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
     let deletes = old_row > 0 || old_col > 0;
     // Deleted text takes an undo header, and with it an undo number, marks or not (#600).
     if deletes {
-        undo::extmark_records(buf);
+        undo::note_extmarks(buf, |_| ());
     }
     let mut kept = Vec::new();
     if buf.as_ref().has_extmarks() {
@@ -906,18 +907,21 @@ fn extmark_splice_impl(buf: &mut LiveBufferMut<'_>, splice: Splice, op: i32) {
     if op != 1 {
         return;
     }
-    let Some(records) = undo::extmark_records(buf) else {
-        return;
-    };
-    records.append(&mut kept);
-    if old_row == 0
-        && new_row == 0
-        && let Some(UndoObject::Splice(last)) = records.last_mut()
-        && try_merge_single_line_splice(last, row, col, byte, old_col, old_byte, new_col, new_byte)
-    {
-        return;
-    }
-    records.push(UndoObject::Splice(splice));
+    undo::note_extmarks(buf, |records| {
+        records.append(&mut kept);
+        let is_merged = old_row == 0
+            && new_row == 0
+            && if let Some(UndoObject::Splice(last)) = records.last_mut() {
+                try_merge_single_line_splice(
+                    last, row, col, byte, old_col, old_byte, new_col, new_byte,
+                )
+            } else {
+                false
+            };
+        if !is_merged {
+            records.push(UndoObject::Splice(splice));
+        }
+    });
 }
 /// [`extmark_splice`] in one line: `old_col` bytes became `new_col` bytes.
 pub fn extmark_splice_cols(
@@ -961,9 +965,9 @@ pub fn extmark_replace_bytes(row: i32, col: i32, count: i32) {
         deleted.restart(DeletedText::Extmarks)
     });
     // A splice that takes a byte and gives a byte never merges with the one before.
-    if let Some(objects) = undo::extmark_records(&mut buf) {
-        objects.extend(splices.map(UndoObject::Splice));
-    }
+    undo::note_extmarks(&mut buf, |records| {
+        records.extend(splices.map(UndoObject::Splice));
+    });
 }
 /// Tells marks and listeners that text moved from one place of `buf` to another.
 pub fn extmark_move_region(buf: &mut LiveBufferMut<'_>, moved: Move, op: i32) {
@@ -1010,10 +1014,8 @@ pub fn extmark_move_region(buf: &mut LiveBufferMut<'_>, moved: Move, op: i32) {
         new_byte: extent_byte,
     };
     send_splice(buf, &put);
-    if op == 1
-        && let Some(records) = undo::extmark_records(buf)
-    {
-        records.push(UndoObject::Move(moved));
+    if op == 1 {
+        undo::note_extmarks(buf, |records| records.push(UndoObject::Move(moved)));
     }
 }
 

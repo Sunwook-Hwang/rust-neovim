@@ -621,7 +621,7 @@ fn comment(
 }
 
 fn save_line(line: i32) -> *mut u8 {
-    memline::ml_dup_line(&mut super::curbuf_mut(), line)
+    memline::ml_dup_line(&mut super::curbuf_mut(), line).into_raw()
 }
 
 /// Opens a line below (`dir` is 1) or above the cursor line and moves the cursor there

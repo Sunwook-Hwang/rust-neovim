@@ -12,13 +12,13 @@ use crate::{
     storage::{
         change::{change_save_format, reovim_change_line_marks},
         memline::{append_read_line, reovim_ml_delete_current},
-        undo::{file::reovim_undo_read_file, reovim_undo_clear_line, reovim_undo_first_changed},
+        undo::{file::read_undo_file, reovim_undo_clear_line, reovim_undo_first_changed},
     },
     upcalls_features::reovim_upcall_feat_ex_aborting,
     upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
 };
-use core::{ffi::CStr, ptr};
+use core::ffi::CStr;
 use reovim_base::deleted_text::DeletedText;
 impl Reader {
     pub(super) fn finish(&self, mut s: Output) -> i32 {
@@ -58,7 +58,7 @@ impl Reader {
                 } else {
                     reovim_base::text::note_last_line(&line[..line.len() - 1]);
                     if s.read_undo {
-                        reovim_sha256_update(&mut s.hash, s.start, len as usize);
+                        reovim_sha256_update(&mut s.hash, line);
                     }
                     s.line += 1;
                     no_eol = s.line;
@@ -195,7 +195,8 @@ impl Reader {
             }
             if s.read_undo {
                 let hash = reovim_sha256_finish(&mut s.hash);
-                reovim_undo_read_file(ptr::null_mut(), hash.as_ptr(), i.name);
+                let name = (!i.name.is_null()).then(|| CStr::from_ptr(i.name.cast()));
+                read_undo_file(None, &hash, name);
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
                 let saved = reovim_base::editor_globals::msg_scroll();

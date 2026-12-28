@@ -4218,7 +4218,7 @@ safe_export!(reovim_cmdpreview_prepare, (info:*mut c_void) -> (), {
                 *field::<i64>(saved,*layout.add(20))=buffer.read(buf::CHANGEDTICK);
                 reovim_cmdpreview_save_undo(field(saved,*layout.add(21)),buffer_ptr);
                 (*buffers).push_bytes(core::slice::from_raw_parts(saved.cast::<u8>(), *layout.add(5)));
-                crate::options::host::cmdpreview_clear_undo(buffer_ptr);
+                crate::storage::undo::reovim_undo_clear(buffer_ptr);
                 if let Some(mut buf_mut) = LiveBufferMut::find(buffer_ptr) {
                     buf_mut.write(buf::UNDOLEVELS, i32::MAX as i64);
                 }
@@ -4260,17 +4260,14 @@ safe_export!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), {
         crate::options::host::cmdpreview_clear_marks(buffer,crate::completion::ex_getln_retired::c_reovim_cmdpreview_namespace() as u32,0,0,i32::MAX,i32::MAX);
         let undo=field::<c_void>(saved,*layout.add(21));
         if load::<i32>(buffer,*undo_layout.add(7*3))!=load::<i32>(undo,*undo_layout.add(7*3+1)) {
-            let current=load::<*mut c_void>(buffer,*undo_layout.add(3*3));
-            let mut header=if current.is_null() { load(buffer,*undo_layout.add(2*3)) } else { current };
-            let mut count=0;
-            while !header.is_null() { header=load(header,crate::options::CMDPREVIEW_UNDO_NEXT);count+=1; }
+            let count=LiveBuffer::find(buffer).map_or(0,|buffer| crate::storage::undo::sequences_back(buffer).len() as i32);
             let mut context=crate::value::abi_types::AutoCommandSave::default();
             crate::autocmd::context::aucmd_prepbuf(&mut context,LiveBuffer::find(buffer).expect("the buffer of the preview"));
             if curbuf_live().is_some_and(|b| !b.read(buf::UNDO_SYNCED)) { crate::options::host::undo_sync(true); }
-            if !crate::options::retired::u_undo_and_forget(count,false) { std::process::abort(); }
+            if !crate::storage::undo::replay::undo_forget(count,false) { std::process::abort(); }
             crate::autocmd::context::aucmd_restbuf(&mut context);
         }
-        crate::options::host::cmdpreview_free_blocks(buffer);
+        crate::storage::undo::reovim_undo_block_free(buffer);
         reovim_cmdpreview_restore_undo(undo,buffer);
         let tick=load::<i64>(saved,*layout.add(20));
         let old_tick = LiveBuffer::find(buffer).map_or(0, |b| b.read(buf::CHANGEDTICK));

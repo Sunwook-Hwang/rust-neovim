@@ -1,5 +1,9 @@
-//! Persistent-undo scalar/position encoding operates on Native FILE streams.
-use super::{retired, *};
+//! The numbers, positions and texts of an undo file.
+use super::*;
+use std::{
+    fs::File,
+    io::{BufReader, BufWriter, Read, Write},
+};
 
 pub const MAGIC: [u8; 9] = *b"Vim\x9fUnDo\xe5";
 pub const VERSION: u16 = 3;
@@ -7,7 +11,7 @@ pub const HEADER_MAGIC: i32 = 0x5fd0;
 pub const ENTRY_MAGIC: i32 = 0xf518;
 pub const ENTRY_END_MAGIC: i32 = 0x3581;
 pub const END_MAGIC: u64 = 0xe7aa;
-/// Strings up to this length are allocated before they are read.
+/// Strings up to this length get their memory before they are read.
 const STRING_CHUNK: usize = 1 << 20;
 
 /// Fixed-width big-endian integer kinds matching Vim's `get4c`/`get2c`/`getc`/`get8ctime`.
@@ -38,7 +42,7 @@ pub fn encode_position(pos: Position) -> [u8; 12] {
 
 /// Encodes a `Visual` state (start, end, mode, column) as 32 big-endian bytes.
 #[inline]
-pub fn encode_visual(visual: Visual) -> [u8; 32] {
+pub fn encode_visual(visual: VisualArea) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[0..12].copy_from_slice(&encode_position(visual.start));
     out[12..24].copy_from_slice(&encode_position(visual.end));
@@ -57,29 +61,23 @@ pub fn clamp_position(line: i32, col: i32, extra: i32) -> Position {
     }
 }
 
-#[repr(C)]
-pub struct BufferInfo {
-    pub buffer: *mut c_void,
-    pub stream: *mut c_void,
-}
+/// An undo file that is written.
+pub struct UndoWriter(BufWriter<File>);
 
-impl BufferInfo {
-    /// Creates a `BufferInfo` wrapping a live buffer pointer and stdio `FILE*` stream.
-    ///
-    /// # Safety
-    /// `buffer` must be a valid `buf_T*` and `stream` must be a live `FILE*` for the lifetime of
-    /// this `BufferInfo`.
-    #[inline]
-    pub unsafe fn new(buffer: *mut c_void, stream: *mut c_void) -> Self {
-        Self { buffer, stream }
+impl UndoWriter {
+    pub fn new(file: File) -> Self {
+        Self(BufWriter::new(file))
     }
 
-    /// Writes `bytes` as a single `fwrite` item, preserving Native zero-length item-count behavior.
+    /// Hands out what is still in memory; the file itself says whether that worked.
+    pub fn flushed(&mut self) -> Option<&File> {
+        self.0.flush().ok().map(|()| self.0.get_ref())
+    }
+
+    /// Writes `bytes`; false when that failed.
     #[inline]
     pub fn write_bytes(&mut self, bytes: &[u8]) -> bool {
-        // SAFETY: `self.stream` is a live writable `FILE*` (invariant of `BufferInfo::new`), and
-        // `bytes` is a valid readable slice of `bytes.len()` bytes.
-        unsafe { retired::fwrite(bytes.as_ptr().cast(), bytes.len(), 1, self.stream) == 1 }
+        self.0.write_all(bytes).is_ok()
     }
 
     /// Writes the lowest `len` (`1..=8`) big-endian bytes of `number`.
@@ -108,14 +106,51 @@ impl BufferInfo {
         self.write_number(value, 4)
     }
 
+    /// Serializes a `Position` as 12 big-endian bytes.
+    #[inline]
+    pub fn serialize_position(&mut self, pos: Position) -> bool {
+        self.write_bytes(&encode_position(pos))
+    }
+
+    /// Serializes a `Visual` state as 32 big-endian bytes.
+    #[inline]
+    pub fn serialize_visual(&mut self, visual: VisualArea) -> bool {
+        self.write_bytes(&encode_visual(visual))
+    }
+}
+
+/// An undo file that is read.
+pub struct UndoReader {
+    file: BufReader<File>,
+    /// The text that was read last, for the next one to use its memory.
+    text: Vec<u8>,
+}
+
+impl UndoReader {
+    pub fn new(file: File) -> Self {
+        Self {
+            file: BufReader::new(file),
+            text: Vec::new(),
+        }
+    }
+
     /// Reads a fixed-width big-endian integer from the stream, returning `-1` on EOF.
     #[inline]
     pub fn read_number(&mut self, width: NumberWidth) -> i64 {
+        let len = match width {
+            NumberWidth::U32 => 4,
+            NumberWidth::U16 => 2,
+            NumberWidth::U8 => 1,
+            NumberWidth::I64Time => 8,
+        };
+        let mut bytes = [0; 8];
+        if self.file.read_exact(&mut bytes[8 - len..]).is_err() {
+            return -1;
+        }
+        let number = i64::from_be_bytes(bytes);
         match width {
-            NumberWidth::U32 => i64::from(retired::read_number_stream(self.stream, 4) as i32),
-            NumberWidth::U16 => i64::from(retired::read_number_stream(self.stream, 2) as i32),
-            NumberWidth::U8 => retired::read_number_stream(self.stream, 1),
-            NumberWidth::I64Time => retired::read_number_stream(self.stream, 8),
+            NumberWidth::U32 => i64::from(number as i32),
+            _ => number,
         }
     }
 
@@ -128,35 +163,22 @@ impl BufferInfo {
     /// Reads `buf.len()` bytes from the stream; on short read or error, zeros the entire buffer.
     #[inline]
     pub fn read_exact_or_zero(&mut self, buf: &mut [u8]) -> bool {
-        // SAFETY: `self.stream` is a live readable `FILE*` and `buf` is a writable slice.
-        let success =
-            unsafe { retired::fread(buf.as_mut_ptr().cast(), buf.len(), 1, self.stream) == 1 };
+        let success = self.file.read_exact(buf).is_ok();
         if !success {
             buf.fill(0);
         }
         success
     }
 
-    /// Allocates a NUL-terminated Native string of `len` bytes and fills it from the stream.
-    /// Returns null on read failure (freeing the allocation).
-    pub fn read_string(&mut self, len: usize) -> *mut u8 {
-        let mut long = Vec::new();
-        if len > STRING_CHUNK && !self.read_long(&mut long, len) {
-            return ptr::null_mut();
-        }
-        // SAFETY: `reovim_xmallocz(len)` returns a writable Native allocation of `len + 1` bytes
-        // with trailing NUL, and `reovim_xfree` releases it on read failure.
-        unsafe {
-            let text = allocation::reovim_xmallocz(len).cast::<u8>();
-            let slice = core::slice::from_raw_parts_mut(text, len);
-            if !long.is_empty() {
-                slice.copy_from_slice(&long);
-            } else if len > 0 && !self.read_exact_or_zero(slice) {
-                allocation::reovim_xfree(text.cast());
-                return ptr::null_mut();
-            }
-            text
-        }
+    /// Reads a text of `len` bytes; `None` when the file does not have them.
+    pub fn read_string(&mut self, len: usize) -> Option<HeapText> {
+        let mut text = core::mem::take(&mut self.text);
+        text.clear();
+        let found = self
+            .read_long(&mut text, len)
+            .then(|| HeapText::copy_of(&text));
+        self.text = text;
+        found
     }
 
     /// Reads `len` bytes into `text`, which grows only as far as the file has the bytes: a damaged
@@ -172,12 +194,6 @@ impl BufferInfo {
         true
     }
 
-    /// Serializes a `Position` as 12 big-endian bytes.
-    #[inline]
-    pub fn serialize_position(&mut self, pos: Position) -> bool {
-        self.write_bytes(&encode_position(pos))
-    }
-
     /// Deserializes a `Position`, clamping negative/EOF coordinates to zero.
     #[inline]
     pub fn unserialize_position(&mut self) -> Position {
@@ -187,20 +203,14 @@ impl BufferInfo {
         clamp_position(line, col, extra)
     }
 
-    /// Serializes a `Visual` state as 32 big-endian bytes.
-    #[inline]
-    pub fn serialize_visual(&mut self, visual: Visual) -> bool {
-        self.write_bytes(&encode_visual(visual))
-    }
-
     /// Deserializes a `Visual` state, preserving Native EOF/signed coordinate policies.
     #[inline]
-    pub fn unserialize_visual(&mut self) -> Visual {
+    pub fn unserialize_visual(&mut self) -> VisualArea {
         let start = self.unserialize_position();
         let end = self.unserialize_position();
         let mode = self.read_i32(NumberWidth::U32);
         let column = self.read_i32(NumberWidth::U32);
-        Visual {
+        VisualArea {
             start,
             end,
             mode,
@@ -231,7 +241,7 @@ mod tests {
             extra: 3,
         };
         assert_eq!(encode_position(p1), [0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 3]);
-        let v = Visual {
+        let v = VisualArea {
             start: p1,
             end: Position {
                 line: 11,

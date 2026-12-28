@@ -1291,12 +1291,12 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
         bytes + large_file::old_sizes(b, uncounted)
     });
     let virt_blocks = b.extmark_meta()[0];
-    let old = b.read(buf_fields::U_CURHEAD);
-    let u = if old.is_null() {
-        b.read(buf_fields::U_NEWHEAD)
-    } else {
-        old
-    };
+    let undo_step = b
+        .read(buf_fields::U_CURHEAD)
+        .or(b.read(buf_fields::U_NEWHEAD));
+    let extmark_size = crate::storage::undo::with_steps(|steps| {
+        steps.get(undo_step).map(|header| header.extmarks.len())
+    });
     let mut pairs = vec![
         helpers::pair(c"flush_count", helpers::integer(flush_count as i64)),
         helpers::pair(c"current_lnum", helpers::integer(current_lnum as i64)),
@@ -1305,10 +1305,7 @@ fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
         helpers::pair(c"dirty_bytes2", helpers::integer(dirty_bytes2 as i64)),
         helpers::pair(c"virt_blocks", helpers::integer(virt_blocks as i64)),
     ];
-    if !u.is_null() {
-        // SAFETY: `u` is a live undo header on the main thread.
-        let header = unsafe { &*u.cast::<crate::storage::undo::Header>() };
-        let extmark_size = header.extmarks.len();
+    if let Some(extmark_size) = extmark_size {
         pairs.push(helpers::pair(
             c"uhp_extmark_size",
             helpers::integer(extmark_size as i64),

@@ -149,7 +149,7 @@ pub mod window_consts;
 
 /// Buffer cursor/match position (`pos_T` ABI: 1-based `line`, 0-based byte `col`, `coladd`).
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Position {
     pub line: i32,
     pub col: i32,
@@ -178,6 +178,16 @@ impl MarkView {
         top_offset: i32::MAX,
         skipcol: 0,
     };
+}
+
+/// nvim's `visualinfo_T`: where Visual mode was last, to start it again there.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VisualArea {
+    pub start: Position,
+    pub end: Position,
+    pub mode: i32,
+    pub column: i32,
 }
 
 #[repr(C)]

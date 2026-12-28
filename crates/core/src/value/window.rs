@@ -1094,10 +1094,7 @@ pub fn win_execute_after(ctx: &mut ExecuteContext) {
         && let Some(cur_buf) = host::curbuf_live()
     {
         let mut visual = reovim_base::editor_globals::VISUAL.get();
-        // SAFETY: `cur_buf` is the live current buffer; `visual` is a local position.
-        unsafe {
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos(cur_buf.as_ptr(), &mut visual);
-        }
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos(cur_buf, &mut visual);
         reovim_base::editor_globals::VISUAL.set(visual);
     }
 }

@@ -566,7 +566,6 @@ pub const CMDPREVIEW_FIRST_BUFFER: i32 = 1;
 /// `CMOD_NOSWAPFILE`
 pub const CMDPREVIEW_NO_SWAP: i32 = 8192;
 /// `offsetof(u_header_T,uh_next.ptr)`
-pub const CMDPREVIEW_UNDO_NEXT: usize = 0;
 /// `kOptInccommand`
 pub const CMDPREVIEW_OPTION_INDEX: i32 = 144;
 /// `EX_PREVIEW`

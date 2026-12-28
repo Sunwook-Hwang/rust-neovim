@@ -1,5 +1,7 @@
-//! Persistent undo file controllers compose the Rust record and tree kernels.
+//! Writes the undo steps of a buffer to its undo file, and reads them back.
 use super::{codec, io, metadata, retired, *};
+use reovim_base::text_file::path_of;
+use std::{fs::File, io::Read};
 
 /// Sanitizes file permissions for an undofile, defaulting to `0o600` on error and masking to `0o666`.
 #[inline]
@@ -19,7 +21,7 @@ fn should_fsync(buf_fsync: i32, global_fsync: i32) -> bool {
 }
 
 /// Reads the TLV extra-fields section of a buffer undofile header and returns `save_nr_last`.
-fn read_buffer_extra_fields(stream: &mut io::BufferInfo) -> i32 {
+fn read_buffer_extra_fields(stream: &mut io::UndoReader) -> i32 {
     let mut saved = 0;
     loop {
         let len = stream.read_i32(io::NumberWidth::U8);
@@ -45,39 +47,36 @@ struct HeaderSeqEntry {
     links: [i32; 4],
 }
 
-/// Shows every header of the undo tree of `buf` to `visit`, until that returns false.
-fn visit_headers(buf: LiveBuffer<'_>, mut visit: impl FnMut(&mut Header) -> bool) -> bool {
+/// Shows every step of the undo tree of `buf` to `visit`, until that returns false. The steps are not
+/// borrowed while `visit` runs.
+fn visit_steps(buf: LiveBuffer<'_>, mut visit: impl FnMut(UndoStepId) -> bool) -> bool {
     let mark = retired::next_lastmark();
-    let mut at = buf.read(buf::U_OLDHEAD).cast::<Header>();
-    // SAFETY: the headers of a live buffer are linked by valid or null pointers, and nobody else
-    // holds one of them on the main thread.
-    unsafe {
-        while let Some(header) = at.as_mut() {
-            if header.walk != mark {
-                header.walk = mark;
-                if !visit(header) {
-                    return false;
-                }
-            }
-            let unseen = |link: *mut Header| link.as_ref().is_some_and(|to| to.walk != mark);
-            at = if unseen(header.previous.pointer) {
-                header.previous.pointer
-            } else if unseen(header.alternate.pointer) {
-                header.alternate.pointer
-            } else if header.alternate_previous.pointer.is_null() {
-                header.next.pointer
-            } else {
-                header.alternate_previous.pointer
-            };
+    let mut at = buf.read(buf::U_OLDHEAD);
+    while let Some(step) = at {
+        let first_time = steps::with_step_mut(at, |header| {
+            core::mem::replace(&mut header.walk, mark) != mark
+        });
+        if first_time == Some(true) && !visit(step) {
+            return false;
         }
+        at = with_steps(|steps| steps.walk_on(steps.get(at)?, mark));
     }
     true
 }
 
+/// Finds out the old sizes that the notes of `step` about marks have left open.
+fn count_step(buf: LiveBuffer<'_>, step: UndoStepId) {
+    let notes = steps::with_step_mut(Some(step), |header| core::mem::take(&mut header.extmarks));
+    if let Some(mut notes) = notes {
+        extmark::count_old_sizes(buf, &mut notes);
+        steps::with_step_mut(Some(step), |header| header.extmarks = notes);
+    }
+}
+
 /// Finds out every old size that the undo tree of `buf` has left open.
 pub(super) fn count_all_old_sizes(buf: LiveBuffer<'_>) {
-    visit_headers(buf, |header| {
-        extmark::count_old_sizes(buf, &mut header.extmarks);
+    visit_steps(buf, |step| {
+        count_step(buf, step);
         true
     });
 }
@@ -111,18 +110,16 @@ fn headers_form_tree(links: &[[Option<usize>; 4]], [old, new, _]: [Option<usize>
 type ResolvedHeaderLinks = (Vec<[Option<usize>; 4]>, [Option<usize>; 3]);
 
 fn resolve_header_links(
-    entries: &[Option<HeaderSeqEntry>],
+    entries: &[HeaderSeqEntry],
     roots: [i32; 3],
 ) -> Result<ResolvedHeaderLinks, &'static CStr> {
     let heads = entries.len();
     let sequences = if heads >= 32 {
         let mut map = std::collections::HashMap::<i32, (usize, bool)>::with_capacity(heads);
         for (index, entry) in entries.iter().enumerate() {
-            if let Some(entry) = entry {
-                map.entry(entry.seq)
-                    .and_modify(|slot| slot.1 = true)
-                    .or_insert((index, false));
-            }
+            map.entry(entry.seq)
+                .and_modify(|slot| slot.1 = true)
+                .or_insert((index, false));
         }
         Some(map)
     } else {
@@ -133,16 +130,13 @@ fn resolve_header_links(
     let mut root_indices = [None; 3];
 
     for (i, entry) in entries.iter().enumerate() {
-        let Some(entry) = entry else {
-            continue;
-        };
         let duplicate = if let Some(map) = &sequences {
             map[&entry.seq].1
         } else {
             entries
                 .iter()
                 .enumerate()
-                .any(|(j, other)| j != i && matches!(other, Some(other) if other.seq == entry.seq))
+                .any(|(j, other)| j != i && other.seq == entry.seq)
         };
         if duplicate {
             return Err(c"duplicate uh_seq");
@@ -153,9 +147,10 @@ fn resolve_header_links(
                     .map(|&(index, _)| index)
                     .filter(|&index| index != i)
             } else {
-                entries.iter().enumerate().find_map(|(j, other)| {
-                    (j != i && matches!(other, Some(other) if other.seq == seq)).then_some(j)
-                })
+                entries
+                    .iter()
+                    .enumerate()
+                    .find_map(|(j, other)| (j != i && other.seq == seq).then_some(j))
             };
         }
         for (slot, root_seq) in root_indices.iter_mut().zip(roots) {
@@ -210,13 +205,67 @@ pub fn reovim_undo_corruption(tag: &CStr, name: &CStr) {
     retired::file_message(Message::Corrupted { tag, name });
 }
 
-/// The text at `text`, `None` when null.
-///
-/// # Safety
-/// `text` is null or NUL-terminated, and stays unchanged while the result is used.
-unsafe fn cstr_opt<'a>(text: *const u8) -> Option<&'a CStr> {
-    // SAFETY: The caller's contract.
-    (!text.is_null()).then(|| unsafe { CStr::from_ptr(text.cast()) })
+/// Whether the new undo file can take the place of the one at `filename`: it is one that we wrote.
+fn is_undo_file(mut existing: &File) -> bool {
+    let mut magic = [0u8; 9];
+    existing.read_exact(&mut magic).is_ok() && magic == io::MAGIC
+}
+
+/// Makes the undo file, which must not be there yet: no link at its place is followed.
+fn create(filename: &CStr, perm: i32) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, perm.cast_unsigned());
+    #[cfg(not(unix))]
+    let _ = perm;
+    options.open(path_of(filename))
+}
+
+/// Gives the undo file the group of the text file.
+fn take_group(original: &CStr, filename: &CStr, file: &File, perm: i32) {
+    #[cfg(unix)]
+    retired::file_group(
+        original,
+        filename,
+        std::os::fd::AsRawFd::as_raw_fd(file),
+        perm,
+    );
+    #[cfg(not(unix))]
+    let _ = (original, filename, file, perm);
+}
+
+fn sync(file: &File) -> bool {
+    #[cfg(unix)]
+    return retired::os_fsync(std::os::fd::AsRawFd::as_raw_fd(file)) == 0;
+    #[cfg(not(unix))]
+    file.sync_all().is_ok()
+}
+
+/// Writes all of the undo tree of `buf`; false when that failed.
+fn write_tree(file: File, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
+    let mut info = io::UndoWriter::new(file);
+    if !codec::serialize_buffer(&mut info, buf, hash) {
+        return false;
+    }
+    let written = visit_steps(buf, |step| {
+        count_step(buf, step);
+        with_steps(|steps| {
+            steps
+                .get(Some(step))
+                .is_some_and(|header| codec::serialize_header(&mut info, steps, header))
+        })
+    });
+    if !written {
+        return false;
+    }
+    let mut is_written = info.write_number(io::END_MAGIC, 2);
+    if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync())
+        && info.flushed().is_some_and(|file| !sync(file))
+    {
+        is_written = false;
+    }
+    is_written
 }
 
 /// `:wundo {name}`, or with no name what 'undofile' writes next to the file: `hash` is that of the
@@ -227,284 +276,267 @@ pub fn reovim_undo_write_file(
     buf: LiveBuffer<'_>,
     hash: &[u8; 32],
 ) {
-    // SAFETY: the names, the undo tree and the lines are those of a live buffer.
-    unsafe {
-        let original = buf.read_cstr(buf::FULL_NAME);
-        let chosen = match given {
-            Some(_) => None,
-            None => original
-                .as_deref()
-                .and_then(|original| metadata::file_name(original, false)),
-        };
-        let Some(filename) = given.or(chosen.as_deref()) else {
-            if reovim_base::live_state::verbose() > 0 {
-                message(Message::CannotWriteInUndodir, true);
-            }
-            return;
-        };
-        // A labeled scope keeps the original single cleanup boundary and ordering.
-        'write: {
-            let perm = sanitize_undo_perm(original.as_deref().map_or(0o600, retired::os_getperm));
-            if retired::os_path_exists(filename) {
-                if given.is_none() || !force {
-                    let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
-                    if fd < 0 {
-                        if given.is_some() || reovim_base::live_state::verbose() > 0 {
-                            message(Message::CannotReadExisting(filename), given.is_none());
-                        }
-                        break 'write;
-                    }
-                    let mut magic = [0u8; 9];
-                    let len = crate::filesystem_descriptors::read_eintr_slice(fd, &mut magic);
-                    retired::close(fd);
-                    if len < 9 || magic != io::MAGIC {
-                        if given.is_some() || reovim_base::live_state::verbose() > 0 {
-                            message(Message::NotAnUndoFile(filename), given.is_none());
-                        }
-                        break 'write;
-                    }
+    let original = buf.read_cstr(buf::FULL_NAME);
+    let chosen = match given {
+        Some(_) => None,
+        None => original
+            .as_deref()
+            .and_then(|original| metadata::file_name(original, false)),
+    };
+    let verbose = || reovim_base::live_state::verbose() > 0;
+    let Some(filename) = given.or(chosen.as_deref()) else {
+        if verbose() {
+            message(Message::CannotWriteInUndodir, true);
+        }
+        return;
+    };
+    let perm = sanitize_undo_perm(original.as_deref().map_or(0o600, retired::os_getperm));
+    if retired::os_path_exists(filename) {
+        if given.is_none() || !force {
+            let refused = match File::open(path_of(filename)) {
+                Err(_) => Some(Message::CannotReadExisting(filename)),
+                Ok(existing) if !is_undo_file(&existing) => Some(Message::NotAnUndoFile(filename)),
+                Ok(_) => None,
+            };
+            if let Some(refused) = refused {
+                if given.is_some() || verbose() {
+                    message(refused, given.is_none());
                 }
-                retired::os_remove(filename);
-            }
-            if buf.read(buf::U_NUMHEAD) == 0 && buf.text_ptr(buf::U_LINE_PTR).is_null() {
-                if reovim_base::live_state::verbose() > 0 {
-                    message(Message::SkippingEmptyWrite, false);
-                }
-                break 'write;
-            }
-            let fd = retired::os_open(filename, retired::WRITE_FLAGS, perm);
-            if fd < 0 {
-                message(Message::CannotOpenForWrite(filename), false);
-                break 'write;
-            }
-            retired::os_setperm(filename, perm);
-            if reovim_base::live_state::verbose() > 0 {
-                message(Message::WritingFile(filename), true);
-            }
-            if let Some(original) = &original {
-                retired::file_group(original, filename, fd, perm);
-            }
-            let fp = retired::fdopen(fd, c"w".as_ptr().cast());
-            if fp.is_null() {
-                message(Message::CannotOpenForWrite(filename), false);
-                retired::close(fd);
-                retired::os_remove(filename);
-                break 'write;
-            }
-            undo_sync(true);
-            let mut info = io::BufferInfo::new(buf.as_ptr(), fp);
-            let mut write_ok = false;
-            'encode: {
-                if !codec::serialize_buffer(&mut info, buf, hash) {
-                    break 'encode;
-                }
-                let written = visit_headers(buf, |header| {
-                    extmark::count_old_sizes(buf, &mut header.extmarks);
-                    codec::serialize_header(&mut info, header)
-                });
-                if !written {
-                    break 'encode;
-                }
-                write_ok = info.write_number(io::END_MAGIC, 2);
-                if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync())
-                    && retired::fflush(fp) == 0
-                    && retired::os_fsync(fd) != 0
-                {
-                    write_ok = false;
-                }
-            }
-            retired::fclose(fp);
-            if !write_ok {
-                message(Message::WriteError(filename), false);
-            }
-            if let Some(original) = &original {
-                retired::file_acl(original, filename);
+                return;
             }
         }
+        retired::os_remove(filename);
+    }
+    if buf.read(buf::U_NUMHEAD) == 0 && buf.read_cstr(buf::U_LINE_PTR).is_none() {
+        if verbose() {
+            message(Message::SkippingEmptyWrite, false);
+        }
+        return;
+    }
+    let Ok(file) = create(filename, perm) else {
+        message(Message::CannotOpenForWrite(filename), false);
+        return;
+    };
+    retired::os_setperm(filename, perm);
+    if verbose() {
+        message(Message::WritingFile(filename), true);
+    }
+    if let Some(original) = &original {
+        take_group(original, filename, &file, perm);
+    }
+    undo_sync(true);
+    if !write_tree(file, buf, hash) {
+        message(Message::WriteError(filename), false);
+    }
+    if let Some(original) = &original {
+        retired::file_acl(original, filename);
     }
 }
 
-/// # Safety
-/// Digest contains 32 bytes; optional filenames and file services obey Native contracts.
-pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
-    // SAFETY: Caller guarantees `hash` points to 32 readable bytes and `name`/`original` are
-    // null or NUL-terminated.
-    unsafe {
-        let given = cstr_opt(name);
-        let chosen = match given {
-            Some(_) => None,
-            None => cstr_opt(
-                current_live_mut()
-                    .as_ref()
-                    .text_ptr(buf::FULL_NAME)
-                    .cast_const(),
-            )
-            .and_then(|full| metadata::file_name(full, true)),
-        };
-        let Some(filename) = given.or(chosen.as_deref()) else {
-            return;
-        };
-        if given.is_none()
-            && cstr_opt(original).is_some_and(|text| !retired::owner_matches(text, filename))
-        {
-            if reovim_base::live_state::verbose() > 0 {
-                message(Message::OwnerDiffers(filename), true);
-            }
-            return;
-        }
-        if reovim_base::live_state::verbose() > 0 {
-            message(Message::ReadingFile(filename), true);
-        }
-        let fp = retired::os_fopen(filename.as_ptr().cast(), c"r".as_ptr().cast());
-        let mut table: Vec<*mut Header> = Vec::new();
-        let mut line = ptr::null_mut();
-        let mut accepted = false;
-        'read: {
-            if fp.is_null() {
-                if !name.is_null() || reovim_base::live_state::verbose() > 0 {
-                    message(Message::CannotOpenForRead(filename), false);
-                }
-                break 'read;
-            }
-            let mut info = io::BufferInfo::new(current(), fp);
-            let mut magic = [0u8; 9];
-            if !info.read_exact_or_zero(&mut magic) || magic != io::MAGIC {
-                message(Message::ReadNotUndoFile(filename), false);
-                break 'read;
-            }
-            if info.read_i32(io::NumberWidth::U16) != i32::from(io::VERSION) {
-                message(Message::IncompatibleFile(filename), false);
-                break 'read;
-            }
-            let mut digest = [0u8; 32];
-            if !info.read_exact_or_zero(&mut digest) {
-                reovim_undo_corruption(c"hash", filename);
-                break 'read;
-            }
-            let count = info.read_i32(io::NumberWidth::U32);
-            if core::slice::from_raw_parts(hash, 32) != digest
-                || count != current_live_mut().as_ref().line_count()
-            {
-                if reovim_base::live_state::verbose() > 0 || !name.is_null() {
-                    message(Message::ContentsChanged, name.is_null());
-                }
-                break 'read;
-            }
-            let len = info.read_i32(io::NumberWidth::U32);
-            if len < 0 {
-                break 'read;
-            }
-            if len > 0 {
-                line = info.read_string(len as usize);
-            }
-            let line_number = info.read_i32(io::NumberWidth::U32);
-            let column = info.read_i32(io::NumberWidth::U32);
-            if line_number < 0 || column < 0 {
-                reovim_undo_corruption(c"line lnum/col", filename);
-                break 'read;
-            }
-            let mut sequence = [0i32; 6];
-            for n in &mut sequence {
-                *n = info.read_i32(io::NumberWidth::U32);
-            }
-            let [old, new, cur, heads, last, current_sequence] = sequence;
-            let time = info.read_number(io::NumberWidth::I64Time);
-            let saved = read_buffer_extra_fields(&mut info);
-            if heads > 0 {
-                table.reserve((heads as usize).min(65_536));
-            }
-            let mut marker = info.read_i32(io::NumberWidth::U16);
-            while marker == io::HEADER_MAGIC {
-                if (table.len() as i32) >= heads {
-                    reovim_undo_corruption(c"num_head too small", filename);
-                    break 'read;
-                }
-                let header = codec::unserialize_header(&mut info, filename);
-                if header.is_null() {
-                    break 'read;
-                }
-                table.push(header);
-                marker = info.read_i32(io::NumberWidth::U16);
-            }
-            if (table.len() as i32) != heads {
-                reovim_undo_corruption(c"num_head", filename);
-                break 'read;
-            }
-            if marker != io::END_MAGIC as i32 {
-                reovim_undo_corruption(c"end marker", filename);
-                break 'read;
-            }
-            let seq_entries: Vec<Option<HeaderSeqEntry>> = table
-                .iter()
-                .map(|&header| {
-                    (!header.is_null()).then(|| HeaderSeqEntry {
-                        seq: (*header).sequence,
-                        links: [
-                            (*header).next.sequence,
-                            (*header).previous.sequence,
-                            (*header).alternate.sequence,
-                            (*header).alternate_previous.sequence,
-                        ],
-                    })
-                })
-                .collect();
-            let (resolved_links, root_indices) =
-                match resolve_header_links(&seq_entries, [old, new, cur]) {
-                    Ok(res) => res,
-                    Err(tag) => {
-                        reovim_undo_corruption(tag, filename);
-                        break 'read;
-                    }
-                };
-            for (&header, links) in table.iter().zip(resolved_links.iter()) {
-                if header.is_null() {
-                    continue;
-                }
-                let target_ptrs = links.map(|opt| opt.map_or(ptr::null_mut(), |j| table[j]));
-                (*header).next.pointer = target_ptrs[0];
-                (*header).previous.pointer = target_ptrs[1];
-                (*header).alternate.pointer = target_ptrs[2];
-                (*header).alternate_previous.pointer = target_ptrs[3];
-            }
-            let mut buf = current_live_mut();
-            undo_block_free(&mut buf);
-            for (offset, index) in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
-                .into_iter()
-                .zip(root_indices)
-            {
-                buf.write(
-                    offset,
-                    index.map_or(ptr::null_mut(), |idx| table[idx].cast()),
-                );
-            }
-            let line = (!line.is_null()).then(|| OptionText::from_raw(line));
-            buf.set_text(buf::U_LINE_PTR, line);
-            buf.write(buf::U_LINE_LNUM, line_number);
-            buf.write(buf::U_LINE_COLNR, column);
-            buf.write(buf::U_NUMHEAD, heads);
-            buf.write(buf::U_SEQ_LAST, last);
-            buf.write(buf::U_SEQ_CUR, current_sequence);
-            buf.write(buf::U_TIME_CUR, time);
-            buf.write(buf::U_SAVE_NR_LAST, saved);
-            buf.write(buf::U_SAVE_NR_CUR, saved);
-            buf.write(buf::UNDO_SYNCED, true);
-            if !name.is_null() {
-                message(Message::FinishedReading(filename), false);
-            }
-            accepted = true;
-        }
-        if !accepted {
-            allocation::reovim_xfree(line.cast());
-            for p in table {
-                if !p.is_null() {
-                    reovim_undo_free_header_data(p);
-                }
-            }
-        }
-        if !fp.is_null() {
-            retired::fclose(fp);
-        }
+/// What an undo file says about its buffer, and the steps in it.
+struct ReadTree {
+    line: Option<HeapText>,
+    line_number: i32,
+    column: i32,
+    last: i32,
+    current: i32,
+    time: i64,
+    saved: i32,
+    steps: Vec<codec::ReadStep>,
+    links: Vec<[Option<usize>; 4]>,
+    roots: [Option<usize>; 3],
+}
+
+/// Reads the undo file `filename` for a buffer with `line_count` lines whose text has the digest
+/// `hash`. `None` when it is not for that text or is damaged; the user knows then, but that a changed
+/// text is no news when the file was not `asked` for.
+fn read_tree(
+    file: File,
+    filename: &CStr,
+    hash: &[u8; 32],
+    line_count: i32,
+    asked: bool,
+) -> Option<ReadTree> {
+    let damaged = |tag| {
+        reovim_undo_corruption(tag, filename);
+        None
+    };
+    let mut info = io::UndoReader::new(file);
+    let mut magic = [0u8; 9];
+    if !info.read_exact_or_zero(&mut magic) || magic != io::MAGIC {
+        message(Message::ReadNotUndoFile(filename), false);
+        return None;
     }
+    if info.read_i32(io::NumberWidth::U16) != i32::from(io::VERSION) {
+        message(Message::IncompatibleFile(filename), false);
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    if !info.read_exact_or_zero(&mut digest) {
+        return damaged(c"hash");
+    }
+    let count = info.read_i32(io::NumberWidth::U32);
+    if *hash != digest || count != line_count {
+        if reovim_base::live_state::verbose() > 0 || asked {
+            message(Message::ContentsChanged, !asked);
+        }
+        return None;
+    }
+    let len = info.read_i32(io::NumberWidth::U32);
+    if len < 0 {
+        return None;
+    }
+    let line = if len > 0 {
+        info.read_string(len as usize)
+    } else {
+        None
+    };
+    let line_number = info.read_i32(io::NumberWidth::U32);
+    let column = info.read_i32(io::NumberWidth::U32);
+    if line_number < 0 || column < 0 {
+        return damaged(c"line lnum/col");
+    }
+    let [old, new, cur, heads, last, current] =
+        [(); 6].map(|()| info.read_i32(io::NumberWidth::U32));
+    let time = info.read_number(io::NumberWidth::I64Time);
+    let saved = read_buffer_extra_fields(&mut info);
+    let mut steps = Vec::with_capacity(heads.clamp(0, 65_536) as usize);
+    let mut marker = info.read_i32(io::NumberWidth::U16);
+    while marker == io::HEADER_MAGIC {
+        if steps.len() as i32 >= heads {
+            return damaged(c"num_head too small");
+        }
+        steps.push(codec::unserialize_header(&mut info, filename)?);
+        marker = info.read_i32(io::NumberWidth::U16);
+    }
+    if steps.len() as i32 != heads {
+        return damaged(c"num_head");
+    }
+    if marker != io::END_MAGIC as i32 {
+        return damaged(c"end marker");
+    }
+    let entries: Vec<HeaderSeqEntry> = steps
+        .iter()
+        .map(|step| HeaderSeqEntry {
+            seq: step.header.sequence,
+            links: step.neighbours,
+        })
+        .collect();
+    match resolve_header_links(&entries, [old, new, cur]) {
+        Ok((links, roots)) => Some(ReadTree {
+            line,
+            line_number,
+            column,
+            last,
+            current,
+            time,
+            saved,
+            steps,
+            links,
+            roots,
+        }),
+        Err(tag) => damaged(tag),
+    }
+}
+
+/// Makes `read` the undo tree of `buf` in place of the one that it has.
+fn take_tree(buf: &mut LiveBufferMut<'_>, read: ReadTree) {
+    undo_block_free(buf);
+    let count = read.steps.len() as i32;
+    let roots = steps::with_steps_mut(|steps| {
+        let ids: Vec<UndoStepId> = read
+            .steps
+            .into_iter()
+            .map(|step| steps.insert(step.header))
+            .collect();
+        let id_of = |index: Option<usize>| index.map(|index| ids[index]);
+        for (&id, links) in ids.iter().zip(read.links) {
+            if let Some(header) = steps.get_mut(Some(id)) {
+                [
+                    header.next,
+                    header.previous,
+                    header.alternate,
+                    header.alternate_previous,
+                ] = links.map(id_of);
+            }
+        }
+        read.roots.map(id_of)
+    });
+    for (head, step) in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
+        .into_iter()
+        .zip(roots)
+    {
+        buf.write(head, step);
+    }
+    let line = read.line.map(|line| OptionText::copy_of(line.to_bytes()));
+    buf.set_text(buf::U_LINE_PTR, line);
+    buf.write(buf::U_LINE_LNUM, read.line_number);
+    buf.write(buf::U_LINE_COLNR, read.column);
+    buf.write(buf::U_NUMHEAD, count);
+    buf.write(buf::U_SEQ_LAST, read.last);
+    buf.write(buf::U_SEQ_CUR, read.current);
+    buf.write(buf::U_TIME_CUR, read.time);
+    buf.write(buf::U_SAVE_NR_LAST, read.saved);
+    buf.write(buf::U_SAVE_NR_CUR, read.saved);
+    buf.write(buf::UNDO_SYNCED, true);
+}
+
+/// `:rundo {name}`, or with no name what 'undofile' reads for the current buffer, whose file is
+/// `original`: `hash` is the digest of the text.
+pub fn read_undo_file(given: Option<&CStr>, hash: &[u8; 32], original: Option<&CStr>) {
+    let verbose = || reovim_base::live_state::verbose() > 0;
+    let full = current_live_mut().read_cstr(buf::FULL_NAME);
+    let chosen = match given {
+        Some(_) => None,
+        None => full
+            .as_deref()
+            .and_then(|full| metadata::file_name(full, true)),
+    };
+    let Some(filename) = given.or(chosen.as_deref()) else {
+        return;
+    };
+    if given.is_none() && original.is_some_and(|text| !retired::owner_matches(text, filename)) {
+        if verbose() {
+            message(Message::OwnerDiffers(filename), true);
+        }
+        return;
+    }
+    if verbose() {
+        message(Message::ReadingFile(filename), true);
+    }
+    let Ok(file) = File::open(path_of(filename)) else {
+        if given.is_some() || verbose() {
+            message(Message::CannotOpenForRead(filename), false);
+        }
+        return;
+    };
+    let line_count = current_live_mut().as_ref().line_count();
+    let Some(tree) = read_tree(file, filename, hash, line_count, given.is_some()) else {
+        return;
+    };
+    take_tree(&mut current_live_mut(), tree);
+    if given.is_some() {
+        message(Message::FinishedReading(filename), false);
+    }
+}
+
+/// Reads the undo file of the current buffer for the text and the name of `buf`.
+pub fn read_for(buf: LiveBuffer<'_>) {
+    let name = buf.read_cstr(buf::FNAME);
+    read_undo_file(None, &metadata::text_hash(buf), name.as_deref());
+}
+
+/// [`read_undo_file`] for callers with C strings.
+///
+/// # Safety
+/// `hash` points to 32 bytes; `name` and `original` are null or NUL-terminated and stay unchanged.
+pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8) {
+    // SAFETY: the caller's contract.
+    let (given, hash, original) = unsafe {
+        let text = |text: *const u8| (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
+        (text(name), &*hash.cast::<[u8; 32]>(), text(original))
+    };
+    read_undo_file(given, hash, original);
 }
 
 #[cfg(test)]
@@ -524,14 +556,14 @@ mod tests {
     #[test]
     fn resolve_header_links_small_and_large_trees() {
         let entries = vec![
-            Some(HeaderSeqEntry {
+            HeaderSeqEntry {
                 seq: 1,
                 links: [0, 2, 0, 0],
-            }),
-            Some(HeaderSeqEntry {
+            },
+            HeaderSeqEntry {
                 seq: 2,
                 links: [1, 0, 0, 0],
-            }),
+            },
         ];
         let (links, roots) = resolve_header_links(&entries, [1, 2, 0]).unwrap();
         assert_eq!(links[0], [None, Some(1), None, None]);
@@ -540,24 +572,22 @@ mod tests {
 
         // Duplicate sequence detection
         let dup = vec![
-            Some(HeaderSeqEntry {
+            HeaderSeqEntry {
                 seq: 5,
                 links: [0; 4],
-            }),
-            Some(HeaderSeqEntry {
+            },
+            HeaderSeqEntry {
                 seq: 5,
                 links: [0; 4],
-            }),
+            },
         ];
         assert_eq!(resolve_header_links(&dup, [0; 3]), Err(c"duplicate uh_seq"));
 
         // Large tree (>= 32) exercises HashMap path and self-link exclusion
-        let large: Vec<Option<HeaderSeqEntry>> = (1..=40)
-            .map(|seq| {
-                Some(HeaderSeqEntry {
-                    seq,
-                    links: [seq - 1, if seq < 40 { seq + 1 } else { 0 }, seq, 0],
-                })
+        let large: Vec<HeaderSeqEntry> = (1..=40)
+            .map(|seq| HeaderSeqEntry {
+                seq,
+                links: [seq - 1, if seq < 40 { seq + 1 } else { 0 }, seq, 0],
             })
             .collect();
         let (links, roots) = resolve_header_links(&large, [1, 40, 20]).unwrap();
@@ -570,12 +600,10 @@ mod tests {
     fn resolve_header_links_exceeds_i16_max_without_panicking() {
         let count = i16::MAX as usize + 100;
         let last_seq = count as i32;
-        let entries: Vec<Option<HeaderSeqEntry>> = (1..=count as i32)
-            .map(|seq| {
-                Some(HeaderSeqEntry {
-                    seq,
-                    links: [seq - 1, if seq < last_seq { seq + 1 } else { 0 }, 0, 0],
-                })
+        let entries: Vec<HeaderSeqEntry> = (1..=count as i32)
+            .map(|seq| HeaderSeqEntry {
+                seq,
+                links: [seq - 1, if seq < last_seq { seq + 1 } else { 0 }, 0, 0],
             })
             .collect();
         let (links, roots) = resolve_header_links(&entries, [1, last_seq, last_seq]).unwrap();
@@ -595,7 +623,7 @@ mod tests {
         let resolve = |tree: &[(i32, [i32; 4])], roots| {
             let entries: Vec<_> = tree
                 .iter()
-                .map(|&(seq, links)| Some(HeaderSeqEntry { seq, links }))
+                .map(|&(seq, links)| HeaderSeqEntry { seq, links })
                 .collect();
             resolve_header_links(&entries, roots).map(|_| ())
         };

@@ -231,50 +231,21 @@ pub fn reovim_sha256_start(context: &mut Context) {
     context.total = [0; 2];
     context.state = INITIAL;
 }
-/// # Safety
-/// Context state and its buffered prefix are initialized; input is readable for
-/// length bytes. Native input/context non-overlap for memcpy is preserved.
-pub unsafe fn reovim_sha256_update(context: *mut Context, input: *const u8, length: usize) {
-    if length == 0 {
-        return;
-    }
-    // SAFETY: `context` is valid and `input` is readable for `length` bytes (non-overlapping).
-    let (ctx, slice) = unsafe { (&mut *context, core::slice::from_raw_parts(input, length)) };
-    sha256_update_slice(ctx, slice);
+/// Adds `input` to what `context` digests.
+#[inline]
+pub fn reovim_sha256_update(context: &mut Context, input: &[u8]) {
+    sha256_update_slice(context, input);
 }
 /// The digest of everything `context` was updated with since its start.
 pub fn reovim_sha256_finish(context: &mut Context) -> [u8; 32] {
     sha256_finish_digest(context)
 }
-/// # Safety
-/// Buffer and optional salt are readable for their lengths, host state is live
-/// and exclusively accessed on the native main thread. Return uses native static storage.
-pub unsafe fn reovim_sha256_bytes(
-    buffer: *const u8,
-    length: usize,
-    salt: *const u8,
-    salt_length: usize,
-) -> *const u8 {
+/// The digest of `text` in hexadecimal digits.
+pub fn sha256_hex(text: &[u8]) -> [u8; 64] {
     sha256_self_test_safe();
     let mut ctx = sha256_new();
-    // SAFETY: `buffer` is readable for `length` bytes, optional `salt` for `salt_length` bytes,
-    // and `SHA_HEX` is a thread-local buffer not re-entrantly aliased during `write_hex`.
-    unsafe {
-        if length != 0 {
-            sha256_update_slice(&mut ctx, core::slice::from_raw_parts(buffer, length));
-        }
-        if !salt.is_null() && salt_length != 0 {
-            sha256_update_slice(&mut ctx, core::slice::from_raw_parts(salt, salt_length));
-        }
-        let digest = sha256_finish_digest(&mut ctx);
-        SHA_HEX.with(|cell| {
-            let hex = &mut *cell.get();
-            write_hex(&digest, hex);
-            hex.as_ptr()
-        })
-    }
-}
-
-thread_local! {
-    static SHA_HEX: core::cell::UnsafeCell<[u8; 65]> = const { core::cell::UnsafeCell::new([0; 65]) };
+    sha256_update_slice(&mut ctx, text);
+    let mut hex = [0; 65];
+    write_hex(&sha256_finish_digest(&mut ctx), &mut hex);
+    core::array::from_fn(|at| hex[at])
 }

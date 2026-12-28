@@ -81,11 +81,7 @@ unsafe extern "C-unwind" {
     // --- undo & updates ---
     pub safe fn reovim_upcall_l2s_undo_current_changed() -> bool;
     pub safe fn reovim_upcall_l2s_undo_sync(force: bool);
-    pub fn reovim_upcall_l2s_undo_clear(b: *mut c_void);
-    pub fn reovim_upcall_l2s_undo_block_free(b: *mut c_void);
-    pub fn reovim_upcall_l2s_undo_hash(b: *mut c_void, hash: *mut u8);
-    pub fn reovim_upcall_l2s_undo_read_file(name: *mut u8, hash: *const u8, original: *const u8);
-    pub fn reovim_upcall_l2s_u_undo_and_forget(count: i32, event: bool) -> bool;
+    pub safe fn reovim_upcall_l2s_undo_reread(b: LiveBuffer<'_>);
     pub fn reovim_upcall_l2s_buf_is_changed(b: *mut c_void) -> bool;
     pub safe fn reovim_upcall_l2s_u_save(top: i32, bot: i32) -> i32;
     pub safe fn reovim_upcall_l2s_u_savesub(line: i32) -> i32;

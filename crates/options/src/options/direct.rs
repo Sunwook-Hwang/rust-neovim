@@ -215,9 +215,6 @@ pub(super) mod host_fns {
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed as buffer_is_changed;
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync as undo_sync;
-    host_forward!(read_undo(name: *mut u8, hash: *const u8, orig: *const u8) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_read_file);
-    host_forward!(cmdpreview_clear_undo(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear);
-    host_forward!(cmdpreview_free_blocks(b: *mut c_void) => crate::upcalls_l2_storage::reovim_upcall_l2s_undo_block_free);
     host_forward!(completion_current_line(line: i32) -> *mut u8 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get);
     host_forward!(cmdline_position_increase(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip);
     host_forward!(cmdline_position_decrease(lp: *mut Position) -> i32 => crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip);

@@ -47,7 +47,7 @@ macro_rules! e {
 e!(safe reovim_upcall_l5c_check_cursor, (a: W<'_>), c::check_cursor(a));
 e!(safe reovim_upcall_l5c_check_cursor_col, (a: W<'_>), c::check_cursor_col(a));
 e!(safe reovim_upcall_l5c_check_cursor_lnum, (a: W<'_>), c::check_cursor_lnum(a));
-e!(reovim_upcall_l5c_check_pos, (a: V, b: *mut Position), cr::entry_check_pos(a, b));
+e!(safe reovim_upcall_l5c_check_pos, (a: reovim_state::typed_refs::LiveBuffer<'_>, b: &mut Position), c::reovim_check_pos(a, b));
 e!(safe
     reovim_upcall_l5c_check_visual_pos,
     (),

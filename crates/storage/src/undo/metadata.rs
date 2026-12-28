@@ -52,29 +52,18 @@ fn munge_path_seps(
     out
 }
 
-/// # Safety
-/// Buffer and output digest are live; host describes pinned Native storage.
-pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `hash` points to 32 writable bytes.
-    unsafe {
-        let Some(buf) = LiveBuffer::find(b) else {
-            return;
-        };
-        let mut ctx = sha256::Context {
-            total: [0; 2],
-            state: [0; 8],
-            buffer: [0; 64],
-        };
-        sha256::reovim_sha256_start(&mut ctx);
-        let line_count = buf.line_count();
-        let mut n = 1;
-        while n <= line_count {
-            memline::with_buf_line_cstr(buf, n, |line| memline::sha256_update(&mut ctx, line));
-            n += 1;
-        }
-        hash.cast::<[u8; 32]>()
-            .write(sha256::reovim_sha256_finish(&mut ctx));
+/// The digest of the text of `buf`, by which an undo file knows its text.
+pub fn text_hash(buf: LiveBuffer<'_>) -> [u8; 32] {
+    let mut ctx = sha256::Context {
+        total: [0; 2],
+        state: [0; 8],
+        buffer: [0; 64],
+    };
+    sha256::reovim_sha256_start(&mut ctx);
+    for n in 1..=buf.line_count() {
+        memline::with_buf_line_cstr(buf, n, |line| sha256::reovim_sha256_update(&mut ctx, line));
     }
+    sha256::reovim_sha256_finish(&mut ctx)
 }
 
 /// `name` inside `directory`, with one separator between them.

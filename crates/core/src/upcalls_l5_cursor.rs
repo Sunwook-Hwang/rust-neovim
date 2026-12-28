@@ -13,7 +13,10 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l5c_check_cursor(a: W<'_>);
     pub safe fn reovim_upcall_l5c_check_cursor_col(a: W<'_>);
     pub safe fn reovim_upcall_l5c_check_cursor_lnum(a: W<'_>);
-    pub fn reovim_upcall_l5c_check_pos(a: V, b: *mut Position);
+    pub safe fn reovim_upcall_l5c_check_pos(
+        a: reovim_base::typed_refs::LiveBuffer<'_>,
+        b: &mut Position,
+    );
     pub safe fn reovim_upcall_l5c_check_visual_pos();
     pub safe fn reovim_upcall_l5c_coladvance(a: W<'_>, b: N) -> N;
     pub safe fn reovim_upcall_l5c_coladvance_force(a: N) -> N;
@@ -107,7 +110,7 @@ mod link_test_stubs {
         reovim_upcall_l5c_check_cursor_col(W<'_>);
         reovim_upcall_l5c_check_cursor_lnum(W<'_>);
         reovim_upcall_l5c_check_cursor_moved(W<'_>);
-        reovim_upcall_l5c_check_pos(V, *mut Position);
+        reovim_upcall_l5c_check_pos(reovim_base::typed_refs::LiveBuffer<'_>, &mut Position);
         reovim_upcall_l5c_check_topfill(W<'_>, B);
         reovim_upcall_l5c_check_visual_pos();
         reovim_upcall_l5c_coladvance(W<'_>, N) -> N;
