@@ -63,18 +63,8 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
 // C entry points of the retired file.
 macro_rules! entry {
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,safe $body:expr)=>{
-        entry!(@emit [] $c,$name,($($arg:$ty),*)->$ret,$body);
-    };
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        entry!(@emit [unsafe] $c,$name,($($arg:$ty),*)->$ret,{
-            // SAFETY: Caller upholds the C entry-point contract of the retired `edit.c`.
-            unsafe{$body}
-        });
-    };
-    (@emit [$($uns:tt)*] $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
         /// Retains the C entry point of the retired `edit.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 entry!("edit",entry_edit,(cmdchar:i32,startln:bool,count:i32)->bool,safe machine::reovim_edit(cmdchar,startln,count));
@@ -86,11 +76,18 @@ entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,safe super
 entry!("edit_unputchar",entry_edit_unputchar,()->(),safe ui::reovim_edit_unputchar());
 entry!("display_dollar",entry_display_dollar,(col:i32)->(),safe ui::reovim_display_dollar(col));
 entry!("undisplay_dollar",entry_undisplay_dollar,()->(),safe ui::reovim_undisplay_dollar());
-entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),super::reovim_truncate_spaces(line,len));
+/// # Safety
+/// `line` points to at least `len + 1` writable bytes.
+#[unsafe(export_name = "truncate_spaces")]
+pub unsafe extern "C" fn entry_truncate_spaces(line: *mut u8, len: usize) {
+    // SAFETY: Caller supplies `line` with at least `len + 1` writable bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(line, len + 1) };
+    super::truncate_spaces(buf, len);
+}
 entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),safe lifecycle::reovim_backspace_until_column(col));
 entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,safe super::reovim_get_literal(no_simplify));
 entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),safe text::reovim_insertchar(c,flags,second_indent));
-entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::start_arrow(super::InsertEnd::from_live_pointer(end_insert_pos)));
+entry!("start_arrow",entry_start_arrow,(end_insert_pos:Option<&Position>)->(),safe arrow::start_arrow(super::InsertEnd::from_option(end_insert_pos)));
 entry!("stop_arrow",entry_stop_arrow,()->i32,safe i32::from(arrow::reovim_stop_arrow()));
 entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),safe super::reovim_set_last_insert(c));
 entry!("free_last_insert",entry_free_last_insert,()->(),safe super::reovim_free_last_insert());

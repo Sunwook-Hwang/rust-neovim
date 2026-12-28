@@ -99,7 +99,7 @@ fn clear_window_option_if_nonempty(
     true
 }
 
-fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
+pub fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
     use reovim_base::typed_refs::win;
     for opt in [
         win::NUMBER,

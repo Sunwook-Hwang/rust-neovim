@@ -8,10 +8,10 @@ use crate::script::api_object::ApiDict as Dict;
 use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
-use crate::value::Dict as VimDict;
 use crate::value::Value;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
+use crate::value::owned::OwnedDict;
 use core::ffi::c_void;
 use reovim_state::typed_refs::LiveBuffer;
 macro_rules! upcall_export {
@@ -26,22 +26,6 @@ macro_rules! upcall_export {
         #[allow(clippy::too_many_arguments)]
         pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys the target L6 API contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys the target L6 API contract; static hosts are singletons.
-            unsafe { $body }
         }
     };
 }
@@ -94,8 +78,21 @@ upcall_export!(
     super::dispatch::lookup(name, err)
 );
 upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, safe, () -> i32, super::extmark::create_anonymous_namespace());
-upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, (name: String) -> i64, super::extmark::create_namespace(name));
-upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
+
+/// # Safety
+/// `name` carries a valid borrowed API string pointer and length.
+#[unsafe(export_name = "reovim_upcall_l6a_reovim_api_create_namespace_native")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6a_reovim_api_create_namespace_native(
+    name: String,
+) -> i64 {
+    super::extmark::create_namespace(name)
+}
+
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_describe_ns_native,
+    rust(ns: i32) -> Option<Vec<u8>>,
+    super::extmark::namespace_name(ns)
+);
 upcall_export!(
     reovim_upcall_l6a_reovim_api_parse_virt_text,
     rust(chunks: Array, err: &mut Error) -> Vec<VirtChunk>,
@@ -127,7 +124,18 @@ upcall_export!(
         error,
     )
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (listed: bool, scratch: bool, error: *mut Error) -> i32, super::incoming::reovim_api_direct_nvim_create_buf(listed, scratch, error));
+/// # Safety
+/// `error` points to a writable `Error`.
+#[unsafe(export_name = "reovim_upcall_l6a_reovim_api_direct_nvim_create_buf")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
+    listed: bool,
+    scratch: bool,
+    error: *mut Error,
+) -> i32 {
+    // SAFETY: Caller provides a valid writable `Error` on the main thread.
+    let error = unsafe { &mut *error };
+    super::vim::create_buffer(listed, scratch, error)
+}
 upcall_export!(
     reovim_upcall_l6a_reovim_api_direct_remote_ui_connect,
     rust(id: u64, address: &core::ffi::CStr, error: &mut Error) -> (),
@@ -160,8 +168,16 @@ upcall_export!(
     rust(command: &core::ffi::CStr, error: &mut Error) -> crate::script::api_own::ApiOwned<String>,
     super::vimscript::run_for_output(command, error)
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed, (keys: *const u8, flags: *const u8), super::incoming::reovim_api_indirect_reovim_evaluator_input_feed(keys, flags));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable, (dict: crate::value::DictHandle, name: *const u8, value: i64, error: *mut Error), super::incoming::reovim_api_indirect_reovim_job_set_variable(dict.ptr(), name, value, error));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed,
+    rust(keys: &[u8], flags: Option<&[u8]>) -> (),
+    super::incoming::evaluator_input_feed(keys, flags)
+);
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable,
+    rust(dict: Option<&OwnedDict>, name: &core::ffi::CStr, value: i64, error: &mut Error) -> (),
+    super::incoming::job_set_variable(dict, name, value, error)
+);
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6a_echo_progress(
     text: &[u8],
@@ -171,10 +187,13 @@ pub fn reovim_upcall_l6a_echo_progress(
 ) {
     super::vim::echo_progress(text, highlight, id, status);
 }
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline, (text: *const u8, highlight: i32, check: bool, history: bool, clear: *mut bool), super::incoming::reovim_api_indirect_reovim_message_multiline(text, highlight, check, history, clear));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline,
+    rust(text: &[u8], highlight: i32, check: bool, history: bool, clear: &mut bool) -> (),
+    crate::message::msg_multiline_bytes(text, highlight, check, history, clear)
+);
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, safe, (arena: Option<&mut Arena>, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size));
 upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, safe, (arena: Option<&mut Arena>, text: String) -> String, super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text));
-upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (ret: Object, default_true: bool, error: *mut Error) -> bool, super::incoming::reovim_api_indirect_reovim_provider_bool(ret, default_true, error));
 upcall_export!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
     safe,
@@ -198,7 +217,17 @@ upcall_export!(
     (),
     super::ui::remote_ui_wait_for_attach()
 );
-upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (value: *mut u8, e: *mut Error) -> bool, super::win_config::is_winborder(core::ffi::CStr::from_ptr(value.cast()).to_bytes(), &mut *e));
+/// # Safety
+/// `value` is a valid NUL-terminated C string and `e` is writable.
+#[unsafe(export_name = "reovim_upcall_l6a_reovim_api_win_config_winborder")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6a_reovim_api_win_config_winborder(
+    value: *mut u8,
+    e: *mut Error,
+) -> bool {
+    // SAFETY: Caller passes a NUL-terminated option string and writable `Error`.
+    let (bytes, err) = unsafe { (core::ffi::CStr::from_ptr(value.cast()).to_bytes(), &mut *e) };
+    super::win_config::is_winborder(bytes, err)
+}
 upcall_export!(
     reovim_upcall_l6a_dump_dispatch_stats,
     safe,

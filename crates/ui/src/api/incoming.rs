@@ -1,13 +1,15 @@
 //! Context-free Native callbacks enter canonical Rust API owners directly.
 use super::variables::{Scope, Variables};
-use super::{buffer, converter, extmark, helpers, ui, vim, vimscript};
+use super::{extmark, helpers, ui, vim};
 use crate::{
     allocation::Arena,
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
     },
-    value::{Dict as VimDict, DictItem, Value, expression::evaluator::parser::ScriptContext},
+    value::{
+        Dict as VimDict, DictItem, expression::evaluator::parser::ScriptContext, owned::OwnedDict,
+    },
 };
 macro_rules! callback {
     ($name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
@@ -17,25 +19,42 @@ macro_rules! callback {
             $body
         }
     };
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: Native callback caller satisfies the original C API contract.
-            unsafe { $body }
-        }
-    };
 }
 callback!(reovim_api_direct_api_clear_error,safe,(value:&mut Error)->(),{helpers::reovim_api_api_clear_error_native(value)});
 callback!(reovim_api_direct_api_metadata,safe,()->Object,{helpers::metadata_cached()});
 callback!(reovim_api_direct_copy_array,safe,(value:Array,arena:Option<&mut Arena>)->Array,{helpers::reovim_api_copy_array_native(value,arena)});
 callback!(reovim_api_direct_ns_initialized,safe,(ns:u32)->bool,{extmark::valid(ns)});
-callback!(reovim_api_direct_dict_check_writable,(dict:*mut VimDict,key:String,delete:bool,error:*mut Error)->*mut DictItem,{crate::value::owned::OwnedDict::share_raw(dict).map(Variables::from).and_then(|mut variables|variables.writable_item(&key,delete,&mut *error).ok().flatten().map(core::ptr::from_mut)).unwrap_or(core::ptr::null_mut())});
+
+/// # Safety
+/// `dict` is null or a live `VimDict`, `key` is a valid API string, and `error` is writable.
+pub unsafe extern "C-unwind" fn reovim_api_direct_dict_check_writable(
+    dict: *mut VimDict,
+    key: String,
+    delete: bool,
+    error: *mut Error,
+) -> *mut DictItem {
+    // SAFETY: Caller supplies a live nullable `dict` and writable `error` on the main thread.
+    let (vars, error) = unsafe { (OwnedDict::share_raw(dict).map(Variables::from), &mut *error) };
+    vars.and_then(|mut variables| {
+        variables
+            .writable_item(&key, delete, error)
+            .ok()
+            .flatten()
+            .map(core::ptr::from_mut)
+    })
+    .unwrap_or(core::ptr::null_mut())
+}
+
 callback!(reovim_api_direct_api_set_sctx,safe,(id:u64)->ScriptContext,{helpers::sctx(id)});
-callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut Error)->i32,{vim::create_buffer(listed,scratch,&mut *error)});
-callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool,error:*mut Error)->bool,{helpers::bool_object(&ret,b"provider %s retval",default_true,&mut *error)});
-callback!(reovim_api_indirect_reovim_evaluator_input_feed,(keys:*const u8,flags:*const u8)->(),{let borrowed=|p:*const u8|String{data:p.cast_mut(),size:if p.is_null(){0}else{core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()}};vim::feedkeys(borrowed(keys),borrowed(flags),true)});
+
+pub(crate) fn evaluator_input_feed(keys: &[u8], flags: Option<&[u8]>) {
+    vim::feedkeys(
+        helpers::lent(keys),
+        flags.map_or_else(helpers::empty_string, helpers::lent),
+        true,
+    );
+}
+
 callback!(reovim_api_indirect_reovim_window_find_api_window,safe,(handle:i32)->*mut core::ffi::c_void,{let mut error=Error{kind:-1,message:core::ptr::null_mut()};let window=helpers::find_window_live(handle,&mut error).map_or(core::ptr::null_mut(),|w|w.as_ptr());helpers::clear_error(&mut error);window});
 callback!(reovim_api_indirect_reovim_window_find_for_float,safe,(handle:i32,error:&mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_window_by_handle(handle,error)});
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,safe,(handle:i32,error:&mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(handle,error)});
@@ -53,18 +72,24 @@ pub fn lua_scope_dict(letter: u8, handle: i32, error: &mut Error) -> Option<*mut
 }
 callback!(reovim_api_indirect_reovim_metadata_dictionary,safe,(arena:Option<&mut Arena>,size:usize)->Dict,{helpers::reovim_api_arena_dict(arena,size)});
 callback!(reovim_api_indirect_reovim_metadata_string,safe,(arena:Option<&mut Arena>,text:String)->String,{helpers::arena_string(arena,text)});
-callback!(reovim_api_indirect_reovim_ui_namespace_name,safe,(ns:u32)->*const u8,{extmark::describe(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
-
 callback!(reovim_api_indirect_reovim_window_float_error,safe,(error:&mut Error,last:bool)->(),{let text=if last{b"Cannot change last window into float".as_slice()}else{reovim_base::errors::E_CMDWIN.to_bytes()};helpers::set_error(error,0,text)});
-callback!(reovim_api_indirect_reovim_lua_argument_conversion_error,(error:*mut Error,argument:i32)->(),{helpers::set_error(&mut *error,0,format!("error converting argument {argument}").as_bytes())});
-callback!(reovim_api_indirect_reovim_lua_invalid_channel,(error:*mut Error,channel:u64)->(),{helpers::set_error(&mut *error,1,format!("Invalid channel: {channel}").as_bytes())});
-callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::set_invalid_num(&mut *error,c"window handle",handle)});
-callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(&mut *error,1,b"'redraw' cannot be sent as a request")});
 
-callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),highlight,check,history,&mut *clear)});
+pub(crate) fn job_set_variable(
+    dict: Option<&OwnedDict>,
+    name: &core::ffi::CStr,
+    value: i64,
+    error: &mut Error,
+) {
+    let key = helpers::lent(name.to_bytes());
+    let object = Object {
+        kind: 2,
+        data: ApiData { integer: value },
+    };
+    if let Some(dict) = dict {
+        let mut variables = Variables::from(dict.clone());
+        variables.set(&key, object, false, None, error);
+    }
+}
 
-callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*const u8,value:i64,error:*mut Error)->(),{let key=String{data:name.cast_mut(),size:core::ffi::CStr::from_ptr(name.cast()).to_bytes().len()};let object=Object{kind:2,data:ApiData{integer:value}};if let Some(mut variables)=crate::value::owned::OwnedDict::share_raw(dict).map(Variables::from){variables.set(&key,object,false,None,&mut *error);}});
 callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,safe,()->(),{extmark::free_all()});
 callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->(),{ui::free_all()});
-
-callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{crate::message::msg_multiline_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(),0,true,false,&mut *clear)});

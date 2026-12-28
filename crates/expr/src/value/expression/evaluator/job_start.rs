@@ -273,27 +273,17 @@ pub fn reovim_job_start(args: &mut [Value], result: &mut Value) {
         buf_mut.write(buf::LOCKED, prev_locked.wrapping_add(1));
         // It stays while the watchers of the two variables run.
         let variables = crate::value::window::scope_vars::of_buffer(buf_mut.as_ref());
-        let vars_dict = variables
-            .as_ref()
-            .map_or(ptr::null_mut(), OwnedDict::as_ptr);
         for (name, value) in [
             (c"terminal_job_id", id as i64),
             (c"terminal_job_pid", i64::from(pid)),
         ] {
-            let mut error = ApiError {
-                kind: -1,
-                message: ptr::null_mut(),
-            };
-            // SAFETY: `variables` holds the dictionary, and the name is a constant.
-            unsafe {
-                funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                    crate::value::DictHandle::new(vars_dict),
-                    name.as_ptr().cast(),
-                    value,
-                    &mut error,
-                );
-            }
-            funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
+            let mut error = crate::script::api_own::OwnedError::default();
+            funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
+                variables.as_ref(),
+                name,
+                value,
+                error.slot(),
+            );
         }
         let cur_locked = buf_mut.read(buf::LOCKED);
         buf_mut.write(buf::LOCKED, cur_locked.wrapping_sub(1));

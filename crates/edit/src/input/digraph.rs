@@ -858,25 +858,6 @@ pub fn keymap_text(window: LiveWindow<'_>, format: &CStr, output: &mut [u8]) -> 
     }
     crate::message::copy_fixed_message(output, &text) as i32
 }
-/// # Safety
-/// `window`, `format`, and `output` (with at least `length` writable bytes) must be valid pointers.
-pub unsafe fn reovim_get_keymap_str(
-    window: *mut c_void,
-    format: *mut u8,
-    output: *mut u8,
-    length: i32,
-) -> i32 {
-    if length <= 0 || output.is_null() || format.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller supplies valid `win_T`, format C string, and `output` with `length` writable bytes.
-    unsafe {
-        LiveWindow::from_raw(window).map_or(0, |window| {
-            let output = core::slice::from_raw_parts_mut(output, length as usize);
-            keymap_text(window, CStr::from_ptr(format.cast()), output)
-        })
-    }
-}
 
 #[cfg(test)]
 mod tests {

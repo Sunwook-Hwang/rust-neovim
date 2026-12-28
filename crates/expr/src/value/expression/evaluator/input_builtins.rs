@@ -102,13 +102,10 @@ pub fn reovim_f_feedkeys(args: &mut [Value], _ret: &mut Value) {
     let flags = args
         .get(1)
         .map(|arg1| safe_tv::get_string_buf(arg1, &mut flagbuf).unwrap_or(c""));
-    // SAFETY: `keys` and optional `flags` are valid NUL-terminated CStrs on the editor main thread.
-    unsafe {
-        funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(
-            keys.as_ptr().cast(),
-            flags.map_or(ptr::null(), |f| f.as_ptr().cast()),
-        );
-    }
+    funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(
+        keys.to_bytes(),
+        flags.map(CStr::to_bytes),
+    );
 }
 
 pub fn reovim_f_fnameescape(args: &mut [Value], ret: &mut Value) {

@@ -38,16 +38,13 @@ fn echo_value(value: &mut Value, first: bool, with_spaces: bool, clear: &mut boo
     }
     // After the message has begun: an error about the value comes on the line below.
     let text = encode::to_c_string(encode::echo(value));
-    // SAFETY: `text` is NUL-terminated and `clear` is writable; runs on the editor main thread.
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
-            text.as_ptr().cast(),
-            hosts::echo_hl_id_get(),
-            true,
-            false,
-            clear,
-        );
-    }
+    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
+        text.as_bytes(),
+        hosts::echo_hl_id_get(),
+        true,
+        false,
+        clear,
+    );
 }
 
 pub(crate) fn reovim_message_echo(command: &mut ExCommand<'_>) {

@@ -47,14 +47,6 @@ macro_rules! upcall_export {
             $(reovim_command::assert_scalar::<$ty>();)*
         };
     };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys target L6 ABI contract; static hosts are singletons.
-            unsafe { $body }
-        }
-    };
 }
 upcall_export!(
     safe reovim_upcall_l6g_grid_line_flush,
@@ -68,11 +60,23 @@ upcall_export!(
 );
 upcall_export!(safe reovim_upcall_l6g_grid_line_fill, (start_col: i32, end_col: i32, sc: u32, attr: i32) -> i32, abi::reovim_grid_grid_line_fill(start_col, end_col, sc, attr));
 upcall_export!(safe reovim_upcall_l6g_grid_line_put_schar, (col: i32, schar: u32, attr: i32), abi::reovim_grid_grid_line_put_schar(col, schar, attr));
-upcall_export!(reovim_upcall_l6g_grid_line_puts, (col: i32, text: *const u8, textlen: i32, attr: i32) -> i32, abi::reovim_grid_grid_line_puts(col, text, textlen, attr));
+
+/// # Safety
+/// `text` points to `textlen` readable bytes (when `textlen > 0`) or a NUL-terminated string.
+#[unsafe(export_name = "reovim_upcall_l6g_grid_line_puts")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6g_grid_line_puts(
+    col: i32,
+    text: *const u8,
+    textlen: i32,
+    attr: i32,
+) -> i32 {
+    // SAFETY: Caller guarantees valid `text` bytes per `grid_line_puts` contract.
+    unsafe { abi::reovim_grid_grid_line_puts(col, text, textlen, attr) }
+}
+
 upcall_export!(safe reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovim_grid_grid_line_mirror(width));
 upcall_export!(safe reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col));
 upcall_export!(safe reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));
-upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6g_schar_from_buf(bytes: &[u8]) -> u32 {
     super::controller::schar_from_slice(bytes)

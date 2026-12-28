@@ -337,24 +337,6 @@ pub(crate) fn describe_sign_text_into(buffer: &mut [u8], text: &[u32; 2]) -> usi
     buffer[position] = 0;
     position
 }
-
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub unsafe extern "C" fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
-    // SAFETY: Caller passes a writable destination buffer (>= 2 * MAX_SCHAR_SIZE + 1) and a 2-element `schar_T` array.
-    let (arr, out) = unsafe {
-        let arr = *text.cast::<[u32; 2]>();
-        let need = crate::grid::controller::schar_len(arr[0])
-            + if arr[0] == 0 {
-                0
-            } else {
-                crate::grid::controller::schar_len(arr[1])
-            }
-            + 1;
-        (arr, core::slice::from_raw_parts_mut(buffer, need))
-    };
-    describe_sign_text_into(out, &arr)
-}
 fn unescape_sign_text_in_place(bytes: &mut [u8]) -> usize {
     let mut read = 0;
     let mut write = 0;
@@ -427,7 +409,7 @@ fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
 
 /// `init_sign_text` over a NUL-terminated `buffer`. For a `:sign define` text (`define`),
 /// unescapes it in place and reports E239 when it is invalid.
-fn init_sign_text_in_place(buffer: &mut [u8], define: bool, out: &mut [u32; 2]) -> bool {
+pub(crate) fn init_sign_text_in_place(buffer: &mut [u8], define: bool, out: &mut [u32; 2]) -> bool {
     let mut len = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     if define {
         len = unescape_sign_text_in_place(&mut buffer[..len]);
@@ -450,25 +432,6 @@ pub(crate) fn encode_api_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
     encode_sign_text(&text[..len], out)
 }
 
-/// # Safety
-/// `output` is writable for two `u32` cells and `text` is a writable NUL-terminated string.
-pub unsafe extern "C" fn init_sign_text(
-    definition: *mut Definition,
-    output: *mut u32,
-    text: *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes writable `output` (2 `u32` slots) and writable NUL-terminated `text`.
-    let (buffer, out) = unsafe {
-        let len = garray::string_len(text);
-        (
-            core::slice::from_raw_parts_mut(text, len + 1),
-            &mut *output.cast::<[u32; 2]>(),
-        )
-    };
-    i32::from(init_sign_text_in_place(buffer, !definition.is_null(), out))
-}
-
-/// # Safety
 pub(crate) struct SignDefineAttrs<'a> {
     pub(crate) icon: Option<&'a [u8]>,
     pub(crate) text: Option<&'a [u8]>,

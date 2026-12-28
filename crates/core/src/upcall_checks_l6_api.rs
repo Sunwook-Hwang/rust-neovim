@@ -71,7 +71,7 @@ check_upcall_l6a!(
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_dispatch_native, rust (&[u8], &mut Error) -> Handler);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, () -> i32);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_create_namespace_native, (String) -> i64);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, (i32, *const u8) -> *const u8);
+check_upcall_l6a!(reovim_upcall_l6a_reovim_api_describe_ns_native, rust(i32) -> Option<Vec<u8>>);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_parse_virt_text,
     rust(Array, &mut Error) -> Vec<VirtChunk>
@@ -113,11 +113,11 @@ check_upcall_l6a!(
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, rust(&core::ffi::CStr, &mut Error) -> crate::script::api_own::ApiOwned<String>);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed,
-    (*const u8, *const u8)
+    rust(&[u8], Option<&[u8]>) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable,
-    (crate::value::DictHandle, *const u8, i64, E)
+    rust(Option<&crate::value::owned::OwnedDict>, &core::ffi::CStr, i64, &mut Error) -> ()
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_echo_progress,
@@ -125,11 +125,10 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline,
-    (*const u8, i32, bool, bool, *mut bool)
+    rust(&[u8], i32, bool, bool, &mut bool) -> ()
 );
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, (Option<&mut Arena>, usize) -> Dict);
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, (Option<&mut Arena>, String) -> String);
-check_upcall_l6a!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (Object, bool, E) -> bool);
 check_upcall_l6a!(
     reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
     ()

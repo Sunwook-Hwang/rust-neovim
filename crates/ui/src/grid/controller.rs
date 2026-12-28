@@ -771,18 +771,6 @@ pub(crate) fn schar_from_slice(bytes: &[u8]) -> u32 {
         schar_encode_high(idx)
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
-    assert!(len < 32);
-    let bytes = if len == 0 {
-        &[]
-    } else {
-        // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
-        unsafe { core::slice::from_raw_parts(buf, len) }
-    };
-    schar_from_slice(bytes)
-}
 /// Writes the UTF-8 bytes of screen character `sc` into `out` and returns the byte count.
 pub(crate) fn schar_write_into(sc: u32, out: &mut [u8]) -> usize {
     if schar_high(sc) {
@@ -795,21 +783,6 @@ pub(crate) fn schar_write_into(sc: u32, out: &mut [u8]) -> usize {
         let len = schar_inline_len(sc);
         out[..len].copy_from_slice(&bytes[..len]);
         len
-    }
-}
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_get_adv(out: *mut *mut u8, sc: u32) -> usize {
-    let len = schar_len(sc);
-    if len == 0 {
-        return 0;
-    }
-    // SAFETY: Caller provides a writable `*out` buffer of at least `len` bytes.
-    unsafe {
-        let dst = core::slice::from_raw_parts_mut(*out, len);
-        let written = schar_write_into(sc, dst);
-        *out = (*out).add(written);
-        written
     }
 }
 /// Returns the UTF-8 byte length of screen character `sc`.

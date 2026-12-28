@@ -860,13 +860,10 @@ fn find_altwin(wref: LiveWindow<'_>, tab: Option<TabpageId>) -> Option<WindowRef
     }
 }
 fn minimal_style(wref: LiveWindow<'_>) {
-    let win = wref.as_ptr();
-    // SAFETY: `wref` is a live `WindowRef` on the main thread.
-    unsafe {
-        window::reovim_win_set_minimal_style(win);
-        crate::options::didset_window_options(&mut wref.to_mut(), true);
-        crate::cursor::viewport::changed_window_setting(wref);
-    }
+    let mut win_mut = wref.to_mut();
+    window::win_set_minimal_style_live(&mut win_mut);
+    crate::options::didset_window_options(&mut win_mut, true);
+    crate::cursor::viewport::changed_window_setting(wref);
 }
 fn open_window(bid: i32, enter: bool, o: &Options, e: &mut Error) -> i32 {
     let Some(b) = helpers::find_buffer_live(bid, e) else {

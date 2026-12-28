@@ -169,6 +169,7 @@ const fn should_invalidate_visual_lnums(redraw_type: i32) -> bool {
 }
 
 /// Pure Safe Rust builder for the `msg_showcmd` UI array payload.
+#[cfg(test)]
 fn build_showcmd_content(
     command: &CStr,
     chunk: &mut [ApiObject; 3],
@@ -863,15 +864,7 @@ pub(in crate::value::normal_mode) fn redraw_inverted() {
     redraw_curbuf(UPD_INVERTED);
 }
 pub(in crate::value::normal_mode) fn showcmd_message(command: &CStr) {
-    let zero = ApiObject {
-        kind: OBJECT_INTEGER,
-        data: ApiData { integer: 0 },
-    };
-    let mut chunk = [zero; 3];
-    let mut content = [zero; 1];
-    let content_array = build_showcmd_content(command, &mut chunk, &mut content);
-    // SAFETY: Single-threaded editor runtime; `content_array` borrows live stack buffers (`chunk`, `content`) for the call.
-    unsafe { ui_call_msg_showcmd(content_array) };
+    ui_call_msg_showcmd(command);
 }
 pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
     let msg = if string {

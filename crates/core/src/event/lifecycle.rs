@@ -44,15 +44,12 @@ fn used_stdin() -> bool {
 
 pub fn reovim_event_init() {
     loop_state::start_main_loop();
-    // SAFETY: Called once during main-thread startup with valid queue globals.
-    unsafe {
-        reovim_env_init();
-        autocmd_commands::init();
-        reovim_signal_init();
-        channel::reovim_channel_channel_init();
-        reovim_terminal_init();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_init();
-    }
+    reovim_env_init();
+    autocmd_commands::init();
+    reovim_signal_init();
+    channel::reovim_channel_channel_init();
+    reovim_terminal_init();
+    crate::upcalls_l6_ui::reovim_upcall_l6u_init();
 }
 
 pub fn reovim_event_teardown() -> bool {
@@ -67,24 +64,21 @@ pub fn reovim_event_teardown() -> bool {
     crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats();
     crate::autocmd::engine::dump_fire_stats();
     crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats();
-    // SAFETY: Called once during main-thread teardown.
-    unsafe {
-        let Some(events) = loop_state::main_events() else {
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
-            return true;
-        };
-        events.run();
-        loop_state::poll_main_loop(0);
+    let Some(events) = loop_state::main_events() else {
         crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
-        server::teardown();
-        channel::reovim_channel_channel_teardown();
-        proc::teardown();
-        crate::runtime_rs::uv::discard_scheduled();
-        timer_teardown();
-        reovim_signal_teardown();
-        reovim_terminal_teardown();
-        loop_state::close_main_loop(true)
-    }
+        return true;
+    };
+    events.run();
+    loop_state::poll_main_loop(0);
+    crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
+    server::teardown();
+    channel::reovim_channel_channel_teardown();
+    proc::teardown();
+    crate::runtime_rs::uv::discard_scheduled();
+    timer_teardown();
+    reovim_signal_teardown();
+    reovim_terminal_teardown();
+    loop_state::close_main_loop(true)
 }
 
 /// Runs the main-thread process exit sequence with native event and platform terminal teardown.

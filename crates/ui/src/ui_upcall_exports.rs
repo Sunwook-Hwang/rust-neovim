@@ -1,7 +1,9 @@
 //! L6 (`ui` and `ui_client`) link-time downcall shims for L1–L5 (`upcalls_l6_ui.rs`).
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
 use crate::script::api_build::with_scratch_arena;
-use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs, empty_string, lent};
+use crate::script::api_object::{
+    ApiArray, ApiData, ApiObject, ApiString, HlAttrs, empty_string, lent,
+};
 use crate::ui as u;
 use crate::ui::retired as ur;
 use crate::value::abi_types::ScreenGrid;
@@ -30,22 +32,6 @@ macro_rules! e {
         #[unsafe(export_name = stringify!($name))]
         pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys target L6 ui/ui_client ABI contract; static host is a singleton.
-            unsafe { $body }
-        }
-    };
-    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
-        #[unsafe(export_name = stringify!($name))]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
-            // SAFETY: Caller obeys target L6 ui/ui_client ABI contract; static host is a singleton.
-            unsafe { $body }
         }
     };
 }
@@ -116,7 +102,42 @@ e!(safe reovim_upcall_l6u_c_grid_scroll, (g: I, t: I, b: I, l: I, r: I, rows: I,
 pub fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs) {
     ur::ui_call_hl_attr_define(id, attrs);
 }
-e!(raw reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr) {
+    let zero = ApiObject {
+        kind: 2,
+        data: ApiData { integer: 0 },
+    };
+    let mut chunk = [zero; 3];
+    let mut content = [zero; 1];
+    let bytes = command.to_bytes();
+    let size = if bytes.is_empty() {
+        0
+    } else {
+        chunk[1] = ApiObject {
+            kind: 4,
+            data: ApiData {
+                string: lent(bytes),
+            },
+        };
+        content[0] = ApiObject {
+            kind: 5,
+            data: ApiData {
+                array: ApiArray {
+                    size: chunk.len(),
+                    capacity: chunk.len(),
+                    items: chunk.as_mut_ptr(),
+                },
+            },
+        };
+        1
+    };
+    ur::ui_call_msg_showcmd(ApiArray {
+        size,
+        capacity: content.len(),
+        items: content.as_mut_ptr(),
+    });
+}
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_c_option_set(
     name: &core::ffi::CStr,

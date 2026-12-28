@@ -42,19 +42,16 @@ impl InsertEnd {
 
     /// The argument of the C function `start_arrow`: NULL, the cursor of the current window or a
     /// position of the caller.
-    ///
-    /// # Safety
-    /// `end` is null or points to a position.
-    pub(crate) unsafe fn from_live_pointer(end: *const Position) -> Self {
+    pub(crate) fn from_option(end: Option<&Position>) -> Self {
+        let Some(end) = end else {
+            return Self::OtherBuffer;
+        };
         let live =
             reovim_base::window_cursor::current().field_ptr(reovim_state::typed_refs::win::CURSOR);
-        if end.is_null() {
-            Self::OtherBuffer
-        } else if core::ptr::eq(end, live) {
+        if core::ptr::eq(end, live) {
             Self::Cursor
         } else {
-            // SAFETY: not null, so it points to a position.
-            Self::At(unsafe { *end })
+            Self::At(*end)
         }
     }
 }
@@ -514,11 +511,8 @@ pub fn reovim_prompt_curpos_editable() -> bool {
     let cursor = cursor();
     (cursor.line, cursor.col) >= (start.line, start.col)
 }
-/// # Safety
-/// `text` must point to at least `length + 1` writable bytes.
-pub unsafe fn reovim_truncate_spaces(text: *mut u8, length: usize) {
-    // SAFETY: Caller supplies `text` with at least `length + 1` writable bytes.
-    let buf = unsafe { core::slice::from_raw_parts_mut(text, length + 1) };
+/// Strips trailing spaces/tabs from `buf[..length]` and writes a NUL terminator.
+pub(crate) fn truncate_spaces(buf: &mut [u8], length: usize) {
     let mut end = length;
     while end > 0 && matches!(buf[end - 1], b' ' | b'\t') {
         if reovim_base::live_state::mode_state() & 0x100 != 0 {

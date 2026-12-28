@@ -152,7 +152,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6g_grid_line_mirror(p0: i32);
     pub safe fn reovim_upcall_l6g_grid_line_cursor_goto(p0: i32);
     pub safe fn reovim_upcall_l6g_schar_from_char(p0: i32) -> u32;
-    pub fn reovim_upcall_l6g_schar_from_str(p0: *const u8) -> u32;
     pub safe fn reovim_upcall_l6g_schar_high(p0: u32) -> bool;
     pub safe fn reovim_upcall_l6g_schar_get_first_codepoint(p0: u32) -> i32;
     pub safe fn reovim_upcall_l6g_ui_comp_layers_adjust(p0: usize, p1: bool);
@@ -182,9 +181,9 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub safe fn reovim_upcall_l6g_comp_syn_init();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_terminal_init();
+    pub safe fn reovim_upcall_l6g_terminal_init();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_terminal_teardown();
+    pub safe fn reovim_upcall_l6g_terminal_teardown();
 }
 
 #[cfg(test)]
@@ -280,8 +279,8 @@ mod tui_test_stubs {
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(_: i32, _: i32) {}
     pub extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_: V) {}
     pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {}
     pub fn reovim_upcall_l6g_terminal_running(_: TerminalId) -> bool {
         false
     }
@@ -331,7 +330,6 @@ mod link_test_stubs {
         reovim_upcall_l6g_pum_undisplay(bool);
         reovim_upcall_l6g_pum_visible() -> bool;
         reovim_upcall_l6g_schar_from_char(i32) -> u32;
-        reovim_upcall_l6g_schar_from_str(*const u8) -> u32;
         reovim_upcall_l6g_stl_global_attribute(i32) -> i32;
         reovim_upcall_l6g_terminal_check_refresh();
         reovim_upcall_l6g_terminal_enter() -> bool;

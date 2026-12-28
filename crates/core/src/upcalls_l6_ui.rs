@@ -39,6 +39,7 @@ unsafe extern "Rust" {
         value: reovim_base::options_consts::HeldValue,
     );
     pub safe fn reovim_upcall_l6u_c_restart(address: &core::ffi::CStr);
+    pub safe fn reovim_upcall_l6u_c_msg_showcmd(command: &core::ffi::CStr);
     pub safe fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>);
     pub safe fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>);
     /// The modes of the menu command `command`, by its prefix.
@@ -123,7 +124,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_grid_destroy(a: I);
     pub safe fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
     pub safe fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
-    pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
     pub safe fn reovim_upcall_l6u_c_stop();
     pub safe fn reovim_upcall_l6u_c_suspend();
     pub safe fn reovim_upcall_l6u_c_win_close(a: I);
@@ -328,6 +328,7 @@ mod ui_client_test_stubs {
     ) {
     }
     pub fn reovim_upcall_l6u_c_restart(_: &core::ffi::CStr) {}
+    pub fn reovim_upcall_l6u_c_msg_showcmd(_: &core::ffi::CStr) {}
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -377,7 +378,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_resize(I, I, I);
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
         reovim_upcall_l6u_c_msg_set_pos(I, I, B, u32, I, I);
-        reovim_upcall_l6u_c_msg_showcmd(A);
         reovim_upcall_l6u_c_stop();
         reovim_upcall_l6u_c_suspend();
         reovim_upcall_l6u_c_win_close(I);

@@ -178,8 +178,7 @@ pub fn preserve_exit(message: Option<&CStr>) -> ! {
             if message.is_some() {
                 exit_stderr(c"Nvim: preserving files...\n");
             }
-            // SAFETY: Fatal-exit path on the main thread with live memline storage.
-            unsafe { reovim_upcall_l2s_ml_sync_all(0, 0, true) };
+            reovim_upcall_l2s_ml_sync_all(0, 0, true);
             break;
         }
         buf_ptr = buf_ref.read(buf::NEXT).as_ptr();

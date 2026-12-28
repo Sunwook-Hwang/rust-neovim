@@ -30,14 +30,8 @@ pub(crate) fn format_provider_diagnostics(
 }
 
 pub(crate) fn report(namespace: i32, name: &CStr, message: &[u8]) {
-    // SAFETY: `describe_ns` returns a live NUL-terminated C string on the main thread.
-    let ns_bytes = unsafe {
-        let ns = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(
-            namespace,
-            c"(UNKNOWN PLUGIN)".as_ptr().cast(),
-        );
-        CStr::from_ptr(ns.cast()).to_bytes()
-    };
+    let ns_name = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(namespace);
+    let ns_bytes = ns_name.as_deref().unwrap_or(b"(UNKNOWN PLUGIN)");
     let (log_msg, scheduled_msg) = format_provider_diagnostics(name.to_bytes(), ns_bytes, message);
     let log_text = CStr::from_bytes_until_nul(&log_msg).unwrap_or(c"");
     // LOGLVL_ERR

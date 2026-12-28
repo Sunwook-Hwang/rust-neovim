@@ -113,15 +113,30 @@ unsafe extern "Rust" {
         hl_name: bool,
         arena: Option<&mut Arena>,
     ) -> Array;
+    /// Name bytes of namespace `ns`, or `None` when unknown or anonymous.
+    pub safe fn reovim_upcall_l6a_reovim_api_describe_ns_native(ns: i32) -> Option<Vec<u8>>;
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
+        keys: &[u8],
+        flags: Option<&[u8]>,
+    );
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
+        dict: Option<&crate::value::owned::OwnedDict>,
+        name: &CStr,
+        value: i64,
+        error: &mut Error,
+    );
+    pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
+        text: &[u8],
+        highlight: i32,
+        check: bool,
+        history: bool,
+        clear: &mut bool,
+    );
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
     pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
-    pub fn reovim_upcall_l6a_reovim_api_describe_ns_native(
-        ns: i32,
-        unknown: *const u8,
-    ) -> *const u8;
     pub safe fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
     pub safe fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: &mut Error) -> V;
     pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
@@ -133,23 +148,6 @@ unsafe extern "C-unwind" {
         error: E,
     ) -> i32;
     pub safe fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(id: u64);
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
-        keys: *const u8,
-        flags: *const u8,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
-        dict: crate::value::DictHandle,
-        name: *const u8,
-        value: i64,
-        error: E,
-    );
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
-        text: *const u8,
-        highlight: i32,
-        check: bool,
-        history: bool,
-        clear: *mut bool,
-    );
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
         arena: Option<&mut Arena>,
         size: usize,
@@ -158,11 +156,6 @@ unsafe extern "C-unwind" {
         arena: Option<&mut Arena>,
         text: String,
     ) -> String;
-    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
-        ret: Object,
-        default_true: bool,
-        error: E,
-    ) -> bool;
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
     pub safe fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
@@ -296,6 +289,37 @@ mod rust_test_stubs {
     ) -> Array {
         crate::script::api_build::empty_array()
     }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_describe_ns_native(_: i32) -> Option<Vec<u8>> {
+        None
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
+        _: &[u8],
+        _: Option<&[u8]>,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
+        _: Option<&crate::value::owned::OwnedDict>,
+        _: &CStr,
+        _: i64,
+        _: &mut Error,
+    ) {
+    }
+
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
+        _: &[u8],
+        _: i32,
+        _: bool,
+        _: bool,
+        _: &mut bool,
+    ) {
+    }
 }
 
 #[cfg(test)]
@@ -321,13 +345,8 @@ mod link_test_stubs {
         reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
         reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
         reovim_upcall_l6a_reovim_api_create_namespace_native(String) -> i64;
-        reovim_upcall_l6a_reovim_api_describe_ns_native(i32, *const u8) -> *const u8;
         reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
         reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(u64);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(crate::value::DictHandle, *const u8, i64, E);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
-        reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(Object, bool, E) -> bool;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, E) -> V;
         reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(E, bool);

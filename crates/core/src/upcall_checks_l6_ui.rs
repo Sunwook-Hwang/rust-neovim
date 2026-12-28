@@ -70,7 +70,7 @@ c!(reovim_upcall_l6u_c_grid_destroy, (I));
 c!(reovim_upcall_l6u_c_grid_resize, (I, I, I));
 c!(reovim_upcall_l6u_c_grid_scroll, (I, I, I, I, I, I, I));
 r!(reovim_upcall_l6u_c_hl_attr_define, (N, HlAttrs));
-c!(reovim_upcall_l6u_c_msg_showcmd, (A));
+r!(reovim_upcall_l6u_c_msg_showcmd, (&core::ffi::CStr));
 r!(
     reovim_upcall_l6u_c_option_set,
     (&core::ffi::CStr, reovim_base::options_consts::HeldValue)

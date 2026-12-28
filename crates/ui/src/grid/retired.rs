@@ -130,38 +130,99 @@ macro_rules! entry {
             $body
         }
     };
-    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `grid.c`; same contract as the C function.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the retired `grid.c` C ABI contract.
-            unsafe { $body }
-        }
-    };
 }
-type Window = *mut c_void;
-entry!("schar_from_str",entry_schar_from_str,(s:*const u8)->u32,abi::reovim_grid_schar_from_str(s));
-entry!("schar_from_buf",entry_schar_from_buf,(buf:*const u8,len:usize)->u32,
-    abi::reovim_grid_schar_from_buf(buf,len));
+entry!(
+    safe "schar_from_str",
+    entry_schar_from_str,
+    (s: Option<reovim_base::cstr_arg::CStrArg<'_>>) -> u32,
+    s.map_or(0, |s| controller::schar_from_slice(s.text().to_bytes()))
+);
+
+/// # Safety
+/// `buf` points to at least `len` readable bytes (when `len > 0`), with `len < 32`.
+#[unsafe(export_name = "schar_from_buf")]
+pub unsafe extern "C" fn entry_schar_from_buf(buf: *const u8, len: usize) -> u32 {
+    assert!(len < 32);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
+        unsafe { core::slice::from_raw_parts(buf, len) }
+    };
+    controller::schar_from_slice(bytes)
+}
+
 entry!(safe "schar_cache_clear_if_full",entry_schar_cache_clear_if_full,()->bool,
     abi::reovim_grid_schar_cache_clear_if_full());
 entry!(safe "schar_cache_clear",entry_schar_cache_clear,()->(),abi::reovim_grid_schar_cache_clear());
 entry!(safe "schar_high",entry_schar_high,(sc:u32)->bool,abi::reovim_grid_schar_high(sc));
-entry!("schar_get",entry_schar_get,(buf_out:*mut u8,sc:u32)->usize,abi::reovim_grid_schar_get(buf_out,sc));
-entry!("schar_get_adv",entry_schar_get_adv,(buf_out:*mut *mut u8,sc:u32)->usize,
-    abi::reovim_grid_schar_get_adv(buf_out,sc));
+
+/// # Safety
+/// `buf_out` points to at least `schar_len(sc) + 1` writable bytes.
+#[unsafe(export_name = "schar_get")]
+pub unsafe extern "C" fn entry_schar_get(buf_out: *mut u8, sc: u32) -> usize {
+    let len = controller::schar_len(sc);
+    // SAFETY: Caller supplies a writable buffer of at least `len + 1` bytes.
+    let dst = unsafe { core::slice::from_raw_parts_mut(buf_out, len + 1) };
+    let written = if len == 0 {
+        0
+    } else {
+        controller::schar_write_into(sc, &mut dst[..len])
+    };
+    dst[written] = 0;
+    written
+}
+
+/// # Safety
+/// `buf_out` points to a writable pointer into a buffer with at least `schar_len(sc)` bytes.
+#[unsafe(export_name = "schar_get_adv")]
+pub unsafe extern "C" fn entry_schar_get_adv(buf_out: *mut *mut u8, sc: u32) -> usize {
+    let len = controller::schar_len(sc);
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: Caller provides a writable `*buf_out` buffer of at least `len` bytes.
+    unsafe {
+        let dst = core::slice::from_raw_parts_mut(*buf_out, len);
+        let written = controller::schar_write_into(sc, dst);
+        *buf_out = (*buf_out).add(written);
+        written
+    }
+}
+
 entry!(safe "schar_len",entry_schar_len,(sc:u32)->usize,abi::reovim_grid_schar_len(sc));
 entry!(safe "schar_cells",entry_schar_cells,(sc:u32)->i32,abi::reovim_grid_schar_cells(sc));
 entry!(safe "schar_get_first_codepoint",entry_schar_get_first_codepoint,(sc:u32)->i32,
     abi::reovim_grid_schar_get_first_codepoint(sc));
 entry!(safe "schar_get_ascii",entry_schar_get_ascii,(sc:u32)->c_char,abi::reovim_grid_schar_get_ascii(sc) as c_char);
-entry!("line_do_arabic_shape",entry_line_do_arabic_shape,(buf:*mut u32,cols:i32)->(),
-    if cols > 0 { controller::line_do_arabic_shape(core::slice::from_raw_parts_mut(buf, cols as usize)); });
+
+/// # Safety
+/// When `cols > 0`, `buf` points to at least `cols as usize` writable `u32` screen cells.
+#[unsafe(export_name = "line_do_arabic_shape")]
+pub unsafe extern "C" fn entry_line_do_arabic_shape(buf: *mut u32, cols: i32) {
+    if cols > 0 {
+        // SAFETY: Caller guarantees `buf` holds `cols` writable `u32` cells.
+        let cells = unsafe { core::slice::from_raw_parts_mut(buf, cols as usize) };
+        controller::line_do_arabic_shape(cells);
+    }
+}
+
 entry!(safe "grid_line_put_schar",entry_grid_line_put_schar,(col:i32,schar:u32,attr:i32)->(),
     abi::reovim_grid_grid_line_put_schar(col,schar,attr));
-entry!("grid_line_puts",entry_grid_line_puts,(col:i32,text:*const u8,textlen:i32,attr:i32)->i32,
-    abi::reovim_grid_grid_line_puts(col,text,textlen,attr));
+
+/// # Safety
+/// `text` points to `textlen` readable bytes (when `textlen > 0`) or a NUL-terminated string.
+#[unsafe(export_name = "grid_line_puts")]
+pub unsafe extern "C" fn entry_grid_line_puts(
+    col: i32,
+    text: *const u8,
+    textlen: i32,
+    attr: i32,
+) -> i32 {
+    // SAFETY: Caller satisfies `grid_line_puts` byte-buffer contract.
+    unsafe { abi::reovim_grid_grid_line_puts(col, text, textlen, attr) }
+}
+
 entry!(safe "grid_line_fill",entry_grid_line_fill,(start_col:i32,end_col:i32,sc:u32,attr:i32)->i32,
     abi::reovim_grid_grid_line_fill(start_col,end_col,sc,attr));
 entry!(safe "grid_line_clear_end",entry_grid_line_clear_end,(start_col:i32,end_col:i32,bg_attr:i32,clear_attr:i32)->(),
@@ -169,8 +230,12 @@ entry!(safe "grid_line_clear_end",entry_grid_line_clear_end,(start_col:i32,end_c
 entry!(safe "grid_line_cursor_goto",entry_grid_line_cursor_goto,(col:i32)->(),
     abi::reovim_grid_grid_line_cursor_goto(col));
 entry!(safe "grid_line_mirror",entry_grid_line_mirror,(width:i32)->(),abi::reovim_grid_grid_line_mirror(width));
-entry!("linebuf_mirror",entry_linebuf_mirror,(firstp:*mut i32,lastp:*mut i32,clearp:*mut i32,width:i32)->(),
-    controller::linebuf_mirror(&mut *firstp,&mut *lastp,&mut *clearp,width));
+entry!(
+    safe "linebuf_mirror",
+    entry_linebuf_mirror,
+    (firstp: &mut i32, lastp: &mut i32, clearp: &mut i32, width: i32) -> (),
+    controller::linebuf_mirror(firstp, lastp, clearp, width)
+);
 entry!(safe "grid_line_flush",entry_grid_line_flush,()->(),abi::reovim_grid_grid_line_flush());
 entry!(safe "grid_line_flush_if_valid_row",entry_grid_line_flush_if_valid_row,()->(),
     abi::reovim_grid_grid_line_flush_if_valid_row());

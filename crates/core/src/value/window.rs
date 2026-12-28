@@ -2258,9 +2258,9 @@ pub use frame::{
     win_config_float, win_drag_status_line, win_drag_vsep_line, win_enter_ext, win_equal,
     win_fdccol_count, win_float_find_altwin, win_goto, win_move_after, win_new_float,
     win_new_tabpage, win_place_float_again, win_remove, win_set_buf, win_set_inner_size,
-    win_setheight_win, win_setwidth_win, win_size_restore, win_size_save, win_split_ins,
-    window_layout_locked_err_live, winframe_find_altwin, winframe_remove, winframe_restore,
-    wipe_buffer, wipe_command_window_buffer, write_buffer_name,
+    win_set_minimal_style_live, win_setheight_win, win_setwidth_win, win_size_restore,
+    win_size_save, win_split_ins, window_layout_locked_err_live, winframe_find_altwin,
+    winframe_remove, winframe_restore, wipe_buffer, wipe_command_window_buffer, write_buffer_name,
 };
 pub(crate) use reovim_buf_valid as buf_valid_native;
 

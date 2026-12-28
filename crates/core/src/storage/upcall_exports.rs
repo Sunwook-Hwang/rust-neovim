@@ -172,7 +172,7 @@ upcall_export!(
     (),
     super::memline::lifecycle::close_notmod()
 );
-upcall_export!(reovim_upcall_l2s_ml_sync_all, (check_file: i32, check_char: i32, dofsync: bool), super::memline::lifecycle::sync_all(check_file, check_char, dofsync));
+upcall_export!(safe reovim_upcall_l2s_ml_sync_all, (check_file: i32, check_char: i32, dofsync: bool), super::memline::lifecycle::sync_all(check_file, check_char, dofsync));
 #[unsafe(no_mangle)]
 pub(crate) extern "C-unwind" fn reovim_upcall_l2s_mf_close_file(
     buffer: &mut LiveBufferMut<'_>,

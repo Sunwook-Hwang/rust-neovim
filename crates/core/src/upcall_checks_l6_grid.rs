@@ -66,7 +66,6 @@ check_upcall_l6g!(
     rust(&mut LiveWindowMut<'_>) -> ()
 );
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_char, (i32) -> u32);
-check_upcall_l6g!(reovim_upcall_l6g_schar_from_str, (*const u8) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_from_buf, rust (&[u8]) -> u32);
 check_upcall_l6g!(reovim_upcall_l6g_schar_text, rust (u32, &mut [u8; 32]) -> usize);
 check_upcall_l6g!(reovim_upcall_l6g_schar_high, (u32) -> bool);

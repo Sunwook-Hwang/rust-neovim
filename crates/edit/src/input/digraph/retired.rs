@@ -133,18 +133,6 @@ macro_rules! entry {
             super::$kernel($($arg),*)
         }
     )*};
-    (body $($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty => $body:expr;)*) => {$(
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the C entry-point contract of the retired `digraph.c`.
-            unsafe { $body }
-        }
-    )*};
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        entry!(body $name($($arg: $ty),*) -> $ret => super::$kernel($($arg),*););
-    )*};
 }
 entry! {
     safe
@@ -157,13 +145,36 @@ entry! {
     listdigraphs => reovim_listdigraphs(use_headers: bool) -> ();
     keymap_init => reovim_keymap_init() -> *mut u8;
 }
-entry! {
-    body
-    digraph_getlist_common(list_all: bool, rettv: *mut Value) -> () => super::reovim_digraph_getlist_common(list_all, &mut *rettv);
+
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn digraph_getlist_common(list_all: bool, rettv: &mut Value) {
+    super::reovim_digraph_getlist_common(list_all, rettv);
 }
-entry! {
-    get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
-        len: i32) -> i32;
+
+/// # Safety
+/// `wp` is null or a live `win_T`, `fmt` is a valid NUL-terminated format string, and `buf` has
+/// at least `len` writable bytes when `len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn get_keymap_str(
+    wp: *mut c_void,
+    fmt: *mut u8,
+    buf: *mut u8,
+    len: i32,
+) -> i32 {
+    if len <= 0 || buf.is_null() || fmt.is_null() {
+        return 0;
+    }
+    let Some(window) = reovim_state::typed_refs::LiveWindow::from_raw(wp) else {
+        return 0;
+    };
+    // SAFETY: Caller supplies valid format C string and `buf` with `len` writable bytes.
+    let (format, output) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(fmt.cast()),
+            core::slice::from_raw_parts_mut(buf, len as usize),
+        )
+    };
+    super::keymap_text(window, format, output)
 }
 
 /// `keymap_ga_clear()`: the entries of 'keymap' have an owner, so no array of them is left to clear.
