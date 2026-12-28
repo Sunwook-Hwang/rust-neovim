@@ -939,7 +939,7 @@ mod link_test_stubs {
         reovim_upcall_l4e_cmd_changedir_func(*mut u8, N) -> B;
         reovim_upcall_l4e_cmd_close_terminal(LiveBuffer<'_>) -> B;
         reovim_upcall_l4e_cmd_dialog_changed(LiveBuffer<'_>, B);
-        reovim_upcall_l4e_cmd_vim_mkdir_emsg(U, N) -> N;
+        reovim_upcall_l4e_cmd_vim_mkdir_emsg(*const u8, N) -> N;
     }
     crate::upcall_link_test_stubs! {
         safe:
