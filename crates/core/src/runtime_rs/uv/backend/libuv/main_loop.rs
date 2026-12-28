@@ -75,7 +75,7 @@ pub(crate) fn print_all_handles(stream: reovim_base::libc_ext::FileStream<'_>) {
 #[cfg(target_os = "macos")]
 pub fn kernel_event_waits() -> bool {
     let fd = with_live(|loop_| ffi::uv_backend_fd(loop_));
-    super::fstat(fd).map_or(true, |stat| stat.size != 0)
+    reovim_base::libc_ext::open_size(fd) != Some(0)
 }
 
 /// Closes every handle of the loop that is not closing yet.

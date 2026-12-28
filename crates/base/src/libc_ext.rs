@@ -681,6 +681,19 @@ impl TermiosBuf {
     }
 }
 
+/// `struct stat` of macOS with 64-bit inodes: 144 bytes, `st_size` at byte 96.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+pub struct StatBuf([i64; 18]);
+
+/// The size of what is open as `fd`; of a kqueue that is the number of the events that wait in it. `None` when the
+/// descriptor cannot be asked. It costs the system call and nothing more: the reader of keys asks before each key.
+#[cfg(target_os = "macos")]
+pub fn open_size(fd: i32) -> Option<i64> {
+    let mut stat = StatBuf([0; 18]);
+    (fstat(fd, &mut stat) == 0).then_some(stat.0[12])
+}
+
 /// 128-byte, 8-byte-aligned buffer large enough for `sigset_t` on all Unix targets.
 #[cfg(not(windows))]
 #[repr(C, align(8))]
@@ -908,6 +921,9 @@ unsafe extern "C" {
     pub fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
     pub safe fn tcgetattr(fd: i32, termios_p: &mut TermiosBuf) -> i32;
+    #[cfg(target_os = "macos")]
+    #[cfg_attr(target_arch = "x86_64", link_name = "fstat$INODE64")]
+    safe fn fstat(fd: i32, stat: &mut StatBuf) -> i32;
     pub fn time(tloc: *mut i64) -> i64;
     pub safe fn tolower(c: i32) -> i32;
     pub safe fn toupper(c: UnsignedChar) -> i32;
@@ -1387,5 +1403,15 @@ mod tests {
         assert!(IconvHandle::open(c"utf-8", c"no-such-encoding").is_none());
         let handle = IconvHandle::open(c"utf-8", c"latin1").expect("latin1 -> utf-8");
         assert!(!handle.as_ptr().is_null());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn open_size_is_the_size_of_the_file() {
+        use std::os::fd::AsRawFd as _;
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let size = i64::try_from(file.metadata().unwrap().len()).unwrap();
+        assert_eq!(open_size(file.as_raw_fd()), Some(size));
+        assert_eq!(open_size(-1), None);
     }
 }
