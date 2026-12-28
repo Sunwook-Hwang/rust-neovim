@@ -308,25 +308,18 @@ pub extern "C" fn reovim_show_utf8() {
     show_utf8();
 }
 
-/// # Safety
-/// Caller passes a live writable `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
-    use reovim_base::typed_refs::{LiveWindowMut, win};
-    // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
-    unsafe {
-        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
-            return;
-        };
-        let mut cursor = live_win.read(win::CURSOR);
-        let old = cursor.col;
-        if old == 0 {
-            return;
-        }
-        let Some(live_buf) = live_win.as_ref().buffer() else {
-            return;
-        };
-        let line = retired::mbyte_hf::get_line(live_buf.as_ptr(), cursor.line);
-        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+/// Adjusts the window's cursor column onto a UTF-8 character boundary.
+pub fn mb_check_adjust_col(win: reovim_base::typed_refs::LiveWindow<'_>) {
+    use reovim_base::typed_refs::win as win_fields;
+    let mut cursor = win.read(win_fields::CURSOR);
+    let old = cursor.col;
+    if old == 0 {
+        return;
+    }
+    let Some(live_buf) = win.buffer() else {
+        return;
+    };
+    with_buf_line(live_buf, cursor.line, |line_bytes| {
         let len = line_bytes.len() as i32;
         if len == 0 || old < 0 {
             cursor.col = 0;
@@ -344,7 +337,15 @@ pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
         {
             cursor.extra = 0;
         }
-        live_win.write(win::CURSOR, cursor);
+    });
+    win.to_mut().write(win_fields::CURSOR, cursor);
+}
+
+/// # Safety
+/// Caller passes a live writable `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
+    if let Some(live_win) = reovim_base::typed_refs::LiveWindow::from_raw(window) {
+        mb_check_adjust_col(live_win);
     }
 }
 

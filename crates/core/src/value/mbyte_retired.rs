@@ -180,7 +180,6 @@ pub mod mbyte_hf {
     };
     pub use crate::ffi::libc_ext::{tolower as ascii_lower, toupper as ascii_upper};
     pub use crate::options::reovim_check_chars_options as check_options;
-    pub use crate::storage::memline::native::ml_get_buf as get_line;
     pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
     #[inline(always)]
     pub fn unicode_upper(a0: i32) -> i32 {
