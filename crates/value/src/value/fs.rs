@@ -1380,9 +1380,9 @@ pub fn modify_fname(modifiers: &[u8], tilde_file: bool, name: &CStr) -> Modified
                 }
                 let directory = CStr::from_bytes_until_nul(&directory).unwrap_or_default();
                 let count = directory.count_bytes();
-                if crate::paths::compare::fnamencmp_cstr(
-                    &path,
-                    directory,
+                if crate::paths::compare::fnamencmp(
+                    path.to_bytes(),
+                    directory.to_bytes(),
                     count,
                     crate::paths::HOST_PATH_FLAGS,
                 ) == 0
