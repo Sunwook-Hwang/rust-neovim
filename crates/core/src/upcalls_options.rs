@@ -6,13 +6,11 @@
 
 use crate::options_facade::*;
 use core::ffi::c_void;
-use reovim_base::options_consts::{ErrorRoom, SharedSlice};
 use reovim_base::typed_refs::LiveWindowMut;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_opt_dump_set_option_copy_stats();
-    pub fn reovim_upcall_opt_free_option(value: *mut u8);
     pub safe fn reovim_upcall_opt_lc_reovim_check_blending(window: &mut LiveWindowMut<'_>);
     pub fn reovim_upcall_opt_lc_reovim_get_bkc_flags(buffer: *mut c_void) -> u32;
     pub fn reovim_upcall_opt_lc_reovim_get_ve_flags(window: *mut c_void) -> u32;
@@ -41,11 +39,6 @@ unsafe extern "C-unwind" {
         buffer: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
     pub safe fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8;
-    pub safe fn reovim_upcall_opt_check_stl_option(
-        format: SharedSlice<'_, u8>,
-        error: ErrorRoom<'_>,
-    ) -> *const u8;
-    pub fn reovim_upcall_opt_reovim_clear_string_option(value: *mut *mut u8);
     pub safe fn reovim_upcall_opt_reovim_default_fileformat() -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat(buffer: *const c_void) -> i32;
     pub fn reovim_upcall_opt_reovim_get_fileformat_force(
@@ -85,6 +78,10 @@ unsafe extern "Rust" {
         index: i32,
         flags: i32,
     ) -> bool;
+    /// Checks the `%` items of a status line `format`; `None` when valid, else the error message.
+    pub safe fn reovim_upcall_opt_check_stl_option(
+        format: &[u8],
+    ) -> Option<std::borrow::Cow<'static, core::ffi::CStr>>;
     /// `:set` with `argument`; false when an error was reported.
     pub safe fn reovim_upcall_opt_do_set(argument: &core::ffi::CStr, flags: i32) -> bool;
     /// The end of the option name at the start of `text` and the index of the option: -1 for a
@@ -183,6 +180,12 @@ unsafe extern "Rust" {
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
 #[cfg(test)]
 mod link_test_stubs_split {
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_opt_check_stl_option(
+        _: &[u8],
+    ) -> Option<std::borrow::Cow<'static, core::ffi::CStr>> {
+        None
+    }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_opt_do_set(_: &core::ffi::CStr, _: i32) -> bool {
         true

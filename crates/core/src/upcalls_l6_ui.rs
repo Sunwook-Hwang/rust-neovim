@@ -5,12 +5,11 @@
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
 use crate::event::unpacker::GridEvent;
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
-use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
+use crate::script::api_object::{ApiArray, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
-type O = ApiObject;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -34,6 +33,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l6u_c_hl_group_set(name: &core::ffi::CStr, attribute: I);
     /// Tells the attached UIs about the new attribute `id`.
     pub safe fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs);
+    /// Tells the attached UIs that option `name` has value `value`.
+    pub safe fn reovim_upcall_l6u_c_option_set(
+        name: &core::ffi::CStr,
+        value: reovim_base::options_consts::HeldValue,
+    );
     pub safe fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>);
     pub safe fn reovim_upcall_l6u_c_set_icon(icon: Option<&core::ffi::CStr>);
     /// The modes of the menu command `command`, by its prefix.
@@ -119,7 +123,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
     pub safe fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
     pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
-    pub fn reovim_upcall_l6u_c_option_set(a: S, b: O);
     pub fn reovim_upcall_l6u_c_restart(a: S);
     pub safe fn reovim_upcall_l6u_c_stop();
     pub safe fn reovim_upcall_l6u_c_suspend();
@@ -316,6 +319,11 @@ mod ui_client_test_stubs {
     pub fn reovim_upcall_l6u_line(_: &ScreenGrid, _: i32, _: bool, _: LineSpan, _: i32, _: bool) {}
     pub fn reovim_upcall_l6u_c_hl_group_set(_: &core::ffi::CStr, _: I) {}
     pub fn reovim_upcall_l6u_c_hl_attr_define(_: N, _: HlAttrs) {}
+    pub fn reovim_upcall_l6u_c_option_set(
+        _: &core::ffi::CStr,
+        _: reovim_base::options_consts::HeldValue,
+    ) {
+    }
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
@@ -364,7 +372,6 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
         reovim_upcall_l6u_c_msg_set_pos(I, I, B, u32, I, I);
         reovim_upcall_l6u_c_msg_showcmd(A);
-        reovim_upcall_l6u_c_option_set(S, O);
         reovim_upcall_l6u_c_restart(S);
         reovim_upcall_l6u_c_stop();
         reovim_upcall_l6u_c_suspend();

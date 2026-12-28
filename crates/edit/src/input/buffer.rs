@@ -4,7 +4,6 @@ use super::script_files;
 use super::state::reovim_state_no_longer_safe;
 use crate::event::loop_state::NothingDue;
 use crate::filesystem::descriptors;
-use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
 pub use crate::value::abi_types::OperatorArguments;
 use crate::value::mbyte::Position;

@@ -5,7 +5,7 @@ use core::sync::atomic::AtomicU32;
 use reovim_base::option_slot::OptionSlot;
 use reovim_base::option_table::OptionKind;
 use reovim_base::option_values::{BoolOption, NumberOption, OptionText, StringOption};
-use reovim_base::options_consts::{OptionValue, WINDOW_OPTIONS_SIZE};
+use reovim_base::options_consts::{HeldValue, OldText, OldValue, WINDOW_OPTIONS_SIZE};
 use reovim_base::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveRef, LiveWindow, SynBlockTag, WindowTag, win,
 };
@@ -196,25 +196,69 @@ pub fn give_zero(slot: OptionSlot<'_>) {
     }
 }
 
-/// Stores `value` in `slot` and returns the text it replaces, for a text option.
-///
-/// # Safety
-/// The text of `value` meets the contract of [`OptionText::from_raw`]: the slot owns it after this.
-pub unsafe fn store_option_value(slot: OptionSlot<'_>, value: OptionValue) -> Option<OptionText> {
-    // SAFETY: `kind` tells which member of the union `value` holds, and the caller gives the text.
-    unsafe {
-        match slot {
-            OptionSlot::Boolean(option) if value.kind == OptionKind::Boolean.code() => {
-                option.set_tri_state(value.data.boolean);
-            }
-            OptionSlot::Number(option) if value.kind == OptionKind::Number.code() => {
-                option.set(value.data.number);
-            }
-            OptionSlot::Text(option) if value.kind == OptionKind::String.code() => {
-                return Some(option.replace(OptionText::from_raw(value.data.string.data)));
-            }
-            _ => std::process::abort(),
+/// The previous value replaced in a slot when setting an option.
+pub enum OldSlotValue {
+    Boolean(i32),
+    Number(i64),
+    Text(OptionText),
+}
+
+impl OldSlotValue {
+    /// Borrows this value as an [`OldValue`] for a `did_set` callback.
+    pub fn as_old_value(&self) -> OldValue<'_> {
+        match self {
+            Self::Boolean(value) => OldValue::Boolean(*value),
+            Self::Number(value) => OldValue::Number(*value),
+            Self::Text(text) => OldValue::Text(OldText::new(text.to_bytes())),
         }
     }
-    None
+
+    /// Matches C `optval_equal` between the replaced slot value and the incoming [`HeldValue`].
+    pub fn same_as(&self, new: &HeldValue) -> bool {
+        match (self, new) {
+            (Self::Boolean(a), HeldValue::Boolean(b)) => a == b,
+            (Self::Number(a), HeldValue::Number(b)) => a == b,
+            (Self::Text(a), HeldValue::Text(b)) => {
+                a.count_bytes() == b.len() && a.to_bytes() == b.as_cstr().to_bytes()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Stores `value` in `slot` and returns the replaced value.
+pub fn store_option_value(slot: OptionSlot<'_>, value: HeldValue) -> OldSlotValue {
+    match (slot, value) {
+        (OptionSlot::Boolean(option), HeldValue::Boolean(boolean)) => {
+            let old = option.tri_state();
+            option.set_tri_state(boolean);
+            OldSlotValue::Boolean(old)
+        }
+        (OptionSlot::Number(option), HeldValue::Number(number)) => {
+            let old = option.get();
+            option.set(number);
+            OldSlotValue::Number(old)
+        }
+        (OptionSlot::Text(option), HeldValue::Text(text)) => {
+            let old = option.replace(OptionText::from_heap(text.into_parts().0));
+            OldSlotValue::Text(old)
+        }
+        _ => std::process::abort(),
+    }
+}
+
+/// Restores `old` into `slot` after a failed `did_set` callback.
+pub fn restore_option_value(slot: OptionSlot<'_>, old: OldSlotValue) {
+    match (slot, old) {
+        (OptionSlot::Boolean(option), OldSlotValue::Boolean(boolean)) => {
+            option.set_tri_state(boolean);
+        }
+        (OptionSlot::Number(option), OldSlotValue::Number(number)) => {
+            option.set(number);
+        }
+        (OptionSlot::Text(option), OldSlotValue::Text(text)) => {
+            drop(option.replace(text));
+        }
+        _ => std::process::abort(),
+    }
 }

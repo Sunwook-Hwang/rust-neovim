@@ -10,21 +10,9 @@ use crate::typed_refs::{LiveBufferMut, LiveWindowMut};
 
 use crate::char_options::GlyphRun;
 use crate::option_slot::OptionSlot;
+use crate::option_table::OptionKind;
 use crate::option_values::{BoolOption, NumberOption, StringOption};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionString {
-    pub data: *mut u8,
-    pub size: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union OptionData {
-    pub boolean: i32,
-    pub number: i64,
-    pub string: OptionString,
-}
 /// What the callback of an option gets when the option is set.
 #[repr(C)]
 pub struct OptionSet<'a> {
@@ -176,6 +164,21 @@ impl<'a> ErrorRoom<'a> {
         free.next().unwrap_or(end).set(0);
         cells.as_ptr().cast()
     }
+
+    /// Writes `text` into the room, cut to fit with a trailing NUL, and returns the message
+    /// (the empty text when there is no room).
+    pub fn write_bytes(self, text: &[u8]) -> *const u8 {
+        let cells = self.0.get();
+        let Some((end, room)) = cells.split_last() else {
+            return c"".as_ptr().cast();
+        };
+        let mut free = room.iter();
+        for (&byte, cell) in text.iter().zip(&mut free) {
+            cell.set(byte);
+        }
+        free.next().unwrap_or(end).set(0);
+        cells.as_ptr().cast()
+    }
 }
 /// A value that is given to an option. The text is lent: the option keeps a copy of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +197,7 @@ impl<'a> GivenValue<'a> {
 }
 /// A value of an option with its own text: a reader of an option gets one, and an option that is set
 /// takes one over.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum HeldValue {
     /// No value. For an option that is set: the local value goes back to the global one.
     Unset,
@@ -202,6 +205,29 @@ pub enum HeldValue {
     Boolean(i32),
     Number(i64),
     Text(crate::heap_text::SizedText),
+}
+impl HeldValue {
+    /// The option kind of this value, or `None` for [`HeldValue::Unset`].
+    pub const fn kind(&self) -> Option<OptionKind> {
+        match self {
+            Self::Unset => None,
+            Self::Boolean(_) => Some(OptionKind::Boolean),
+            Self::Number(_) => Some(OptionKind::Number),
+            Self::Text(_) => Some(OptionKind::String),
+        }
+    }
+
+    /// Matches C `optval_equal`: compares kinds, values, and for strings declared lengths plus
+    /// bytes up to the first NUL.
+    pub fn same_value(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unset, Self::Unset) => true,
+            (Self::Boolean(a), Self::Boolean(b)) => a == b,
+            (Self::Number(a), Self::Number(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => a.len() == b.len() && a.as_cstr() == b.as_cstr(),
+            _ => false,
+        }
+    }
 }
 /// Whose value of an option is read or set.
 #[derive(Clone, Copy)]
@@ -220,12 +246,6 @@ impl OptionPlace<'_> {
             Self::Buffer(_) => OptionScope::Buffer,
         }
     }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionValue {
-    pub kind: i32,
-    pub data: OptionData,
 }
 /// The characters of 'listchars' that a window draws. 0 stands for a field that is not set.
 #[repr(C)]
@@ -645,5 +665,17 @@ mod tests {
         assert_eq!(message(1, c"a<%c>", b"x"), b"\0");
         assert_eq!(message(0, c"a<%c>", b"x"), b"");
         assert_eq!(message(4, c"ab", b"x"), b"ab\0#");
+    }
+
+    #[test]
+    fn held_value_same_value_handles_embedded_nul_and_length() {
+        use crate::heap_text::SizedText;
+        let a = HeldValue::Text(SizedText::copy_of(b"a\0x"));
+        let b = HeldValue::Text(SizedText::copy_of(b"a\0y"));
+        let c = HeldValue::Text(SizedText::copy_of(b"a"));
+        assert!(a.same_value(&b));
+        assert!(!a.same_value(&c));
+        assert!(HeldValue::Unset.same_value(&HeldValue::Unset));
+        assert!(!HeldValue::Boolean(1).same_value(&HeldValue::Number(1)));
     }
 }

@@ -1778,16 +1778,10 @@ fn eval_statusline(
     unsafe {
         let text_bytes = helpers::string_bytes(&text);
         if !text_bytes.starts_with(b"%!") {
-            let room = [const { core::cell::Cell::new(0) };
-                reovim_base::options_consts::STATUS_ERROR_CAPACITY];
             // The format is drawn as a C string: what follows a NUL is not looked at.
             let end = memchr::memchr(0, text_bytes).unwrap_or(text_bytes.len());
-            let error = crate::options::check_stl_option(
-                reovim_base::options_consts::SharedSlice::new(&text_bytes[..end]),
-                reovim_base::options_consts::ErrorRoom::new(&room),
-            );
-            if !error.is_null() {
-                validation(err, helpers::bytes(error));
+            if let Some(error) = crate::options::check_stl_option(&text_bytes[..end]) {
+                validation(err, error.to_bytes());
                 return helpers::empty_dict();
             }
         }

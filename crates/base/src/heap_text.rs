@@ -103,21 +103,83 @@ impl HeapText {
 pub struct SizedText {
     text: HeapText,
     size: usize,
+    /// Bytes from the first embedded NUL to `size`, kept so `Clone` preserves all `size` bytes.
+    after_nul: Option<Box<[u8]>>,
 }
 
 impl SizedText {
     #[must_use]
     pub fn copy_of(text: &[u8]) -> Self {
+        let after_nul = text
+            .iter()
+            .position(|&byte| byte == 0)
+            .map(|pos| text[pos..].into());
         Self {
             text: HeapText::copy_of(text),
             size: text.len(),
+            after_nul,
         }
+    }
+
+    /// A copy of a NUL-terminated text without scanning for embedded NULs.
+    #[must_use]
+    pub fn copy_cstr(text: &CStr) -> Self {
+        let bytes = text.to_bytes();
+        Self {
+            text: HeapText::copy_of(bytes),
+            size: bytes.len(),
+            after_nul: None,
+        }
+    }
+
+    /// Takes ownership of a NUL-terminated [`HeapText`].
+    #[must_use]
+    pub fn from_heap(text: HeapText) -> Self {
+        let size = text.count_bytes();
+        Self {
+            text,
+            size,
+            after_nul: None,
+        }
+    }
+
+    /// The text up to its first NUL.
+    #[inline]
+    #[must_use]
+    pub fn as_cstr(&self) -> &CStr {
+        &self.text
+    }
+
+    /// Declared byte length (may exceed `as_cstr().count_bytes()` if an embedded NUL was passed).
+    #[inline]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.size
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.size == 0
     }
 
     /// The text and its length.
     #[must_use]
     pub fn into_parts(self) -> (HeapText, usize) {
         (self.text, self.size)
+    }
+}
+
+impl Clone for SizedText {
+    fn clone(&self) -> Self {
+        match &self.after_nul {
+            None => Self::copy_cstr(&self.text),
+            Some(tail) => Self {
+                text: HeapText::concat(&[self.text.to_bytes(), tail]),
+                size: self.size,
+                after_nul: Some(tail.clone()),
+            },
+        }
     }
 }
 
@@ -188,5 +250,16 @@ mod tests {
         text.as_bytes_mut()[3] = 0;
         assert_eq!(text.to_bytes(), b"one");
         assert_eq!(text.clone(), text);
+    }
+
+    #[test]
+    fn sized_text_preserves_embedded_nul_and_size_on_clone() {
+        let text = super::SizedText::copy_of(b"ab\0cd");
+        assert_eq!(text.len(), 5);
+        assert_eq!(text.as_cstr().to_bytes(), b"ab");
+        let cloned = text.clone();
+        assert_eq!(cloned.len(), 5);
+        assert_eq!(cloned.as_cstr().to_bytes(), b"ab");
+        assert_eq!(cloned.after_nul.as_deref(), Some(&b"\0cd"[..]));
     }
 }

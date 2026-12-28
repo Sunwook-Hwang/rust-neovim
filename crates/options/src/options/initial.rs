@@ -12,17 +12,13 @@ pub(crate) const BACKUP_INDEX: i32 = ids::K_OPT_BACKUPSKIP;
 pub(crate) const CDPATH_INDEX: i32 = ids::K_OPT_CDPATH;
 /// 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
 pub(crate) const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
-const SEPARATOR: *const u8 = if cfg!(windows) {
-    c"\\".as_ptr().cast()
-} else {
-    c"/".as_ptr().cast()
-};
-const TEMPORARY: *const u8 = if cfg!(target_os = "macos") {
-    c"/private/tmp".as_ptr().cast()
+const SEPARATOR: &[u8] = if cfg!(windows) { b"\\" } else { b"/" };
+const TEMPORARY: Option<&[u8]> = if cfg!(target_os = "macos") {
+    Some(b"/private/tmp")
 } else if cfg!(unix) {
-    c"/tmp".as_ptr().cast()
+    Some(b"/tmp")
 } else {
-    ptr::null()
+    None
 };
 fn shell_contains(needle: &[u8]) -> bool {
     let shell = reovim_base::option_values::SHELL.read();
@@ -36,11 +32,11 @@ pub extern "C" fn reovim_csh_like_shell() -> i32 {
 pub extern "C" fn reovim_fish_like_shell() -> bool {
     shell_contains(b"fish")
 }
-option_cb!(reovim_did_set_shellslash,()->*const u8,{
+pub extern "C" fn reovim_did_set_shellslash() -> *const u8 {
     // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
     // entries: Windows is not built, so this is never reached (as before).
-    core::hint::unreachable_unchecked()
-});
+    unreachable!("shellslash is only active on BACKSLASH_IN_FILENAME targets")
+}
 /// `set_helplang_default()`: the language of a locale as the default of 'helplang'.
 pub fn reovim_set_helplang_default(language: Option<&CStr>) {
     if !lifecycle::reovim_option_was_set(HELP_INDEX)
@@ -80,27 +76,51 @@ pub fn reovim_set_init_default_cdpath() {
     }
     lifecycle::change_option_default(CDPATH_INDEX, DefaultValue::Text(OptionText::copy_of(&text)));
 }
-option_cb!(reovim_set_init_default_backupskip,()->(),{
-    let mut output=vec![0u8];let mut item=Vec::new();
+pub extern "C" fn reovim_set_init_default_backupskip() {
+    let mut output = vec![0u8];
+    let mut item = Vec::new();
     for index in 0..4 {
-        let temporary=index==0;
-        let value=if temporary {Some(bytes(TEMPORARY).to_vec())} else {crate::environment::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1])};
-        if let Some(source)=value.as_deref().filter(|value| !value.is_empty()) {
-            let trailing=!temporary && crate::paths::ends_with_separator(source,PATH_FLAGS);
-            item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
-            if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
-            item.push(b'*');let length=item.len();item.push(0);
-            let flags=lifecycle::reovim_get_option(BACKUP_INDEX).flags();
-            if parse::find_dup_item(&output[..output.len()-1],&item[..length],flags & OPTION_COMMA != 0).is_none() {
-                output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
+        let temporary = index == 0;
+        let value = if temporary {
+            TEMPORARY.map(<[u8]>::to_vec)
+        } else {
+            crate::environment::vim_getenv([c"TMPDIR", c"TEMP", c"TMP"][index - 1])
+        };
+        if let Some(source) = value.as_deref().filter(|value| !value.is_empty()) {
+            let trailing = !temporary && crate::paths::ends_with_separator(source, PATH_FLAGS);
+            item.clear();
+            item.reserve(source.len() + 3);
+            item.extend_from_slice(source);
+            if !trailing {
+                item.extend_from_slice(SEPARATOR);
+            }
+            item.push(b'*');
+            let length = item.len();
+            item.push(0);
+            let flags = lifecycle::reovim_get_option(BACKUP_INDEX).flags();
+            if parse::find_dup_item(
+                &output[..output.len() - 1],
+                &item[..length],
+                flags & OPTION_COMMA != 0,
+            )
+            .is_none()
+            {
+                output.pop();
+                if !output.is_empty() {
+                    output.push(b',');
+                }
+                output.extend_from_slice(&item);
             }
         }
     }
     drop(item);
-    if output.len()>1 {
-        lifecycle::change_option_default(BACKUP_INDEX,DefaultValue::Text(OptionText::copy_of(&output[..output.len()-1])));
+    if output.len() > 1 {
+        lifecycle::change_option_default(
+            BACKUP_INDEX,
+            DefaultValue::Text(OptionText::copy_of(&output[..output.len() - 1])),
+        );
     }
-});
+}
 /// `set_init_2()`: expands the environment variables in the defaults of the text options.
 pub fn reovim_set_init_expand_env() {
     for index in 0..super::OPTION_COUNT as i32 {

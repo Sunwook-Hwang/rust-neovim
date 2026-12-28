@@ -60,9 +60,12 @@ pub struct OptionText(AtomicPtr<u8>);
 impl OptionText {
     /// A heap copy of `text`. C readers see it up to the first NUL.
     pub fn copy_of(text: &[u8]) -> Self {
-        Self(AtomicPtr::new(
-            crate::heap_text::HeapText::copy_of(text).into_raw(),
-        ))
+        Self::from_heap(crate::heap_text::HeapText::copy_of(text))
+    }
+
+    /// Takes over a heap text from the editor's allocator.
+    pub fn from_heap(text: crate::heap_text::HeapText) -> Self {
+        Self(AtomicPtr::new(text.into_raw()))
     }
 
     /// The shared empty text that C uses for "not set".
@@ -341,7 +344,7 @@ impl StringOption {
     /// A copy of the value.
     #[inline]
     pub fn copy(&self) -> SizedText {
-        SizedText::copy_of(self.0.to_bytes())
+        SizedText::copy_cstr(&self.0)
     }
 
     /// The value for another option: no copy of an empty one.

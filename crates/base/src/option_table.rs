@@ -5,10 +5,11 @@
 use crate::editor_globals::OptionFlags;
 use crate::expand::Expand;
 use crate::found_names::{FoundNames, NameMatches};
+use crate::heap_text::SizedText;
 use crate::option_slot::OptionSlot;
 use crate::option_text::{OptionText, StringOption};
 use crate::option_values::{BoolOption, NumberOption};
-use crate::options_consts::{OptionContext, OptionData, OptionSet, OptionString, OptionValue};
+use crate::options_consts::{HeldValue, OptionContext, OptionSet};
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -40,7 +41,7 @@ pub enum OptionKind {
 }
 
 impl OptionKind {
-    /// The number `OptionValue::kind` has for a value of this type.
+    /// The integer tag of this option type.
     pub const fn code(self) -> i32 {
         self as i32
     }
@@ -106,22 +107,14 @@ impl OptionDefault {
         }
     }
 
-    pub fn get(&self) -> OptionValue {
+    pub fn get(&self) -> HeldValue {
         match self {
-            Self::Boolean(value) => OptionValue {
-                kind: OptionKind::Boolean.code(),
-                data: OptionData {
-                    boolean: value.tri_state(),
-                },
-            },
-            Self::Number(value) => OptionValue {
-                kind: OptionKind::Number.code(),
-                data: OptionData {
-                    number: value.get(),
-                },
-            },
-            Self::Text { own, .. } if own.is_initialized() => text_value(&own.read()),
-            Self::Text { built_in, .. } => text_value(built_in),
+            Self::Boolean(value) => HeldValue::Boolean(value.tri_state()),
+            Self::Number(value) => HeldValue::Number(value.get()),
+            Self::Text { own, .. } if own.is_initialized() => {
+                HeldValue::Text(SizedText::copy_cstr(&own.read()))
+            }
+            Self::Text { built_in, .. } => HeldValue::Text(SizedText::copy_cstr(built_in)),
         }
     }
 
@@ -171,19 +164,6 @@ impl OptionDefault {
             Self::Number(value) => OptionSlot::Number(value),
             Self::Text { own, .. } => OptionSlot::Text(own),
         }
-    }
-}
-
-/// `text` as an option value. The value borrows: it does not keep the text alive.
-fn text_value(text: &CStr) -> OptionValue {
-    OptionValue {
-        kind: OptionKind::String.code(),
-        data: OptionData {
-            string: OptionString {
-                data: text.as_ptr().cast_mut().cast(),
-                size: text.count_bytes(),
-            },
-        },
     }
 }
 
@@ -279,22 +259,14 @@ impl VimOption {
     pub fn is_hidden(&self) -> bool {
         matches!(self.variable, OptionVariable::Default)
     }
-    /// The global value; `None` for a window option, which has none. Text belongs to the option.
-    pub fn global_value(&self) -> Option<OptionValue> {
-        let data = match self.variable {
+    /// The global value; `None` for a window option, which has none.
+    pub fn global_value(&self) -> Option<HeldValue> {
+        Some(match self.variable {
             OptionVariable::None => return None,
-            OptionVariable::Boolean(option) => OptionData {
-                boolean: i32::from(option.get()),
-            },
-            OptionVariable::Number(option) => OptionData {
-                number: option.get(),
-            },
-            OptionVariable::Text(option) => return Some(text_value(&option.read())),
-            OptionVariable::Default => return Some(self.default.get()),
-        };
-        Some(OptionValue {
-            kind: self.kind().code(),
-            data,
+            OptionVariable::Boolean(option) => HeldValue::Boolean(i32::from(option.get())),
+            OptionVariable::Number(option) => HeldValue::Number(option.get()),
+            OptionVariable::Text(option) => HeldValue::Text(option.copy()),
+            OptionVariable::Default => self.default.get(),
         })
     }
 }
@@ -373,8 +345,8 @@ mod tests {
     fn a_row_reaches_its_variable() {
         WRAPSCAN.set(true);
         HISTORY.set(50);
-        let kinds = [0, 1].map(|index: usize| ROWS[index].global_value().map(|value| value.kind));
-        assert_eq!(kinds, [Some(0), Some(1)]);
+        let kinds = [0, 1].map(|index: usize| ROWS[index].global_value().and_then(|v| v.kind()));
+        assert_eq!(kinds, [Some(OptionKind::Boolean), Some(OptionKind::Number)]);
         assert_eq!(
             ROWS[1].global_slot(),
             Some(OptionSlot::Number(&HISTORY)),
@@ -386,7 +358,10 @@ mod tests {
     #[test]
     fn a_hidden_option_has_its_default_only() {
         assert!(ROWS[3].is_hidden() && !ROWS[2].is_hidden());
-        assert_eq!(ROWS[3].global_value().map(|value| value.kind), Some(2));
+        assert_eq!(
+            ROWS[3].global_value().and_then(|v| v.kind()),
+            Some(OptionKind::String)
+        );
         assert!(ROWS[3].global_slot().is_some());
     }
 

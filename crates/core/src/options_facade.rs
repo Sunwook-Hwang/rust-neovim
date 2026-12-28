@@ -65,12 +65,10 @@ pub fn dump_set_option_copy_stats() {
 pub use up::reovim_upcall_opt_check_stl_option as check_stl_option;
 pub use up::reovim_upcall_opt_do_set as do_set;
 pub use up::reovim_upcall_opt_find_option_end as find_option_end;
-pub use up::reovim_upcall_opt_free_option as free_option;
 pub use up::reovim_upcall_opt_reovim_buf_copy_options as reovim_buf_copy_options;
 pub use up::reovim_upcall_opt_reovim_can_bs as reovim_can_bs;
 pub use up::reovim_upcall_opt_reovim_check_buf_options as reovim_check_buf_options;
 pub use up::reovim_upcall_opt_reovim_check_chars_options as reovim_check_chars_options;
-pub use up::reovim_upcall_opt_reovim_clear_string_option as reovim_clear_string_option;
 pub use up::reovim_upcall_opt_reovim_default_fileformat as reovim_default_fileformat;
 pub use up::reovim_upcall_opt_reovim_get_fileformat as reovim_get_fileformat;
 pub use up::reovim_upcall_opt_reovim_get_fileformat_force as reovim_get_fileformat_force;

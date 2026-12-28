@@ -1,7 +1,6 @@
 //! Compile-time signature verification for `reovim-options` link-time downcalls.
 
 use core::ffi::c_void;
-use reovim_base::options_consts::{ErrorRoom, SharedSlice};
 use reovim_options::upcall_exports as defs;
 use reovim_state::options_facade::*;
 use reovim_state::upcalls_options as decls;
@@ -16,7 +15,6 @@ macro_rules! check_upcall_opt {
 }
 
 check_upcall_opt!(reovim_upcall_opt_dump_set_option_copy_stats, ());
-check_upcall_opt!(reovim_upcall_opt_free_option, (*mut u8));
 check_upcall_opt!(
     reovim_upcall_opt_lc_reovim_check_blending,
     (&mut reovim_base::typed_refs::LiveWindowMut<'_>)
@@ -57,8 +55,6 @@ check_upcall_opt!(
     (&mut reovim_base::typed_refs::LiveBufferMut<'_>)
 );
 check_upcall_opt!(reovim_upcall_opt_reovim_check_chars_options, () -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_check_stl_option, (SharedSlice<'_, u8>, ErrorRoom<'_>) -> *const u8);
-check_upcall_opt!(reovim_upcall_opt_reovim_clear_string_option, (*mut *mut u8));
 check_upcall_opt!(reovim_upcall_opt_reovim_default_fileformat, () -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat, (*const c_void) -> i32);
 check_upcall_opt!(reovim_upcall_opt_reovim_get_fileformat_force, (*const c_void, *const c_void) -> i32);
@@ -133,6 +129,10 @@ check_rust_upcall_opt!(
 check_rust_upcall_opt!(
     reovim_upcall_opt_set_value,
     fn(i32, GivenValue<'_>, i32) -> Option<std::ffi::CString>
+);
+check_rust_upcall_opt!(
+    reovim_upcall_opt_check_stl_option,
+    fn(&[u8]) -> Option<std::borrow::Cow<'static, core::ffi::CStr>>
 );
 check_rust_upcall_opt!(reovim_upcall_opt_do_set, fn(&core::ffi::CStr, i32) -> bool);
 check_rust_upcall_opt!(

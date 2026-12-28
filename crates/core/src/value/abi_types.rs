@@ -454,8 +454,6 @@ pub struct NativeString {
     pub len: usize,
 }
 
-pub use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union EvalFuncData {

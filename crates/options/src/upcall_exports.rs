@@ -31,20 +31,12 @@ macro_rules! upcall_opt_host {
             unsafe { $target($($arg,)* ) }
         }
     };
-    ($name:ident, ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Link-time downcall ABI caller satisfies target preconditions.
-            unsafe { $target($($arg,)* ) }
-        }
-    };
 }
 
 #[unsafe(export_name = "reovim_upcall_opt_dump_set_option_copy_stats")]
 pub extern "C-unwind" fn reovim_upcall_opt_dump_set_option_copy_stats() {
     crate::options::dump_set_option_copy_stats()
 }
-upcall_opt_host!(reovim_upcall_opt_free_option, (value: *mut u8), crate::options::free_option);
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn reovim_upcall_opt_lc_reovim_check_blending(
     window: &mut reovim_state::typed_refs::LiveWindowMut<'_>,
@@ -187,14 +179,12 @@ pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_buf_options(
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_check_chars_options() -> *const u8 {
     crate::options::reovim_check_chars_options()
 }
-#[unsafe(export_name = "reovim_upcall_opt_check_stl_option")]
-pub extern "C-unwind" fn reovim_upcall_opt_check_stl_option(
-    format: SharedSlice<'_, u8>,
-    error: ErrorRoom<'_>,
-) -> *const u8 {
-    crate::options::check_stl_option(format.get(), error)
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_opt_check_stl_option(
+    format: &[u8],
+) -> Option<std::borrow::Cow<'static, core::ffi::CStr>> {
+    crate::options::check_stl_option(format)
 }
-upcall_opt_host!(drop_host reovim_upcall_opt_reovim_clear_string_option, (value: *mut *mut u8), crate::options::reovim_clear_string_option);
 #[unsafe(export_name = "reovim_upcall_opt_reovim_default_fileformat")]
 pub extern "C-unwind" fn reovim_upcall_opt_reovim_default_fileformat() -> i32 {
     crate::options::reovim_default_fileformat()

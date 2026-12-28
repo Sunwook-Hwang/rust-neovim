@@ -23,23 +23,6 @@ pub(crate) use super::option_retired::table::{
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::empty_string_option;
 
-macro_rules! retired_shim {
-    (safe $(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
-        $(#[$meta])*
-        pub extern "C" fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Main-thread option/UI upcall with no raw caller pointers.
-            unsafe { $body }
-        }
-    };
-    ($(#[$meta:meta])* $name:ident ($($arg:ident : $typ:ty),* $(,)?) $(-> $ret:ty)? => $body:expr) => {
-        $(#[$meta])*
-        pub unsafe extern "C" fn $name($($arg: $typ),*) $(-> $ret)? {
-            // SAFETY: Caller obeys the forwarded C-ABI contract on the main thread.
-            unsafe { $body }
-        }
-    };
-}
-
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
 pub extern "C" fn xmalloc(a0: usize) -> *mut u8 {
@@ -83,12 +66,6 @@ thread_local! {
     /// Whether 'eventignorewin' is completed: only the events of a window are named.
     pub(crate) static WINDOW_EVENTS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
-/// `static int reovim_option_syntax_recursion;`
-pub(crate) static reovim_option_syntax_recursion: SyncCell<i32> = SyncCell::new(0);
-/// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
-/// reovim_option_set_tty_error[IOSIZE];`
-pub(crate) static SET_VALUE_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
-pub(crate) static SET_DIRECT_ERROR: SyncCell<[u8; 1025]> = SyncCell::new([0; 1025]);
 /// Every 'shortmess' flag.
 pub(super) static SHM_ALL: &[u8] = b"rmlwaWtToOsAIcCqFSnfxi";
 
@@ -526,10 +503,16 @@ pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
     text
 }
-retired_shim!(
-    /// `emsg(_(message))`
-    error_message(message: *const u8) => { crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast())); }
-);
+/// `emsg(_(message))`
+///
+/// # Safety
+/// `message` must point to a valid NUL-terminated C string.
+pub unsafe extern "C" fn error_message(message: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated C string on the main thread.
+    unsafe {
+        crate::message::emsg_cstr(core::ffi::CStr::from_ptr(message.cast()));
+    }
+}
 
 // C entry points of the retired file.
 pub(crate) use super::reovim_did_set_ambiwidth as did_set_ambiwidth;

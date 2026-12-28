@@ -3240,7 +3240,7 @@ fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     true
 }
 const E_LOCK_UNLOCK: &CStr = c"E940: Cannot lock or unlock variable %s";
-pub use crate::value::abi_types::{NativeString, OptionValue};
+pub use crate::value::abi_types::NativeString;
 #[inline]
 const fn coerce_optval_bool(n: i64) -> i32 {
     if n == 0 {

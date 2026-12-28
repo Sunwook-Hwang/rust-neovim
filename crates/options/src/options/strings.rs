@@ -4,8 +4,6 @@ use crate::typed_refs::{BufferRef, WindowRef, buf, win};
 // Batch 24 z2: former `StringHost` scalar fields, initialized in `options/retired.rs`.
 /// `offsetof(win_T,w_p_cc)`
 pub(crate) const COLORCOLUMN_OFFSET: usize = win::COLORCOLUMN.offset();
-/// `offsetof(buf_T,b_p_csl)` (BACKSLASH_IN_FILENAME only; 0 otherwise)
-pub(crate) const SLASH_OFFSET: usize = 0;
 option_cb!(reovim_check_ff_value,(value:*mut u8)->i32,{i32::from(string_flags(bytes(value),super::option_retired::table::OPT_FF_VALUES,false).is_some())});
 option_cb!(reovim_check_string_option,(slot:*mut *mut u8)->(),{if (*slot).is_null() {*slot=crate::options::host::empty()}});
 option_cb!(reovim_free_string_option,(value:*mut u8)->(),{free_option(value)});
@@ -29,7 +27,6 @@ pub extern "C" fn reovim_did_set_colorcolumn(args: &mut OptionSet<'_>) -> *const
         local.then_some(&mut args.window),
     )
 }
-option_cb!(reovim_did_set_completeslash,(args:&mut OptionSet<'_>)->*const u8,{let slash_global: *mut *mut u8 = ptr::null_mut(); let slash_values: *const *const u8 = ptr::null(); if reovim_opt_strings_flags(*slash_global,slash_values,ptr::null_mut(),false)!=1 || reovim_opt_strings_flags(load(args.buffer.as_ptr(),SLASH_OFFSET),slash_values,ptr::null_mut(),false)!=1 {crate::options::host::invalid_argument()} else {ptr::null()}});
 pub extern "C" fn reovim_did_set_diffopt(args: &mut OptionSet<'_>) -> *const u8 {
     let _ = args;
     if crate::upcalls_l2::reovim_upcall_l2_diffopt_changed() == 0 {

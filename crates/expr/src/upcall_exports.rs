@@ -184,7 +184,7 @@ pub use c6b::*;
 
 /// The C6b L4 shims into `value::expression`, moved from reovim-state's `upcall_exports_l4.rs`.
 mod c6b {
-    use crate::value::abi_types::{OptionValue, ScriptContext};
+    use crate::value::abi_types::ScriptContext;
     use core::ffi::{CStr, c_void};
     type Cb = crate::value::Callback;
     type Tv = crate::value::Value;
@@ -391,7 +391,10 @@ mod c6b {
     pub fn reovim_upcall_l4e_e_list2fpos(list: &Tv) -> Option<(crate::value::mbyte::Position, N)> {
         ee::cursor::list_position(list)
     }
-    e!(reovim_upcall_l4e_e_optval_as_tv, (a: OptionValue, b: B) -> Tv, ee::reovim_optval_as_tv(a, b));
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_optval_as_tv(a: reovim_base::options_consts::HeldValue, b: B) -> Tv {
+        ee::reovim_optval_as_tv(a, b)
+    }
     e!(safe reovim_upcall_l4e_e_prepare_vimvar, (a: N) -> Tv, ee::prepare_vim_variable(a));
     e!(safe reovim_upcall_l4e_e_restore_vimvar, (a: N, b: Tv), ee::restore_vim_variable(a, b));
     #[unsafe(no_mangle)]

@@ -48,7 +48,13 @@ pub extern "C" fn reovim_is_option_hidden(index: i32) -> bool {
 }
 option_cb!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,{let value=BufferRef::from_raw_unchecked(buffer).read(buf::BACKUP_FLAGS);if value!=0 {value} else {reovim_base::editor_globals::BKC_FLAGS.get()}});
 option_cb!(reovim_get_ve_flags,(window:*mut c_void)->u32,{WindowRef::from_raw_unchecked(window).as_live().virtual_edit_flags()});
-option_cb!(reovim_check_redraw,(flags:u32)->(),{reovim_check_redraw_for(reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),flags)});
+pub extern "C" fn reovim_check_redraw(flags: u32) {
+    check_redraw_for(
+        reovim_base::live_state::current_buffer(),
+        reovim_base::live_state::current_window(),
+        flags,
+    );
+}
 pub extern "C" fn reovim_redraw_titles() {
     reovim_base::editor_globals::set_need_maketitle(1);
     reovim_base::editor_globals::set_redraw_tabline(true);
@@ -111,7 +117,6 @@ pub extern "C" fn reovim_did_set_showtabline(_args: &mut OptionSet<'_>) -> *cons
     crate::value::window::reovim_win_new_screen_rows();
     ptr::null()
 }
-option_cb!(reovim_unset_option_local_value,(index:i32)->*const u8,{debug_assert!(global_local_option(index));set_owned_value(index,owned_value(GivenValue::Unset),2)});
 /// Gives every hidden option a default text of its own.
 pub fn own_hidden_defaults() {
     for option in super::option_retired::table::OPTIONS

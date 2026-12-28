@@ -117,7 +117,19 @@ pub fn reovim_upcall_l6u_c_hl_attr_define(id: N, attrs: HlAttrs) {
     ur::ui_call_hl_attr_define(id, attrs);
 }
 e!(raw reovim_upcall_l6u_c_msg_showcmd, (c: A), ur::ui_call_msg_showcmd(c));
-e!(raw reovim_upcall_l6u_c_option_set, (n: S, v: O), ur::ui_call_option_set(n, v));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l6u_c_option_set(
+    name: &core::ffi::CStr,
+    value: reovim_base::options_consts::HeldValue,
+) {
+    let name = name.to_bytes();
+    let name = ApiString {
+        data: name.as_ptr().cast_mut(),
+        size: name.len(),
+    };
+    let value = reovim_state::script::api_own::OwnedObject::from(value);
+    ur::ui_call_option_set(name, *value.get());
+}
 e!(raw reovim_upcall_l6u_c_restart, (addr: S), ur::ui_call_restart(addr));
 #[unsafe(no_mangle)]
 pub fn reovim_upcall_l6u_c_set_title(title: Option<&core::ffi::CStr>) {

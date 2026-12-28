@@ -1,5 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{OptionValue, ScriptContext};
+use crate::value::abi_types::ScriptContext;
 type Cb = crate::value::Callback;
 type Tv = crate::value::Value;
 type Dict = crate::value::Dict;
@@ -81,7 +81,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
     pub safe fn reovim_upcall_l4e_v_reset_options();
     pub fn reovim_upcall_l4e_v_get_global_dict() -> crate::value::DictHandle;
-    pub fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
     pub safe fn reovim_upcall_l4e_e_prepare_vimvar(a: N) -> Tv;
     pub safe fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: Tv);
     pub safe fn reovim_upcall_l4e_e_eval_init();
@@ -143,6 +142,11 @@ unsafe extern "Rust" {
     pub safe fn reovim_upcall_l4e_e_list2fpos(
         list: &Tv,
     ) -> Option<(crate::value::mbyte::Position, N)>;
+    /// Converts an owned option value to a Vimscript value.
+    pub safe fn reovim_upcall_l4e_e_optval_as_tv(
+        a: reovim_base::options_consts::HeldValue,
+        b: B,
+    ) -> Tv;
     pub safe fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: &Tv) -> B;
     pub safe fn reovim_upcall_l4e_e_tv_get_buf_from_arg(
         a: &Tv,
@@ -893,13 +897,16 @@ mod link_test_stubs {
     ) -> std::ffi::CString {
         std::ffi::CString::default()
     }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l4e_e_optval_as_tv(_: reovim_base::options_consts::HeldValue, _: B) -> Tv {
+        Tv::default()
+    }
 
     crate::upcall_link_test_stubs! {
         reovim_upcall_l4e_e_dump_userfunc_stats();
         reovim_upcall_l4e_e_gc_collect(B) -> B;
         reovim_upcall_l4e_e_invoke_all_defer();
         reovim_upcall_l4e_e_last_set_msg(ScriptContext);
-        reovim_upcall_l4e_e_optval_as_tv(OptionValue, B) -> Tv;
         reovim_upcall_l4e_e_timer_teardown();
         reovim_upcall_l4e_t_buf_init_chartab(&mut LiveBufferMut<'_>, B) -> B;
         reovim_upcall_l4e_t_char2cells(N) -> N;

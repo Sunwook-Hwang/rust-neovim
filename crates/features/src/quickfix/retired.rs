@@ -88,7 +88,6 @@ use crate::options::ids::K_OPT_FILETYPE;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFWINENTER: i32 = 16;
 const K_EXTMARK_NO_UNDO: i32 = 2;
-const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
 pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);

@@ -46,12 +46,7 @@ impl<'n> OptionRef<'n> {
         } else {
             crate::options::option_value(self.index, self.scope)
         };
-        match value {
-            HeldValue::Unset => None,
-            HeldValue::Boolean(boolean) => Some(OptionVal::Boolean(boolean)),
-            HeldValue::Number(number) => Some(OptionVal::Number(number)),
-            HeldValue::Text(text) => Some(OptionVal::Text(Some(text.into_parts().0))),
-        }
+        OptionVal::from_held(value)
     }
 
     /// `value` as this option takes it. An error was reported; `Ok(None)` is a value that a
@@ -121,16 +116,13 @@ impl<'n> OptionRef<'n> {
 }
 
 impl OptionVal {
-    /// Takes over an option value; `None` for one that has no type.
-    pub(super) const fn from_native(value: OptionValue) -> Option<Self> {
-        // SAFETY: the kind tells which member is set, and text in it belongs to the value.
-        unsafe {
-            match value.kind {
-                0 => Some(Self::Boolean(value.data.boolean)),
-                1 => Some(Self::Number(value.data.number)),
-                2 => Some(Self::Text(HeapText::from_raw(value.data.string.data))),
-                _ => None,
-            }
+    /// Takes over an owned option value; `None` when it is unset.
+    pub(super) fn from_held(value: HeldValue) -> Option<Self> {
+        match value {
+            HeldValue::Unset => None,
+            HeldValue::Boolean(boolean) => Some(Self::Boolean(boolean)),
+            HeldValue::Number(number) => Some(Self::Number(number)),
+            HeldValue::Text(text) => Some(Self::Text(Some(text.into_parts().0))),
         }
     }
 
@@ -195,8 +187,8 @@ impl OptionVal {
     }
 }
 
-pub fn reovim_optval_as_tv(value: OptionValue, numeric_bool: bool) -> Value {
-    OptionVal::from_native(value).map_or_else(
+pub fn reovim_optval_as_tv(value: HeldValue, numeric_bool: bool) -> Value {
+    OptionVal::from_held(value).map_or_else(
         || Value::from_scalar(ScalarSnapshot::Special(0), 0),
         |value| value.into_value(numeric_bool),
     )

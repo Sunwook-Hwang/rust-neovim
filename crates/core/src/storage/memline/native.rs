@@ -866,19 +866,6 @@ entry! {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use core::mem::{offset_of, size_of};
-
-    #[test]
-    fn test_native_layouts_match_c() {
-        // sizeof(OptVal), offsetof(OptVal, data)
-        assert_eq!(size_of::<crate::options::OptionValue>(), 24);
-        assert_eq!(offset_of!(crate::options::OptionValue, data), 8);
-    }
-}
-
-#[cfg(test)]
 mod memline_tests {
     use reovim_base::grapheme::cluster_len_slice;
 

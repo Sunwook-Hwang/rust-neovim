@@ -1,5 +1,5 @@
 //! Compile-time signature checks for L4 downcalls defined in `reovim_expr::upcall_exports` (B9).
-use crate::value::abi_types::{OptionValue, ScriptContext};
+use crate::value::abi_types::ScriptContext;
 use crate::value::expr_types::{CallRef, FuncExec, Function};
 use crate::value::{Callback as Cb, Dict, Value as Tv};
 use core::ffi::c_void;
@@ -157,7 +157,7 @@ r!(
 r!(reovim_upcall_l4e_e_tv_get_lnum, (&Tv) -> N);
 r!(reovim_upcall_l4e_e_tv_get_lnum_buf, (&Tv, Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> N);
 r!(reovim_upcall_l4e_e_list2fpos, (&Tv) -> Option<(crate::value::mbyte::Position, N)>);
-c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
+r!(reovim_upcall_l4e_e_optval_as_tv, (reovim_base::options_consts::HeldValue, B) -> Tv);
 c!(reovim_upcall_l4e_e_prepare_vimvar, (N) -> Tv);
 c!(reovim_upcall_l4e_e_restore_vimvar, (N, Tv));
 r!(reovim_upcall_l4e_e_set_vim_var, (N, Tv));

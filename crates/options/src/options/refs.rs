@@ -4,14 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `e_unclosed_expression_sequence`
-pub(crate) const UNCLOSED_EXPRESSION: *const u8 =
-    crate::options::retired::E_UNCLOSED_EXPRESSION_SEQUENCE
-        .as_ptr()
-        .cast();
-/// `e_unbalanced_groups`
-pub(crate) const UNBALANCED_GROUPS: *const u8 =
-    crate::options::retired::E_UNBALANCED_GROUPS.as_ptr().cast();
 /// `opt_scl_values`
 pub(crate) const SIGN_VALUES: &[&CStr] = crate::options::retired::OPT_SCL_VALUES;
 /// `reovim_string_option_indices`
@@ -74,14 +66,6 @@ pub(crate) const DIFF_INLINE_VALUES: &[&CStr] = crate::options::retired::OPT_DIP
 pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();
 
-/// `&reovim_option_syntax_recursion`
-pub(crate) const SYNTAX_RECURSION: *mut i32 =
-    crate::options::retired::reovim_option_syntax_recursion.get();
-/// `reovim_option_set_value_error`
-pub(crate) const SET_VALUE_ERROR: *mut u8 = crate::options::retired::SET_VALUE_ERROR.get().cast();
-/// `reovim_option_set_direct_error`
-pub(crate) const SET_DIRECT_ERROR: *mut u8 = crate::options::retired::SET_DIRECT_ERROR.get().cast();
-/// `reovim_option_set_tty_error`
 /// `reovim_option_guard_indices`
 pub(crate) const OPTION_GUARD_INDICES: *const i32 =
     crate::options::retired::OPTION_GUARD_INDICES.as_ptr();

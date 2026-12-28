@@ -1,6 +1,6 @@
 //! Compile-time signature verification for all L6 `ui`/`ui_client` downcalls (`R1b`).
 use crate::message::{ExtChunk, HistoryEntry, ShownMessage};
-use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
+use crate::script::api_object::{ApiArray, ApiString, HlAttrs};
 use crate::ui::upcall_exports as defs;
 use crate::upcalls_l6_ui as decls;
 use crate::value::abi_types::ScreenGrid;
@@ -8,7 +8,6 @@ use core::ffi::c_void;
 use reovim_base::screen_grid::LineSpan;
 type S = ApiString;
 type A = ApiArray;
-type O = ApiObject;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -73,7 +72,10 @@ c!(reovim_upcall_l6u_c_grid_resize, (I, I, I));
 c!(reovim_upcall_l6u_c_grid_scroll, (I, I, I, I, I, I, I));
 r!(reovim_upcall_l6u_c_hl_attr_define, (N, HlAttrs));
 c!(reovim_upcall_l6u_c_msg_showcmd, (A));
-c!(reovim_upcall_l6u_c_option_set, (S, O));
+r!(
+    reovim_upcall_l6u_c_option_set,
+    (&core::ffi::CStr, reovim_base::options_consts::HeldValue)
+);
 c!(reovim_upcall_l6u_c_restart, (S));
 r!(reovim_upcall_l6u_c_set_title, (Option<&core::ffi::CStr>));
 c!(reovim_upcall_l6u_c_stop, ());

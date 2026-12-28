@@ -8,7 +8,7 @@ use core::ffi::c_void;
 
 use crate::option_table::{OptionKind, OptionVariable, VimOption};
 use crate::option_values::{BoolOption, NumberOption, StringOption};
-use crate::options_consts::{OptionData, OptionString, OptionValue};
+use crate::options_consts::HeldValue;
 
 /// The place that holds one value of an option.
 ///
@@ -44,25 +44,12 @@ impl<'a> OptionSlot<'a> {
         }
     }
 
-    /// The value. Text borrows: the value does not keep it alive.
-    pub fn get(self) -> OptionValue {
-        let data = match self {
-            Self::Boolean(option) => OptionData {
-                boolean: option.tri_state(),
-            },
-            Self::Number(option) => OptionData {
-                number: option.get(),
-            },
-            Self::Text(option) => OptionData {
-                string: OptionString {
-                    data: option.address(),
-                    size: option.len(),
-                },
-            },
-        };
-        OptionValue {
-            kind: self.kind().code(),
-            data,
+    /// An owned copy of the value in this slot.
+    pub fn get(self) -> HeldValue {
+        match self {
+            Self::Boolean(option) => HeldValue::Boolean(option.tri_state()),
+            Self::Number(option) => HeldValue::Number(option.get()),
+            Self::Text(option) => HeldValue::Text(option.copy()),
         }
     }
 

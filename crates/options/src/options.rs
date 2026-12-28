@@ -1,10 +1,10 @@
 //! Option parsing borrows native strings, tables and option storage.
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
+use crate::ffi::libc_ext::{fprintf, fputs};
 use crate::typed_refs::{
-    BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveWindow, LiveWindowMut,
-    SynBlockTag, WindowRef, WindowTag, buf, synblock, win,
+    BufferIter, BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow,
+    LiveWindowMut, SynBlockTag, WindowRef, WindowTag, buf, synblock, win,
 };
 use crate::value::TypedPayload;
 use core::ffi::{CStr, c_void};
@@ -21,14 +21,15 @@ use reovim_base::heap_text::SizedText;
 use reovim_base::live_state::current_window;
 use reovim_base::option_table::OptionExpand;
 #[cfg(unix)]
-use reovim_base::{Mark, MarkView, Position, buffer_marks::BufferMark, typed_refs::LiveBufferMut};
+use reovim_base::{Mark, MarkView, Position, buffer_marks::BufferMark};
 use std::borrow::Cow;
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
 use local_fields::{LOCAL_VARIABLES, insecure_word};
 use option_field::{
-    LocalVariable, NO_LOCAL_UNDOLEVEL, OptionField, OptionOwners, store_option_value,
+    LocalVariable, NO_LOCAL_UNDOLEVEL, OldSlotValue, OptionField, OptionOwners,
+    restore_option_value, store_option_value,
 };
 pub(crate) use reovim_base::option_slot::OptionSlot;
 pub use reovim_base::option_table::{
@@ -86,17 +87,6 @@ macro_rules! export {
         }
     };
 }
-macro_rules! option_safe {
-    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
-        #[allow(non_snake_case)]
-        pub extern "C" fn $name($($arg:$typ),*) -> $ret {
-            // SAFETY: Main-thread option query/update; no raw caller pointers.
-            unsafe {
-                $body
-            }
-        }
-    };
-}
 macro_rules! option_cb {
     ($(#[$meta:meta])* $name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
         option_cb!(extern "C" $(#[$meta])* $name, ($($arg:$typ),*) -> $ret, $body);
@@ -116,7 +106,6 @@ macro_rules! option_cb {
     };
 }
 pub(crate) use option_cb;
-pub(crate) use option_safe;
 
 /// The message for a character that a text option does not allow.
 fn illegal_char_error(error: ErrorRoom<'_>, character: u8) -> *const u8 {
@@ -167,37 +156,6 @@ fn parse_string_flags<'a>(
     }
     Some(flags)
 }
-export!(reovim_opt_strings_flags, (value:*const u8, values:*const *const u8, output:*mut u32, list:bool) -> i32, {
-    let mut stack_entries = [&b""[..]; 32];
-    let mut count = 0usize;
-    let mut overflow = Vec::new();
-    let mut index = 0usize;
-    loop {
-        let entry = *values.add(index);
-        if entry.is_null() {
-            break;
-        }
-        let entry_bytes = bytes(entry);
-        if index < stack_entries.len() {
-            stack_entries[index] = entry_bytes;
-            count += 1;
-        } else {
-            if overflow.is_empty() {
-                overflow.extend_from_slice(&stack_entries);
-            }
-            overflow.push(entry_bytes);
-        }
-        index += 1;
-    }
-    let slice = if overflow.is_empty() {
-        &stack_entries[..count]
-    } else {
-        overflow.as_slice()
-    };
-    let Some(flags) = parse_string_flags(bytes(value), slice.iter().copied(), list) else { return 0; };
-    if !output.is_null() { *output = flags; }
-    1
-});
 /// `opt_strings_flags` over a typed values list: bit `i` is set when `value` names `names[i]`;
 /// `None` when an item matches no name.
 fn string_flags(value: &[u8], names: &[&CStr], list: bool) -> Option<u32> {
@@ -267,18 +225,30 @@ fn check_signcolumn(text: Option<&[u8]>, window: Option<&mut LiveWindowMut<'_>>)
     }
     true
 }
-/// Checks the `%` items of a status line `format`; null when they are valid, else the message,
-/// which stays in `error` when it names the character.
-pub fn check_stl_option(format: &[u8], error: ErrorRoom<'_>) -> *const u8 {
+/// Checks the `%` items of a status line `format`; `None` when they are valid, else the message.
+pub fn check_stl_option(format: &[u8]) -> Option<Cow<'static, CStr>> {
     match parse::validate_statusline(format, crate::options::host::STATUS_KEYS) {
-        Ok(()) => ptr::null(),
-        Err(parse::StatuslineError::IllegalChar(character)) => illegal_char_error(error, character),
-        Err(parse::StatuslineError::UnclosedExpression) => UNCLOSED_EXPRESSION,
-        Err(parse::StatuslineError::UnbalancedGroups) => UNBALANCED_GROUPS,
+        Ok(()) => None,
+        Err(parse::StatuslineError::IllegalChar(character)) => {
+            let mut text = [0; 11];
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(i32::from(character), &mut text);
+            let mut message = Vec::with_capacity(38);
+            message.extend_from_slice(b"E539: Illegal character <");
+            message.extend_from_slice(reovim_base::hashtab::cstr_prefix(&text).0);
+            message.push(b'>');
+            Some(Cow::Owned(
+                std::ffi::CString::new(message).expect("transchar produces no NUL"),
+            ))
+        }
+        Err(parse::StatuslineError::UnclosedExpression) => Some(Cow::Borrowed(
+            crate::options::retired::E_UNCLOSED_EXPRESSION_SEQUENCE,
+        )),
+        Err(parse::StatuslineError::UnbalancedGroups) => {
+            Some(Cow::Borrowed(crate::options::retired::E_UNBALANCED_GROUPS))
+        }
     }
 }
 
-// OptionString, OptionData, OptionSet moved to reovim_base::options_consts.
 /// Whether the callback runs for the local value of the current buffer or window.
 fn sets_local_value(args: &OptionSet<'_>) -> bool {
     is_local_slot(args.index, args.variable)
@@ -297,10 +267,6 @@ pub extern "C" fn reovim_did_set_str_generic(args: &mut OptionSet<'_>) -> *const
         crate::options::host::invalid_argument()
     }
 }
-export!(reovim_clear_string_option, (value:*mut *mut u8) -> (), {
-    free_option(*value);
-    *value = crate::options::host::empty();
-});
 pub extern "C" fn reovim_didset_string_options() {
     for &index in &crate::options::retired::STRING_OPTION_INDICES {
         store_global_words(index);
@@ -711,21 +677,6 @@ pub extern "C" fn reovim_did_set_wildmode(_args: &mut OptionSet<'_>) -> *const u
     }
 }
 
-export!(reovim_skip_to_option_part, (value:*const u8) -> *mut u8, {
-    value.add(parse::skip_to_option_part_offset(bytes(value))).cast_mut()
-});
-export!(reovim_copy_option_part, (option:*mut *mut u8, buffer:*mut u8, capacity:usize, separators:*mut u8) -> usize, {
-    let value = *option;
-    let (length, consumed) = parse::copy_option_part_bytes(
-        bytes(value),
-        bytes(separators),
-        core::slice::from_raw_parts_mut(buffer, capacity));
-    *option = reovim_skip_to_option_part(value.add(consumed));
-    length
-});
-export!(reovim_valid_name, (value:*const u8, allowed:*const u8) -> bool, {
-    parse::is_valid_option_name(bytes(value), bytes(allowed))
-});
 /// Reads `text`, or the 'cursorlineopt' of `window`, into the flags of `window`. False when it is not
 /// valid.
 fn fill_culopt_flags(text: Option<&[u8]>, window: &mut LiveWindowMut<'_>) -> bool {
@@ -995,11 +946,6 @@ fn encoded_glyph(text: &CStr) -> (u32, usize) {
     (if one_cell { glyph } else { 0 }, length)
 }
 
-// OptionValue moved to reovim_base::options_consts.
-/// A copy of `text` for C code to keep.
-fn duplicate_option_text(text: &[u8]) -> *mut u8 {
-    OptionText::copy_of(text).into_raw()
-}
 /// Compiles 'spellcapcheck' of `window`; the text of an error, or null.
 fn compile_spell_cap(window: reovim_base::typed_refs::LiveWindow<'_>) -> *const u8 {
     window.read_linked(win::SYNTAX).map_or(
@@ -1007,20 +953,8 @@ fn compile_spell_cap(window: reovim_base::typed_refs::LiveWindow<'_>) -> *const 
         crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap,
     )
 }
-export!(reovim_optval_free, (value:OptionValue) -> (), {
-    if value.kind==2 { free_option(value.data.string.data); }
-});
-export!(reovim_optval_copy, (value:OptionValue) -> OptionValue, {
-    if value.kind!=2 { return value; }
-    let text=value.data.string;
-    if text.data.is_null() {
-        OptionValue{kind:2,data:OptionData{string:OptionString{data:ptr::null_mut(),size:0}}}
-    } else {
-        let source=core::slice::from_raw_parts(text.data,text.size);
-        OptionValue{kind:2,data:OptionData{string:OptionString{data:duplicate_option_text(source),size:text.size}}}
-    }
-});
-/// Compares two `OptionString` byte slices up to their declared lengths or first NUL byte.
+/// Compares two byte slices up to their declared lengths or first NUL byte.
+#[cfg(test)]
 pub(crate) fn optval_bytes_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -1063,47 +997,6 @@ pub(crate) fn optval_bytes_equal(left: &[u8], right: &[u8]) -> bool {
     }
     true
 }
-/// # Safety
-/// String values borrow `size` readable bytes, as in the native `optval_equal` contract.
-pub(crate) unsafe fn reovim_optval_equal(left: OptionValue, right: OptionValue) -> bool {
-    if left.kind != right.kind {
-        return false;
-    }
-    // SAFETY: Caller guarantees active `OptionData` union variant matches `left.kind` and string buffers cover `size` bytes.
-    unsafe {
-        match left.kind {
-            -1 => true,
-            0 => left.data.boolean == right.data.boolean,
-            1 => left.data.number == right.data.number,
-            2 => {
-                let (a, b) = (left.data.string, right.data.string);
-                if a.size != b.size {
-                    return false;
-                }
-                if a.data == b.data || a.size == 0 {
-                    return true;
-                }
-                optval_bytes_equal(
-                    core::slice::from_raw_parts(a.data, a.size),
-                    core::slice::from_raw_parts(b.data, b.size),
-                )
-            }
-            _ => false,
-        }
-    }
-}
-/// The value of `slot`, which belongs to the option `index`. Text borrows from the option.
-pub(crate) fn slot_value(index: i32, slot: OptionSlot<'_>) -> OptionValue {
-    if let OptionSlot::Boolean(option) = slot {
-        return OptionValue {
-            kind: OptionKind::Boolean.code(),
-            data: OptionData {
-                boolean: boolean_value(index, slot, option),
-            },
-        };
-    }
-    slot.get()
-}
 /// The value of the boolean `option` in `slot`: -1 when a local value is not set.
 fn boolean_value(index: i32, slot: OptionSlot<'_>, option: &BoolOption) -> i32 {
     // 'modified' of the current buffer is more than its field: the file format can differ too.
@@ -1113,35 +1006,28 @@ fn boolean_value(index: i32, slot: OptionSlot<'_>, option: &BoolOption) -> i32 {
         option.tri_state()
     }
 }
-export!(reovim_optval_to_cstr, (value:OptionValue) -> *mut u8, {
-    match value.kind {
-        -1=>duplicate_option_text(b""),
-        0=>duplicate_option_text(if value.data.boolean!=0 {b"true"}else{b"false"}),
-        1=>{
-            let buffer=crate::allocation::xmalloc(65).cast::<u8>();
-            parse::format_i64_into(core::slice::from_raw_parts_mut(buffer,65),value.data.number);
-            buffer
+/// Formats a [`HeldValue`] for option type-mismatch error messages.
+fn format_held_value(value: &HeldValue) -> Vec<u8> {
+    match value {
+        HeldValue::Unset => Vec::new(),
+        HeldValue::Boolean(boolean) => {
+            if *boolean != 0 {
+                b"true".to_vec()
+            } else {
+                b"false".to_vec()
+            }
         }
-        2=>{
-            let capacity=value.data.string.size+3;
-            let buffer=crate::allocation::xmalloc(capacity).cast::<u8>();
-            parse::format_quoted_into(core::slice::from_raw_parts_mut(buffer,capacity),bytes(value.data.string.data));
-            buffer
+        HeldValue::Number(number) => number.to_string().into_bytes(),
+        HeldValue::Text(text) => {
+            let body = text.as_cstr().to_bytes();
+            let mut out = Vec::with_capacity(body.len() + 2);
+            out.push(b'"');
+            out.extend_from_slice(body);
+            out.push(b'"');
+            out
         }
-        _=>core::hint::unreachable_unchecked(),
     }
-});
-export!(reovim_optval_as_object, (value:OptionValue) -> crate::script::api_object::ApiObject, {
-    use crate::script::api_object::{ApiObject,ApiData,ApiString};
-    match value.kind {
-        -1=>ApiObject{kind:0,data:ApiData{integer:0}},
-        0=>if value.data.boolean== -1 { ApiObject{kind:0,data:ApiData{integer:0}} }
-            else { ApiObject{kind:1,data:ApiData{boolean:value.data.boolean!=0}} },
-        1=>ApiObject{kind:2,data:ApiData{integer:value.data.number}},
-        2=>ApiObject{kind:4,data:ApiData{string:ApiString{data:value.data.string.data,size:value.data.string.size}}},
-        _=>core::hint::unreachable_unchecked(),
-    }
-});
+}
 pub extern "C" fn reovim_option_has_scope(index: i32, scope: i32) -> bool {
     debug_assert!((0..3).contains(&scope));
     lifecycle::reovim_get_option(index).scopes & (1u8 << scope) != 0
@@ -1336,17 +1222,20 @@ fn reovim_did_set_global_undolevels(value: i64, old: i64) -> *const u8 {
     reovim_base::option_values::UNDOLEVELS.set(value);
     ptr::null()
 }
-export!(reovim_did_set_buflocal_undolevels, (buffer:*mut c_void,value:i64,old:i64) -> *const u8, {
-    *BufferRef::from_raw_unchecked(buffer).field(buf::UNDOLEVELS)=old;
+fn did_set_buflocal_undolevels(buffer: &mut LiveBufferMut<'_>, value: i64, old: i64) {
+    buffer.write(buf::UNDOLEVELS, old);
     crate::options::host::undo_sync(true);
-    *BufferRef::from_raw_unchecked(buffer).field(buf::UNDOLEVELS)=value;
+    buffer.write(buf::UNDOLEVELS, value);
+}
+pub extern "C" fn reovim_did_set_undolevels(args: &mut OptionSet<'_>) -> *const u8 {
+    if args.variable == OptionSlot::Number(&reovim_base::option_values::UNDOLEVELS) {
+        reovim_did_set_global_undolevels(args.number().get(), args.old.number());
+    } else if sets_local_value(args) {
+        let (new, old) = (args.number().get(), args.old.number());
+        did_set_buflocal_undolevels(&mut args.buffer, new, old);
+    }
     ptr::null()
-});
-option_cb!(reovim_did_set_undolevels, (args:&mut OptionSet<'_>) -> *const u8, {
-    if args.variable==OptionSlot::Number(&reovim_base::option_values::UNDOLEVELS) { reovim_did_set_global_undolevels(args.number().get(),args.old.number()); }
-    else if sets_local_value(args) { reovim_did_set_buflocal_undolevels(args.buffer.as_ptr(),args.number().get(),args.old.number()); }
-    ptr::null()
-});
+}
 pub extern "C" fn reovim_did_set_updatecount(args: &mut OptionSet<'_>) -> *const u8 {
     if reovim_base::option_values::UPDATECOUNT.get() != 0 && args.old.number() == 0 {
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false);
@@ -2027,7 +1916,7 @@ fn read_text_value(
     original: &[u8],
     operation: i32,
     flags: u32,
-) -> OptionText {
+) -> SizedText {
     let start = *at + 1;
     let mut op = operation;
     // 'keywordprg' without a value is ":help".
@@ -2075,7 +1964,7 @@ fn read_text_value(
     if flags & OPTION_FLAG_LIST != 0 {
         remove_dup_flags_vec(&mut value_vec, flags);
     }
-    OptionText::copy_of(&value_vec)
+    SizedText::copy_of(&value_vec)
 }
 /// `line`, which ends in a NUL, without it.
 fn without_nul(line: &[u8]) -> &[u8] {
@@ -2150,61 +2039,79 @@ fn global_local_option(index: i32) -> bool {
     lifecycle::reovim_option_is_global_local(index)
 }
 /// The local value that means "the global value counts". For an option without one, the global value.
-pub extern "C" fn reovim_get_option_unset_value(index: i32) -> OptionValue {
+fn get_option_unset_value(index: i32) -> HeldValue {
     debug_assert_ne!(index, -1);
     if !global_local_option(index) {
-        return slot_value(index, current_slot(index, 1));
+        return held_value(index, current_slot(index, 1));
     }
-    let (kind, data) = match lifecycle::reovim_get_option(index).kind() {
-        OptionKind::String => (
-            OptionKind::String,
-            OptionData {
-                string: OptionString {
-                    data: c"".as_ptr().cast_mut().cast(),
-                    size: 0,
-                },
-            },
-        ),
-        OptionKind::Boolean => (OptionKind::Boolean, OptionData { boolean: -1 }),
-        OptionKind::Number if index == UNDOLEVELS_INDEX => (
-            OptionKind::Number,
-            OptionData {
-                number: NO_LOCAL_UNDOLEVEL,
-            },
-        ),
-        OptionKind::Number => (OptionKind::Number, OptionData { number: -1 }),
-    };
-    OptionValue {
-        kind: kind.code(),
-        data,
+    match lifecycle::reovim_get_option(index).kind() {
+        OptionKind::String => HeldValue::Text(SizedText::copy_of(b"")),
+        OptionKind::Boolean => HeldValue::Boolean(-1),
+        OptionKind::Number if index == UNDOLEVELS_INDEX => HeldValue::Number(NO_LOCAL_UNDOLEVEL),
+        OptionKind::Number => HeldValue::Number(-1),
     }
 }
-export!(reovim_is_option_local_value_unset, (index:i32) -> bool, {
-    if !global_local_option(index) { return false; }
-    let local = slot_value(index,current_slot(index,2));
-    reovim_optval_equal(local,reovim_get_option_unset_value(index))
-});
-option_safe!(reovim_get_option_default, (index:i32, flags:i32) -> OptionValue, {
+/// Whether `slot` holds the sentinel value meaning "use the global value" (caller ensures global-local).
+fn is_slot_unset(index: i32, slot: OptionSlot<'_>) -> bool {
+    match slot {
+        OptionSlot::Boolean(option) => boolean_value(index, slot, option) == -1,
+        OptionSlot::Number(option) => {
+            let unset = if index == UNDOLEVELS_INDEX {
+                NO_LOCAL_UNDOLEVEL
+            } else {
+                -1
+            };
+            option.get() == unset
+        }
+        OptionSlot::Text(option) => option.is_empty(),
+    }
+}
+/// Whether `value` equals the unset sentinel of the global-local option `index`.
+fn is_held_value_unset(index: i32, value: &HeldValue) -> bool {
+    match (lifecycle::reovim_get_option(index).kind(), value) {
+        (OptionKind::String, HeldValue::Text(text)) => text.is_empty(),
+        (OptionKind::Boolean, HeldValue::Boolean(boolean)) => *boolean == -1,
+        (OptionKind::Number, HeldValue::Number(number)) => {
+            *number
+                == if index == UNDOLEVELS_INDEX {
+                    NO_LOCAL_UNDOLEVEL
+                } else {
+                    -1
+                }
+        }
+        _ => false,
+    }
+}
+fn is_option_local_value_unset(index: i32) -> bool {
+    global_local_option(index) && is_slot_unset(index, current_slot(index, 2))
+}
+fn get_option_default(index: i32, flags: i32) -> HeldValue {
     let option = lifecycle::reovim_get_option(index);
-    if index == MODELINE_INDEX && { #[cfg(unix)] { getuid() } #[cfg(not(unix))] { 1u32 } } == 0 { return OptionValue{kind:0,data:OptionData{boolean:0}}; }
-    if flags & 2 != 0 && global_local_option(index) { return reovim_get_option_unset_value(index); }
+    if index == MODELINE_INDEX && {
+        #[cfg(unix)]
+        {
+            getuid()
+        }
+        #[cfg(not(unix))]
+        {
+            1u32
+        }
+    } == 0
+    {
+        return HeldValue::Boolean(0);
+    }
+    if flags & 2 != 0 && global_local_option(index) {
+        return get_option_unset_value(index);
+    }
     let default = option.default.get();
-    if default.kind == 2 && option.flags() & 2 == 0 {
-        std::thread_local! {
-            /// The text of the default that was asked for last.
-            static EXPANDED: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
-        }
-        let text = default.data.string.data;
-        if let Some(mut expanded) = option_expand(index, (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()))) {
-            let size = expanded.len();
-            expanded.push(0);
-            let data = expanded.as_mut_ptr();
-            EXPANDED.set(expanded);
-            return OptionValue{kind:2,data:OptionData{string:OptionString{data,size}}};
-        }
+    if let HeldValue::Text(ref text) = default
+        && option.flags() & 2 == 0
+        && let Some(expanded) = option_expand(index, Some(text.as_cstr()))
+    {
+        return HeldValue::Text(SizedText::copy_of(&expanded));
     }
     default
-});
+}
 
 option_cb!(reovim_did_set_encoding, (args:&mut OptionSet<'_>) -> *const u8, {
     let buffer = args.buffer.as_ptr();
@@ -2470,7 +2377,11 @@ fn did_set_format(args: &mut OptionSet<'_>, option: FormatOption) -> *const u8 {
     let result = if width.is_none() && format.starts_with(b"%!") {
         ptr::null()
     } else {
-        check_stl_option(format, args.error)
+        match check_stl_option(format) {
+            None => ptr::null(),
+            Some(Cow::Borrowed(msg)) => msg.as_ptr().cast(),
+            Some(Cow::Owned(msg)) => args.error.write_bytes(msg.as_bytes()),
+        }
     };
     if option == FormatOption::Ruler && result.is_null() {
         if let Some(width) = width {
@@ -2635,17 +2546,40 @@ fn validate_option_index(
     }
     Ok(true)
 }
-export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:u32) -> (), {
-    let all = flags & ((1<<8)|(1<<9)) == ((1<<8)|(1<<9));
-    if flags & (1<<7) != 0 || all { crate::value::window::host::status_redraw_all(); }
-    if flags & (1<<6) != 0 || all { reovim_base::editor_globals::set_redraw_tabline(true); }
-    if flags & ((1<<8)|(1<<9)) != 0 || all {
-        if flags & (1<<22) != 0 { crate::value::window::eval_retired::reovim_window_redraw_level(window,40); }
-        else if let Some(window) = LiveWindow::from_raw(window) { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
+pub(super) fn check_redraw_for(
+    buffer: Option<LiveBuffer<'_>>,
+    window: Option<LiveWindow<'_>>,
+    flags: u32,
+) {
+    let all = flags & ((1 << 8) | (1 << 9)) == ((1 << 8) | (1 << 9));
+    if flags & (1 << 7) != 0 || all {
+        crate::value::window::host::status_redraw_all();
     }
-    if flags & (1<<9) != 0 && let Some(buffer) = LiveBuffer::from_raw(buffer) { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer,40); }
-    if all { crate::options::host::all_redraw(40); }
-});
+    if flags & (1 << 6) != 0 || all {
+        reovim_base::editor_globals::set_redraw_tabline(true);
+    }
+    if flags & ((1 << 8) | (1 << 9)) != 0 || all {
+        if flags & (1 << 22) != 0 {
+            // SAFETY: `window` is `None` or a live `win_T` on the main thread.
+            unsafe {
+                crate::value::window::eval_retired::reovim_window_redraw_level(
+                    window.map_or(ptr::null_mut(), LiveWindow::as_ptr),
+                    40,
+                );
+            }
+        } else if let Some(window) = window {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
+        }
+    }
+    if flags & (1 << 9) != 0
+        && let Some(buffer) = buffer
+    {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(buffer, 40);
+    }
+    if all {
+        crate::options::host::all_redraw(40);
+    }
+}
 /// `window` got other options: computes what is derived from them. The cursor may be used if
 /// `valid_cursor`.
 pub fn didset_window_options(window: &mut LiveWindowMut<'_>, valid_cursor: bool) {
@@ -2766,38 +2700,53 @@ pub struct NumberRule {
     pub minimum: i64,
     pub maximum: i64,
 }
-export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u8, capacity:usize) -> *const u8, {
-    let mut result = ptr::null();
+fn check_num_option_bounds(index: i32, value: &mut i64) -> Option<Cow<'static, CStr>> {
+    let mut result = None;
     if index == LINES_INDEX {
         if reovim_base::editor_globals::full_screen() {
             let minimum = crate::value::window::reovim_min_rows_for_all_tabpages();
             if *value < i64::from(minimum) {
-                snprintf(error, capacity, crate::options::retired::translate(c"E593: Need at least %d lines".as_ptr().cast()), minimum);
-                result = error;
+                let message = format!("E593: Need at least {minimum} lines");
+                result = Some(Cow::Owned(
+                    std::ffi::CString::new(message).expect("digits have no NUL"),
+                ));
                 *value = i64::from(minimum);
             }
         }
-        *value = (*value).min(i32::MAX as i64);
+        *value = (*value).min(i64::from(i32::MAX));
     } else if index == COLUMNS_INDEX {
-        if *value < MIN_COLUMNS as i64 && reovim_base::editor_globals::full_screen() {
-            snprintf(error, capacity, crate::options::retired::translate(c"E594: Need at least %d columns".as_ptr().cast()), MIN_COLUMNS);
-            result = error;
-            *value = MIN_COLUMNS as i64;
+        if *value < i64::from(MIN_COLUMNS) && reovim_base::editor_globals::full_screen() {
+            let message = format!("E594: Need at least {MIN_COLUMNS} columns");
+            result = Some(Cow::Owned(
+                std::ffi::CString::new(message).expect("digits have no NUL"),
+            ));
+            *value = i64::from(MIN_COLUMNS);
         }
-        *value = (*value).min(i32::MAX as i64);
+        *value = (*value).min(i64::from(i32::MAX));
     } else if index == PUMBLEND_INDEX {
-        *value = (*value).clamp(0,100);
+        *value = (*value).clamp(0, 100);
     } else if index == SCROLLJUMP_INDEX {
-        if (*value < -100 || *value >= reovim_base::live_state::screen_rows() as i64) && reovim_base::editor_globals::full_screen() { result = crate::options::host::scroll_error(); *value = 1; }
-    } else if index == SCROLL_INDEX {
-        let height = WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr()).read(win::VIEW_HEIGHT) as i64;
-        if (*value <= 0 || (*value > height && height > 0)) && reovim_base::editor_globals::full_screen() {
-            if *value != 0 { result = crate::options::host::scroll_error(); }
+        if (*value < -100 || *value >= i64::from(reovim_base::live_state::screen_rows()))
+            && reovim_base::editor_globals::full_screen()
+        {
+            result = Some(Cow::Borrowed(c"E49: Invalid scroll size"));
+            *value = 1;
+        }
+    } else if index == SCROLL_INDEX
+        && let Some(window) = current_window()
+    {
+        let height = i64::from(window.read(win::VIEW_HEIGHT));
+        if (*value <= 0 || (*value > height && height > 0))
+            && reovim_base::editor_globals::full_screen()
+        {
+            if *value != 0 {
+                result = Some(Cow::Borrowed(c"E49: Invalid scroll size"));
+            }
             *value = crate::value::window::control::curwin_default_scroll();
         }
     }
     result
-});
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NumberRuleKind {
     None,
@@ -2944,7 +2893,7 @@ fn validate_number_rule(
     }
 }
 
-export!(reovim_validate_num_option, (index:i32, value:*mut i64, error:*mut u8, capacity:usize) -> *const u8, {
+fn validate_num_option(index: i32, value: &mut i64) -> Option<Cow<'static, CStr>> {
     let rule = &crate::options::retired::OPTION_NUMBER_RULES[index as usize];
     let ctx = NumberRuleContext {
         full_screen: reovim_base::editor_globals::full_screen(),
@@ -2955,15 +2904,33 @@ export!(reovim_validate_num_option, (index:i32, value:*mut i64, error:*mut u8, c
     };
     match validate_number_rule(*value, rule, ctx) {
         Ok(validated) => *value = validated,
-        Err(NumberRuleError::Positive) => return crate::options::host::positive_error(),
-        Err(NumberRuleError::InvalidArgument) => return crate::options::host::invalid_argument(),
-        Err(NumberRuleError::QuickfixMin) => return crate::options::host::quickfix_min_error(),
-        Err(NumberRuleError::QuickfixMax) => return crate::options::host::quickfix_max_error(),
-        Err(NumberRuleError::Height) => return crate::options::host::height_error(),
-        Err(NumberRuleError::Width) => return crate::options::host::width_error(),
+        Err(NumberRuleError::Positive) => {
+            return Some(Cow::Borrowed(c"E487: Argument must be positive"));
+        }
+        Err(NumberRuleError::InvalidArgument) => return Some(Cow::Borrowed(INVALID_ARGUMENT)),
+        Err(NumberRuleError::QuickfixMin) => {
+            return Some(Cow::Borrowed(
+                c"E1542: Cannot have a negative or zero number of quickfix/location lists",
+            ));
+        }
+        Err(NumberRuleError::QuickfixMax) => {
+            return Some(Cow::Borrowed(
+                c"E1543: Cannot have more than a hundred quickfix/location lists",
+            ));
+        }
+        Err(NumberRuleError::Height) => {
+            return Some(Cow::Borrowed(
+                c"E591: 'winheight' cannot be smaller than 'winminheight'",
+            ));
+        }
+        Err(NumberRuleError::Width) => {
+            return Some(Cow::Borrowed(
+                c"E592: 'winwidth' cannot be smaller than 'winminwidth'",
+            ));
+        }
     }
-    reovim_check_num_option_bounds(index,value,error,capacity)
-});
+    check_num_option_bounds(index, value)
+}
 
 fn parse_termcode_key(arg: &[u8], has_left: bool) -> Option<i32> {
     if arg.len() >= 4 && arg[0] == b't' && arg[1] == b'_' {
@@ -3070,7 +3037,7 @@ fn read_new_value(
         return Ok(match global {
             OptionSlot::Boolean(option) => NewValue::Boolean(boolean_value(index, global, option)),
             OptionSlot::Number(option) => NewValue::Given(GivenValue::Number(option.get())),
-            OptionSlot::Text(option) => NewValue::Text(option.copy_text()),
+            OptionSlot::Text(option) => NewValue::SizedText(option.copy()),
         });
     }
     match slot {
@@ -3104,7 +3071,7 @@ fn read_new_value(
             let number = apply_number_option_op(option.get(), number, item.operation);
             Ok(NewValue::Given(GivenValue::Number(number)))
         }
-        OptionSlot::Text(option) => Ok(NewValue::Text(read_text_value(
+        OptionSlot::Text(option) => Ok(NewValue::SizedText(read_text_value(
             index,
             line,
             at,
@@ -3158,18 +3125,27 @@ fn set_option_contexts(flags: i32, indices: &[i32]) {
         );
     }
 }
-export!(reovim_do_syntax_autocmd, (buffer:*mut c_void, changed:bool) -> (), {
-    *SYNTAX_RECURSION += 1;
-    *BufferRef::from_raw_unchecked(buffer).field(buf::FLAGS) |= SYN_SET_FLAG;
-    let name = BufferRef::from_raw_unchecked(buffer).as_live().text_ptr(buf::SYNTAX_OPTION);
-    {
-        let name = (!name.is_null()).then(|| CStr::from_ptr(name.cast()).to_owned());
-        let mut event = crate::autocmd::AutoEvent::new(SYNTAX_EVENT, reovim_base::buffer_store::BufferNumber::of(BufferRef::from_raw_unchecked(buffer).as_live())).named(name.as_deref()).file(crate::autocmd::AutoText::BufferName);
-        event.force = changed || *SYNTAX_RECURSION == 1;
-        crate::autocmd::fire(event);
-    }
-    *SYNTAX_RECURSION -= 1;
-});
+std::thread_local! {
+    static SYNTAX_RECURSION: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+}
+fn do_syntax_autocmd(mut buffer: LiveBufferMut<'_>, changed: bool) {
+    let depth = SYNTAX_RECURSION.with(|r| {
+        let next = r.get() + 1;
+        r.set(next);
+        next
+    });
+    let flags = buffer.read(buf::FLAGS);
+    buffer.write(buf::FLAGS, flags | SYN_SET_FLAG);
+    let name = buffer.read_cstr(buf::SYNTAX_OPTION).map(|t| t.to_owned());
+    let buf_num = reovim_base::buffer_store::BufferNumber::of(buffer.as_ref());
+    drop(buffer);
+    let mut event = crate::autocmd::AutoEvent::new(SYNTAX_EVENT, buf_num)
+        .named(name.as_deref())
+        .file(crate::autocmd::AutoText::BufferName);
+    event.force = changed || depth == 1;
+    crate::autocmd::fire(event);
+    SYNTAX_RECURSION.with(|r| r.set(r.get() - 1));
+}
 fn format_spelllang_runtime_glob(name: &[u8]) -> Option<[u8; 200]> {
     let name = name.strip_prefix(b"cjk,").unwrap_or(name);
     let length = name
@@ -3189,135 +3165,284 @@ fn format_spelllang_runtime_glob(name: &[u8]) -> Option<[u8; 200]> {
     Some(output)
 }
 
-export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
-    let window = LiveWindow::from_raw(window).expect("a window");
-    let name = window
-        .read_linked(win::SYNTAX)
-        .expect("the syntax block of a window")
-        .text_ptr(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
-    if let Some(output) = format_spelllang_runtime_glob(bytes(name)) {
-        crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(CStr::from_bytes_until_nul(&output).unwrap_or_default(), 1);
+fn do_spelllang_source(window: LiveWindow<'_>) {
+    let glob = {
+        let name = window
+            .read_linked(win::SYNTAX)
+            .expect("the syntax block of a window")
+            .read_cstr_bytes(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
+        format_spelllang_runtime_glob(&name)
+    };
+    if let Some(output) = glob {
+        crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(
+            CStr::from_bytes_until_nul(&output).expect("glob buffer is NUL-terminated"),
+            1,
+        );
     }
-});
-export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, old_global:OptionValue, old_local:OptionValue, new:OptionValue, error:*const u8) -> (), {
-    if reovim_base::editor_globals::starting() != 0 || !error.is_null() || !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(OPTION_TYPE_VAR).is_empty() { return; }
-    let old_tv = crate::options::host::option_as_tv(old,false);
-    let global_tv = crate::options::host::option_as_tv(old_global,false);
-    let local_tv = crate::options::host::option_as_tv(old_local,false);
-    let new_tv = crate::options::host::option_as_tv(new,false);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_VAR,&old_tv);
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_NEW_VAR,&new_tv);
-    let kind = if flags & 2 != 0 { b"local".as_slice() } else { b"global".as_slice() };
-    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_TYPE_VAR,Some(kind));
+}
+fn apply_optionset_autocmd(
+    index: i32,
+    flags: i32,
+    old: HeldValue,
+    old_global: HeldValue,
+    old_local: HeldValue,
+    new: HeldValue,
+) {
+    if reovim_base::editor_globals::starting() != 0
+        || !crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(OPTION_TYPE_VAR).is_empty()
+    {
+        return;
+    }
+    let mut old_tv = crate::options::host::option_as_tv(old, false);
+    let mut global_tv = crate::options::host::option_as_tv(old_global, false);
+    let mut local_tv = crate::options::host::option_as_tv(old_local, false);
+    let mut new_tv = crate::options::host::option_as_tv(new, false);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_VAR, &old_tv);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_NEW_VAR, &new_tv);
+    let kind = if flags & 2 != 0 {
+        b"local".as_slice()
+    } else {
+        b"global".as_slice()
+    };
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_TYPE_VAR, Some(kind));
     if flags & 2 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"setlocal"));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR, Some(b"setlocal"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR, &old_tv);
     }
     if flags & 1 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"setglobal"));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+            OPTION_COMMAND_VAR,
+            Some(b"setglobal"),
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR, &old_tv);
     }
     if flags & 3 == 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"set"));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&local_tv);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR,&global_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR, Some(b"set"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR, &local_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_GLOBAL_VAR, &global_tv);
     }
     if flags & 4 != 0 {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR,Some(b"modeline"));
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR,&old_tv);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(OPTION_COMMAND_VAR, Some(b"modeline"));
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(OPTION_OLD_LOCAL_VAR, &old_tv);
     }
-    crate::autocmd::fire(crate::autocmd::AutoEvent::new(OPTIONSET_EVENT, reovim_base::buffer_store::BufferNumber::NONE).named(Some(CStr::from_ptr(lifecycle::reovim_get_option(index).name.as_ptr().cast()))));
+    old_tv.clear();
+    global_tv.clear();
+    local_tv.clear();
+    new_tv.clear();
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(
+            OPTIONSET_EVENT,
+            reovim_base::buffer_store::BufferNumber::NONE,
+        )
+        .named(Some(lifecycle::reovim_get_option(index).name)),
+    );
     crate::upcalls_l4_eval::reovim_upcall_l4e_v_reset_options();
-});
-export!(reovim_validate_option_value, (index:i32, new:*mut OptionValue, flags:i32, error:*mut u8, capacity:usize) -> *const u8, {
-    if global_local_option(index) && flags & 2 != 0 && reovim_optval_equal(*new,reovim_get_option_unset_value(index)) { return ptr::null(); }
-    if (*new).kind == -1 {
-        if flags == 1 { return crate::options::retired::translate(c"Cannot unset global option value".as_ptr().cast()); }
-        *new = reovim_optval_copy(reovim_get_option_unset_value(index));
-    } else if lifecycle::reovim_option_get_type(index) != (*new).kind {
-        let representation = reovim_optval_to_cstr(*new);
-        let option = lifecycle::reovim_get_option(index);
-        snprintf(error, IO_CAPACITY, crate::options::retired::translate(c"Invalid value for option '%s': expected %s, got %s %s".as_ptr().cast()), option.name.as_ptr().cast::<u8>(), option_type_name(lifecycle::reovim_option_get_type(index)), option_type_name((*new).kind), representation);
-        crate::allocation::xfree(representation.cast());
-        return error;
-    } else if (*new).kind == 1 { return reovim_validate_num_option(index,ptr::addr_of_mut!((*new).data.number),error,capacity); }
-    ptr::null()
-});
-export!(reovim_did_set_option, (index:i32, slot:OptionSlot, old:OptionValue, new:OptionValue, flags:i32, script_id:i32, direct:bool, replaced:bool, error:*mut u8, capacity:usize) -> *const u8, {
+}
+fn validate_option_value(
+    index: i32,
+    new: &mut HeldValue,
+    flags: i32,
+) -> Option<Cow<'static, CStr>> {
+    if global_local_option(index) && flags & 2 != 0 && is_held_value_unset(index, new) {
+        return None;
+    }
+    let expected_kind = lifecycle::reovim_get_option(index).kind();
+    match new {
+        HeldValue::Unset => {
+            if flags == 1 {
+                return Some(Cow::Borrowed(c"Cannot unset global option value"));
+            }
+            *new = get_option_unset_value(index);
+            None
+        }
+        _ if new.kind() != Some(expected_kind) => {
+            let option = lifecycle::reovim_get_option(index);
+            let got_kind = new.kind().map_or(-1, OptionKind::code);
+            let representation = format_held_value(new);
+            let mut message = Vec::new();
+            message.extend_from_slice(b"Invalid value for option '");
+            message.extend_from_slice(option.name.to_bytes());
+            message.extend_from_slice(b"': expected ");
+            message.extend_from_slice(option_type_cstr(expected_kind.code()).to_bytes());
+            message.extend_from_slice(b", got ");
+            message.extend_from_slice(option_type_cstr(got_kind).to_bytes());
+            message.push(b' ');
+            message.extend_from_slice(&representation);
+            message.truncate(IO_CAPACITY - 1);
+            Some(Cow::Owned(
+                std::ffi::CString::new(message).expect("option type error has no NUL"),
+            ))
+        }
+        HeldValue::Number(number) => validate_num_option(index, number),
+        _ => None,
+    }
+}
+struct DidSetContext<'a> {
+    index: i32,
+    same_immutable: bool,
+    flags: i32,
+    script_id: i32,
+    direct: bool,
+    replaced: bool,
+    room: ErrorRoom<'a>,
+}
+fn did_set_option(
+    ctx: DidSetContext<'_>,
+    slot: OptionSlot<'_>,
+    old: OldSlotValue,
+) -> Option<std::ffi::CString> {
+    let DidSetContext {
+        index,
+        same_immutable,
+        flags,
+        script_id,
+        direct,
+        replaced,
+        room,
+    } = ctx;
     let option = lifecycle::reovim_get_option(index);
-    let mut new = new;
-    let mut result = ptr::null();
+    let mut result: Option<std::ffi::CString> = None;
     let mut restore_chartab = false;
     let mut changed = false;
     let mut checked = false;
-    if direct {} else if option.immutable && !reovim_optval_equal(old,new) { result = crate::options::host::unsupported_option(); }
-    else if (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0) && option.flags() & (1<<14) != 0 { result = crate::options::host::secure_error(); }
-    else if new.kind == 2 && option.flags() & parse::NAME_FLAGS != 0 && parse::has_illegal_path_bytes(bytes(new.data.string.data), option.flags(), reovim_base::editor_globals::secure() != 0) { result = crate::options::host::invalid_argument(); }
-    else if let Some(callback) = option.did_set {
-        // The kind tells the member; `old` keeps its text until it is stored back or freed below.
-        let old_value = match old.kind {
-            0 => OldValue::Boolean(old.data.boolean),
-            1 => OldValue::Number(old.data.number),
-            2 if !old.data.string.data.is_null() => OldValue::Text(OldText::new(core::slice::from_raw_parts(old.data.string.data, old.data.string.size))),
-            _ => OldValue::Unset,
-        };
-        let mut args = OptionSet{variable:slot,index,flags,old:old_value,value_checked:false,value_changed:false,restore_chartab:false,error:ErrorRoom::new(if error.is_null() { &[] } else { core::slice::from_raw_parts(error.cast(),capacity) }),window:WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr()).as_live_mut(),buffer:BufferRef::from_raw_unchecked(reovim_base::live_state::current_buffer_ptr()).as_live_mut()};
-        result = callback(&mut args);
-        changed = args.value_changed;
-        checked = args.value_checked;
-        restore_chartab = args.restore_chartab;
+    if !direct {
+        if option.immutable && !same_immutable {
+            result = Some(c"E519: Option not supported".to_owned());
+        } else if (reovim_base::editor_globals::secure() != 0
+            || reovim_base::editor_globals::sandbox() != 0)
+            && option.flags() & (1 << 14) != 0
+        {
+            result = Some(c"E523: Not allowed here".to_owned());
+        } else if let OptionSlot::Text(text) = slot
+            && option.flags() & parse::NAME_FLAGS != 0
+            && parse::has_illegal_path_bytes(
+                text.read().to_bytes(),
+                option.flags(),
+                reovim_base::editor_globals::secure() != 0,
+            )
+        {
+            result = Some(INVALID_ARGUMENT.to_owned());
+        } else if let Some(callback) = option.did_set {
+            let old_value = old.as_old_value();
+            let mut args = OptionSet {
+                variable: slot,
+                index,
+                flags,
+                old: old_value,
+                value_checked: false,
+                value_changed: false,
+                restore_chartab: false,
+                error: room,
+                window: reovim_base::live_state::current_window_mut().expect("a current window"),
+                buffer: reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+            };
+            // SAFETY: Option callbacks run on the main thread with valid `OptionSet` and return
+            // null or a NUL-terminated error message (static or inside `args.error`).
+            result = unsafe {
+                let err = callback(&mut args);
+                (!err.is_null()).then(|| CStr::from_ptr(err.cast()).to_owned())
+            };
+            changed = args.value_changed;
+            checked = args.value_checked;
+            restore_chartab = args.restore_chartab;
+        }
     }
-    if !result.is_null() {
-        drop(store_option_value(slot,old));
-        if restore_chartab { fill_current_chartab(); }
+    if result.is_some() {
+        restore_option_value(slot, old);
+        if restore_chartab {
+            fill_current_chartab();
+        }
         return result;
     }
-    new = slot_value(index,slot);
     if script_id != crate::options::NO_SCRIPT_ID {
-        let context = if script_id == 0 { reovim_base::editor_globals::CURRENT_SCRIPT.get() } else { OptionContext{id:script_id,sequence:0,line:0,channel:0} };
-        set_option_context(index,flags,context);
+        let context = if script_id == 0 {
+            reovim_base::editor_globals::CURRENT_SCRIPT.get()
+        } else {
+            OptionContext {
+                id: script_id,
+                sequence: 0,
+                line: 0,
+                channel: 0,
+            }
+        };
+        set_option_context(index, flags, context);
     }
-    reovim_optval_free(old);
+    drop(old);
     let both = flags & 3 == 0;
     if both {
         if global_local_option(index) {
-            let unset = reovim_get_option_unset_value(index);
-            drop(store_option_value(current_slot(index,2),reovim_optval_copy(unset)));
+            drop(store_option_value(
+                current_slot(index, 2),
+                get_option_unset_value(index),
+            ));
         } else {
-            let global = current_slot(index,1);
+            let global = current_slot(index, 1);
             // An option without a local value has one variable, which holds the new value already.
-            if global != slot { drop(store_option_value(global,reovim_optval_copy(new))); }
+            if global != slot {
+                option_field::copy_value(slot, global);
+            }
         }
     }
-    if direct { return result; }
-    if index == ids::K_OPT_SYNTAX && is_local_slot(index,slot) {
-        reovim_do_syntax_autocmd(reovim_base::live_state::current_buffer_ptr(),changed);
-    } else if index == ids::K_OPT_FILETYPE && is_local_slot(index,slot) {
-        if (flags & 4 == 0 || changed) && let Some(buffer) = reovim_base::live_state::current_buffer() { crate::options::retired::do_filetype_autocmd(buffer,changed); }
-    } else if index == ids::K_OPT_SPELLLANG && is_local_slot(index,slot) {
-        reovim_do_spelllang_source(reovim_base::live_state::current_window_ptr());
+    if direct {
+        return result;
+    }
+    if index == ids::K_OPT_SYNTAX && is_local_slot(index, slot) {
+        if let Some(buffer) = reovim_base::live_state::current_buffer_mut() {
+            do_syntax_autocmd(buffer, changed);
+        }
+    } else if index == ids::K_OPT_FILETYPE && is_local_slot(index, slot) {
+        if (flags & 4 == 0 || changed)
+            && let Some(buffer) = reovim_base::live_state::current_buffer()
+        {
+            crate::options::retired::do_filetype_autocmd(buffer, changed);
+        }
+    } else if index == ids::K_OPT_SPELLLANG
+        && is_local_slot(index, slot)
+        && let Some(window) = current_window()
+    {
+        do_spelllang_source(window);
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-    if index == ids::K_OPT_MOUSE { crate::options::host::set_mouse(); }
-    else if index == ids::K_OPT_FORMATLISTPAT && WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr()).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
-    else if index == ids::K_OPT_WINBAR { crate::value::window::reovim_set_winbar(true); }
-    let option_flags = option.flags();
-    if WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr()).read(win::CURSWANT) != MAX_COLUMN && option_flags & ((1<<20)|(1<<8)|(1<<9)) != 0 && option_flags & (1<<22) == 0 {
-        *WindowRef::from_raw_unchecked(reovim_base::live_state::current_window_ptr()).field(win::SET_CURSWANT) = 1;
+    if index == ids::K_OPT_MOUSE {
+        crate::options::host::set_mouse();
+    } else if index == ids::K_OPT_FORMATLISTPAT
+        && current_window().is_some_and(|w| w.read(win::BRIOPT_LIST) != 0)
+    {
+        crate::options::host::all_redraw(40);
+    } else if index == ids::K_OPT_WINBAR {
+        crate::value::window::reovim_set_winbar(true);
     }
-    reovim_check_redraw_for(reovim_base::live_state::current_buffer_ptr(),reovim_base::live_state::current_window_ptr(),option_flags);
-    if result.is_null() {
-        option.add_flags(1<<3);
-        let primary = insecure_word(current_window(),option,flags);
-        let local = both.then(|| insecure_word(current_window(),option,2));
-        if !checked && (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0 || flags & 4 != 0) {
-            for word in [Some(primary),local].into_iter().flatten() { word.fetch_or(1<<18,Relaxed); }
-        } else if replaced {
-            for word in [Some(primary),local].into_iter().flatten() { word.fetch_and(!(1<<18),Relaxed); }
+    let option_flags = option.flags();
+    if let Some(mut window) = reovim_base::live_state::current_window_mut()
+        && window.read(win::CURSWANT) != MAX_COLUMN
+        && option_flags & ((1 << 20) | (1 << 8) | (1 << 9)) != 0
+        && option_flags & (1 << 22) == 0
+    {
+        window.write(win::SET_CURSWANT, 1);
+    }
+    check_redraw_for(
+        reovim_base::live_state::current_buffer(),
+        current_window(),
+        option_flags,
+    );
+    option.add_flags(1 << 3);
+    let primary = insecure_word(current_window(), option, flags);
+    let local = both.then(|| insecure_word(current_window(), option, 2));
+    if !checked
+        && (reovim_base::editor_globals::secure() != 0
+            || reovim_base::editor_globals::sandbox() != 0
+            || flags & 4 != 0)
+    {
+        for word in [Some(primary), local].into_iter().flatten() {
+            word.fetch_or(1 << 18, Relaxed);
+        }
+    } else if replaced {
+        for word in [Some(primary), local].into_iter().flatten() {
+            word.fetch_and(!(1 << 18), Relaxed);
         }
     }
-    result
-});
+    None
+}
 /// Old/new option values `set_option` copied for OptionSet and UI `option_set`.
 static SET_OPTION_SAVED_COPIES: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
@@ -3331,75 +3456,116 @@ pub fn dump_set_option_copy_stats() {
         let _ = std::fs::write(&path, format!("{{\"saved_copies\":{count}}}\n"));
     }
 }
-export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i32, direct:bool, replaced:bool, error:*mut u8, capacity:usize) -> *const u8, {
-    debug_assert_ne!(index,-1);
-    let mut value = value;
-    if !direct {
-        let result = reovim_validate_option_value(index,&mut value,flags,error,capacity);
-        if !result.is_null() { reovim_optval_free(value); return result; }
+fn set_option(
+    index: i32,
+    mut value: HeldValue,
+    flags: i32,
+    script_id: i32,
+    direct: bool,
+    replaced: bool,
+    room: ErrorRoom<'_>,
+) -> Option<std::ffi::CString> {
+    debug_assert_ne!(index, -1);
+    if !direct && let Some(error) = validate_option_value(index, &mut value, flags) {
+        return Some(error.into_owned());
     }
     let option = lifecycle::reovim_get_option(index);
     let both = flags & 3 == 0;
-    let unset = reovim_is_option_local_value_unset(index);
-    let slot = current_slot(index,if both && global_local_option(index) { 1 } else { flags });
-    let old = slot_value(index,slot);
-    let old_global = slot_value(index,current_slot(index,1));
-    let old_local = if unset { old_global } else { slot_value(index,current_slot(index,2)) };
-    let used = if flags & 2 != 0 && unset { slot_value(index,current_slot(index,0)) } else { old };
+    let unset = is_option_local_value_unset(index);
+    let slot = current_slot(
+        index,
+        if both && global_local_option(index) {
+            1
+        } else {
+            flags
+        },
+    );
     // OptionSet (not while starting) reads the old values and the new one; a UI
     // option's `option_set` reads the new one. Copy only what one of them can read:
     // did_set_option frees the old values and may change the new one.
     let fires_optionset = !direct && reovim_base::editor_globals::starting() == 0;
-    let ui_option = option.flags() & (1<<5) != 0;
-    let saved_old = fires_optionset.then(|| [used,old_global,old_local].map(|v| reovim_optval_copy(v)));
-    let saved_new = (fires_optionset || (!direct && ui_option)).then(|| reovim_optval_copy(value));
+    let ui_option = option.flags() & (1 << 5) != 0;
+    let saved_old = fires_optionset.then(|| {
+        let old_global = held_value(index, current_slot(index, 1));
+        let old_local = if unset {
+            old_global.clone()
+        } else {
+            held_value(index, current_slot(index, 2))
+        };
+        let used = if flags & 2 != 0 && unset {
+            held_value(index, current_slot(index, 0))
+        } else {
+            held_value(index, slot)
+        };
+        [used, old_global, old_local]
+    });
+    let saved_new = (fires_optionset || (!direct && ui_option)).then(|| value.clone());
     SET_OPTION_SAVED_COPIES.fetch_add(
         if saved_old.is_some() { 3 } else { 0 } + u64::from(saved_new.is_some()),
-        core::sync::atomic::Ordering::Relaxed);
+        core::sync::atomic::Ordering::Relaxed,
+    );
     let saved_secure = reovim_base::editor_globals::secure();
-    if flags & 4 != 0 || reovim_base::editor_globals::sandbox() != 0 || (!replaced && insecure_word(current_window(),option,flags).load(Relaxed) & (1<<18) != 0) { reovim_base::editor_globals::set_secure(1); }
-    // `old` keeps the text that leaves the slot: did_set_option puts it back or frees it.
-    if let Some(text) = store_option_value(slot,value) { text.into_raw(); }
-    let result = reovim_did_set_option(index,slot,old,value,flags,script_id,direct,replaced,error,capacity);
+    if flags & 4 != 0
+        || reovim_base::editor_globals::sandbox() != 0
+        || (!replaced
+            && insecure_word(current_window(), option, flags).load(Relaxed) & (1 << 18) != 0)
+    {
+        reovim_base::editor_globals::set_secure(1);
+    }
+    let old_bool = match slot {
+        OptionSlot::Boolean(option) => Some(boolean_value(index, slot, option)),
+        _ => None,
+    };
+    let same_immutable = option.immutable
+        && match (slot, &value) {
+            (OptionSlot::Boolean(_), HeldValue::Boolean(b)) => old_bool == Some(*b),
+            (OptionSlot::Number(o), HeldValue::Number(n)) => o.get() == *n,
+            (OptionSlot::Text(o), HeldValue::Text(t)) => {
+                o.len() == t.len() && o.read().to_bytes() == t.as_cstr().to_bytes()
+            }
+            _ => false,
+        };
+    let mut old = store_option_value(slot, value);
+    if let (Some(boolean), OldSlotValue::Boolean(old_slot)) = (old_bool, &mut old) {
+        *old_slot = boolean;
+    }
+    let result = did_set_option(
+        DidSetContext {
+            index,
+            same_immutable,
+            flags,
+            script_id,
+            direct,
+            replaced,
+            room,
+        },
+        slot,
+        old,
+    );
     reovim_base::editor_globals::set_secure(saved_secure);
-    if result.is_null() && let Some(new) = saved_new {
-        if let Some([used,global,local]) = saved_old { reovim_apply_optionset_autocmd(index,flags,used,global,local,new,result); }
-        if ui_option {
-            let name = option.name.as_ptr().cast_mut().cast::<u8>();
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(crate::script::api_object::ApiString{data:name,size:bytes(name).len()},reovim_optval_as_object(new));
+    if result.is_none()
+        && let Some(new) = saved_new
+    {
+        if let Some([used, global, local]) = saved_old {
+            if ui_option {
+                apply_optionset_autocmd(index, flags, used, global, local, new.clone());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(option.name, new);
+            } else {
+                apply_optionset_autocmd(index, flags, used, global, local, new);
+            }
+        } else if ui_option {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(option.name, new);
         }
     }
-    for v in saved_old.into_iter().flatten().chain(saved_new) { reovim_optval_free(v); }
     result
-});
+}
 /// A value of its own for an option to keep.
-fn owned_value(value: GivenValue<'_>) -> OptionValue {
-    let (kind, data) = match value {
-        GivenValue::Unset => {
-            return OptionValue {
-                kind: -1,
-                data: OptionData { number: 0 },
-            };
-        }
-        GivenValue::Boolean(on) => (
-            OptionKind::Boolean,
-            OptionData {
-                boolean: i32::from(on),
-            },
-        ),
-        GivenValue::Number(number) => (OptionKind::Number, OptionData { number }),
-        GivenValue::Text(text) => {
-            let data = duplicate_option_text(text.to_bytes());
-            let string = OptionString {
-                data,
-                size: text.count_bytes(),
-            };
-            (OptionKind::String, OptionData { string })
-        }
-    };
-    OptionValue {
-        kind: kind.code(),
-        data,
+fn owned_value(value: GivenValue<'_>) -> HeldValue {
+    match value {
+        GivenValue::Unset => HeldValue::Unset,
+        GivenValue::Boolean(on) => HeldValue::Boolean(i32::from(on)),
+        GivenValue::Number(number) => HeldValue::Number(number),
+        GivenValue::Text(text) => HeldValue::Text(SizedText::copy_cstr(text)),
     }
 }
 /// What an option is to become.
@@ -3407,9 +3573,7 @@ enum NewValue<'a> {
     Given(GivenValue<'a>),
     /// A boolean as an option keeps it: -1 for a local value that is not set.
     Boolean(i32),
-    /// A text that the option takes over.
-    Text(OptionText),
-    /// The same with the length that the caller gave it.
+    /// A text with the length that the caller gave it.
     SizedText(SizedText),
     /// The default for these scope flags.
     Default {
@@ -3450,66 +3614,46 @@ fn store(
     flags: i32,
     mode: StoreMode,
 ) -> Option<std::ffi::CString> {
-    let mut room = [0; SET_ERROR_ROOM];
-    // SAFETY: the option takes over a value of its own, a message ends in a NUL and `room` outlives
-    // the use of it.
-    unsafe {
-        let value = match value {
-            NewValue::Given(value) => owned_value(value),
-            NewValue::Boolean(boolean) => OptionValue {
-                kind: OptionKind::Boolean.code(),
-                data: OptionData { boolean },
-            },
-            NewValue::Text(text) => {
-                let size = text.count_bytes();
-                let data = text.into_raw();
-                OptionValue {
-                    kind: OptionKind::String.code(),
-                    data: OptionData {
-                        string: OptionString { data, size },
-                    },
-                }
-            }
-            NewValue::SizedText(text) => {
-                let (text, size) = text.into_parts();
-                OptionValue {
-                    kind: OptionKind::String.code(),
-                    data: OptionData {
-                        string: OptionString {
-                            data: text.into_raw(),
-                            size,
-                        },
-                    },
-                }
-            }
-            NewValue::Default { flags } => {
-                reovim_optval_copy(reovim_get_option_default(index, flags))
-            }
-        };
-        let error = match mode {
-            StoreMode::Direct { script_id } => reovim_set_option(
+    let value = match value {
+        NewValue::Given(value) => owned_value(value),
+        NewValue::Boolean(boolean) => HeldValue::Boolean(boolean),
+        NewValue::SizedText(text) => HeldValue::Text(text),
+        NewValue::Default { flags } => get_option_default(index, flags),
+    };
+    match mode {
+        StoreMode::Direct { script_id } => {
+            let room = [const { core::cell::Cell::new(0u8) }; IO_CAPACITY];
+            set_option(
                 index,
                 value,
                 flags,
                 script_id,
                 true,
                 true,
-                SET_DIRECT_ERROR,
-                IO_CAPACITY,
-            ),
-            StoreMode::Checked => set_owned_value(index, value, flags),
-            StoreMode::Item { replaced } => reovim_set_option(
+                ErrorRoom::new(&room),
+            )
+        }
+        StoreMode::Checked => {
+            if reovim_base::editor_globals::sandbox() > 0
+                && lifecycle::reovim_get_option(index).flags() & (1 << 14) != 0
+            {
+                return Some(crate::options::host::sandbox_error().to_owned());
+            }
+            let room = [const { core::cell::Cell::new(0u8) }; IO_CAPACITY];
+            set_option(index, value, flags, 0, false, true, ErrorRoom::new(&room))
+        }
+        StoreMode::Item { replaced } => {
+            let room = [const { core::cell::Cell::new(0u8) }; SET_ERROR_ROOM];
+            set_option(
                 index,
                 value,
                 flags,
                 0,
                 false,
                 replaced,
-                room.as_mut_ptr(),
-                room.len(),
-            ),
-        };
-        (!error.is_null()).then(|| CStr::from_ptr(error.cast()).to_owned())
+                ErrorRoom::new(&room),
+            )
+        }
     }
 }
 /// Sets an option as `:set` does; the error message when that is refused.
@@ -3565,11 +3709,6 @@ pub fn set_direct_in_window(
 pub fn set_direct_to_default(index: i32, flags: i32, script_id: i32) {
     store_direct(index, NewValue::Default { flags }, flags, script_id);
 }
-export!(set_owned_value, (index:i32, value:OptionValue, flags:i32) -> *const u8, {
-    debug_assert_ne!(index,-1);
-    if reovim_base::editor_globals::sandbox() > 0 && lifecycle::reovim_get_option(index).flags() & (1<<14) != 0 { return crate::options::host::sandbox_error().as_ptr().cast(); }
-    reovim_set_option(index,value,flags,0,false,true,SET_VALUE_ERROR,IO_CAPACITY)
-});
 /// Sets an option to its default, as `:set {option}&` does.
 pub fn reovim_set_option_default(index: i32, flags: i32) {
     let both = flags & 3 == 0;
@@ -3621,9 +3760,6 @@ pub fn set_named_value(
     Some(std::ffi::CString::new(message).expect("a name has no NUL"))
 }
 
-export!(reovim_copy_option_val, (value:*const u8) -> *mut u8, {
-    if value.is_null() || value == crate::options::host::empty().cast_const() { value.cast_mut() } else { duplicate_option_text(bytes(value)) }
-});
 pub extern "C" fn reovim_did_set_xhistory(args: &mut OptionSet<'_>) -> *const u8 {
     let size = args.number().get() as i32;
     if args.variable == OptionSlot::Number(&reovim_base::option_values::CHISTORY) {
@@ -3785,9 +3921,6 @@ fn option_type_cstr(kind: i32) -> &'static CStr {
         2 => c"string",
         _ => unreachable!(),
     }
-}
-fn option_type_name(kind: i32) -> *const u8 {
-    option_type_cstr(kind).as_ptr().cast()
 }
 /// The default of an option as the API shows it. The object borrows the text of the default.
 fn default_object(default: &OptionDefault) -> crate::script::api_object::ApiObject {
@@ -3961,15 +4094,21 @@ pub fn for_each_option_info(mut f: impl FnMut(&OptionInfoView)) {
         f(&view);
     }
 }
-option_safe!(reovim_ui_refresh_options, () -> (), {
+pub extern "C" fn reovim_ui_refresh_options() {
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
-        if option.flags() & (1<<5) == 0 { continue; }
-        let Some(value) = option.global_value() else { continue; };
-        crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(api_option_string(Some(option.name.to_bytes())),reovim_optval_as_object(value));
+        if option.flags() & (1 << 5) == 0 {
+            continue;
+        }
+        let Some(value) = option.global_value() else {
+            continue;
+        };
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(option.name, value);
     }
-    if reovim_base::option_values::MOUSE.is_initialized() { crate::options::host::set_mouse(); }
-});
+    if reovim_base::option_values::MOUSE.is_initialized() {
+        crate::options::host::set_mouse();
+    }
+}
 /// Whether 'wildchar' or 'wildcharm' has a key that shows by its name.
 fn shows_key_name(index: i32, character: i64) -> bool {
     matches!(index, ids::K_OPT_WILDCHAR | ids::K_OPT_WILDCHARM)
@@ -3977,20 +4116,19 @@ fn shows_key_name(index: i32, character: i64) -> bool {
             || crate::keycodes::reovim_find_special_key_in_table(character as i32) >= 0)
 }
 
-option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::value::Dict, {
+pub extern "C" fn reovim_get_winbuf_options(buffer_options: i32) -> *mut crate::value::Dict {
     let dict = crate::value::Dict::alloc_new(0);
     for index in 0..OPTION_COUNT {
         let option = lifecycle::reovim_get_option(index as i32);
         let scopes = option.scopes;
         if (buffer_options != 0 && scopes & 4 != 0) || (buffer_options == 0 && scopes & 2 != 0) {
-            let slot = effective_slot(option,OptionOwners::current());
-            let value = crate::options::host::option_as_tv(slot_value(option.index,slot),true);
-            let name = option.name.as_ptr().cast_mut().cast::<u8>();
-            dict.add_copy(bytes(name), &value);
+            let slot = effective_slot(option, OptionOwners::current());
+            let value = crate::options::host::option_as_tv(held_value(option.index, slot), true);
+            dict.insert(option.name.to_bytes(), value);
         }
     }
     dict
-});
+}
 
 /// Lends the value of `option`, as `:set` shows it, to `read`. A NUL is somewhere after it.
 fn with_option_value<R>(option: &VimOption, flags: i32, read: impl FnOnce(&[u8]) -> R) -> R {
@@ -4309,7 +4447,10 @@ option_cb!(reovim_did_set_arabic, (args:&mut OptionSet<'_>) -> *const u8, {
             crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(4, Some(warning.to_bytes()));
         }
         reovim_base::option_values::DELCOMBINE.set(true);
-        set_owned_value(KEYMAP_INDEX,owned_value(GivenValue::Text(c"arabic")),2)
+        match set_value(KEYMAP_INDEX, GivenValue::Text(c"arabic"), 2) {
+            Some(message) => args.error.write_bytes(message.as_bytes()),
+            None => ptr::null(),
+        }
     } else {
         if !reovim_base::option_values::TERMBIDI.get() && *rightleft != 0 {
             *rightleft = 0;
@@ -4686,35 +4827,35 @@ const FOLD_OPTIONS: [i32; 8] = [
     ids::K_OPT_FOLDENABLE,
 ];
 export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,slot:OptionSlot) -> i32, {
-    let value = slot_value(index,slot);
     let option = lifecycle::reovim_get_option(index);
     let name = option.name.as_ptr().cast_mut().cast::<u8>();
     let flags = option.flags();
-    if global_local_option(index) && Some(slot) != option.global_slot()
-        && reovim_optval_equal(value,reovim_get_option_unset_value(index)) { return 1; }
-    match value.kind {
-        -1 => std::process::abort(),
-        0 => {
-            debug_assert_ne!(value.data.boolean,-1);
-            let prefix = if value.data.boolean > 0 { c"" } else { c"no" };
+    if global_local_option(index) && Some(slot) != option.global_slot() && is_slot_unset(index, slot) { return 1; }
+    match slot {
+        OptionSlot::Boolean(opt) => {
+            let boolean = boolean_value(index, slot, opt);
+            debug_assert_ne!(boolean, -1);
+            let prefix = if boolean > 0 { c"" } else { c"no" };
             if crate::options::host::option_write_header(stream,0,command,name,prefix.as_ptr().cast()) < 0 { return 0; }
         },
-        1 => {
+        OptionSlot::Number(opt) => {
+            let number = opt.get();
             if crate::options::host::option_write_header(stream,1,command,name,ptr::null()) < 0 { return 0; }
-            if shows_key_name(index,value.data.number) {
-                let text = crate::keycodes::reovim_get_special_key_name(value.data.number as i32,0);
+            if shows_key_name(index, number) {
+                let text = crate::keycodes::reovim_get_special_key_name(number as i32,0);
                 if fputs(text,stream) < 0 { return 0; }
-            } else if { let mut _nbuf = [0u8; 32]; parse::format_i64_cstr(&mut _nbuf, value.data.number); fputs(_nbuf.as_ptr(), stream) } < 0 { return 0; }
+            } else if { let mut _nbuf = [0u8; 32]; parse::format_i64_cstr(&mut _nbuf, number); fputs(_nbuf.as_ptr(), stream) } < 0 { return 0; }
         },
-        2 => {
+        OptionSlot::Text(opt) => {
             if crate::options::host::option_write_header(stream,1,command,name,ptr::null()) < 0 { return 0; }
-            let text = value.data.string.data;
-            if !text.is_null() {
+            if opt.is_initialized() {
+                let text = opt.read();
+                let text_bytes = text.to_bytes();
                 if flags & 1 != 0 {
-                    let size = bytes(text).len()+1;
+                    let size = text_bytes.len() + 1;
                     let mut buffer = vec![0u8; size];
-                    crate::environment::home_replace_into(bytes(text), &mut buffer, false);
-                    if size >= PATH_CAPACITY && flags & OPTION_COMMA != 0 && bytes(text).contains(&b',') {
+                    crate::environment::home_replace_into(text_bytes, &mut buffer, false);
+                    if size >= PATH_CAPACITY && flags & OPTION_COMMA != 0 && text_bytes.contains(&b',') {
                         if crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) == 0 { return 0; }
                         let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(size);
                         for part in reovim_base::text::option_parts(&buffer[..end]) {
@@ -4731,10 +4872,9 @@ export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,slot:Optio
                     }
                     let valid = crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,buffer.as_mut_ptr(),2) != 0;
                     if !valid { return 0; }
-                } else if crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,text,2) == 0 { return 0; }
+                } else if crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream,text.as_ptr().cast_mut().cast(),2) == 0 { return 0; }
             }
         },
-        _ => {},
     }
     i32::from(crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) >= 0)
 });
@@ -4767,7 +4907,11 @@ export!(reovim_makeset, (stream:*mut c_void,flags:i32,local_only:i32) -> i32, {
             while round <= 2 {
                 let command = if round == 1 || flags & 1 != 0 { c"set" } else { c"setlocal" };
                 let guarded = crate::options::retired::OPTION_GUARD_INDICES.contains(&index);
-                if guarded && (crate::options::host::option_write_header(stream,3,ptr::null(),option.name.as_ptr().cast::<u8>(),slot.get().data.string.data) < 0 || crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream)<0) { return 0; }
+                if guarded {
+                    let text = slot.text().map(|text| text.read());
+                    let arg = text.as_deref().unwrap_or(c"");
+                    if crate::options::host::option_write_header(stream,3,ptr::null(),option.name.as_ptr().cast::<u8>(),arg.as_ptr().cast()) < 0 || crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream)<0 { return 0; }
+                }
                 if reovim_put_set(stream,command.as_ptr().cast_mut().cast(),index,slot) == 0 { return 0; }
                 if guarded && crate::upcalls_l4_eval::reovim_upcall_l4e_put_line(stream,c"endif".as_ptr().cast_mut().cast()) == 0 { return 0; }
                 slot = local; round += 1;
@@ -4801,13 +4945,12 @@ pub mod host {
 mod optval_tests {
     use super::{
         DiffoptSuboption, NumberRule, NumberRuleContext, NumberRuleError, OP_ADD, OP_PREPEND,
-        OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST, OPTION_ONE_COMMA, OptionString, OptionValue,
-        ShadaError, ZERO_KEY, advance_set_operator_tail, api_option_string,
-        api_option_string_object, append_item_bytes, apply_number_option_op, cstr_prefix_equal,
-        diffopt_suboption_kind, display_width_with, every_cluster_single_cell_with,
-        find_key_item_range, find_tty_option_end_offset, for_each_escaped_comma_item,
-        format_set_error_into, format_spelllang_runtime_glob, is_set_all_keyword,
-        is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
+        OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST, OPTION_ONE_COMMA, ShadaError, ZERO_KEY,
+        advance_set_operator_tail, api_option_string, api_option_string_object, append_item_bytes,
+        apply_number_option_op, cstr_prefix_equal, diffopt_suboption_kind, display_width_with,
+        every_cluster_single_cell_with, find_key_item_range, find_tty_option_end_offset,
+        for_each_escaped_comma_item, format_set_error_into, format_spelllang_runtime_glob,
+        is_set_all_keyword, is_wildchar_key_literal, optval_bytes_equal, parse_ctrl_or_single_key,
         parse_encoded_hex_escape, parse_option_op, parse_option_prefix, parse_rulerformat_width,
         parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes, remove_dup_ascii_flags,
         remove_dup_flags_vec, remove_key_item_bytes, resolve_boolean_option_value, string_flags,
@@ -4832,15 +4975,6 @@ mod optval_tests {
 
     fn compare_bytes(a: &[u8], b: &[u8]) {
         assert_eq!(optval_bytes_equal(a, b), expected_bytes_equal(a, b));
-    }
-
-    #[test]
-    fn native_value_layout() {
-        // sizeof/_Alignof of the native OptVal and String.
-        assert_eq!(core::mem::size_of::<OptionValue>(), 24);
-        assert_eq!(core::mem::align_of::<OptionValue>(), 8);
-        assert_eq!(core::mem::size_of::<OptionString>(), 16);
-        assert_eq!(core::mem::align_of::<OptionString>(), 8);
     }
 
     #[test]
