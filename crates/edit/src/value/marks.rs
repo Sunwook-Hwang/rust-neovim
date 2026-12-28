@@ -1506,56 +1506,60 @@ pub fn reovim_ex_delmarks(command: &crate::value::abi_types::Exarg) {
 }
 use reovim_ex_delmarks as ex_delmarks;
 pub fn reovim_ex_jumps() {
-    let Some(cw) = crate::value::window::host::curwin_live() else {
-        return;
-    };
-    let Some(window) = WindowId::from_ptr(cw.as_ptr()) else {
+    use crate::value::window::host::{curbuf_live, curwin_live};
+    let Some(cw) = curwin_live() else {
         return;
     };
     cleanup_jumplist(cw.raw(), true);
     msg_ext_set_list_cmd();
     msg_puts_title_cstr(c"\n jump line  col file/text");
-    let cur_buf_num = crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::number);
-    let row =
-        |i: usize| window.with_jumps(|jumps| Some((jumps.jumps().get(i)?.mark(), jumps.index())));
-    for i in 0.. {
-        let Some((mark, index)) = row(i).filter(|_| !got_int()) else {
-            break;
+    let current = || WindowId::from_ptr(curwin_live()?.as_ptr());
+    let count = || current().map_or(0, |window| window.with_jumps(|jumps| jumps.len()));
+    let index = || current().map_or(0, |window| window.with_jumps(|jumps| jumps.index()));
+    let jump = |i: usize| current()?.with_jumps(|jumps| Some(jumps.jumps().get(i)?.mark()));
+    let mut i = 0;
+    while i < count() && !got_int() {
+        let row = i;
+        i += 1;
+        let Some(mark) = jump(row).filter(|mark| mark.position.line != 0) else {
+            continue;
         };
-        if mark.position.line != 0 {
-            let mut name = mark_display_name(&mark, 16);
-            if name.as_cstr().is_none() && i == index {
-                name = OwnedMarkName::Borrowed(c"-invalid-");
-            }
-            let Some(name_cstr) = name.as_cstr() else {
-                continue;
-            };
-            if msg_filtered(Some(name_cstr)) {
-                continue;
-            }
-            msg_putchar(i32::from(b'\n'));
-            if got_int() {
-                break;
-            }
-            self::retired::emit_mark_row(
-                self::retired::MarkRowKind::Jump,
-                if i == index { b'>' } else { b' ' },
-                i.abs_diff(index) as i32,
-                mark.position,
-            );
-            msg_outtrans(
-                name_cstr,
-                if mark.number == cur_buf_num {
-                    reovim_base::hlf::HLF_D
-                } else {
-                    0
-                },
-                false,
-            );
-            crate::input::os::reovim_os_breakcheck();
+        let mut name = mark_display_name(&mark, 16);
+        if name.as_cstr().is_none() && row == index() {
+            name = OwnedMarkName::Borrowed(c"-invalid-");
         }
+        let Some(name_cstr) = name.as_cstr() else {
+            continue;
+        };
+        if msg_filtered(Some(name_cstr)) {
+            continue;
+        }
+        msg_putchar(i32::from(b'\n'));
+        if got_int() {
+            break;
+        }
+        // While the more prompt waited an autocommand can have closed the window: all but the name
+        // is about the one that is current now, which may have fewer jumps.
+        let index = index();
+        self::retired::emit_mark_row(
+            self::retired::MarkRowKind::Jump,
+            if row == index { b'>' } else { b' ' },
+            row.abs_diff(index) as i32,
+            jump(row).map(|mark| mark.position).unwrap_or_default(),
+        );
+        let number = jump(row).map_or(0, |mark| mark.number);
+        msg_outtrans(
+            name_cstr,
+            if number == curbuf_live().map_or(0, LiveBuffer::number) {
+                reovim_base::hlf::HLF_D
+            } else {
+                0
+            },
+            false,
+        );
+        crate::input::os::reovim_os_breakcheck();
     }
-    if window.with_jumps(|jumps| jumps.index() == jumps.len()) {
+    if index() == count() {
         msg_puts_cstr(c"\n>");
     }
 }
